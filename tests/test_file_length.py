@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Enforce the source-file size rule from CONTRIBUTING.md.
 
-Source files should stay under 500 lines; above 650 they must be split.
-This test enforces the hard limit so the rule does not rely on reviewers
+Source files must stay at or under 650 lines; beyond that they must be split.
+This test enforces the limit so the rule does not rely on reviewers
 noticing. Tests are exempt: a long table-driven test file is not a design
 smell the way a long module is.
 """
