@@ -49,8 +49,8 @@ best-effort, logged, and documented as such.
 ### Stay lean
 
 - No backward-compatibility shims. If something is unused, delete it.
-- Source files stay under 500 lines; above 650 they must be split along a natural seam. CI enforces
-  the 650 hard limit.
+- Source files stay at or under 650 lines; beyond that, split along a natural seam. CI enforces
+  the limit.
 - One concern per PR.
 
 ### The docs describe what the code does today
