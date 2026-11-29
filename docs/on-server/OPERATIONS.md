@@ -684,8 +684,9 @@ operator's `caddy.override.conf` is not read). While a release is staged, its ho
 as `staging.<host>` and listed as staging. Names are compared lowercased, with a trailing dot
 ignored. An exact host beats a wildcard host, and a wildcard `*.example.com` matches one label
 below it (`a.example.com`, not `a.b.example.com`), as Caddy does; `domain` says when the match
-came through the wildcard. A name no project serves is answered "No project on this box serves
-..." and exits 1. A project whose manifest is missing (damaged) or cannot be read is listed with
+came through the wildcard. A wildcard answer is refused while another project's domains cannot
+all be read, naming those projects: one of them may serve the name exactly. A name no project
+serves is answered "No project on this box serves ..." and exits 1. A project whose manifest is missing (damaged) or cannot be read is listed with
 the reason rather than left out, and `domains` then exits 1. Projects not yet deployed serve
 nothing and are not listed. `--json` gives the action API's `domains.list` and `domain.lookup`
 results; MCP has the `domains` and `domain` tools.
@@ -710,12 +711,24 @@ project, so the log is filtered:
   shown to neither. With `--domain`, every domain it names must be that one, which must be one of
   the project's: any other is refused as "not one of myapp's domains", without saying whose it is
   (`domain` is the way to ask that).
+- A name reaches a project through its wildcard host only while every other project's domains
+  are known. Caddy still serves a damaged project (or one whose staged manifest cannot be read)
+  from its site file, and one of its unknown hosts may be the exact host that wins. Until that
+  project is fixed, `--domain` with a name under the wildcard is refused, handshakes under the
+  wildcard are not shown, and the result's `warning` (printed as `WARNING:`) says so. It also
+  says when some of the project's own domains (a staged release's) cannot be read.
 - Only these fields are shown: time, level, logger, message, the domains, `error`, the ACME
   `problem` (its type and detail), `attempt`, `retrying_in`, `remaining` (seconds) and
   `challenge_type`. Account emails, account and order URLs and CA directories are dropped.
 - In the message, error and problem, URLs and email addresses are replaced with `(url withheld)`
-  and `(email withheld)`, and text that still names a host the project does not own is replaced
-  whole with `(withheld: names a domain outside this project)`.
+  and `(email withheld)`, and text that still names a host the project does not serve is replaced
+  whole with `(withheld: names a domain outside this project)`. Any run of letters, digits and
+  `_.*-` that has a dot and a label starting with a letter counts as a host, with punctuation at
+  its ends ignored (`..example.net`, `example.net_` and `example.net.1` all name `example.net`).
+  Caddy's ACME CA hosts (Let's Encrypt, its staging CA, ZeroSSL, and their issuer keys) and
+  `_acme-challenge.<a name the project serves, or its wildcard's base>` are allowed; a name under
+  the project's wildcard host counts as its own under the rule below. Each text is cut at 2000 characters,
+  ending ` (cut)`.
 - Entries naming no domain, other loggers and lines that are not JSON are dropped; the summary
   line counts them, and never shows them.
 
@@ -723,8 +736,9 @@ Caddy's retry notices ("will retry", with the attempt number) name no domain, so
 shown; the failure before each retry ("could not get certificate from issuer") is. At most the
 newest 500 entries are shown, and the summary says how many older ones were left out. `--since`
 takes `30m`, `6h` or `7d` (at most `90d`, though docker keeps only 5 files of 50 MB of Caddy's
-output). More than 16 MiB of runtime log in the window is refused with a request for a shorter
-window rather than cut. If docker cannot read the log (Caddy's container is gone, docker is not
+output). docker reads the whole window, the access log included, and boxmunge keeps only the
+runtime log, so the window is never shortened by a busy site. More than 16 MiB of runtime log in
+the window is refused with a request for a shorter window rather than cut. If docker cannot read the log (Caddy's container is gone, docker is not
 running) the command says so and exits 1. `--json` gives the action API's `project.tls_log`
 result; MCP has the `tls_log` tool.
 

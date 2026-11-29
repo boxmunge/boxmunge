@@ -6,7 +6,7 @@ import yaml
 
 from boxmunge.domain_index import (
     DAMAGED, DEPLOYED, EXACT, PRODUCTION, STAGING, UNREADABLE, WILDCARD, collect, lookup,
-    normalise,
+    normalise, serves, wildcard_trusted,
 )
 from boxmunge.paths import BoxPaths
 from boxmunge.staged_release import release_dir, slot_dir
@@ -104,3 +104,17 @@ def test_lookalikes_never_match(paths) -> None:
     index = collect(paths)
     for name in ("myexample.com", "example.com.evil.net", "www.example.com", "example.co"):
         assert lookup(index, name) == [], name
+
+
+def test_a_wildcard_serves_only_while_every_other_project_is_known(paths) -> None:
+    deploy(paths, "wild", ["*.example.com"])
+    deploy(paths, "api", ["api.example.com"])
+    index = collect(paths)
+    assert wildcard_trusted(index) and serves(index, "wild", "x.example.com")
+    assert not serves(index, "wild", "api.example.com") and serves(index, "api", "api.example.com")
+    (paths.projects / "api" / "manifest.yml").unlink()
+    paths.project_deploy_state("api").write_text("{}")
+    index = collect(paths)
+    assert not wildcard_trusted(index) and wildcard_trusted(index, "api")
+    assert not serves(index, "wild", "x.example.com")
+    assert serves(index, "wild", "*.example.com")   # its own exact name still is

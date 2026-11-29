@@ -13,7 +13,8 @@ serve nothing and are not listed.
 
 Lookup compares names lowercased with one trailing dot removed. An exact
 host beats a wildcard host; a wildcard `*.example.com` matches a name one
-label below it, as Caddy does.
+label below it, as Caddy does. A wildcard answer stands only while every
+other project's domains are known (wildcard_trusted).
 """
 from __future__ import annotations
 
@@ -121,6 +122,23 @@ def lookup(index: list[ProjectDomains], name: str) -> list[Match]:
         return exact
     return [Match(d, WILDCARD) for d in domains
             if d.wildcard and _under_wildcard(wanted, normalise(d.name))]
+
+
+def wildcard_trusted(index: list[ProjectDomains], project: str | None = None) -> bool:
+    """Whether a wildcard match can stand: every project's domains but
+    *project*'s are known. A project whose manifest (or staged manifest)
+    cannot be read is still served by Caddy from its site file, and one of
+    its unknown exact hosts would beat the wildcard."""
+    return all(p.problem is None for p in index if p.project != project)
+
+
+def serves(index: list[ProjectDomains], project: str, name: str) -> bool:
+    """Whether *project* serves *name*: an exact host of its, or one of its
+    wildcard hosts when nothing can beat it (wildcard_trusted)."""
+    matches = lookup(index, name)
+    if not any(m.domain.project == project for m in matches):
+        return False
+    return matches[0].via == EXACT or wildcard_trusted(index, project)
 
 
 def unreadable_projects(index: list[ProjectDomains]) -> list[str]:

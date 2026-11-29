@@ -27,4 +27,9 @@ class FixtureHost:
         return "".join(f"{line}\n" for line in lines[-tail:])
 
     def caddy_runtime_log(self, since_minutes: int) -> str:
-        return (self._dev / "caddy.log").read_text()
+        """As LiveHost: a log that cannot be read is a DockerError."""
+        from boxmunge.docker import DockerError
+        try:
+            return (self._dev / "caddy.log").read_text()
+        except OSError as e:
+            raise DockerError(f"the fixture has no Caddy log: {e}") from e

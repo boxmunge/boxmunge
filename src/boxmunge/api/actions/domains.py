@@ -17,7 +17,7 @@ from boxmunge.api.timefmt import TIMESTAMP
 from boxmunge.docker import DockerError
 from boxmunge.domain_index import (
     ENVIRONMENTS, EXACT, STATES, WILDCARD, ProjectDomains, collect, lookup, normalise,
-    project_entry, unreadable_projects,
+    project_entry, serves, unreadable_projects, wildcard_trusted,
 )
 from boxmunge.tls_log import ENTRIES_MAX, project_tls_log
 
@@ -89,6 +89,14 @@ def _domain_lookup(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]
     if not matches:
         raise ActionError(ErrorCode.NOT_FOUND, f"No project on this box serves {domain}."
                           + _unreadable_note(unreadable))
+    if matches[0].via == WILDCARD and not wildcard_trusted(index):
+        # One of those projects may serve it exactly, which beats the wildcard.
+        raise ActionError(ErrorCode.CONFLICT,
+                          f"{domain} matches only the wildcard host "
+                          f"{matches[0].domain.name}, and the domains of "
+                          f"{', '.join(unreadable)} could not all be read (domains.list says "
+                          f"why); one of them may serve {domain} exactly, which would win. "
+                          f"Fix those projects, then ask again.")
     return {"domain": domain, "unreadable": unreadable, "matches": [
         {"project": m.domain.project, "environment": m.domain.environment,
          "host": m.domain.name, "via": m.via} for m in matches]}
@@ -121,6 +129,13 @@ def _tls_log(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
         if not any(m.domain.project == name for m in lookup(index, domain)):
             raise ActionError(ErrorCode.INVALID_PARAMS,
                               f"{domain} is not one of {name}'s domains.")
+        if not serves(index, name, domain):
+            raise ActionError(ErrorCode.CONFLICT,
+                              f"{domain} reaches {name} only through its wildcard host, and "
+                              f"another project's domains could not all be read (see: "
+                              f"domains), so a project serving {domain} exactly cannot be "
+                              f"ruled out. Ask with one of {name}'s own hosts, or fix that "
+                              f"project first.")
     try:
         text = ctx.host.caddy_runtime_log(minutes)
     except DockerError as e:
@@ -128,7 +143,19 @@ def _tls_log(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
                           f"Caddy's log could not be read: {e}") from e
     log = project_tls_log(text, entry, index, domain)
     return {"project": name, "domain": domain, "since": since, "entries": log.entries,
-            "omitted": log.omitted, "filtered": log.filtered}
+            "omitted": log.omitted, "filtered": log.filtered, "warning": _warning(entry, index)}
+
+
+def _warning(entry: ProjectDomains, index: list[ProjectDomains]) -> str | None:
+    """What the caller should know is missing from this log, or None."""
+    notes = []
+    if entry.problem is not None:
+        notes.append(f"Some of {entry.project}'s domains are unknown, so their entries are "
+                     f"not shown: {entry.problem}")
+    if any(d.wildcard for d in entry.domains) and not wildcard_trusted(index, entry.project):
+        notes.append("Another project's domains could not all be read, so handshakes for "
+                     "names under this project's wildcard hosts are not shown.")
+    return " ".join(notes) or None
 
 
 DOMAINS_PARAMS = obj({"project": PROJECT_PARAM}, optional=("project",))
@@ -152,6 +179,8 @@ TLS_RESULT = obj({
                 f"{ENTRIES_MAX} are returned."},
     "filtered": {**INTEGER, "description": "Log lines read that are not this project's "
                  "TLS entries (other projects, other loggers, no domain)."},
+    "warning": {"type": ["string", "null"],
+                "description": "Why some of the project's entries cannot be shown, or null."},
 })
 
 ACTIONS = (

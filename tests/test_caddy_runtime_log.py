@@ -24,11 +24,13 @@ def _fake(monkeypatch, *, returncode: int = 0, stderr: str = "", raises=None) ->
     return calls
 
 
-def test_reads_only_stderr_bounded_by_window_lines_and_bytes(monkeypatch) -> None:
+def test_reads_only_stderr_bounded_by_window_and_bytes(monkeypatch) -> None:
     calls = _fake(monkeypatch, stderr='{"logger":"tls.obtain"}\n')
     assert read_caddy_runtime_log(90) == '{"logger":"tls.obtain"}\n'
     [(cmd, kwargs)] = calls
-    assert cmd == ["docker", "logs", "--since=90m", "--tail=200000", "boxmunge-caddy"]
+    # No --tail: it counts the access log on stdout too, and would shorten
+    # the window unseen.
+    assert cmd == ["docker", "logs", "--since=90m", "boxmunge-caddy"]
     assert kwargs["stdout"] is subprocess.DEVNULL and kwargs["stderr"] is subprocess.PIPE
     assert kwargs["keep"] == kwargs["budget"] == RUNTIME_LOG_BYTES
     assert kwargs["env"]["PATH"].startswith("/usr/local/sbin")
@@ -36,7 +38,7 @@ def test_reads_only_stderr_bounded_by_window_lines_and_bytes(monkeypatch) -> Non
 
 @pytest.mark.parametrize("raises, says", [
     (FileNotFoundError("docker"), "docker is not available here"),
-    (subprocess.TimeoutExpired(["docker"], 60), "did not finish within 60 s"),
+    (subprocess.TimeoutExpired(["docker"], 120), "did not finish within 120 s"),
     (OutputBudgetExceeded(["docker"], "stderr", RUNTIME_LOG_BYTES),
      "more than 16 MiB of runtime log in the last 30 minutes; ask for a shorter window"),
     (OutputNotClosed(["docker"], "stderr"), "left stderr open"),
@@ -54,10 +56,21 @@ def test_a_failed_docker_logs_shows_dockers_error(monkeypatch) -> None:
         read_caddy_runtime_log(30)
 
 
-def test_a_failure_never_echoes_caddys_own_lines(monkeypatch) -> None:
-    _fake(monkeypatch, returncode=1,
-          stderr='{"logger":"tls.obtain","identifier":"other-project.example.com"}\n')
+@pytest.mark.parametrize("last", [
+    '{"logger":"tls.obtain","identifier":"other-project.example.com"}',
+    "Error: other-project.example.com: no solvers",
+    "panic: other-project.example.com",
+], ids=["json", "error-prefixed", "panic"])
+def test_a_failure_never_echoes_caddys_own_lines(monkeypatch, last) -> None:
+    _fake(monkeypatch, returncode=1, stderr=f"{last}\n")
     with pytest.raises(DockerError) as excinfo:
         read_caddy_runtime_log(30)
     assert "other-project" not in str(excinfo.value)
-    assert "ended in Caddy log lines" in str(excinfo.value)
+    assert "exit 1" in str(excinfo.value) and "not docker's own message" in str(excinfo.value)
+
+
+def test_the_fixture_host_reports_a_missing_log_as_a_docker_error(tmp_path) -> None:
+    from boxmunge.api.dev.fixture_host import FixtureHost
+    from boxmunge.paths import BoxPaths
+    with pytest.raises(DockerError, match="no Caddy log"):
+        FixtureHost(BoxPaths(tmp_path)).caddy_runtime_log(60)

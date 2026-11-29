@@ -31,6 +31,17 @@ def _line(entry: dict[str, Any]) -> str:
             + "".join(f"\n    {d}" for d in details))
 
 
+def _print_text(log: dict[str, Any], project: str) -> None:
+    for entry in log["entries"]:
+        print(_line(entry))
+    scope = log["domain"] or f"{project}'s domains"
+    shown = len(log["entries"])
+    older = f" ({log['omitted']} older ones not shown)" if log["omitted"] else ""
+    print(f"{shown} TLS entr{'y' if shown == 1 else 'ies'} for {scope} in the last "
+          f"{log['since']}{older}; {log['filtered']} other log line(s) filtered out "
+          f"(other projects' domains, other loggers, entries naming no domain).")
+
+
 def run_tls_log(paths: BoxPaths, project: str, *, domain: str | None, since: str | None,
                 as_json: bool) -> int:
     from boxmunge.api.result import ActionError
@@ -45,15 +56,10 @@ def run_tls_log(paths: BoxPaths, project: str, *, domain: str | None, since: str
         fail(e)
     if as_json:
         print(json.dumps(log, indent=2))
-        return 0
-    for entry in log["entries"]:
-        print(_line(entry))
-    scope = log["domain"] or f"{project}'s domains"
-    shown = len(log["entries"])
-    older = f" ({log['omitted']} older ones not shown)" if log["omitted"] else ""
-    print(f"{shown} TLS entr{'y' if shown == 1 else 'ies'} for {scope} in the last "
-          f"{log['since']}{older}; {log['filtered']} other log line(s) filtered out "
-          f"(other projects' domains, other loggers, entries naming no domain).")
+    else:
+        _print_text(log, project)
+    if log["warning"] is not None:
+        print(f"WARNING: {log['warning']}", file=sys.stderr)
     return 0
 
 
