@@ -12,9 +12,18 @@ to a pull, or to "unverified is fine".
 Arguments go to cosign as an argv list (never a shell), and only after
 validation: the repository must be canonical and inside the identity's
 `match_prefix`, the digest a lowercase sha256. Bad input is a caller bug and
-raises ValueError before cosign runs. Environment variables that redirect
-cosign's trust roots or signature lookup (SIGSTORE_*, COSIGN_*, TUF_*) are
-removed from the child's environment.
+raises ValueError before cosign runs. Subject regexps use RE2 syntax only
+(what cosign's Go regexp accepts); constructs Python and RE2 read differently
+are refused.
+
+cosign's environment is an allowlist, never inherited: a fixed PATH, the
+standard proxy variables when set, and TUF_ROOT, HOME and DOCKER_CONFIG from
+verify_image's own arguments. HOME is the TUF root, so nothing cosign or
+sigstore falls back to (~/.sigstore/root, ~/.docker) lands in the caller's
+home. The caller must pass a root-owned, boxmunge-managed TUF root that the
+installer initialised with `cosign initialize`; this module does not create
+it. A SIGSTORE_*, COSIGN_*, TUF_ROOT, HOME or DOCKER_CONFIG in the caller's
+environment never reaches cosign.
 """
 from __future__ import annotations
 
@@ -23,12 +32,15 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
 COSIGN = "/usr/local/bin/cosign"
 VERIFY_TIMEOUT_SECONDS = 120
+SUBJECT_REGEXP_MAX = 512
 
-_SCRUBBED_ENV_PREFIXES = ("SIGSTORE_", "COSIGN_", "TUF_")
+_CHILD_PATH = "/usr/local/bin:/usr/bin:/bin"
+_PROXY_VARS = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # A registry host: localhost or a dotted lowercase name, optionally a port.
@@ -54,7 +66,7 @@ def _canonical_problem(value: str, *, prefix: bool) -> str | None:
     host, _, path = value.partition("/")
     if host in _HUB_ALIASES:
         return f"{host} is an alias of docker.io; use docker.io"
-    if host == "docker.io" and "/" not in path.rstrip("/"):
+    if host == "docker.io" and not prefix and "/" not in path:
         return "a Docker Hub repository is docker.io/<namespace>/<name> (library/ for official images)"
     return None
 
@@ -64,7 +76,12 @@ def _anchoring_problem(pattern: str) -> str | None:
 
     Refuses a top-level `|` (`^a|b$` matches any string ending in b), inline
     flag groups such as `(?m)` (which turn ^ and $ into line anchors), an
-    escaped final `\\$`, and an empty body."""
+    escaped final `\\$`, and an empty body. Also refuses what RE2 (cosign's
+    Go regexp) reads differently from Python, or rejects: lookarounds and
+    other `(?` groups, backreferences and octal escapes (`\\1`), `\\A`,
+    `\\Z`, `\\z`, and `{,n}` quantifiers."""
+    if len(pattern) > SUBJECT_REGEXP_MAX:
+        return f"is longer than {SUBJECT_REGEXP_MAX} characters"
     if len(pattern) < 3 or not pattern.startswith("^") or not pattern.endswith("$"):
         return "must be anchored as ^...$ with a non-empty body"
     depth, in_class, escaped = 0, False, False
@@ -74,6 +91,8 @@ def _anchoring_problem(pattern: str) -> str | None:
         ch = pattern[i]
         if escaped:
             escaped = False
+            if ch.isdigit() or ch in "AZz":
+                return f"uses \\{ch}, which RE2 and Python read differently; RE2 syntax only"
         elif ch == "\\":
             escaped = True
         elif in_class:
@@ -82,6 +101,8 @@ def _anchoring_problem(pattern: str) -> str | None:
                 in_class = False
         elif ch == "[":
             in_class, class_start = True, i + 1
+        elif ch == "{" and pattern.startswith("{,", i):
+            return "uses a {,n} quantifier, which RE2 reads as literal text; write {0,n}"
         elif ch == "(":
             if pattern.startswith("(?", i) and not pattern.startswith("(?:", i):
                 return "inline flags and special groups are refused; use (?:...) to group"
@@ -132,13 +153,40 @@ class Identity:
         return repository == self.match_prefix
 
 
+def _hub_canonical(reference: str) -> str:
+    """A repository reference in the canonical form: Docker Hub aliases and
+    the implicit library/ namespace normalised to docker.io/library/<name>."""
+    host, _, path = reference.partition("/")
+    if host in _HUB_ALIASES or host == "docker.io":
+        return f"docker.io/{path if '/' in path else 'library/' + path}"
+    return reference
+
+
+def _child_env(tuf_root: Path, docker_config: Path | None) -> dict[str, str]:
+    env = {"PATH": _CHILD_PATH, "TUF_ROOT": str(tuf_root), "HOME": str(tuf_root)}
+    if docker_config is not None:
+        env["DOCKER_CONFIG"] = str(docker_config)
+    env.update({k: os.environ[k] for k in _PROXY_VARS if k in os.environ})
+    return env
+
+
+def _check_dir(label: str, path: Path, ref: str) -> None:
+    if not isinstance(path, Path) or not path.is_absolute() or not path.is_dir():
+        raise VerifyError(f"cannot verify {ref}: the {label} {path} is not an existing absolute "
+                          "directory")
+
+
 def verify_image(repository: str, digest: str, identity: Identity, *,
+                 tuf_root: Path, docker_config: Path | None,
                  timeout: float = VERIFY_TIMEOUT_SECONDS) -> None:
     """Verify `<repository>@<digest>` was keyless-signed by `identity`.
 
-    Returns None on success; raises VerifyError on any verification failure
-    and ValueError (before cosign runs) on a ref that is not a canonical
-    repository at a sha256 digest, or one outside the identity's prefix."""
+    `tuf_root` is the boxmunge-managed sigstore TUF root (also cosign's HOME);
+    `docker_config` the registry credentials directory, or None for anonymous
+    access. Returns None on success; raises VerifyError on any verification
+    failure and ValueError (before cosign runs) on a ref that is not a
+    canonical repository at a sha256 digest, or one outside the identity's
+    prefix."""
     problem = _canonical_problem(repository, prefix=False)
     if problem is not None:
         raise ValueError(f"cannot verify {repository!r}: {problem}")
@@ -149,14 +197,17 @@ def verify_image(repository: str, digest: str, identity: Identity, *,
         raise ValueError(f"cannot verify {repository} with an identity whose match_prefix "
                          f"is {identity.match_prefix}")
     ref = f"{repository}@{digest}"
+    _check_dir("TUF root", tuf_root, ref)
+    if docker_config is not None:
+        _check_dir("Docker config directory", docker_config, ref)
     argv = [COSIGN, "verify",
             "--certificate-oidc-issuer", identity.issuer,
             "--certificate-identity-regexp", identity.subject_regexp,
             ref]
-    env = {k: v for k, v in os.environ.items() if not k.startswith(_SCRUBBED_ENV_PREFIXES)}
     try:
         result = subprocess.run(argv, capture_output=True, text=True, errors="replace",
-                                timeout=timeout, check=False, env=env)
+                                timeout=timeout, check=False,
+                                env=_child_env(tuf_root, docker_config))
     except subprocess.TimeoutExpired:
         raise VerifyError(f"cosign verify {ref} timed out after {timeout} seconds") from None
     except OSError as exc:
@@ -165,13 +216,14 @@ def verify_image(repository: str, digest: str, identity: Identity, *,
     if result.returncode != 0:
         stderr = result.stderr.strip() or "(no output on stderr)"
         raise VerifyError(f"cosign verify {ref} failed (exit {result.returncode}): {stderr}")
-    _check_output(ref, digest, identity, result.stdout)
+    _check_output(ref, repository, digest, identity, result.stdout)
 
 
-def _check_output(ref: str, digest: str, identity: Identity, stdout: str) -> None:
+def _check_output(ref: str, repository: str, digest: str, identity: Identity,
+                  stdout: str) -> None:
     """Fail unless cosign's JSON lists at least one signature, and every one
-    it lists is on `digest`, from the issuer, with a subject the regexp
-    matches in full."""
+    it lists is for `repository` (compared canonically) at `digest`, from the
+    issuer, with a subject the regexp matches in full."""
     try:
         entries = json.loads(stdout)
     except ValueError:
@@ -184,6 +236,11 @@ def _check_output(ref: str, digest: str, identity: Identity, stdout: str) -> Non
         optional = entry.get("optional") if isinstance(entry, dict) else None
         if not isinstance(image, dict) or not isinstance(optional, dict):
             raise VerifyError(f"cosign verify {ref} exited 0 but a signature entry is malformed")
+        claimed = critical.get("identity")
+        reference = claimed.get("docker-reference") if isinstance(claimed, dict) else None
+        if not isinstance(reference, str) or _hub_canonical(reference) != repository:
+            raise VerifyError(f"cosign verify {ref} listed a signature whose docker-reference "
+                              f"{reference!r} is not {repository}")
         if image.get("docker-manifest-digest") != digest:
             raise VerifyError(f"cosign verify {ref} listed a signature for another digest "
                               f"({image.get('docker-manifest-digest')!r})")

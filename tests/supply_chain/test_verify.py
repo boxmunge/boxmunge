@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -23,9 +24,9 @@ SUBJECT_RE = r"^keyless@distroless\.iam\.gserviceaccount\.com$"
 IDENTITY = Identity(issuer=ISSUER, subject_regexp=SUBJECT_RE, match_prefix="gcr.io/distroless/")
 
 
-def _entry(digest=DIGEST, issuer=ISSUER, subject=SUBJECT) -> dict:
+def _entry(digest=DIGEST, issuer=ISSUER, subject=SUBJECT, reference=REPO) -> dict:
     """One verified signature, in cosign v2's `verify` output shape."""
-    return {"critical": {"identity": {"docker-reference": REPO},
+    return {"critical": {"identity": {"docker-reference": reference},
                          "image": {"docker-manifest-digest": digest},
                          "type": "cosign container image signature"},
             "optional": {"Issuer": issuer, "Subject": subject}}
@@ -47,6 +48,24 @@ class FakeRun:
 
 
 @pytest.fixture
+def tuf_root(tmp_path) -> Path:
+    root = tmp_path / "tuf"
+    root.mkdir()
+    return root
+
+
+def _verify(repository, digest, identity, **kw):
+    kw.setdefault("tuf_root", _verify.tuf_root)
+    kw.setdefault("docker_config", None)
+    return verify_image(repository, digest, identity, **kw)
+
+
+@pytest.fixture(autouse=True)
+def _default_tuf_root(tuf_root):
+    _verify.tuf_root = tuf_root
+
+
+@pytest.fixture
 def fake_run(monkeypatch):
     def install(**kw) -> FakeRun:
         fake = FakeRun(**kw)
@@ -59,7 +78,7 @@ def fake_run(monkeypatch):
 
 def test_argv_exact(fake_run):
     fake = fake_run()
-    verify_image(REPO, DIGEST, IDENTITY)
+    _verify(REPO, DIGEST, IDENTITY)
     args, kwargs = fake.calls[0]
     assert args == ["/usr/local/bin/cosign", "verify",
                     "--certificate-oidc-issuer", ISSUER,
@@ -73,20 +92,68 @@ def test_argv_exact(fake_run):
 
 def test_timeout_is_passed_through(fake_run):
     fake = fake_run()
-    verify_image(REPO, DIGEST, IDENTITY, timeout=7)
+    _verify(REPO, DIGEST, IDENTITY, timeout=7)
     assert fake.calls[0][1]["timeout"] == 7
 
 
-def test_trust_root_overrides_are_scrubbed_from_the_environment(fake_run, monkeypatch):
-    monkeypatch.setenv("SIGSTORE_ROOT_FILE", "/tmp/evil-root.pem")
-    monkeypatch.setenv("COSIGN_REPOSITORY", "evil.example.com/sigs")
-    monkeypatch.setenv("TUF_ROOT", "/tmp/evil-tuf")
-    monkeypatch.setenv("HOME", "/home/deploy")
+_PARENT_ENV = {
+    "SIGSTORE_ROOT_FILE": "/tmp/evil-root.pem", "SIGSTORE_REKOR_PUBLIC_KEY": "/tmp/k",
+    "COSIGN_REPOSITORY": "evil.example.com/sigs", "COSIGN_EXPERIMENTAL": "1",
+    "TUF_ROOT": "/tmp/evil-tuf", "HOME": "/home/attacker", "DOCKER_CONFIG": "/tmp/evil-docker",
+    "PATH": "/tmp/evil-bin:/usr/bin", "LD_PRELOAD": "/tmp/evil.so", "SSL_CERT_FILE": "/tmp/ca",
+}
+
+
+def test_child_env_is_exactly_the_allowlist(fake_run, monkeypatch, tuf_root):
+    for key, value in _PARENT_ENV.items():
+        monkeypatch.setenv(key, value)
+    for key in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"):
+        monkeypatch.delenv(key, raising=False)
     fake = fake_run()
-    verify_image(REPO, DIGEST, IDENTITY)
+    _verify(REPO, DIGEST, IDENTITY)
     env = fake.calls[0][1]["env"]
-    assert not [k for k in env if k.startswith(("SIGSTORE_", "COSIGN_", "TUF_"))]
-    assert env["HOME"] == "/home/deploy"
+    assert env == {"PATH": "/usr/local/bin:/usr/bin:/bin",
+                   "TUF_ROOT": str(tuf_root), "HOME": str(tuf_root)}
+
+
+def test_docker_config_and_proxies_are_passed_only_as_given(fake_run, monkeypatch, tuf_root,
+                                                             tmp_path):
+    for key, value in _PARENT_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.com:3128")
+    monkeypatch.setenv("no_proxy", "localhost")
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    docker_config = tmp_path / "docker"
+    docker_config.mkdir()
+    fake = fake_run()
+    _verify(REPO, DIGEST, IDENTITY, docker_config=docker_config)
+    env = fake.calls[0][1]["env"]
+    assert env == {"PATH": "/usr/local/bin:/usr/bin:/bin", "TUF_ROOT": str(tuf_root),
+                   "HOME": str(tuf_root), "DOCKER_CONFIG": str(docker_config),
+                   "HTTPS_PROXY": "http://proxy.example.com:3128", "no_proxy": "localhost"}
+
+
+def test_tuf_root_and_docker_config_are_required_keywords():
+    with pytest.raises(TypeError):
+        verify_image(REPO, DIGEST, IDENTITY)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("bad", ["relative/tuf", "missing"])
+def test_tuf_root_must_be_an_existing_absolute_directory(fake_run, tmp_path, bad):
+    fake = fake_run()
+    root = Path(bad) if bad.startswith("relative") else tmp_path / "missing"
+    with pytest.raises(VerifyError, match="TUF root"):
+        _verify(REPO, DIGEST, IDENTITY, tuf_root=root)
+    assert fake.calls == []
+
+
+def test_docker_config_must_be_an_existing_absolute_directory(fake_run, tmp_path):
+    fake = fake_run()
+    with pytest.raises(VerifyError, match="Docker config"):
+        _verify(REPO, DIGEST, IDENTITY, docker_config=tmp_path / "absent")
+    with pytest.raises(VerifyError, match="Docker config"):
+        _verify(REPO, DIGEST, IDENTITY, docker_config=Path("rel"))
+    assert fake.calls == []
 
 
 def test_nonzero_exit_raises_with_stderr(fake_run):
@@ -94,7 +161,7 @@ def test_nonzero_exit_raises_with_stderr(fake_run):
               "what was in the certificate")
     fake_run(returncode=12, stdout="", stderr=stderr + "\n")
     with pytest.raises(VerifyError) as exc:
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
     assert stderr in str(exc.value)
     assert f"{REPO}@{DIGEST}" in str(exc.value)
 
@@ -102,31 +169,31 @@ def test_nonzero_exit_raises_with_stderr(fake_run):
 def test_unsigned_image_raises(fake_run):
     fake_run(returncode=10, stdout="", stderr="Error: no signatures found\n")
     with pytest.raises(VerifyError, match="no signatures found"):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 def test_nonzero_exit_with_valid_looking_output_still_raises(fake_run):
     fake_run(returncode=1, stderr="boom")
     with pytest.raises(VerifyError, match="boom"):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 def test_cosign_missing_raises_verify_error(fake_run):
     fake_run(raises=FileNotFoundError(2, "No such file or directory", COSIGN))
     with pytest.raises(VerifyError, match="/usr/local/bin/cosign"):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 def test_cosign_not_executable_raises_verify_error(fake_run):
     fake_run(raises=PermissionError(13, "Permission denied", COSIGN))
     with pytest.raises(VerifyError, match="/usr/local/bin/cosign"):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 def test_timeout_raises_verify_error(fake_run):
     fake_run(raises=subprocess.TimeoutExpired(cmd=[COSIGN], timeout=120))
     with pytest.raises(VerifyError, match="120"):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 # --- a zero exit is not enough: the output must confirm what was asked -----
@@ -140,37 +207,64 @@ def test_timeout_raises_verify_error(fake_run):
 def test_malformed_output_on_success_raises(fake_run, stdout):
     fake_run(stdout=stdout)
     with pytest.raises(VerifyError):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 def test_output_for_another_digest_raises(fake_run):
     fake_run(stdout=json.dumps([_entry(digest="sha256:" + "b" * 64)]))
     with pytest.raises(VerifyError, match="digest"):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 def test_output_with_wrong_issuer_raises(fake_run):
     fake_run(stdout=json.dumps([_entry(issuer="https://token.actions.githubusercontent.com")]))
     with pytest.raises(VerifyError, match="issuer"):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 def test_output_with_wrong_subject_raises(fake_run):
     fake_run(stdout=json.dumps([_entry(subject="attacker@example.com")]))
     with pytest.raises(VerifyError, match="subject"):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 def test_subject_must_match_in_full_not_by_prefix(fake_run):
     fake_run(stdout=json.dumps([_entry(subject=SUBJECT + "\n")]))
     with pytest.raises(VerifyError, match="subject"):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
+
+
+@pytest.mark.parametrize("reference", [
+    "gcr.io/distroless/static-debian12", "ghcr.io/attacker/static", "", None, 7,
+])
+def test_output_for_another_repository_raises(fake_run, reference):
+    fake_run(stdout=json.dumps([_entry(reference=reference)]))
+    with pytest.raises(VerifyError, match="docker-reference"):
+        _verify(REPO, DIGEST, IDENTITY)
+
+
+def test_output_without_identity_raises(fake_run):
+    entry = _entry()
+    del entry["critical"]["identity"]
+    fake_run(stdout=json.dumps([entry]))
+    with pytest.raises(VerifyError):
+        _verify(REPO, DIGEST, IDENTITY)
+
+
+@pytest.mark.parametrize("reference", [
+    "docker.io/library/postgres", "index.docker.io/library/postgres", "docker.io/postgres",
+    "registry-1.docker.io/library/postgres",
+])
+def test_docker_hub_reference_compares_canonically(fake_run, reference):
+    hub = Identity(issuer=ISSUER, subject_regexp=SUBJECT_RE, match_prefix="docker.io/library/")
+    fake_run(stdout=json.dumps([_entry(reference=reference)]))
+    _verify("docker.io/library/postgres", DIGEST, hub)
 
 
 def test_one_bad_signature_among_good_ones_raises(fake_run):
     fake_run(stdout=json.dumps([_entry(), _entry(subject="attacker@example.com")]))
     with pytest.raises(VerifyError):
-        verify_image(REPO, DIGEST, IDENTITY)
+        _verify(REPO, DIGEST, IDENTITY)
 
 
 # --- refs: only a canonical repository at a sha256 digest -------------------
@@ -190,30 +284,30 @@ def test_one_bad_signature_among_good_ones_raises(fake_run):
 def test_never_verifies_a_tag(fake_run, repository, digest):
     fake = fake_run()
     with pytest.raises(ValueError):
-        verify_image(repository, digest, IDENTITY)
+        _verify(repository, digest, IDENTITY)
     assert fake.calls == []
 
 
 def test_repository_outside_the_identity_prefix_is_refused(fake_run):
     fake = fake_run()
     with pytest.raises(ValueError, match="match_prefix"):
-        verify_image("ghcr.io/attacker/static", DIGEST, IDENTITY)
+        _verify("ghcr.io/attacker/static", DIGEST, IDENTITY)
     assert fake.calls == []
 
 
 def test_prefix_matches_whole_path_segments_only(fake_run):
     fake = fake_run()
     with pytest.raises(ValueError):
-        verify_image("gcr.io/distroless-evil/static", DIGEST, IDENTITY)
+        _verify("gcr.io/distroless-evil/static", DIGEST, IDENTITY)
     assert fake.calls == []
 
 
 def test_full_repository_prefix_matches_only_itself(fake_run):
     fake = fake_run()
     exact = Identity(issuer=ISSUER, subject_regexp=SUBJECT_RE, match_prefix=REPO)
-    verify_image(REPO, DIGEST, exact)
+    _verify(REPO, DIGEST, exact)
     with pytest.raises(ValueError):
-        verify_image(REPO + "-debug", DIGEST, exact)
+        _verify(REPO + "-debug", DIGEST, exact)
     assert len(fake.calls) == 1
 
 
@@ -233,6 +327,21 @@ def test_full_repository_prefix_matches_only_itself(fake_run):
 def test_unanchored_regexp_refused(regexp):
     with pytest.raises(ValueError):
         Identity(issuer=ISSUER, subject_regexp=regexp, match_prefix="gcr.io/distroless/")
+
+
+@pytest.mark.parametrize("regexp", [
+    r"^a{,3}$", r"^a\Z$", r"^\Aa$", r"^a\z$", r"^(?=a)a$", r"^(?!b)a$", r"^(?<=a)b$",
+    r"^(?<!a)b$", r"^(a)\1$", r"^(?:a)\2$", r"^[\1]$", r"^(?P<n>a)$", r"^(?P=n)$",
+])
+def test_re2_divergent_constructs_refused(regexp):
+    with pytest.raises(ValueError):
+        Identity(issuer=ISSUER, subject_regexp=regexp, match_prefix="ghcr.io/x/")
+
+
+def test_overlong_regexp_refused():
+    Identity(issuer=ISSUER, subject_regexp="^" + "a" * 510 + "$", match_prefix="ghcr.io/x/")
+    with pytest.raises(ValueError, match="512"):
+        Identity(issuer=ISSUER, subject_regexp="^" + "a" * 511 + "$", match_prefix="ghcr.io/x/")
 
 
 def test_anchored_alternation_inside_a_group_is_accepted():
@@ -256,6 +365,7 @@ def test_issuer_must_be_https(issuer):
 
 @pytest.mark.parametrize("prefix", [
     "gcr.io/distroless/", "gcr.io/distroless/static-debian13", "ghcr.io/x/",
+    "docker.io/bitnami/", "docker.io/library/",
     "docker.io/library/postgres", "localhost:5000/team/", "registry.example.com:443/a/b",
 ])
 def test_canonical_prefix_accepted(prefix):
