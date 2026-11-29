@@ -22,6 +22,12 @@ def _index(steps: list[dict], needle: str) -> int:
     return hits[0]
 
 
+def test_sbom_listed_in_signed_sums():
+    run = next(s for s in _jobs()['publish']['steps'] if 'cosign sign-blob' in (s.get('run') or ''))['run']
+    assert re.search(r'sha256sum [^>\n]*\bsbom\.json\b[^>\n]*> SHA256SUMS', run)
+    assert '--ignore-missing SHA256SUMS' in run
+
+
 def test_publish_job_builds_and_signs_upgrade_notes():
     jobs = _jobs()
     steps = jobs["publish"]["steps"]
@@ -32,7 +38,7 @@ def test_publish_job_builds_and_signs_upgrade_notes():
     assert '--tag "$GITHUB_REF_NAME"' in run and "--out dist/upgrade-notes.json" in run
     sums = re.search(r"sha256sum ([^>\n]+)> SHA256SUMS", steps[sign]["run"])
     assert sums and sums.group(1).split() == [
-        "boxmunge-install.sh", "boxmunge-*.tar.gz", "upgrade-notes.json"]
+        "boxmunge-install.sh", "boxmunge-*.tar.gz", "upgrade-notes.json", "sbom.json"]
     create = next(s for s in steps if "action-gh-release" in (s.get("uses") or ""))
     assert "dist/upgrade-notes.json" in create["with"]["files"].split()
     assert all(BUILD_NOTES not in (s.get("run") or "") for s in jobs["build"]["steps"]), \

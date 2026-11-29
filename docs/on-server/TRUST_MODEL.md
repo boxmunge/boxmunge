@@ -606,7 +606,7 @@ compromise of any single one cannot silently propagate.
 
 8. **Artifact signing.** The workflow calls `cosign sign-blob --yes` on
    `SHA256SUMS` (which itself covers the install script, every
-   tarball and `upgrade-notes.json`) and on `boxmunge-install.sh`. Keyless signing produces a
+   tarball, `upgrade-notes.json` and `sbom.json`) and on `boxmunge-install.sh`. Keyless signing produces a
    Fulcio certificate proving the signature was produced by this exact
    workflow on this exact tag, with the OIDC issuer being GitHub
    Actions. The signature is published as `SHA256SUMS.sig` +
@@ -618,7 +618,8 @@ compromise of any single one cannot silently propagate.
 
 9. **Release publication.** `softprops/action-gh-release` (SHA-pinned)
    attaches the install script, the tarball(s), `SHA256SUMS`, the
-   cosign signature and cert, the SBOM and `upgrade-notes.json` to a
+   cosign signature and cert, the SBOM (attached and listed in the signed
+   `SHA256SUMS`) and `upgrade-notes.json` to a
    draft GitHub release
    (every file is required). The draft's title and notes are checked
    against the release's class in `releases.json`, then it is published.

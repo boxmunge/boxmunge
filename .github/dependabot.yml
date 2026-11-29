@@ -7,6 +7,8 @@
 #                    re-locked by hand: `make relock`, docs/DEVELOPMENT.md)
 #   - github-actions: SHA-pinned actions in workflow files
 #   - docker:        digest-pinned base images in every Dockerfile
+#   - docker-compose: digest-pinned images in caddy/floor/compose.yml (the
+#                    fresh-install Caddy seed) and canary/compose.yml
 #
 # Dependabot is the routine path that updates these pins, except the runtime
 # locks above. Other manual edits are allowed but should be rare and flagged
@@ -85,4 +87,19 @@ updates:
       # Python moves with the server's requires-python, by hand.
       - dependency-name: python
         versions: [">=3.14"]
+    open-pull-requests-limit: 5
+
+  # Container images pinned by digest in compose files (the Caddy fresh-install
+  # seed and the canary's Postgres)
+  - package-ecosystem: docker-compose
+    directories:
+      - "/caddy/floor"
+      - "/canary"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      compose-images-minor-and-patch:
+        update-types: [minor, patch]
     open-pull-requests-limit: 5
