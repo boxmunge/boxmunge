@@ -64,6 +64,24 @@ class TestAssemble:
         assert names["rclone"] == re.search(r"^ARG RCLONE_VERSION=(\S+)", dockerfile, re.M)[1]
         assert names["caddy"] == "2-alpine" and names["postgres"] == "16-alpine"
 
+    def test_sbom_names_caddy_and_postgres_by_digest(self):
+        bom = sbom.assemble(_python_bom(), BOX_REQUIREMENTS, REPO)
+        by_name = {c["name"]: c for c in bom["components"]}
+        for name, path in (("caddy", "caddy/floor/compose.yml"), ("postgres", "canary/compose.yml")):
+            digest = re.search(r"@sha256:([0-9a-f]{64})", (REPO / path).read_text())[1]
+            assert by_name[name]["hashes"] == [{"alg": "SHA-256", "content": digest}]
+            assert f"@sha256:{digest}" in by_name[name]["purl"]
+
+    def test_an_image_without_a_digest_is_refused(self, tmp_path):
+        for rel in ("system/Dockerfile", "pyproject.toml", "canary/compose.yml"):
+            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / rel).write_text((REPO / rel).read_text())
+        (tmp_path / "caddy/floor").mkdir(parents=True)
+        (tmp_path / "caddy/floor/compose.yml").write_text(
+            "services:\n  caddy:\n    image: caddy:2-alpine\n")
+        with pytest.raises(sbom.SbomError, match="digest"):
+            sbom.assemble(_python_bom(), BOX_REQUIREMENTS, tmp_path)
+
     def test_the_sbom_is_valid_cyclonedx(self):
         pytest.importorskip("cyclonedx", reason="requirements-dev.txt installs cyclonedx-bom")
         sbom.validate(sbom.assemble(_python_bom(), BOX_REQUIREMENTS, REPO))

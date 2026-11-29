@@ -1,0 +1,6 @@
+# Only the fresh-install seed for the Caddy image: the digest here is what the
+# release SBOM records for Caddy. Dependabot's docker-compose ecosystem bumps
+# it (see .github/dependabot.yml); do not edit the digest by hand.
+services:
+  caddy:
+    image: "caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"

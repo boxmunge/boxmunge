@@ -132,9 +132,11 @@ jobs:
       - name: Sign artifacts (cosign keyless)
         run: |
           # Compute checksums with bare filenames so consumers can verify
-          # by running `sha256sum -c SHA256SUMS` from any directory.
+          # by running `sha256sum -c --ignore-missing SHA256SUMS` from any
+          # directory (--ignore-missing: the release's other files are listed
+          # only when downloaded).
           # SHA256SUMS is computed FIRST so the signature covers it.
-          (cd dist && sha256sum boxmunge-install.sh boxmunge-*.tar.gz upgrade-notes.json > SHA256SUMS)
+          (cd dist && sha256sum boxmunge-install.sh boxmunge-*.tar.gz upgrade-notes.json sbom.json > SHA256SUMS)
           # Keyless sign SHA256SUMS — this is the signature the upgrade shim
           # verifies. Output BOTH .sig and .cert; keyless verify-blob needs
           # the certificate to chain to Fulcio + Rekor.

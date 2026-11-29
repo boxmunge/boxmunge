@@ -255,3 +255,22 @@ def test_dockerfile_base_image_is_digest_pinned(path: Path) -> None:
             f"{path}: FROM {ref!r} is not digest-pinned. Resolve the digest "
             f"and use FROM <image>:<tag>@sha256:<digest>."
         )
+
+
+_DIGEST_IMAGE = re.compile(r"image:\s*[\"']?[^\s\"'@]+:[^\s\"'@]+@sha256:[0-9a-f]{64}[\"']?\s*$", re.M)
+
+
+def test_floor_file_is_digest_pinned() -> None:
+    text = (REPO / "caddy" / "floor" / "compose.yml").read_text()
+    assert _DIGEST_IMAGE.search(text), "caddy/floor/compose.yml must pin caddy by digest"
+    assert "caddy:2-alpine@sha256:" in text
+
+
+def test_canary_postgres_digest_pinned() -> None:
+    text = (REPO / "canary" / "compose.yml").read_text()
+    assert "image: postgres:16-alpine@sha256:" in text and _DIGEST_IMAGE.search(text)
+
+
+def test_dependabot_watches_the_digest_pinned_compose_files() -> None:
+    (compose,) = [u for u in _dependabot_updates() if u["package-ecosystem"] == "docker-compose"]
+    assert set(compose["directories"]) == {"/caddy/floor", "/canary"}

@@ -9,8 +9,8 @@ hash-pinned REQUIREMENTS files the upgrade shim installs into a slot. It is
 refused unless its root component is boxmunge-server at pyproject.toml's
 version and it lists every pin of REQUIREMENTS at its pinned version. The
 platform components boxes run beside the package are added: age and rclone
-from system/Dockerfile, and the images of caddy/compose.yml and
-canary/compose.yml. The result is validated against the CycloneDX schema
+from system/Dockerfile, and the images of caddy/floor/compose.yml and
+canary/compose.yml, each by digest. The result is validated against the CycloneDX schema
 (cyclonedx-python-lib, from requirements-dev.txt) and written to --out.
 Exits 1 with an ERROR: line on any failure.
 """
@@ -27,8 +27,9 @@ REPO = Path(__file__).resolve().parents[1]
 PACKAGE = "boxmunge-server"
 _PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s\\;]+)")
 _ARG = r"^ARG {}_VERSION=(\S+)$"
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _IMAGE = re.compile(r"^\s*image:\s*[\"']?([^\s\"'#]+)", re.MULTILINE)
-PLATFORM_COMPOSE = ("caddy/compose.yml", "canary/compose.yml")
+PLATFORM_COMPOSE = ("caddy/floor/compose.yml", "canary/compose.yml")
 
 
 class SbomError(Exception):
@@ -71,12 +72,16 @@ def platform_components(repo: Path) -> list[dict]:
         if not images:
             raise SbomError(f"{compose} names no image")
         for image in images:
-            name, _, tag = image.partition(":")
+            ref, _, digest = image.partition("@")
+            name, _, tag = ref.partition(":")
             if not tag:
                 raise SbomError(f"{compose}: image {image} has no tag")
+            if not _DIGEST.fullmatch(digest):
+                raise SbomError(f"{compose}: image {image} is not pinned by sha256 digest")
             components.append({"type": "container", "bom-ref": f"platform:{name}:{tag}",
                                "name": name, "version": tag,
-                               "purl": f"pkg:docker/{name}@{tag}"})
+                               "hashes": [{"alg": "SHA-256", "content": digest[7:]}],
+                               "purl": f"pkg:docker/{name}@{digest}?tag={tag}"})
     return components
 
 
