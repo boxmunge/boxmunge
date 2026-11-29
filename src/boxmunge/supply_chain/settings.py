@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from boxmunge.security_overlay import SecurityValidationError
-
 COOLDOWN_DEFAULT_HOURS = 24
 COOLDOWN_MAX_HOURS = 72
 
@@ -46,17 +44,10 @@ def _kind(value: Any) -> str:
     return f"a {type(value).__name__}"
 
 
-def validate_cooldown(block: dict[str, Any] | None, context: str) -> None:
-    """Refuse a bad `cooldown_hours` in a security block."""
-    if block is None or "cooldown_hours" not in block:
-        return
-    problem = cooldown_problem(block["cooldown_hours"])
-    if problem is not None:
-        raise SecurityValidationError(f"{context}: {problem}")
-
-
 def cooldown_hours(manifest: dict[str, Any], config: dict[str, Any]) -> int:
-    """The cooldown in force: the project's value, else the host's."""
+    """The cooldown in force: the project's value, else the host's.
+
+    Expects an already-validated manifest and config (both are validated at load)."""
     project = (manifest.get("security") or {}).get("cooldown_hours")
     if project is not None:
         return project

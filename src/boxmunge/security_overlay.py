@@ -14,6 +14,7 @@ from boxmunge.capabilities import (
     normalise_cap,
 )
 from boxmunge.published_ports import published_ports_problems
+from boxmunge.supply_chain.settings import cooldown_problem
 
 # Fields that describe the whole project and are refused in a service block.
 _PROJECT_ONLY_FIELDS = (
@@ -228,8 +229,8 @@ def validate_security_block(
                 f"(manifest top-level security: block), not per-service. "
                 f"It applies to the whole project."
             )
-    from boxmunge.supply_chain.settings import validate_cooldown
-    validate_cooldown(block, context)
+    if "cooldown_hours" in block and (problem := cooldown_problem(block["cooldown_hours"])):
+        raise SecurityValidationError(f"{context}: {problem}")
 
     if "profile" in block:
         profile = block["profile"]
