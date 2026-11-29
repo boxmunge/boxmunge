@@ -3,6 +3,7 @@
 registry serves for a tag, follows the tag when it moves, and pulls nothing."""
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import time
@@ -81,14 +82,20 @@ def test_probe_returns_pushed_digest_without_pulling(registry, tmp_path) -> None
     assert not _local(f"{repository}@{second}")
 
 
-def test_probe_returns_the_index_digest_not_the_manifest_it_wraps(registry, tmp_path) -> None:
+def test_probe_returns_the_index_digest_not_the_manifests_it_lists(registry, tmp_path) -> None:
     repository = f"{registry}/boxmunge-probe/idx{uuid.uuid4().hex[:8]}"
-    first = _push(tmp_path, repository, f"{repository}:single", "v1")
+    first = _push(tmp_path, repository, f"{repository}:one", "v1")
+    second = _push(tmp_path, repository, f"{repository}:two", "v2")
+    # Two sources: an index on every engine (one source may only be re-tagged).
     _docker("buildx", "imagetools", "create", "-t", f"{repository}:multi",
-            f"{repository}@{first}")
+            f"{repository}@{first}", f"{repository}@{second}")
+    raw = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw",
+                          f"{repository}:multi"], capture_output=True, check=True).stdout
+    listed = json.loads(raw)
+    assert listed["mediaType"] in {"application/vnd.oci.image.index.v1+json",
+                                   "application/vnd.docker.distribution.manifest.list.v2+json"}
+    assert {m["digest"] for m in listed["manifests"]} == {first, second}
     index = probe_digest(f"{repository}:multi")
-    assert index != first
-    listed = json.loads(_docker("buildx", "imagetools", "inspect", "--raw",
-                                f"{repository}:multi"))
-    assert first in {m["digest"] for m in listed["manifests"]}
+    assert index == "sha256:" + hashlib.sha256(raw).hexdigest()
+    assert index not in {first, second}
     assert not _local(f"{repository}:multi")
