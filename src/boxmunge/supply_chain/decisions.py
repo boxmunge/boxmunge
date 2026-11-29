@@ -7,10 +7,15 @@ trusted publishers and the history of its one-shot `skip_cooldown` and
 publishers (project null). Deploy owns both: govern jobs run in the
 deploy-user job worker.
 
-add_decision and remove_decision hold the file's decision-write lock
-(`paths.supply_chain_govern`) around the read, change and write. Lock
-order: the project lock (taken by the caller), then the decision-write
-lock, then a ledger lock (supply_chain.ledger.update_ledger), innermost.
+Every write goes through update_decisions, which holds the file's
+decision-write lock (`paths.supply_chain_govern`) around the read, change
+and write; a check-then-add (refuse a second pin of a service, say) goes
+inside its `change`, so it is atomic. add_decision and remove_decision
+are thin wrappers. Lock order: the project lock (taken by the caller),
+then the decision-write lock, then a ledger lock
+(supply_chain.ledger.update_ledger), innermost. The lock is taken through
+supply_chain.locks.write_lock: a `change` that writes the same file's
+decisions again raises RuntimeError rather than hang.
 
 Fields by kind: `pin`, `skip_cooldown` and `accept_drift` are a project's,
 name its `service` and `digest`, and have no identity or attestation. A
@@ -23,13 +28,15 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from boxmunge.fileutil import atomic_write_text, exclusive_lock
+from boxmunge.fileutil import atomic_write_text
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.state import StateError
+from boxmunge.supply_chain.locks import write_lock
 from boxmunge.supply_chain.refs import DIGEST_RE
 from boxmunge.supply_chain.timestamps import parse_z, to_z, utc_aware
 
@@ -141,24 +148,43 @@ def read_decisions(paths: BoxPaths, project: str | None) -> tuple[Decision, ...]
         raise StateError(f"{path} is not a supply-chain decisions record: {e}") from e
 
 
+def update_decisions(
+    paths: BoxPaths, project: str | None,
+    change: Callable[[tuple[Decision, ...]], tuple[Decision, ...]],
+) -> tuple[Decision, ...]:
+    """Apply `change` to the file's decisions under its decision-write
+    lock, write the result and return it. Every decision returned must be
+    the file's own (ValueError otherwise). `change` may take a ledger lock
+    (it is inner), never this lock again (RuntimeError)."""
+    with write_lock(paths.supply_chain_govern(project)):
+        decisions = change(read_decisions(paths, project))
+        for d in decisions:
+            _owned(d, project)
+        if len({d.id for d in decisions}) != len(decisions):
+            raise ValueError("a decision id would be recorded twice")
+        _write(paths, project, decisions)
+    return decisions
+
+
 def add_decision(paths: BoxPaths, project: str | None, decision: Decision) -> None:
-    _owned(decision, project)
-    with exclusive_lock(paths.supply_chain_govern(project)):
-        decisions = read_decisions(paths, project)
+    def add(decisions: tuple[Decision, ...]) -> tuple[Decision, ...]:
         if any(d.id == decision.id for d in decisions):
             raise ValueError(f"decision {decision.id} is already recorded")
-        _write(paths, project, (*decisions, decision))
+        return (*decisions, decision)
+    update_decisions(paths, project, add)
 
 
 def remove_decision(paths: BoxPaths, project: str | None, id: str) -> Decision:
     """Remove and return decision `id`. Raises KeyError when there is none."""
-    with exclusive_lock(paths.supply_chain_govern(project)):
-        decisions = read_decisions(paths, project)
-        found = [d for d in decisions if d.id == id]
-        if not found:
+    removed: list[Decision] = []
+
+    def remove(decisions: tuple[Decision, ...]) -> tuple[Decision, ...]:
+        removed.extend(d for d in decisions if d.id == id)
+        if not removed:
             raise KeyError(id)
-        _write(paths, project, tuple(d for d in decisions if d.id != id))
-    return found[0]
+        return tuple(d for d in decisions if d.id != id)
+    update_decisions(paths, project, remove)
+    return removed[0]
 
 
 def pinned_services(paths: BoxPaths, project: str) -> frozenset[str]:

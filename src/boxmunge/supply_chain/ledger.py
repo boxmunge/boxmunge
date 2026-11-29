@@ -20,7 +20,10 @@ Writers go through update_ledger, which holds the target's ledger lock
 (`paths.supply_chain_ledger_lock`) around the read, change and write. Lock
 order: the project lock (taken by the caller), then a decision-write lock
 (`paths.supply_chain_govern`, supply_chain.decisions), then the ledger
-lock, innermost and held only for the one small file's update.
+lock, innermost and held only for the one small file's update. The lock
+is taken through supply_chain.locks.write_lock: a `change` that calls
+update_ledger again (for any target whose lock this thread holds) raises
+RuntimeError rather than hang.
 
 Every field is required. A record missing one, or with one out of shape,
 is corrupt (StateError naming the file), never defaulted. Root reads the
@@ -31,13 +34,14 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from datetime import datetime
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from boxmunge.fileutil import atomic_write_text, exclusive_lock
+from boxmunge.fileutil import atomic_write_text
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.state import StateError
+from boxmunge.supply_chain.locks import write_lock
 from boxmunge.supply_chain.refs import DIGEST_RE
 from boxmunge.supply_chain.timestamps import parse_z, to_z, utc_aware
 
@@ -219,8 +223,8 @@ def update_ledger(paths: BoxPaths, target: str,
                   change: Callable[[Ledger], Ledger]) -> Ledger:
     """Apply `change` to the target's ledger under its ledger lock, write
     the result and return it. `change` must not take another lock: the
-    ledger lock is innermost."""
-    with exclusive_lock(paths.supply_chain_ledger_lock(target)):
+    ledger lock is innermost (taking it again raises RuntimeError)."""
+    with write_lock(paths.supply_chain_ledger_lock(target)):
         ledger = change(read_ledger(paths, target))
         _write_ledger(paths, target, ledger)
     return ledger

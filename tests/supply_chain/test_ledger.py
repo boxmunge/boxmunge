@@ -212,3 +212,22 @@ def test_concurrent_updates_both_land(paths, monkeypatch) -> None:
     assert set(real_read(paths, "myapp").services) == {"db", "cache"}
     assert paths.supply_chain_ledger_lock("myapp").exists()
     assert paths.supply_chain_ledger_lock("caddy").name == "caddy.ledger.lock"
+
+
+def test_update_ledger_inside_its_own_change_raises(paths) -> None:
+    """Re-entry fails loudly; it must not wait on itself for ever."""
+    import threading
+    out: dict[str, BaseException] = {}
+
+    def nested() -> None:
+        try:
+            update_ledger(paths, "myapp", lambda old: update_ledger(paths, "myapp", lambda o: o))
+        except BaseException as e:  # noqa: BLE001 - compared below
+            out["e"] = e
+    worker = threading.Thread(target=nested, daemon=True)
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive(), "update_ledger hung on its own lock"
+    assert isinstance(out.get("e"), RuntimeError) and "re-entrant lock" in str(out["e"])
+    # the lock is released after the failure
+    _put(paths, "myapp", Ledger("myapp", {}, {}))

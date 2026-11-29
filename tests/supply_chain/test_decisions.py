@@ -153,3 +153,57 @@ def test_concurrent_adds_both_land(paths, monkeypatch) -> None:
         t.join()
     assert {d.id for d in real_read(paths, "myapp")} == {_ulid(1), _ulid(3)}
     assert paths.supply_chain_govern("myapp").exists()
+
+
+def test_add_decision_inside_update_decisions_raises(paths) -> None:
+    import threading
+    from boxmunge.supply_chain.decisions import update_decisions
+    out: dict[str, BaseException] = {}
+
+    def nested() -> None:
+        def change(ds):
+            add_decision(paths, "myapp", _pin())
+            return ds
+        try:
+            update_decisions(paths, "myapp", change)
+        except BaseException as e:  # noqa: BLE001 - compared below
+            out["e"] = e
+    worker = threading.Thread(target=nested, daemon=True)
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive(), "update_decisions hung on its own lock"
+    assert isinstance(out.get("e"), RuntimeError) and "re-entrant lock" in str(out["e"])
+    assert read_decisions(paths, "myapp") == ()
+
+
+def test_check_then_add_is_atomic(paths) -> None:
+    """Two threads each add a pin of db only if db has none: one lands."""
+    import threading
+    import time
+    from boxmunge.supply_chain.decisions import update_decisions
+    errors: list[str] = []
+
+    def pin_once(n: int) -> None:
+        def change(ds):
+            if any(d.kind == "pin" and d.service == "db" for d in ds):
+                raise ValueError("db is already pinned")
+            time.sleep(0.2)  # without the lock the other thread checks now
+            return (*ds, _pin(n, "db"))
+        try:
+            update_decisions(paths, "myapp", change)
+        except ValueError as e:
+            errors.append(str(e))
+
+    threads = [threading.Thread(target=pin_once, args=(n,)) for n in (1, 3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(read_decisions(paths, "myapp")) == 1
+    assert errors == ["db is already pinned"]
+
+
+def test_update_decisions_refuses_another_projects_decision(paths) -> None:
+    from boxmunge.supply_chain.decisions import update_decisions
+    with pytest.raises(ValueError, match="demo"):
+        update_decisions(paths, "demo", lambda ds: (_pin(),))
