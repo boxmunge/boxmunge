@@ -64,6 +64,15 @@ def test_probe_timeout_raises_probe_error(monkeypatch) -> None:
         probe_digest(REF)
 
 
+def test_probe_without_the_docker_cli_raises_probe_error(monkeypatch) -> None:
+    def run(cmd, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory", "docker")
+
+    monkeypatch.setattr(registry_probe.docker_run, "run", run)
+    with pytest.raises(ProbeError, match="No such file"):
+        probe_digest(REF)
+
+
 @pytest.mark.parametrize("stdout", [
     json.dumps({"digest": "md5:x"}), json.dumps({"digest": "sha256:" + "C" * 64}),
     json.dumps({"mediaType": "x"}), json.dumps(["sha256:" + "c" * 64]), "not json", "",

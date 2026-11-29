@@ -5,7 +5,7 @@
 from the registry and nothing is written to the local image store. It runs
 as the invoking user, so a private registry is reached with that user's
 docker credentials. Any failure (the registry unreachable, rate-limited, the
-tag missing, a timeout, output that is not a digest) raises ProbeError: a
+tag missing, a timeout, the docker CLI missing, output that is not a digest) raises ProbeError: a
 probe never falls back to a pull or to the local image.
 
 image_probe is unrelated: it reads file owners inside a local image.
@@ -34,7 +34,7 @@ def probe_digest(ref: str, *, timeout: int = PROBE_TIMEOUT_SECONDS) -> str:
     cmd = ["docker", "buildx", "imagetools", "inspect", "--format", "{{json .Manifest}}", ref]
     try:
         result = docker_run.run(cmd, capture=True, check=False, timeout=timeout)
-    except DockerError as e:
+    except (DockerError, OSError) as e:
         raise ProbeError(f"registry probe of {ref} failed: {e}") from e
     if result.returncode != 0:
         stderr = (result.stderr or "").strip()[:_STDERR_KEPT]

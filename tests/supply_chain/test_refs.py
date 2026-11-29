@@ -57,6 +57,7 @@ def test_platform_refs_refused() -> None:
 @pytest.mark.parametrize("ref", [
     "", "   ", "Nginx:1", "docker.io/Me/app", "nginx:", "nginx@", "nginx@sha256:abc",
     "nginx@md5:" + "a" * 32, "-nginx", "nginx:1:2", "nginx//x", "/nginx", "nginx:-x",
+    "nginx:\u00e9", "nginx:1\u0663",
 ])
 def test_malformed_refs_refused(ref: str) -> None:
     with pytest.raises(ValueError):
@@ -84,9 +85,45 @@ def test_repo_digest_for_matches_short_and_long_forms() -> None:
     assert repo_digest_for("postgres", []) is None
 
 
+D3 = "sha256:" + "d" * 64
+TWO = [f"postgres@{D1}", f"docker.io/library/postgres@{D2}"]
+
+
 def test_repo_digest_for_refuses_two_digests_for_one_repository() -> None:
-    with pytest.raises(ValueError, match="docker.io/library/postgres"):
-        repo_digest_for("postgres", [f"postgres@{D1}", f"docker.io/library/postgres@{D2}"])
+    with pytest.raises(ValueError, match="docker.io/library/postgres") as e:
+        repo_digest_for("postgres", TWO)
+    assert D1 in str(e.value) and D2 in str(e.value)
+
+
+def test_repo_digest_for_prefers_the_approved_digest() -> None:
+    assert repo_digest_for("postgres", TWO, approved=D2) == D2
+    assert repo_digest_for("postgres", TWO, approved=D2, preferred=frozenset({D1})) == D2
+
+
+def test_repo_digest_for_takes_the_one_preferred_candidate() -> None:
+    assert repo_digest_for("postgres", TWO, approved=D3, preferred=frozenset({D1, D3})) == D1
+
+
+def test_repo_digest_for_never_picks_among_several_preferred() -> None:
+    with pytest.raises(ValueError):
+        repo_digest_for("postgres", TWO, preferred=frozenset({D1, D2}))
+    with pytest.raises(ValueError):
+        repo_digest_for("postgres", TWO, approved=D3, preferred=frozenset({D3}))
+
+
+def test_repo_digest_for_one_candidate_ignores_approved_and_preferred() -> None:
+    assert repo_digest_for("postgres", [f"postgres@{D1}"], approved=D2,
+                           preferred=frozenset({D3})) == D1
+
+
+def test_repo_digest_for_skips_platform_entries() -> None:
+    digests = [f"boxmunge.invalid/p/web@{D2}", f"postgres@{D1}"]
+    assert repo_digest_for("postgres", digests) == D1
+
+
+def test_repo_digest_for_still_refuses_a_malformed_entry() -> None:
+    with pytest.raises(ValueError):
+        repo_digest_for("postgres", ["Postgres@" + D1, f"postgres@{D1}"])
 
 
 def test_repo_digest_for_takes_a_repository_not_a_reference() -> None:

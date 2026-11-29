@@ -4,8 +4,6 @@ registry serves for a tag, follows the tag when it moves, and pulls nothing."""
 from __future__ import annotations
 
 import json
-import random
-import socket
 import subprocess
 import time
 import urllib.request
@@ -16,7 +14,7 @@ import pytest
 
 from boxmunge.supply_chain.refs import repo_digest_for
 from boxmunge.supply_chain.registry_probe import probe_digest
-from tests.integration.conftest import skip_no_docker
+from tests.integration.conftest import _random_port, skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
 
@@ -29,23 +27,11 @@ def _docker(*args: str) -> str:
                           check=True).stdout.strip()
 
 
-def _free_port() -> int:
-    # Outside the ephemeral range: Docker Desktop's daemon cannot reach a
-    # registry published on one of those through localhost.
-    start = random.Random().randrange(20000, 29000)
-    for port in range(start, start + 200):
-        with socket.socket() as s:
-            if s.connect_ex(("127.0.0.1", port)) != 0:
-                return port
-    pytest.fail(f"no free port in {start}-{start + 199}")
-
-
 @pytest.fixture(scope="module")
 def registry():
     """A throwaway registry on a random high local port; yields its host:port."""
-    _docker("pull", "-q", _REGISTRY)
     name = f"bmprobe-registry-{uuid.uuid4().hex[:8]}"
-    port = _free_port()
+    port = _random_port()
     _docker("run", "-d", "--rm", "--name", name, "-p", f"127.0.0.1:{port}:5000", _REGISTRY)
     try:
         for _ in range(50):
@@ -82,7 +68,6 @@ def _local(ref: str) -> bool:
 
 
 def test_probe_returns_pushed_digest_without_pulling(registry, tmp_path) -> None:
-    _docker("pull", "-q", _ALPINE)
     repository = f"{registry}/boxmunge-probe/app{uuid.uuid4().hex[:8]}"
     ref = f"{repository}:latest"
     first = _push(tmp_path, repository, ref, "v1")
@@ -94,3 +79,16 @@ def test_probe_returns_pushed_digest_without_pulling(registry, tmp_path) -> None
     assert probe_digest(ref) == second
     assert not _local(ref), "the probe pulled the image"
     assert not _local(f"{repository}@{second}")
+
+
+def test_probe_returns_the_index_digest_not_the_manifest_it_wraps(registry, tmp_path) -> None:
+    repository = f"{registry}/boxmunge-probe/idx{uuid.uuid4().hex[:8]}"
+    first = _push(tmp_path, repository, f"{repository}:single", "v1")
+    _docker("buildx", "imagetools", "create", "-t", f"{repository}:multi",
+            f"{repository}@{first}")
+    index = probe_digest(f"{repository}:multi")
+    assert index != first
+    listed = json.loads(_docker("buildx", "imagetools", "inspect", "--raw",
+                                f"{repository}:multi"))
+    assert first in {m["digest"] for m in listed["manifests"]}
+    assert not _local(f"{repository}:multi")

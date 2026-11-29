@@ -31,7 +31,7 @@ _COMPONENT = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
 _HOST = re.compile(
     r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*"
     r"(?::[0-9]+)?")
-_TAG = re.compile(r"[\w][\w.-]{0,127}")
+_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -112,17 +112,32 @@ def same_repository(a: str, b: str) -> bool:
     return parse_image_ref(a).repository == parse_image_ref(b).repository
 
 
-def repo_digest_for(repository: str, repo_digests: Iterable[str]) -> str | None:
+def repo_digest_for(repository: str, repo_digests: Iterable[str], *,
+                    approved: str | None = None,
+                    preferred: frozenset[str] = frozenset()) -> str | None:
     """The digest among `repo_digests` (LocalImage.repo_digests entries,
     `name@sha256:...`) recorded for `repository`, or None when none is.
-    Two different digests for one repository are ambiguous and raise
-    ValueError rather than one being picked."""
+
+    One image can record several digests for one repository: a publisher
+    that republishes an index (new attestations, same platform manifest)
+    leaves a re-pulled image with both. Then `approved` wins when it is
+    among them, else the one candidate in `preferred`; anything else is
+    ambiguous and raises ValueError naming every candidate, never picking
+    one. Platform entries (`boxmunge.invalid/...`) are skipped; any other
+    malformed entry raises ValueError."""
     wanted = parse_image_ref(repository)
     if wanted.tag is not None or wanted.digest is not None:
         raise ValueError(f"{repository!r} is a reference, not a repository")
-    found = {name.digest for name in map(parse_image_ref, repo_digests)
+    found = {name.digest for name in
+             (parse_image_ref(entry) for entry in repo_digests if not is_platform_image(entry))
              if name.repository == wanted.repository}
-    if len(found) > 1:
-        raise ValueError(f"the image records {len(found)} digests for "
-                         f"{wanted.repository}: {', '.join(sorted(found))}")
-    return found.pop() if found else None
+    if len(found) <= 1:
+        return found.pop() if found else None
+    if approved is not None and approved in found:
+        return approved
+    chosen = found & preferred
+    if len(chosen) == 1:
+        return chosen.pop()
+    raise ValueError(f"the image records {len(found)} digests for {wanted.repository} "
+                     f"and none is decided by the approved or preferred digest: "
+                     f"{', '.join(sorted(found))}")
