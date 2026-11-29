@@ -1,0 +1,256 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The per-target digest ledger: what the box approved and what it has seen.
+
+`state/supply-chain/ledger/<target>.json` (target: a project, or `caddy`)
+holds, for each registry service, the digest the box approved to run and
+why (`approved`), the image ID it ran as (`image_id`), every digest a
+probe has seen for its tag with when this box first saw it (`seen`, the
+cooldown's clock), the digest whose apply last failed (`last_failed`, not
+offered again) and the publisher verification (`verified`). Each build
+service's `FROM` bases have the same record, keyed by the ref the
+Dockerfile names, with no `image_id`.
+
+`approved: null` with `image_id` set is "not yet identified": the image
+runs, but the box cannot say which registry digest it is.
+
+Every field is required. A record missing one, or with one out of shape,
+is corrupt (StateError naming the file), never defaulted. Root reads the
+file through fs_nofollow: deploy owns it.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Literal, get_args
+
+from boxmunge.fileutil import atomic_write_text
+from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.state import StateError
+from boxmunge.supply_chain.refs import DIGEST_RE
+from boxmunge.supply_chain.timestamps import parse_z, to_z, utc_aware
+
+if TYPE_CHECKING:
+    from boxmunge.paths import BoxPaths
+
+LEDGER_VERSION = 1
+SEEN_KEPT = 8
+
+How = Literal["deploy", "promote", "compose", "cooldown", "verified", "approve",
+              "skip_cooldown", "accept_drift", "grandfather", "floor"]
+HOWS: tuple[str, ...] = get_args(How)
+
+_SERVICE_FIELDS = {"ref", "repository", "approved", "image_id", "seen", "last_failed",
+                   "verified"}
+_BASE_FIELDS = _SERVICE_FIELDS - {"ref", "image_id"}
+
+
+def _digest(value: object, what: str) -> None:
+    if not isinstance(value, str) or not DIGEST_RE.fullmatch(value):
+        raise ValueError(f"{what} {value!r} is not sha256:<64 hex>")
+
+
+@dataclass(frozen=True)
+class Approval:
+    digest: str
+    how: How
+    at: datetime
+
+    def __post_init__(self) -> None:
+        _digest(self.digest, "approved digest")
+        if self.how not in HOWS:
+            raise ValueError(f"approved how {self.how!r} is not one of {HOWS}")
+        utc_aware(self.at, "approved at")
+
+
+@dataclass(frozen=True)
+class Seen:
+    digest: str
+    first_seen: datetime
+
+    def __post_init__(self) -> None:
+        _digest(self.digest, "seen digest")
+        utc_aware(self.first_seen, "first_seen")
+
+
+@dataclass(frozen=True)
+class Verification:
+    digest: str
+    publisher: str
+    at: datetime
+
+    def __post_init__(self) -> None:
+        _digest(self.digest, "verified digest")
+        if not isinstance(self.publisher, str) or not self.publisher:
+            raise ValueError(f"verified publisher {self.publisher!r} is not a name")
+        utc_aware(self.at, "verified at")
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One registry service, or one base of a build service."""
+
+    ref: str
+    repository: str
+    approved: Approval | None
+    image_id: str | None
+    seen: tuple[Seen, ...]
+    last_failed: str | None
+    verified: Verification | None
+
+    def __post_init__(self) -> None:
+        for field in ("ref", "repository"):
+            if not isinstance(getattr(self, field), str) or not getattr(self, field):
+                raise ValueError(f"{field} {getattr(self, field)!r} is not a string")
+        if self.approved is not None and not isinstance(self.approved, Approval):
+            raise ValueError(f"approved {self.approved!r} is not an Approval")
+        if self.verified is not None and not isinstance(self.verified, Verification):
+            raise ValueError(f"verified {self.verified!r} is not a Verification")
+        if self.image_id is not None:
+            _digest(self.image_id, "image_id")
+        if self.last_failed is not None:
+            _digest(self.last_failed, "last_failed")
+        if not isinstance(self.seen, tuple) or not all(isinstance(s, Seen) for s in self.seen):
+            raise ValueError("seen must be a tuple of Seen")
+        digests = [s.digest for s in self.seen]
+        if len(set(digests)) != len(digests):
+            raise ValueError(f"seen lists a digest twice: {digests}")
+
+
+@dataclass(frozen=True)
+class Ledger:
+    target: str
+    services: Mapping[str, Entry]
+    bases: Mapping[str, Mapping[str, Entry]]
+
+
+def observe(entry: Entry, digest: str, now: datetime) -> Entry:
+    """`entry` having seen `digest` at `now`. A digest already seen keeps
+    its first-seen time. Only the newest SEEN_KEPT are kept, oldest first,
+    and the approved digest is never pruned."""
+    if any(s.digest == digest for s in entry.seen):
+        return entry
+    seen = sorted((*entry.seen, Seen(digest, now)), key=lambda s: s.first_seen)
+    kept = seen[-SEEN_KEPT:]
+    approved = entry.approved.digest if entry.approved else None
+    kept = [s for s in seen[:-SEEN_KEPT] if s.digest == approved] + kept
+    return replace(entry, seen=tuple(kept))
+
+
+def approve(entry: Entry, digest: str, how: How, now: datetime,
+            image_id: str | None) -> Entry:
+    """`entry` running `digest` (as `image_id`), approved by `how`. A new
+    digest clears `last_failed`: the failure was of what came before."""
+    moved = entry.approved is None or entry.approved.digest != digest
+    return replace(entry, approved=Approval(digest, how, now), image_id=image_id,
+                   last_failed=None if moved else entry.last_failed)
+
+
+def fail(entry: Entry, digest: str) -> Entry:
+    """`entry` after applying `digest` failed: it is not offered again."""
+    return replace(entry, last_failed=digest)
+
+
+def overlay_images(ledger: Ledger) -> dict[str, str]:
+    """service -> `repository@digest`, for the approved services only. A
+    service not yet identified is absent: it runs its tag."""
+    return {service: f"{e.repository}@{e.approved.digest}"
+            for service, e in ledger.services.items() if e.approved is not None}
+
+
+def read_ledger(paths: BoxPaths, target: str) -> Ledger:
+    """The target's ledger; an empty one when there is no file. Raises
+    StateError, naming the file, for a record that cannot be read or used
+    (a link or other non-regular file is refused, not followed)."""
+    path = paths.supply_chain_ledger(target)
+    try:
+        text = read_text_nofollow_or_none(path)
+    except (OSError, UnicodeDecodeError) as e:
+        raise StateError(f"cannot read {path}: {e}") from e
+    if text is None:
+        return Ledger(target, {}, {})
+    try:
+        return _parse(json.loads(text), target)
+    except (ValueError, TypeError, KeyError) as e:
+        raise StateError(f"{path} is not a supply-chain ledger: {e}") from e
+
+
+def write_ledger(paths: BoxPaths, target: str, ledger: Ledger) -> None:
+    if ledger.target != target:
+        raise ValueError(f"the ledger of {ledger.target} is not {target}'s")
+    doc = {"version": LEDGER_VERSION, "target": target,
+           "services": {s: _entry_doc(e, base=False) for s, e in ledger.services.items()},
+           "bases": {s: {ref: _entry_doc(e, base=True) for ref, e in refs.items()}
+                     for s, refs in ledger.bases.items()}}
+    atomic_write_text(paths.supply_chain_ledger(target), json.dumps(doc, indent=1) + "\n",
+                      0o640, refuse_link=True)
+
+
+def _entry_doc(entry: Entry, *, base: bool) -> dict[str, Any]:
+    a, v = entry.approved, entry.verified
+    doc: dict[str, Any] = {
+        "ref": entry.ref, "repository": entry.repository,
+        "approved": None if a is None else {"digest": a.digest, "how": a.how,
+                                            "at": to_z(a.at)},
+        "image_id": entry.image_id,
+        "seen": [{"digest": s.digest, "first_seen": to_z(s.first_seen)} for s in entry.seen],
+        "last_failed": entry.last_failed,
+        "verified": None if v is None else {"digest": v.digest, "publisher": v.publisher,
+                                            "at": to_z(v.at)},
+    }
+    if base:
+        if entry.image_id is not None:
+            raise ValueError(f"base {entry.ref} has an image_id; only services have one")
+        del doc["ref"], doc["image_id"]
+    return doc
+
+
+def _exact(doc: object, fields: set[str], what: str) -> dict[str, Any]:
+    if not isinstance(doc, dict) or set(doc) != fields:
+        raise ValueError(f"{what} must be exactly {sorted(fields)}, got {doc!r}")
+    return doc
+
+
+def _parse(doc: object, target: str) -> Ledger:
+    doc = _exact(doc, {"version", "target", "services", "bases"}, "the record")
+    if doc["version"] != LEDGER_VERSION:
+        raise ValueError(f"version {doc['version']!r}, expected {LEDGER_VERSION}")
+    if doc["target"] != target:
+        raise ValueError(f"target {doc['target']!r}, expected {target!r}")
+    services = _mapping(doc["services"], "services")
+    bases = _mapping(doc["bases"], "bases")
+    return Ledger(
+        target,
+        {s: _parse_entry(e, None, f"services.{s}") for s, e in services.items()},
+        {s: {ref: _parse_entry(e, ref, f"bases.{s}.{ref}")
+             for ref, e in _mapping(refs, f"bases.{s}").items()}
+         for s, refs in bases.items()})
+
+
+def _mapping(value: object, what: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{what} must be an object")
+    return value
+
+
+def _parse_entry(doc: object, base_ref: str | None, where: str) -> Entry:
+    doc = _exact(doc, _BASE_FIELDS if base_ref else _SERVICE_FIELDS, where)
+    a, v = doc["approved"], doc["verified"]
+    if not isinstance(doc["seen"], list):
+        raise ValueError(f"{where}.seen must be a list")
+    return Entry(
+        ref=base_ref or doc["ref"], repository=doc["repository"],
+        approved=None if a is None else Approval(
+            **_times(_exact(a, {"digest", "how", "at"}, f"{where}.approved"), "at", where)),
+        image_id=None if base_ref else doc["image_id"],
+        seen=tuple(Seen(**_times(_exact(s, {"digest", "first_seen"}, f"{where}.seen"),
+                                 "first_seen", where)) for s in doc["seen"]),
+        last_failed=doc["last_failed"],
+        verified=None if v is None else Verification(
+            **_times(_exact(v, {"digest", "publisher", "at"}, f"{where}.verified"), "at",
+                     where)))
+
+
+def _times(doc: dict[str, Any], field: str, where: str) -> dict[str, Any]:
+    return {**doc, field: parse_z(doc[field], f"{where}.{field}")}

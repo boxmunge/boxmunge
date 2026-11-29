@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Supply-chain decision records."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+import pytest
+
+from boxmunge.state import StateError
+from boxmunge.supply_chain.decisions import (
+    Decision, Identity, add_decision, pinned_services, read_decisions, remove_decision,
+)
+
+T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
+D1 = "sha256:" + "a" * 64
+IDENTITY = Identity("https://token.actions.githubusercontent.com",
+                    "^https://github.com/example/app/", "ghcr.io/example/")
+ATTESTATION = "I checked the workflow that signs these images and it is ours."
+
+
+def _ulid(n: int) -> str:
+    return "01J" + str(n).rjust(23, "0")
+
+
+def _pin(n: int = 1, service: str = "db") -> Decision:
+    return Decision(id=_ulid(n), kind="pin", project="myapp", service=service,
+                    repository="docker.io/library/postgres", digest=D1, identity=None,
+                    reason="hold for the migration", attestation=None, actor="operator",
+                    created_at=T0)
+
+
+def _trust(project: str | None = "myapp", attestation: str | None = ATTESTATION) -> Decision:
+    return Decision(id=_ulid(2), kind="trust", project=project, service=None, repository=None,
+                    digest=None, identity=IDENTITY, reason="our own images",
+                    attestation=attestation, actor="agent:claude", created_at=T0)
+
+
+def test_decision_roundtrip_and_attestation_rule(paths) -> None:
+    add_decision(paths, "myapp", _pin())
+    add_decision(paths, "myapp", _trust())
+    host = _trust(project=None, attestation=None)
+    add_decision(paths, None, host)
+    assert read_decisions(paths, "myapp") == (_pin(), _trust())
+    assert read_decisions(paths, None) == (host,)
+    doc = json.loads(paths.supply_chain_decisions("myapp").read_text())
+    assert doc["version"] == 1
+    assert doc["decisions"][1]["identity"] == {
+        "issuer": IDENTITY.issuer, "subject_regexp": IDENTITY.subject_regexp,
+        "match_prefix": IDENTITY.match_prefix}
+    assert doc["decisions"][0]["created_at"] == "2026-12-01T03:10:00Z"
+    assert paths.supply_chain_decisions(None).name == ".host.json"
+    with pytest.raises(ValueError, match="attestation"):
+        _trust(attestation=None)
+    with pytest.raises(ValueError, match="attestation"):
+        _trust(attestation="too short")
+    with pytest.raises(ValueError, match="attestation"):
+        _trust(project=None, attestation=ATTESTATION)
+    with pytest.raises(ValueError, match="attestation"):
+        Decision(**{**_pin().__dict__, "attestation": ATTESTATION})
+
+
+@pytest.mark.parametrize("change, match", [
+    ({"kind": "suppress"}, "kind"), ({"id": "not-a-ulid"}, "ulid"),
+    ({"reason": ""}, "reason"), ({"reason": "x" * 501}, "reason"),
+    ({"identity": IDENTITY}, "identity"),
+])
+def test_decision_refuses_a_bad_field(change, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        Decision(**{**_pin().__dict__, **change})
+
+
+def test_decision_file_corrupt_is_state_error(paths) -> None:
+    path = paths.supply_chain_decisions("myapp")
+    path.parent.mkdir(parents=True)
+    path.write_text("{not json")
+    with pytest.raises(StateError, match=str(path)):
+        read_decisions(paths, "myapp")
+    add_decision(paths, "demo", _pin().__class__(**{**_pin().__dict__, "project": "demo"}))
+    doc = json.loads(paths.supply_chain_decisions("demo").read_text())
+    del doc["decisions"][0]["actor"]
+    paths.supply_chain_decisions("demo").write_text(json.dumps(doc))
+    with pytest.raises(StateError, match="decisions"):
+        read_decisions(paths, "demo")
+
+
+def test_a_decision_of_another_project_is_refused(paths) -> None:
+    with pytest.raises(ValueError, match="demo"):
+        add_decision(paths, "demo", _pin())
+
+
+def test_remove_and_pinned_services(paths) -> None:
+    assert read_decisions(paths, "myapp") == ()
+    add_decision(paths, "myapp", _pin(1, "db"))
+    add_decision(paths, "myapp", _pin(3, "cache"))
+    add_decision(paths, "myapp", _trust())
+    with pytest.raises(ValueError, match="already"):
+        add_decision(paths, "myapp", _pin(1, "db"))
+    assert pinned_services(paths, "myapp") == frozenset({"db", "cache"})
+    assert remove_decision(paths, "myapp", _ulid(3)) == _pin(3, "cache")
+    assert pinned_services(paths, "myapp") == frozenset({"db"})
+    with pytest.raises(KeyError):
+        remove_decision(paths, "myapp", _ulid(3))
