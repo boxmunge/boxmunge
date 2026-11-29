@@ -63,7 +63,8 @@ def test_decision_roundtrip_and_attestation_rule(paths) -> None:
 @pytest.mark.parametrize("change, match", [
     ({"kind": "suppress"}, "kind"), ({"id": "not-a-ulid"}, "ulid"),
     ({"reason": ""}, "reason"), ({"reason": "x" * 501}, "reason"),
-    ({"identity": IDENTITY}, "identity"),
+    ({"identity": IDENTITY}, "identity"), ({"service": None}, "service"),
+    ({"digest": None}, "digest"), ({"project": None}, "project"),
 ])
 def test_decision_refuses_a_bad_field(change, match) -> None:
     with pytest.raises(ValueError, match=match):
@@ -101,3 +102,54 @@ def test_remove_and_pinned_services(paths) -> None:
     assert pinned_services(paths, "myapp") == frozenset({"db"})
     with pytest.raises(KeyError):
         remove_decision(paths, "myapp", _ulid(3))
+
+
+@pytest.mark.parametrize("kind", ["skip_cooldown", "accept_drift"])
+def test_one_shot_decisions_need_project_service_and_digest(kind) -> None:
+    Decision(**{**_pin().__dict__, "kind": kind})
+    with pytest.raises(ValueError, match="service"):
+        Decision(**{**_pin().__dict__, "kind": kind, "service": None})
+
+
+@pytest.mark.parametrize("change, match", [
+    ({"service": "db"}, "service"), ({"digest": D1}, "digest"), ({"identity": None}, "identity"),
+])
+def test_a_trust_names_no_service_or_digest(change, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        Decision(**{**_trust().__dict__, **change})
+
+
+@pytest.mark.parametrize("version", [True, 1.0, 2])
+def test_decisions_version_must_be_the_integer(paths, version) -> None:
+    add_decision(paths, "myapp", _pin())
+    path = paths.supply_chain_decisions("myapp")
+    doc = json.loads(path.read_text())
+    doc["version"] = version
+    path.write_text(json.dumps(doc))
+    with pytest.raises(StateError, match="version"):
+        read_decisions(paths, "myapp")
+
+
+def test_concurrent_adds_both_land(paths, monkeypatch) -> None:
+    import threading
+    import boxmunge.supply_chain.decisions as mod
+    real_read = mod.read_decisions
+    gate = threading.Barrier(2, timeout=0.5)
+
+    def slow_read(p, project):
+        result = real_read(p, project)
+        try:
+            gate.wait()
+        except threading.BrokenBarrierError:
+            pass
+        return result
+
+    monkeypatch.setattr(mod, "read_decisions", slow_read)
+    threads = [threading.Thread(target=add_decision, args=(paths, "myapp", d))
+               for d in (_pin(1, "db"), _pin(3, "cache"))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert {d.id for d in real_read(paths, "myapp")} == {_ulid(1), _ulid(3)}
+    assert paths.supply_chain_govern("myapp").exists()

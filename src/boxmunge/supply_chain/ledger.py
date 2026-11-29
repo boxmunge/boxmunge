@@ -13,6 +13,15 @@ Dockerfile names, with no `image_id`.
 `approved: null` with `image_id` set is "not yet identified": the image
 runs, but the box cannot say which registry digest it is.
 
+A digest pruned from `seen` and observed again gets a fresh first-seen
+time: its cooldown starts over, as for any digest the box does not know.
+
+Writers go through update_ledger, which holds the target's ledger lock
+(`paths.supply_chain_ledger_lock`) around the read, change and write. Lock
+order: the project lock (taken by the caller), then a decision-write lock
+(`paths.supply_chain_govern`, supply_chain.decisions), then the ledger
+lock, innermost and held only for the one small file's update.
+
 Every field is required. A record missing one, or with one out of shape,
 is corrupt (StateError naming the file), never defaulted. Root reads the
 file through fs_nofollow: deploy owns it.
@@ -20,12 +29,13 @@ file through fs_nofollow: deploy owns it.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from types import MappingProxyType
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from boxmunge.fileutil import atomic_write_text
+from boxmunge.fileutil import atomic_write_text, exclusive_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.state import StateError
 from boxmunge.supply_chain.refs import DIGEST_RE
@@ -120,14 +130,43 @@ class Entry:
 
 @dataclass(frozen=True)
 class Ledger:
+    """A target's entries; the mappings are read-only (build a new Ledger
+    to change one)."""
+
     target: str
     services: Mapping[str, Entry]
     bases: Mapping[str, Mapping[str, Entry]]
 
+    def __post_init__(self) -> None:
+        _entries(self.services, "service")
+        for service, refs in self.bases.items():
+            _key(service, "base service")
+            _entries(refs, f"base of {service}")
+            for ref, entry in refs.items():
+                if entry.ref != ref or entry.image_id is not None:
+                    raise ValueError(f"base {ref!r} of {service} must have ref {ref!r} "
+                                     f"and no image_id")
+        object.__setattr__(self, "services", MappingProxyType(dict(self.services)))
+        object.__setattr__(self, "bases", MappingProxyType(
+            {s: MappingProxyType(dict(refs)) for s, refs in self.bases.items()}))
+
+
+def _key(key: object, what: str) -> None:
+    if not isinstance(key, str) or not key:
+        raise ValueError(f"{what} name {key!r} is not a non-empty string")
+
+
+def _entries(entries: Mapping[str, Entry], what: str) -> None:
+    for key, entry in entries.items():
+        _key(key, what)
+        if not isinstance(entry, Entry):
+            raise ValueError(f"{what} {key!r} is not an Entry")
+
 
 def observe(entry: Entry, digest: str, now: datetime) -> Entry:
     """`entry` having seen `digest` at `now`. A digest already seen keeps
-    its first-seen time. Only the newest SEEN_KEPT are kept, oldest first,
+    its first-seen time; one pruned earlier is new again, and its cooldown
+    starts over. Only the newest SEEN_KEPT are kept, oldest first,
     and the approved digest is never pruned."""
     if any(s.digest == digest for s in entry.seen):
         return entry
@@ -176,7 +215,18 @@ def read_ledger(paths: BoxPaths, target: str) -> Ledger:
         raise StateError(f"{path} is not a supply-chain ledger: {e}") from e
 
 
-def write_ledger(paths: BoxPaths, target: str, ledger: Ledger) -> None:
+def update_ledger(paths: BoxPaths, target: str,
+                  change: Callable[[Ledger], Ledger]) -> Ledger:
+    """Apply `change` to the target's ledger under its ledger lock, write
+    the result and return it. `change` must not take another lock: the
+    ledger lock is innermost."""
+    with exclusive_lock(paths.supply_chain_ledger_lock(target)):
+        ledger = change(read_ledger(paths, target))
+        _write_ledger(paths, target, ledger)
+    return ledger
+
+
+def _write_ledger(paths: BoxPaths, target: str, ledger: Ledger) -> None:
     if ledger.target != target:
         raise ValueError(f"the ledger of {ledger.target} is not {target}'s")
     doc = {"version": LEDGER_VERSION, "target": target,
@@ -214,7 +264,7 @@ def _exact(doc: object, fields: set[str], what: str) -> dict[str, Any]:
 
 def _parse(doc: object, target: str) -> Ledger:
     doc = _exact(doc, {"version", "target", "services", "bases"}, "the record")
-    if doc["version"] != LEDGER_VERSION:
+    if type(doc["version"]) is not int or doc["version"] != LEDGER_VERSION:
         raise ValueError(f"version {doc['version']!r}, expected {LEDGER_VERSION}")
     if doc["target"] != target:
         raise ValueError(f"target {doc['target']!r}, expected {target!r}")

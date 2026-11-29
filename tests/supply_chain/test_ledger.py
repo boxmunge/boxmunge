@@ -11,7 +11,7 @@ from boxmunge.paths import InvalidProjectName
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import (
     SEEN_KEPT, Approval, Entry, Ledger, Seen, Verification, approve, fail, observe,
-    overlay_images, read_ledger, write_ledger,
+    overlay_images, read_ledger, update_ledger,
 )
 
 T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
@@ -27,6 +27,10 @@ def _entry(**kw) -> Entry:
     return Entry(**{**base, **kw})
 
 
+def _put(paths, target: str, ledger: Ledger) -> Ledger:
+    return update_ledger(paths, target, lambda _old: ledger)
+
+
 def _full() -> Ledger:
     db = _entry(approved=Approval(_d(1), "deploy", T0), image_id=_d(9),
                 seen=(Seen(_d(1), T0), Seen(_d(2), T0 + timedelta(hours=1))),
@@ -38,7 +42,7 @@ def _full() -> Ledger:
 
 def test_roundtrip_every_field(paths) -> None:
     ledger = _full()
-    write_ledger(paths, "myapp", ledger)
+    _put(paths, "myapp", ledger)
     assert read_ledger(paths, "myapp") == ledger
     doc = json.loads(paths.supply_chain_ledger("myapp").read_text())
     assert doc["version"] == 1 and doc["target"] == "myapp"
@@ -56,14 +60,14 @@ def test_no_file_is_an_empty_ledger(paths) -> None:
 
 
 def test_caddy_is_a_target_and_names_are_validated(paths) -> None:
-    write_ledger(paths, "caddy", Ledger("caddy", {}, {}))
+    _put(paths, "caddy", Ledger("caddy", {}, {}))
     assert read_ledger(paths, "caddy") == Ledger("caddy", {}, {})
     with pytest.raises(InvalidProjectName):
         paths.supply_chain_ledger("../x")
 
 
 def test_missing_field_is_corrupt(paths) -> None:
-    write_ledger(paths, "myapp", _full())
+    _put(paths, "myapp", _full())
     path = paths.supply_chain_ledger("myapp")
     doc = json.loads(path.read_text())
     del doc["services"]["db"]["last_failed"]
@@ -74,6 +78,9 @@ def test_missing_field_is_corrupt(paths) -> None:
 
 @pytest.mark.parametrize("mutate", [
     lambda d: d.update(version=2),
+    lambda d: d.update(version=True),
+    lambda d: d.update(version=1.0),
+    lambda d: d["services"].update({"": d["services"]["db"]}),
     lambda d: d.update(target="other"),
     lambda d: d["services"]["db"]["approved"].update(how="guess"),
     lambda d: d["services"]["db"]["approved"].update(at="2026-12-01T03:10:00"),
@@ -81,7 +88,7 @@ def test_missing_field_is_corrupt(paths) -> None:
     lambda d: d["bases"]["web"]["python:3.13-alpine"].update(image_id=None),
 ])
 def test_a_record_not_in_shape_is_corrupt(paths, mutate) -> None:
-    write_ledger(paths, "myapp", _full())
+    _put(paths, "myapp", _full())
     path = paths.supply_chain_ledger("myapp")
     doc = json.loads(path.read_text())
     mutate(doc)
@@ -92,7 +99,7 @@ def test_a_record_not_in_shape_is_corrupt(paths, mutate) -> None:
 
 def test_write_refuses_another_targets_ledger(paths) -> None:
     with pytest.raises(ValueError):
-        write_ledger(paths, "demo", _full())
+        _put(paths, "demo", _full())
 
 
 def test_observe_adds_once() -> None:
@@ -154,3 +161,54 @@ def test_every_supply_chain_path_validates_the_name(paths, bad) -> None:
             method("caddy")
     assert paths.supply_chain_govern(None) == paths.supply_chain_govern_dir / ".host.lock"
     assert paths.supply_chain_notice_state.parent == paths.supply_chain_dir
+
+
+def test_a_pruned_digest_seen_again_starts_its_cooldown_over() -> None:
+    entry = _entry()
+    for n in range(SEEN_KEPT + 1):
+        entry = observe(entry, _d(n), T0 + timedelta(days=n))
+    assert _d(0) not in {s.digest for s in entry.seen}
+    later = T0 + timedelta(days=30)
+    again = observe(entry, _d(0), later)
+    assert Seen(_d(0), later) in again.seen
+
+
+def test_ledger_mappings_are_read_only_and_keys_named() -> None:
+    ledger = _full()
+    with pytest.raises(TypeError):
+        ledger.services["x"] = ledger.services["db"]  # type: ignore[index]
+    with pytest.raises(ValueError, match="name"):
+        Ledger("myapp", {"": ledger.services["db"]}, {})
+    with pytest.raises(ValueError, match="base"):
+        Ledger("myapp", {}, {"web": {"other:1": ledger.bases["web"]["python:3.13-alpine"]}})
+
+
+def test_concurrent_updates_both_land(paths, monkeypatch) -> None:
+    """Two writers interleaving read-modify-write: the lock keeps both."""
+    import threading
+    import boxmunge.supply_chain.ledger as ledger_mod
+    real_read = ledger_mod.read_ledger
+    gate = threading.Barrier(2, timeout=0.5)
+
+    def slow_read(p, t):
+        result = real_read(p, t)
+        try:
+            gate.wait()  # without the lock both reads happen before either write
+        except threading.BrokenBarrierError:
+            pass
+        return result
+
+    monkeypatch.setattr(ledger_mod, "read_ledger", slow_read)
+
+    def add(service: str) -> None:
+        update_ledger(paths, "myapp", lambda old: Ledger(
+            "myapp", {**old.services, service: _entry(image_id=_d(7))}, old.bases))
+
+    threads = [threading.Thread(target=add, args=(s,)) for s in ("db", "cache")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert set(real_read(paths, "myapp").services) == {"db", "cache"}
+    assert paths.supply_chain_ledger_lock("myapp").exists()
+    assert paths.supply_chain_ledger_lock("caddy").name == "caddy.ledger.lock"

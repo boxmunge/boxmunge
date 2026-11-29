@@ -5,12 +5,18 @@
 trusted publishers and the history of its one-shot `skip_cooldown` and
 `accept_drift` decisions; `decisions/.host.json` holds the host's trusted
 publishers (project null). Deploy owns both: govern jobs run in the
-deploy-user job worker. Callers hold the decision-write lock
-(`paths.supply_chain_govern`) around add_decision and remove_decision.
+deploy-user job worker.
 
-`identity` is set for a `trust` only. A project `trust` (an agent may
-make one) carries the `attestation` of what was checked; every other
-decision has none. A record out of shape is corrupt (StateError naming
+add_decision and remove_decision hold the file's decision-write lock
+(`paths.supply_chain_govern`) around the read, change and write. Lock
+order: the project lock (taken by the caller), then the decision-write
+lock, then a ledger lock (supply_chain.ledger.update_ledger), innermost.
+
+Fields by kind: `pin`, `skip_cooldown` and `accept_drift` are a project's,
+name its `service` and `digest`, and have no identity or attestation. A
+`trust` has an `identity` and no service or digest; a project trust (an
+agent may make one) carries the `attestation` of what was checked, a host
+trust (project null, operator-only) none. Only a trust may be the host's. A record out of shape is corrupt (StateError naming
 the file), never defaulted. Root reads the file through fs_nofollow.
 """
 from __future__ import annotations
@@ -21,7 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from boxmunge.fileutil import atomic_write_text
+from boxmunge.fileutil import atomic_write_text, exclusive_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.state import StateError
 from boxmunge.supply_chain.refs import DIGEST_RE
@@ -89,14 +95,26 @@ class Decision:
         if not isinstance(self.actor, str) or not self.actor:
             raise ValueError(f"decision actor {self.actor!r} is not a principal id")
         utc_aware(self.created_at, "decision created_at")
-        if (self.identity is not None) != (self.kind == "trust") or (
-                self.identity is not None and not isinstance(self.identity, Identity)):
-            raise ValueError("a decision has an identity exactly when it is a trust")
-        self._check_attestation()
+        if self.kind == "trust":
+            self._check_trust()
+        else:
+            self._check_service_decision()
 
-    def _check_attestation(self) -> None:
-        project_trust = self.kind == "trust" and self.project is not None
-        if not project_trust:
+    def _check_service_decision(self) -> None:
+        for field in ("project", "service", "digest"):
+            if getattr(self, field) is None:
+                raise ValueError(f"a {self.kind} decision needs a {field}")
+        if self.identity is not None:
+            raise ValueError(f"a {self.kind} decision has no identity: only a trust does")
+        if self.attestation is not None:
+            raise ValueError("only a project trust carries an attestation")
+
+    def _check_trust(self) -> None:
+        if not isinstance(self.identity, Identity):
+            raise ValueError("a trust decision needs an identity")
+        if self.service is not None or self.digest is not None:
+            raise ValueError("a trust decision names no service or digest")
+        if self.project is None:
             if self.attestation is not None:
                 raise ValueError("only a project trust carries an attestation")
             return
@@ -124,19 +142,22 @@ def read_decisions(paths: BoxPaths, project: str | None) -> tuple[Decision, ...]
 
 
 def add_decision(paths: BoxPaths, project: str | None, decision: Decision) -> None:
-    decisions = read_decisions(paths, project)
-    if any(d.id == decision.id for d in decisions):
-        raise ValueError(f"decision {decision.id} is already recorded")
-    _write(paths, project, (*decisions, decision))
+    _owned(decision, project)
+    with exclusive_lock(paths.supply_chain_govern(project)):
+        decisions = read_decisions(paths, project)
+        if any(d.id == decision.id for d in decisions):
+            raise ValueError(f"decision {decision.id} is already recorded")
+        _write(paths, project, (*decisions, decision))
 
 
 def remove_decision(paths: BoxPaths, project: str | None, id: str) -> Decision:
     """Remove and return decision `id`. Raises KeyError when there is none."""
-    decisions = read_decisions(paths, project)
-    found = [d for d in decisions if d.id == id]
-    if not found:
-        raise KeyError(id)
-    _write(paths, project, tuple(d for d in decisions if d.id != id))
+    with exclusive_lock(paths.supply_chain_govern(project)):
+        decisions = read_decisions(paths, project)
+        found = [d for d in decisions if d.id == id]
+        if not found:
+            raise KeyError(id)
+        _write(paths, project, tuple(d for d in decisions if d.id != id))
     return found[0]
 
 
@@ -146,8 +167,6 @@ def pinned_services(paths: BoxPaths, project: str) -> frozenset[str]:
 
 
 def _write(paths: BoxPaths, project: str | None, decisions: tuple[Decision, ...]) -> None:
-    for d in decisions:
-        _owned(d, project)
     doc = {"version": DECISIONS_VERSION, "decisions": [_doc(d) for d in decisions]}
     atomic_write_text(paths.supply_chain_decisions(project), json.dumps(doc, indent=1) + "\n",
                       0o640, refuse_link=True)
@@ -170,7 +189,7 @@ def _doc(d: Decision) -> dict[str, Any]:
 def _parse(doc: object, project: str | None) -> tuple[Decision, ...]:
     if not isinstance(doc, dict) or set(doc) != {"version", "decisions"}:
         raise ValueError('expected {"version", "decisions"}')
-    if doc["version"] != DECISIONS_VERSION:
+    if type(doc["version"]) is not int or doc["version"] != DECISIONS_VERSION:
         raise ValueError(f"version {doc['version']!r}, expected {DECISIONS_VERSION}")
     if not isinstance(doc["decisions"], list):
         raise ValueError("decisions must be a list")

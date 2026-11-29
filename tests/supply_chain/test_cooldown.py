@@ -2,21 +2,24 @@
 """The first-seen cooldown arithmetic."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from boxmunge.supply_chain.cooldown import (
     SOAK_TICK_SLACK, clears_at, newest_soaked, soaked, soaking,
 )
-from boxmunge.supply_chain.ledger import Approval, Entry, Seen
+from boxmunge.supply_chain.ledger import Approval, Entry, Seen, approve
 
 T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 A, B, C = ("sha256:" + c * 64 for c in "abc")
 
 
-def _entry(seen, approved=A, last_failed=None) -> Entry:
+def _entry(seen, approved=A, last_failed=None, at=T0) -> Entry:
     return Entry(ref="nightly:latest", repository="docker.io/library/nightly",
-                 approved=Approval(approved, "deploy", T0) if approved else None,
+                 approved=Approval(approved, "deploy", at) if approved else None,
                  image_id=None, seen=tuple(seen), last_failed=last_failed, verified=None)
 
 
@@ -54,3 +57,34 @@ def test_zero_hours_is_off() -> None:
     entry = _entry([Seen(A, T0), Seen(B, T0 + DAY)])
     assert newest_soaked(entry, T0 + DAY, 0) is None
     assert soaking(entry, T0 + DAY, 0) is None
+
+
+def test_never_offers_a_digest_older_than_the_approved_one() -> None:
+    """The gate approved B: A, seen before it, is not a way back."""
+    entry = _entry([Seen(A, T0), Seen(B, T0 + DAY), Seen(C, T0 + 2 * DAY)],
+                   approved=B, at=T0 + 2 * DAY)
+    assert newest_soaked(entry, T0 + 2 * DAY + timedelta(minutes=5), 24) is None
+    assert newest_soaked(entry, T0 + 3 * DAY, 24) == Seen(C, T0 + 2 * DAY)
+
+
+def test_a_deploy_of_the_newest_drops_the_older_candidates() -> None:
+    entry = _entry([Seen(A, T0), Seen(B, T0 + DAY), Seen(C, T0 + 2 * DAY)])
+    entry = approve(entry, C, "deploy", T0 + 2 * DAY + timedelta(hours=1), None)
+    assert newest_soaked(entry, T0 + 3 * DAY, 24) is None
+    assert soaking(entry, T0 + 2 * DAY + timedelta(hours=2), 24) is None
+
+
+def test_an_approved_digest_never_seen_dates_from_its_approval() -> None:
+    entry = replace(_entry([Seen(A, T0), Seen(B, T0 + 2 * DAY)], approved=C,
+                           at=T0 + DAY))
+    assert newest_soaked(entry, T0 + 4 * DAY, 24) == Seen(B, T0 + 2 * DAY)
+
+
+@pytest.mark.parametrize("hours", [-1, 73, True, 1.5])
+def test_hours_outside_the_range_are_refused(hours) -> None:
+    entry = _entry([Seen(B, T0 + DAY)])
+    for call in (lambda: newest_soaked(entry, T0, hours), lambda: soaking(entry, T0, hours),
+                 lambda: clears_at(Seen(B, T0), hours),
+                 lambda: soaked(Seen(B, T0), T0, hours)):
+        with pytest.raises(ValueError, match="cooldown_hours"):
+            call()

@@ -341,6 +341,13 @@ class BoxPaths:
             target = _checked(target)
         return self.supply_chain_dir / "ledger" / f"{target}.json"
 
+    def supply_chain_ledger_lock(self, target: str) -> Path:
+        """The lock every read-modify-write of a target's ledger holds
+        (supply_chain.ledger.update_ledger)."""
+        if target != "caddy":
+            target = _checked(target)
+        return self.supply_chain_govern_dir / f"{target}.ledger.lock"
+
     def supply_chain_decisions(self, project: str | None) -> Path:
         """A project's supply-chain decisions, or the host's for None
         (supply_chain.decisions). The leading dot keeps the host file

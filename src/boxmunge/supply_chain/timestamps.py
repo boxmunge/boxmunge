@@ -7,7 +7,7 @@ raises rather than guess a zone.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from boxmunge.api.timefmt import TIMESTAMP_PATTERN, format_utc
 
@@ -29,6 +29,4 @@ def parse_z(value: object, where: str) -> datetime:
     """A stored time; ValueError naming `where` for anything but ISO 8601 UTC with Z."""
     if not isinstance(value, str) or not _STORED.fullmatch(value):
         raise ValueError(f"{where} is not an ISO 8601 UTC time ending in Z: {value!r}")
-    moment = datetime.fromisoformat(value[:-1] + "+00:00")
-    assert moment.utcoffset() == timedelta(0)
-    return moment
+    return datetime.fromisoformat(value[:-1] + "+00:00")
