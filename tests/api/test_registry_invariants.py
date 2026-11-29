@@ -25,6 +25,7 @@ PHASE_A_ACTIONS = {
     "platform.info", "status.get", "projects.list", "health.get",
     "project.get", "project.health", "inbox.list",
     "project.logs", "oplog.query",
+    "domains.list", "domain.lookup", "project.tls_log",
     "security.summary", "security.project",
     "backups.list", "jobs.list", "job.get", "job.events",
 }
@@ -124,6 +125,8 @@ def _sweep_calls(paths) -> list[tuple[str, dict]]:
         ("inbox.list", {}),
         ("project.logs", {"project": "shop", "service": "worker", "tail": 3}),
         ("oplog.query", {"level": "error"}),
+        ("domains.list", {}), ("domain.lookup", {"domain": "shop.example.test"}),
+        ("project.tls_log", {"project": "shop"}),
         ("security.summary", {}), ("security.project", {"project": "billing"}),
         ("backups.list", {"project": "shop"}),
         ("jobs.list", {}), ("job.get", {"id": job_id}), ("job.events", {"id": job_id}),

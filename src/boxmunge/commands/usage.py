@@ -281,6 +281,27 @@ Verify the latest backup decrypts. Does not restore anything.""",
 Usage: boxmunge caddy-status
 
 Show Caddy sites and certificate expiry.""",
+    "domains": """\
+Usage: boxmunge domains [project] [--json]
+
+Every domain this box serves, with the project serving it and whether it is
+production or staging (staging.<host>, while a staged release is up). With
+a project, just that project's. A project whose domains cannot be read is
+named with the reason, and the command exits 1.""",
+    "domain": """\
+Usage: boxmunge domain <name> [--json]
+
+Which project serves <name>. Case and a trailing dot are ignored; an exact
+host beats a wildcard host, which matches one label below it. Exits 1 when
+no project on this box serves it.""",
+    "tls-log": """\
+Usage: boxmunge tls-log <project> [--domain D] [--since DUR] [--json]
+
+The project's certificate entries (obtain, renew, ACME challenges) from
+Caddy's runtime log, newest 500 at most. Only entries naming the project's
+domains alone are shown; text naming another domain is withheld. --domain
+narrows to one of the project's domains. DUR is e.g. 30m, 6h, 7d (default
+24h, at most 90d).""",
     "console": """\
 Usage: boxmunge console
 

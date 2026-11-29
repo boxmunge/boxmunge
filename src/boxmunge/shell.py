@@ -57,6 +57,8 @@ ALLOWED_COMMANDS: set[str] = {
     "backup", "backup-all", "backup-sync",
     "restore", "validate",
     "caddy-status", "test-restore",
+    # Domains and certificates (read-only; tls-log shows one project's entries)
+    "domains", "domain", "tls-log",
     # TUI
     "console",
     # Health audit

@@ -671,6 +671,63 @@ mounted at `/var/log/caddy`. A `caddy.override.conf` or a hand-placed file in `c
 writes a log file there stops Caddy from loading its config. Use the log block boxmunge generates
 (stdout) instead.
 
+### Which project serves a domain
+
+```
+domains                 # every domain, its project, production or staging
+domains myapp           # just myapp's
+domain www.example.com  # which project serves it
+```
+
+The source is each project's manifest `hosts`, the list Caddy's routing is generated from (an
+operator's `caddy.override.conf` is not read). While a release is staged, its hosts are served
+as `staging.<host>` and listed as staging. Names are compared lowercased, with a trailing dot
+ignored. An exact host beats a wildcard host, and a wildcard `*.example.com` matches one label
+below it (`a.example.com`, not `a.b.example.com`), as Caddy does; `domain` says when the match
+came through the wildcard. A name no project serves is answered "No project on this box serves
+..." and exits 1. A project whose manifest is missing (damaged) or cannot be read is listed with
+the reason rather than left out, and `domains` then exits 1. Projects not yet deployed serve
+nothing and are not listed. `--json` gives the action API's `domains.list` and `domain.lookup`
+results; MCP has the `domains` and `domain` tools.
+
+### A project's certificate log
+
+```
+tls-log myapp                            # the last 24 hours
+tls-log myapp --domain www.example.com --since 7d
+```
+
+`tls-log` reads Caddy's runtime log (the container's stderr, through `docker logs`) and shows the
+project's certificate entries: obtaining and renewing, ACME challenges, handshakes that needed a
+certificate, from the `tls.*` loggers (`tls.obtain`, `tls.renew`, `tls.issuance.acme`,
+`tls.issuance.acme.acme_client`, `tls.cache.maintenance`, `tls.handshake`, ...). Caddy serves every
+project, so the log is filtered:
+
+- An entry is shown only if it names at least one domain (`identifier`, `identifiers`, `domain`,
+  `names`, `subjects`, `sans`, `server_name`, ...) and every domain it names is one of the
+  project's (exactly, after lowercasing; a wildcard host owns its own name `*.example.com`, and a
+  handshake's server name goes to whoever serves it). An entry naming two projects' domains is
+  shown to neither. With `--domain`, every domain it names must be that one, which must be one of
+  the project's: any other is refused as "not one of myapp's domains", without saying whose it is
+  (`domain` is the way to ask that).
+- Only these fields are shown: time, level, logger, message, the domains, `error`, the ACME
+  `problem` (its type and detail), `attempt`, `retrying_in`, `remaining` (seconds) and
+  `challenge_type`. Account emails, account and order URLs and CA directories are dropped.
+- In the message, error and problem, URLs and email addresses are replaced with `(url withheld)`
+  and `(email withheld)`, and text that still names a host the project does not own is replaced
+  whole with `(withheld: names a domain outside this project)`.
+- Entries naming no domain, other loggers and lines that are not JSON are dropped; the summary
+  line counts them, and never shows them.
+
+Caddy's retry notices ("will retry", with the attempt number) name no domain, so they are not
+shown; the failure before each retry ("could not get certificate from issuer") is. At most the
+newest 500 entries are shown, and the summary says how many older ones were left out. `--since`
+takes `30m`, `6h` or `7d` (at most `90d`, though docker keeps only 5 files of 50 MB of Caddy's
+output). More than 16 MiB of runtime log in the window is refused with a request for a shorter
+window rather than cut. If docker cannot read the log (Caddy's container is gone, docker is not
+running) the command says so and exits 1. `--json` gives the action API's `project.tls_log`
+result; MCP has the `tls_log` tool.
+
 ---
 
 ## Backups
@@ -1612,6 +1669,13 @@ Check Caddy's status and active sites:
 
 ```
 caddy-status
+```
+
+Check which project serves the domain, and its certificate log:
+
+```
+domain www.example.com
+tls-log myapp --domain www.example.com
 ```
 
 Check the project's health and routing config:
@@ -2633,8 +2697,8 @@ Configure your AI agent (Claude Code, Cursor, etc.) to use boxmunge via MCP:
 
 The agent discovers the tools automatically: `prod_deploy`, `stage`, `promote`, `unstage`,
 `rollback`, `check`, `backup`, `restore`, `validate`, `secrets`, `upgrade`, `self_test`, `health`,
-`log`, `status`, `inbox`, `agent_help`, `project_add`, `project_delete`, `project_list` and
-`handshake`. The deploy shell's other commands (`prod-deploy --abandon`, `data`, `pause`, `resume`,
+`log`, `status`, `inbox`, `agent_help`, `project_add`, `project_delete`, `project_list`,
+`handshake`, `domains`, `domain` and `tls_log`. The deploy shell's other commands (`prod-deploy --abandon`, `data`, `pause`, `resume`,
 `recover`, `security`, `logs`, ...) are not MCP tools.
 
 `restore` and `rollback` replace a project's running state, so they only run when called with

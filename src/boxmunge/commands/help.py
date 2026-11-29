@@ -67,6 +67,9 @@ Project operations:
   restore <project>       Restore from a backup snapshot
   test-restore <project>  Verify latest backup decrypts (no restore run)
   caddy-status            Show Caddy sites and certificate expiry
+  domains [project]       Every domain served, its project, production or staging
+  domain <name>           Which project serves a domain
+  tls-log <project>       The project's certificate log (--domain D, --since DUR)
   job run <action> [params]  Queue a job action and follow it (--detach: don't)
   job show <id>           One job's record (--events, --json)
   jobs                    Recent jobs (--running, --project P, --json)

@@ -25,3 +25,6 @@ class FixtureHost:
                  else sorted(project_logs.glob("*.log")))
         lines = [line for path in files for line in path.read_text().splitlines()]
         return "".join(f"{line}\n" for line in lines[-tail:])
+
+    def caddy_runtime_log(self, since_minutes: int) -> str:
+        return (self._dev / "caddy.log").read_text()

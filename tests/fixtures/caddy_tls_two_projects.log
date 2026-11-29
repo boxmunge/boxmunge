@@ -1,0 +1,27 @@
+{"level":"info","ts":1764403200.1015,"msg":"using config from file","file":"/etc/caddy/Caddyfile"}
+{"level":"info","ts":1764403200.2031,"logger":"http.auto_https","msg":"enabling automatic TLS certificate management","domains":["example.com","www.example.com","myexample.com","api.example.com","example.com.evil.net"]}
+{"level":"info","ts":1764403200.3122,"logger":"tls.cache.maintenance","msg":"started background certificate maintenance","cache":"0xc0004a2b80"}
+2026/11/29 08:00:00.400	INFO	this line is not JSON: api.example.com myexample.com
+panic: runtime error: index out of range [3] with length 3 (myexample.com)
+{"level":"info","ts":1764403201.0011,"logger":"tls.obtain","msg":"acquiring lock","identifier":"example.com"}
+{"level":"info","ts":1764403201.0112,"logger":"tls.obtain","msg":"lock acquired","identifier":"example.com"}
+{"level":"info","ts":1764403201.0213,"logger":"tls.obtain","msg":"obtaining certificate","identifier":"example.com"}
+{"level":"info","ts":1764403201.1014,"logger":"tls.issuance.acme","msg":"using ACME account","account_id":"https://acme-v02.api.letsencrypt.org/acme/acct/123456789","account_contact":["mailto:admin@myexample.com"]}
+{"level":"info","ts":1764403201.2015,"logger":"tls.issuance.acme.acme_client","msg":"trying to solve challenge","identifier":"example.com","challenge_type":"http-01","ca":"https://acme-v02.api.letsencrypt.org/directory"}
+{"level":"info","ts":1764403202.3016,"logger":"tls.issuance.acme.acme_client","msg":"authorization finalized","identifier":"example.com","authz_status":"valid"}
+{"level":"info","ts":1764403202.4017,"logger":"tls.issuance.acme.acme_client","msg":"validations succeeded; finalizing order","order":"https://acme-v02.api.letsencrypt.org/acme/order/123456789/987654321"}
+{"level":"info","ts":1764403203.5018,"logger":"tls.obtain","msg":"certificate obtained successfully","identifier":"example.com","issuer":"acme-v02.api.letsencrypt.org-directory"}
+{"level":"info","ts":1764403203.6019,"logger":"tls.obtain","msg":"obtaining certificate","identifier":"myexample.com"}
+{"level":"info","ts":1764403203.7020,"logger":"tls.issuance.acme.acme_client","msg":"trying to solve challenge","identifier":"api.example.com","challenge_type":"tls-alpn-01","ca":"https://acme-v02.api.letsencrypt.org/directory"}
+{"level":"error","ts":1764403204.8021,"logger":"tls.issuance.acme.acme_client","msg":"challenge failed","identifier":"example.com.evil.net","challenge_type":"http-01","problem":{"type":"urn:ietf:params:acme:error:unauthorized","title":"","detail":"203.0.113.7: Invalid response from http://example.com.evil.net/.well-known/acme-challenge/x1: 404","instance":"","subproblems":null}}
+{"level":"error","ts":1764403204.9022,"logger":"tls.obtain","msg":"could not get certificate from issuer","identifier":"www.example.com","issuer":"acme-v02.api.letsencrypt.org-directory","error":"HTTP 429 urn:ietf:params:acme:error:rateLimited - too many certificates already issued for exact set of domains: api.example.com,www.example.com"}
+{"level":"error","ts":1764403205.0023,"logger":"tls.obtain","msg":"will retry","error":"[myexample.com] Obtain: [myexample.com] solving challenges: myexample.com: no solvers available","attempt":1,"retrying_in":60,"elapsed":1.25,"max_duration":2592000}
+{"level":"error","ts":1764403205.1024,"logger":"tls.obtain","msg":"could not get certificate from issuer","identifier":"www.example.com","issuer":"acme-v02.api.letsencrypt.org-directory","error":"[www.example.com] solving challenges: www.example.com: no solvers available for remaining challenges (configured=[http-01 tls-alpn-01] offered=[dns-01] remaining=[dns-01]) (order=https://acme-v02.api.letsencrypt.org/acme/order/123456789/111) (ca=https://acme-v02.api.letsencrypt.org/directory) contact ops@example.com"}
+{"level":"info","ts":1764403206.2025,"logger":"tls.cache.maintenance","msg":"certificate expires soon; queuing for renewal","identifiers":["www.example.com","api.example.com"],"remaining":2591000.5}
+{"level":"info","ts":1764403206.3026,"logger":"tls.cache.maintenance","msg":"attempting certificate renewal","identifiers":["example.com","WWW.Example.com."],"remaining":86400.25}
+{"level":"info","ts":1764403206.4027,"logger":"tls.renew","msg":"renewing certificate","identifier":"api.example.com","remaining":604800}
+{"level":"info","ts":1764403206.5028,"logger":"tls","msg":"served key authentication certificate","server_name":"www.example.com","challenge":"tls-alpn-01","remote":"203.0.113.9:40000","distributed":false}
+{"level":"info","ts":1764403206.6029,"logger":"tls","msg":"served key authentication certificate","server_name":"api.example.com","challenge":"tls-alpn-01","remote":"203.0.113.9:40001","distributed":false}
+{"level":"info","ts":1764403206.7030,"logger":"tls.renew","msg":"certificate renewed successfully","identifier":"example.com.evil.net","issuer":"acme-v02.api.letsencrypt.org-directory"}
+{"level":"info","ts":1764403206.8031,"logger":"http.log.access","msg":"handled request","request":{"remote_ip":"203.0.113.10","host":"example.com","uri":"/"},"status":200}
+{"level":"error","ts":1764403206.9032,"logger":"http.log.error","msg":"dial tcp: lookup myexample-web: no such host","request":{"host":"myexample.com"}}

@@ -17,11 +17,14 @@ class StubHost:
 
     def __init__(self, *, health: dict[str, Any] | None = None,
                  checks: dict[str, dict[str, Any]] | None = None,
-                 logs: dict[str, Any] | None = None) -> None:
+                 logs: dict[str, Any] | None = None,
+                 caddy_log: str | Exception = "") -> None:
         self.health = health or {"healthy": True, "exit_code": 0, "checks": []}
         self.checks = checks or {}
         self.logs = logs or {}
         self.log_calls: list[tuple[str, str | None, int]] = []
+        self.caddy_log = caddy_log
+        self.caddy_log_calls: list[int] = []
 
     def health_report(self) -> dict[str, Any]:
         return self.health
@@ -35,6 +38,12 @@ class StubHost:
         if isinstance(answer, Exception):
             raise answer
         return answer
+
+    def caddy_runtime_log(self, since_minutes: int) -> str:
+        self.caddy_log_calls.append(since_minutes)
+        if isinstance(self.caddy_log, Exception):
+            raise self.caddy_log
+        return self.caddy_log
 
 
 def make_invoker(paths: BoxPaths, *, registry: Registry | None = None,

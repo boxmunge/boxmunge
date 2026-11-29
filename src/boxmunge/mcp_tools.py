@@ -223,6 +223,33 @@ def _tool_log(project: str | None = None, component: str | None = None,
     }
 
 
+# --- Domains and TLS log: the observe actions, structured ---
+
+def _tool_domains(project: str | None = None) -> dict:
+    from boxmunge.commands.action_call import mcp_result
+    from boxmunge.commands.domains_cmd import domain_problems
+    result = mcp_result("domains.list", {} if project is None else {"project": project},
+                        _get_paths())
+    if not result["success"]:
+        return result
+    # As the CLI's `domains`: a project whose domains are unknown fails the call.
+    problems = domain_problems(result["data"])
+    return {**result, "success": not problems, "exit_code": 1 if problems else 0,
+            "messages": [f"WARNING: {p}" for p in problems]}
+
+
+def _tool_domain(name: str) -> dict:
+    from boxmunge.commands.action_call import mcp_result
+    return mcp_result("domain.lookup", {"domain": name}, _get_paths())
+
+
+def _tool_tls_log(project: str, domain: str | None = None, since: str | None = None) -> dict:
+    from boxmunge.commands.action_call import mcp_result
+    params = {"project": project, "domain": domain, "since": since}
+    return mcp_result("project.tls_log", {k: v for k, v in params.items() if v is not None},
+                      _get_paths())
+
+
 # --- cmd_* wrappers (catch SystemExit) ---
 
 def _tool_status() -> dict:
