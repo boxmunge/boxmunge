@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from boxmunge.api.dev.fixture_projects import DEV_DIR
+from boxmunge.docker import DockerError
 from boxmunge.paths import BoxPaths
 
 
@@ -28,7 +29,6 @@ class FixtureHost:
 
     def caddy_runtime_log(self, since_minutes: int) -> str:
         """As LiveHost: a log that cannot be read is a DockerError."""
-        from boxmunge.docker import DockerError
         try:
             return (self._dev / "caddy.log").read_text()
         except OSError as e:
