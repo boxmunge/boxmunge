@@ -102,4 +102,9 @@ updates:
     groups:
       compose-images-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # A Postgres major changes the on-disk format: the canary's database
+      # would need a dump and restore, so a major moves by hand.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
     open-pull-requests-limit: 5
