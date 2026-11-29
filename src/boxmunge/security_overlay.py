@@ -18,6 +18,7 @@ from boxmunge.published_ports import published_ports_problems
 # Fields that describe the whole project and are refused in a service block.
 _PROJECT_ONLY_FIELDS = (
     "posture", "dangerously_disable_quarantine", "runtimes", "published_ports", "autofix",
+    "cooldown_hours",
 )
 
 # Profile names. v0.5 ships `default` and `off`. Future tiers add `strict` and
@@ -227,6 +228,8 @@ def validate_security_block(
                 f"(manifest top-level security: block), not per-service. "
                 f"It applies to the whole project."
             )
+    from boxmunge.supply_chain.settings import validate_cooldown
+    validate_cooldown(block, context)
 
     if "profile" in block:
         profile = block["profile"]

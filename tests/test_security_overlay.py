@@ -622,3 +622,8 @@ class TestOffWarningFormat:
         assert "demo/worker" in msg
         assert "r1" in msg
         assert "r2" in msg
+
+
+def test_cooldown_hours_over_72_refused_in_project_block() -> None:
+    with pytest.raises(SecurityValidationError, match="above 72 is refused"):
+        validate_security_block({"cooldown_hours": 73}, context="project")

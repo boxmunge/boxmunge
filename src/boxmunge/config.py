@@ -31,6 +31,8 @@ DEFAULTS: dict[str, Any] = {
     # with enabled: false the box neither checks for releases (nor asks
     # GitHub instead) nor reports failed upgrades.
     "version_check": {"enabled": True},
+    # First-seen cooldown for unattended image changes, in hours (0 = off, max 72).
+    "security": {"cooldown_hours": 24},
 }
 
 # Blocks of boolean switches: block -> its keys.
