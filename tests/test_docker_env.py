@@ -55,6 +55,7 @@ NOT_DOCKER = {
     ("mcp_tools.py", "run_subprocess_tool", "?"): "runs the upgrade shim argv",
     ("os_updates.py", "_systemctl", "systemctl"): "reads apt timer and unit state",
     ("sftp_receive.py", "main", "?"): "execs OpenSSH sftp-server",
+    ("supply_chain/verify.py", "verify_image", "?"): "cosign verify, not docker; its env is the deliberate allowlist built by _child_env",
     ("shell.py", "handle_scp_upload", "/usr/bin/scp"): "receives an upload into the inbox",
     ("shell.py", "run_command", "boxmunge-server"): "boxmunge-server scrubs its own docker calls",
     ("shell.py", "_run_upgrade", "?"): "runs the upgrade shim or boxmunge-server upgrade",
