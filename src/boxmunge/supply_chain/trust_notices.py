@@ -39,7 +39,7 @@ NOTICES_VERSION = 1
 ATTESTATION_SHOWN = 300
 Event = Literal["trust", "untrust"]
 _FIELDS = ("event", "decision_id", "project", "actor", "name", "issuer", "subject_regexp",
-           "attestation", "at")
+           "match_prefix", "source_repository", "attestation", "at")
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,8 @@ class Notice:
     name: str
     issuer: str
     subject_regexp: str
+    match_prefix: str   # the repositories the trust vouches for
+    source_repository: str | None   # the GitHub repository that signs, if named
     attestation: str
     at: str             # ISO Z
 
@@ -58,6 +60,8 @@ class Notice:
         if self.event not in ("trust", "untrust"):
             raise ValueError(f"notice event {self.event!r} is not trust or untrust")
         for field in _FIELDS[1:]:
+            if field == "source_repository" and self.source_repository is None:
+                continue
             problem = text_problem(field, getattr(self, field))
             if problem is not None:
                 raise ValueError(problem)
@@ -68,14 +72,17 @@ class Notice:
         return self.decision_id, self.event
 
     def line(self) -> str:
+        signer = f"{self.name} ({self.issuer}, {self.subject_regexp}" + (
+            "" if self.source_repository is None
+            else f", repository {self.source_repository}") + ")"
         if self.event == "untrust":
-            return (f"{self.actor} untrusted publisher {self.name} ({self.issuer}, "
-                    f"{self.subject_regexp}) for {self.project}, decision {self.decision_id}")
+            return (f"{self.actor} untrusted publisher {signer} for {self.project}'s images "
+                    f"under {self.match_prefix}, decision {self.decision_id}")
         because = self.attestation.strip()
         if len(because) > ATTESTATION_SHOWN:
             because = because[:ATTESTATION_SHOWN] + "..."
-        return (f"{self.actor} trusted publisher {self.name} ({self.issuer}, "
-                f"{self.subject_regexp}) for {self.project} because: {because}. "
+        return (f"{self.actor} trusted publisher {signer} for {self.project}'s images under "
+                f"{self.match_prefix} because: {because}. "
                 f"Undo: boxmunge supply-chain untrust {self.project} {self.decision_id}")
 
 
@@ -85,6 +92,7 @@ def notice(event: Event, decision: Decision, actor: str, at: datetime) -> Notice
     assert decision.name is not None and decision.attestation is not None
     return Notice(event, decision.id, decision.project, actor, decision.name,
                   decision.identity.issuer, decision.identity.subject_regexp,
+                  decision.identity.match_prefix, decision.identity.source_repository,
                   decision.attestation, to_z(at))
 
 

@@ -138,8 +138,7 @@ def test_moved_base_soaks_then_rebuilds_installed_release(box) -> None:
     assert box.base().approved.digest == D1 and box.base().seen[-1].digest == D2
     assert any("soaking" in line for line in lines), lines
 
-    # The tag moved again: D3 is newer but still soaking; D2 has soaked.
-    box.registry[FROM] = D3
+    # A day on, the tag still names D2: it has soaked (and stayed published).
     box.now += DAY
     lines, up = box.night()
     assert up, lines

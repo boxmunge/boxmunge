@@ -32,7 +32,7 @@ def box(tmp_path):
 def _entry(ref: str = "postgres:16-alpine", seen: tuple[Seen, ...] = ()) -> Entry:
     return Entry(ref=ref, repository="docker.io/library/" + ref.split(":")[0],
                  approved=Approval(D1, "deploy", T0), image_id=IMAGE,
-                 seen=(Seen(D1, T0), *seen), last_failed=None, verified=None)
+                 seen=(Seen(D1, T0, T0), *seen), last_failed=None, verified=None)
 
 
 def _manual(paths, project: str = "shop") -> None:
@@ -79,7 +79,7 @@ def test_held_is_pins_union_everything_under_manual(box) -> None:
 
 
 def test_manual_makes_every_service_pending_and_tier_pinned(box) -> None:
-    soaked = (Seen(D2, NOW - timedelta(days=2)),)
+    soaked = (Seen(D2, NOW - timedelta(days=2), NOW - timedelta(days=1)),)
     ledger = Ledger("shop", {"db": _entry(seen=soaked), "cache": _entry("redis:7", soaked)},
                     {})
     running = {s: Running(e.ref, IMAGE) for s, e in ledger.services.items()}
@@ -113,7 +113,7 @@ def test_manual_base_move_is_pending_not_rebuilt(box) -> None:
     """A build service's moved base is held like a registry service: its
     tier shows pinned (manual update stance), and the gate's judgement of
     it (the one rule the base rebuild shares) is PENDING, never APPLY."""
-    base = _entry("python:3.13-alpine", (Seen(D2, NOW - timedelta(days=2)),))
+    base = _entry("python:3.13-alpine", (Seen(D2, NOW - timedelta(days=2), NOW - timedelta(days=2)),))
     manual = Held(manual=True, pinned=frozenset())
     assert manual.why("api") == MANUAL  # a build service: no registry entry of its own
     tier = derive("api", None, build=True, patched=False, hours=24, held=manual.why("api"),

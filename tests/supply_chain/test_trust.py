@@ -23,7 +23,7 @@ IMAGE = "sha256:" + "f" * 64
 APP = "ghcr.io/example/app"
 IDENTITY = Identity("https://token.actions.githubusercontent.com",
                     r"^https://github\.com/example/app/\.github/workflows/release\.yml"
-                    r"@refs/tags/[^/@]+$", "ghcr.io/example/")
+                    r"@refs/tags/[^/@]+$", "ghcr.io/example/", "example/app")
 ATTESTATION = ("Searched the web for the example.org publisher: nothing negative. Identity "
                "from https://example.org/docs/signing and its release.yml.")
 
@@ -33,7 +33,7 @@ def _entry(repository: str = APP, *, approved: str | None = D_OLD,
     t0 = NOW - timedelta(days=5)
     return Entry(ref=repository.rsplit("/", 1)[-1] + ":1", repository=repository,
                  approved=Approval(approved, "deploy", t0) if approved else None,
-                 image_id=IMAGE, seen=(Seen(D_OLD, t0), *seen), last_failed=None,
+                 image_id=IMAGE, seen=(Seen(D_OLD, t0, t0), *seen), last_failed=None,
                  verified=None)
 
 
@@ -88,7 +88,7 @@ def test_trust_verifies_records_and_marks_the_approved_digest(paths, cosign, cap
 def test_trust_verifies_the_newest_seen_digest_of_a_service_not_yet_identified(
         paths, cosign) -> None:
     calls, _ = cosign
-    _ledger(paths, web=_entry(approved=None, seen=(Seen(D_NEW, NOW - timedelta(hours=1)),)))
+    _ledger(paths, web=_entry(approved=None, seen=(Seen(D_NEW, NOW - timedelta(hours=1), NOW - timedelta(hours=1)),)))
     assert _trust(paths) == 0
     assert calls == [f"{APP}@{D_NEW}"]
     assert read_ledger(paths, "myapp").services["web"].verified is None   # nothing approved
@@ -178,7 +178,8 @@ def test_host_trust_refused_when_no_approved_image_matches(paths, cosign, capsys
 def test_core_refuses_a_pattern_identity_whoever_calls_it(paths, cosign, capsys) -> None:
     calls, _ = cosign
     _ledger(paths, web=_entry())
-    wide = Identity(IDENTITY.issuer, r"^https://github\.com/.+$", IDENTITY.match_prefix)
+    wide = Identity(IDENTITY.issuer, r"^https://github\.com/.+$", IDENTITY.match_prefix,
+                    IDENTITY.source_repository)
     assert _trust(paths, identity=wide) == 1
     assert "names one exact identity" in capsys.readouterr().err
     assert calls == [] and read_decisions(paths, "myapp") == ()
@@ -265,3 +266,98 @@ def test_host_trust_that_cannot_mark_a_ledger_exits_1(paths, cosign, capsys,
     assert trust.trust_host(paths, "Example", IDENTITY, "x", "operator:supervisor") == 1
     assert "is recorded and in force" in capsys.readouterr().err
     assert len(read_decisions(paths, None)) == 1
+
+
+def _base_verified_by(paths, target: str, decision_id: str, source: str) -> None:
+    """A tracked base of build service `app` the gate applied past the
+    cooldown because the trust's publisher signed it (gate.plan_bases)."""
+    def applied(ledger: Ledger) -> Ledger:
+        base = Entry(ref="ghcr.io/example/base:1", repository="ghcr.io/example/base",
+                     approved=Approval(D_NEW, "verified", NOW), image_id=None,
+                     seen=(Seen(D_NEW, NOW, NOW),), last_failed=None,
+                     verified=Verification(D_NEW, "Example", NOW, source, decision_id))
+        return replace(ledger, bases={"app": {base.ref: base}})
+    update_ledger(paths, target, applied)
+
+
+def _base_tier(paths, target: str) -> Tier:
+    ledger = read_ledger(paths, target)
+    return derive("app", None, build=True, patched=False, hours=24, held=None,
+                  updates_enabled=True, drift=False, now=NOW,
+                  bases=ledger.bases["app"]).base_tiers["ghcr.io/example/base:1"]
+
+
+def test_untrust_clears_a_base_verification_and_says_so(paths, cosign, capsys) -> None:
+    """SUPPLY-03: a base built past the cooldown on the trust is cleared and listed."""
+    _ledger(paths, web=_entry())
+    assert _trust(paths) == 0
+    (decision,) = read_decisions(paths, "myapp")
+    _base_verified_by(paths, "myapp", decision.id, "project")
+    # Only the base rests on it: the service's mark went with a newer approval.
+    update_ledger(paths, "myapp", lambda l: replace(
+        l, services={"web": replace(l.services["web"], verified=None)}))
+    assert _base_tier(paths, "myapp") is Tier.VERIFIED
+    capsys.readouterr()
+    assert trust.untrust_locked(paths, "myapp", decision.id, "operator:ssh") == 0
+    base = read_ledger(paths, "myapp").bases["app"]["ghcr.io/example/base:1"]
+    assert base.verified is None and _base_tier(paths, "myapp") is Tier.COOLDOWN
+    out = capsys.readouterr().out
+    assert (f"myapp/app FROM ghcr.io/example/base:1 runs {D_NEW}, built past the cooldown "
+            f"because Example signed it") in out
+    assert "No approved digest rested on it." not in out
+
+
+def test_untrust_host_clears_a_target_where_only_a_base_names_it(paths, cosign,
+                                                                capsys) -> None:
+    _ledger(paths, "myapp", web=_entry())
+    assert trust.trust_host(paths, "Example", IDENTITY, "everywhere", "operator:supervisor") == 0
+    (decision,) = read_decisions(paths, None)
+    _ledger(paths, "demo", db=_entry("docker.io/library/postgres"))
+    _base_verified_by(paths, "demo", decision.id, "host")
+    capsys.readouterr()
+    assert trust.untrust_host(paths, decision.id, "operator:supervisor") == 0
+    assert read_ledger(paths, "demo").bases["app"]["ghcr.io/example/base:1"].verified is None
+    assert _base_tier(paths, "demo") is Tier.COOLDOWN
+    assert "demo/app FROM ghcr.io/example/base:1 runs" in capsys.readouterr().out
+
+
+def test_project_untrust_refuses_a_host_id_only_a_base_names(paths, cosign, capsys) -> None:
+    _ledger(paths, "myapp", web=_entry())
+    _base_verified_by(paths, "myapp", "01JDQ8V7Z3K4M5N6P7Q8R9S0TV", "host")
+    assert trust.untrust_locked(paths, "myapp", "01JDQ8V7Z3K4M5N6P7Q8R9S0TV",
+                                "agent:mcp(claude)") == 1
+    assert "is a host-wide trust" in capsys.readouterr().err
+
+
+def test_project_trust_at_github_needs_the_source_repository(paths, cosign, capsys) -> None:
+    """SUPPLY-02: a reusable workflow's subject is shared by every caller."""
+    calls, _ = cosign
+    _ledger(paths, web=_entry())
+    shared = Identity(IDENTITY.issuer, r"^https://github\.com/slsa-framework/slsa-github-"
+                      r"generator/\.github/workflows/generator_container_slsa3\.yml"
+                      r"@refs/tags/[^/@]+$", IDENTITY.match_prefix)
+    assert _trust(paths, identity=shared) == 1
+    assert "source_repository" in capsys.readouterr().err
+    assert calls == [] and read_decisions(paths, "myapp") == ()
+    pinned = replace(shared, source_repository="example/app")
+    assert _trust(paths, identity=pinned) == 0
+    (decision,) = read_decisions(paths, "myapp")
+    assert decision.identity.source_repository == "example/app"
+    from boxmunge.supply_chain import trust_notices
+    (told,) = trust_notices.pending(paths)
+    assert "repository example/app)" in told.line()
+
+
+def test_host_trust_at_github_may_omit_the_source_repository(paths, cosign) -> None:
+    _ledger(paths, "myapp", web=_entry())
+    loose = replace(IDENTITY, source_repository=None)
+    assert trust.trust_host(paths, "Example", loose, "everywhere", "operator:supervisor") == 0
+    (decision,) = read_decisions(paths, None)
+    assert decision.identity.source_repository is None
+
+
+def test_host_trust_at_github_without_source_repository_warns(paths, cosign, capsys) -> None:
+    _ledger(paths, "myapp", web=_entry())
+    loose = replace(IDENTITY, source_repository=None)
+    assert trust.trust_host(paths, "Example", loose, "everywhere", "operator:supervisor") == 0
+    assert "WARNING: this trust names no --source-repository" in capsys.readouterr().err

@@ -38,6 +38,7 @@ Lock order: project, then the decision lock, then the ledger lock.
 """
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -55,8 +56,9 @@ from boxmunge.supply_chain.ledger import (
     Entry, Ledger, Verification, VerifiedBy, read_ledger, update_ledger,
 )
 from boxmunge.supply_chain.publishers import baseline, same_signer
+from boxmunge.supply_chain.refs import base_label
 from boxmunge.supply_chain.signatures import CADDY, verify_identity
-from boxmunge.supply_chain.verify import Identity, VerifyError
+from boxmunge.supply_chain.verify import GITHUB_ACTIONS_ISSUER, Identity, VerifyError
 from boxmunge.ulid import generate_ulid
 
 if TYPE_CHECKING:
@@ -163,25 +165,43 @@ def _marked(ledger: Ledger, checked: Iterable[Checked], decision: Decision,
 def _cleared(ledger: Ledger, decision_id: str, source: VerifiedBy,
              rested: list[str]) -> Ledger:
     """`ledger` without the verifications from `source` that name
-    `decision_id`; `rested` gets a line for each."""
+    `decision_id`, on its services and its build services' bases alike;
+    `rested` gets a line for each."""
     services = dict(ledger.services)
     for service, entry in sorted(ledger.services.items()):
-        v = entry.verified
-        if v is None or v.decision_id != decision_id or v.source != source:
-            continue
-        services[service] = replace(entry, verified=None)
-        rested.append(_rested_line(ledger.target, service, entry))
-    return replace(ledger, services=services)
+        if _rests_on(entry, decision_id, source):
+            services[service] = replace(entry, verified=None)
+            rested.append(_rested_line(f"{ledger.target}/{service}", entry, "approved"))
+    bases = {service: dict(refs) for service, refs in ledger.bases.items()}
+    for service, refs in sorted(ledger.bases.items()):
+        for ref, entry in sorted(refs.items()):
+            if _rests_on(entry, decision_id, source):
+                bases[service][ref] = replace(entry, verified=None)
+                rested.append(_rested_line(f"{ledger.target}/{service} {base_label(ref)}", entry,
+                                           "built"))
+    return replace(ledger, services=services, bases=bases)
 
 
-def _rested_line(target: str, service: str, entry: Entry) -> str:
+def _rests_on(entry: Entry, decision_id: str, source: VerifiedBy) -> bool:
+    v = entry.verified
+    return v is not None and v.decision_id == decision_id and v.source == source
+
+
+def _marks(ledger: Ledger, decision_id: str, source: VerifiedBy) -> bool:
+    """Whether a service or a base of `ledger` is verified by the trust."""
+    entries = (*ledger.services.values(),
+               *(e for refs in ledger.bases.values() for e in refs.values()))
+    return any(_rests_on(e, decision_id, source) for e in entries)
+
+
+def _rested_line(what: str, entry: Entry, past: str) -> str:
     a, v = entry.approved, entry.verified
     assert v is not None
     if a is not None and a.how == "verified" and a.digest == v.digest:
-        return (f"{target}/{service} runs {a.digest}, approved past the cooldown because "
+        return (f"{what} runs {a.digest}, {past} past the cooldown because "
                 f"{v.publisher} signed it: it keeps running, and its next digest waits out "
                 f"the cooldown")
-    return f"{target}/{service}: no longer shown as verified by {v.publisher}"
+    return f"{what}: no longer shown as verified by {v.publisher}"
 
 
 def _trust_decision(project: str | None, name: str, identity: Identity, reason: str,
@@ -197,13 +217,16 @@ def _report_trust(paths: BoxPaths, decision: Decision, checked: list[Checked]) -
     assert identity is not None
     detail = {"id": decision.id, "name": decision.name, "issuer": identity.issuer,
               "subject_regexp": identity.subject_regexp, "match_prefix": identity.match_prefix,
+              "source_repository": identity.source_repository,
               "reason": decision.reason, "attestation": decision.attestation,
               "actor": decision.actor,
               "verified": [f"{c.target}/{c.service} {c.digest}" for c in checked]}
     log_operation(COMPONENT, f"Trusted publisher {decision.name} for {_scope(project)}",
                   paths, project=project, detail=detail)
-    print(f"Trusted publisher {decision.name} ({identity.issuer}, {identity.subject_regexp}) "
-          f"for {_scope(project)}, for images under {identity.match_prefix}: decision "
+    source = ("" if identity.source_repository is None
+              else f", from the GitHub repository {identity.source_repository}")
+    print(f"Trusted publisher {decision.name} ({identity.issuer}, {identity.subject_regexp}"
+          f"{source}) for {_scope(project)}, for images under {identity.match_prefix}: decision "
           f"{decision.id}. A new digest it signs skips the cooldown.")
     print(f"Undo: {_untrust_command(project, decision.id)}")
 
@@ -273,10 +296,7 @@ def _no_trust(paths: BoxPaths, project: str | None, decision_id: str) -> Refused
 def _host_trust_refusal(paths: BoxPaths, project: str, decision_id: str) -> Refused | None:
     """The refusal for a project untrust given a host trust's id, or None."""
     host = any(d.id == decision_id for d in read_decisions(paths, None))
-    marked = any(e.verified is not None and e.verified.decision_id == decision_id
-                 and e.verified.source == "host"
-                 for e in read_ledger(paths, project).services.values())
-    if not (host or marked):
+    if not (host or _marks(read_ledger(paths, project), decision_id, "host")):
         return None
     return Refused(f"{decision_id} is a host-wide trust: it applies to every project, and "
                    f"untrusting it here would change nothing. The operator removes it with "
@@ -343,6 +363,12 @@ def trust_host(paths: BoxPaths, name: str, identity: Identity, reason: str,
     """Trust `identity` as publisher `name` for every project and Caddy,
     after verifying every approved image on the box it covers."""
     now = _now()
+    if identity.issuer == GITHUB_ACTIONS_ISSUER and identity.source_repository is None:
+        print(f"WARNING: this trust names no --source-repository. At {GITHUB_ACTIONS_ISSUER} "
+              f"the subject is a workflow file, and a reusable workflow's is the same for "
+              f"every repository that calls it, so any of them could sign as this publisher. "
+              f"Name the publisher's repository unless that is what you mean.",
+              file=sys.stderr)
     try:
         decision = _trust_decision(None, name, identity, reason, None, actor, now)
         _refuse_baseline(identity)
@@ -394,8 +420,7 @@ def untrust_host(paths: BoxPaths, decision_id: str, actor: str) -> int:
         return error(str(e))
     try:
         for target in _targets(paths):
-            if not any(e.verified is not None and e.verified.decision_id == decision_id
-                       for e in read_ledger(paths, target).services.values()):
+            if not _marks(read_ledger(paths, target), decision_id, "host"):
                 continue
             with _target_locked(paths, target):
                 update_ledger(paths, target,

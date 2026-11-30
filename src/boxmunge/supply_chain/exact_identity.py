@@ -19,12 +19,20 @@ letter or digit (`\\d`, `\\w`), and must match itself. The issuer must be
 one literal https URL (host and path, no query, fragment, user or
 pattern). Host trust, the operator's own decision, keeps the anchored RE2
 check verify.Identity makes.
+
+For the GitHub Actions issuer the subject alone is not one signer: a
+reusable workflow's certificate names the shared workflow file, which every
+repository calling it gets. So a project trust at that issuer also names
+the GitHub repository that signs (`source_repository`, owner/name), which
+cosign checks against the certificate's workflow-repository extension.
+When the subject names a workflow of another repository than that, it is
+a reusable workflow, and the source repository is what makes it exact.
 """
 from __future__ import annotations
 
 import re
 
-from boxmunge.supply_chain.verify import Identity
+from boxmunge.supply_chain.verify import GITHUB_ACTIONS_ISSUER, Identity
 
 TAG_TAIL = "[^/@]+"
 TAG_REF = "@refs/tags/"
@@ -79,4 +87,9 @@ def exact_identity_problem(identity: Identity) -> str | None:
     if tail and not re.fullmatch(r"https://[^/\s]+/.+" + re.escape(TAG_REF), text):
         return (f"{_FORMS}; the workflow identity before {TAG_REF} is an https:// URL with "
                 f"a path; got {pattern!r}")
+    if identity.issuer == GITHUB_ACTIONS_ISSUER and identity.source_repository is None:
+        return (f"a project trust at {GITHUB_ACTIONS_ISSUER} names the GitHub repository whose "
+                f"workflow signs (source_repository, owner/name): the subject alone is a "
+                f"workflow file, and a reusable workflow's is shared by every repository "
+                f"that calls it")
     return None

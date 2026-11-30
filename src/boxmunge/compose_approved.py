@@ -5,8 +5,12 @@ Each registry service runs `image: <repository>@<digest>`; each build service
 gets a BuildKit named context per approved `FROM` base,
 `docker-image://<repository>@<digest>`, keyed by the name BuildKit looks that
 FROM up by (refs.context_name), so the build runs on exactly that base even
-with `--pull` and after its tag moved. Every entry is checked against
-compose.yml first; one that does not fit it raises, never renders a tag.
+with `--pull` and after its tag moved; the same context serves a `COPY
+--from` or `RUN --mount from` of that ref. A build's frontend (a bases key
+refs.frontend_key) is pinned as `build.args.BUILDKIT_SYNTAX:
+<repository>@<digest>`, which BuildKit prefers over the `# syntax=`
+directive. Every entry is checked against compose.yml first; one that does
+not fit it raises, never renders a tag.
 """
 from __future__ import annotations
 
@@ -14,7 +18,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from boxmunge.compose_errors import ComposeError, LedgerMismatch
-from boxmunge.supply_chain.refs import ImageName, context_name, parse_image_ref
+from boxmunge.supply_chain.build_bases import SYNTAX_ARG
+from boxmunge.supply_chain.refs import (
+    ImageName, base_image, context_name, is_frontend, parse_image_ref,
+)
 
 _NOT_THIS_RELEASE = "The supply-chain ledger's digests are not this release's."
 
@@ -41,11 +48,16 @@ def apply_approved(services: dict[str, Any], declared: dict[str, Any],
         if not _builds(user_svc):
             raise LedgerMismatch(f"{what}: the service builds nothing, so it has an "
                                  f"approved digest, not bases. {_NOT_THIS_RELEASE}")
-        contexts = _contexts(refs, what)
+        contexts = _contexts({k: v for k, v in refs.items() if not is_frontend(k)}, what)
         _check_user_contexts(user_svc, contexts, what)
         if contexts:
             services.setdefault(service, {}).setdefault("build", {})[
                 "additional_contexts"] = contexts
+        frontend = _frontend({k: v for k, v in refs.items() if is_frontend(k)}, user_svc,
+                             what)
+        if frontend is not None:
+            services.setdefault(service, {}).setdefault("build", {})["args"] = {
+                SYNTAX_ARG: frontend}
 
 
 def _builds(user_svc: Any) -> bool:
@@ -103,6 +115,29 @@ def _contexts(refs: Mapping[str, str], what: str) -> dict[str, str]:
                                f"another digest ({contexts[name]}); one build cannot run "
                                f"both")
     return contexts
+
+
+def _frontend(refs: Mapping[str, str], user_svc: dict[str, Any], what: str) -> str | None:
+    """The approved frontend `repository@digest`, or None. compose.yml's own
+    BUILDKIT_SYNTAX, when it gives one, must be the frontend the ledger
+    recorded (its ref, or that very digest)."""
+    if not refs:
+        return None
+    if len(refs) > 1:
+        raise ComposeError(f"{what}: {len(refs)} frontends are approved ({', '.join(refs)}); "
+                           f"one build runs one")
+    (key, ref), = refs.items()
+    _by_digest(ref, f"{what}, # syntax={base_image(key)}")
+    build = user_svc.get("build")
+    args = build.get("args") if isinstance(build, dict) else None
+    if isinstance(args, list):
+        args = dict(str(e).split("=", 1) if "=" in str(e) else (str(e), None) for e in args)
+    own = args.get(SYNTAX_ARG) if isinstance(args, dict) else None
+    if own is not None and own != base_image(key) and not _same_image(f"docker-image://{own}",
+                                                                      f"docker-image://{ref}"):
+        raise LedgerMismatch(f"{what}: compose.yml's build.args {SYNTAX_ARG} is {own}, not "
+                             f"the approved frontend {base_image(key)}. {_NOT_THIS_RELEASE}")
+    return ref
 
 
 def _check_user_contexts(user_svc: dict[str, Any], contexts: dict[str, str],

@@ -60,6 +60,13 @@ IDENTITY: dict[str, dict[str, Any]] = {
                      "description": "The images it may vouch for: a canonical repository "
                                     "prefix ending in / (ghcr.io/example/), or one full "
                                     "canonical repository."},
+    "source_repository": {"type": "string", "minLength": 3, "maxLength": 140,
+                          "description": "For the GitHub Actions issuer: the GitHub "
+                                         "repository (owner/name) whose workflow signs. "
+                                         "Required for a project trust at that issuer; cosign "
+                                         "checks it against the certificate, so a reusable "
+                                         "workflow that other repositories call does not "
+                                         "verify for them."},
 }
 REASON: dict[str, Any] = {
     "type": "string", "minLength": 1, "maxLength": REASON_MAX,
@@ -76,7 +83,8 @@ ATTESTATION: dict[str, Any] = {
 
 
 def _identity(params: dict[str, Any]) -> Identity:
-    return Identity(params["issuer"], params["subject_regexp"], params["match_prefix"])
+    return Identity(params["issuer"], params["subject_regexp"], params["match_prefix"],
+                    params.get("source_repository"))
 
 
 def _identity_check(params: dict[str, Any]) -> str | None:
@@ -128,7 +136,7 @@ TRUST = Action(
             "and with a written attestation: its signed digests skip the cooldown "
             "(supply-chain trust).",
     params=obj({"project": PROJECT, **IDENTITY, "reason": REASON,
-                "attestation": ATTESTATION}),
+                "attestation": ATTESTATION}, optional=("source_repository",)),
     result=NO_RESULT, handler=_trust, locks=("project",), job=True, cli="supply-chain",
     mcp=True, agent_allowed=True, param_check=_trust_check,
 )
@@ -147,7 +155,8 @@ ACTIONS = (
         summary="Trust a publisher's signing identity for every project and Caddy, after "
                 "verifying the box's images it covers (supply-chain trust --host, "
                 "operator-only).",
-        params=obj({**IDENTITY, "reason": REASON}), result=NO_RESULT, handler=_trust_host,
+        params=obj({**IDENTITY, "reason": REASON}, optional=("source_repository",)),
+        result=NO_RESULT, handler=_trust_host,
         cli="supply-chain", supervisor_only=True, param_check=_identity_check,
     ),
     Action(

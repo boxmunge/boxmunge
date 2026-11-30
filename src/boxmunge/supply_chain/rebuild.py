@@ -27,6 +27,7 @@ from datetime import datetime
 
 from boxmunge.supply_chain.gate import Step, StepKind
 from boxmunge.supply_chain.ledger import How, Ledger, approve, fail, tracked_base
+from boxmunge.supply_chain.refs import base_label
 from boxmunge.supply_chain.timestamps import to_z
 
 # service -> {FROM ref -> digest}
@@ -65,7 +66,7 @@ def moved_bases(steps: Iterable[Step]) -> BaseMoves:
         if len(moving) != len(group) or len(targets) != 1:
             staying = sorted(f"{s.service} ({s.kind.value})" for s in group
                              if s.kind is not StepKind.APPLY or s.digest != moving[0].digest)
-            held.append(f"FROM {ref} is not rebuilt: one build resolves it once, and "
+            held.append(f"{base_label(ref)} is not rebuilt: one build resolves it once, and "
                         f"{', '.join(staying)} does not move to {_short(moving[0].digest)}")
             continue
         for step in moving:
@@ -83,7 +84,7 @@ def answers(ledger: Ledger, moves: Bases) -> dict[str, str]:
     for service, refs in moves.items():
         for ref in refs:
             if not tracked_base(ledger, service, ref):
-                raise ValueError(f"service {service}: FROM {ref} is not a base the "
+                raise ValueError(f"service {service}: {base_label(ref)} is not a base the "
                                  f"supply-chain ledger tracks, so no rebuild moves it")
     out: dict[str, str] = {}
     for service, refs in sorted(ledger.bases.items()):
@@ -93,7 +94,7 @@ def answers(ledger: Ledger, moves: Bases) -> dict[str, str]:
             assert entry.approved is not None
             digest = moves.get(service, {}).get(ref, entry.approved.digest)
             if out.setdefault(ref, digest) != digest:
-                raise ValueError(f"FROM {ref} would be built on {out[ref]} and on {digest} "
+                raise ValueError(f"{base_label(ref)} would be built on {out[ref]} and on {digest} "
                                  f"(service {service}); one build resolves it once")
     return out
 
@@ -110,11 +111,11 @@ def record_rebuilt(ledger: Ledger, moves: Bases, hows: Mapping[str, Mapping[str,
         for ref, digest in sorted(refs.items()):
             entry = bases.get(service, {}).get(ref)
             if entry is None:
-                missed.append(f"{service} FROM {ref}")
+                missed.append(f"{service} {base_label(ref)}")
                 continue
             if entry.approved is None or entry.approved.digest != digest:
                 bases[service][ref] = fail(entry, digest)
-                missed.append(f"{service} FROM {ref}")
+                missed.append(f"{service} {base_label(ref)}")
                 continue
             bases[service][ref] = approve(entry, digest, hows[service][ref], now, None)
     return replace(ledger, bases=bases), tuple(missed)
@@ -139,7 +140,7 @@ def base_lines(steps: Iterable[Step]) -> list[str]:
     failed (a rebuild's own lines say what moved)."""
     lines: list[str] = []
     for step in steps:
-        where = f"{step.service} FROM {step.base}"
+        where = f"{step.service} {base_label(str(step.base))}"
         if step.kind is StepKind.SOAKING:
             assert step.clears_at is not None
             lines.append(f"{where}: {_short(step.digest)} soaking, cooldown clears "
@@ -155,6 +156,6 @@ def base_lines(steps: Iterable[Step]) -> list[str]:
 def moved_text(moves: Bases, hows: Mapping[str, Mapping[str, How]] | None = None) -> str:
     """`web FROM python:3.13 at 1a2b3c4d5e6f (cooldown); ...`."""
     return "; ".join(
-        f"{service} FROM {ref} at {_short(digest)}"
+        f"{service} {base_label(ref)} at {_short(digest)}"
         + (f" ({hows[service][ref]})" if hows is not None else "")
         for service, refs in sorted(moves.items()) for ref, digest in sorted(refs.items()))
