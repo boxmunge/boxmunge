@@ -1,6 +1,8 @@
 from unittest.mock import MagicMock, patch
 import pytest
 import yaml
+import boxmunge.container_update as cu
+import boxmunge.container_update_apply as cua
 from boxmunge.commands.container_update_cmd import update_project
 from boxmunge.paths import BoxPaths
 from boxmunge.container_update_targets import (
@@ -42,6 +44,9 @@ def _write_project(paths, name, manifest_extra=None, with_backup=False):
     mark_deployed(paths, name)
 
 
+_SEC = {"security": {"cooldown_hours": 24}}
+
+
 class TestResolveStrategy:
     def test_box_default(self):
         box = {"strategy": "leave_broken"}
@@ -61,20 +66,20 @@ class TestResolveStrategy:
 class TestBuildTargets:
     def test_caddy_always_first(self, paths):
         _write_project(paths, "myapp")
-        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}}
+        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}, **_SEC}
         targets = build_targets(paths, config)
         assert targets[0].name == "caddy"
 
     def test_includes_enabled_projects(self, paths):
         _write_project(paths, "myapp")
-        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}}
+        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}, **_SEC}
         targets = build_targets(paths, config)
         names = [t.name for t in targets]
         assert "myapp" in names
 
     def test_skips_opt_out_projects(self, paths):
         _write_project(paths, "myapp", manifest_extra={"container_updates": {"enabled": False}})
-        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}}
+        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}, **_SEC}
         targets = build_targets(paths, config)
         names = [t.name for t in targets]
         assert "myapp" not in names
@@ -83,26 +88,26 @@ class TestBuildTargets:
         _write_project(paths, "myapp", manifest_extra={
             "container_updates": {"strategy": "rollback_to_previous"}
         })
-        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}}
+        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}, **_SEC}
         targets = build_targets(paths, config)
         myapp = next(t for t in targets if t.name == "myapp")
         assert myapp.strategy == "rollback_to_previous"
 
     def test_caddy_uses_box_strategy(self, paths):
-        config = {"container_updates": {"enabled": True, "strategy": "rollback_to_previous"}}
+        config = {"container_updates": {"enabled": True, "strategy": "rollback_to_previous"}, **_SEC}
         targets = build_targets(paths, config)
         caddy = targets[0]
         assert caddy.strategy == "rollback_to_previous"
 
     def test_has_backup_set_when_manifest_has_backup(self, paths):
         _write_project(paths, "stateful", with_backup=True)
-        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}}
+        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}, **_SEC}
         targets = build_targets(paths, config)
         stateful = next(t for t in targets if t.name == "stateful")
         assert stateful.has_backup is True
 
     def test_caddy_has_no_backup(self, paths):
-        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}}
+        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}, **_SEC}
         targets = build_targets(paths, config)
         caddy = targets[0]
         assert caddy.has_backup is False
@@ -134,290 +139,345 @@ class TestTargetState:
         assert paths.container_update_state.exists()
 
 
-_OLD = "sha256:" + "0" * 64
-_NEW = "sha256:" + "1" * 64
+from tests.container_update_fakes import DAY, T0, DigestDocker, digest, image_id  # noqa: E402
+
+CADDY_REF = "caddy:2-alpine"
+CADDY_REPO = "docker.io/library/caddy"
+WEB_REF = "nginx:1.25"
+WEB_REPO = "docker.io/library/nginx"
 
 
-class FakeDocker:
-    """Image tags and a compose project's containers, as Docker keeps them.
-
-    ``pull`` moves tags to newer images; ``up`` recreates each image
-    service's container from the image its tag names now; ``tag`` is
-    `docker tag`, which accepts an image ID. ``health`` gives the
-    healthcheck status each image reports once running.
-    """
-
-    def __init__(self, monkeypatch, fake_containers, project, services):
-        self.containers, self.project, self.services = fake_containers, project, services
-        self.tags = {ref: _OLD for ref in services.values()}
-        self.pulled: dict[str, str] = {}
-        self.health = {_OLD: "healthy", _NEW: "healthy"}
-        self.ups = 0
-        self.tagged: list[tuple[str, str]] = []
-        import boxmunge.container_update as cu
-        monkeypatch.setattr(cu, "compose_pull", self._pull)
-        monkeypatch.setattr("boxmunge.docker.compose_pull", self._pull)  # the dry run's
-        monkeypatch.setattr("boxmunge.compose_guard.compose_up", self._up)
-        monkeypatch.setattr("boxmunge.docker_containers.local_image", self._local_image)
-        monkeypatch.setattr(cu, "tag_image", self._tag)
-        monkeypatch.setattr("boxmunge.container_update_tags.tag_image", self._tag)
-        monkeypatch.setattr("boxmunge.container_recreate.HEALTHCHECK_POLL_INTERVAL_SEC", 0)
-        self._recreate()
-
-    def _recreate(self):
-        self.containers.remove(self.project)
-        for svc, ref in self.services.items():
-            image = self.tags[ref]
-            self.containers.run(self.project, svc, image, health=self.health[image],
-                                repo_digests=(f"{ref.split(':')[0]}@sha256:{'9' * 64}",)
-                                if image == _OLD else ())
-
-    def _local_image(self, ref):
-        from boxmunge.docker_containers import LocalImage
-        image = self.tags.get(ref)
-        return None if image is None else LocalImage(image_id=image, repo_digests=())
-
-    def _pull(self, *args, **kwargs):
-        self.tags.update(self.pulled)
-
-    def _up(self, *args, **kwargs):
-        self.ups += 1
-        self._recreate()
-
-    def _tag(self, source, target):
-        if source not in self.health:
-            from boxmunge.docker import DockerError
-            raise DockerError(f"No such image: {source}")
-        self.tagged.append((source, target))
-        self.tags[target] = source
-
-
-def _caddy_target(paths, strategy="leave_broken"):
+def _caddy_target(paths, strategy="leave_broken", hours=24):
     return UpdateTarget(
-        name="caddy", project_dir=paths.caddy, compose_files=["compose.yml"],
-        strategy=strategy, has_backup=False, is_caddy=True,
+        name="caddy", project_dir=paths.caddy,
+        compose_files=["compose.yml", "compose.override.yml"],
+        strategy=strategy, has_backup=False, cooldown_hours=hours, is_caddy=True,
+    )
+
+
+def _project_target(paths, name="myapp", strategy="leave_broken", hours=24, backup=False):
+    return UpdateTarget(
+        name=name, project_dir=paths.project_dir(name),
+        compose_files=["compose.yml", "compose.boxmunge.yml"], strategy=strategy,
+        has_backup=backup, cooldown_hours=hours,
     )
 
 
 @pytest.fixture
-def caddy(monkeypatch, fake_containers):
-    return FakeDocker(monkeypatch, fake_containers, "caddy", {"caddy": "caddy:2-alpine"})
+def caddy(paths, monkeypatch, fake_containers):
+    from boxmunge.supply_chain import caddy_digest
+    docker = DigestDocker(monkeypatch, fake_containers, paths, "caddy", {"caddy": CADDY_REF})
+    docker.seed_ledger()
+    caddy_digest.render(paths)
+    docker._create()
+    return docker
 
 
-class TestUpdateTarget:
-    def test_no_change_when_the_pull_brings_nothing_new(self, paths, caddy):
+@pytest.fixture(name="myapp")
+def myapp_fixture(paths, monkeypatch, fake_containers):
+    from boxmunge.compose import prepare_compose_override
+    from boxmunge.manifest import load_manifest
+    _write_project(paths, "myapp")
+    docker = DigestDocker(monkeypatch, fake_containers, paths, "myapp", {"web": WEB_REF})
+    docker.seed_ledger()
+    prepare_compose_override(paths, load_manifest(paths.project_dir("myapp") / "manifest.yml"))
+    mark_deployed(paths, "myapp")
+    docker._create()
+    return docker
+
+
+def _ledger(paths, target="myapp", service="web"):
+    from boxmunge.supply_chain.ledger import read_ledger
+    return read_ledger(paths, target).services[service]
+
+
+class TestGate:
+    def test_new_digest_soaks_then_applies_next_night(self, paths, myapp):
         from boxmunge.container_update import update_target_locked
-        result = update_target_locked(paths, _caddy_target(paths))
+        myapp.publish(WEB_REF, 2)
+        result = update_target_locked(paths, _project_target(paths))
         assert result["status"] == "no_change"
-        assert caddy.ups == 0
+        assert myapp.pulls() == [] and myapp.ups == 0
+        assert _ledger(paths).seen[-1].digest == digest(2)
 
-    def test_succeeds_on_image_change_and_healthy(self, paths, caddy):
+        myapp.now = T0 + DAY
+        result = update_target_locked(paths, _project_target(paths))
+        assert result["status"] == "succeeded", result["reason"]
+        assert myapp.pulls() == [f"{WEB_REPO}@{digest(2)}"]
+        assert myapp.running() == {"web": image_id(2)}
+        approved = _ledger(paths).approved
+        assert (approved.digest, approved.how) == (digest(2), "cooldown")
+        assert result["previous_digests"] == {"web": digest(1)}
+        assert result["current_digests"] == {"web": digest(2)}
+        assert result["applied"] == ["web"]
+
+    def test_cooldown_zero_applies_newest_seen_at_once(self, paths, myapp):
         from boxmunge.container_update import update_target_locked
-        caddy.pulled = {"caddy:2-alpine": _NEW}
-        result = update_target_locked(paths, _caddy_target(paths))
-        assert result["status"] == "succeeded"
-        assert caddy.ups == 1
-        # Display references: the registry digest before, the image ID after.
-        assert result["previous_digests"] == {"caddy": "caddy@sha256:" + "9" * 64}
-        assert result["current_digests"] == {"caddy": _NEW}
+        myapp.publish(WEB_REF, 2)
+        result = update_target_locked(paths, _project_target(paths, hours=0))
+        assert result["status"] == "succeeded", result["reason"]
+        assert myapp.running() == {"web": image_id(2)}
 
-    def test_failed_when_pull_fails(self, paths, caddy, monkeypatch):
-        import boxmunge.container_update as cu
-        from boxmunge.docker import DockerError
+    def test_pull_argv_is_by_digest(self, paths, myapp):
+        from boxmunge.container_update import update_target_locked
+        myapp.publish(WEB_REF, 2)
+        update_target_locked(paths, _project_target(paths, hours=0))
+        pulls = [a for a in myapp.argv if "pull" in a]
+        assert pulls == [["docker", "pull", f"{WEB_REPO}@{digest(2)}"]]
+        assert not [a for a in myapp.argv if a[:2] == ["docker", "tag"]]
 
-        def fail(*a, **k):
-            raise DockerError("network")
-        monkeypatch.setattr(cu, "compose_pull", fail)
-        result = cu.update_target_locked(paths, _caddy_target(paths))
-        assert result["status"] == "failed"
-        assert "pull" in result.get("reason", "").lower()
-
-    def test_build_only_project_skips_pull_and_is_no_change(self, paths, monkeypatch):
-        """A build-only project (no image: services) has nothing to pull.
-
-        Regression: previously `docker compose pull` on a build-only project
-        errored ("no image to pull") and the run was recorded as `failed`,
-        surfacing a misleading container-updates health warning. It must be
-        recorded `no_change` (fresh timestamp — neither failed nor stale) and
-        must NOT attempt a pull.
-        """
-        import boxmunge.container_update as cu
+    def test_probe_failure_fails_the_target_and_changes_nothing(self, paths, myapp):
+        from boxmunge.container_update import update_target_locked
         from boxmunge.container_update_targets import read_target_state
-        pdir = paths.projects / "buildonly"
-        pdir.mkdir()
-        (pdir / "compose.yml").write_text("services:\n  web:\n    build: .\n")
-        pull = MagicMock()
-        monkeypatch.setattr(cu, "compose_pull", pull)
-        target = UpdateTarget(
-            name="buildonly", project_dir=pdir,
-            compose_files=["compose.yml"], strategy="leave_broken",
-            has_backup=False, is_caddy=False,
-        )
-        result = update_project(paths, target, dry_run=False)
+        myapp.publish(WEB_REF, 2)
+        myapp.probe_error = "toomanyrequests: You have reached your pull rate limit"
+        before = _ledger(paths)
+        result = update_target_locked(paths, _project_target(paths, hours=0))
+        assert result["status"] == "failed"
+        assert result["reason"].startswith("probe_failed: ")
+        assert "toomanyrequests" in result["reason"]
+        assert myapp.pulls() == [] and myapp.ups == 0
+        assert _ledger(paths) == before
+        state = read_target_state(paths, "myapp")
+        assert state["last_status"] == "failed"
+
+    def test_drift_blocks_target_and_pushes_normal_priority(self, paths, myapp, monkeypatch,
+                                                            fake_containers):
+        import boxmunge.container_update as cu
+        pushes = []
+        monkeypatch.setattr(cu, "notify", lambda *a, **k: pushes.append((a, k)) or True)
+        myapp.publish(WEB_REF, 2)
+        myapp.store["rogue:1"] = image_id(4)
+        fake_containers.remove("myapp")
+        fake_containers.run("myapp", "web", image_id(4))
+        result = cu.update_target_locked(paths, _project_target(paths, hours=0))
+        assert result["status"] == "failed"
+        assert result["reason"].startswith("digest_drift: ")
+        assert myapp.pulls() == [] and myapp.ups == 0
+        ((args, kwargs),) = pushes
+        assert kwargs["priority"] == 0
+        title, body = args[1], args[2]
+        assert title == "myapp: digest drift"
+        assert image_id(4) in body and digest(1) in body
+        assert "boxmunge supply-chain accept-drift myapp web --reason" in body
+        assert "prod-deploy myapp" in body
+
+    def test_unidentified_identified_when_image_ids_match(self, paths, myapp):
+        from boxmunge.container_update import update_target_locked
+        from boxmunge.supply_chain.ledger import Ledger, update_ledger
+        update_ledger(paths, "myapp", lambda _: Ledger("myapp", {}, {}))
+        result = update_target_locked(paths, _project_target(paths))
         assert result["status"] == "no_change"
-        pull.assert_not_called()
-        # State persisted as no_change (self-heals a prior 'failed' state).
-        assert read_target_state(paths, "buildonly")["last_status"] == "no_change"
+        approved = _ledger(paths).approved
+        assert (approved.digest, approved.how) == (digest(1), "grandfather")
+        assert myapp.pulls() == [f"{WEB_REPO}@{digest(1)}"]
+        overlay = (paths.project_dir("myapp") / "compose.boxmunge.yml").read_text()
+        assert f"{WEB_REPO}@{digest(1)}" in overlay
+
+    def test_unidentified_mismatch_becomes_seen_not_applied(self, paths, myapp):
+        from boxmunge.container_update import update_target_locked
+        from boxmunge.supply_chain.ledger import Ledger, update_ledger
+        update_ledger(paths, "myapp", lambda _: Ledger("myapp", {}, {}))
+        myapp.publish(WEB_REF, 2)
+        result = update_target_locked(paths, _project_target(paths))
+        assert result["status"] == "no_change"
+        entry = _ledger(paths)
+        assert entry.approved is None and [s.digest for s in entry.seen] == [digest(2)]
+        assert myapp.running() == {"web": image_id(1)}
+
+    def test_a_local_repo_digest_does_not_identify(self, paths, myapp, fake_containers):
+        """A `docker load`ed image on the containerd store carries a local repo
+        digest. Identification never reads one: it pulls the digest the
+        registry names and compares image IDs, so a container whose image
+        claims the probed digest but is another image is only seen."""
+        from boxmunge.container_update import update_target_locked
+        from boxmunge.supply_chain.ledger import Ledger, update_ledger
+        update_ledger(paths, "myapp", lambda _: Ledger("myapp", {}, {}))
+        myapp.publish(WEB_REF, 2)
+        fake_containers.remove("myapp")
+        fake_containers.run("myapp", "web", image_id(4),
+                            repo_digests=(f"{WEB_REPO}@{digest(2)}",))
+        myapp.store["loaded"] = image_id(4)
+        result = update_target_locked(paths, _project_target(paths))
+        assert result["status"] == "no_change"
+        entry = _ledger(paths)
+        assert entry.approved is None and [s.digest for s in entry.seen] == [digest(2)]
+
+    def test_held_service_is_pending_not_applied(self, paths, myapp, monkeypatch):
+        import boxmunge.container_update as cu
+        monkeypatch.setattr(cu, "pinned_services", lambda paths, project: frozenset({"web"}))
+        myapp.publish(WEB_REF, 2)
+        result = cu.update_target_locked(paths, _project_target(paths, hours=0))
+        assert result["status"] == "no_change"
+        assert [s.kind.value for s in result["plan"]] == ["pending"]
+        assert myapp.pulls() == []
+
+    def test_failed_health_marks_last_failed_and_rolls_back_to_previous_digest(
+            self, paths, myapp):
+        from boxmunge.container_update import update_target_locked
+        myapp.publish(WEB_REF, 2)
+        myapp.health[image_id(2)] = "unhealthy"
+        result = update_target_locked(
+            paths, _project_target(paths, strategy="rollback_to_previous", hours=0))
+        assert result["status"] == "failed" and result["reason"] == "unhealthy: web"
+        assert result["rollback_attempted"] is True and result["rollback_succeeded"] is True
+        assert myapp.running() == {"web": image_id(1)}
+        entry = _ledger(paths)
+        assert (entry.approved.digest, entry.approved.how) == (digest(1), "deploy")
+        assert entry.last_failed == digest(2)
+        assert result["current_digests"] == {"web": digest(1)}
+        from boxmunge.commands.autofix_nightly import on_previous_images
+        assert on_previous_images(result)
+        # Not offered again.
+        again = update_target_locked(
+            paths, _project_target(paths, strategy="rollback_to_previous", hours=0))
+        assert again["status"] == "no_change"
+
+    def test_leave_broken_stays_on_the_new_digest_marked_failed(self, paths, myapp):
+        from boxmunge.container_update import update_target_locked
+        myapp.publish(WEB_REF, 2)
+        myapp.health[image_id(2)] = "unhealthy"
+        result = update_target_locked(paths, _project_target(paths, hours=0))
+        assert result["status"] == "failed" and result["rollback_attempted"] is False
+        assert myapp.running() == {"web": image_id(2)}
+        entry = _ledger(paths)
+        assert entry.approved.digest == digest(2) and entry.last_failed == digest(2)
+        from boxmunge.commands.autofix_nightly import on_previous_images
+        assert not on_previous_images(result)
+
+    def test_unhealthy_caddy_rolls_back_to_its_previous_digest(self, paths, caddy):
+        from boxmunge.container_update import update_target_locked
+        caddy.publish(CADDY_REF, 2)
+        caddy.health[image_id(2)] = "unhealthy"
+        result = update_target_locked(
+            paths, _caddy_target(paths, strategy="rollback_to_previous", hours=0))
+        assert result["status"] == "failed"
+        assert result["rollback_succeeded"] is True
+        assert caddy.running() == {"caddy": image_id(1)}
+        override = (paths.caddy / "compose.override.yml").read_text()
+        assert f"{CADDY_REPO}@{digest(1)}" in override
+        assert not [a for a in caddy.argv if a[:2] == ["docker", "tag"]]
+
+    def test_caddy_applies_by_digest(self, paths, caddy):
+        from boxmunge.container_update import update_target_locked
+        caddy.publish(CADDY_REF, 2)
+        result = update_target_locked(paths, _caddy_target(paths, hours=0))
+        assert result["status"] == "succeeded", result["reason"]
+        assert caddy.running() == {"caddy": image_id(2)}
+        assert f"{CADDY_REPO}@{digest(2)}" in \
+            (paths.caddy / "compose.override.yml").read_text()
+
+    def test_failed_pull_changes_nothing(self, paths, myapp):
+        from boxmunge.container_update import update_target_locked
+        myapp.registry[WEB_REF] = digest(3)   # the registry names an image it cannot serve
+        result = update_target_locked(paths, _project_target(paths, hours=0))
+        assert result["status"] == "failed" and result["reason"].startswith("pull_failed: ")
+        assert _ledger(paths).approved.digest == digest(1)
+        assert myapp.ups == 0
+
+    def test_refused_recreate_puts_the_approval_back(self, paths, myapp, monkeypatch):
+        import boxmunge.container_update as cu
+        from boxmunge.compose_guard import ComposeRefused
+
+        def refuse(*a, **k):
+            raise ComposeRefused("nope")
+        monkeypatch.setattr(cua, "recreate_project", refuse)
+        myapp.publish(WEB_REF, 2)
+        result = cu.update_target_locked(paths, _project_target(paths, hours=0))
+        assert result["status"] == "failed" and result["reason"].startswith("refused: ")
+        assert result["recreated"] is False
+        entry = _ledger(paths)
+        assert entry.approved.digest == digest(1) and entry.last_failed is None
+        assert f"{WEB_REPO}@{digest(1)}" in \
+            (paths.project_dir("myapp") / "compose.boxmunge.yml").read_text()
+
+    def test_missing_overlay_is_refused_before_any_pull(self, paths, myapp):
+        from boxmunge.container_update import update_target_locked
+        myapp.publish(WEB_REF, 2)
+        target = _project_target(paths, hours=0)
+        target.compose_files = ["compose.yml"]
+        result = update_target_locked(paths, target)
+        assert result["reason"].startswith("overlay_missing: ")
+        assert myapp.pulls() == []
+
+    def test_image_pinned_service_keeps_its_patch_visibly(self, paths, myapp, monkeypatch):
+        from boxmunge.image_pins import ImagePin
+        pin = ImagePin("web", "boxmunge.invalid/myapp/web:autofix-aaaaaaaaaaaa", image_id(5),
+                       "autofix")
+        monkeypatch.setattr(cu, "read_pins", lambda paths, project: (pin,))
+        monkeypatch.setattr(cua, "read_pins", lambda paths, project: (pin,))
+        recreated, backups = [], []
+        monkeypatch.setattr(cua, "recreate", lambda *a, **k: recreated.append(a))
+        monkeypatch.setattr(cua, "backup_locked", lambda *a, **k: backups.append(a) or 0)
+        monkeypatch.setattr(cua, "render", lambda *a, **k: None)
+        myapp.publish(WEB_REF, 2)
+        target = _project_target(paths, hours=0, backup=True)
+        result = cu.update_target_locked(paths, target)
+        assert result["status"] == "succeeded", result["reason"]
+        assert recreated == [] and backups == []   # only an approval changed
+        assert result["recreated"] is False
+        (note,) = result["notes"]
+        assert "autofix patch" in note and digest(1) in note and digest(2) in note
+        assert _ledger(paths).approved.digest == digest(2)
+
+    @patch("boxmunge.container_update_apply.backup_locked")
+    def test_no_backup_when_nothing_applies(self, mock_backup, paths, fake_containers,
+                                            monkeypatch):
+        _write_project(paths, "stateful", with_backup=True)
+        docker = DigestDocker(monkeypatch, fake_containers, paths, "stateful", {"web": WEB_REF})
+        docker.seed_ledger()
+        result = update_project(paths, _project_target(paths, "stateful", backup=True),
+                                dry_run=False)
+        assert result["status"] == "no_change"
+        mock_backup.assert_not_called()
+
+    @patch("boxmunge.container_update_apply.backup_locked", return_value=1)
+    def test_aborts_before_recreate_when_backup_fails(self, mock_backup, paths, myapp):
+        from boxmunge.container_update import update_target_locked
+        myapp.publish(WEB_REF, 2)
+        result = update_target_locked(paths, _project_target(paths, hours=0, backup=True))
+        assert result["status"] == "failed" and result["reason"] == "backup_failed"
+        assert myapp.ups == 0 and _ledger(paths).approved.digest == digest(1)
 
     def test_service_without_container_fails_instead_of_no_change(
-        self, paths, caddy, fake_containers,
-    ):
-        """Nothing shows which image it runs, so "no change" would be a guess."""
+            self, paths, caddy, fake_containers):
         from boxmunge.container_update import update_target_locked
         fake_containers.remove("caddy")
         result = update_target_locked(paths, _caddy_target(paths))
         assert result["status"] == "failed"
         assert "service 'caddy' has no container" in result["reason"]
-        assert caddy.ups == 0
 
-    def test_image_missing_after_pull_fails(self, paths, caddy, monkeypatch):
-        import boxmunge.container_update as cu
-        monkeypatch.setattr("boxmunge.docker_containers.local_image", lambda ref: None)
-        result = cu.update_target_locked(paths, _caddy_target(paths))
-        assert result["status"] == "failed"
-        assert "not in the local image store" in result["reason"]
-
-    def test_replicas_on_different_images_fail(self, paths, caddy, fake_containers):
-        from boxmunge.container_update import update_target_locked
-        fake_containers.run("caddy", "caddy", _NEW)
-        result = update_target_locked(paths, _caddy_target(paths))
-        assert result["status"] == "failed"
-        assert "run different images" in result["reason"]
-
-    def test_leave_broken_strategy_does_not_rollback(self, paths, caddy):
-        from boxmunge.container_update import update_target_locked
-        caddy.pulled = {"caddy:2-alpine": _NEW}
-        caddy.health[_NEW] = "unhealthy"
-        result = update_target_locked(paths, _caddy_target(paths))
-        assert result["status"] == "failed"
-        assert result["reason"] == "unhealthy: caddy"
-        assert result["rollback_attempted"] is False
-        assert caddy.ups == 1
-        # Left broken on the new image: no nightly autofix on top of it.
-        from boxmunge.commands.autofix_nightly import on_previous_images
-        assert result["recreated"] is True and not on_previous_images(result)
-
-    def test_rollback_retags_the_previous_image_id_and_recreates(self, paths, caddy):
-        """Review finding 08: the previous image is restored by its image ID.
-        Its registry digest (shown in previous_digests) is not an ID Docker
-        can tag from."""
-        from boxmunge.container_update import update_target_locked
-        caddy.pulled = {"caddy:2-alpine": _NEW}
-        caddy.health[_NEW] = "unhealthy"
-        result = update_target_locked(paths, _caddy_target(paths, "rollback_to_previous"))
-        assert result["status"] == "failed"
-        assert result["rollback_attempted"] is True
-        assert result["rollback_succeeded"] is True
-        assert caddy.tagged == [(_OLD, "caddy:2-alpine")]
-        assert caddy.ups == 2
-        from boxmunge.commands.autofix_nightly import on_previous_images
-        assert result["recreated"] is True and on_previous_images(result)
-        assert [c.image_id for c in caddy.containers("caddy")] == [_OLD]
-
-    def test_unhealthy_wait_reads_containers_by_label(self, paths, caddy, fake_containers):
-        """A stopped container fails the health wait whatever its name."""
-        from boxmunge.container_recreate import wait_healthy
-        fake_containers.remove("caddy")
-        fake_containers.run("caddy", "caddy", _OLD, name="boxmunge-caddy", running=False)
-        assert wait_healthy("caddy", ["caddy"]) == (False, ["caddy"])
-
-    def test_one_shot_that_finished_again_is_healthy(self, paths, caddy, fake_containers):
-        from boxmunge.container_recreate import wait_healthy
-        fake_containers.run("caddy", "migrate", _OLD, running=False, exit_code=0,
-                            restart_policy="no")
-        assert wait_healthy("caddy", ["caddy", "migrate"],
-                             frozenset({"migrate"})) == (True, [])
-
-    def test_one_shot_that_failed_is_unhealthy(self, paths, caddy, fake_containers):
-        from boxmunge.container_recreate import wait_healthy
-        fake_containers.run("caddy", "migrate", _OLD, running=False, exit_code=3,
-                            restart_policy="no")
-        assert wait_healthy("caddy", ["caddy", "migrate"],
-                             frozenset({"migrate"})) == (False, ["migrate"])
-
-    def test_long_running_service_that_now_exits_zero_is_unhealthy(
-        self, paths, caddy, fake_containers,
-    ):
-        """Restart "no" is Compose's default: exit 0 is only fine for a
-        service that was a finished one-shot before the update too."""
-        from boxmunge.container_recreate import wait_healthy
-        fake_containers.remove("caddy")
-        fake_containers.run("caddy", "caddy", _NEW, running=False, exit_code=0,
-                            restart_policy="no")
-        assert wait_healthy("caddy", ["caddy"]) == (False, ["caddy"])
-
-    def test_one_shots_are_judged_on_the_pre_update_containers(self, fake_containers):
-        from boxmunge.container_update import one_shot_services
-        from boxmunge.deployed_inventory import DeployedService
-        done = fake_containers.run("p", "migrate", _OLD, running=False, exit_code=0,
-                                   restart_policy="no")
-        up = fake_containers.run("p", "web", _OLD)
-        services = {
-            "migrate": DeployedService("migrate", "m:1", False, True, (done,)),
-            "web": DeployedService("web", "w:1", False, True, (up,)),
-        }
-        assert one_shot_services(services) == {"migrate"}
-
-    @staticmethod
-    def _stateful(paths, monkeypatch, fake_containers):
-        _write_project(paths, "stateful", with_backup=True)
-        FakeDocker(monkeypatch, fake_containers, "stateful", {"web": "nginx:1.25"})
-        return UpdateTarget(
-            name="stateful", project_dir=paths.project_dir("stateful"),
-            compose_files=["compose.yml"], strategy="leave_broken",
-            has_backup=True, is_caddy=False,
-        )
-
-    @patch("boxmunge.container_update.backup_locked")
-    def test_no_backup_when_no_image_changed(
-        self, mock_backup, paths, monkeypatch, fake_containers,
-    ):
-        """C-10: the pre-backup used to run every day before change detection,
-        so a no-op sweep consumed a retention slot."""
-        result = update_project(paths, self._stateful(paths, monkeypatch, fake_containers), dry_run=False)
+    def test_build_only_project_skips_probe_and_is_no_change(self, paths, monkeypatch):
+        from boxmunge.container_update_targets import read_target_state
+        pdir = paths.projects / "buildonly"
+        pdir.mkdir()
+        (pdir / "compose.yml").write_text("services:\n  web:\n    build: .\n")
+        run = MagicMock()
+        monkeypatch.setattr("boxmunge.docker_run.run", run)
+        result = update_project(paths, _project_target(paths, "buildonly"), dry_run=False)
         assert result["status"] == "no_change"
-        mock_backup.assert_not_called()
-
-    @patch("boxmunge.container_update.backup_locked", return_value=0)
-    def test_preupdate_backup_runs_before_recreate(
-        self, mock_backup, paths, monkeypatch, fake_containers,
-    ):
-        import boxmunge.container_update as cu
-        from boxmunge.backup import BackupKind
-        target = self._stateful(paths, monkeypatch, fake_containers)
-        monkeypatch.setattr(cu, "detect_image_changes", lambda s, r: {"web": _NEW})
-        order = []
-        mock_backup.side_effect = lambda *a, **k: order.append("backup") or 0
-        monkeypatch.setattr("boxmunge.compose_guard.compose_up", lambda *a, **k: order.append("up"))
-        update_project(paths, target, dry_run=False)
-        mock_backup.assert_called_once_with(
-            "stateful", paths, kind=BackupKind.PREUPDATE,
-        )
-        assert order[:2] == ["backup", "up"]
-
-    @patch("boxmunge.container_update.backup_locked", return_value=1)
-    def test_aborts_before_recreate_when_backup_fails(
-        self, mock_backup, paths, monkeypatch, fake_containers,
-    ):
-        import boxmunge.container_update as cu
-        target = self._stateful(paths, monkeypatch, fake_containers)
-        monkeypatch.setattr(cu, "detect_image_changes", lambda s, r: {"web": _NEW})
-        up = MagicMock()
-        monkeypatch.setattr("boxmunge.compose_guard.compose_up", up)
-        result = update_project(paths, target, dry_run=False)
-        assert result["status"] == "failed"
-        assert "backup" in result.get("reason", "").lower()
-        up.assert_not_called()
+        run.assert_not_called()
+        assert read_target_state(paths, "buildonly")["last_status"] == "no_change"
 
 
 class TestDryRun:
-    def test_reports_what_would_change_without_recreating(self, paths, caddy):
+    def test_dry_run_pulls_nothing(self, paths, myapp):
         from boxmunge.commands.container_update_cmd import _dry_run_target
-        caddy.pulled = {"caddy:2-alpine": _NEW}
-        result = _dry_run_target(paths, _caddy_target(paths))
+        from boxmunge.supply_chain.ledger import read_ledger
+        myapp.publish(WEB_REF, 2)
+        before = read_ledger(paths, "myapp")
+        result = _dry_run_target(paths, _project_target(paths, hours=0))
         assert result["status"] == "would_change"
-        assert result["current_digests"] == {"caddy": _NEW}
-        assert caddy.ups == 0
+        assert result["current_digests"] == {"web": digest(2)}
+        assert myapp.pulls() == [] and myapp.ups == 0
+        assert read_ledger(paths, "myapp") == before
+
+    def test_dry_run_reports_soaking(self, paths, myapp):
+        from boxmunge.commands.container_update_cmd import _dry_run_target
+        myapp.publish(WEB_REF, 2)
+        result = _dry_run_target(paths, _project_target(paths))
+        assert result["status"] == "no_change"
+        assert [s.kind.value for s in result["plan"]] == ["soaking"]
 
     def test_service_without_container_fails(self, paths, caddy, fake_containers):
         from boxmunge.commands.container_update_cmd import _dry_run_target
@@ -442,7 +502,7 @@ class TestImageServices:
         target = UpdateTarget(
             name="myapp", project_dir=pdir,
             compose_files=["compose.yml"], strategy="leave_broken",
-            has_backup=False,
+            has_backup=False, cooldown_hours=24,
         )
         assert list(image_services(target)) == ["web"]
 
@@ -460,7 +520,7 @@ class TestImageServices:
         )
         target = UpdateTarget(
             name="myapp", project_dir=pdir, compose_files=["compose.yml"],
-            strategy="leave_broken", has_backup=False,
+            strategy="leave_broken", has_backup=False, cooldown_hours=24,
         )
         assert list(image_services(target)) == ["cache"]
 
@@ -488,18 +548,18 @@ class TestUpdateTargetSkipsQuarantined:
             "status": "critical_stopped", "stopped_at": "2026-10-01T03:00:00+00:00",
         })
         pull = MagicMock()
-        monkeypatch.setattr(cu, "compose_pull", pull)
+        monkeypatch.setattr("boxmunge.docker_run.run", pull)
         target = UpdateTarget(
             name="stopped-app", project_dir=paths.project_dir("stopped-app"),
             compose_files=["compose.yml"], strategy="leave_broken",
-            has_backup=False, is_caddy=False,
+            has_backup=False, cooldown_hours=24, is_caddy=False,
         )
         assert update_project(paths, target, dry_run=False)["status"] == cu.SKIPPED_MONITOR_STOPPED
         pull.assert_not_called()
 
-    @patch("boxmunge.container_update.compose_pull")
+    @patch("boxmunge.docker_run.run")
     @patch("boxmunge.compose_guard.compose_up")
-    @patch("boxmunge.container_update.backup_locked")
+    @patch("boxmunge.container_update_apply.backup_locked")
     def test_quarantined_project_returns_quarantined_status(
         self, mock_backup, mock_up, mock_pull, paths,
     ):
@@ -513,7 +573,7 @@ class TestUpdateTargetSkipsQuarantined:
         target = UpdateTarget(
             name="quar-app", project_dir=paths.project_dir("quar-app"),
             compose_files=["compose.yml"], strategy="leave_broken",
-            has_backup=False, is_caddy=False,
+            has_backup=False, cooldown_hours=24, is_caddy=False,
         )
         result = update_project(paths, target, dry_run=False)
         assert result["status"] == "quarantined"
@@ -538,28 +598,33 @@ class TestUpdateTargetSkipsQuarantined:
 
 class TestPersistResult:
     def test_persist_no_change_preserves_previous_digests(self, paths):
-        from boxmunge.container_update_targets import persist_result, write_target_state, read_target_state
+        from boxmunge.container_update_targets import (
+            persist_result, read_target_state, write_target_state,
+        )
         paths.container_update_state.mkdir(parents=True)
-        # Existing state has a genuine previous_digests from an earlier update
         write_target_state(paths, "caddy", {
             "last_check": "2026-05-01T00:00:00+00:00",
             "last_change": "2026-04-30T00:00:00+00:00",
             "last_status": "succeeded",
-            "current_digests": {"caddy": "sha256:current"},
-            "previous_digests": {"caddy": "sha256:original"},
+            "current_digests": {"caddy": digest(2)},
+            "previous_digests": {"caddy": digest(1)},
         })
-        target = UpdateTarget(
-            name="caddy", project_dir=paths.caddy,
-            compose_files=["compose.yml"], strategy="leave_broken",
-            has_backup=False, is_caddy=True,
-        )
-        result = {
-            "name": "caddy", "ts": "2026-05-04T03:00:00+00:00",
-            "status": "no_change",
-            "rollback_attempted": False, "rollback_succeeded": None,
-            "current_digests": {"caddy": "sha256:current"},
-        }
-        persist_result(paths, target, result, before={"caddy": "sha256:current"})
+        result = {"name": "caddy", "ts": "2026-05-04T03:00:00+00:00", "status": "no_change",
+                  "previous_digests": {"caddy": digest(2)},
+                  "current_digests": {"caddy": digest(2)}, "drift": None}
+        persist_result(paths, _caddy_target(paths), result)
         state = read_target_state(paths, "caddy")
-        # previous_digests must NOT be overwritten with the no-change "before"
-        assert state["previous_digests"] == {"caddy": "sha256:original"}
+        assert state["previous_digests"] == {"caddy": digest(1)}
+        assert state["last_change"] == "2026-04-30T00:00:00+00:00"
+
+    def test_a_change_records_the_approved_digests(self, paths):
+        from boxmunge.container_update_targets import persist_result, read_target_state
+        result = {"name": "caddy", "ts": "2026-05-04T03:00:00+00:00", "status": "succeeded",
+                  "previous_digests": {"caddy": digest(1)},
+                  "current_digests": {"caddy": digest(2)}, "drift": []}
+        persist_result(paths, _caddy_target(paths), result)
+        state = read_target_state(paths, "caddy")
+        assert state["drift"] == []
+        assert (state["previous_digests"], state["current_digests"]) == (
+            {"caddy": digest(1)}, {"caddy": digest(2)})
+        assert state["last_change"] == "2026-05-04T03:00:00+00:00"

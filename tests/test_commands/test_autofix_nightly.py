@@ -86,7 +86,7 @@ class Box:
         self.updated.append(target.name)
         if target.is_caddy:
             return {"name": target.name, "status": "no_change"}
-        return {"name": target.name, "status": self.update_status, "tags_not_restored": [],
+        return {"name": target.name, "status": self.update_status,
                 "rollback_attempted": False, "rollback_succeeded": None, "recreated": False,
                 **self.update_result}
 
@@ -262,10 +262,7 @@ def test_failed_update_on_previous_images_still_patches(tmp_path, monkeypatch,
                  id="left-broken"),
     pytest.param({"reason": "recreate_failed: x", "recreated": True, "rollback_attempted": True,
                   "rollback_succeeded": False}, "recreate_failed: x", id="rollback-failed"),
-    pytest.param({"reason": "pull_failed: x; tag_restore_failed: web:1",
-                  "tags_not_restored": ["web:1"]}, "pull_failed: x; tag_restore_failed: web:1",
-                 id="tags-not-restored"),
-    pytest.param({"reason": "exception: boom", "recreated": None, "tags_not_restored": None},
+    pytest.param({"reason": "exception: boom", "recreated": None},
                  "exception: boom", id="unknown-state"),
 ])
 def test_failed_update_that_left_the_project_changed_skips(tmp_path, monkeypatch, result,

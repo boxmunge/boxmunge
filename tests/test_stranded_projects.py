@@ -39,7 +39,7 @@ def test_container_update_reports_stranded_project_and_continues(
 ) -> None:
     _project(paths, "shop")
     _project(paths, "shop-staging")
-    names = [t.name for t in build_targets(paths, {})]
+    names = [t.name for t in build_targets(paths, {"security": {"cooldown_hours": 24}})]
     assert names == ["caddy", "shop"]
     assert "container-update: shop-staging: Invalid project name" in capsys.readouterr().err
 
@@ -48,7 +48,7 @@ def test_container_update_reports_unreadable_manifest(paths: BoxPaths, capsys) -
     _project(paths, "shop")
     _project(paths, "broken")
     (paths.projects / "broken" / "manifest.yml").write_text("- not a mapping\n")
-    names = [t.name for t in build_targets(paths, {})]
+    names = [t.name for t in build_targets(paths, {"security": {"cooldown_hours": 24}})]
     assert names == ["caddy", "shop"]
     assert "container-update: broken:" in capsys.readouterr().err
 

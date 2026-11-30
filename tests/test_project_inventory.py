@@ -119,7 +119,7 @@ def test_the_security_profiles_check_reports_the_damaged_project(paths, fleet) -
 def test_container_update_targets_report_not_skip_the_damaged_project(paths, fleet) -> None:
     from boxmunge.container_update_targets import build_targets
     (fleet / "manifest.yml").unlink()
-    names = [t.name for t in build_targets(paths, {})]
+    names = [t.name for t in build_targets(paths, {"security": {"cooldown_hours": 24}})]
     assert HEALTHY in names and DAMAGED not in names
     assert f"{DAMAGED}" in paths.log_file.read_text()
 

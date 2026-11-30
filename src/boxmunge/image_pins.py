@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Per-project image pins: a service fixed to one image autofix built.
 
-Image tags are global to the Docker daemon (container_update_tags), so a
+Image tags are global to the Docker daemon, so a
 patched image is named under the project's own platform prefix,
 `boxmunge.invalid/<project>/<service>:autofix-<first 12 hex of its image
 ID>` (pin_ref): image isolation keeps every other project off it, no pull

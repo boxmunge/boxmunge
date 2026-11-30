@@ -28,6 +28,7 @@ import boxmunge.commands.stage_cmd as stage_cmd
 import boxmunge.commands.unstage_cmd as unstage_cmd
 import boxmunge.commands.upgrade_steps as upgrade_steps
 import boxmunge.container_update as container_update
+import boxmunge.container_update_apply as container_update_apply
 from tests.test_commands.cve_helpers import render_site
 from boxmunge.cve.quarantine import is_quarantined
 from boxmunge.pause import is_paused, write_paused_state
@@ -39,7 +40,7 @@ from tests.bundle_helpers import place_bundle
 from tests.test_commands.cve_helpers import fresh_kev, make_box, scan_result, seed_quarantine
 from tests.test_commands.test_restore_cmd import _setup_project
 from tests.stage_helpers import V1, V2, staging_docker_off as _docker
-from tests.test_lifecycle_locks import _cu_target, _setup
+from tests.test_lifecycle_locks import _cu_target, _gate_applies, _Recorder, _setup
 
 NAME = "myapp"
 
@@ -164,19 +165,12 @@ def test_security_resume_core(tmp_path, monkeypatch, lock_attempts) -> None:
 
 def test_container_update_core(tmp_path, lock_attempts) -> None:
     paths = _setup(tmp_path)
-    with patch.object(container_update, "backup_locked", return_value=0), \
-            patch.object(container_update, "compose_pull"), \
+    with _gate_applies(paths, _Recorder(paths)), \
+            patch.object(container_update_apply, "backup_locked", return_value=0), \
             patch("boxmunge.compose_guard.compose_up") as up, \
-            patch.object(container_update, "wait_healthy", return_value=(True, [])), \
-            patch.object(container_update, "detect_image_changes",
-                         return_value={"web": "sha256:new"}):
-        result = container_update._update_locked(
-            paths, _cu_target(paths, has_backup=True), {
-                "name": NAME, "ts": "2026-10-16T00:00:00+00:00", "status": "succeeded", "rollback_attempted": False,
-                "rollback_succeeded": None, "previous_digests": {},
-                "current_digests": {}, "reason": None,
-            })
-    assert result["status"] == "succeeded"
+            patch.object(container_update_apply, "wait_healthy", return_value=(True, [])):
+        result = container_update.update_target_locked(paths, _cu_target(paths, has_backup=True))
+    assert result["status"] == "succeeded", result["reason"]
     up.assert_called_once()
 
 

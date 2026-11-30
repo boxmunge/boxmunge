@@ -556,7 +556,7 @@ def test_container_update_leaves_a_pinned_service_alone(paths) -> None:
     _model_runs_the_pin(paths)
     target = UpdateTarget(name=NAME, project_dir=paths.project_dir(NAME),
                           compose_files=["compose.yml"], strategy="leave_broken",
-                          has_backup=False)
+                          has_backup=False, cooldown_hours=24)
     assert list(image_services(target)) == ["db"]
 
 

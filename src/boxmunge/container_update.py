@@ -1,53 +1,73 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Container auto-update — pull, recreate, healthcheck, and rollback for image: services.
+"""Container auto-update: the nightly gate, then pull by digest, recreate,
+healthcheck and rollback for image: services.
 
 This module is invoked by `boxmunge container-update` (CLI) on a daily timer.
-For each enrolled target (Caddy + opt-in user projects), it records the image
-each service's containers run, pulls, recreates, and waits for healthcheck.
-On failure it applies the configured strategy (leave_broken or
-rollback_to_previous).
+For each enrolled target (Caddy + opt-in user projects) the gate
+(supply_chain.gate.plan_target) probes each registry service's tag, records
+what it saw in the target's ledger and decides which digests apply tonight:
+those that waited out the first-seen cooldown (`security.cooldown_hours`),
+or any newest digest when the cooldown is off. A probe failure or digest
+drift fails the target and changes nothing in it. Each applied digest is
+pulled as `<repository>@<digest>`, so no tag ever moves.
+
+Applying (apply_digests, also the decisions' path) is container_update_apply:
+pull by digest, the image-user check, the pre-update backup, the in-flight
+record and the approval, render, recreate, health wait, and on failure the
+digest marked failed and, with rollback_to_previous, the previous approval
+put back. An update that was interrupted is undone by the next run of its
+target before anything else.
+
+Digest drift is pushed once per episode (target state `drift`).
 
 Services and containers come from the deployed inventory: the resolved
-Compose model (so `include:`, `extends:` and `${VAR:-image}` resolve as `up`
-resolves them) and containers found by their Compose labels. Images are
-compared and restored by local image ID, the identity Docker commands
-accept; registry digests are kept for display only.
+Compose model and containers found by their Compose labels.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from boxmunge import docker_containers
-from boxmunge.container_update_tags import restore_after_interrupt, restore_and_report
-from boxmunge.container_update_targets import UpdateTarget, persist_result
-from boxmunge.compose_guard import ComposeRefused, compose_up_platform
-from boxmunge.container_recreate import managed, recreate_project, wait_healthy
+from boxmunge.commands.health_state import is_monitor_stopped
+from boxmunge.container_recreate import managed, wait_healthy
+from boxmunge.container_update_apply import (
+    COMPONENT, Undo, UpdateContext, apply_changes, approved_digests, fail_result, no_change,
+    recreate, render, restore_command, undo_interrupted,
+)
+from boxmunge.container_update_targets import TargetStateError, UpdateTarget, read_target_state
 from boxmunge.deployed_inventory import (
     DeployedService, InventoryError, load_deployed_inventory, pulled_services,
 )
-from boxmunge.docker import DockerError, compose_pull, tag_image
+from boxmunge.docker import DockerError
 from boxmunge.docker_containers import ProjectContainer
-from boxmunge.backup import BackupKind
-from boxmunge.commands.backup_cmd import backup_locked
-from boxmunge.commands.health_state import is_monitor_stopped
+from boxmunge.image_pins import read_pins
 from boxmunge.lifecycle import is_blocked
-from boxmunge.log import log_operation, log_warning, log_error
-from boxmunge.run_as import RunAsError
-from boxmunge.user_drift import guard_pull
+from boxmunge.log import log_operation, log_warning
+from boxmunge.notify import notify
+from boxmunge.state import StateError
+from boxmunge.supply_chain.decisions import pinned_services
+from boxmunge.supply_chain.drift import find_digest_drift
+from boxmunge.supply_chain.gate import (
+    PullError, Running, Step, StepKind, blocking, no_publishers_trusted, plan_target,
+    pull_by_digest, to_apply,
+)
+from boxmunge.supply_chain.inflight import clear_inflight, read_inflight
+from boxmunge.supply_chain.ledger import How, Ledger, read_ledger, update_ledger
+from boxmunge.supply_chain.nightly_notice import drift_message
+from boxmunge.supply_chain.timestamps import to_z
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
-
-
-# ---------------------------------------------------------------------------
-# Per-target update flow
-# ---------------------------------------------------------------------------
 
 # Result status for a user project whose project lock was held.
 SKIPPED_LOCKED = "skipped_locked"
 # Result status for a user project the health monitor stopped.
 SKIPPED_MONITOR_STOPPED = "monitor_stopped"
+_COMPONENT = COMPONENT
+
 
 class UpdateError(Exception):
     """A service the update covers has no identifiable image."""
@@ -67,8 +87,8 @@ def running_images(services: dict[str, DeployedService]) -> dict[str, ProjectCon
     """For each service, a container standing for the image all its replicas run.
 
     Raises UpdateError when a service has no container, or its replicas run
-    different images: then there is nothing reliable to compare a pull
-    against or to roll back to, and treating it as "no change" would hide it.
+    different images: then there is nothing reliable to compare against or
+    to roll back to, and treating it as "no change" would hide it.
     """
     running: dict[str, ProjectContainer] = {}
     for name, svc in services.items():
@@ -88,34 +108,6 @@ def running_images(services: dict[str, DeployedService]) -> dict[str, ProjectCon
     return running
 
 
-def display_images(running: dict[str, ProjectContainer]) -> dict[str, str]:
-    """{service: readable image reference} for logs and the state file."""
-    return {name: c.image_ref for name, c in running.items()}
-
-
-def detect_image_changes(
-    services: dict[str, DeployedService], running: dict[str, ProjectContainer],
-) -> dict[str, str]:
-    """{service: pulled image reference} for services whose image reference
-    now names a different image than their containers run.
-
-    A pull does not restart containers, so the pulled image is read from the
-    local image store and compared with the running one by image ID.
-    """
-    changed: dict[str, str] = {}
-    for name, svc in services.items():
-        assert svc.image is not None  # image_services keeps image services only
-        pulled = docker_containers.local_image(svc.image)
-        if pulled is None:
-            raise UpdateError(
-                f"service {name!r}: image {svc.image} is not in the local image "
-                f"store after the pull."
-            )
-        if pulled.image_id != running[name].image_id:
-            changed[name] = pulled.image_ref
-    return changed
-
-
 def one_shot_services(services: dict[str, DeployedService]) -> frozenset[str]:
     """Services whose containers had all run to completion before the update
     (exited 0, not restarted by their policy): a migration, say.
@@ -131,77 +123,57 @@ def one_shot_services(services: dict[str, DeployedService]) -> frozenset[str]:
     )
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
-def _recreate(paths: "BoxPaths", target: UpdateTarget) -> None:
-    """Recreate the target's containers from its local images. A user
-    project goes through the start checks. Raises DockerError."""
-    if target.is_caddy:
-        compose_up_platform(target.project_dir, target.compose_files, target.name, build=False)
-    else:
-        recreate_project(paths, target.name, target.compose_files, component="container-update")
+def target_context(paths: BoxPaths, target: UpdateTarget) -> UpdateContext:
+    """Raises InventoryError, UpdateError or StateError."""
+    services = image_services(target)
+    return UpdateContext(services, running_images(services), one_shot_services(services),
+                         read_ledger(paths, target.name))
 
 
-def _maybe_rollback(
-    paths: "BoxPaths", target: UpdateTarget, result: dict[str, Any],
-    services: dict[str, DeployedService], running: dict[str, ProjectContainer],
-    changed: dict[str, str],
-) -> None:
-    """If strategy is rollback_to_previous, point each changed service's image
-    reference back at the image its containers ran before, and recreate."""
-    if target.strategy != "rollback_to_previous":
-        return
-
-    result["rollback_attempted"] = True
-    log_warning("container-update", f"Rolling back {target.name} to previous images", paths, project=target.name)
-
-    for svc_name in changed:
-        image = services[svc_name].image
-        assert image is not None  # image_services keeps image services only
-        try:
-            tag_image(running[svc_name].image_id, image)
-        except DockerError as e:
-            log_error("container-update", f"Retag failed for {svc_name}: {e}", paths, project=target.name)
-            result["rollback_succeeded"] = False
-            return
-
-    # Recreate from the now-retagged local images
-    try:
-        _recreate(paths, target)
-        healthy, _ = wait_healthy(target.name, list(services), one_shot_services(services))
-    except DockerError as e:
-        log_error("container-update", f"Rollback recreate failed: {e}", paths, project=target.name)
-        result["rollback_succeeded"] = False
-        return
-
-    result["rollback_succeeded"] = healthy
-    if not healthy:
-        log_error("container-update", f"Rollback unhealthy for {target.name}", paths, project=target.name)
-    else:
-        log_operation("container-update", f"Rollback succeeded for {target.name}", paths, project=target.name)
+def plan(paths: BoxPaths, target: UpdateTarget, ctx: UpdateContext, *, dry_run: bool,
+         ) -> tuple[Ledger, tuple[Step, ...]]:
+    """The gate's plan for the target (supply_chain.gate.plan_target). A
+    dry run pulls nothing. Raises DockerError, StateError or PullError."""
+    pins = () if target.is_caddy else read_pins(paths, target.name)
+    drift = find_digest_drift(ctx.ledger, docker_containers.project_containers(target.name),
+                              pins=pins)
+    held = frozenset() if target.is_caddy else pinned_services(paths, target.name)
+    running = {svc: Running(str(ctx.services[svc].image), c.image_id)
+               for svc, c in ctx.running.items()}
+    return plan_target(ctx.ledger, running, now=_now(),
+                       hours=target.cooldown_hours, held=lambda s: s in held,
+                       verified=no_publishers_trusted,
+                       pull=None if dry_run else pull_by_digest, drift=drift)
 
 
 def _new_result(target: UpdateTarget) -> dict[str, Any]:
     return {
         "name": target.name,
-        "ts": _now(),
+        "ts": _now().isoformat(),
         "status": "succeeded",
         "rollback_attempted": False,
         "rollback_succeeded": None,
+        # Approved digests, {service: sha256:...}, before and after the run.
         "previous_digests": {},
         "current_digests": {},
         "reason": None,
-        # Image references an aborted update could not point back (_abort).
-        "tags_not_restored": [],
         # Whether the update recreated containers (a rollback's recreate
         # included): False means the project still runs what it ran before.
         "recreated": False,
+        # The gate's steps, the services applied healthy, and notes on them.
+        "plan": (),
+        "applied": [],
+        "notes": [],
+        # The digest drift the run found (None: it did not look).
+        "drift": None,
     }
 
 
-def lock_skipped(paths: "BoxPaths", target: UpdateTarget) -> dict[str, Any]:
+def lock_skipped(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any]:
     """The result for a user project whose project lock is held.
 
     Contention with a deploy, scan, or health tick is routine on a busy
@@ -212,241 +184,186 @@ def lock_skipped(paths: "BoxPaths", target: UpdateTarget) -> dict[str, Any]:
     result = _new_result(target)
     result["status"] = SKIPPED_LOCKED
     result["reason"] = "project lock held by another operation"
-    log_warning(
-        "container-update",
-        f"Skipped {target.name}: project lock held by another operation",
-        paths, project=target.name,
-    )
+    log_warning(_COMPONENT, f"Skipped {target.name}: project lock held by another operation",
+                paths, project=target.name)
     return result
 
 
-def update_target_locked(paths: "BoxPaths", target: UpdateTarget) -> dict[str, Any]:
+def update_target_locked(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any]:
     """Update a single target. Returns a result dict suitable for logging.
 
-    The update core: for a user project the caller holds its project lock
-    for the whole update (lifecycle check, pre-update backup, pull,
-    recreate, health wait, rollback), so it cannot interleave with a
-    deploy, stage, restore, CVE quarantine, or health tick
-    (container_update_cmd.update_project). Caddy is not a project and has
-    no project lock.
+    For a user project the caller holds its project lock for the whole
+    update, so it cannot interleave with a deploy, stage, restore, CVE
+    quarantine, decision or health tick (container_update_cmd.update_project).
+    Caddy is not a project and has no project lock.
     """
-    return _update_locked(paths, target, _new_result(target))
-
-
-def _update_locked(
-    paths: "BoxPaths", target: UpdateTarget, result: dict[str, Any],
-) -> dict[str, Any]:
-    """The update flow. Caller holds the project lock (user projects)."""
-    # Checked under the lock: a CVE scan may have quarantined the project,
-    # or the operator paused it, while this run was working on earlier
-    # targets. Caddy targets are exempt because they are not user projects
-    # and have no lifecycle state.
+    result = _new_result(target)
     if not target.is_caddy:
-        block = is_blocked(target.name, paths)
-        if block:
-            log_operation(
-                "container-update",
-                f"Refused to update {block.reason.value} project "
-                f"'{target.name}'",
-                paths, project=target.name,
-            )
-            result["status"] = block.reason.value
+        refused = _refused_status(paths, target)
+        if refused is not None:
+            result["status"] = refused
             return result
-        if is_monitor_stopped(target.name, paths):
-            # A recreate would undo the health monitor's critical stop.
-            log_operation(
-                "container-update",
-                f"Refused to update '{target.name}': stopped by the health monitor",
-                paths, project=target.name,
-            )
-            result["status"] = SKIPPED_MONITOR_STOPPED
-            return result
-
-    # Step 1: What the target runs: its image services and the image each
-    # one's containers were created from.
+    interrupted = _resolve_leftover(paths, target, result)
+    if interrupted is not None:
+        return interrupted
     try:
-        services = image_services(target)
-        running = running_images(services)
-    except (InventoryError, UpdateError) as e:
-        return _fail(paths, target, result, f"inventory_failed: {e}", before={})
-
-    # Build-only projects (no image: services) have nothing to pull or
-    # update. A `docker compose pull` on them errors ("no image to pull"),
-    # which previously recorded the run as `failed` and surfaced a misleading
-    # container-updates health warning. Record no_change with a fresh
-    # timestamp — neither failed nor stale — and skip the pull/recreate. The
-    # Caddy target always has an image: service, so it never short-circuits.
-    if not services:
-        result["status"] = "no_change"
-        result["current_digests"] = {}
-        log_operation(
-            "container-update",
-            f"No image: services in {target.name} (build-only) — nothing to pull",
-            paths, project=target.name,
-        )
-        persist_result(paths, target, result, before={})
-        return result
-
-    before = display_images(running)
-    result["previous_digests"] = before
-
-    # Steps 2-4 pull, and may leave tags moved to images nothing runs yet.
-    # Every exit before the recreate puts them back: explicit aborts
-    # (_abort), exceptions (reported as the failure) and interruptions
-    # (which propagate, with any restore failure noted on them).
+        ctx = target_context(paths, target)
+    except (InventoryError, UpdateError, StateError) as e:
+        return fail_result(paths, target, result, f"inventory_failed: {e}")
+    if not ctx.services:
+        # Build-only: nothing to probe or pull. no_change, with a fresh
+        # timestamp, neither failed nor stale.
+        log_operation(_COMPONENT, f"No image: services in {target.name} (build-only) — "
+                      f"nothing to pull", paths, project=target.name)
+        return no_change(paths, target, result, {})
+    result["previous_digests"] = approved_digests(ctx.ledger, ctx.services)
     try:
-        done, changed = _pull_and_gate(paths, target, result, services, running, before)
-    except Exception as e:
-        return _abort(paths, target, result, f"exception: {type(e).__name__}: {e}",
-                      services, running)
-    except BaseException as e:
-        restore_after_interrupt(paths, target.name, e, services, running)
-        raise
-    if done is not None:
-        return done
-
-    # Step 5: Recreate
-    result["recreated"] = True
+        planned, steps = plan(paths, target, ctx, dry_run=False)
+    except PullError as e:
+        return fail_result(paths, target, result, f"pull_failed: {e}")
+    except (DockerError, StateError) as e:
+        return fail_result(paths, target, result, f"inventory_failed: {e}")
+    result["plan"] = steps
+    log_operation(_COMPONENT, f"Plan for {target.name}: " + "; ".join(
+        f"{s.service} {s.kind.value}" for s in steps), paths, project=target.name,
+        detail={"plan": [{"service": s.service, "kind": s.kind.value, "digest": s.digest,
+                          "detail": s.detail} for s in steps]})
+    _push_drift(paths, target, result, steps)
+    blocked = blocking(steps)
+    if blocked is not None and blocked.startswith("probe_failed"):
+        return fail_result(paths, target, result, blocked)
     try:
-        _recreate(paths, target)
-    except ComposeRefused as e:
-        # Nothing was recreated, so there is nothing to roll back.
-        result["recreated"] = False
-        return _abort(paths, target, result, f"refused: {e}", services, running)
-    except DockerError as e:
-        result["status"] = "failed"
-        result["reason"] = f"recreate_failed: {e}"
-        log_error(
-            "container-update", f"Recreate failed for {target.name}: {e}",
-            paths, project=target.name,
-            detail={"strategy": target.strategy, "reason": str(e), "previous_digests": before},
-        )
-        _maybe_rollback(paths, target, result, services, running, changed)
-        persist_result(paths, target, result, before=before)
-        return result
+        _record(paths, target, ctx.ledger, planned)
+    except Exception as e:  # noqa: BLE001 — the ledger or render failed; nothing recreated
+        return fail_result(paths, target, result, f"ledger_failed: {type(e).__name__}: {e}")
+    if blocked is not None:
+        return fail_result(paths, target, result, blocked)
+    changes = to_apply(steps)
+    if not changes:
+        log_operation(_COMPONENT, f"No digest to apply for {target.name}", paths,
+                      project=target.name)
+        return no_change(paths, target, result, approved_digests(planned, ctx.services))
+    return apply_changes(paths, target, result, replace(ctx, ledger=planned), changes, _now())
 
-    # Step 6: Healthcheck wait, then record what the containers now run.
+
+def apply_digests(paths: BoxPaths, target: UpdateTarget, digests: Mapping[str, str],
+                  how: How) -> dict[str, Any]:
+    """Apply `digests` ({service: digest}) to the target now, approved by
+    `how`, through the same pull, backup, recreate, health and rollback
+    path as the nightly gate. The caller holds the project lock (a user
+    project). Returns the result, persisted like a container-update run."""
+    result = _new_result(target)
+    interrupted = _resolve_leftover(paths, target, result)
+    if interrupted is not None:
+        return interrupted
     try:
-        healthy, unhealthy = wait_healthy(target.name, list(services), one_shot_services(services))
-        new_digests = _current_images(target, services)
-    except DockerError as e:
-        healthy, unhealthy, new_digests = False, [f"(docker: {e})"], {}
-    result["current_digests"] = new_digests
+        ctx = target_context(paths, target)
+    except (InventoryError, UpdateError, StateError) as e:
+        return fail_result(paths, target, result, f"inventory_failed: {e}")
+    result["previous_digests"] = approved_digests(ctx.ledger, ctx.services)
+    return apply_changes(paths, target, result, ctx,
+                         {s: (d, how) for s, d in digests.items()}, _now())
 
+
+def _resolve_leftover(paths: BoxPaths, target: UpdateTarget,
+                      result: dict[str, Any]) -> dict[str, Any] | None:
+    """An earlier update of the target left its in-flight record: put back
+    the previous approvals no newer approval has superseded, render,
+    recreate on them (local images only: nothing is pulled) and wait for
+    health. The run then changes nothing more; its result reports what
+    happened. None when there is no record, or when everything in it was
+    superseded (the record goes and the run carries on)."""
+    try:
+        record = read_inflight(paths, target.name)
+    except StateError as e:
+        return fail_result(paths, target, result, f"interrupted: {e}")
+    if record is None:
+        return None
+    when = f"an update of {target.name} was interrupted at {to_z(record.started_at)}"
+    try:
+        undo = undo_interrupted(paths, record)
+        if not undo.restored:
+            log_warning(_COMPONENT, f"{when}; " + "; ".join(undo.superseded), paths,
+                        project=target.name)
+            return None
+        _check_tags(undo)
+        render(paths, target)
+        ctx = target_context(paths, target)
+        recreate(paths, target)
+        healthy, unhealthy = wait_healthy(target.name, list(ctx.services), ctx.one_shots)
+        clear_inflight(paths, target.name)
+    except Exception as e:  # noqa: BLE001 — reported; the record stays for the next run
+        return fail_result(paths, target, result, (
+            f"interrupted: {when}, and its previous approvals could not be put back "
+            f"({type(e).__name__}: {e}). Run `{restore_command(paths, target)}`"))
+    text = f"{when}; restored {', '.join(undo.restored)}"
+    if undo.superseded:
+        text += "; " + "; ".join(undo.superseded)
     if not healthy:
-        result["status"] = "failed"
-        result["reason"] = f"unhealthy: {','.join(unhealthy)}"
-        _maybe_rollback(paths, target, result, services, running, changed)
-        log_error(
-            "container-update",
-            f"Healthcheck failed for {target.name} services: {unhealthy}",
-            paths, project=target.name,
-            detail={
-                "strategy": target.strategy,
-                "failed_services": unhealthy,
-                "previous_digests": before,
-                "current_digests": new_digests,
-                "rollback_attempted": result["rollback_attempted"],
-                "rollback_succeeded": result["rollback_succeeded"],
-            },
-        )
-    else:
-        log_operation(
-            "container-update", f"Updated {target.name}", paths, project=target.name,
-            detail={"previous": before, "current": new_digests},
-        )
-
-    persist_result(paths, target, result, before=before)
-    return result
+        text += f", but it did not come back healthy: unhealthy: {','.join(unhealthy)}"
+    log_warning(_COMPONENT, text, paths, project=target.name)
+    result["recreated"] = True
+    result["previous_digests"] = approved_digests(ctx.ledger, ctx.services)
+    return fail_result(paths, target, result, f"interrupted: {text}")
 
 
-def _pull_and_gate(
-    paths: "BoxPaths", target: UpdateTarget, result: dict[str, Any],
-    services: dict[str, DeployedService], running: dict[str, ProjectContainer],
-    before: dict[str, str],
-) -> tuple[dict[str, Any] | None, dict[str, str]]:
-    """Pull, detect changes, check users, take the pre-update backup. The
-    finished result when the run ends here (no change, or aborted), or None
-    to go on to the recreate, and the services that changed. The caller
-    puts the tags back on anything that escapes."""
-    # Step 2: Pull.
+def _check_tags(undo: Undo) -> None:
+    """A service restored to not yet identified runs its tag again, which
+    must still name the image it ran: nothing is pulled to make it so."""
+    for svc, ref, image_id in undo.tags:
+        image = docker_containers.local_image(ref)
+        if image is None or image.image_id != image_id:
+            raise StateError(f"{svc} was not yet identified before the interrupted update, "
+                             f"and {ref} no longer names the image it ran ({image_id}) here")
+
+
+def _push_drift(paths: BoxPaths, target: UpdateTarget, result: dict[str, Any],
+                steps: tuple[Step, ...]) -> None:
+    """Push the target's digest drift once per episode: when the drift
+    found differs from what the last push said (target state `drift`)."""
+    drift = sorted(f"{s.service}: {s.detail}" for s in steps if s.kind is StepKind.DRIFT)
+    result["drift"] = drift
+    if not drift:
+        return
     try:
-        compose_pull(target.project_dir, compose_files=target.compose_files,
-                     project_name=target.name, services=sorted(services))
-    except DockerError as e:
-        return _abort(paths, target, result, f"pull_failed: {e}", services, running), {}
-
-    # Step 3: Detect what changed (pulled local image vs running image, by ID)
-    try:
-        changed = detect_image_changes(services, running)
-    except (UpdateError, DockerError) as e:
-        return _abort(paths, target, result, f"inventory_failed: {e}", services, running), {}
-    if not changed:
-        result["status"] = "no_change"
-        result["current_digests"] = before
-        log_operation("container-update", f"No updates available for {target.name}", paths, project=target.name)
-        persist_result(paths, target, result, before=before)
-        return result, {}
-
-    # Step 3b: a service that runs as its image's own user would change who
-    # writes its data with the new image; only a deploy decides that
-    # (user_drift). The project is not updated at all.
-    if not target.is_caddy:
-        refs = {svc: str(services[svc].image) for svc in changed}
-        old = {svc: running[svc].image_id for svc in changed}
-        try:
-            drift = guard_pull(paths, target.name, refs, old, component="container-update")
-        except (DockerError, RunAsError) as e:
-            return _abort(paths, target, result, f"inventory_failed: {e}", services, running), {}
-        if drift:
-            return _abort(paths, target, result, "user_changed: " + "; ".join(
-                f"{svc}: {why}" for svc, why in drift.items()), services, running), {}
-
-    # Step 4: Pre-update backup, only now that a recreate will happen. Pulling
-    # leaves running containers untouched, so this still captures the data
-    # as the current images left it; a no-change run takes no backup.
-    if target.has_backup:
-        rc = backup_locked(target.name, paths, kind=BackupKind.PREUPDATE)
-        if rc != 0:
-            return _abort(paths, target, result, "backup_failed", services, running,
-                          message=f"Backup failed for {target.name}, aborting update"), {}
-    return None, changed
+        state = read_target_state(paths, target.name) or {}
+    except TargetStateError:
+        state = {}
+    if state.get("drift") == drift:
+        return
+    title, body = drift_message(target.name, steps, restore_command(paths, target))
+    notify(paths, title, body, component=_COMPONENT,
+           project=None if target.is_caddy else target.name, priority=0)
 
 
-def _current_images(
-    target: UpdateTarget, services: dict[str, DeployedService],
-) -> dict[str, str]:
-    """{service: readable image reference} the services' containers run now."""
-    current: dict[str, str] = {}
-    for container in managed(docker_containers.project_containers(target.name)):
-        if container.service in services:
-            current.setdefault(container.service, container.image_ref)
-    return current
+def _refused_status(paths: BoxPaths, target: UpdateTarget) -> str | None:
+    """Checked under the lock: a CVE scan may have quarantined the project,
+    or the operator paused it, while this run worked on earlier targets."""
+    block = is_blocked(target.name, paths)
+    if block:
+        log_operation(_COMPONENT, f"Refused to update {block.reason.value} project "
+                      f"'{target.name}'", paths, project=target.name)
+        return block.reason.value
+    if is_monitor_stopped(target.name, paths):
+        # A recreate would undo the health monitor's critical stop.
+        log_operation(_COMPONENT, f"Refused to update '{target.name}': stopped by the "
+                      f"health monitor", paths, project=target.name)
+        return SKIPPED_MONITOR_STOPPED
+    return None
 
 
-def _abort(
-    paths: "BoxPaths", target: UpdateTarget, result: dict[str, Any], reason: str,
-    services: dict[str, DeployedService], running: dict[str, ProjectContainer],
-    *, message: str | None = None,
-) -> dict[str, Any]:
-    """Record a failed run that pulled but recreated nothing. The tags the
-    pull moved go back first, or the next restart of any kind would run the
-    new images; one that cannot go back is part of the failure."""
-    reason = restore_and_report(paths, target.name, result, reason, services, running)
-    return _fail(paths, target, result, reason, before=display_images(running), message=message)
+def _record(paths: BoxPaths, target: UpdateTarget, before: Ledger, planned: Ledger) -> None:
+    """Write tonight's observations; render again when an identification
+    approved a digest, so the next start runs it. The project lock (Caddy:
+    container-update's own lock) keeps the ledger as it was read."""
+    if planned == before:
+        return
 
-
-def _fail(
-    paths: "BoxPaths", target: UpdateTarget, result: dict[str, Any], reason: str,
-    *, before: dict[str, str], message: str | None = None,
-) -> dict[str, Any]:
-    """Record a failed run that changed nothing, and return its result."""
-    result["status"] = "failed"
-    result["reason"] = reason
-    log_error(
-        "container-update", message or f"Update failed for {target.name}: {reason}",
-        paths, project=target.name,
-        detail={"strategy": target.strategy, "reason": reason, "previous_digests": before},
-    )
-    persist_result(paths, target, result, before=before)
-    return result
+    def change(ledger: Ledger) -> Ledger:
+        if ledger != before:
+            raise StateError(f"{paths.supply_chain_ledger(target.name)} changed while "
+                             f"container-update planned {target.name}; run it again")
+        return planned
+    update_ledger(paths, target.name, change)
+    if approved_digests(planned, planned.services) != approved_digests(before, before.services):
+        render(paths, target)
