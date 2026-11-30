@@ -201,3 +201,20 @@ def test_a_damaged_record_is_reported_on_stderr(paths, capsys) -> None:
     watch_certificates(paths, now=T0)
     captured = capsys.readouterr()
     assert "starting it afresh" in captured.err and "afresh" not in captured.out
+
+
+def test_a_dns_check_that_raises_is_reported_and_the_watch_carries_on(paths, monkeypatch,
+                                                                       sent) -> None:
+    live(paths, "shop", ["example.com"])
+    live(paths, "zoo", ["zoo.example.com"])
+    probes(monkeypatch, {"example.com", "zoo.example.com"})
+
+    def boom(paths, hosts, **kw):
+        raise UnicodeError("bad name")
+    monkeypatch.setattr("boxmunge.dns_preflight.check_hosts", boom)
+    watch_certificates(paths, now=T0)
+    watch_certificates(paths, now=T0 + timedelta(minutes=16))
+    assert len(sent) == 2
+    assert all("DNS: the check itself failed (UnicodeError)" in body for _, body, _ in sent)
+    assert set(read_state(paths.cert_watch_state)["hosts"]) == {"example.com",
+                                                               "zoo.example.com"}

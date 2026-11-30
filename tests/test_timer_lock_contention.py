@@ -122,7 +122,7 @@ class TestWebhookDelivery:
         config = {"hostname": "h",
                   "webhooks": [{"url": "https://hooks.example.com/x", "events": ["deploy"]}]}
         with patch("boxmunge.webhooks.load_config", return_value=config), \
-             patch("boxmunge.webhooks.urllib.request.urlopen", slow_urlopen):
+             patch("boxmunge.webhooks._OPENER.open", slow_urlopen):
             with project_lock("myapp", paths):
                 start = time.monotonic()
                 thread = webhook_safe("deploy", "myapp", paths)
@@ -141,7 +141,7 @@ class TestWebhookDelivery:
                   "webhooks": [{"url": "https://hooks.example.com/secret-token",
                                 "events": ["deploy"]}]}
         with patch("boxmunge.webhooks.load_config", return_value=config), \
-             patch("boxmunge.webhooks.urllib.request.urlopen",
+             patch("boxmunge.webhooks._OPENER.open",
                    side_effect=OSError("connection refused")), \
              patch("boxmunge.webhooks.log_warning") as warn:
             thread = webhook_safe("deploy", "myapp", paths)
