@@ -14,10 +14,10 @@ import tarfile
 import zlib
 from pathlib import Path
 
-from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.backup import BackupError, BackupKind, backup_filename, encrypt_file
 from boxmunge.backup_dump import execute_dump
 from boxmunge.paths import BoxPaths
+from boxmunge.tar_bounds import BoundedTarInfo, bounded_members
 
 _READ_CHUNK = 1 << 20
 
@@ -26,20 +26,21 @@ class RestoreError(Exception):
     """A restore step failed."""
 
 
-def verify_plaintext(path: Path) -> None:
+def verify_plaintext(fd: int) -> None:
     """Raise RestoreError unless the decrypted snapshot looks restorable.
 
-    It must be non-empty. A gzip stream must decompress to the end (catches
-    truncation and corruption) and a tar archive must list. Other formats
-    (a plain SQL dump, say) can only be checked for size; the project's
-    restore_command is the final judge of their contents.
+    ``fd``: decrypted_snapshot's descriptor, read from the start; its
+    offset is left at 0 for the restore. It must be non-empty. A gzip
+    stream must decompress to the end (catches truncation and corruption),
+    and a tar archive must read to its end within tar_bounds' limits (too
+    many entries, or too large an extended header, is refused, never
+    held). Other formats (a plain SQL dump, say) can only be checked for
+    size; the project's restore_command is the final judge of their
+    contents.
     """
-    # One no-follow descriptor for every read: the private temp dir is owned
-    # by the deploy user (the system container's uid), so for a root-run
-    # restore its contents could be swapped for a link to a root-only file.
-    with os.fdopen(open_regular_nofollow(path, os.O_RDONLY), "rb") as f:
-        size = os.fstat(f.fileno()).st_size
-        if size == 0:
+    with os.fdopen(os.dup(fd), "rb") as f:
+        f.seek(0)
+        if os.fstat(f.fileno()).st_size == 0:
             raise RestoreError("decrypted snapshot is empty")
         magic = f.read(2)
         f.seek(0)
@@ -48,12 +49,26 @@ def verify_plaintext(path: Path) -> None:
                 with gzip.GzipFile(fileobj=f, mode="rb") as g:
                     while g.read(_READ_CHUNK):
                         pass
-            elif tarfile.is_tarfile(f):
-                f.seek(0)
-                with tarfile.open(fileobj=f) as t:
-                    t.getmembers()
+            else:
+                _verify_tar(f)
         except (OSError, EOFError, zlib.error, tarfile.TarError) as e:
             raise RestoreError(f"decrypted snapshot does not unpack: {e}") from e
+    # The dup shares the offset; a buffered seek may not reach it.
+    os.lseek(fd, 0, os.SEEK_SET)
+
+
+def _verify_tar(f) -> None:  # noqa: ANN001 — a binary file object
+    """Read a tar (plain, bz2 or xz) to its end, bounded. The dump is the
+    backup service's output, so the first header is read with the bounds
+    too (tarfile.is_tarfile would read it unbounded). A stream whose first
+    header is not one is not a tar: nothing more is checked."""
+    try:
+        tar = tarfile.open(fileobj=f, mode="r|*", tarinfo=BoundedTarInfo)
+    except tarfile.ReadError:
+        return  # not a tar: a plain SQL dump, say
+    with tar:
+        for _ in bounded_members(tar):
+            pass
 
 
 def take_safety_snapshot(

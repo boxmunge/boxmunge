@@ -48,6 +48,9 @@ class CheckedStart:
     # Where each file read lies once every link on its path is resolved.
     places: Mapping[str, str] = field(repr=False)
     control_root: Path | None                # staging: the slot's release
+    # What the check tolerated in an installed release (compose_validate's
+    # `tolerated`): a start on this check logs them again.
+    tolerated: tuple[str, ...]
     # Not kept: dataclasses.replace cannot carry it over to a changed copy.
     by: InitVar[object]
 
@@ -60,7 +63,7 @@ class CheckedStart:
 def issue(project_name: str, compose_files: list[str], model: dict[str, Any],
           sources: set[str], kinds: dict[str, str], read_files: list[Path],
           control: dict[str, str | None], *, walked: Iterable[Path],
-          control_root: Path | None = None) -> CheckedStart:
+          control_root: Path | None = None, tolerated: Iterable[str] = ()) -> CheckedStart:
     """For compose_guard's checks alone, once every check has passed."""
     return CheckedStart(
         project_name=project_name, staging=control_root is not None,
@@ -69,7 +72,7 @@ def issue(project_name: str, compose_files: list[str], model: dict[str, Any],
         walked=tuple(walked),
         control=MappingProxyType(dict(control)),
         places=MappingProxyType(_places(read_files)),
-        control_root=control_root, by=_BY_A_CHECK)
+        control_root=control_root, tolerated=tuple(tolerated), by=_BY_A_CHECK)
 
 
 def _places(read_files: Iterable[Path]) -> dict[str, str]:

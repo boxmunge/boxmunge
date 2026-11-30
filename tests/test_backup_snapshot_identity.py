@@ -12,6 +12,7 @@ holds).
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,7 +26,7 @@ from boxmunge.commands import backup_cmd
 from boxmunge.commands.backup_cmd import list_snapshots, take_snapshot
 from boxmunge.snapshot_pairings import paired_snapshots
 from boxmunge.state import write_state
-from tests.fake_system_container import host_path
+from tests.fake_system_container import read_fd
 
 P = "demo"
 MANIFEST = {"project": P, "services": {"db": {}},
@@ -36,10 +37,9 @@ STEPPED_BACK = datetime(2026, 6, 1, tzinfo=timezone.utc)
 @pytest.fixture
 def project(paths, system_container) -> Path:
     """A project whose dumps hold the payload the test names; age copies."""
-    def copying_age(cmd: list[str]) -> subprocess.CompletedProcess:
-        if "-o" in cmd:
-            host_path(paths, cmd[cmd.index("-o") + 1]).write_bytes(
-                host_path(paths, cmd[-1]).read_bytes())
+    def copying_age(cmd: list[str], stdin=None, stdout=None) -> subprocess.CompletedProcess:
+        if stdout is not None:
+            os.write(stdout, read_fd(stdin))
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     system_container.handler = copying_age
