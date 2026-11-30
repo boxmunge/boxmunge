@@ -260,6 +260,20 @@
    "refs": [
     "#271"
    ]
+  },
+  {
+   "id": "0.12.0-container-update-cooldown",
+   "scope": "box",
+   "when": "after",
+   "kind": "recommended",
+   "title": "Nightly container updates wait out a 24-hour cooldown and pull by digest",
+   "change": "The nightly container-update no longer pulls whatever a tag names. It records when this box first saw each new digest and applies it once security.cooldown_hours (default 24) have passed, so with the nightly timer a new upstream image lands 24 to 48 hours after it was pushed. It pulls <repository>@<digest>, so no tag moves. A digest that fails its health check is never offered again. A registry that cannot be reached fails that target (probe_failed) and changes nothing; digest drift blocks its target and sends a push. Each night ends with one quiet 'Supply chain tonight' push.\nprod-deploy, stage and promote are not held. To change the cooldown, set security: {cooldown_hours: <0-72>} in boxmunge.yml, or security.cooldown_hours in a project's manifest (it wins). 0 turns it off: new digests apply the same night, and the services it would protect show the untrusted tier.",
+   "verify": "After the next nightly run, 'log --component container-update' shows each target's plan, and a new upstream digest appears as soaking (with when its cooldown clears) in the 'Supply chain tonight' push and in 'security <project>'. 'health' shows container-updates ok.",
+   "files": [],
+   "superseded_by": null,
+   "refs": [
+    "#273"
+   ]
   }
  ]
 }

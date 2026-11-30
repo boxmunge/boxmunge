@@ -234,13 +234,15 @@ deploy:
   # none. `prod-deploy --no-snapshot` skips it for one deploy.
   snapshot_before_deploy: true
 
-# Optional. The daily container-update pulls this project's `image:` services
-# and recreates those whose image changed (taking a pre-update snapshot first
-# when a backup is configured). `enabled: false` opts the project out.
-# `strategy` overrides boxmunge.yml's container_updates.strategy (default
-# leave_broken); rollback_to_previous puts back the image that ran before
-# when an updated container does not come up healthy. A strategy other than
-# those two is refused (and `container_updates` must be a mapping).
+# Optional. The daily container-update moves this project's `image:` services
+# to the digest their tag names once it has waited out security.cooldown_hours
+# (OPERATIONS.md, "Container updates and the cooldown"), pulling it by digest
+# and recreating (taking a pre-update snapshot first when a backup is
+# configured). `enabled: false` opts the project out. `strategy` overrides
+# boxmunge.yml's container_updates.strategy (default leave_broken);
+# rollback_to_previous puts back the digest approved before when an updated
+# container does not come up healthy. A strategy other than those two is
+# refused (and `container_updates` must be a mapping).
 #
 # container_updates:
 #   enabled: true

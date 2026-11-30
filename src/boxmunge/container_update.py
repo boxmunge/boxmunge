@@ -245,6 +245,10 @@ def update_target_locked(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any
     except (DockerError, StateError) as e:
         return _fail(paths, target, result, f"inventory_failed: {e}")
     result["plan"] = steps
+    log_operation(_COMPONENT, f"Plan for {target.name}: " + "; ".join(
+        f"{s.service} {s.kind.value}" for s in steps), paths, project=target.name,
+        detail={"plan": [{"service": s.service, "kind": s.kind.value, "digest": s.digest,
+                          "detail": s.detail} for s in steps]})
     blocked = blocking(steps)
     if blocked is not None and blocked.startswith("probe_failed"):
         return _fail(paths, target, result, blocked)
