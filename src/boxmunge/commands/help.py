@@ -183,7 +183,7 @@ Rules that prevent outages (building or changing a project):
      Services run non-root: a registry image without a non-root USER needs
      services.<svc>.security.user (image/root need a reason).
      A user change over existing data: 'data chown <p> <svc> <uid>:<gid>'
-     (it snapshots the data first, then stops the service), then deploy.
+     (snapshots, then stops the service), then deploy.
   4. All ingress goes through Caddy. Do not publish ports: in compose.
   5. smoke.sh is POSIX sh and exits 0 only when the app really works.
                                                   -> agent-help conventions
@@ -211,7 +211,7 @@ Deploying a bundle-based project (the recommended path):
   4. Go live:        promote <project>
   Or skip staging:   prod-deploy <project>
 
-Git-based projects are supported but being reworked; prefer bundles.
+Git projects work but are being reworked; prefer bundles.
                                                   -> agent-help operations
 
 Secrets:  secrets set <project> DB_URL="postgres://..."
@@ -223,16 +223,18 @@ Maintenance:  pause <project>   (serves a maintenance page)
 First moves:  status, doctor, inbox, jobs --running, log --tail 50
 
 Topics (agent-help <topic>):
-  images        Choosing a base image (read before writing a Dockerfile)
-  conventions   Project manifest, scripts, and layout
+  images        Choosing a base image (before any Dockerfile)
+  conventions   Manifest, scripts and layout
   writable      The writable: manifest block
   rules         Agent guardrails and safe practices
-  operations    Step-by-step operational guides
-  security      Container security model and opt-outs
+  operations    Operational how-tos
+  security      Security axes, hardening and opt-outs
+  supply-chain  Digests, cooldown, tiers
+  archetypes    Settings per kind of project
   cve           CVE policy reference
   cve-incident  Playbook for a CVE alert
-  upgrade       Platform upgrades: upgrade-howto, upgrade-check; never force
-  architecture  How the system is structured
+  upgrade       Platform upgrades (never force)
+  architecture  How the box is built
 """
 
 # Map topic names to on-server doc filenames
@@ -246,6 +248,8 @@ AGENT_HELP_TOPICS: dict[str, str] = {
     "cve": "CVE_POLICY.md",
     "cve-incident": "CVE_INCIDENT_PLAYBOOK.md",
     "upgrade": "AGENT_UPGRADE.md",
+    "supply-chain": "SUPPLY_CHAIN.md",
+    "archetypes": "PROJECT_ARCHETYPES.md",
     # writable: shares the conventions doc — schema + worked examples live there
     "writable": "PROJECT_CONVENTIONS.md",
 }

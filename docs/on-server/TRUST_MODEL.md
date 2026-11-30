@@ -12,12 +12,13 @@ boxmunge's defences are calibrated against a specific set of attackers. Future e
 
 - **Network-level third-party attackers** — scanning, brute-force SSH, DDoS, malicious traffic targeting the public surface. Mitigations: UFW, CrowdSec, fail2ban, kernel hardening, key-only SSH on a non-default port.
 - **Supply-chain compromise of platform releases** — a tampered boxmunge release reaching the box. Mitigations: every release's `SHA256SUMS` is keyless-signed by the GitHub Actions release workflow (Sigstore Fulcio + Rekor), and the upgrade shim verifies the signature against a pinned workflow identity and OIDC issuer before installing. cosign is hard-required — an unsigned release is refused, not silently installed. This closes the prior circularity (where SHA256SUMS and the bundle came from the same release URL and could be replaced in lockstep).
+- **Supply-chain compromise of runtime images** — a publisher's account or build is hijacked, or a tag is moved to a malicious or broken image, and the box would otherwise pick it up unattended. Mitigations: every registry image runs by a digest the box approved, unattended changes wait out a first-seen cooldown unless a trusted publisher's signature verifies, and an image the box did not approve is caught as digest drift (see "Runtime Supply Chain").
 - **Container-escape blast radius** — a compromised user container should not trivially own the host. Mitigations: per-service capability drops, `no-new-privileges`, `pids_limit`, Tini, a non-root user by default, user-namespace remapping (container root is an unprivileged host uid), the host-level platform-container hardening, and re-checking a project's files and mounts before every start (see "Container Escape and Root Restarts").
 
 ### Out of scope (current product)
 
 - **Malicious operators** — whoever holds the `supervisor` key is root by design and fully trusted. The `deploy` key is trusted with every project on the box (single owner), not with the host: it reaches only the restricted shell, whose allowlist is all it can run (see "SSH access" below), and the code a project ships: a bundle's `deploy.pre_deploy` hook runs on the host as deploy, which the docker group makes root-equivalent. Any other way for the deploy key to run something is a security bug.
-- **Malicious agents / MCP tools** — at present, agents and tools invoked through the deploy shell or MCP are treated equivalently to operators. A future product evolution may split agent trust from operator trust; today they are the same principal. MCP and the shell do take the same privileged paths: MCP `upgrade` uses the shell's sudo route to the upgrade shim, and MCP `restore`/`rollback` require an explicit `confirm: true`.
+- **Malicious agents / MCP tools** — at present, agents and tools invoked through the deploy shell or MCP are treated equivalently to operators. A future product evolution may split agent trust from operator trust; today they are the same principal. The action API already holds some decisions back from an agent: its govern tier, among them the supply-chain decisions that set the cooldown or the drift check aside (see "Runtime Supply Chain"). That stops an agent from taking those steps through its own tools; it is not a defence against an agent that runs arbitrary code as deploy. MCP and the shell do take the same privileged paths: MCP `upgrade` uses the shell's sudo route to the upgrade shim, and MCP `restore`/`rollback` require an explicit `confirm: true`.
 
 ### Single human operator
 
@@ -675,6 +676,36 @@ step 5 (SHA256 ARG); a hijacked Docker Hub tag does not pass step 6
 (digest pin); a forged release does not pass step 11 (Fulcio identity
 pin); a tampered bundle does not pass step 12 (signed checksum);
 a poisoned PyPI package does not pass step 13 on the box either (hash pin).
+
+## Runtime Supply Chain
+
+The release trust chain above covers boxmunge itself. This section covers the images projects run (and Caddy): what the box trusts about them, and who may change that.
+
+**The threat.** A registry tag is a name the publisher can point anywhere. A hijacked publisher account, a poisoned build pipeline or a broken release moves the tag, and a box that follows tags runs whatever the tag names next. The defences, in SECURITY.md ("Cooldown", "Protection tiers", "Verified", "Digest drift"):
+
+- **Digest identity.** Every registry service runs `<repository>@<approved digest>` through the generated overlay, every pull is by digest, and every start other than a release switch checks it still runs the approved digest. A moved tag changes nothing until something approves its new digest.
+- **The cooldown.** An unattended change (the nightly container-update, the nightly base rebuild, autofix's upstream catch-up) takes only a digest this box first saw at least `cooldown_hours` ago, so a compromised image has time to be found and pulled before it lands.
+- **Verification.** A digest that carries a keyless signature from a publisher the box trusts for that image skips the cooldown. Only a signature counts: provenance attestations, a publisher's timestamps and the tag itself do not.
+- **Digest drift.** A container on an image the box did not approve is reported, blocks unattended changes to its target, and shows `untrusted` until it is redeployed or accepted.
+
+Out of scope: what a Dockerfile installs at build time (`RUN pip install ...`, the distro packages autofix upgrades), the contents of an image the box approved, and a publisher whose trusted signing identity itself is compromised.
+
+**The ledger is the box's record of approval.** `state/supply-chain/ledger/<target>.json` holds, per registry service and per tracked `FROM` base, the approved digest, how it was approved (`deploy`, `promote`, `compose`, `cooldown`, `verified`, `approve`, `skip_cooldown`, `accept_drift`, `grandfather`, `floor`) and when, and the digests the box has seen with their first-seen times. The overlay is rendered from it, the drift check compares against it, and the tiers are derived from it. The decisions (`state/supply-chain/decisions/<project>.json`, and `.host.json` for host trust) record each pin, trust, skip and accepted drift with its reason and actor, and the action audit log (`logs/audit.jsonl`) records every call. Both directories are deploy-owned, because the decisions run in the deploy-user job worker. Code running as deploy can therefore rewrite them, like anything else deploy owns ("Docker group", under What We Don't Isolate): the ledger guards the box against moved tags and against mistakes, not against a compromised deploy account. Root takes from them only what it must: Caddy's override is written by root and accepts only a `docker.io/library/caddy` digest from Caddy's ledger.
+
+**An explicit deploy is an approval, by design.** `prod-deploy`, `stage` and `promote` (and `rollback`) run the digests their release names at once and record them as approved; the cooldown never holds them. Whoever can deploy can already run any image they like by writing it into a release, so holding the deploy back would protect nothing and would hold a first deploy for a day. The cooldown is a guard on what changes while nobody is looking, not on what someone chose to ship.
+
+**What a principal may decide.**
+
+| Decision | Who may make it | Why |
+|---|---|---|
+| `pin`, `unpin`, `approve`, project `untrust` | an agent (MCP), the deploy shell, the supervisor | A pin only holds a service. `approve` applies only a digest that has already waited out the cooldown (or verified), so it cannot skip it. An untrust only narrows what skips the cooldown. |
+| project `trust` | an agent or the deploy shell, with conditions (below) | It widens what reaches one project unattended. |
+| host `trust`, host `untrust` | the supervisor account only | It reaches every project and Caddy. |
+| `skip-cooldown`, `accept-drift` | the supervisor account only | They set a supply-chain control aside. |
+
+The operator-only decisions are enforced as `recover` and `security scan --apply-held` are: they are govern actions that are not open to agents, so they are never MCP tools and an agent principal is refused; the deploy shell refuses their forms (`--host`, `skip-cooldown`, `accept-drift`) wherever the options sit; and they run inline as root from `sudo boxmunge-server`, never queued. A decision an agent may not make is reported to the operator, never worked around.
+
+**The agent trust path is bounded.** A project trust lets one publisher's signed digests skip the cooldown for one project. An agent may make it only with all of: a written attestation (40 to 2000 characters, with at least one `https://` URL) of the reputation checks it made and where it found the identity; one exact signing identity (a literal issuer URL, and a subject that is the literal identity or a release workflow with any one tag, never a pattern that would match other signers at the issuer); and a passing cosign verification of every image of the project the identity covers. The trust reaches only that project's images under its `match_prefix`. Every project trust and untrust is reported to the operator in a nightly push ("Publisher trust changed"), with the actor, the identity, the start of the attestation and the command that undoes it, and the audit log keeps the full call. AGENT_RULES.md, "Trusting a publisher", is the duty of care that goes with it.
 
 ## CVE Policy as a Defensive Layer
 
