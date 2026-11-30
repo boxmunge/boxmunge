@@ -194,3 +194,10 @@ def test_a_proxied_host_alert_mentions_the_cdn(paths, monkeypatch, sent) -> None
     watch_certificates(paths, now=T0)
     watch_certificates(paths, now=T0 + timedelta(minutes=16))
     assert "/.well-known/acme-challenge/" in sent[0][1]
+
+
+def test_a_damaged_record_is_reported_on_stderr(paths, capsys) -> None:
+    paths.cert_watch_state.write_text('{"hosts": []}')
+    watch_certificates(paths, now=T0)
+    captured = capsys.readouterr()
+    assert "starting it afresh" in captured.err and "afresh" not in captured.out

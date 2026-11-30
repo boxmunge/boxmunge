@@ -188,8 +188,13 @@ check each manifest host before anything changes, and `--dry-run` runs the same 
 - CAA must let `letsencrypt.org` issue with `http-01` or `tls-alpn-01` (a `validationmethods`
   naming only `dns-01` refuses), and an `accounturi` on it is warned about;
 - the whole check takes at most 20 seconds per host and 60 seconds per command; a resolver that
-  timed out is not asked again in the same check. `dns: {resolvers: ["9.9.9.9", "8.8.8.8"]}` in
-  `boxmunge.yml` replaces the three public resolvers, for a provider that blocks one of them.
+  timed out is not asked again in the same check. A check that runs out of time is refused with
+  one line, `DNS check timed out after ...`, naming the servers that timed out.
+  `dns: {resolvers: ["9.9.9.9", "8.8.8.8"]}` in `boxmunge.yml` replaces the three public
+  resolvers, for a provider that blocks one of them. Each address counts as a view of its own,
+  even two of the same operator. A loopback address is refused (it is this box's own cache, not
+  the public view); a private one is accepted with a warning on every check, as the check then
+  sees that resolver's view.
 
 A host that fails is refused, naming the record, what it points at and this box's addresses. A
 server that does not answer is a refusal too, saying which: the check never passes without an

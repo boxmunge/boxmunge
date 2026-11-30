@@ -36,6 +36,7 @@ whose certificate comes from Caddy's local CA (dns_preflight.local_ca_host).
 """
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -245,7 +246,7 @@ def watch_certificates(paths: BoxPaths, *, now: datetime | None = None) -> None:
     try:
         state = read_watch(paths)
     except StateError as e:
-        print(f"ERROR: {COMPONENT}: {e}; starting it afresh")
+        print(f"ERROR: {COMPONENT}: {e}; starting it afresh", file=sys.stderr)
         log_warning(COMPONENT, f"{e}; starting it afresh", paths)
         state = {"hosts": {}, "alerted": {}}
     probed = _probe_all(paths)

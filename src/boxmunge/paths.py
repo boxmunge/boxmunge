@@ -192,6 +192,7 @@ class BoxPaths:
         # When `certs retry` last forced a Caddy reload, and for which project:
         # one cooldown for the box, as the reload is box-wide (certs_retry).
         self.certs_retry_state = self.state / "certs-retry.json"
+        self.certs_retry_lock = self.state / ".certs-retry.lock"
         # When notify() last logged that Pushover is not configured.
         self.alerts_unconfigured_state = self.state / "alerts-unconfigured.json"
         # Supply chain (boxmunge.supply_chain): each target's ledger of

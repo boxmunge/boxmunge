@@ -77,13 +77,15 @@ class DnsLookup:
     budget: str = ""                     # how the deadline was set, for its error
     _ns_cache: dict[str, tuple[str, list[str]]] = field(default_factory=dict)
     _address_cache: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    _timed_out: set[str] = field(default_factory=set)
+    timed_out: set[str] = field(default_factory=set)   # addresses that timed out
+    ran_out: bool = False                # the deadline passed during the run
 
     def _time_left(self) -> float:
         if self.deadline is None:
             return QUERY_TIMEOUT
         left = self.deadline - self.clock()
         if left <= 0:
+            self.ran_out = True
             raise OutOfTime(f"the DNS preflight did not finish within {self.budget}")
         return min(QUERY_TIMEOUT, left)
 
@@ -92,7 +94,7 @@ class DnsLookup:
         """The first of *addresses* to answer; DnsError naming each failure."""
         failures = []
         for address in addresses:
-            if address in self._timed_out:
+            if address in self.timed_out:
                 failures.append(f"{address} timed out earlier in this check")
                 continue
             timeout = self._time_left()
@@ -100,7 +102,11 @@ class DnsLookup:
                 return address, self.ask(address, name, rtype, recursion=recursion,
                                          timeout=timeout)
             except DnsTimeout as e:
-                self._timed_out.add(address)
+                if timeout < QUERY_TIMEOUT:   # the budget ran out, not the server
+                    self.ran_out = True
+                    raise OutOfTime(f"the DNS preflight did not finish within "
+                                    f"{self.budget}") from e
+                self.timed_out.add(address)
                 failures.append(str(e))
             except DnsError as e:
                 failures.append(str(e))

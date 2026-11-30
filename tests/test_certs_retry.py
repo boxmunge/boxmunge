@@ -176,3 +176,23 @@ def test_the_command_takes_the_lock_and_rejects_other_subcommands(paths, monkeyp
     with pytest.raises(SystemExit) as e:
         cmd_certs(["renew", "shop"])
     assert e.value.code == 2 and "unknown subcommand 'renew'" in capsys.readouterr().err
+
+
+def test_the_cooldown_is_claimed_under_a_box_wide_lock(paths, monkeypatch, reloads) -> None:
+    import fcntl
+    import os
+    import threading
+    from boxmunge.fileutil import open_shared_lockfile
+    live(paths, "shop", ["example.com"])
+    probes(monkeypatch, {"example.com"})
+    monkeypatch.setattr(certs_retry, "read_caddy_runtime_log", lambda minutes: "")
+    fd = open_shared_lockfile(paths.certs_retry_lock)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    worker = threading.Thread(target=lambda: _retry(paths))
+    worker.start()
+    worker.join(timeout=0.5)
+    assert worker.is_alive() and not paths.certs_retry_state.exists() and reloads == []
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    os.close(fd)
+    worker.join(timeout=10)
+    assert reloads == [True] and paths.certs_retry_state.exists()

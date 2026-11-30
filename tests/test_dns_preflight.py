@@ -268,7 +268,7 @@ def test_the_check_stops_at_its_deadline(paths, monkeypatch) -> None:
     report = real_check_hosts(paths, ["example.com", "www.example.com"],
                               DnsLookup(ask=slow_ask, clock=lambda: now[0]))
     assert not report.ready
-    assert any("did not finish within 20s for example.com" in p for p in problem_lines(report))
+    assert problem_lines(report)[0].startswith("DNS check timed out after 20s for example.com")
 
 
 def test_configured_resolvers_replace_the_public_ones(paths) -> None:
@@ -281,3 +281,66 @@ def test_configured_resolvers_replace_the_public_ones(paths) -> None:
     from boxmunge.config import ConfigError
     with pytest.raises(ConfigError, match="'dns' in .* must be"):
         resolvers(paths)
+
+
+def _cname_world():
+    world = example_world(www_example_com=[("CNAME", "edge.example.org")],
+                          edge_example_org=[("A", BOX)])
+    world.zones["example.org"] = ["ns.example.org.net"]
+    world.ns_addresses["ns.example.org.net"] = "192.0.2.9"
+    return world
+
+
+@pytest.mark.parametrize("proxied", [False, True], ids=["direct", "proxied"])
+def test_a_cname_into_another_zone_pointing_here_is_ready(proxied) -> None:
+    """N1: the example.com servers answer only the CNAME; that is not lagging."""
+    check = check_host(_cname_world().lookup(), "www.example.com", BOXES, proxied=proxied)
+    assert check.ready, check.problems
+
+
+def test_a_lagging_secondary_without_a_cname_still_refuses() -> None:
+    world = _cname_world()
+    real_answer = world._answer
+
+    def lagging(data, name, rtype, *, follow, zone):
+        if name == "edge.example.org" and world.asked[-1][0] == "192.0.2.9":
+            return 3, []
+        return real_answer(data, name, rtype, follow=follow, zone=zone)
+    world._answer = lagging
+    check = check_host(world.lookup(), "www.example.com", BOXES)
+    assert any("ns.example.org.net (authoritative) has no A or AAAA record" in p
+               for p in check.problems)
+
+
+def test_a_timeout_is_one_headline_without_the_dns_advice(paths, monkeypatch, capsys) -> None:
+    from boxmunge.dns_view import DnsLookup
+    world = example_world()
+    world.down |= {"1.1.1.1", "1.0.0.1", "2606:4700:4700::1111"}
+    now = [0.0]
+
+    def slow_ask(server, *a, **k):
+        now[0] += 3.0
+        return world.ask(server, *a, **k)
+    monkeypatch.setattr(dns_preflight, "box_addresses", lambda _p: ([BOX], "test"))
+    monkeypatch.setattr(dns_preflight, "check_hosts", lambda paths_, hosts, **kw: (
+        real_check_hosts(paths_, hosts, DnsLookup(ask=slow_ask, clock=lambda: now[0]), **kw)))
+    assert not dns_ready(paths, "myapp", ["example.com", "www.example.com"],
+                         command="promote")
+    err = capsys.readouterr().err
+    assert "refused by the DNS preflight: DNS check timed out after 20s for example.com: " \
+           "1.0.0.1, 1.1.1.1, 2606:4700:4700::1111." in err
+    assert "not checked in time" not in err and "Point the A and AAAA" not in err
+    assert "dns.resolvers" in err
+
+
+def test_loopback_resolvers_are_refused_and_private_ones_warned(paths, capsys) -> None:
+    from boxmunge.config import ConfigError
+    from boxmunge.dns_preflight import resolvers
+    base = 'hostname: b.example.com\nadmin_email: a@example.com\n'
+    paths.config_file.write_text(base + 'dns:\n  resolvers: ["127.0.0.53"]\n')
+    with pytest.raises(ConfigError, match="loopback"):
+        resolvers(paths)
+    paths.config_file.write_text(base + 'dns:\n  resolvers: ["10.0.0.2"]\n')
+    assert resolvers(paths) == (("10.0.0.2", ("10.0.0.2",)),)
+    assert "WARNING: dns.resolvers lists the private address(es) 10.0.0.2" in (
+        capsys.readouterr().err)

@@ -154,6 +154,9 @@ def dns_problem(value: Any) -> str | None:
         return f"{example}: resolvers must be {wrong}"
     if not value["resolvers"]:
         return f"{example}, found an empty list of resolvers"
+    if any(ipaddress.ip_address(a).is_loopback for a in value["resolvers"]):
+        return (f"{example}: public resolvers, found a loopback address (this box's own "
+                f"cache, not the public view Let's Encrypt sees)")
     return None
 
 

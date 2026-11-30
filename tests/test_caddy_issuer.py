@@ -125,3 +125,23 @@ def test_hosts_on_zerossl_certificates_are_listed(tmp_path) -> None:
     assert result.returncode == 0, result.stderr
     assert "ZeroSSL certificate, which Caddy will no longer renew" in result.stdout
     assert "    example.com\n    www.example.com" in result.stdout
+
+
+def test_a_wedged_docker_call_is_cut_and_refused_loudly(tmp_path) -> None:
+    hang = 'case "$1" in inspect) echo true;; exec) exec sleep 30;; esac\nexit 0\n'
+    caddyfile, env = _box(tmp_path, INSTALLED, hang)
+    env["CADDY_ISSUER_DOCKER_TIMEOUT"] = "1"
+    result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True,
+                            timeout=20)
+    assert result.returncode == 1
+    assert "did not finish within 1s; Caddy may be wedged" in result.stderr
+    assert caddyfile.read_text() == INSTALLED     # put back: nothing was validated
+
+
+def test_later_runs_keep_listing_zerossl_hosts(tmp_path) -> None:
+    docker = ('case "$1" in inspect) echo true;; exec) [ "$3" = ls ] && '
+              'printf "example.com\\\\n";; esac\nexit 0\n')
+    _, env = _box(tmp_path, WITH_ISSUER, docker)
+    result = _run(env)
+    assert result.returncode == 0 and "already set" in result.stdout
+    assert "ZeroSSL certificate" in result.stdout and "    example.com" in result.stdout

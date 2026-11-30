@@ -91,7 +91,9 @@ version_check:
 # public_addresses: ["203.0.113.10", "2001:db8::10"]
 #
 # Optional: the resolvers the DNS preflight asks instead of Cloudflare, Google
-# and Quad9 (for a provider that blocks one of them). Quote each one.
+# and Quad9 (for a provider that blocks one of them). Quote each one. Each
+# address is a view of its own. A loopback address (this box's own cache) is
+# refused; a private one is warned about on every check.
 # dns:
 #   resolvers: ["9.9.9.9", "8.8.8.8"]
 

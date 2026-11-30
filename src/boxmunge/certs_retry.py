@@ -31,9 +31,13 @@ The steps, under the project lock:
 """
 from __future__ import annotations
 
+import fcntl
 import math
+import os
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -45,6 +49,7 @@ from boxmunge.cert_state import last_error, served_hosts
 from boxmunge.dns_preflight import dns_ready, local_ca_host, project_proxied
 from boxmunge.docker import CaddyConfigRejected, DockerError, caddy_reload
 from boxmunge.domain_index import collect, project_entry
+from boxmunge.fileutil import open_shared_lockfile
 from boxmunge.log import log_operation
 from boxmunge.manifest import ManifestError
 from boxmunge.paths import BoxPaths
@@ -109,6 +114,40 @@ def _cooldown(paths: BoxPaths, now: datetime) -> tuple[timedelta, str] | None:
         raise StateError(f"{path}: 'at' has no timezone; remove the file to retry")
     left = last + COOLDOWN - now
     return (left, str(state.get("project", "?"))) if left > timedelta(0) else None
+
+
+@contextmanager
+def _cooldown_lock(paths: BoxPaths) -> Iterator[None]:
+    """state/.certs-retry.lock, box-wide: the cooldown's read and write are
+    one step, so two projects' retries at once cannot both pass it."""
+    fd = open_shared_lockfile(paths.certs_retry_lock)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _claim(paths: BoxPaths, project: str, failing: list[str]) -> str | None:
+    """Take the box's retry slot (record it), or say why not."""
+    now = datetime.now(timezone.utc)
+    with _cooldown_lock(paths):
+        try:
+            cooldown = _cooldown(paths, now)
+        except StateError as e:
+            return f"the last retry's record cannot be read: {e}"
+        if cooldown is not None:
+            left, last = cooldown
+            return (f"Caddy's certificates were retried on this box (for {last}) less "
+                    f"than {int(COOLDOWN.total_seconds() // 60)} minutes ago; the next "
+                    f"retry is allowed in {math.ceil(left.total_seconds() / 60)} minute(s). "
+                    f"Each retry gives every name on the box without a certificate an "
+                    f"attempt, and Let's Encrypt allows 5 failed validations per name per "
+                    f"hour. Caddy keeps retrying on its own meanwhile "
+                    f"(`boxmunge tls-log {project}`).")
+        write_state(paths.certs_retry_state,
+                    {"at": now.isoformat(), "project": project, "hosts": failing})
+    return None
 
 
 def _view(probe: CertProbe, error: dict[str, str] | None) -> dict[str, Any]:
@@ -189,28 +228,16 @@ def retry_locked(project: str, paths: BoxPaths, *,
     if not dns_ready(paths, project, failing, command="certs retry",
                      proxied=[h for h in failing if h in proxied], has_dry_run=False):
         return RetryOutcome(1, [_view(p, None) for p in probes.values()])
-    now = datetime.now(timezone.utc)
-    try:
-        cooldown = _cooldown(paths, now)
-    except StateError as e:
-        return _fail(f"the last retry's record cannot be read: {e}")
-    if cooldown is not None:
-        left, last = cooldown
-        return _fail(f"Caddy's certificates were retried on this box (for {last}) less "
-                     f"than {int(COOLDOWN.total_seconds() // 60)} minutes ago; the next "
-                     f"retry is allowed in {math.ceil(left.total_seconds() / 60)} minute(s). "
-                     f"Each retry gives every name on the box without a certificate an "
-                     f"attempt, and Let's Encrypt allows 5 failed validations per name per "
-                     f"hour. Caddy keeps retrying on its own meanwhile "
-                     f"(`boxmunge tls-log {project}`).")
-    write_state(paths.certs_retry_state,
-                {"at": now.isoformat(), "project": project, "hosts": failing})
+    claimed = _claim(paths, project, failing)
+    if claimed is not None:
+        return _fail(claimed)
     print(f"  {SCOPE_NOTE}")
     started = time.time()
     try:
         caddy_reload(paths.caddy, paths.state, force=True)
     except (CaddyConfigRejected, DockerError) as e:
-        paths.certs_retry_state.unlink(missing_ok=True)   # nothing was retried
+        with _cooldown_lock(paths):
+            paths.certs_retry_state.unlink(missing_ok=True)   # nothing was retried
         return _fail(f"the forced Caddy reload failed: {e}. Nothing was retried, so the "
                      f"retry is not counted against the cooldown.")
     log_operation(COMPONENT, f"Forced a Caddy reload to retry certificates for "

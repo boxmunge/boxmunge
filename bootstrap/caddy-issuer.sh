@@ -52,6 +52,7 @@ if os.geteuid() == 0:
 fcntl.flock(fd, fcntl.LOCK_EX)
 os.set_inheritable(fd, True)
 os.environ["CADDY_ISSUER_LOCKED"] = "1"
+os.environ["CADDY_ISSUER_LOCK_FD"] = str(fd)
 os.execvp("bash", ["bash", script, *args])
 PY
 fi
@@ -60,6 +61,62 @@ CADDYFILE="${ROOT}/caddy/Caddyfile"
 CADDY_CONTAINER=boxmunge-caddy
 DIRECTIVE="cert_issuer acme"
 LINE="    ${DIRECTIVE}"
+# Each docker call is capped: the Caddy lock is held, and every deploy's
+# reload waits for it.
+DOCKER_TIMEOUT="${CADDY_ISSUER_DOCKER_TIMEOUT:-60}"
+TIMED_OUT=124
+
+# capped <command...>: run it, killed after DOCKER_TIMEOUT seconds (exit 124).
+capped() {
+    local flag pid watcher rc=0
+    flag="$(mktemp)"
+    "$@" &
+    pid=$!
+    # Its output goes nowhere, so a command substitution never waits on it,
+    # and it closes the lock's descriptor, so its sleep never holds the lock.
+    ( eval "exec ${CADDY_ISSUER_LOCK_FD}>&-"
+      sleep "${DOCKER_TIMEOUT}" && kill -TERM "${pid}" 2>/dev/null && echo x > "${flag}" ) \
+        >/dev/null 2>&1 &
+    watcher=$!
+    wait "${pid}" || rc=$?
+    kill "${watcher}" 2>/dev/null || true
+    wait "${watcher}" 2>/dev/null || true
+    if [[ -s "${flag}" ]]; then
+        rc=${TIMED_OUT}
+    fi
+    rm -f "${flag}"
+    return "${rc}"
+}
+
+timed_out() {
+    echo "ERROR: \`$*\` did not finish within ${DOCKER_TIMEOUT}s; Caddy may be wedged." \
+         "Check it as supervisor (sudo docker logs boxmunge-caddy) and run install.sh again" >&2
+    exit 1
+}
+
+caddy_running() {
+    local state rc=0
+    state="$(capped docker inspect --format '{{.State.Running}}' "${CADDY_CONTAINER}" 2>/dev/null)" \
+        || rc=$?
+    [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker inspect "${CADDY_CONTAINER}"
+    [[ "${state}" == "true" ]]
+}
+
+# The hosts still on ZeroSSL certificates, while Caddy has any: listed on
+# every run, not only the one that changes the Caddyfile.
+list_zerossl() {
+    local hosts rc=0
+    hosts="$(capped docker exec "${CADDY_CONTAINER}" ls \
+        /data/caddy/certificates/acme.zerossl.com-v2-dv90 2>/dev/null)" || rc=$?
+    [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" ls
+    [[ -n "${hosts}" ]] || return 0
+    echo "  These hosts hold a ZeroSSL certificate, which Caddy will no longer renew. Each"
+    echo "  gets a Let's Encrypt certificate at the next Caddy start, so before the expiry"
+    echo "  caddy-status shows, check its DNS and CAA allow Let's Encrypt"
+    echo "  (promote <project> --dry-run), then restart Caddy as supervisor:"
+    echo "  sudo docker restart ${CADDY_CONTAINER}"
+    printf '%s\n' "${hosts}" | sed 's/^/    /'
+}
 
 if [[ -L "${CADDYFILE}" || ! -f "${CADDYFILE}" ]]; then
     echo "ERROR: ${CADDYFILE} is missing or not a regular file" >&2
@@ -67,6 +124,11 @@ if [[ -L "${CADDYFILE}" || ! -f "${CADDYFILE}" ]]; then
 fi
 if grep -Eq '^[[:space:]]*(cert_issuer|acme_ca|local_certs)([[:space:]]|$)' "${CADDYFILE}"; then
     echo "  Caddyfile: the certificate issuer is already set; unchanged"
+    if grep -Eq '^[[:space:]]*cert_issuer[[:space:]]+acme[[:space:]]*$' "${CADDYFILE}" \
+            && [[ "$(grep -Ec '^[[:space:]]*cert_issuer' "${CADDYFILE}")" -eq 1 ]] \
+            && caddy_running; then
+        list_zerossl
+    fi
     exit 0
 fi
 current="$(cat "${CADDYFILE}")"
@@ -82,32 +144,29 @@ updated="$(printf '%s\n' "${current}" | awk -v line="${LINE}" \
 printf '%s\n' "${updated}" > "${CADDYFILE}"
 echo "  Caddyfile: Let's Encrypt is now the only certificate issuer (cert_issuer acme)"
 
-if [[ "$(docker inspect --format '{{.State.Running}}' "${CADDY_CONTAINER}" 2>/dev/null || true)" != "true" ]]; then
+if ! caddy_running; then
     echo "  Caddy is not running; it loads the new Caddyfile when it starts"
     exit 0
 fi
-if ! docker exec "${CADDY_CONTAINER}" caddy validate --config /etc/caddy/Caddyfile >/dev/null; then
+rc=0
+capped docker exec "${CADDY_CONTAINER}" caddy validate --config /etc/caddy/Caddyfile \
+    >/dev/null || rc=$?
+if [[ "${rc}" -ne 0 ]]; then
     printf '%s\n' "${current}" > "${CADDYFILE}"
+    [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" caddy validate
     echo "ERROR: Caddy refused the configuration (see above: the cause may be a site file" \
          "in caddy/sites/ rather than cert_issuer); the previous Caddyfile was put back." \
          "Fix what Caddy names and run install.sh again" >&2
     exit 1
 fi
-if ! docker exec "${CADDY_CONTAINER}" caddy reload --config /etc/caddy/Caddyfile; then
+rc=0
+capped docker exec "${CADDY_CONTAINER}" caddy reload --config /etc/caddy/Caddyfile || rc=$?
+[[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" caddy reload
+if [[ "${rc}" -ne 0 ]]; then
     echo "ERROR: the new Caddyfile is valid but Caddy did not reload it (see above);" \
          "it loads at the next Caddy start, or reload it as supervisor:" \
          "sudo docker exec ${CADDY_CONTAINER} caddy reload --config /etc/caddy/Caddyfile" >&2
     exit 4
 fi
 echo "  Caddy reloaded with the new Caddyfile"
-
-zerossl="$(docker exec "${CADDY_CONTAINER}" ls /data/caddy/certificates/acme.zerossl.com-v2-dv90 \
-    2>/dev/null || true)"
-if [[ -n "${zerossl}" ]]; then
-    echo "  These hosts hold a ZeroSSL certificate, which Caddy will no longer renew. Each"
-    echo "  gets a Let's Encrypt certificate at the next Caddy start, so before the expiry"
-    echo "  caddy-status shows, check its DNS and CAA allow Let's Encrypt"
-    echo "  (promote <project> --dry-run), then restart Caddy as supervisor:"
-    echo "  sudo docker restart ${CADDY_CONTAINER}"
-    printf '%s\n' "${zerossl}" | sed 's/^/    /'
-fi
+list_zerossl

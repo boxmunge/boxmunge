@@ -73,6 +73,7 @@ class HostCheck:
     skipped: str | None = None     # why the host was not checked
     proxied: bool = False          # the address match was not checked
     warnings: tuple[str, ...] = ()
+    timed_out: bool = False        # the time budget ran out before it was checked
 
     @property
     def ready(self) -> bool:
@@ -96,6 +97,7 @@ class DnsReport:
     box_source: str
     hosts: tuple[HostCheck, ...] = ()
     error: str | None = None       # the check could not run at all
+    timed_out: str | None = None   # "DNS check timed out after ...", when it did
 
     @property
     def ready(self) -> bool:
@@ -117,7 +119,7 @@ def _address_problems(host: str, views: list[View], box: frozenset[str], *,
             problems.append(f"{host}: {view.source} gave no answer ({view.error}), so "
                             f"it cannot be shown to point here")
             continue
-        if resolves and not view.addresses:
+        if resolves and not view.addresses and view.cname is None:
             problems.append(f"{host}: {view.source} has no A or AAAA record for it yet "
                             f"(not updated, or a cached NXDOMAIN)")
         elsewhere = [] if proxied else sorted(view.addresses - box)
@@ -180,6 +182,9 @@ def check_host(lookup: DnsLookup, host: str, box: frozenset[str], *,
                                        "public DNS; not checked")
     views = lookup.public_views(host) + lookup.authoritative_views(host)
     caa = lookup.caa(host)
+    if lookup.ran_out:
+        return HostCheck(host, tuple(views), caa, (f"{host}: not checked in time",),
+                         proxied=proxied, timed_out=True)
     problems = _address_problems(host, views, box, proxied=proxied)
     wrong_caa = caa_problem(host, caa)
     if wrong_caa is not None:
@@ -198,7 +203,13 @@ def resolvers(paths: BoxPaths) -> tuple[tuple[str, tuple[str, ...]], ...]:
     problem = dns_problem(config["dns"])
     if problem is not None:
         raise ConfigError(f"'dns' in {paths.config_file} must be {problem}")
-    return tuple((address, (address,)) for address in config["dns"]["resolvers"])
+    configured = config["dns"]["resolvers"]
+    private = [a for a in configured if ipaddress.ip_address(a).is_private]
+    if private:
+        print(f"WARNING: dns.resolvers lists the private address(es) {', '.join(private)}: "
+              f"the DNS preflight now sees that resolver's view, which may not be the "
+              f"public one Let's Encrypt sees", file=sys.stderr)
+    return tuple((address, (address,)) for address in configured)
 
 
 def check_hosts(paths: BoxPaths, hosts: list[str], lookup: DnsLookup | None = None, *,
@@ -216,13 +227,20 @@ def check_hosts(paths: BoxPaths, hosts: list[str], lookup: DnsLookup | None = No
     proxied = frozenset(_name(h) for h in proxied)
     command_deadline = lookup.clock() + COMMAND_BUDGET
     checks = []
+    budget = None    # the budget that ran out first
     for host in names:
         host_deadline = lookup.clock() + HOST_BUDGET
         lookup.deadline = min(command_deadline, host_deadline)
         lookup.budget = (f"{HOST_BUDGET:g}s for {host}" if host_deadline <= command_deadline
                          else f"{COMMAND_BUDGET:g}s for all hosts")
         checks.append(check_host(lookup, host, frozenset(box), proxied=host in proxied))
-    return DnsReport(tuple(box), source, tuple(checks))
+        if checks[-1].timed_out and budget is None:
+            budget = lookup.budget
+    timed_out = None
+    if budget is not None:
+        slow = ", ".join(sorted(lookup.timed_out)) or "every server was slow"
+        timed_out = f"DNS check timed out after {budget}: {slow}"
+    return DnsReport(tuple(box), source, tuple(checks), timed_out=timed_out)
 
 
 def _name(host: str) -> str:
@@ -230,9 +248,12 @@ def _name(host: str) -> str:
 
 
 def problem_lines(report: DnsReport) -> list[str]:
+    """One line per problem; a run out of time is one headline, then the
+    hosts checked in time."""
     if report.error is not None:
         return [report.error]
-    return [p for h in report.hosts for p in h.problems]
+    head = [report.timed_out] if report.timed_out is not None else []
+    return head + [p for h in report.hosts if not h.timed_out for p in h.problems]
 
 
 def watch_hint(project: str) -> str:
@@ -325,6 +346,15 @@ def dns_ready(paths: BoxPaths, project: str, hosts: Any, *, command: str,
         print(f"  {watch_hint(project)}", file=sys.stderr)
         return True
     box = ", ".join(report.box) or "unknown"
+    if report.timed_out is not None:
+        print(f"ERROR: {command} {project} {REFUSED}: {report.timed_out}.",
+              file=sys.stderr)
+        for line in problems[1:]:
+            print(f"  {line}", file=sys.stderr)
+        print(f"  Slow or blocked resolvers: name ones this box can reach as dns.resolvers "
+              f"in boxmunge.yml, or go ahead with {command} {project} {FLAG}",
+              file=sys.stderr)
+        return False
     print(f"ERROR: {command} {project} {REFUSED}: Let's Encrypt could "
           f"not validate these hosts, so the site would have no valid certificate. This "
           f"box is {box}.", file=sys.stderr)
