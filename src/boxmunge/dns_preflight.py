@@ -33,7 +33,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from boxmunge.box_addresses import BoxAddressError, box_addresses
@@ -192,7 +192,7 @@ class _Pending:
     given: bool
     consulted: bool = False
     checked: bool = False
-    notes: list[str] = field(default_factory=list)
+    not_run: str | None = None    # why the check had nothing to look at
 
 
 _CURRENT: ContextVar[_Pending | None] = ContextVar("dns_pending", default=None)
@@ -209,8 +209,9 @@ def dns_pending(given: bool) -> Iterator[None]:
     finally:
         _CURRENT.reset(token)
         if given and not pending.consulted:
-            why = ("every host already points at this box" if pending.checked
-                   else "the command stopped before the DNS preflight ran")
+            why = (pending.not_run or ("every host already points at this box"
+                                       if pending.checked else
+                                       "the command stopped before the DNS preflight ran"))
             print(f"  {FLAG}: nothing to override: {why}.")
 
 
@@ -227,6 +228,7 @@ def dns_ready(paths: BoxPaths, project: str, hosts: Any, *, command: str,
               f"a list of hostnames, so its DNS cannot be checked.", file=sys.stderr)
         return False
     if box_uses_local_certs(paths):
+        pending.not_run = "this box's certificates come from Caddy's local CA"
         print("  DNS preflight: not run: this box issues every certificate from Caddy's "
               "local CA (local_certs in the Caddyfile).")
         return True
