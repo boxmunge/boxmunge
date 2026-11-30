@@ -420,13 +420,17 @@ def test_the_sweep_removes_a_planted_link_itself_never_its_target(paths, tmp_pat
 
 
 def test_the_sweep_does_not_follow_a_jobs_dir_swapped_for_a_link(paths, tmp_path) -> None:
-    """jobs/ a link to a directory elsewhere: refused, nothing there removed."""
+    """jobs/ a link to a directory elsewhere: refused with a StateError (which
+    the job runner reports, where a bare OSError would crash it) naming the
+    directory and the fix; nothing there removed."""
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     temp = elsewhere / f".{JOB_ID}.abc.tmp"
     temp.write_text("keep\n")
     paths.state.mkdir(parents=True, exist_ok=True)
     paths.jobs_dir.symlink_to(elsewhere)
-    with pytest.raises(OSError):
+    with pytest.raises(StateError) as raised:
         job_writer._sweep_temps(paths, JOB_ID)
+    assert str(paths.jobs_dir) in str(raised.value) and "run install.sh" in str(raised.value)
     assert temp.read_text() == "keep\n"
+

@@ -258,8 +258,14 @@ def _sweep_temps(paths: BoxPaths, job_id: str) -> None:
     jobs/ is reached through a descriptor that refuses a link at jobs/
     (root publishes too: `job run` as supervisor), and each temp is
     unlinked relative to it, so nothing outside jobs/ is listed or removed.
-    A jobs/ that is a link raises OSError."""
-    jobs = open_dir_beneath(paths.jobs_dir.parent, [paths.jobs_dir.name])
+    A jobs/ that is a link, or that cannot be opened, raises StateError."""
+    try:
+        jobs = open_dir_beneath(paths.jobs_dir.parent, [paths.jobs_dir.name])
+    except OSError as e:
+        raise StateError(
+            f"Cannot open {paths.jobs_dir} without following a link ({e.strerror or e}), "
+            f"so job {job_id}'s temps cannot be cleared. boxmunge makes it a plain "
+            f"directory; if it is a link, remove it and run install.sh again.") from e
     try:
         temps = sorted(n for n in os.listdir(jobs)
                        if n.startswith(f".{job_id}.") and n.endswith(".tmp"))
