@@ -17,20 +17,33 @@ raises ValueError before cosign runs. Subject regexps use RE2 syntax only
 are refused.
 
 cosign's environment is an allowlist, never inherited: a fixed PATH, the
-standard proxy variables when set, and TUF_ROOT, HOME and DOCKER_CONFIG from
-verify_image's own arguments. HOME is the TUF root, so nothing cosign or
-sigstore falls back to (~/.sigstore/root, ~/.docker) lands in the caller's
-home. The caller must pass a root-owned, boxmunge-managed TUF root that the
-installer initialised with `cosign initialize`; this module does not create
-it. A SIGSTORE_*, COSIGN_*, TUF_ROOT, HOME or DOCKER_CONFIG in the caller's
-environment never reaches cosign.
+standard proxy variables when set, SIGSTORE_NO_CACHE=true, DOCKER_CONFIG
+from verify_image's own argument, and a HOME that is a fresh, empty 0700
+directory made for this one verify and deleted after it. With
+SIGSTORE_NO_CACHE cosign keeps no TUF state on disk: its trust anchor is the
+sigstore root embedded in the hash-pinned binary (bootstrap/cosign.sh), and
+every verify refreshes the trusted metadata from tuf-repo-cdn.sigstore.dev.
+So there is no cached trust root for anyone to rewrite, no installer step
+and no nightly refresh; the cost is a few small fetches per verify. A
+verify needs egress to the image's registry, Rekor (rekor.sigstore.dev) and
+tuf-repo-cdn.sigstore.dev (SECURITY.md#verified). When the TUF repository
+cannot be reached cosign fails closed, and the VerifyError says so, naming
+the host. A SIGSTORE_*, COSIGN_*, TUF_ROOT, HOME or DOCKER_CONFIG in the
+caller's environment never reaches cosign.
+
+cosign v3 under SIGSTORE_NO_CACHE logs "Could not fetch trusted_root.json
+from the TUF repository. Continuing with individual targets" and carries
+on: moving the pin to v3 means revisiting this module first
+(tests/supply_chain/test_verify.py pins the v2 major).
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -171,31 +184,41 @@ def _hub_canonical(reference: str) -> str:
     return reference
 
 
-def _child_env(tuf_root: Path, docker_config: Path | None) -> dict[str, str]:
-    env = {"PATH": _CHILD_PATH, "TUF_ROOT": str(tuf_root), "HOME": str(tuf_root)}
+TUF_HOST = "tuf-repo-cdn.sigstore.dev"
+# cosign's words when it cannot refresh the TUF metadata (v2: "error
+# updating to TUF remote mirror: tuf: failed to download 10.root.json").
+_TUF_UNREACHABLE = re.compile(r"TUF remote mirror|tuf: failed to download|"
+                              r"root\.json|trusted_root\.json", re.IGNORECASE)
+
+
+def _child_env(home: Path, docker_config: Path | None) -> dict[str, str]:
+    env = {"PATH": _CHILD_PATH, "HOME": str(home), "SIGSTORE_NO_CACHE": "true"}
     if docker_config is not None:
         env["DOCKER_CONFIG"] = str(docker_config)
     env.update({k: os.environ[k] for k in _PROXY_VARS if k in os.environ})
     return env
 
 
-def _check_dir(label: str, path: Path, ref: str) -> None:
-    if not isinstance(path, Path) or not path.is_absolute() or not path.is_dir():
-        raise VerifyError(f"cannot verify {ref}: the {label} {path} is not an existing absolute "
-                          "directory")
+def _failure(ref: str, returncode: int, stderr: str) -> VerifyError:
+    stderr = stderr.strip() or "(no output on stderr)"
+    if _TUF_UNREACHABLE.search(stderr):
+        return VerifyError(f"cosign verify {ref} could not reach the sigstore TUF repository "
+                           f"({TUF_HOST}), so nothing was verified (exit {returncode}): "
+                           f"{stderr}. Verification needs egress to {TUF_HOST}, Rekor and "
+                           f"the registry (SECURITY.md#verified)")
+    return VerifyError(f"cosign verify {ref} failed (exit {returncode}): {stderr}")
 
 
 def verify_image(repository: str, digest: str, identity: Identity, *,
-                 tuf_root: Path, docker_config: Path | None,
+                 docker_config: Path | None,
                  timeout: float = VERIFY_TIMEOUT_SECONDS) -> None:
     """Verify `<repository>@<digest>` was keyless-signed by `identity`.
 
-    `tuf_root` is the boxmunge-managed sigstore TUF root (also cosign's HOME);
-    `docker_config` the registry credentials directory, or None for anonymous
-    access. Returns None on success; raises VerifyError on any verification
-    failure and ValueError (before cosign runs) on a ref that is not a
-    canonical repository at a sha256 digest, or one outside the identity's
-    prefix."""
+    `docker_config` is the registry credentials directory, or None for
+    anonymous access. Returns None on success; raises VerifyError on any
+    verification failure and ValueError (before cosign runs) on a ref that
+    is not a canonical repository at a sha256 digest, or one outside the
+    identity's prefix."""
     check_repository(repository, "cannot verify")
     if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
         raise ValueError(f"cannot verify {repository} at {digest!r}: only a sha256 digest "
@@ -204,25 +227,29 @@ def verify_image(repository: str, digest: str, identity: Identity, *,
         raise ValueError(f"cannot verify {repository} with an identity whose match_prefix "
                          f"is {identity.match_prefix}")
     ref = f"{repository}@{digest}"
-    _check_dir("TUF root", tuf_root, ref)
-    if docker_config is not None:
-        _check_dir("Docker config directory", docker_config, ref)
+    if docker_config is not None and (not isinstance(docker_config, Path)
+                                      or not docker_config.is_absolute()
+                                      or not docker_config.is_dir()):
+        raise VerifyError(f"cannot verify {ref}: the Docker config directory {docker_config} "
+                          f"is not an existing absolute directory")
     argv = [COSIGN, "verify",
             "--certificate-oidc-issuer", identity.issuer,
             "--certificate-identity-regexp", identity.subject_regexp,
             ref]
+    home = Path(tempfile.mkdtemp(prefix="boxmunge-cosign-"))   # 0700, this verify's only
     try:
         result = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                                 timeout=timeout, check=False,
-                                env=_child_env(tuf_root, docker_config))
+                                env=_child_env(home, docker_config))
     except subprocess.TimeoutExpired:
         raise VerifyError(f"cosign verify {ref} timed out after {timeout} seconds") from None
     except OSError as exc:
         raise VerifyError(f"cannot run {COSIGN} to verify {ref}: {exc}. The installer puts "
                           "the pinned cosign there (bootstrap/cosign.sh); re-run it") from None
+    finally:
+        shutil.rmtree(home)
     if result.returncode != 0:
-        stderr = result.stderr.strip() or "(no output on stderr)"
-        raise VerifyError(f"cosign verify {ref} failed (exit {result.returncode}): {stderr}")
+        raise _failure(ref, result.returncode, result.stderr)
     _check_output(ref, repository, digest, identity, result.stdout)
 
 

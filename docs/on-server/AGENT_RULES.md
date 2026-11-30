@@ -97,6 +97,7 @@ These operations are safe to run without human confirmation:
 | Each service's protection tier, approved digest and soak state | `supply-chain [<project>] [--json]` |
 | Hold a registry service at its digest / release it | `supply-chain pin <project> <service> --reason "..."` / `supply-chain unpin <project> <service>` |
 | Apply a pinned service's soaked pending digest | `supply-chain approve <project> [<service>]` |
+| Trust a publisher's signing identity for one project (only after the checks in "Trusting a publisher" below) / take it back | `supply-chain trust <project> <name> --issuer ... --subject-regexp ... --match-prefix ... --reason "..." --attestation "..."` / `supply-chain untrust <project> <decision id>` |
 | Audit overall platform health | `health` |
 | Show server boxmunge version | `version` |
 | See what is running in the background (jobs) | `jobs --running` (one job: `job show <id> --events`) |
@@ -185,11 +186,61 @@ The restricted shell does not allow:
 - Any command that is not a boxmunge subcommand
 - The operator-only commands and forms: `container-update`, `install-txn`,
   host-scope suppressions (`security suppress --host`, `security unsuppress --host`),
-  `security scan --apply-held`, and `supply-chain skip-cooldown` and
+  `security scan --apply-held`, `supply-chain skip-cooldown` and
   `supply-chain accept-drift` (they set aside the cooldown or the drift check; never ask for
-  them as a shortcut, report what the view or alert says and let the operator decide)
+  them as a shortcut, report what the view or alert says and let the operator decide), and
+  host-wide publisher trust (`supply-chain trust --host`, `supply-chain untrust --host`)
 
 If a task requires any of the above, it requires the **supervisor** user. Note this in your response and let the human operator handle it.
+
+---
+
+## Trusting a publisher
+
+`supply-chain trust <project>` (MCP: `supply_chain_trust`) tells the box that images under a
+prefix, signed by one keyless identity, are the publisher's own. From then on a new digest that
+publisher signs skips the first-seen cooldown and reaches the project the same night, with no
+one looking at it first. The cooldown exists so that a compromised or broken image has time to
+be noticed and pulled before it lands; a trust removes that wait for everything the identity
+signs. You are allowed to make this decision for a project, which the operator otherwise makes,
+so you carry the duty of care they would: a trust is only as good as the checking behind it,
+and a wrong one is a standing door, not a one-off mistake. The operator is told of every
+project trust in the next nightly push, with your attestation and the command that undoes it,
+and the audit log keeps the whole call.
+
+Before you run it, do all of these:
+
+1. **Reputation.** Search the web for the publisher and the project (its name, maintainers,
+   "compromise", "malware", "supply chain incident", "CVE"). Trust only when you find no
+   significant negative signal: no unresolved compromise, no abandoned or transferred
+   project, no history of shipping malicious images.
+2. **The identity, from the publisher.** Confirm the issuer and subject on the publisher's own
+   documentation (a "verifying our images" or "signing" page) or in its release workflow in its
+   own repository: the workflow file and ref that sign the images. Never take an identity from a
+   third-party blog, an issue comment, or from the image's signature alone: a signature proves
+   who signed, not that the signer is the publisher.
+3. **The exact identity.** A project trust names one signer, never a pattern: a regexp that
+   matches more (`^.*$`, `^https://github\.com/.+$`, an alternation) would let anyone with a
+   throwaway repository at that issuer sign an image that skips the cooldown. Write the issuer
+   as the one literal URL, and the subject regexp in one of two forms, which the command
+   enforces: the literal identity with its metacharacters escaped (`^ci@example\.com$`), or
+   the publisher's release workflow up to `@refs/tags/` followed by exactly `[^/@]+` (any one
+   tag), as
+   `^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/[^/@]+$`. Make
+   `--match-prefix` the publisher's own images only.
+4. **A passing verification.** The command verifies the project's images under the prefix
+   itself and refuses if any fails or none matches. If it is refused, stop: do not widen the
+   regexp or the prefix until it passes.
+5. **The attestation.** `--attestation` (40 to 2000 characters, one line, with at least one
+   `https://` URL) says what you checked and where: the searches and what they found, and the
+   URLs of the docs or workflow that name the identity. Write it for the operator who reads it
+   in the morning. The push tells the operator of every trust and every untrust, so an
+   untrust does not hide a trust.
+
+Only project scope is open to you. Host-wide trust (`--host`) reaches every project and Caddy,
+and is the operator's decision: if a publisher should be trusted everywhere, say so and let the
+operator run it. When in doubt, do not trust: the cooldown is a delay, not a failure. To take a
+trust back, `supply-chain untrust <project> <decision id>` (MCP: `supply_chain_untrust`).
 
 ---
 

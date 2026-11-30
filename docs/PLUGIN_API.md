@@ -265,6 +265,7 @@ its CLI command does, without a dry run. These are defined:
 | `supply_chain.pin` | `project`, `service`, `reason` | nothing | `supply-chain pin` |
 | `supply_chain.unpin` | `project`, `service` | nothing | `supply-chain unpin` |
 | `supply_chain.approve` | `project`, `service`? (every held service when omitted) | nothing | `supply-chain approve` |
+| `supply_chain.untrust` | `project`, `id` (the trust's decision id) | nothing | `supply-chain untrust` |
 
 stage, promote and deploy run the DNS preflight first: a host whose A or AAAA records (at any
 public resolver or authoritative server) are not this box's, or whose CAA bars Let's Encrypt,
@@ -294,7 +295,26 @@ without starting it, for `security resume`) and `supply_chain.accept_drift` (`pr
 service's when omitted, only when the drift is exactly what container-update reported, as
 `supply-chain accept-drift`). All four return nothing.
 
-The two supply-chain ones are also supervisor-only. Only an operator on the supervisor route
+`supply_chain.trust` (`project`, `name`, `issuer`, `subject_regexp`, `match_prefix`, `reason`,
+`attestation`; returns nothing; `supply-chain trust`) is a govern job that agents may run: it
+trusts a publisher's keyless signing identity for the project, so a new digest it signs skips the
+first-seen cooldown. It names one exact signer: `issuer` is one literal https URL, and
+`subject_regexp` is either `^<the identity, metacharacters escaped>$` or a workflow identity up to
+`@refs/tags/` followed by exactly `[^/@]+$`. `match_prefix` is a canonical repository prefix
+ending in `/` or one full repository, and `attestation` is 40 to 2000 characters (without
+surrounding space) on one line, with at least one `https://` URL, saying what was checked and
+where. `name`, `reason` and `attestation` refuse control characters. Anything else is
+`invalid_params`. The job verifies the
+project's images under the prefix and fails, recording nothing, when any does not verify or none
+matches. The `accepted` audit record carries every parameter, the attestation included.
+
+`supply_chain.trust_host` (`name`, `issuer`, `subject_regexp`, `match_prefix`, `reason`) and
+`supply_chain.untrust_host` (`id`) are the host-wide forms (`supply-chain trust --host`,
+`untrust --host`): govern, not open to agents, and supervisor-only as below. They have no
+project, so they are not jobs: they run inline in the supervisor's process, which takes each
+project's lock in turn to update its ledger.
+
+The two supply-chain ones are also supervisor-only, as are the two host-wide trust actions. Only an operator on the supervisor route
 may run them: the supervisor account running `sudo boxmunge-server ...` as root
 (`operator:supervisor`), and they then run inline in that process, under the project lock,
 never through the job queue. Anyone else, the deploy user's operator (`operator:ssh`, the deploy

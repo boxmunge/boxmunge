@@ -150,6 +150,8 @@ SHELL_FORMS: dict[str, tuple[str, list[str]]] = {
     "supply_chain_pin": ("supply-chain", ["pin"]),
     "supply_chain_unpin": ("supply-chain", ["unpin"]),
     "supply_chain_approve": ("supply-chain", ["approve"]),
+    "supply_chain_trust": ("supply-chain", ["trust"]),
+    "supply_chain_untrust": ("supply-chain", ["untrust"]),
 }
 
 

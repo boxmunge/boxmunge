@@ -26,7 +26,7 @@ from boxmunge.image_pins import ImagePin, pin_ref, read_pins, write_pins
 from boxmunge.project_registry import add_project
 from boxmunge.state import read_state
 from boxmunge.supply_chain import release_digests
-from boxmunge.supply_chain.gate import StepKind, no_publishers_trusted, plan_bases
+from boxmunge.supply_chain.gate import StepKind, plan_bases
 from boxmunge.supply_chain.ledger import (
     Approval, Entry, Ledger, Untracked, overlay_bases, read_ledger, update_ledger,
 )
@@ -38,6 +38,11 @@ P = "myapp"
 PY = "docker.io/library/python"
 FROM = "python:3.13"
 DAY = timedelta(days=1)
+
+
+def unsigned(entry, digest):
+    """No trusted publisher covers the base: the cooldown governs."""
+    return None
 
 
 def _d(n: int) -> str:
@@ -247,9 +252,9 @@ def test_pinned_base_is_pending() -> None:
     now = datetime(2026, 12, 2, tzinfo=timezone.utc)
     ledger = Ledger(P, {}, {"web": {FROM: _base(D1)}})
     ledger, _ = plan_bases(ledger, now=now - DAY, hours=24, held=lambda s: "pinned" if s == "web" else None,
-                           verified=no_publishers_trusted, probe=lambda ref: D2)
+                           verified=unsigned, probe=lambda ref: D2)
     _, steps = plan_bases(ledger, now=now, hours=24, held=lambda s: "pinned" if s == "web" else None,
-                          verified=no_publishers_trusted, probe=lambda ref: D2)
+                          verified=unsigned, probe=lambda ref: D2)
     (step,) = steps
     assert (step.kind, step.base, step.digest) == (StepKind.PENDING, FROM, D2)
     assert moved_bases(steps).digests == {}
@@ -266,7 +271,7 @@ def test_unresolved_base_never_triggers() -> None:
                              Untracked("$BASE", "the build ARG BASE has no value here"))})
     planned, steps = plan_bases(ledger, now=datetime(2026, 12, 2, tzinfo=timezone.utc),
                                 hours=0, held=lambda s: None,
-                                verified=no_publishers_trusted, probe=_unasked)
+                                verified=unsigned, probe=_unasked)
     assert steps == () and planned == ledger
     assert overlay_bases(ledger) == {}
 
@@ -286,11 +291,11 @@ def test_a_ref_another_service_holds_back_moves_for_none() -> None:
     now = datetime(2026, 12, 2, tzinfo=timezone.utc)
     ledger = Ledger(P, {}, {"web": {FROM: _base(D1)}, "worker": {FROM: _base(D1)}})
     _, steps = plan_bases(ledger, now=now, hours=0, held=lambda s: "pinned" if s == "worker" else None,
-                          verified=no_publishers_trusted, probe=lambda ref: D2)
+                          verified=unsigned, probe=lambda ref: D2)
     moves = moved_bases(steps)
     assert moves.digests == {} and "worker (pending)" in moves.held[0]
     _, steps = plan_bases(ledger, now=now, hours=0, held=lambda s: None,
-                          verified=no_publishers_trusted, probe=lambda ref: D2)
+                          verified=unsigned, probe=lambda ref: D2)
     assert moved_bases(steps).digests == {"web": {FROM: D2}, "worker": {FROM: D2}}
     assert answers(ledger, {"web": {FROM: D2}, "worker": {FROM: D2}}) == {FROM: D2}
     with pytest.raises(ValueError, match="one build resolves it once"):
@@ -305,7 +310,7 @@ def test_a_base_probe_failure_judges_nothing() -> None:
         raise ProbeError("registry unreachable")
     planned, steps = plan_bases(ledger, now=datetime(2026, 12, 2, tzinfo=timezone.utc),
                                 hours=0, held=lambda s: None,
-                                verified=no_publishers_trusted, probe=down)
+                                verified=unsigned, probe=down)
     assert planned == ledger and [s.kind for s in steps] == [StepKind.PROBE_FAILED]
     assert moved_bases(steps).digests == {}
 

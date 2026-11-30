@@ -16,15 +16,22 @@ Per service, in order:
    running container: the same image is IDENTIFIED (approved,
    `how=grandfather`); another is only seen, and waits like any new digest.
 5. The probed digest is observed (its first-seen time is the cooldown's
-   clock), then the service is APPLY when the cooldown is off (`hours ==
-   0`, the newest digest seen), the digest is verified, or a digest has
-   soaked (cooldown.newest_soaked); else SOAKING until its clears_at, or
-   UNCHANGED. A held service (supply_chain.stance: pinned, or the
-   manual update stance) gets PENDING instead of APPLY.
+   clock). When it is a candidate (newer than the approved digest) and the
+   cooldown is on, its publisher signature is checked (`verified`, a
+   signatures.SignatureCheck); the Verification is recorded on the entry
+   only when the digest is APPLY `how=verified`. Then the service is APPLY
+   when the cooldown is off (`hours == 0`, the newest digest seen), the
+   digest verified tonight (`how=verified`), or a digest has soaked
+   (cooldown.newest_soaked); else SOAKING until its clears_at, or
+   UNCHANGED. A held service (supply_chain.stance: pinned, or the manual
+   update stance) gets PENDING instead of APPLY, verified or not. A failed
+   signature check is not a refusal: the digest soaks like any other, and
+   its step carries "signature check failed: <first line>" (Step.warning),
+   which the nightly notice shows.
 
 plan_bases applies rules 3 and 5 to each build service's tracked `FROM`
-bases (ledger `bases`): what moves there is rebuilt into the installed
-release (supply_chain.rebuild).
+bases (ledger `bases`), the signature check included: what moves there is
+rebuilt into the installed release (supply_chain.rebuild).
 
 An approved service whose ledger records no image ID (Caddy as install's
 seed leaves it: the release floor, `how=floor`) is identified on its first
@@ -45,10 +52,18 @@ from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
 from boxmunge.supply_chain.cooldown import clears_at, is_candidate, newest_soaked, soaking
 from boxmunge.supply_chain.drift import DigestDrift
-from boxmunge.supply_chain.ledger import Entry, How, Ledger, approve, observe, tracked_base
+from boxmunge.supply_chain.ledger import (
+    Entry, How, Ledger, Verification, approve, observe, tracked_base,
+)
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 from boxmunge.supply_chain.timestamps import to_z
+from boxmunge.supply_chain.verify import VerifyError
+
+# A publisher-signature check (supply_chain.signatures.signature_check):
+# the Verification of a digest of the entry's repository, None when no
+# trusted publisher covers it; raises VerifyError when the check failed.
+SignatureCheck = Callable[[Entry, str], "Verification | None"]
 
 PULL_TIMEOUT_SECONDS = 600
 _STDERR_KEPT = 500
@@ -79,6 +94,8 @@ class Step:
     detail: str
     held: str | None = None
     base: str | None = None
+    # "signature check failed: <first line>" when tonight's check failed.
+    warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,12 +109,6 @@ class Running:
 
 class PullError(Exception):
     """`docker pull <repository>@<digest>` did not leave that image here."""
-
-
-def no_publishers_trusted(service: str, digest: str) -> bool:
-    """No digest is verified yet: publisher verification arrives with S7
-    Task 20, which replaces this. Every digest waits out the cooldown."""
-    return False
 
 
 def pull_by_digest(ref: str) -> str:
@@ -134,7 +145,7 @@ def _local_image_id(ref: str) -> str | None:
 
 def plan_target(
     ledger: Ledger, running: Mapping[str, Running], *, now: datetime, hours: int,
-    held: Callable[[str], str | None], verified: Callable[[str, str], bool],
+    held: Callable[[str], str | None], verified: SignatureCheck,
     probe: Callable[[str], str] = probe_digest,
     pull: Callable[[str], str] | None = pull_by_digest,
     drift: Iterable[DigestDrift] = (),
@@ -187,23 +198,23 @@ def plan_target(
                 steps[service] = Step(service, StepKind.IDENTIFIED, digest, "grandfather",
                                       None, f"runs {entry.ref} at {digest}")
                 continue
-        entries[service] = observe(entry, digest, now)
-        steps[service] = _judge(ledger.target, service, entries[service], digest, now=now,
-                                hours=hours, held=held, verified=verified)
+        entries[service], steps[service] = _checked_judge(
+            ledger.target, service, observe(entry, digest, now), digest, now=now,
+            hours=hours, held=held, check=verified)
     out = replace(ledger, services={**ledger.services, **entries})
     return out, tuple(steps[s] for s in sorted(steps))
 
 
 def plan_bases(
-    ledger: Ledger, *, now: datetime, hours: int, held: Callable[[str], bool],
-    verified: Callable[[str, str], bool], probe: Callable[[str], str] = probe_digest,
+    ledger: Ledger, *, now: datetime, hours: int, held: Callable[[str], str | None],
+    verified: SignatureCheck, probe: Callable[[str], str] = probe_digest,
 ) -> tuple[Ledger, tuple[Step, ...]]:
     """The ledger with tonight's sightings of each tracked base
     (tracked_base) recorded, and one Step per tracked base (`base` set), by
     service and ref, judged as plan_target judges a service: APPLY once a
-    digest soaked (or is verified, or the cooldown is off), PENDING for a
-    held (pinned) build service, SOAKING, UNCHANGED. Each ref is probed
-    once. When a probe fails the ledger is returned unchanged: every base
+    digest soaked (or its publisher signature verified tonight, or the
+    cooldown is off), PENDING for a held build service (pinned, or the
+    manual stance), SOAKING, UNCHANGED. Each ref is probed once. When a probe fails the ledger is returned unchanged: every base
     of the target is PROBE_FAILED or not judged. A base never tracked (an
     ARG with no value, a remote context) is not probed and never moves."""
     tracked = {(service, ref): entry for service, refs in sorted(ledger.bases.items())
@@ -225,11 +236,28 @@ def plan_bases(
     bases = {service: dict(refs) for service, refs in ledger.bases.items()}
     steps: list[Step] = []
     for (service, ref), entry in tracked.items():
-        bases[service][ref] = observe(entry, probed[ref], now)
-        step = _judge(ledger.target, service, bases[service][ref], probed[ref], now=now,
-                      hours=hours, held=held, verified=verified)
+        bases[service][ref], step = _checked_judge(
+            ledger.target, service, observe(entry, probed[ref], now), probed[ref], now=now,
+            hours=hours, held=held, check=verified)
         steps.append(replace(step, base=ref))
     return replace(ledger, bases=bases), tuple(steps)
+
+
+def _checked_judge(target: str, service: str, entry: Entry, digest: str, *,
+                   now: datetime, hours: int, held: Callable[[str], str | None],
+                   check: SignatureCheck) -> tuple[Entry, Step]:
+    """Check `digest`'s publisher signature (verify_candidate), then judge it
+    (_judge): the entry, with the Verification recorded only when the step
+    applies it `how=verified` (a held service is PENDING, verified or not,
+    and keeps its approved digest's verification), and the step, carrying a
+    failed check's warning."""
+    signed, warning = verify_candidate(entry, digest, hours=hours, check=check)
+    step = replace(_judge(target, service, entry, digest, now=now, hours=hours, held=held,
+                          verified=lambda d: signed is not None and signed.digest == d),
+                   warning=warning)
+    if step.kind is StepKind.APPLY and step.how == "verified":
+        entry = replace(entry, verified=signed)
+    return entry, step
 
 
 def _image_known(entry: Entry, run: Running, local: Callable[[str], str | None]) -> Entry:
@@ -262,12 +290,31 @@ def _fresh(run: Running, repository: str) -> Entry:
                  seen=(), last_failed=None, verified=None)
 
 
+def verify_candidate(entry: Entry, probed: str, *, hours: int, check: SignatureCheck,
+                     ) -> tuple[Verification | None, str | None]:
+    """Check the publisher signature of `probed` (already observed in
+    `entry`) when it is a candidate and the cooldown is on. Returns the
+    Verification (None: no publisher covers it, or not checked) and the
+    warning to show when the check failed. The caller records the
+    Verification on the entry only for the digest it applies, so a held or
+    failed candidate never replaces the approved digest's."""
+    if hours == 0 or not is_candidate(entry, probed):
+        return None, None
+    try:
+        return check(entry, probed), None
+    except VerifyError as e:
+        text = str(e).strip().splitlines()
+        return None, f"signature check failed: {text[0] if text else '(no detail)'}"
+
+
 def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
                 verified: Callable[[str], bool]) -> tuple[str, How, str] | None:
     """The digest an unheld service moves to, why it may (`how`) and a
     note; None when none may. `probed` is the digest its tag names now,
     already observed in `entry`. The gate and `supply-chain approve` (a
-    held service's pending digest) both judge by this, under either stance."""
+    held service's pending digest) both judge by this, under either stance;
+    `verified` says whether a digest passed tonight's signature check
+    (verify_candidate)."""
     if is_candidate(entry, probed):
         if hours == 0:
             return probed, "cooldown", "the cooldown is off (cooldown_hours: 0)"
@@ -280,14 +327,13 @@ def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
 
 def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
            hours: int, held: Callable[[str], str | None],
-           verified: Callable[[str, str], bool]) -> Step:
+           verified: Callable[[str], bool]) -> Step:
     approved = entry.approved.digest if entry.approved else None
     note = "" if entry.approved else "not yet identified: "
     if digest == approved:
         return Step(service, StepKind.UNCHANGED, digest, None, None,
                     f"{entry.ref} still names the approved digest")
-    pick = pick_digest(entry, digest, now=now, hours=hours,
-                       verified=lambda d: verified(service, d))
+    pick = pick_digest(entry, digest, now=now, hours=hours, verified=verified)
     if pick is not None:
         if (why := held(service)) is not None:
             if entry.approved is None:

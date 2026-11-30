@@ -1,12 +1,10 @@
 """Shared by the live cosign tests: distroless, its documented keyless
-identity, its current digest (no pull), and a fresh TUF root made with
-`cosign initialize`, as the installer makes the box's."""
+identity and its current digest (no pull)."""
 from __future__ import annotations
 
 import json
 import os
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -39,12 +37,3 @@ def current_digest() -> str:
     digest = json.loads(result.stdout)["digest"]
     assert digest.startswith("sha256:"), digest
     return digest
-
-
-def initialise_tuf_root(root: Path) -> Path:
-    require_cosign()
-    env = {"PATH": CHILD_PATH, "TUF_ROOT": str(root), "HOME": str(root)}
-    result = subprocess.run([COSIGN, "initialize"], capture_output=True, text=True,
-                            timeout=120, check=False, env=env)
-    assert result.returncode == 0, result.stderr
-    return root

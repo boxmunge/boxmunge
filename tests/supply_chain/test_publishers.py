@@ -8,7 +8,9 @@ import pytest
 
 from boxmunge.supply_chain import publishers
 from boxmunge.supply_chain.decisions import Decision, add_decision
-from boxmunge.supply_chain.publishers import Publisher, baseline, parse_baseline, publishers_for
+from boxmunge.supply_chain.publishers import (
+    Publisher, baseline, parse_baseline, platform_publishers_for, publishers_for,
+)
 from boxmunge.supply_chain.verify import Identity
 
 T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
@@ -18,7 +20,7 @@ EXAMPLE = Identity("https://token.actions.githubusercontent.com",
 OTHER = Identity("https://token.actions.githubusercontent.com",
                  r"^https://github\.com/other/tool/\.github/workflows/ci\.yml@refs/heads/main$",
                  "ghcr.io/other/tool")
-ATTESTATION = "I checked the workflow that signs these images and it is the publisher's own."
+ATTESTATION = "I checked https://github.com/example/app: the signing workflow is the publisher's own."
 
 
 def _trust(n: int, project: str | None, identity: Identity) -> Decision:
@@ -26,7 +28,7 @@ def _trust(n: int, project: str | None, identity: Identity) -> Decision:
                     service=None, repository=None, digest=None, identity=identity,
                     reason="their own release workflow",
                     attestation=None if project is None else ATTESTATION,
-                    actor="operator", created_at=T0)
+                    actor="operator", created_at=T0, name=f"publisher {n}")
 
 
 def test_baseline_parses_and_is_anchored() -> None:
@@ -54,7 +56,7 @@ def test_doi_not_in_baseline(paths) -> None:
 def test_project_trust_applies_only_to_its_project(paths) -> None:
     add_decision(paths, "myapp", _trust(1, "myapp", EXAMPLE))
     found = publishers_for(paths, "myapp", "ghcr.io/example/app")
-    assert found == (Publisher(name="ghcr.io/example/", identity=EXAMPLE, source="project",
+    assert found == (Publisher(name="publisher 1", identity=EXAMPLE, source="project",
                                decision_id="01J" + "1".rjust(23, "0")),)
     assert publishers_for(paths, "demo", "ghcr.io/example/app") == ()
     assert publishers_for(paths, "myapp", "ghcr.io/elsewhere/app") == ()
@@ -94,6 +96,9 @@ def test_lookup_refuses_a_non_canonical_repository(paths) -> None:
     ("publishers:\n- {name: X, issuer: https://a.example, subject_regexp: ^a$,"
      " match_prefix: gcr.io/x/}\n- {name: X, issuer: https://a.example,"
      " subject_regexp: ^b$, match_prefix: gcr.io/y/}", "twice"),
+    ("publishers:\n- {name: X, issuer: https://a.example, subject_regexp: ^a$,"
+     " match_prefix: gcr.io/x/}\n- {name: Y, issuer: https://a.example,"
+     " subject_regexp: ^a$, match_prefix: gcr.io/y/}", "one signer is listed twice"),
 ])
 def test_malformed_baseline_raises(text, match) -> None:
     with pytest.raises(ValueError, match=match):
@@ -122,3 +127,10 @@ def test_a_missing_or_malformed_shipped_baseline_raises_on_use(monkeypatch, path
             baseline()
     with pytest.raises(ValueError, match="shipped publisher baseline"):
         publishers_for(paths, "myapp", "gcr.io/distroless/static-debian13")
+
+
+def test_caddy_gets_the_baseline_and_host_trust_only(paths) -> None:
+    add_decision(paths, None, _trust(1, None, OTHER))
+    assert platform_publishers_for(paths, "ghcr.io/other/tool")[0].source == "host"
+    assert platform_publishers_for(paths, "gcr.io/distroless/static") == baseline()
+    assert platform_publishers_for(paths, "docker.io/library/caddy") == ()

@@ -63,6 +63,7 @@ from boxmunge.state import StateError, read_state
 from boxmunge.supply_chain.decisions import read_decisions
 from boxmunge.supply_chain.inflight import read_inflight
 from boxmunge.supply_chain.ledger import read_ledger
+from boxmunge.supply_chain import trust_notices
 from tests.api.fakes import registry_results
 
 P = "myapp"
@@ -215,7 +216,7 @@ _DECISIONS = {"version": 1, "decisions": [{
     "id": JOB_ID, "kind": "pin", "project": P, "service": "db",
     "repository": "docker.io/library/postgres", "digest": "sha256:" + "a" * 64,
     "identity": None, "reason": "r", "attestation": None, "actor": "operator",
-    "created_at": "2026-12-01T03:10:00Z"}]}
+    "created_at": "2026-12-01T03:10:00Z", "name": None}]}
 
 
 READERS = [
@@ -385,6 +386,8 @@ READERS = [
            _SLOT_DIGESTS, lambda p: staged_release.load_slot_digests(staged_release.slot_dir(p, P))),
     Reader("supply-chain in-flight update", lambda p: p.supply_chain_inflight(P), _INFLIGHT,
            lambda p: read_inflight(p, P)),
+    Reader("supply-chain trust notices", lambda p: p.supply_chain_notices(P),
+           {"version": 1, "notices": []}, trust_notices.pending),
     Reader("health backup_freshness", lambda p: p.project_backup_state(P),
            {"snapshot": "myapp-s.tar.gz.age", "snapshot_at": ISO}, _backup_freshness,
            dangling=lambda o, _p: o[0] == "value" and "Cannot read state file" in o[1]),

@@ -521,3 +521,53 @@ def test_a_blocked_dry_run_still_prints_its_plan(paths, capsys) -> None:
     assert result["status"] == "failed"
     out = capsys.readouterr().out
     assert "caddy/web: probe_failed: 429" in out and "caddy/db: soaking" in out
+
+
+def _pending_trust(paths, n: int = 1):
+    from boxmunge.supply_chain import trust_notices
+    event = trust_notices.Notice(
+        "trust", "01JDQ8V7Z3K4M5N6P7Q8R9S0T" + "VW"[n - 1], "myapp", "agent:mcp(claude)",
+        "Example", "https://accounts.google.com", r"^ci@example\.com$",
+        "Checked https://example.org/docs/signing and its release workflow.",
+        "2026-12-02T02:10:00Z")
+    trust_notices.append(paths, "myapp", event)
+    return event
+
+
+def test_trust_notices_go_out_with_container_updates_disabled(paths) -> None:
+    """R1-P2-1: the notice is what makes an agent's trust visible, so every
+    real run sends it, container updates on or off; a dry run does not."""
+    from boxmunge.supply_chain import trust_notices
+    paths.config_file.write_text("hostname: t\nadmin_email: t@t\n"
+                                 "container_updates:\n  enabled: false\n")
+    event = _pending_trust(paths)
+    with patch("boxmunge.commands.container_update_cmd.send_alerts", return_value=1) as send:
+        assert run_container_update(paths, dry_run=True) == 0
+        send.assert_not_called()
+        assert run_container_update(paths) == 0
+    ((alerts, _),) = [c.args for c in send.call_args_list]
+    assert (alerts[0].title, alerts[0].body) == ("Publisher trust changed", event.line())
+    assert trust_notices.pending(paths) == ()
+
+
+def test_an_undelivered_trust_notice_stays_pending(paths) -> None:
+    from boxmunge.supply_chain import trust_notices
+    event = _pending_trust(paths)
+    with patch("boxmunge.commands.container_update_cmd.update_target_locked",
+               return_value={"name": "caddy", "status": "succeeded"}), \
+            patch("boxmunge.commands.container_update_cmd.send_alerts", return_value=0):
+        assert run_container_update(paths) == 0
+    assert trust_notices.pending(paths) == (event,)
+
+
+def test_a_trust_notice_failure_never_stops_the_run(paths, capsys) -> None:
+    _pending_trust(paths)
+    with patch("boxmunge.commands.container_update_cmd.update_target_locked",
+               return_value={"name": "caddy", "status": "succeeded"}) as update, \
+            patch("boxmunge.commands.container_update_cmd.send_alerts", return_value=1), \
+            patch("boxmunge.supply_chain.trust_notices.mark_sent",
+                  side_effect=OSError("disk full")):
+        assert run_container_update(paths) == 0
+    assert update.called
+    err = capsys.readouterr().err
+    assert "not marked sent (OSError: disk full)" in err and "sent again next run" in err

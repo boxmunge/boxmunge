@@ -8,10 +8,10 @@ import pytest
 
 from boxmunge.supply_chain.drift import DigestDrift
 from boxmunge.supply_chain.gate import (
-    PullError, Running, StepKind, blocking, no_publishers_trusted, plan_target, pull_by_digest,
-    to_apply,
+    PullError, Running, StepKind, blocking, plan_target, pull_by_digest, to_apply,
 )
-from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, Seen
+from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, Seen, Verification
+from boxmunge.supply_chain.verify import VerifyError
 from boxmunge.supply_chain.registry_probe import ProbeError
 
 T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
@@ -19,6 +19,24 @@ DAY = timedelta(days=1)
 D1, D2, D3 = ("sha256:" + c * 64 for c in "123")
 OLD_ID, NEW_ID = ("sha256:" + c * 64 for c in "ab")
 REPO = "docker.io/library/postgres"
+TRUST_ID = "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"
+
+
+def unsigned(entry: Entry, digest: str) -> None:
+    """No trusted publisher covers the repository."""
+    return None
+
+
+def signs(*digests: str):
+    """A signature check that passes for `digests` only (no publisher else)."""
+    calls: list[str] = []
+
+    def check(entry: Entry, digest: str) -> Verification | None:
+        calls.append(digest)
+        return Verification(digest, "Example", T0, "project", TRUST_ID) \
+            if digest in digests else None
+    check.calls = calls  # type: ignore[attr-defined]
+    return check
 
 
 def _entry(approved=D1, seen=((D1, T0 - 10 * DAY),), last_failed=None, how="deploy") -> Entry:
@@ -33,7 +51,7 @@ def _ledger(**services: Entry) -> Ledger:
 
 
 def _plan(ledger, *, now=T0, hours=24, probed=D2, held=frozenset(), pull=None,
-          running=None, drift=(), verified=no_publishers_trusted):
+          running=None, drift=(), verified=unsigned):
     def probe(ref):
         if isinstance(probed, Exception):
             raise probed
@@ -76,14 +94,48 @@ def test_unchanged_when_the_tag_names_the_approved_digest() -> None:
     assert ledger.services["db"] == _entry()
 
 
-def test_verified_digest_applies_without_soaking() -> None:
-    _, steps = _plan(_ledger(db=_entry()), verified=lambda svc, d: (svc, d) == ("db", D2))
-    assert (steps[0].kind, steps[0].how) == (StepKind.APPLY, "verified")
+def test_gate_applies_verified_digest_without_soak() -> None:
+    check = signs(D2)
+    ledger, steps = _plan(_ledger(db=_entry()), verified=check)
+    (step,) = steps
+    assert (step.kind, step.digest, step.how) == (StepKind.APPLY, D2, "verified")
+    assert step.warning is None and check.calls == [D2]
+    # The Verification is recorded on the entry, so once applied the tier is verified.
+    assert ledger.services["db"].verified == Verification(D2, "Example", T0, "project",
+                                                          TRUST_ID)
+    assert to_apply(steps) == {"db": (D2, "verified")}
 
 
-def test_no_publishers_trusted_until_verification_arrives() -> None:
-    assert no_publishers_trusted("db", D2) is False
-    assert "Task 20" in (no_publishers_trusted.__doc__ or "")
+def test_gate_verify_failure_soaks_and_says_so() -> None:
+    def check(entry, digest):
+        raise VerifyError(f"cosign verify {REPO}@{digest} failed (exit 12): no matching "
+                          f"signatures\nsecond line")
+    ledger, steps = _plan(_ledger(db=_entry()), verified=check)
+    (step,) = steps
+    assert step.kind is StepKind.SOAKING and step.digest == D2
+    assert step.warning == (f"signature check failed: cosign verify {REPO}@{D2} failed "
+                            f"(exit 12): no matching signatures")
+    assert ledger.services["db"].verified is None and to_apply(steps) == {}
+
+
+def test_signature_is_checked_only_for_a_candidate_with_the_cooldown_on() -> None:
+    check = signs(D2)
+    _plan(_ledger(db=_entry()), verified=check, hours=0)
+    _plan(_ledger(db=_entry()), verified=check, probed=D1)
+    assert check.calls == []
+
+
+def test_a_stored_verification_is_not_trusted_without_tonights_check() -> None:
+    """Yesterday's Verification of D2 does not let D2 past the cooldown when
+    tonight's check fails."""
+    entry = _entry(seen=((D1, T0 - 10 * DAY), (D2, T0 - DAY / 2)))
+    entry = Entry(**{**entry.__dict__, "verified": Verification(D2, "Example", T0 - DAY / 2,
+                                                                "project", TRUST_ID)})
+
+    def check(entry, digest):
+        raise VerifyError("could not reach the sigstore TUF repository")
+    _, steps = _plan(_ledger(db=entry), verified=check)
+    assert steps[0].kind is StepKind.SOAKING
 
 
 def test_held_service_is_pending_not_applied() -> None:
@@ -149,7 +201,7 @@ def test_compose_digest_is_not_probed() -> None:
     written = f"{REPO}@{D1}"
     for ledger in (_ledger(), _ledger(db=_entry(how="compose"))):
         _, steps = plan_target(ledger, {"db": Running(written, OLD_ID)}, now=T0, hours=24,
-                               held=lambda s: None, verified=no_publishers_trusted,
+                               held=lambda s: None, verified=unsigned,
                                probe=probe, pull=None)
         assert steps[0].kind is StepKind.NOT_PROBED
 
@@ -189,7 +241,7 @@ def test_cooldown_zero_never_moves_back_to_an_older_digest() -> None:
     """Seen D1 then D2, D2 approved, the tag back on D1: nothing applies,
     with the cooldown off or a verified digest alike."""
     entry = _entry(approved=D2, seen=((D1, T0 - 10 * DAY), (D2, T0 - 5 * DAY)))
-    for verified in (no_publishers_trusted, lambda svc, d: True):
+    for verified in (unsigned, signs(D1, D2)):
         _, steps = _plan(_ledger(db=entry), hours=0, probed=D1, verified=verified)
         assert steps[0].kind is StepKind.UNCHANGED, steps[0]
 
@@ -226,7 +278,7 @@ def test_an_approval_with_no_image_id_is_identified_on_first_run(local_id, recor
         return local_id
     ledger, _ = plan_target(_ledger(db=seeded), {"db": Running("postgres:16", OLD_ID)},
                             now=T0, hours=24, held=lambda s: None,
-                            verified=no_publishers_trusted, probe=lambda ref: D1, pull=None,
+                            verified=unsigned, probe=lambda ref: D1, pull=None,
                             local=local)
     assert asked == [f"{REPO}@{D1}"]
     assert ledger.services["db"].image_id == recorded
@@ -237,8 +289,18 @@ def test_an_entry_with_its_image_id_asks_the_store_nothing() -> None:
     def local(ref):
         raise AssertionError(ref)
     plan_target(_ledger(db=_entry()), {"db": Running("postgres:16", OLD_ID)}, now=T0,
-                hours=24, held=lambda s: None, verified=no_publishers_trusted,
+                hours=24, held=lambda s: None, verified=unsigned,
                 probe=lambda ref: D1, pull=None, local=local)
+
+
+def test_a_held_verified_candidate_keeps_the_approved_digests_verification() -> None:
+    """Only what is applied records its Verification: a pinned service's
+    verified candidate is PENDING and the approved digest stays verified."""
+    mine = Verification(D1, "Example", T0 - DAY, "project", TRUST_ID)
+    entry = Entry(**{**_entry().__dict__, "verified": mine})
+    ledger, steps = _plan(_ledger(db=entry), verified=signs(D2), held={"db"})
+    assert steps[0].kind is StepKind.PENDING and steps[0].digest == D2
+    assert ledger.services["db"].verified == mine
 
 
 def test_a_held_service_not_yet_identified_does_not_point_at_approve() -> None:
@@ -249,3 +311,16 @@ def test_a_held_service_not_yet_identified_does_not_point_at_approve() -> None:
     assert "not yet identified" in step.detail and "approve cannot move it" in step.detail
     assert "prod-deploy myapp --redeploy" in step.detail
     assert "waits for supply-chain approve" not in step.detail
+
+
+def test_a_verified_digest_of_a_manual_stance_service_is_pending() -> None:
+    """Held by the manual stance, a verified candidate is PENDING with the
+    stance named, never APPLY; nothing about it is recorded as verified."""
+    ledger, steps = plan_target(
+        _ledger(db=_entry()), {"db": Running("postgres:16", OLD_ID)}, now=T0, hours=24,
+        held=lambda s: "manual update stance", verified=signs(D2), probe=lambda ref: D2,
+        pull=None)
+    (step,) = steps
+    assert (step.kind, step.digest, step.held) == (StepKind.PENDING, D2,
+                                                   "manual update stance")
+    assert ledger.services["db"].verified is None

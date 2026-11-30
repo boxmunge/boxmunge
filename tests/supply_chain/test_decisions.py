@@ -17,7 +17,7 @@ T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
 D1 = "sha256:" + "a" * 64
 IDENTITY = Identity("https://token.actions.githubusercontent.com",
                     r"^https://github\.com/example/app/.+$", "ghcr.io/example/")
-ATTESTATION = "I checked the workflow that signs these images and it is ours."
+ATTESTATION = "I checked https://github.com/example/app/actions: the workflow that signs is ours."
 
 
 def _ulid(n: int) -> str:
@@ -34,7 +34,8 @@ def _pin(n: int = 1, service: str = "db") -> Decision:
 def _trust(project: str | None = "myapp", attestation: str | None = ATTESTATION) -> Decision:
     return Decision(id=_ulid(2), kind="trust", project=project, service=None, repository=None,
                     digest=None, identity=IDENTITY, reason="our own images",
-                    attestation=attestation, actor="agent:claude", created_at=T0)
+                    attestation=attestation, actor="agent:claude", created_at=T0,
+                    name="Example")
 
 
 def test_decision_roundtrip_and_attestation_rule(paths) -> None:

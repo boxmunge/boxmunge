@@ -85,7 +85,7 @@ def test_manual_makes_every_service_pending_and_tier_pinned(box) -> None:
     running = {s: Running(e.ref, IMAGE) for s, e in ledger.services.items()}
     manual = Held(manual=True, pinned=frozenset())
     _, steps = plan_target(ledger, running, now=NOW, hours=24, held=manual.why,
-                           verified=lambda s, d: False, probe=lambda ref: D2, pull=None)
+                           verified=lambda entry, d: None, probe=lambda ref: D2, pull=None)
     assert [(s.service, s.kind, s.digest, s.held) for s in steps] == [
         ("cache", StepKind.PENDING, D2, MANUAL), ("db", StepKind.PENDING, D2, MANUAL)]
     assert "manual update stance" in steps[0].detail
@@ -93,7 +93,7 @@ def test_manual_makes_every_service_pending_and_tier_pinned(box) -> None:
     assert to_apply(steps) == {}
     # The same digests apply under auto: the stance is the only difference.
     _, steps = plan_target(ledger, running, now=NOW, hours=24, held=NOT_HELD.why,
-                           verified=lambda s, d: False, probe=lambda ref: D2, pull=None)
+                           verified=lambda entry, d: None, probe=lambda ref: D2, pull=None)
     assert to_apply(steps) == {"cache": (D2, "cooldown"), "db": (D2, "cooldown")}
 
     tier = derive("db", _entry(seen=soaked), build=False, patched=False, hours=24,
@@ -123,7 +123,7 @@ def test_manual_base_move_is_pending_not_rebuilt(box) -> None:
     assert tier.base_tiers == {"python:3.13-alpine": Tier.PINNED}
     _, (step,) = plan_target(Ledger("shop", {"api": base}, {}),
                              {"api": Running(base.ref, IMAGE)}, now=NOW, hours=24,
-                             held=manual.why, verified=lambda s, d: False,
+                             held=manual.why, verified=lambda entry, d: None,
                              probe=lambda ref: D2, pull=None)
     assert (step.kind, step.held) == (StepKind.PENDING, MANUAL)
 

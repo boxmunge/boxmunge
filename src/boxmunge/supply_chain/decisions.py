@@ -19,7 +19,8 @@ decisions again raises RuntimeError rather than hang.
 
 Fields by kind: `pin`, `skip_cooldown` and `accept_drift` are a project's,
 name its `service` and `digest`, and have no identity or attestation. A
-`trust` has an `identity` and no service or digest; a project trust (an
+`trust` has an `identity` and the publisher's `name`, and no service or
+digest; a project trust (an
 agent may make one) carries the `attestation` of what was checked, a host
 trust (project null, operator-only) none. Only a trust may be the
 host's. A trust's identity is verify.Identity, so a record whose identity
@@ -56,8 +57,41 @@ Kind = Literal["pin", "trust", "skip_cooldown", "accept_drift"]
 KINDS: tuple[str, ...] = get_args(Kind)
 
 _ULID_RE = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+_URL_RE = re.compile(r"https://[^\s/]+\.[^\s/]+")
+
+
+def text_problem(what: str, value: object) -> str | None:
+    """Why `value` cannot be a decision's free text (a name, reason or
+    attestation): it is not a string, or it holds a newline, tab or other
+    character that is not printable. That text reaches the operator's
+    push and terminal, where a newline could forge a line of its own and an
+    escape sequence could rewrite the screen. None when it is fine."""
+    if not isinstance(value, str):
+        return f"{what} is not text"
+    bad = next((c for c in value if not c.isprintable()), None)
+    if bad is not None:
+        return (f"{what} holds {bad!r}: write it on one line, without control "
+                f"characters")
+    return None
+
+
+def attestation_problem(text: object) -> str | None:
+    """Why `text` cannot be a project trust's attestation, or None."""
+    problem = text_problem("the attestation", text)
+    if problem is not None:
+        return problem
+    assert isinstance(text, str)
+    size = len(text.strip())
+    if not ATTESTATION_MIN <= size <= ATTESTATION_MAX:
+        return (f"the attestation is {size} characters without its surrounding space; it "
+                f"needs {ATTESTATION_MIN}-{ATTESTATION_MAX}: say what was checked and where")
+    if not _URL_RE.search(text):
+        return ("the attestation names no https:// URL: give the address of the publisher's "
+                "docs or release workflow where the identity was confirmed")
+    return None
+NAME_MAX = 100
 _FIELDS = ("id", "kind", "project", "service", "repository", "digest", "identity",
-           "reason", "attestation", "actor", "created_at")
+           "reason", "attestation", "actor", "created_at", "name")
 _IDENTITY_FIELDS = ("issuer", "subject_regexp", "match_prefix")
 
 
@@ -74,6 +108,8 @@ class Decision:
     attestation: str | None
     actor: str
     created_at: datetime
+    # A trust's publisher name (1-NAME_MAX characters); None for every other kind.
+    name: str | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -83,6 +119,9 @@ class Decision:
         if not isinstance(self.reason, str) or not self.reason.strip() \
                 or len(self.reason) > REASON_MAX:
             raise ValueError(f"decision reason must be 1-{REASON_MAX} characters")
+        problem = text_problem("the reason", self.reason)
+        if problem is not None:
+            raise ValueError(problem)
         for field in ("project", "service", "repository"):
             value = getattr(self, field)
             if value is not None and (not isinstance(value, str) or not value):
@@ -106,20 +145,28 @@ class Decision:
             raise ValueError(f"a {self.kind} decision has no identity: only a trust does")
         if self.attestation is not None:
             raise ValueError("only a project trust carries an attestation")
+        if self.name is not None:
+            raise ValueError(f"a {self.kind} decision has no name: only a trust does")
 
     def _check_trust(self) -> None:
         if not isinstance(self.identity, Identity):
             raise ValueError("a trust decision needs an identity")
         if self.service is not None or self.digest is not None:
             raise ValueError("a trust decision names no service or digest")
+        if not isinstance(self.name, str) or not self.name.strip() \
+                or len(self.name) > NAME_MAX or self.name != self.name.strip():
+            raise ValueError(f"a trust decision needs its publisher's name: 1-{NAME_MAX} "
+                             f"characters, no leading or trailing space")
+        problem = text_problem("the name", self.name)
+        if problem is not None:
+            raise ValueError(problem)
         if self.project is None:
             if self.attestation is not None:
                 raise ValueError("only a project trust carries an attestation")
             return
-        text = self.attestation.strip() if isinstance(self.attestation, str) else ""
-        if not ATTESTATION_MIN <= len(text) <= ATTESTATION_MAX:
-            raise ValueError(f"a project trust needs an attestation of "
-                             f"{ATTESTATION_MIN}-{ATTESTATION_MAX} characters")
+        problem = attestation_problem(self.attestation)
+        if problem is not None:
+            raise ValueError(f"a project trust needs an attestation: {problem}")
 
 
 def read_decisions(paths: BoxPaths, project: str | None) -> tuple[Decision, ...]:

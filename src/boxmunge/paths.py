@@ -199,10 +199,9 @@ class BoxPaths:
         self.alerts_unconfigured_state = self.state / "alerts-unconfigured.json"
         # Supply chain (boxmunge.supply_chain): each target's ledger of
         # approved and seen digests, the operator's decisions, the locks
-        # their writers hold, and when the trust notice was last sent.
+        # their writers hold, and the trust notices not yet sent.
         self.supply_chain_dir = self.state / "supply-chain"
         self.supply_chain_govern_dir = self.supply_chain_dir / "locks"
-        self.supply_chain_notice_state = self.supply_chain_dir / "trust-notices.json"
 
     def job_lock(self, job_id: str) -> Path:
         """The flock every step of one job's publish, claim and finish holds."""
@@ -369,6 +368,11 @@ class BoxPaths:
         outside the project-name space."""
         name = ".host" if project is None else _checked(project)
         return self.supply_chain_dir / "decisions" / f"{name}.json"
+
+    def supply_chain_notices(self, project: str) -> Path:
+        """A project's trust and untrust events the nightly push has not yet
+        told (supply_chain.trust_notices), written under its decision lock."""
+        return self.supply_chain_dir / "notices" / f"{_checked(project)}.json"
 
     def supply_chain_govern(self, project: str | None) -> Path:
         """The lock a writer of a project's (or, for None, the host's)

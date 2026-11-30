@@ -35,9 +35,13 @@ RELEASE_ACTIONS = {
 }
 RUNTIME_ACTIONS = {"project.pause", "project.resume", "project.backup", "project.restore",
                    "project.certs_retry"}
-DECISION_ACTIONS = {"supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"}
-GOVERN_DECISIONS = {"supply_chain.skip_cooldown", "supply_chain.accept_drift"}
+DECISION_ACTIONS = {"supply_chain.pin", "supply_chain.unpin", "supply_chain.approve",
+                    "supply_chain.untrust"}
+GOVERN_DECISIONS = {"supply_chain.skip_cooldown", "supply_chain.accept_drift",
+                    "supply_chain.trust"}
 GOVERN_JOBS = {"project.recover", "project.abandon_install"} | GOVERN_DECISIONS
+# Host-wide: no project, so no job and no project lock; supervisor_only, inline.
+GOVERN_HOST = {"supply_chain.trust_host", "supply_chain.untrust_host"}
 
 
 def _subschemas(schema: dict, path: str = "$"):
@@ -50,7 +54,8 @@ def _subschemas(schema: dict, path: str = "$"):
 
 def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
-        PHASE_A_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS)
+        PHASE_A_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS
+        | GOVERN_HOST)
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
     assert {a.name for a in observe} == PHASE_A_ACTIONS
     assert not any(a.job or a.locks for a in observe)
@@ -62,10 +67,14 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
     assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
-    assert {a.name for a in govern} == GOVERN_JOBS
+    assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST
     for action in operate + govern:
-        assert (action.job, action.locks) == (True, ("project",)), action.name
         assert action.cli is not None, action.name
+        if action.name in GOVERN_HOST:
+            assert (action.job, action.locks, action.supervisor_only, action.agent_allowed) \
+                == (False, (), True, False), action.name
+            continue
+        assert (action.job, action.locks) == (True, ("project",)), action.name
 
 
 @pytest.mark.parametrize("action", REGISTRY.actions(), ids=lambda a: a.name)

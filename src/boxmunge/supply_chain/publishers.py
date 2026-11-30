@@ -8,9 +8,13 @@ reports as an ERROR line), the host's `trust` decisions, and the
 project's own `trust` decisions (supply_chain.decisions). A publisher
 applies to a repository when its identity's `match_prefix` covers it.
 
-A baseline entry is named in the file. A trust decision has no name of its
-own, so its publisher is named by the `match_prefix` it trusts, and carries
-the decision id that one `untrust` removes.
+A baseline entry is named in the file, a trust by its decision's `name`;
+a trust's publisher carries the decision id that one `untrust` removes.
+Caddy, the platform's own stack, is no project: platform_publishers_for
+gives it the baseline and the host's trust only.
+
+Two baseline entries with the same identity (issuer and subject regexp)
+are refused: one signer listed twice is a mistake to fix, not to merge.
 """
 from __future__ import annotations
 
@@ -44,7 +48,8 @@ def parse_baseline(text: str) -> tuple[Publisher, ...]:
     """The publishers in a baseline file's text. Raises ValueError naming
     what is wrong: anything other than exactly `publishers: [entries]`, an
     entry other than exactly {name, issuer, subject_regexp, match_prefix},
-    an identity verify.Identity refuses, or a name used twice."""
+    an identity verify.Identity refuses, a name used twice, or one
+    identity (issuer and subject regexp) used twice."""
     doc = yaml.safe_load(text)
     if not isinstance(doc, dict) or set(doc) != {"publishers"}:
         raise ValueError("a publisher baseline is exactly {publishers: [...]}")
@@ -61,8 +66,18 @@ def parse_baseline(text: str) -> tuple[Publisher, ...]:
         if any(p.name == name for p in found):
             raise ValueError(f"publisher {name!r} is listed twice")
         identity = Identity(entry["issuer"], entry["subject_regexp"], entry["match_prefix"])
+        same = [p.name for p in found if same_signer(p.identity, identity)]
+        if same:
+            raise ValueError(f"publisher {name!r} has the identity of {same[0]!r} (issuer "
+                             f"{identity.issuer}, subject {identity.subject_regexp}): one "
+                             f"signer is listed twice")
         found.append(Publisher(name, identity, "baseline", None))
     return tuple(found)
+
+
+def same_signer(a: Identity, b: Identity) -> bool:
+    """Whether two identities name the same signer: issuer and subject regexp."""
+    return (a.issuer, a.subject_regexp) == (b.issuer, b.subject_regexp)
 
 
 def _load_baseline() -> tuple[Publisher, ...]:
@@ -89,9 +104,9 @@ def baseline() -> tuple[Publisher, ...]:
 
 def _trusted(paths: BoxPaths, project: str | None) -> tuple[Publisher, ...]:
     source: Source = "host" if project is None else "project"
-    return tuple(Publisher(d.identity.match_prefix, d.identity, source, d.id)
+    return tuple(Publisher(d.name, d.identity, source, d.id)
                  for d in read_decisions(paths, project)
-                 if d.kind == "trust" and d.identity is not None)
+                 if d.kind == "trust" and d.identity is not None and d.name is not None)
 
 
 def publishers_for(paths: BoxPaths, project: str, repository: str) -> tuple[Publisher, ...]:
@@ -105,3 +120,11 @@ def publishers_for(paths: BoxPaths, project: str, repository: str) -> tuple[Publ
     check_repository(repository, "cannot look up publishers for")
     candidates = (*baseline(), *_trusted(paths, None), *_trusted(paths, project))
     return tuple(p for p in candidates if p.identity.covers(repository))
+
+
+def platform_publishers_for(paths: BoxPaths, repository: str) -> tuple[Publisher, ...]:
+    """The publishers whose identity covers canonical `repository` for
+    Caddy, which no project trust reaches: baseline, then host trust."""
+    check_repository(repository, "cannot look up publishers for")
+    return tuple(p for p in (*baseline(), *_trusted(paths, None))
+                 if p.identity.covers(repository))

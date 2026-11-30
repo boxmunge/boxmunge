@@ -21,9 +21,12 @@ from boxmunge.shell import operator_only_reason
 from boxmunge.supply_chain.decisions import read_decisions
 from boxmunge.supply_chain.drift import DigestDrift
 from boxmunge.supply_chain.gate import drift_step
-from boxmunge.supply_chain.ledger import Seen, approve, read_ledger, update_ledger
+from boxmunge.supply_chain.ledger import (
+    Seen, Verification, approve, read_ledger, update_ledger,
+)
 from boxmunge.supply_chain.notes import CooldownNote, cooldown_notes
 from boxmunge.supply_chain.tiers import Tier, derive
+from boxmunge.supply_chain.verify import VerifyError
 from tests.api.fakes import make_invoker
 from tests.supply_chain.test_decide import (  # noqa: F401 - box is a fixture
     D_NEW, D_NEWER, D_OLD, IMAGE, NAME, NOW, PG, REDIS, Box, _entry, _ledger, _pinned, box,
@@ -232,19 +235,49 @@ def test_skip_cooldown_compares_the_digest_it_was_shown(paths, gbox, capsys) -> 
     assert gbox.applied == [({"db": D_NEW}, "skip_cooldown")]
 
 
-def test_skip_cooldown_honours_the_verification_hook(paths, gbox, monkeypatch) -> None:
-    """A digest the publisher check accepts is approved as verified (no
-    publisher is trusted before Task 20, so this is a no-op today)."""
+TRUST_ID = "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"
+
+
+def _signs(repository: str):
+    """A signature_check under which only `repository`'s digests verify."""
+    def factory(paths, target, now):
+        def check(entry, digest):
+            if entry.repository != repository:
+                return None
+            return Verification(digest, "Example", now, "project", TRUST_ID)
+        return check
+    return factory
+
+
+def test_skip_cooldown_honours_the_signature_check(paths, gbox, monkeypatch) -> None:
+    """A digest whose publisher signature checks is approved as verified,
+    and its Verification is recorded."""
     _ledger(paths, db=_entry((SOAKING,)), cache=_entry((SOAKING,), ref=REDIS))
-    monkeypatch.setattr(govern, "no_publishers_trusted", lambda service, d: service == "db")
+    monkeypatch.setattr(govern, "signature_check", _signs(PG_REPO))
     assert govern.skip_cooldown_locked(paths, NAME, None, "now", "operator") == 0
     assert gbox.applied == [({"cache": D_NEW}, "skip_cooldown"), ({"db": D_NEW}, "verified")]
+    assert read_ledger(paths, NAME).services["db"].verified.decision_id == TRUST_ID
+    assert _tier(paths) is Tier.VERIFIED
+
+
+def test_skip_cooldown_with_a_failed_signature_check_skips_as_asked(paths, gbox, monkeypatch,
+                                                                   capsys) -> None:
+    def factory(paths, target, now):
+        def check(entry, digest):
+            raise VerifyError("cosign verify x failed (exit 1): no matching signatures\nmore")
+        return check
+    _ledger(paths, db=_entry((SOAKING,)))
+    monkeypatch.setattr(govern, "signature_check", factory)
+    assert govern.skip_cooldown_locked(paths, NAME, "db", "now", "operator") == 0
+    assert gbox.applied == [({"db": D_NEW}, "skip_cooldown")]
+    assert ("db: signature check failed: cosign verify x failed (exit 1): no matching "
+            "signatures; skipping its cooldown as asked") in capsys.readouterr().out
 
 
 def test_a_failed_second_apply_names_what_the_first_applied(paths, gbox, monkeypatch,
                                                             capsys) -> None:
     _ledger(paths, db=_entry((SOAKING,)), cache=_entry((SOAKING,), ref=REDIS))
-    monkeypatch.setattr(govern, "no_publishers_trusted", lambda service, d: service == "db")
+    monkeypatch.setattr(govern, "signature_check", _signs(PG_REPO))
     applied = []
 
     def apply(paths, target, digests, how):
@@ -442,10 +475,10 @@ def test_a_failed_inline_core_is_a_failed_call(paths, registered, monkeypatch) -
 
 
 def test_other_govern_actions_stay_open_to_the_deploy_shell_operator() -> None:
-    """supervisor_only is the decisions' alone: recover and the rest keep
-    the operator over SSH."""
+    """supervisor_only is the supply-chain decisions' alone (these two and
+    host-wide trust): recover and the rest keep the operator over SSH."""
     only = {a.name for a in build_registry().actions() if a.supervisor_only}
-    assert only == set(GOVERN)
+    assert only == {*GOVERN, "supply_chain.trust_host", "supply_chain.untrust_host"}
     for name in ("project.recover", "project.abandon_install"):
         action = build_registry().get(name)
         assert (action.tier, action.supervisor_only) == (ApiTier.GOVERN, False)

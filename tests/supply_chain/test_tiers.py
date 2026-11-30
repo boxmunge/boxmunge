@@ -28,7 +28,7 @@ def _derive(entry, **over):
     return derive("db", entry, **args)
 
 
-SIGNED = Verification(A, "example-publisher", T0)
+SIGNED = Verification(A, "example-publisher", T0, "baseline", None)
 
 CASES = [
     ("build", None, {"build": True}, Tier.BUILT),
@@ -51,7 +51,7 @@ CASES = [
     ("held", _entry(verified=SIGNED), {"held": "pinned"}, Tier.PINNED),
     ("updates-off", _entry(), {"updates_enabled": False}, Tier.PINNED),
     ("verified", _entry(verified=SIGNED), {}, Tier.VERIFIED),
-    ("verified-other-digest", _entry(verified=Verification(B, "x", T0)), {}, Tier.COOLDOWN),
+    ("verified-other-digest", _entry(verified=Verification(B, "x", T0, "baseline", None)), {}, Tier.COOLDOWN),
     ("cooldown", _entry("deploy"), {}, Tier.COOLDOWN),
 ]
 
