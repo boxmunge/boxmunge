@@ -21,9 +21,12 @@ Per service, in order:
    signatures.SignatureCheck); the Verification is recorded on the entry
    only when the digest is APPLY `how=verified`. Then the service is APPLY
    when the cooldown is off (`hours == 0`, the newest digest seen), the
-   digest verified tonight (`how=verified`), or a digest has soaked
+   digest verified tonight (`how=verified`), or a digest has soaked and
+   the tag still named it at the end of its cooldown
    (cooldown.newest_soaked); else SOAKING until its clears_at, or
-   UNCHANGED. A held service (supply_chain.stance: pinned, or the manual
+   UNCHANGED. A digest the tag moved on from before its cooldown ended is
+   never applied, and the step's warning says so
+   (cooldown.moved_on_text). A held service (supply_chain.stance: pinned, or the manual
    update stance) gets PENDING instead of APPLY, verified or not. A failed
    signature check is not a refusal: the digest soaks like any other, and
    its step carries "signature check failed: <first line>" (Step.warning),
@@ -52,7 +55,7 @@ from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
 from boxmunge.printable_text import first_line, one_line
 from boxmunge.supply_chain.cooldown import (
-    clears_at, is_candidate, moved_on, newest_soaked, soaking,
+    clears_at, is_candidate, moved_on, moved_on_text, newest_soaked, soaking,
 )
 from boxmunge.supply_chain.drift import DigestDrift
 from boxmunge.supply_chain.ledger import (
@@ -262,9 +265,9 @@ def _checked_judge(target: str, service: str, entry: Entry, digest: str, *,
     and keeps its approved digest's verification), and the step, carrying a
     failed check's warning."""
     signed, warning = verify_candidate(entry, digest, hours=hours, check=check)
-    step = replace(_judge(target, service, entry, digest, now=now, hours=hours, held=held,
-                          verified=lambda d: signed is not None and signed.digest == d),
-                   warning=warning)
+    step = _judge(target, service, entry, digest, now=now, hours=hours, held=held,
+                  verified=lambda d: signed is not None and signed.digest == d)
+    step = replace(step, warning="; ".join(w for w in (warning, step.warning) if w) or None)
     if step.kind is StepKind.APPLY and step.how == "verified":
         entry = replace(entry, verified=signed)
     return entry, step
@@ -342,9 +345,10 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
     stale = moved_on(entry, now, hours)
     if stale is None:
         return step
-    return replace(step, detail=f"{step.detail}; {stale.digest} is never applied: "
-                                f"{entry.ref} stopped naming it before this box saw it "
-                                f"named through the {hours}h cooldown")
+    if step.kind is StepKind.APPLY:   # an older digest stayed published and applies
+        return replace(step, detail=f"{step.detail}; {stale.digest} is skipped: the tag "
+                                    f"moved on before it finished its cooldown")
+    return replace(step, warning=moved_on_text(stale))
 
 
 def _judged(target: str, service: str, entry: Entry, digest: str, *, now: datetime,

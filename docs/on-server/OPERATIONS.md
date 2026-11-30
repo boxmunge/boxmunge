@@ -947,13 +947,15 @@ cooldown. For each target it:
    hour of slack, so the next nightly run applies it rather than the one after: with the nightly
    timer a new digest lands 24 to 48 hours after its publisher pushed it at the default of 24).
    The newest digest that has soaked is applied, even when a newer one is still waiting, but
-   only one that stayed published: the box saw its tag name it at the end of its cooldown (the
-   tag still names it, or a later run saw it past the window), or the tag names a new digest on
-   every run (a nightly publisher) and the digest before it was also named on one run only, the
-   night before. A digest the tag named only around one run (pointed there and moved away
-   again, or served that way to this box alone) is never applied, and the push line says so.
-   A tag that moves every night has no such protection against one replaced night; a trusted
-   publisher signature is the control for that. A new
+   only one that stayed published: the box saw its tag still name it at or after the end of its
+   cooldown (the tag still names it, or a later run saw it past the window). A digest the tag
+   stopped naming earlier (pointed there around one run and moved away, or served that way to
+   this box alone) is never applied. Nor is any digest of a tag that names a new digest every
+   night: none is seen through its cooldown. Either way the push line says "the tag moved on
+   before <digest> finished its cooldown; nothing applied", and the service's soak state is
+   `moved_on`. To take such a tag's digests: trust the publisher's signature (a verified digest
+   applies the night it is seen), pin the service and `approve` a digest, or follow a less
+   volatile tag. A new
    digest whose publisher the box trusts for that image (see "Trusting a publisher" below) is
    checked with cosign first: when its signature verifies it is applied the same night
    (`how: verified`) and the service's tier is `verified`. When the check fails (an unsigned
@@ -1096,6 +1098,7 @@ supply-chain myapp --json            # the supply_chain.project result (no proje
 ```
 
 Each service line gives its tier (see "Protection tiers" above), approved digest, soak state
+(`moved_on` included, see above)
 (soaking with when its cooldown clears, soaked, or pending a decision), a digest that failed to
 apply, and why. A target whose records cannot be read is named in an `ERROR:` line and the view
 exits 1; the others are still shown.

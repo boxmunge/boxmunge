@@ -368,31 +368,35 @@ def test_a_port_registry_or_hub_alias_soaks_with_the_real_signature_check(paths,
 
 
 def test_a_digest_named_only_around_one_probe_is_never_applied() -> None:
-    """SUPPLY-04: the tag named M at one probe only, then a fresh digest G2:
-    M soaked, but the box never saw it stay published, so nothing applies,
-    and the step says why."""
-    entry = _entry(seen=((D1, T0 - 10 * DAY), (D2, T0 - DAY)))
-    entry = replace(entry, seen=(Seen(D1, T0 - 10 * DAY, T0 - DAY - timedelta(days=1)),
-                                 Seen(D2, T0 - DAY)))
-    ledger, steps = _plan(_ledger(db=entry), probed=D3)
+    """SUPPLY-04: X at night 0, M at night 1 (each around one probe), G at
+    night 2: nothing applies, M neither, and the step says why."""
+    x, m, g = ("sha256:" + c * 64 for c in "789")
+    entry = _entry(seen=((D1, T0 - 10 * DAY),))
+    entry = replace(entry, seen=(Seen(D1, T0 - 10 * DAY, T0 - 3 * DAY), Seen(x, T0 - 2 * DAY),
+                                 Seen(m, T0 - DAY)))
+    _, steps = _plan(_ledger(db=entry), probed=g)
     (step,) = steps
-    assert step.kind is StepKind.SOAKING and step.digest == D3
-    assert f"{D2} is never applied: postgres:16 stopped naming it" in step.detail
-    assert to_apply(steps) == {}
-    # Still named a cooldown later: it applies.
-    _, steps = _plan(_ledger(db=entry), probed=D2)
-    assert to_apply(steps) == {"db": (D2, "cooldown")}
+    assert step.kind is StepKind.SOAKING and step.digest == g and to_apply(steps) == {}
+    assert step.warning.startswith(f"the tag moved on before {m} finished its cooldown; "
+                                   f"nothing applied")
+    # Still named a cooldown later: it stayed published, and applies.
+    _, steps = _plan(_ledger(db=entry), probed=m)
+    assert to_apply(steps) == {"db": (m, "cooldown")} and steps[0].warning is None
 
 
-def test_a_tag_that_moves_every_night_still_progresses() -> None:
-    """A nightly publisher: a new digest at every probe. Each applies a
-    cooldown after it appeared, once the one before it was also a one-probe
-    digest of the night before."""
+def test_a_tag_that_moves_every_night_applies_nothing_and_says_so() -> None:
     ledger = _ledger(db=_entry(seen=((D1, T0 - 10 * DAY),)))
-    nightly = ["sha256:" + c * 64 for c in "456789"]
-    applied = []
-    for night, digest in enumerate(nightly):
+    for night, digest in enumerate("sha256:" + c * 64 for c in "456789"):
         ledger, steps = _plan(ledger, now=T0 + night * DAY, probed=digest)
-        applied.append(to_apply(steps).get("db"))
-    assert applied[:2] == [None, None]          # the first one follows a stable tag
-    assert applied[2:] == [(d, "cooldown") for d in nightly[1:5]]
+        assert to_apply(steps) == {}
+        if night:
+            assert "nothing applied (to take this tag's digests: trust the publisher's " \
+                   "signature" in steps[0].warning
+
+
+def test_a_weekly_tag_applies_after_its_cooldown() -> None:
+    ledger = _ledger(db=_entry(seen=((D1, T0 - 10 * DAY),)))
+    ledger, steps = _plan(ledger, now=T0, probed=D2)
+    assert steps[0].kind is StepKind.SOAKING
+    ledger, steps = _plan(ledger, now=T0 + DAY, probed=D2)
+    assert to_apply(steps) == {"db": (D2, "cooldown")}

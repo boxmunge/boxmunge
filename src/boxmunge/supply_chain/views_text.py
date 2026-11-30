@@ -12,6 +12,8 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
+from boxmunge.supply_chain.cooldown import MOVED_ON_REMEDY
+
 WIDTH = 80
 _INDENT = "    "
 
@@ -31,6 +33,9 @@ def soak_text(service: dict[str, Any]) -> str | None:
         return "a newer digest is pending approval"
     if soak == "soaking":
         return f"a newer digest is soaking until {_when(service['clears_at'])}"
+    if soak == "moved_on":
+        return (f"the tag moved on before a newer digest finished its cooldown; nothing "
+                f"applied ({MOVED_ON_REMEDY})")
     if soak == "soaked":
         return (f"a newer digest soaked {_when(service['clears_at'])}; the next "
                 f"container-update applies it")

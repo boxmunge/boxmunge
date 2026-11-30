@@ -56,7 +56,8 @@ Docker publishes no signing identity for them. That is expected.
 ## Decisions
 
 `supply-chain [<project>] [--json]` shows each service's tier, approved digest
-and soak state (`soaking`, `soaked`, `pending`).
+and soak state (`soaking`, `soaked`, `pending`, or `moved_on`: the tag moved on
+before a digest finished its cooldown, so nothing applies).
 
 | Command | Who | What |
 |---|---|---|
