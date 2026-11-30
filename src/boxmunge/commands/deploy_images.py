@@ -91,7 +91,8 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
     """Pull what is missing and `refetch` again under candidate names,
     resolve the release's digests and bases (`pull`: bases probed), have
     `render` write them into the overlay `target` builds from, then build.
-    Returns ({service: ref to decide its user from}, the digests).
+    Returns ({service: ref to decide its user from: a candidate, or the
+    approved image a kept service runs}, the digests).
     `ledger`, `rerun`: as resolve_release_digests."""
     builds = sorted(n for n, s in services.items() if s.get("build") is not None)
     pulls = sorted(n for n, s in services.items() if s.get("build") is None
@@ -108,7 +109,7 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
     render(digests)
     if builds:
         build_services(target, builds, pull=pull, unpinned=digests.unpinned_builds)
-    return decided, digests
+    return {**decided, **digests.kept_refs}, digests
 
 
 def decide_users(services: dict[str, dict], facts: dict[str, ImageFacts],
@@ -161,6 +162,19 @@ def _rerun(paths: BoxPaths, target: ReleaseTarget, component: str) -> str:
     return redeploy_or_bare(paths, target.project)
 
 
+def _report_resolution(paths: BoxPaths, target: ReleaseTarget, digests: ReleaseDigests,
+                       component: str) -> None:
+    """Say, per registry service, whether it keeps its approved digest or
+    runs what its tag names; an approved digest it could not keep warns."""
+    for note in digests.notes:
+        line = f"service {note.service}: {note.text}"
+        if note.warning:
+            print(f"  WARNING: {line}")
+            log_warning(component, line, paths, project=target.project)
+        else:
+            print(f"  {line}")
+
+
 def _warn_unresolved(paths: BoxPaths, target: ReleaseTarget, digests: ReleaseDigests,
                      component: str) -> None:
     for line in digests.unresolved_bases:
@@ -192,6 +206,7 @@ def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict
     decide_from, digests = build_and_pull(target, services, refetch, pull=pull, ledger=ledger,
                                           rerun=_rerun(paths, target, component),
                                           render=render)
+    _report_resolution(paths, target, digests, component)
     _warn_unresolved(paths, target, digests, component)
     if carried == {}:
         # A rollback of a project whose users no deploy has decided: it

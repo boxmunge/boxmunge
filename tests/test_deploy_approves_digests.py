@@ -31,7 +31,7 @@ from boxmunge.manifest import load_manifest
 from boxmunge.project_registry import add_project
 from boxmunge.release_target import production_target
 from boxmunge.supply_chain import release_digests
-from boxmunge.supply_chain.ledger import Approval, read_ledger
+from boxmunge.supply_chain.ledger import Approval, Ledger, read_ledger
 from boxmunge.supply_chain.release_digests import ReleaseDigests
 from boxmunge.staged_release import STAGING_OVERLAY, slot_dir
 from tests.bundle_helpers import place_bundle
@@ -220,3 +220,44 @@ def test_a_rollback_switch_runs_the_digests_its_restore_started(paths, monkeypat
     target = rollback.RollbackTarget(ref="r1", snapshot="s", tree=None)
     assert rollback.start_rolled_back(P, paths, {}, target, Txn(), restored=restored) == 0
     assert used == [("config", restored), ("switch", restored)]
+
+
+def test_a_redeploy_keeps_the_digest_the_nightly_applied(paths, monkeypatch, capsys) -> None:
+    """The nightly pulled _d(2) by digest and approved it, leaving the tag
+    on the deploy-time _d(1): a redeploy runs and approves _d(2), and the
+    restart after it passes the digest check."""
+    from boxmunge.supply_chain.ledger import approve, update_ledger
+    store = {"nginx": LocalImage(_d(9), (f"{NGINX}@{_d(1)}",))}
+    monkeypatch.setattr(release_digests.docker_containers, "local_image", store.get)
+    monkeypatch.setattr(di, "_run", lambda cmd, **kw: None)
+    decided: list[dict[str, str]] = []
+
+    def prepare(paths, target, manifest, *, component, pull, render, rollback=False,
+                refetch=frozenset()):
+        decide_from, digests = di.build_and_pull(
+            target, {"web": {"image": "nginx"}}, pull=pull,
+            ledger=read_ledger(paths, P), rerun="prod-deploy myapp --redeploy",
+            render=render, probe=lambda ref: pytest.fail(f"probed {ref}"))
+        decided.append(decide_from)
+        di._report_resolution(paths, target, digests, component)
+        return di.ReleasePrep({}, digests)
+    monkeypatch.setattr(di, "prepare_release_users", prepare)
+    _bundles(paths)
+    with staging_docker_off():
+        assert run_deploy(P, paths, ref=V1) == 0
+    assert _approved(paths).digest == _d(1)
+    assert "service web: resolved from the tag nginx" in capsys.readouterr().out
+    # The nightly: _d(2) pulled by digest, approved; the tag is not moved.
+    store[f"{NGINX}@{_d(2)}"] = LocalImage(_d(8), (f"{NGINX}@{_d(2)}",))
+    update_ledger(paths, P, lambda led: Ledger(P, {"web": approve(
+        led.services["web"], _d(2), "cooldown", led.services["web"].approved.at, _d(8))},
+        led.bases))
+    with staging_docker_off():
+        assert run_deploy(P, paths, redeploy=True) == 0
+    assert _approved(paths).digest == _d(2)
+    assert f"service web: keeps the approved {_d(2)[:19]}" in capsys.readouterr().out
+    # Its user is decided from the image it runs, not the tag's.
+    assert decided[-1] == {"web": f"{NGINX}@{_d(2)}"}
+    assert read_ledger(paths, P).services["web"].image_id == _d(8)
+    assert _overlay_image(paths) == f"{NGINX}@{_d(2)}"
+    _restart(paths)

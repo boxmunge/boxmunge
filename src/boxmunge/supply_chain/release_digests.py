@@ -8,9 +8,15 @@ of every image it will run, renders them into the overlay, and the switch
 records them in the ledger as approved (`how=deploy` or `promote`).
 
 - A registry service whose compose.yml writes a digest runs that digest
-  (`how=compose`). Any other runs the digest its local image records for
-  its repository after the release's pull (`--policy missing`: a redeploy
-  never fetches a moved tag). A local image with no digest for its
+  (`how=compose`). One whose compose ref and repository are the ledger
+  entry's keeps running its approved digest when the local image store
+  has `<repository>@<approved digest>`: the nightly container update
+  pulls by digest and never moves the tag, so the tag can name an older
+  image than the one approved, and a redeploy must not undo the update.
+  Any other runs the digest its tag's local image records for its
+  repository after the release's pull (`--policy missing`: a redeploy
+  never fetches a moved tag). Each such service gets a Note saying
+  which. A local image with no digest for its
   repository (a `docker load`, a build tagged with a registry name) cannot
   be identified, so the release is refused, naming `docker pull`.
 - A build service's registry bases (supply_chain.build_bases) are resolved
@@ -53,6 +59,17 @@ Probe = Callable[[str], str]
 
 
 @dataclass(frozen=True)
+class Note:
+    """How a registry service's digest was chosen, for the release's
+    output. `kept`: it runs its approved digest, not what its tag names;
+    `warning`: an approved digest the release could not keep."""
+    service: str
+    text: str
+    kept: bool = False
+    warning: bool = False
+
+
+@dataclass(frozen=True)
 class ReleaseDigests:
     """What a release runs. `images`: registry service -> (repository,
     digest); `bases`: every build service -> {FROM ref -> (repository,
@@ -65,7 +82,8 @@ class ReleaseDigests:
     context (the build takes it from the local image store, or from its
     own additional context). `local`: (service, FROM ref) untracked only
     because the build takes it from the local image store: its ledger
-    entry is kept."""
+    entry is kept. `notes`: one Note per registry service whose digest is
+    not written in compose.yml."""
 
     images: Mapping[str, tuple[str, str]]
     bases: Mapping[str, Mapping[str, tuple[str, str]]]
@@ -75,10 +93,21 @@ class ReleaseDigests:
     untracked: Mapping[str, tuple[Untracked, ...]] = field(default_factory=dict)
     unpinned: frozenset[tuple[str, str]] = frozenset()
     local: frozenset[tuple[str, str]] = frozenset()
+    notes: tuple[Note, ...] = ()
 
     def __post_init__(self) -> None:
         if set(self.refs) != set(self.images) or set(self.image_ids) != set(self.images):
             raise ValueError("every resolved image needs its ref and image ID")
+        if not {n.service for n in self.notes} <= set(self.images):
+            raise ValueError("a note must be of a resolved image")
+
+    @property
+    def kept_refs(self) -> dict[str, str]:
+        """{service: `repository@digest`} of each service that keeps its
+        approved digest: the image its user is decided from, as its tag
+        can name another."""
+        return {n.service: "@".join(self.images[n.service])
+                for n in self.notes if n.kept}
 
     @property
     def unresolved_bases(self) -> tuple[str, ...]:
@@ -136,6 +165,7 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
     bases: dict[str, dict[str, tuple[str, str]]] = {}
     found = _Bases(probe)
     problems: list[str] = []
+    notes: list[Note] = []
     for service, svc in sorted(services.items()):
         if svc.get("build") is not None:
             found.untracked.setdefault(service, [])
@@ -146,7 +176,7 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
         if not isinstance(image, str) or not image or is_platform_image(image):
             continue
         try:
-            repository, digest, image_id = _image(
+            repository, digest, image_id, note = _image(
                 service, image, (decided or {}).get(service, image), ledger, rerun)
         except DeployRefused as e:
             problems += e.problems
@@ -154,11 +184,14 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
         images[service], refs[service], ids[service] = (repository, digest), image, image_id
         if parse_image_ref(image).digest is not None:
             found.written.add((service, None))
+        if note is not None:
+            notes.append(note)
     if problems:
         raise DeployRefused(problems)
     return ReleaseDigests(images, bases, refs, ids, frozenset(found.written),
                           {s: tuple(items) for s, items in found.untracked.items()},
-                          frozenset(found.unpinned), frozenset(found.local))
+                          frozenset(found.unpinned), frozenset(found.local),
+                          tuple(notes))
 
 
 def _parsed(service: str, what: str, ref: str) -> ImageName:
@@ -169,16 +202,23 @@ def _parsed(service: str, what: str, ref: str) -> ImageName:
 
 
 def _image(service: str, image: str, read_from: str, ledger: Ledger,
-           rerun: str) -> tuple[str, str, str]:
-    """(repository, digest, image ID) a registry service runs."""
+           rerun: str) -> tuple[str, str, str, Note | None]:
+    """(repository, digest, image ID, how it was chosen) a registry
+    service runs. The Note is None for a digest compose.yml writes."""
     name = _parsed(service, "image", image)
     local = docker_containers.local_image(read_from)
     if local is None:
         raise DockerError(f"service {service}: {read_from} is not in the local image store "
                           f"after the pull")
     if name.digest is not None:
-        return name.repository, name.digest, local.image_id
+        return name.repository, name.digest, local.image_id, None
     entry = ledger.services.get(service)
+    if read_from != image:
+        note = Note(service, f"resolved from {read_from}, pulled again")
+    else:
+        kept, note = _keep_approved(service, image, name, entry, local)
+        if kept is not None:
+            return name.repository, kept[0], kept[1], note
     approved = (entry.approved.digest if entry is not None and entry.approved is not None
                 and entry.repository == name.repository else None)
     try:
@@ -192,7 +232,40 @@ def _image(service: str, image: str, read_from: str, ledger: Ledger,
             f"{name.repository} (it was loaded or built on this box under that name), so "
             f"the box cannot say which image it would run. Run `docker pull {image}`, "
             f"then `{rerun}`"])
-    return name.repository, digest, local.image_id
+    return name.repository, digest, local.image_id, note
+
+
+def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | None,
+                   tagged: docker_containers.LocalImage,
+                   ) -> tuple[tuple[str, str] | None, Note]:
+    """((approved digest, its image ID), Note) when the release keeps the
+    ledger's approved digest, else (None, the Note saying why it resolves
+    from the tag's image `tagged`). The approved image is the box's own
+    record, so nothing is probed. Raises DockerError when the store names
+    an image that does not record the digest it was asked for."""
+    tag = f"resolved from the tag {image}"
+    if entry is None or entry.approved is None:
+        return None, Note(service, f"{tag} (no approved digest yet)")
+    if entry.ref != image:
+        return None, Note(service, f"{tag}: its ref changed from {entry.ref}")
+    if entry.repository != name.repository:
+        return None, Note(service, f"{tag}: its repository changed from {entry.repository}")
+    digest = entry.approved.digest
+    want = f"{name.repository}@{digest}"
+    if want in tagged.repo_digests:
+        return (digest, tagged.image_id), Note(service, f"keeps the approved "
+                                                        f"{digest[:19]}", kept=True)
+    approved = docker_containers.local_image(want)
+    if approved is None:
+        return None, Note(service, f"{tag}: the approved {digest[:19]} is not in the local "
+                                   f"image store, so the release runs what the tag names "
+                                   f"and approves it", warning=True)
+    if want not in approved.repo_digests:
+        raise DockerError(f"service {service}: docker image inspect {want} names image "
+                          f"{approved.image_id[:19]}, which does not record that digest")
+    return (digest, approved.image_id), Note(
+        service, f"keeps the approved {digest[:19]} (the tag {image} names another local "
+                 f"image, {tagged.image_id[:19]}, which the release does not run)", kept=True)
 
 
 def _dockerfile_text(service: str, build: Any, release: Path) -> tuple[str | None, str]:

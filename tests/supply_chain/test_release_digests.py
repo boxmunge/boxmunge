@@ -315,3 +315,70 @@ def test_untracked_bases_are_recorded_and_a_local_base_keeps_its_entry(paths) ->
     ledger = read_ledger(paths, P)
     assert ledger.bases == {"web": {"python:3.13": kept}}
     assert ledger.untracked == {"web": (local, arg)}
+
+
+NG = "docker.io/library/nginx"
+NIGHTLY = Ledger(P, {"web": Entry("nginx", NG, Approval(_d(2), "cooldown", T0), _d(8), (),
+                                  None, None)}, {})
+
+
+def _note(got: rd.ReleaseDigests, service: str) -> rd.Note:
+    (note,) = [n for n in got.notes if n.service == service]
+    return note
+
+
+def test_an_unchanged_ref_keeps_the_approved_digest_the_nightly_pulled(
+        tmp_path, monkeypatch) -> None:
+    """The nightly pulled _d(2) by digest and approved it; the tag still
+    names the deploy-time _d(1). The release runs _d(2), probing nothing."""
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"{NG}@{_d(2)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(2))} and got.image_ids == {"web": _d(8)}
+    assert got.kept_refs == {"web": f"{NG}@{_d(2)}"}
+    note = _note(got, "web")
+    assert f"keeps the approved {_d(2)[:19]}" in note.text and not note.warning
+    assert _d(9)[:19] in note.text
+
+
+def test_the_tags_own_image_is_the_approved_one(tmp_path, monkeypatch) -> None:
+    asked = _store(monkeypatch, {"nginx": LocalImage(_d(8), (f"{NG}@{_d(1)}",
+                                                             f"{NG}@{_d(2)}"))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(2))} and asked == ["nginx"]
+    assert "keeps the approved" in _note(got, "web").text
+
+
+def test_a_changed_ref_resolves_from_the_tag(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx:1.27": LocalImage(_d(9), (f"{NG}@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"{NG}@{_d(2)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx:1.27"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(1))} and got.kept_refs == {}
+    note = _note(got, "web")
+    assert "resolved from the tag nginx:1.27" in note.text and "changed from nginx" in note.text
+    assert not note.warning
+
+
+def test_a_missing_approved_image_falls_back_to_the_tag_and_says_so(
+        tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(1))} and got.kept_refs == {}
+    note = _note(got, "web")
+    assert note.warning and "resolved from the tag nginx" in note.text
+    assert f"the approved {_d(2)[:19]} is not in the local image store" in note.text
+
+
+def test_a_first_release_resolves_from_the_tag(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}})
+    note = _note(got, "web")
+    assert "resolved from the tag nginx" in note.text and not note.warning
+
+
+def test_an_approved_lookup_naming_another_image_is_a_docker_error(
+        tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"{NG}@{_d(3)}",))})
+    with pytest.raises(DockerError, match="does not record"):
+        _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
