@@ -5,10 +5,11 @@ and the update stance.
 `security.cooldown_hours` is read from the host config and from the
 project manifest (project-level `security:` block). A project may only
 lengthen the cooldown: the longer of the two applies. Shortening it, or
-turning it off with 0, is the operator's, in the host config; a deploy
-refuses a manifest value below the host's (cooldown_floor_refusal), and
-one already installed is ignored, with a warning in the views. Past three days waiting costs more than it
-protects (docs/on-server/SECURITY.md#cooldown).
+turning it off with 0, is the operator's, in the host config. A deploy
+refuses a manifest value below the host's (cooldown_floor_refusal); one
+already installed is ignored, with a warning in the views. Past three
+days, waiting costs more than it protects
+(docs/on-server/SECURITY.md#cooldown).
 
 `security.update_stance` is project-only (the manifest's `security:`
 block): `auto` (the default) lets the nightly apply what the cooldown

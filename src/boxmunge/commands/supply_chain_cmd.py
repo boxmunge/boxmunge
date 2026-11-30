@@ -61,8 +61,8 @@ def run_view(paths: BoxPaths, project: str | None, as_json: bool) -> int:
     except PROJECT_INPUT_ERRORS as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
-    _print(view, view["targets"], as_json)
     _warn_ignored_cooldowns(paths, [t["target"] for t in view["targets"] if t["target"] != CADDY])
+    _print(view, view["targets"], as_json)
     if not as_json and view["counts"] is not None:
         print(f"\nTiers: {tier_line(view['counts'])}")
     for item in view["unreadable"]:
