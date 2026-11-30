@@ -3,6 +3,13 @@
 
 Deploys the built-in canary project, exercises the full lifecycle,
 then tears it down. Exit 0 = everything works.
+
+The canary's runtime state outside its project directory (health, alerts,
+start refusals, scans, supply-chain records: every per-project file
+project-delete removes) is self-test's own. It is cleared before a run,
+so a record an old run left (a health monitor's critical_stopped, which
+keeps a restore from starting the app) cannot fail this one, and again at
+teardown. Only the canary's name is ever touched.
 """
 
 import json
@@ -217,6 +224,19 @@ def _teardown_canary(project_dir: Path) -> None:
         shutil.rmtree(project_dir, ignore_errors=True)
 
 
+def _reset_canary_state(paths: BoxPaths) -> str | None:
+    """Remove the canary's per-project state outside its directory, under
+    its project lock. Returns why it could not, else None."""
+    from boxmunge.commands.project_delete_cmd import remove_project_state
+    from boxmunge.fileutil import LockError, project_lock
+    try:
+        with project_lock(CANARY_PROJECT, paths):
+            remove_project_state(paths, CANARY_PROJECT)
+    except (LockError, OSError) as e:
+        return f"cannot clear {CANARY_PROJECT}'s runtime state: {e}"
+    return None
+
+
 def _finish(report: SelfTestReport, paths: BoxPaths, as_json: bool) -> int:
     """Print results, log, and return exit code."""
     if as_json:
@@ -252,6 +272,12 @@ def run_self_test(paths: BoxPaths, as_json: bool = False) -> int:
         print("ERROR: Canary project not found. Is boxmunge installed correctly?", file=sys.stderr)
         return 1
 
+    problem = _reset_canary_state(paths)
+    if problem:
+        report.steps.append(SelfTestStep("reset", False, problem))
+        return _finish(report, paths, as_json)
+
+    passed = False
     try:
         # Setup: copy canary to project dir
         if project_dir.exists():
@@ -266,18 +292,17 @@ def run_self_test(paths: BoxPaths, as_json: bool = False) -> int:
             lambda: _step_wipe(report, project_dir),
             lambda: _step_restore(report, paths),
         ]
-
-        for step in steps:
-            if not step():
-                return _finish(report, paths, as_json)
-
-        # Step 6: Teardown (always succeeds if we got here)
-        print("  [6/6] Tearing down canary...")
-        report.steps.append(SelfTestStep("teardown", True, ""))
-
+        passed = all(step() for step in steps)
+        if passed:
+            print("  [6/6] Tearing down canary...")
     finally:
         _teardown_canary(project_dir)
+        problem = _reset_canary_state(paths)
 
+    if problem:
+        report.steps.append(SelfTestStep("teardown", False, problem))
+    elif passed:
+        report.steps.append(SelfTestStep("teardown", True, ""))
     return _finish(report, paths, as_json)
 
 

@@ -47,3 +47,76 @@ class TestSelfTestReport:
         assert data["success"] is True
         assert data["steps"][0]["name"] == "deploy"
         assert data["steps"][0]["passed"] is True
+
+
+class TestCanaryRuntimeState:
+    """self-test owns the canary's runtime state outside its project dir: a
+    stale record from an old run (a health monitor's critical_stopped keeps a
+    restore from starting the app) is cleared before the run and after it,
+    never another project's."""
+
+    def _stale(self, paths, project: str) -> list:
+        from boxmunge.commands.project_delete_cmd import project_state_files
+        from boxmunge.project_alerts import alert_state
+        files = [paths.project_health_state(project), paths.project_scan_state(project),
+                 alert_state(paths, project, "production-down"),
+                 paths.supply_chain_ledger(project),
+                 paths.container_update_target_state(project)]
+        assert set(files[:3]) <= set(project_state_files(paths, project))
+        for f in files:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text('{"status": "critical_stopped"}')
+        return files
+
+    def _run(self, paths, monkeypatch, during):
+        from boxmunge.commands import self_test_cmd as st
+        seen = {}
+        monkeypatch.setattr(st, "_teardown_canary", lambda _dir: None)
+
+        def deploy(report, _dir):
+            seen["files"] = [f for f in during if f.exists()]
+            report.steps.append(st.SelfTestStep("deploy", True, ""))
+            return True
+        monkeypatch.setattr(st, "_step_deploy", deploy)
+        for name in ("_step_insert_data", "_step_backup", "_step_wipe", "_step_restore"):
+            monkeypatch.setattr(st, name, lambda *_a: True)
+        return st.run_self_test(paths), seen
+
+    def test_a_stale_critical_stopped_is_cleared_before_and_after(
+            self, paths, monkeypatch) -> None:
+        from boxmunge.commands.self_test_cmd import CANARY_PROJECT
+        canary = self._stale(paths, CANARY_PROJECT)
+        other = self._stale(paths, "other")
+        rc, seen = self._run(paths, monkeypatch, canary)
+        assert rc == 0
+        assert seen["files"] == [], "the run starts with no canary state"
+        assert not any(f.exists() for f in canary)
+        assert all(f.exists() for f in other), "another project's state is never touched"
+
+    def test_state_a_run_leaves_is_removed_at_teardown(self, paths, monkeypatch) -> None:
+        from boxmunge.commands import self_test_cmd as st
+        written = paths.project_health_state(st.CANARY_PROJECT)
+
+        def backup(report, _paths):
+            written.parent.mkdir(parents=True, exist_ok=True)
+            written.write_text('{"status": "critical"}')
+            report.steps.append(st.SelfTestStep("backup", False, "failed"))
+            return False
+        monkeypatch.setattr(st, "_teardown_canary", lambda _dir: None)
+        monkeypatch.setattr(st, "_step_deploy", lambda *_a: True)
+        monkeypatch.setattr(st, "_step_insert_data", lambda *_a: True)
+        monkeypatch.setattr(st, "_step_backup", backup)
+        assert st.run_self_test(paths) == 1
+        assert not written.exists()
+
+    def test_a_reset_that_fails_fails_the_run(self, paths, monkeypatch, capsys) -> None:
+        from boxmunge.commands import self_test_cmd as st
+        from boxmunge.fileutil import project_lock
+        deploy = []
+        monkeypatch.setattr(st, "_teardown_canary", lambda _dir: None)
+        monkeypatch.setattr(st, "_step_deploy", lambda *_a: deploy.append(1) or True)
+        with project_lock(st.CANARY_PROJECT, paths):
+            assert st.run_self_test(paths, as_json=True) == 1
+        assert deploy == []
+        out = json.loads(capsys.readouterr().out)
+        assert out["steps"][0]["name"] == "reset" and "in progress" in out["steps"][0]["detail"]
