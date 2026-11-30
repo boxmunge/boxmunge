@@ -313,3 +313,46 @@ def test_a_running_service_with_no_ledger_entry_is_not_yet_identified(
     web = next(s for s in project_view(box, "shop", NOW)["services"] if s["service"] == "web")
     assert (web["tier"], web["approved_digest"]) == ("untrusted", None)
     assert web["why"].startswith("not yet identified")
+
+
+def _compose(box, services) -> None:
+    box.project_compose("shop").write_text(yaml.safe_dump({"services": services}))
+
+
+def test_a_build_only_project_with_no_ledger_is_built(box) -> None:
+    """A box upgraded in place has no ledger for a build-only project until
+    its next deploy: its build services are still built, never untrusted."""
+    _compose(box, {"web": {"build": "."}, "worker": {"build": {"context": "w"}}})
+    from boxmunge.supply_chain.views import tier_counts
+    view = project_view(box, "shop", NOW)
+    assert [(s["service"], s["tier"], s["base_tiers"]) for s in view["services"]] == [
+        ("web", "built", []), ("worker", "built", [])]
+    assert all("its bases are recorded at its next deploy" in s["why"]
+               for s in view["services"])
+    assert status_cell(tier_counts([view])) == "2 protected"
+
+
+def test_a_mixed_project_with_no_ledger(box) -> None:
+    _compose(box, {"web": {"image": "nginx:1.27"},
+                   "worker": {"image": "registry.example.test/w:1", "build": "."}})
+    web, worker = project_view(box, "shop", NOW)["services"]
+    assert (web["service"], web["tier"]) == ("web", "untrusted")
+    assert web["why"].startswith("not yet identified")
+    assert (worker["service"], worker["tier"]) == ("worker", "built")
+
+
+def test_a_service_extending_a_build_service_is_built(box) -> None:
+    _compose(box, {"web": {"image": "nginx:1.27"},
+                   "worker": {"extends": {"service": "base"}},
+                   "base": {"build": "."}})
+    tiers = {s["service"]: s["tier"] for s in project_view(box, "shop", NOW)["services"]}
+    assert tiers == {"base": "built", "web": "untrusted", "worker": "built"}
+
+
+def test_a_recorded_build_names_no_missing_bases(box) -> None:
+    _compose(box, {"web": {"build": "."}, "worker": {"build": "."}})
+    _ledger(box, "shop", bases={"worker": {"python:3.13-alpine": _entry(
+        ref="python:3.13-alpine")}})
+    worker = next(s for s in project_view(box, "shop", NOW)["services"]
+                  if s["service"] == "worker")
+    assert worker["why"] == "built on this box from its Dockerfile"

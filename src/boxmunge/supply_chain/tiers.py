@@ -79,14 +79,17 @@ _OPERATOR_HOWS = {
 
 def derive(service: str, entry: Entry | None, *, build: bool, patched: bool, hours: int,
            held: str | None, updates_enabled: bool, drift: bool, now: datetime,
-           bases: Mapping[str, Entry | None]) -> ServiceTier:
+           bases: Mapping[str, Entry | None], bases_recorded: bool = True) -> ServiceTier:
     """The tier of `service`, from its ledger `entry` (None when the ledger
     has none). A built service (`build` or `patched`) is given the ledger
     entries of what it is built from in `bases`, keyed by ref: a build
     service's `FROM` bases, or a patched service's registry image. A base
     the ledger has no record of is None, and is untrusted. `held` is why
     the service is held (stance.Held.why), None when it is not; a built
-    service's bases are held with it."""
+    service's bases are held with it. `bases_recorded` is False for a build
+    the ledger has no record of yet (a box upgraded in place, before the
+    project's next deploy): it is built, and `why` says its bases are not
+    shown until then."""
     utc_aware(now, "now")
     if build or patched:
         flags = dict(hours=hours, held=held, updates_enabled=updates_enabled, now=now)
@@ -95,6 +98,8 @@ def derive(service: str, entry: Entry | None, *, build: bool, patched: bool, hou
                       for ref, base in sorted(bases.items())}
         why = ("built on this box from its Dockerfile" if build
                else "autofix patched the image on this box")
+        if not bases_recorded:
+            why += "; its bases are recorded at its next deploy"
         return ServiceTier(service, Tier.BUILT, why, "none", None,
                            any(parse_image_ref(ref).floating for ref in bases), base_tiers)
     tier, why = _tier(entry, hours=hours, held=held, updates_enabled=updates_enabled,

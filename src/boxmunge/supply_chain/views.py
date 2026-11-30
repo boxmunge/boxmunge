@@ -6,7 +6,10 @@ A target is a deployed project, or `caddy`. A project's declared services
 are its manifest's and its compose files' (a compose-only service is
 supported and runs like any other); Caddy's is `caddy`. Each declared
 service is shown, and one the ledger has no record of is "not yet
-identified", never left out. A service only the ledger or autofix records
+identified", never left out. A service the compose files build (`build:`,
+its own or one it extends) is `built` from the start: a box upgraded in
+place has no ledger record of a build until its next deploy, and a build
+is never a registry image to identify. A service only the ledger or autofix records
 name is shown with `declared: false` ("no longer declared") and left out
 of the counts.
 
@@ -30,10 +33,11 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from boxmunge import docker_containers
-from boxmunge.compose_references import compose_sources
+from boxmunge.compose_references import ComposeSources, compose_sources
 from boxmunge.config import ConfigError, load_config
 from boxmunge.cve.autofix_record import PatchRecord, read_records
 from boxmunge.docker_run import DockerError
@@ -136,10 +140,11 @@ class FleetDrift:
         return self._fleet, self._lookup
 
 
-def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
+def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str], builds: Iterable[str],
           patched: Mapping[str, PatchRecord], settings: _Settings,
           now: datetime) -> tuple[Row, ...]:
-    declared = set(declared)
+    """`builds`: the services the deployed compose files build."""
+    declared, builds = set(declared), set(builds)
     rows = []
     for service in sorted(declared | set(ledger.services) | set(ledger.bases)
                           | set(ledger.untracked) | set(patched)):
@@ -149,9 +154,10 @@ def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
                 {entry.ref: entry} if entry is not None else {patched[service].base_ref: None})
         else:
             bases = ledger.bases.get(service, {})
+        recorded = service in ledger.bases or service in ledger.untracked
         try:
-            tier = derive(service, entry,
-                          build=service in ledger.bases or service in ledger.untracked,
+            tier = derive(service, entry, build=recorded or service in builds,
+                          bases_recorded=recorded,
                           patched=service in patched, hours=settings.hours,
                           held=settings.held.why(service),
                           updates_enabled=settings.updates_enabled,
@@ -176,22 +182,43 @@ def _hours(paths: BoxPaths, project: str, manifest: dict[str, Any],
     return cooldown_hours(manifest, config)
 
 
-def _compose_services(paths: BoxPaths, project: str) -> set[str]:
+def _compose_services(paths: BoxPaths, project: str) -> dict[str, bool]:
     """The services the project's compose files declare (the top file and
-    its includes, as written). Raises StateError naming the file when they
-    cannot be read."""
+    its includes, as written), each with whether it is built: it, or a
+    service it extends, has `build:`. Raises StateError naming the file
+    when they cannot be read."""
     compose = paths.project_compose(project)
     try:
         sources = compose_sources(compose, (paths.project_dir(project),))
     except ValueError as e:
         raise StateError(f"cannot list the compose services: {e}") from e
-    names: set[str] = set()
+    names: dict[str, bool] = {}
     for path in sources.project_files:
         for name in sources.services(path):
             if not isinstance(name, str):
                 raise StateError(f"{path}: service name {name!r} is not text; quote it")
-            names.add(name)
+            names[name] = names.get(name, False) or _builds(sources, path, name)
     return names
+
+
+def _builds(sources: ComposeSources, path: Path, name: str) -> bool:
+    """Whether the service, or a service its `extends` chain names, has
+    `build:`. Raises StateError for a chain that loops or names a service
+    its file does not have (Compose refuses either)."""
+    seen: set[tuple[Path, str]] = set()
+    at = (path, name)
+    while True:
+        if at in seen:
+            raise StateError(f"{at[0]}: {at[1]}: its extends chain loops")
+        seen.add(at)
+        svc = sources.services(at[0]).get(at[1])
+        if not isinstance(svc, dict):
+            raise StateError(f"{at[0]}: {at[1]}: extended, but the file has no such service")
+        if svc.get("build") is not None:
+            return True
+        if at not in sources.extends:
+            return False
+        at = sources.extends[at]
 
 
 def project_rows(paths: BoxPaths, project: str, now: datetime, config: dict[str, Any],
@@ -208,8 +235,10 @@ def project_rows(paths: BoxPaths, project: str, now: datetime, config: dict[str,
                          held(paths, project, update_stance(manifest)),
                          _host_updates(config) and own_updates,
                          drift.services(ledger, read_pins(paths, project)))
-    declared = set(manifest.get("services") or {}) | _compose_services(paths, project)
-    return _rows(paths, ledger, declared, {r.service: r for r in records}, settings, now)
+    compose = _compose_services(paths, project)
+    declared = set(manifest.get("services") or {}) | set(compose)
+    return _rows(paths, ledger, declared, {n for n, built in compose.items() if built},
+                 {r.service: r for r in records}, settings, now)
 
 
 def caddy_rows(paths: BoxPaths, now: datetime, config: dict[str, Any],
@@ -219,7 +248,7 @@ def caddy_rows(paths: BoxPaths, now: datetime, config: dict[str, Any],
     if cooldown_problem(hours) is not None:
         raise ConfigError(f"{paths.config_file}: {cooldown_problem(hours)}")
     ledger = read_ledger(paths, CADDY)
-    return _rows(paths, ledger, [CADDY], {},
+    return _rows(paths, ledger, [CADDY], (), {},
                  _Settings(hours, NOT_HELD, _host_updates(config),
                            drift.services(ledger, ())), now)
 
