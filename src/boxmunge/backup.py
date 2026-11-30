@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from boxmunge.fileutil import fsync_dir
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.paths import BoxPaths
 from boxmunge.system_container import (
     SystemContainerError, SystemTools, connect, platform_owner,
@@ -90,11 +90,12 @@ def _system_tools(paths: BoxPaths) -> Iterator[SystemTools]:
 def chown_for_system_container(path: Path, paths: BoxPaths) -> None:
     """Give a fresh temp file or dir to the user the system container runs as.
 
-    Backup dump/encrypt/restore temps are created with mkstemp/mkdtemp (owner
-    only) as the invoking user: root for the container-update pre-backup, a
-    root-run self-test or upgrade; deploy for the daily timer. age runs in
-    the system container as the deploy user (the owner of the projects dir,
-    checked by ``connect``), so a root-owned temp would be unreadable to it.
+    Backup dump/encrypt temps are created with mkstemp (owner only) as the
+    invoking user: root for the container-update pre-backup, a root-run
+    self-test or upgrade; deploy for the daily timer. What they become
+    (snapshots) is synced by rclone in the system container as the deploy
+    user (the owner of the projects dir, checked by ``connect``) and pruned
+    by deploy, so a root-owned one would be locked away from both.
     Chown to that owner, not to the immediate directory's owner, which is
     root when root created the project tree. The mode is unchanged. A no-op
     when ownership already matches, the common deploy-invoked path.
@@ -288,71 +289,110 @@ def publish_new(tmp_path: Path, path: Path) -> None:
         ) from e
 
 
+def _open_for_age(path: Path, flags: int, what: str) -> int:
+    """A no-follow descriptor for age to read or write through: a name in
+    backups/ swapped for a link (or any non-regular file) is refused, so it
+    cannot steer age to another project's files or the backup key."""
+    try:
+        return open_regular_nofollow(path, flags)
+    except NotPlainFileError as e:
+        raise BackupError(f"Refusing the {what} {path}: it is a link or not a plain "
+                          f"file, so something replaced it. {e}") from e
+    except FileExistsError as e:
+        raise BackupError(f"The {what} {path} already exists; refusing to write "
+                          f"over it, or through it if it is a link.") from e
+
+
 def encrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
     """Encrypt a file to the recipient of ``paths.backup_key`` using age.
 
-    Writes to a temp file, then publishes it under the final name
-    (publish_new): no partial file appears there, and a file already there
-    is never replaced (BackupError).
+    age reads the input from a no-follow descriptor on stdin and writes the
+    ciphertext to the temp file's own descriptor on stdout: it opens no name
+    in backups/, so a name swapped for a link there redirects nothing. The
+    temp is then published under the final name (publish_new), once it is
+    confirmed still the file written: no partial file appears there, and a
+    file already there is never replaced (BackupError).
     """
     key_path = paths.backup_key
     if not key_path.exists():
         raise FileNotFoundError(f"Backup encryption key not found: {key_path}")
 
     with _system_tools(paths) as tools:
-        fd, tmp_path_str = tempfile.mkstemp(
-            dir=output_path.parent, prefix=".encrypt-", suffix=".tmp"
-        )
-        tmp_path = Path(tmp_path_str)
+        in_fd = _open_for_age(input_path, os.O_RDONLY, "dump")
         try:
-            # age (in the system container) writes this temp via -o; align its
-            # ownership so a root-invoked backup's temp stays writable to it.
+            fd, tmp_path_str = tempfile.mkstemp(
+                dir=output_path.parent, prefix=".encrypt-", suffix=".tmp"
+            )
+            tmp_path = Path(tmp_path_str)
             try:
-                fchown_for_system_container(fd, paths)
-            finally:
-                os.close(fd)
-            recipient = _read_recipient(tools)
-            tools.run([
-                "age", "--encrypt", "-r", recipient,
-                "-o", tools.path(tmp_path),
-                tools.path(input_path),
-            ], timeout=BACKUP_CMD_TIMEOUT)
-            # age wrote the temp from another container; sync it before it
-            # gets its name, or a power cut could leave an empty backup.
-            publish_new(tmp_path, output_path)
-        except SnapshotUnconfirmed:
-            raise   # the snapshot is stored; the message says what is left over
-        except BaseException:
-            tmp_path.unlink(missing_ok=True)
-            raise
+                try:
+                    # The snapshot is deploy's whoever runs the backup (rclone
+                    # in the system container syncs it as deploy).
+                    fchown_for_system_container(fd, paths)
+                    recipient = _read_recipient(tools)
+                    tools.pipe(["age", "--encrypt", "-r", recipient],
+                               stdin=in_fd, stdout=fd, timeout=BACKUP_CMD_TIMEOUT)
+                    _check_still_named(fd, tmp_path)
+                finally:
+                    os.close(fd)
+                publish_new(tmp_path, output_path)
+            except SnapshotUnconfirmed:
+                raise   # the snapshot is stored; the message says what is left over
+            except BaseException:
+                tmp_path.unlink(missing_ok=True)
+                raise
+        finally:
+            os.close(in_fd)
+
+
+def _check_still_named(fd: int, path: Path) -> None:
+    written = os.fstat(fd)
+    try:
+        named = os.lstat(path)
+    except FileNotFoundError:
+        named = None
+    if named is None or (written.st_dev, written.st_ino) != (named.st_dev, named.st_ino):
+        raise BackupError(f"{path} was replaced while age wrote it; refusing to publish "
+                          f"it. Something else writes the backups directory: find out "
+                          f"what before the next backup.")
 
 
 def decrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
-    """Decrypt an age-encrypted file with the identity at ``paths.backup_key``."""
+    """Decrypt an age-encrypted file with the identity at ``paths.backup_key``.
+
+    age reads the snapshot from a no-follow descriptor and writes to one
+    for ``output_path``, which is created and must not exist: no name is
+    opened in the container, and a planted link is never written through.
+    """
     key_path = paths.backup_key
     if not key_path.exists():
         raise FileNotFoundError(f"Backup encryption key not found: {key_path}")
 
     with _system_tools(paths) as tools:
-        tools.run([
-            "age", "--decrypt", "-i", tools.path(key_path),
-            "-o", tools.path(output_path),
-            tools.path(input_path),
-        ], timeout=BACKUP_CMD_TIMEOUT)
+        identity = tools.path(key_path)
+        in_fd = _open_for_age(input_path, os.O_RDONLY, "snapshot")
+        try:
+            out_fd = _open_for_age(output_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                                   "decrypted output")
+            try:
+                tools.pipe(["age", "--decrypt", "-i", identity],
+                           stdin=in_fd, stdout=out_fd, timeout=BACKUP_CMD_TIMEOUT)
+            finally:
+                os.close(out_fd)
+        finally:
+            os.close(in_fd)
 
 
 @contextmanager
 def decrypted_snapshot(snapshot_path: Path, paths: BoxPaths) -> Iterator[Path]:
     """Decrypt a snapshot into a private temp dir beside it; yield the plaintext.
 
-    The temp dir lives in the project's backups directory (mounted into the
-    system container, unlike /tmp) so age's -o path translates. It is 0700,
-    chowned to the deploy user the container runs as so age can write into
-    it, dot-prefixed so prune/sync globs ignore it, and always removed.
+    The temp dir lives in the project's backups directory (the snapshot's
+    disk, not a size-limited /tmp). It is 0700, owned by whoever restores,
+    dot-prefixed so prune/sync globs ignore it, and always removed.
     """
     tmpdir = Path(tempfile.mkdtemp(dir=snapshot_path.parent, prefix=".restore-"))
     try:
-        chown_for_system_container(tmpdir, paths)
         output = tmpdir / snapshot_path.stem  # strips .age
         decrypt_file(snapshot_path, output, paths)
         yield output

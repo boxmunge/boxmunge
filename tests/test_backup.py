@@ -1,7 +1,12 @@
 """Tests for boxmunge.backup — service resolution, encryption, decryption."""
 
+import os
+import subprocess
+
 import pytest
 from unittest.mock import patch, MagicMock
+
+from tests.fake_system_container import read_fd
 
 from boxmunge.backup import (
     encrypt_file,
@@ -46,29 +51,36 @@ class TestResolveBackupService:
             resolve_backup_service(manifest)
 
 # Dummy age identity file content for tests
+RECIPIENT = "age1test000000000000000000000000000000000000000000000000000qkzsl7"
 AGE_IDENTITY = (
     "# created: 2026-01-01T00:00:00Z\n"
-    "# public key: age1test000000000000000000000000000000000000000000000000000qkzsl7\n"
+    f"# public key: {RECIPIENT}\n"
     "AGE-SECRET-KEY-1TEST000000000000000000000000000000000000000000000000000000\n"
 )
 
 
 class TestEncryptFile:
-    def test_encrypt_runs_age_in_the_container(self, paths, system_container) -> None:
+    def test_encrypt_pipes_age_through_descriptors(self, paths, system_container) -> None:
         paths.backup_key.write_text(AGE_IDENTITY)
         bdir = paths.project_backups("myapp")
         bdir.mkdir(parents=True)
         input_file = bdir / ".dump-x.tar.gz"
         input_file.write_bytes(b"fake archive data here")
         output_file = bdir / "myapp-2026.tar.gz.age"
+        seen = {}
+
+        def age(cmd, stdin=None, stdout=None):
+            seen["input"] = read_fd(stdin)
+            os.write(stdout, b"ciphertext")
+            return subprocess.CompletedProcess(cmd, 0)
+        system_container.handler = age
 
         encrypt_file(input_file, output_file, paths)
 
         [cmd] = system_container.calls
-        assert cmd[:2] == ["age", "--encrypt"]
-        assert cmd[cmd.index("-o") + 1].startswith("/projects/myapp/backups/.encrypt-")
-        assert cmd[-1] == "/projects/myapp/backups/.dump-x.tar.gz"
-        assert output_file.exists()
+        assert cmd == ["age", "--encrypt", "-r", RECIPIENT]  # no path at all
+        assert seen["input"] == b"fake archive data here"
+        assert output_file.read_bytes() == b"ciphertext"
         assert [f.name for f in bdir.iterdir() if f.name.startswith(".encrypt-")] == []
 
     def test_encrypt_raises_on_missing_key(self, paths) -> None:
@@ -157,7 +169,7 @@ class TestChownForSystemContainer:
 
 
 class TestDecryptFile:
-    def test_decrypt_runs_age_in_the_container(self, paths, system_container) -> None:
+    def test_decrypt_pipes_age_through_descriptors(self, paths, system_container) -> None:
         bdir = paths.project_backups("myapp")
         bdir.mkdir(parents=True)
         input_file = bdir / "myapp-1.tar.gz.age"
@@ -166,18 +178,86 @@ class TestDecryptFile:
         decrypt_file(input_file, bdir / "out.tar.gz", paths)
 
         [cmd] = system_container.calls
-        assert cmd[:2] == ["age", "--decrypt"]
-        assert cmd[cmd.index("-i") + 1] == "/config/backup.key"
-        assert cmd[cmd.index("-o") + 1] == "/projects/myapp/backups/out.tar.gz"
+        assert cmd == ["age", "--decrypt", "-i", "/config/backup.key"]
         assert (bdir / "out.tar.gz").read_bytes() == b"plaintext snapshot"
 
-    def test_decrypt_to_unmounted_path_fails_before_age_runs(
-        self, paths, system_container, tmp_path,
-    ) -> None:
-        """The v0.9.16 shape: a decrypt target outside the mounts."""
+    def test_decrypt_writes_anywhere_the_caller_can(self, paths, system_container,
+                                                    tmp_path) -> None:
+        """age opens no path, so the output need not be on a container mount."""
         bdir = paths.project_backups("myapp")
         bdir.mkdir(parents=True)
         (bdir / "myapp-1.tar.gz.age").write_bytes(b"x")
-        with pytest.raises(BackupError, match="outside the system container's mounts"):
-            decrypt_file(bdir / "myapp-1.tar.gz.age", tmp_path / "out", paths)
+        decrypt_file(bdir / "myapp-1.tar.gz.age", tmp_path / "out", paths)
+        assert (tmp_path / "out").read_bytes() == b"plaintext snapshot"
+
+
+class TestSwappedNames:
+    """FILES-01 defence in depth: a name in backups/ swapped for a link
+    between steps makes the operation fail loudly, and nothing the link
+    points at is read or written."""
+
+    @pytest.fixture
+    def bdir(self, paths, system_container):
+        paths.backup_key.write_text(AGE_IDENTITY)
+        bdir = paths.project_backups("myapp")
+        bdir.mkdir(parents=True)
+        return bdir
+
+    @pytest.fixture
+    def victim(self, paths):
+        victim = paths.project_dir("victim") / "secrets.env"
+        victim.parent.mkdir(parents=True)
+        victim.write_bytes(b"VICTIM=1\n")
+        return victim
+
+    def test_dump_swapped_for_a_link_is_refused_before_age(self, paths, bdir, victim,
+                                                           system_container) -> None:
+        dump = bdir / ".dump-x.tar.gz"
+        dump.symlink_to(victim)
+        out = bdir / "myapp-2026.tar.gz.age"
+        with pytest.raises(BackupError, match="link"):
+            encrypt_file(dump, out, paths)
         assert system_container.calls == []
+        assert not out.exists()
+        assert sorted(f.name for f in bdir.iterdir()) == [".dump-x.tar.gz"]
+        assert victim.read_bytes() == b"VICTIM=1\n"
+
+    def test_temp_swapped_for_a_link_while_age_runs(self, paths, bdir, victim,
+                                                    system_container) -> None:
+        dump = bdir / ".dump-x.tar.gz"
+        dump.write_bytes(b"dump")
+        out = bdir / "myapp-2026.tar.gz.age"
+
+        def age_while_swapped(cmd, stdin=None, stdout=None):
+            [tmp] = [f for f in bdir.iterdir() if f.name.startswith(".encrypt-")]
+            tmp.unlink()
+            tmp.symlink_to(victim)
+            read_fd(stdin)
+            os.write(stdout, b"ciphertext")
+            return subprocess.CompletedProcess(cmd, 0)
+        system_container.handler = age_while_swapped
+
+        with pytest.raises(BackupError, match="replaced"):
+            encrypt_file(dump, out, paths)
+        assert victim.read_bytes() == b"VICTIM=1\n"
+        assert not out.exists()
+        assert [f for f in bdir.iterdir() if f.name.startswith(".encrypt-")] == []
+
+    def test_snapshot_swapped_for_a_link_is_refused(self, paths, bdir, victim,
+                                                    system_container) -> None:
+        snap = bdir / "myapp-1.tar.gz.age"
+        snap.symlink_to(victim)
+        with pytest.raises(BackupError, match="link"):
+            decrypt_file(snap, bdir / "out", paths)
+        assert system_container.calls == []
+        assert not (bdir / "out").exists()
+
+    def test_decrypt_never_writes_through_a_planted_link(self, paths, bdir, victim,
+                                                         system_container) -> None:
+        snap = bdir / "myapp-1.tar.gz.age"
+        snap.write_bytes(b"x")
+        (bdir / "out").symlink_to(victim)
+        with pytest.raises(BackupError, match="exists"):
+            decrypt_file(snap, bdir / "out", paths)
+        assert system_container.calls == []
+        assert victim.read_bytes() == b"VICTIM=1\n"

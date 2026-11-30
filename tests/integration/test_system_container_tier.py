@@ -30,7 +30,7 @@ from pathlib import Path
 import pytest
 
 import boxmunge.system_container as sc
-from boxmunge.backup import BackupError, BackupKind, decrypt_file, encrypt_file
+from boxmunge.backup import BackupKind, decrypt_file, encrypt_file
 from boxmunge.commands.backup_cmd import list_snapshots, run_backup
 from boxmunge.commands.backup_sync_cmd import run_backup_sync
 from boxmunge.commands.restore import run_restore
@@ -63,7 +63,9 @@ def tripwire(int_paths: BoxPaths, monkeypatch):
     real_exec = sc.system_exec
     real_run = subprocess.run
 
-    def guarded_exec(cmd, timeout=600, name=sc.CONTAINER_NAME):
+    real_pipe = sc.system_pipe
+
+    def check_paths(cmd):
         for i, arg in enumerate(cmd[1:], start=1):
             if not arg.startswith("/") or cmd[i - 1] in _FILTER_FLAGS:
                 continue
@@ -75,7 +77,14 @@ def tripwire(int_paths: BoxPaths, monkeypatch):
             if not must_exist.exists():
                 raise AssertionError(f"tripwire: {arg} maps to missing host path {must_exist}")
         seen.append(list(cmd))
+
+    def guarded_exec(cmd, timeout=600, name=sc.CONTAINER_NAME):
+        check_paths(cmd)
         return real_exec(cmd, timeout=timeout, name=name)
+
+    def guarded_pipe(cmd, *, stdin, stdout, timeout=600, name=sc.CONTAINER_NAME):
+        check_paths(cmd)
+        return real_pipe(cmd, stdin=stdin, stdout=stdout, timeout=timeout, name=name)
 
     def no_host_tools(cmd, *args, **kwargs):
         if isinstance(cmd, (list, tuple)) and cmd and Path(str(cmd[0])).name in _HOST_TOOLS:
@@ -83,6 +92,7 @@ def tripwire(int_paths: BoxPaths, monkeypatch):
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(sc, "system_exec", guarded_exec)
+    monkeypatch.setattr(sc, "system_pipe", guarded_pipe)
     monkeypatch.setattr(subprocess, "run", no_host_tools)
     return seen
 
@@ -204,12 +214,14 @@ class TestV0916Regression:
 
     def test_pre_fix_decrypt_into_tmp_is_caught(self, int_paths, tripwire) -> None:
         snapshot = self._snapshot(int_paths)
-        execs_before = len(tripwire)
-        # The pre-fix code path, verbatim: decrypt into a /tmp temp dir.
+        # age now reads and writes descriptors (FILES-01): a /tmp output
+        # never reaches the container, and the plaintext is right.
         with tempfile.TemporaryDirectory() as tmpdir:
-            with pytest.raises(BackupError, match="outside the system container's mounts"):
-                decrypt_file(snapshot, Path(tmpdir) / "test-restore.tar.gz", int_paths)
-            # Handed to the container untranslated, the tripwire stops it.
+            decrypt_file(snapshot, Path(tmpdir) / "test-restore.tar.gz", int_paths)
+            assert (Path(tmpdir) / "test-restore.tar.gz").read_bytes() == b"snapshot payload"
+            assert tripwire[-1] == ["age", "--decrypt", "-i", "/config/backup.key"]
+            execs_before = len(tripwire)
+            # A path handed to the container untranslated, the tripwire stops it.
             with pytest.raises(AssertionError, match="tripwire"):
                 sc.system_exec(["age", "--decrypt", "-i", "/config/backup.key",
                                 "-o", f"{tmpdir}/out", "/projects/x.tar.gz.age"])

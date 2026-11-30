@@ -1,9 +1,9 @@
 """Test double for the boxmunge-system container.
 
-Path translation and the connect() checks run for real; only the two docker
-calls (`docker inspect` and `docker exec`) are replaced. The fake exec maps
-container paths back onto the host tree, so a stand-in for age can write its
-output file exactly where the real container would.
+Path translation and the connect() checks run for real; only the docker
+calls (`docker inspect`, `docker exec` and the piped `docker exec -i`) are
+replaced. A piped command's handler gets the descriptors age would read and
+write; host_path maps container paths back onto the host tree.
 """
 
 import os
@@ -55,11 +55,22 @@ def host_path(paths: BoxPaths, container: str) -> Path:
     raise AssertionError(f"{container} is not under a system container mount")
 
 
+def read_fd(fd: int) -> bytes:
+    """Everything left on a descriptor, as a piped tool would read it."""
+    chunks = []
+    while chunk := os.read(fd, 1 << 16):
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def fake_age(paths: BoxPaths, payload: bytes = b"plaintext snapshot") -> Callable:
-    """Handler that writes `payload` to age's -o target (via the host tree)."""
-    def handle(cmd: list[str]) -> subprocess.CompletedProcess:
-        if "-o" in cmd:
-            host_path(paths, cmd[cmd.index("-o") + 1]).write_bytes(payload)
+    """Handler for age piped through descriptors: reads its input, writes
+    `payload` as its output."""
+    def handle(cmd: list[str], stdin: int | None = None,
+               stdout: int | None = None) -> subprocess.CompletedProcess:
+        if stdout is not None:
+            read_fd(stdin)
+            os.write(stdout, payload)
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
     return handle
 
@@ -80,9 +91,15 @@ class FakeSystemContainer:
         self.calls.append(list(cmd))
         return self.handler(cmd)
 
+    def _pipe(self, cmd: list[str], *, stdin: int, stdout: int, timeout: int = 0,
+              name: str = "") -> None:
+        self.calls.append(list(cmd))
+        self.handler(cmd, stdin=stdin, stdout=stdout)
+
     def install(self, monkeypatch: pytest.MonkeyPatch) -> "FakeSystemContainer":
         monkeypatch.setattr(sc, "_inspect", self._inspect)
         monkeypatch.setattr(sc, "system_exec", self._exec)
+        monkeypatch.setattr(sc, "system_pipe", self._pipe)
         return self
 
 

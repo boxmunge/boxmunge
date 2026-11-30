@@ -11,6 +11,7 @@ back to the host, so temp files must live under the project directory.
 from __future__ import annotations
 
 import gzip
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -18,7 +19,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.deploy_helpers import mark_deployed
-from tests.fake_system_container import FakeSystemContainer
+from tests.fake_system_container import FakeSystemContainer, read_fd
 
 from boxmunge.commands.backup_cmd import list_snapshots
 from boxmunge.commands.restore import run_restore
@@ -76,16 +77,17 @@ class Box:
         assert container_path.startswith("/projects/"), container_path
         return self.paths.projects / container_path.removeprefix("/projects/")
 
-    def age(self, cmd: list[str], **_kw) -> subprocess.CompletedProcess:
-        out = self._host(cmd[cmd.index("-o") + 1])
+    def age(self, cmd: list[str], stdin=None, stdout=None) -> subprocess.CompletedProcess:
+        """age piped through descriptors (backup._open_for_age)."""
+        read_fd(stdin)
         if "--decrypt" in cmd:
             self.events.append("decrypt")
             if self.decrypt_error:
                 raise self.decrypt_error
-            out.write_bytes(self.plaintext)
+            os.write(stdout, self.plaintext)
         else:
             self.events.append("encrypt")
-            out.write_bytes(b"encrypted safety snapshot")
+            os.write(stdout, b"encrypted safety snapshot")
         return subprocess.CompletedProcess(cmd, 0)
 
     def dump_run(self, cmd, cwd=None, stdout=None, **_kw):
