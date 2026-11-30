@@ -85,18 +85,15 @@ class Approval:
 @dataclass(frozen=True)
 class Seen:
     """A digest a probe saw the tag name: first at `first_seen`, most
-    recently at `last_seen` (the same probe when it was seen once; omitted,
-    it is `first_seen`)."""
+    recently at `last_seen` (the same time when it was seen once)."""
 
     digest: str
     first_seen: datetime
-    last_seen: datetime = None  # type: ignore[assignment]
+    last_seen: datetime
 
     def __post_init__(self) -> None:
         _digest(self.digest, "seen digest")
         utc_aware(self.first_seen, "first_seen")
-        if self.last_seen is None:
-            object.__setattr__(self, "last_seen", self.first_seen)
         utc_aware(self.last_seen, "last_seen")
         if self.last_seen < self.first_seen:
             raise ValueError(f"seen {self.digest}: last_seen is before first_seen")

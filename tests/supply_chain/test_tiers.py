@@ -17,7 +17,7 @@ A, B, C = ("sha256:" + c * 64 for c in "abc")
 def _entry(how="cooldown", *, approved=A, ref="postgres:16-alpine", seen=(), verified=None):
     return Entry(ref=ref, repository="docker.io/library/postgres",
                  approved=Approval(approved, how, T0) if approved else None,
-                 image_id=None, seen=(Seen(A, T0), *seen), last_failed=None,
+                 image_id=None, seen=(Seen(A, T0, T0), *seen), last_failed=None,
                  verified=verified)
 
 
@@ -100,31 +100,31 @@ def test_unidentified_is_untrusted_and_says_why() -> None:
 
 
 def test_soaking_reports_when_it_clears() -> None:
-    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1)),)))
+    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1), T0 + timedelta(hours=1)),)))
     assert result.tier is Tier.COOLDOWN and result.soak == "soaking"
     assert result.clears_at == T0 + timedelta(hours=24)
 
 
 def test_a_soaked_digest_is_soaked_and_shown_before_a_newer_soaking_one() -> None:
     named = Seen(B, T0 + timedelta(hours=1), T0 + timedelta(hours=29))
-    entry = _entry(seen=(named, Seen(C, T0 + timedelta(hours=29))))
+    entry = _entry(seen=(named, Seen(C, T0 + timedelta(hours=29), T0 + timedelta(hours=29))))
     result = _derive(entry, now=T0 + timedelta(hours=30))
     assert result.soak == "soaked"
     assert result.clears_at == T0 + timedelta(hours=24)
 
 
 def test_verified_still_shows_a_newer_digest_soaking() -> None:
-    result = _derive(_entry(verified=SIGNED, seen=(Seen(B, T0 + timedelta(hours=1)),)))
+    result = _derive(_entry(verified=SIGNED, seen=(Seen(B, T0 + timedelta(hours=1), T0 + timedelta(hours=1)),)))
     assert (result.tier, result.soak) == (Tier.VERIFIED, "soaking")
 
 
 def test_cooldown_off_has_no_soak() -> None:
-    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1)),)), hours=0)
+    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1), T0 + timedelta(hours=1)),)), hours=0)
     assert (result.soak, result.clears_at) == ("none", None)
 
 
 def test_a_held_service_with_a_digest_still_soaking_is_soaking_not_pending() -> None:
-    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1)),)), held="pinned")
+    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1), T0 + timedelta(hours=1)),)), held="pinned")
     assert (result.tier, result.soak, result.clears_at) == (
         Tier.PINNED, "soaking", T0 + timedelta(hours=24))
 
@@ -138,14 +138,14 @@ def test_a_held_service_with_a_soaked_digest_is_pending() -> None:
 def test_a_tag_that_moved_on_before_its_cooldown_shows_moved_on() -> None:
     """The tag names a digest that is neither soaking nor approved: the one
     it moved on from shows; a newer digest the tag names shows soaking."""
-    entry = _entry(seen=(Seen(B, T0 + timedelta(hours=1)),))
+    entry = _entry(seen=(Seen(B, T0 + timedelta(hours=1), T0 + timedelta(hours=1)),))
     assert _derive(entry, now=T0 + timedelta(hours=30)).soak == "moved_on"
-    entry = _entry(seen=(Seen(B, T0 + timedelta(hours=1)), Seen(C, T0 + timedelta(hours=29))))
+    entry = _entry(seen=(Seen(B, T0 + timedelta(hours=1), T0 + timedelta(hours=1)), Seen(C, T0 + timedelta(hours=29), T0 + timedelta(hours=29))))
     assert _derive(entry, now=T0 + timedelta(hours=30)).soak == "soaking"
 
 
 def test_a_held_service_with_a_newer_digest_and_the_cooldown_off_is_pending() -> None:
-    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1)),)), held="pinned", hours=0)
+    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1), T0 + timedelta(hours=1)),)), held="pinned", hours=0)
     assert (result.tier, result.soak, result.clears_at) == (Tier.PINNED, "pending", None)
     assert _derive(_entry(), held="pinned", hours=0).soak == "none"
 

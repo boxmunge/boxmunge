@@ -33,7 +33,7 @@ def _entry(repository: str = APP, *, approved: str | None = D_OLD,
     t0 = NOW - timedelta(days=5)
     return Entry(ref=repository.rsplit("/", 1)[-1] + ":1", repository=repository,
                  approved=Approval(approved, "deploy", t0) if approved else None,
-                 image_id=IMAGE, seen=(Seen(D_OLD, t0), *seen), last_failed=None,
+                 image_id=IMAGE, seen=(Seen(D_OLD, t0, t0), *seen), last_failed=None,
                  verified=None)
 
 
@@ -88,7 +88,7 @@ def test_trust_verifies_records_and_marks_the_approved_digest(paths, cosign, cap
 def test_trust_verifies_the_newest_seen_digest_of_a_service_not_yet_identified(
         paths, cosign) -> None:
     calls, _ = cosign
-    _ledger(paths, web=_entry(approved=None, seen=(Seen(D_NEW, NOW - timedelta(hours=1)),)))
+    _ledger(paths, web=_entry(approved=None, seen=(Seen(D_NEW, NOW - timedelta(hours=1), NOW - timedelta(hours=1)),)))
     assert _trust(paths) == 0
     assert calls == [f"{APP}@{D_NEW}"]
     assert read_ledger(paths, "myapp").services["web"].verified is None   # nothing approved
@@ -274,7 +274,7 @@ def _base_verified_by(paths, target: str, decision_id: str, source: str) -> None
     def applied(ledger: Ledger) -> Ledger:
         base = Entry(ref="ghcr.io/example/base:1", repository="ghcr.io/example/base",
                      approved=Approval(D_NEW, "verified", NOW), image_id=None,
-                     seen=(Seen(D_NEW, NOW),), last_failed=None,
+                     seen=(Seen(D_NEW, NOW, NOW),), last_failed=None,
                      verified=Verification(D_NEW, "Example", NOW, source, decision_id))
         return replace(ledger, bases={"app": {base.ref: base}})
     update_ledger(paths, target, applied)

@@ -25,7 +25,7 @@ def _call(paths, name, params=None):
 def _identify_shop(paths) -> None:
     entry = Entry(ref="nginx:1.27", repository="docker.io/library/nginx",
                   approved=Approval(A, "deploy", NOW - timedelta(days=1)), image_id=None,
-                  seen=(Seen(A, NOW - timedelta(days=1)),), last_failed=None, verified=None)
+                  seen=(Seen(A, NOW - timedelta(days=1), NOW - timedelta(days=1)),), last_failed=None, verified=None)
     update_ledger(paths, "shop", lambda _: Ledger("shop", {"web": entry}, {}))
 
 

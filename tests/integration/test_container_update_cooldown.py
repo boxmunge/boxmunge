@@ -84,7 +84,7 @@ def deploy_approved(paths: BoxPaths, project: str, files: dict[str, str],
         entries[service] = Entry(
             ref=ref, repository=repository, approved=Approval(digest, "deploy", then),
             image_id=_docker("image", "inspect", "-f", "{{.Id}}", f"{repository}@{digest}"),
-            seen=(Seen(digest, then),), last_failed=None, verified=None)
+            seen=(Seen(digest, then, then),), last_failed=None, verified=None)
         digests[service] = digest
     update_ledger(paths, project, lambda _: Ledger(project, entries, {}))
     manifest = yaml.safe_load((paths.project_dir(project) / "manifest.yml").read_text())

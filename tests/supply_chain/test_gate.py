@@ -43,7 +43,7 @@ def signs(*digests: str):
 def _entry(approved=D1, seen=((D1, T0 - 10 * DAY),), last_failed=None, how="deploy") -> Entry:
     return Entry(ref="postgres:16", repository=REPO,
                  approved=Approval(approved, how, T0 - 10 * DAY) if approved else None,
-                 image_id=OLD_ID, seen=tuple(Seen(d, t) for d, t in seen),
+                 image_id=OLD_ID, seen=tuple(Seen(d, t, t) for d, t in seen),
                  last_failed=last_failed, verified=None)
 
 
@@ -68,7 +68,7 @@ def test_new_digest_soaks_then_applies_next_night() -> None:
     (step,) = steps
     assert step.kind is StepKind.SOAKING and step.digest == D2
     assert step.clears_at == T0 + DAY - timedelta(hours=1)
-    assert ledger.services["db"].seen[-1] == Seen(D2, T0)
+    assert ledger.services["db"].seen[-1] == Seen(D2, T0, T0)
     assert to_apply(steps) == {}
 
     _, steps = _plan(ledger, now=T0 + DAY)
@@ -186,7 +186,7 @@ def test_unidentified_mismatch_becomes_seen_not_applied() -> None:
     ledger, steps = _plan(_ledger(db=_entry(approved=None, seen=())), pull=lambda ref: NEW_ID)
     assert steps[0].kind is StepKind.SOAKING
     entry = ledger.services["db"]
-    assert entry.approved is None and entry.seen == (Seen(D2, T0),)
+    assert entry.approved is None and entry.seen == (Seen(D2, T0, T0),)
 
 
 def test_service_absent_from_the_ledger_gets_an_entry() -> None:
@@ -372,8 +372,8 @@ def test_a_digest_named_only_around_one_probe_is_never_applied() -> None:
     night 2: nothing applies, M neither, and the step says why."""
     x, m, g = ("sha256:" + c * 64 for c in "789")
     entry = _entry(seen=((D1, T0 - 10 * DAY),))
-    entry = replace(entry, seen=(Seen(D1, T0 - 10 * DAY, T0 - 3 * DAY), Seen(x, T0 - 2 * DAY),
-                                 Seen(m, T0 - DAY)))
+    entry = replace(entry, seen=(Seen(D1, T0 - 10 * DAY, T0 - 3 * DAY), Seen(x, T0 - 2 * DAY, T0 - 2 * DAY),
+                                 Seen(m, T0 - DAY, T0 - DAY)))
     _, steps = _plan(_ledger(db=entry), probed=g)
     (step,) = steps
     assert step.kind is StepKind.SOAKING and step.digest == g and to_apply(steps) == {}

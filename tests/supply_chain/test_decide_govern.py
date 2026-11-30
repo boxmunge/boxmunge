@@ -34,7 +34,7 @@ from tests.supply_chain.test_decide import (  # noqa: F401 - box is a fixture
 
 PG_REPO = "docker.io/library/postgres"
 RUNNING = "sha256:" + "e" * 64
-SOAKING = Seen(D_NEW, NOW - timedelta(hours=2))      # clears 2026-12-04T00:10:00Z
+SOAKING = Seen(D_NEW, NOW - timedelta(hours=2), NOW - timedelta(hours=2))      # clears 2026-12-04T00:10:00Z
 SOAKED = Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=1))  # named through it
 
 
@@ -67,7 +67,7 @@ def _tier(paths, service: str = "db") -> Tier:
 
 def test_skip_cooldown_records_decision_with_digests(paths, gbox, capsys) -> None:
     _ledger(paths, db=_entry((SOAKING,)),
-            cache=_entry((Seen(D_NEWER, NOW - timedelta(hours=1)),), ref=REDIS))
+            cache=_entry((Seen(D_NEWER, NOW - timedelta(hours=1), NOW - timedelta(hours=1)),), ref=REDIS))
     assert govern.skip_cooldown_locked(paths, NAME, None, "fix for CVE-2026-1", "operator") == 0
     decisions = read_decisions(paths, NAME)
     assert [(d.kind, d.service, d.digest, d.actor, d.reason) for d in decisions] == [
@@ -203,14 +203,14 @@ def test_following_the_alert_for_a_two_service_project(paths, gbox, quarantined,
     # A newer cache digest is seen later; the command is run again.
     update_ledger(paths, NAME, lambda ledger: replace(ledger, services={
         **ledger.services, "cache": replace(ledger.services["cache"], seen=(
-            *ledger.services["cache"].seen, Seen(D_NEWER, NOW - timedelta(minutes=5))))}))
+            *ledger.services["cache"].seen, Seen(D_NEWER, NOW - timedelta(minutes=5), NOW - timedelta(minutes=5))))}))
     assert govern.skip_cooldown_locked(paths, NAME, None, "newer fix", "operator") == 0
     assert read_ledger(paths, NAME).services["cache"].approved.digest == D_NEWER
     # A running container on another image is drift, quarantine or not.
     fake_containers.run(NAME, "db", IMAGE, name="myapp-db-2")
     update_ledger(paths, NAME, lambda ledger: replace(ledger, services={
         **ledger.services, "db": replace(ledger.services["db"], seen=(
-            *ledger.services["db"].seen, Seen(D_NEWER, NOW - timedelta(minutes=5))))}))
+            *ledger.services["db"].seen, Seen(D_NEWER, NOW - timedelta(minutes=5), NOW - timedelta(minutes=5))))}))
     assert govern.skip_cooldown_locked(paths, NAME, "db", "again", "operator") == 1
     assert "myapp-db-2" in capsys.readouterr().err
 

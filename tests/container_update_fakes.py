@@ -80,7 +80,7 @@ class DigestDocker:
         entries = {
             svc: Entry(ref=ref, repository=parse_image_ref(ref).repository,
                        approved=Approval(digest(1), "deploy", T0 - 10 * DAY),
-                       image_id=image_id(1), seen=(Seen(digest(1), T0 - 10 * DAY),),
+                       image_id=image_id(1), seen=(Seen(digest(1), T0 - 10 * DAY, T0 - 10 * DAY),),
                        last_failed=None, verified=None)
             for svc, ref in self.services.items()}
         update_ledger(self.paths, self.project,
