@@ -9,8 +9,9 @@ import pytest
 
 from boxmunge.state import StateError
 from boxmunge.supply_chain.decisions import (
-    Decision, Identity, add_decision, pinned_services, read_decisions, remove_decision,
+    Decision, add_decision, pinned_services, read_decisions, remove_decision,
 )
+from boxmunge.supply_chain.verify import Identity
 
 T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
 D1 = "sha256:" + "a" * 64
@@ -83,6 +84,21 @@ def test_decision_file_corrupt_is_state_error(paths) -> None:
     paths.supply_chain_decisions("demo").write_text(json.dumps(doc))
     with pytest.raises(StateError, match="decisions"):
         read_decisions(paths, "demo")
+
+
+@pytest.mark.parametrize("subject_regexp", [
+    "^https://github.com/example/app/",      # unanchored: no final $
+    r"^(?=https://)github\.com/x$",          # a lookahead: not RE2
+    r"^https://github\.com/(a)\1$",          # a backreference: not RE2
+])
+def test_a_stored_identity_cosign_cannot_check_is_state_error(paths, subject_regexp) -> None:
+    add_decision(paths, "myapp", _trust())
+    path = paths.supply_chain_decisions("myapp")
+    doc = json.loads(path.read_text())
+    doc["decisions"][0]["identity"]["subject_regexp"] = subject_regexp
+    path.write_text(json.dumps(doc))
+    with pytest.raises(StateError, match=str(path)):
+        read_decisions(paths, "myapp")
 
 
 def test_a_decision_of_another_project_is_refused(paths) -> None:

@@ -18,9 +18,13 @@ behaviour, and so a cosign bump that changes it fails here first:
 - With SIGSTORE_NO_CACHE=true cosign verifies with the read-only root, and
   in fact without reading it at all: the trust anchor is the root embedded
   in the (hash-pinned) cosign binary, refreshed from the TUF CDN each time.
+- With SIGSTORE_NO_CACHE=true and the TUF CDN unreachable, cosign fails
+  closed, before it asks the registry anything. Task 20's ruling (verify
+  with SIGSTORE_NO_CACHE=true, no TUF root on disk) rests on this one.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import stat
 import subprocess
@@ -32,7 +36,7 @@ import pytest
 from boxmunge.supply_chain.verify import COSIGN, VerifyError, verify_image
 from tests.integration.conftest import REQUIRE_INTEGRATION, skip_no_docker
 from tests.integration.sigstore_cases import (
-    CHILD_PATH, DISTROLESS, REPOSITORY, initialise_tuf_root,
+    CHILD_PATH, DISTROLESS, REPOSITORY, initialise_tuf_root, require_cosign,
 )
 from tests.integration.sigstore_cases import current_digest as _current_digest
 
@@ -123,3 +127,23 @@ def test_no_cache_verifies_without_reading_the_root(current_digest, read_only_ro
         assert not root.exists()
     print(f"SIGSTORE_NO_CACHE with {which}: exit 0; stderr: {result.stderr.strip()[:400]}")
 
+
+
+def test_no_cache_fails_closed_when_tuf_is_unreachable(tmp_path):
+    """No live CDN or registry needed: every request goes to a dead proxy,
+    so cosign cannot fetch the TUF root chain and must refuse."""
+    require_cosign()
+    home = tmp_path / "home"
+    home.mkdir()
+    dead = "http://127.0.0.1:9"
+    env = {"PATH": CHILD_PATH, "TUF_ROOT": str(home), "HOME": str(home),
+           "SIGSTORE_NO_CACHE": "true",
+           "HTTPS_PROXY": dead, "https_proxy": dead, "HTTP_PROXY": dead, "http_proxy": dead}
+    result = subprocess.run(
+        [COSIGN, "verify", "--certificate-oidc-issuer", DISTROLESS.issuer,
+         "--certificate-identity-regexp", DISTROLESS.subject_regexp,
+         f"{REPOSITORY}@sha256:{'a' * 64}"],
+        capture_output=True, text=True, timeout=120, check=False, env=env)
+    assert result.returncode != 0, result.stdout
+    assert re.search(r"tuf.*root\.json", result.stderr, re.IGNORECASE), result.stderr
+    assert not any(home.iterdir()), "cosign wrote TUF state despite SIGSTORE_NO_CACHE"

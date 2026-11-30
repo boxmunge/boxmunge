@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from boxmunge.supply_chain import publishers
 from boxmunge.supply_chain.decisions import Decision, add_decision
 from boxmunge.supply_chain.publishers import Publisher, baseline, parse_baseline, publishers_for
 from boxmunge.supply_chain.verify import Identity
@@ -101,3 +102,23 @@ def test_malformed_baseline_raises(text, match) -> None:
 
 def test_empty_baseline_parses() -> None:
     assert parse_baseline("publishers: []\n") == ()
+
+
+def test_lookup_refuses_a_project_that_is_not_a_string(paths) -> None:
+    with pytest.raises(ValueError, match="project None"):
+        publishers_for(paths, None, "gcr.io/distroless/static-debian13")
+
+
+@pytest.mark.parametrize("name, match", [
+    ("no-such-baseline.yml", "missing or malformed"),
+    ("__init__.py", "missing or malformed"),
+])
+def test_a_missing_or_malformed_shipped_baseline_raises_on_use(monkeypatch, paths,
+                                                              name, match) -> None:
+    monkeypatch.setattr(publishers, "BASELINE_FILE", name)
+    monkeypatch.setattr(publishers, "_baseline", None)
+    for _ in range(2):  # strict every time, never cached as empty
+        with pytest.raises(ValueError, match=match):
+            baseline()
+    with pytest.raises(ValueError, match="shipped publisher baseline"):
+        publishers_for(paths, "myapp", "gcr.io/distroless/static-debian13")

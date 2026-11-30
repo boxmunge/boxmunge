@@ -2,8 +2,9 @@
 """Which signing identities may vouch for a repository.
 
 Three sources, unioned in this order: the baseline boxmunge ships
-(`publisher-baseline.yml`, package data, loaded once at import so a
-malformed file fails loudly at once), the host's `trust` decisions, and the
+(`publisher-baseline.yml`, package data, parsed strictly on first use and
+cached; a missing or malformed file raises ValueError, which a caller
+reports as an ERROR line), the host's `trust` decisions, and the
 project's own `trust` decisions (supply_chain.decisions). A publisher
 applies to a repository when its identity's `match_prefix` covers it.
 
@@ -68,15 +69,22 @@ def _load_baseline() -> tuple[Publisher, ...]:
     resource = files("boxmunge.supply_chain").joinpath(BASELINE_FILE)
     try:
         return parse_baseline(resource.read_text(encoding="utf-8"))
-    except (ValueError, yaml.YAMLError) as e:
-        raise ValueError(f"the shipped {BASELINE_FILE} is malformed: {e}") from e
+    except (OSError, UnicodeDecodeError, ValueError, yaml.YAMLError) as e:
+        raise ValueError(f"the shipped publisher baseline {BASELINE_FILE} is missing or "
+                         f"malformed: {e}. Reinstall boxmunge") from e
 
 
-_BASELINE = _load_baseline()
+_baseline: tuple[Publisher, ...] | None = None
 
 
 def baseline() -> tuple[Publisher, ...]:
-    return _BASELINE
+    """The shipped baseline, parsed strictly on first use and then cached.
+    Raises ValueError, every time until it loads, for a missing or
+    malformed file."""
+    global _baseline
+    if _baseline is None:
+        _baseline = _load_baseline()
+    return _baseline
 
 
 def _trusted(paths: BoxPaths, project: str | None) -> tuple[Publisher, ...]:
@@ -89,8 +97,11 @@ def _trusted(paths: BoxPaths, project: str | None) -> tuple[Publisher, ...]:
 def publishers_for(paths: BoxPaths, project: str, repository: str) -> tuple[Publisher, ...]:
     """The publishers whose identity covers canonical `repository` for
     `project`: baseline, then host trust, then that project's trust. Raises
-    ValueError for a repository that is not canonical, and StateError (from
+    ValueError for a project that is not a string, a repository that is not
+    canonical, or a missing or malformed baseline, and StateError (from
     supply_chain.decisions) for a decisions file that cannot be used."""
+    if not isinstance(project, str):
+        raise ValueError(f"cannot look up publishers for project {project!r}: not a name")
     check_repository(repository, "cannot look up publishers for")
-    candidates = (*_BASELINE, *_trusted(paths, None), *_trusted(paths, project))
+    candidates = (*baseline(), *_trusted(paths, None), *_trusted(paths, project))
     return tuple(p for p in candidates if p.identity.covers(repository))
