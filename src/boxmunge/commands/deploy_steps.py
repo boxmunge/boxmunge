@@ -49,6 +49,12 @@ def record_deploy_state(
     Then the image pins of the release before are cleared
     (clear_release_overrides), in the same step as the approval: from here
     on a start runs the approved digests, not a pin.
+
+    The state is written before the ledger. If the ledger write then fails
+    (it raises: StateError, OSError), the state names this release while
+    the ledger still approves the one before, so the next restart is
+    refused by the digest check, naming the redeploy, which records both
+    again. Nothing runs digests the box did not approve.
     """
     state_path = paths.project_deploy_state(project_name)
     current = read_state(state_path)

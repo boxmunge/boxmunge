@@ -38,7 +38,7 @@ from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_registry import read_registry
 from boxmunge.state import StateError
 from boxmunge.supply_chain.decisions import pinned_services
-from boxmunge.supply_chain.ledger import Entry, Ledger, read_ledger
+from boxmunge.supply_chain.ledger import Entry, Ledger, Untracked, read_ledger
 from boxmunge.supply_chain.settings import cooldown_hours, cooldown_problem
 from boxmunge.supply_chain.tiers import ServiceTier, Tier, derive
 from boxmunge.supply_chain.timestamps import to_z
@@ -59,6 +59,8 @@ class Row:
     entry: Entry | None
     tier: ServiceTier
     declared: bool
+    # The bases its last release could not pin: each shown untrusted.
+    untracked: tuple[Untracked, ...] = ()
 
 
 def load_supply_chain_config(paths: BoxPaths) -> dict[str, Any]:
@@ -83,7 +85,8 @@ def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
           now: datetime) -> tuple[Row, ...]:
     declared = set(declared)
     rows = []
-    for service in sorted(declared | set(ledger.services) | set(ledger.bases) | set(patched)):
+    for service in sorted(declared | set(ledger.services) | set(ledger.bases)
+                          | set(ledger.untracked) | set(patched)):
         entry = ledger.services.get(service)
         if service in patched:
             bases: Mapping[str, Entry | None] = (
@@ -91,7 +94,8 @@ def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
         else:
             bases = ledger.bases.get(service, {})
         try:
-            tier = derive(service, entry, build=service in ledger.bases,
+            tier = derive(service, entry,
+                          build=service in ledger.bases or service in ledger.untracked,
                           patched=service in patched, hours=settings.hours,
                           held=service in settings.held,
                           updates_enabled=settings.updates_enabled, drift=False, now=now,
@@ -99,7 +103,8 @@ def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
         except ValueError as e:
             raise StateError(f"{paths.supply_chain_ledger(ledger.target)}: {service}: "
                              f"{e}") from e
-        rows.append(Row(ledger.target, entry, tier, service in declared))
+        rows.append(Row(ledger.target, entry, tier, service in declared,
+                        ledger.untracked.get(service, ())))
     return tuple(rows)
 
 
@@ -172,8 +177,18 @@ def service_json(row: Row) -> dict[str, Any]:
         "approved_digest": approved.digest if approved is not None else None,
         "approved_how": approved.how if approved is not None else None,
         "last_failed": e.last_failed if e is not None else None,
-        "base_tiers": [{"ref": ref, "tier": tier.value} for ref, tier in t.base_tiers.items()],
+        "base_tiers": _base_tiers(row),
     }
+
+
+def _base_tiers(row: Row) -> list[dict[str, Any]]:
+    """Each base's tier; a base the release could not pin is untrusted,
+    "base not tracked", in place of any entry its ref still has."""
+    untracked = {u.from_ref for u in row.untracked}
+    return ([{"ref": ref, "tier": tier.value, "why": None}
+             for ref, tier in row.tier.base_tiers.items() if ref not in untracked]
+            + [{"ref": u.from_ref, "tier": Tier.UNTRUSTED.value,
+                "why": f"base not tracked: {u.why}"} for u in row.untracked])
 
 
 def target_json(target: str, rows: Iterable[Row]) -> dict[str, Any]:

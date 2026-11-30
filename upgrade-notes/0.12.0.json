@@ -251,10 +251,10 @@
    "id": "0.12.0-images-run-by-digest",
    "scope": "project",
    "when": "after",
-   "kind": "fact",
-   "title": "Deploys record the digests they run, and every start runs exactly those",
-   "change": "From 0.12, prod-deploy, promote and rollback record the registry digest of every image the release runs, and of each build service's FROM bases, as approved in state/supply-chain/ledger/<project>.json. The generated overlay runs each registry service as <repository>@<digest> and builds each build service on its recorded bases, and every later start runs those digests. A deploy is never held by the cooldown, a first deploy included. A redeploy still pulls only missing images, so it never fetches a moved tag.\nA deploy is refused when a local image has no registry digest for its repository (it was loaded with docker load, or built under a registry name): run 'docker pull <image>', then deploy again. A FROM the box cannot pin (a build ARG with no value, a remote build context, a base built from the local image store under --no-pull, rollback or build.pull: false) is a WARNING, 'base not tracked', and the build resolves that base itself.",
-   "verify": "After the next deploy of the project, its output has no 'base not tracked' WARNING you did not expect, and a restart of the project succeeds.",
+   "kind": "recommended",
+   "title": "Deploys record the digests they run; an image with no registry digest is refused",
+   "change": "From 0.12, prod-deploy, promote and rollback record the registry digest of every image the release runs, and of each build's FROM bases, as approved in state/supply-chain/ledger/<project>.json, and every later start runs exactly those. A deploy is never held by the cooldown, a first deploy included, and a redeploy still pulls only missing images.\nNew refusal: a deploy of a service whose local image has no registry digest for its repository (loaded with docker load, or built on the box and tagged with a registry name) stops before anything starts. Before the next deploy of such a project, run 'docker pull <image>' for that image, or push it to a registry and name it from there; for a base only this box has, set build: {pull: false}.\nA FROM the box cannot pin (a build ARG with no value, a remote context, a base built from the local image store) is a WARNING, 'base not tracked', and shows untrusted in 'security <project>'.",
+   "verify": "The next deploy of the project succeeds with no 'base not tracked' WARNING you did not expect, and 'security <project>' shows each service's approved digest.",
    "files": [
     "compose.yml",
     "Dockerfile"

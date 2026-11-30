@@ -402,6 +402,13 @@ in staging and approves nothing; the `promote` that follows resolves and approve
   ARG that has no value in the build (`FROM ${BASE}` without a default or a `build.args` value),
   a remote build context, or a base built from the local image store (`--no-pull`, a `rollback`,
   or `build: {pull: false}`): a pin would make the build fetch it from its registry.
+  The ledger keeps the list (`untracked`), and `security <project>` shows each such base as an
+  untrusted base, "base not tracked", with the reason. A base built from the local image store
+  keeps the entry an earlier deploy recorded for it. A `FROM` that names one of the build's own
+  `build.additional_contexts` is that context: a `docker-image://<image>@<digest>` one is recorded
+  as the release's own digest (`compose`), any other kind (`service:`, a directory, a URL) is not
+  tracked. A pinned build that builds on a not-tracked one through a `service:` context is built
+  with it, with `--pull`.
 - Every later start of the project (a restart, `resume`, an upgrade) runs those approved digests,
   and refuses an overlay that does not.
 

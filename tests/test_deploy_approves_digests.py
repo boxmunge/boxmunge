@@ -192,3 +192,31 @@ def test_redeploy_does_not_fetch_a_moved_tag(paths, monkeypatch) -> None:
     (pull,) = calls
     assert pull[-5:] == ["pull", "--ignore-buildable", "--policy", "missing", "web"]
     assert digests.images == {"web": (NGINX, _d(1))} and rendered == [digests]
+
+
+def test_a_rollback_switch_runs_the_digests_its_restore_started(paths, monkeypatch) -> None:
+    """The restore started the release on its own resolution; the switch
+    runs and records that one, not a second resolution's."""
+    from boxmunge.commands import rollback
+    from boxmunge.commands.release_config import ReleaseDecision
+    restored = ReleaseDigests({"web": (NGINX, _d(1))}, {}, {"web": "nginx"}, {"web": _d(9)})
+    again = ReleaseDigests({"web": (NGINX, _d(2))}, {}, {"web": "nginx"}, {"web": _d(8)})
+    used: list = []
+    monkeypatch.setattr(rollback, "decide_release_users",
+                        lambda *a, **k: ReleaseDecision({}, again))
+    monkeypatch.setattr(rollback, "generate_release_config",
+                        lambda *a: used.append(("config", a[-1])))
+    monkeypatch.setattr(rollback, "replace_release",
+                        lambda *a, digests, **k: used.append(("switch", digests)) or 0)
+    monkeypatch.setattr(rollback, "run_pre_deploy_hook", lambda *a: 0)
+    monkeypatch.setattr(rollback, "advance", lambda paths, p, txn, phase: txn)
+    monkeypatch.setattr(rollback, "close_txn", lambda *a: None)
+
+    class Txn:
+        id = "t1"
+
+        def reached(self, phase: str) -> bool:
+            return False
+    target = rollback.RollbackTarget(ref="r1", snapshot="s", tree=None)
+    assert rollback.start_rolled_back(P, paths, {}, target, Txn(), restored=restored) == 0
+    assert used == [("config", restored), ("switch", restored)]

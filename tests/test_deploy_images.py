@@ -90,6 +90,26 @@ def test_a_build_whose_bases_are_pinned_runs_without_pull(paths, monkeypatch) ->
     assert calls[0][0][-2:] == ["build", "web"]
 
 
+def test_a_pinned_build_on_an_untracked_service_context_builds_with_it(paths,
+                                                                       monkeypatch) -> None:
+    """Building `web` builds its `service:` context `tool` too: tool's base
+    is not tracked, so both build together with --pull."""
+    calls = _calls(monkeypatch)
+    pdir = paths.project_dir("app")
+    _compose(paths, "services:\n  tool:\n    build: ./tool\n"
+                    "  web:\n    build:\n      context: ./web\n"
+                    "      additional_contexts: {tools: 'service:tool'}\n")
+    for svc, text in (("tool", "ARG BASE\nFROM ${BASE}\n"), ("web", "FROM python:3.13\n")):
+        (pdir / svc).mkdir()
+        (pdir / svc / "Dockerfile").write_text(text)
+    services = {n: {"build": {"context": str(pdir / n)}, "image": f"boxmunge.invalid/app/{n}"}
+                for n in ("tool", "web")}
+    di.build_and_pull(production_target(paths, "app"), services, pull=True,
+                      ledger=Ledger("app", {}, {}), rerun="x", render=lambda d: None,
+                      probe=lambda ref: "sha256:" + "5" * 64)
+    assert [c[0][-4:] for c in calls] == [["build", "--pull", "tool", "web"]]
+
+
 _UNREADABLE = ("Command failed: docker compose build --pull web\nfailed to solve: "
                "registry.example/base:1: failed to resolve source metadata for "
                "registry.example/base:1: failed to do request: dial tcp: i/o timeout")

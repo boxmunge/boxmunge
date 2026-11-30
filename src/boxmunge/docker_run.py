@@ -116,8 +116,12 @@ def run(
     check: bool = True,
     timeout: int = DEFAULT_TIMEOUT,
     input: str | None = None,
+    *,
+    text: bool = True,
 ) -> subprocess.CompletedProcess:
     """Run a command, optionally capturing stdout. Raises DockerError on failure.
+    `text=False` (captured only) keeps stdout and stderr as the bytes the
+    command wrote, for output that is hashed.
 
     stderr is always kept, so every DockerError for a failed or timed-out
     command ends with the tail of what the command printed there. `input`
@@ -125,9 +129,11 @@ def run(
     """
     if input is not None and not capture:
         raise ValueError("docker_run.run: input is only sent to a captured command")
+    if not text and (not capture or input is not None):
+        raise ValueError("docker_run.run: text=False is for a captured command with no input")
     try:
         if capture:
-            result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, input=input,
+            result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=text, input=input,
                                     check=False, timeout=timeout, env=docker_env())
         else:
             result = _run_streaming(cmd, cwd, timeout)

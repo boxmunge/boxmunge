@@ -37,26 +37,25 @@ def probe_digest(ref: str, *, timeout: int = PROBE_TIMEOUT_SECONDS) -> str:
     parse_image_ref(ref)
     cmd = ["docker", "buildx", "imagetools", "inspect", "--raw", ref]
     try:
-        result = docker_run.run(cmd, capture=True, check=False, timeout=timeout)
+        result = docker_run.run(cmd, capture=True, check=False, timeout=timeout, text=False)
     except (DockerError, OSError) as e:
         raise ProbeError(f"registry probe of {ref} failed: {e}") from e
     if result.returncode != 0:
-        stderr = (result.stderr or "").strip()[:_STDERR_KEPT]
+        stderr = (result.stderr or b"").decode("utf-8", "replace").strip()[:_STDERR_KEPT]
         raise ProbeError(f"registry probe of {ref} failed (exit {result.returncode}): "
                          f"{stderr or '(no stderr output)'}")
-    return _digest(ref, result.stdout or "")
+    return _digest(ref, result.stdout or b"")
 
 
-def _digest(ref: str, stdout: str) -> str:
-    """The digest of the manifest or index `stdout` holds, as the registry
-    sent it (imagetools prints the bytes unchanged)."""
+def _digest(ref: str, stdout: bytes) -> str:
+    """The digest of the manifest or index `stdout` holds: the sha256 of the
+    bytes the registry sent (imagetools prints them unchanged)."""
+    shown = stdout.decode("utf-8", "replace").strip()[:_STDERR_KEPT]
     try:
         manifest = json.loads(stdout)
-    except json.JSONDecodeError:
-        raise ProbeError(f"registry probe of {ref}: output is not JSON: "
-                         f"{stdout.strip()[:_STDERR_KEPT]!r}") from None
+    except ValueError:  # not JSON, or not in a JSON encoding
+        raise ProbeError(f"registry probe of {ref}: output is not JSON: {shown!r}") from None
     if not isinstance(manifest, dict) or not isinstance(manifest.get("mediaType", ""), str) \
             or not isinstance(manifest.get("schemaVersion"), int):
-        raise ProbeError(f"registry probe of {ref}: not a manifest or index: "
-                         f"{stdout.strip()[:_STDERR_KEPT]!r}")
-    return "sha256:" + hashlib.sha256(stdout.encode("utf-8")).hexdigest()
+        raise ProbeError(f"registry probe of {ref}: not a manifest or index: {shown!r}")
+    return "sha256:" + hashlib.sha256(stdout).hexdigest()

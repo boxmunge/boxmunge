@@ -221,7 +221,7 @@ def test_a_remote_context_is_reported_unresolved(tmp_path, monkeypatch) -> None:
       FromLine("alpine:$V", None, "the build ARG V has no value here")]),
 ])
 def test_dockerfile_bases(text, args, want) -> None:
-    assert dockerfile_bases(text, args) == want
+    assert dockerfile_bases(text, args, {}) == want
 
 
 def _entry(ref: str, repo: str, digest: str, how: str = "deploy") -> Entry:
@@ -254,3 +254,64 @@ def test_record_release_starts_afresh_when_the_ref_changes(paths) -> None:
         {"db": (PG, _d(4))}, {}, {"db": "postgres:17"}, {"db": _d(8)}), "promote", later)
     assert read_ledger(paths, P).services["db"] == Entry(
         "postgres:17", PG, Approval(_d(4), "promote", later), _d(8), (), None, None)
+
+
+def test_a_from_naming_its_own_service_context_is_not_probed(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {})
+    svc = _build(tmp_path, "FROM base\nRUN true\n",
+                 additional_contexts={"base": "service:base"})
+    got = _resolve(tmp_path, {"web": svc})
+    assert got.bases == {"web": {}} and got.unpinned_builds == {"web"}
+    (line,) = got.unresolved_bases
+    assert "FROM base is not tracked" in line and "service:base" in line
+
+
+def test_a_from_naming_its_own_digest_context_is_compose(tmp_path, monkeypatch, paths) -> None:
+    _store(monkeypatch, {})
+    context = f"docker-image://python@{_d(4)}"
+    svc = _build(tmp_path, "FROM python\n", additional_contexts=[f"python={context}"])
+    got = _resolve(tmp_path, {"web": svc})
+    assert got.bases == {"web": {"python": (PY, _d(4))}} and got.untracked == {"web": ()}
+    # Its own context builds it: the overlay adds none.
+    assert got.overlay()["bases"] == {}
+    rd.record_release(paths, P, got, "deploy", T0)
+    assert read_ledger(paths, P).bases["web"]["python"].approved.how == "compose"
+    # The ledger's render (a restart) names the same digest compose.yml does:
+    # not refused as a context compose.yml claims.
+    from boxmunge.compose_approved import apply_approved
+    services: dict = {}
+    apply_approved(services, {"web": {"build": {"context": ".", "additional_contexts": {
+        "python": context}}}}, {}, {"web": {"python": f"{PY}@{_d(4)}"}})
+    assert services["web"]["build"]["additional_contexts"] == {
+        "python": f"docker-image://{PY}@{_d(4)}"}
+
+
+def test_heredoc_bodies_are_not_instructions() -> None:
+    text = ("FROM python:3.13\nRUN <<EOF\nfrom pathlib import Path\nFROM nothing\nEOF\n"
+            "COPY <<-'END' /x\n\tfrom os import path\n\tEND\nFROM alpine:3.20\n")
+    assert dockerfile_bases(text, {}, {}) == [FromLine("python:3.13", "python:3.13"),
+                                              FromLine("alpine:3.20", "alpine:3.20")]
+
+
+def test_a_no_pull_digest_base_the_store_has_is_compose_without_a_context(
+        tmp_path, monkeypatch) -> None:
+    ref = f"python:3.13@{_d(4)}"
+    _store(monkeypatch, {ref: LocalImage(_d(9), (f"{PY}@{_d(4)}",))})
+    got = _resolve(tmp_path, {"web": _build(tmp_path, f"FROM {ref}\n")}, pull=False)
+    assert got.bases == {"web": {ref: (PY, _d(4))}} and got.written == {("web", ref)}
+    assert got.overlay()["bases"] == {} and got.untracked == {"web": ()}
+
+
+def test_untracked_bases_are_recorded_and_a_local_base_keeps_its_entry(paths) -> None:
+    from boxmunge.supply_chain.ledger import Untracked
+    seen = (Seen(_d(5), T0), Seen(_d(6), T0 + timedelta(hours=1)))
+    kept = Entry("python:3.13", PY, Approval(_d(5), "deploy", T0), None, seen, None, None)
+    update_ledger(paths, P, lambda _l: Ledger(P, {}, {"web": {"python:3.13": kept}}))
+    local = Untracked("python:3.13", "the build takes it from this box's local image store")
+    arg = Untracked("${BASE}", "the build ARG BASE has no value here")
+    rd.record_release(paths, P, rd.ReleaseDigests(
+        {}, {"web": {}}, untracked={"web": (local, arg)},
+        local=frozenset({("web", "python:3.13")})), "deploy", T0 + timedelta(days=1))
+    ledger = read_ledger(paths, P)
+    assert ledger.bases == {"web": {"python:3.13": kept}}
+    assert ledger.untracked == {"web": (local, arg)}

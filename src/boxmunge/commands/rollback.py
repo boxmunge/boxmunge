@@ -338,17 +338,22 @@ def _roll_back_release(project_name: str, paths: BoxPaths, target: RollbackTarge
             return 1
         txn = advance(paths, project_name, txn, "installed")
     crash_point("rollback.installed")
+    restored: ReleaseDigests | None = None
     if not txn.reached("data_restored"):
-        if target.snapshot and not restore_rolled_back_data(
-                project_name, paths, manifest, target.snapshot, txn):
-            return 1
+        if target.snapshot:
+            restored = restore_rolled_back_data(project_name, paths, manifest,
+                                                target.snapshot, txn)
+            if restored is None:
+                return 1
         txn = advance(paths, project_name, txn, "data_restored")
     crash_point("rollback.data_restored")
-    return start_rolled_back(project_name, paths, manifest, target, txn)
+    return start_rolled_back(project_name, paths, manifest, target, txn, restored=restored)
 
 
 def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
-                              snapshot: str, txn: InstallTxn) -> bool:
+                              snapshot: str, txn: InstallTxn) -> ReleaseDigests | None:
+    """Restore the snapshot into the restored release; the digests its
+    restore started it on, or None (reported) when it failed."""
     # restore runs the restored release's compose; give it a matching
     # overlay, and record its files and mounts as a deploy does (it was
     # validated above), before restore checks and starts the backup
@@ -369,16 +374,20 @@ def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
                     record=True, deploying=True, txn=txn.id)
     except SecurityRegressionRefused as e:
         _guard_refused(project_name, paths, e)
-        return False
+        return None
     except (ComposeRefused, DeployRefused, DockerError, OSError, ValueError) as e:
         print(f"ERROR: {e}. Rerun 'rollback {project_name}' once the cause is fixed.",
               file=sys.stderr)
-        return False
-    return _restore_data(project_name, paths, snapshot, txn.id)
+        return None
+    return decision.digests if _restore_data(project_name, paths, snapshot, txn.id) else None
 
 
 def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
-                       target: RollbackTarget, txn: InstallTxn) -> int:
+                       target: RollbackTarget, txn: InstallTxn, *,
+                       restored: ReleaseDigests | None) -> int:
+    """Start the restored release. `restored`: the digests this run's data
+    restore started it on (None: no restore ran in this run); the switch
+    runs and approves those, so what production started is what is recorded."""
     print("\n--- Starting the previous release ---")
     if not txn.reached("switching"):
         if not txn.reached("hook_started"):
@@ -392,8 +401,9 @@ def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
     try:
         decision = decide_release_users(project_name, paths, manifest, "rollback",
                                         pull=False, carry_record=True)
+        digests = restored if restored is not None else decision.digests
         generate_release_config(project_name, paths, manifest, "rollback", decision.users,
-                                decision.digests)
+                                digests)
     except SecurityRegressionRefused as e:
         _guard_refused(project_name, paths, e)
         return 1
@@ -407,9 +417,9 @@ def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
     crash_point("rollback.switching")
     try:
         rc = replace_release(project_name, paths, manifest, target.ref, None,
-                             component="rollback", txn=txn.id, digests=decision.digests)
+                             component="rollback", txn=txn.id, digests=digests)
     except NotStarted:
-        _report_not_started(project_name, paths, target, txn, decision.digests)
+        _report_not_started(project_name, paths, target, txn, digests)
         return 1
     if rc == 0 and target.tree is not None:
         discard_previous_release(paths, project_name)

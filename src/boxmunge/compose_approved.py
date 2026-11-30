@@ -108,17 +108,33 @@ def _contexts(refs: Mapping[str, str], what: str) -> dict[str, str]:
 def _check_user_contexts(user_svc: dict[str, Any], contexts: dict[str, str],
                          what: str) -> None:
     """A base context compose.yml names itself is refused, not replaced:
-    the build would silently stop running what the user wrote."""
+    the build would silently stop running what the user wrote. One that
+    names the very digest approved (the release recorded it from that
+    context: supply_chain.release_digests) is the same context."""
     build = user_svc.get("build")
     own = build.get("additional_contexts") if isinstance(build, dict) else None
     if isinstance(own, list):
         own = dict(str(e).split("=", 1) if "=" in str(e) else (str(e), "") for e in own)
     if not isinstance(own, dict):
         return
-    claimed = sorted(set(own) & set(contexts))
+    claimed = sorted(name for name in set(own) & set(contexts)
+                     if not _same_image(own[name], contexts[name]))
     if claimed:
         name = claimed[0]
         raise ComposeError(
             f"{what}: compose.yml's build.additional_contexts already names {name!r} "
             f"({own[name]}), the base boxmunge pins to {contexts[name]}. Remove it from "
             f"compose.yml: the box runs the base it approved")
+
+
+def _same_image(own: Any, ours: str) -> bool:
+    """True when compose.yml's context value is the approved base itself."""
+    prefix = "docker-image://"
+    if not isinstance(own, str) or not own.startswith(prefix):
+        return False
+    try:
+        a = parse_image_ref(own.removeprefix(prefix))
+        b = parse_image_ref(ours.removeprefix(prefix))
+    except ValueError:
+        return False
+    return a.digest is not None and (a.repository, a.digest) == (b.repository, b.digest)

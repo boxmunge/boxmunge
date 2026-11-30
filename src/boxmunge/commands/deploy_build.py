@@ -6,8 +6,10 @@ release_digests: in a pulling deploy, each base's registry is asked for
 its tag's current digest, so a base image's fixes reach the release) and
 the overlay pins each as a BuildKit named context, so the build runs on
 exactly the base the ledger records and needs no --pull. Only a service
-with a base the overlay cannot pin (`unpinned`) is built with --pull in a
-pulling deploy: BuildKit then resolves that base's tag itself. A pull
+with a base the overlay cannot pin (`unpinned`), and each build that
+builds on one through a `service:` context (built with it, together), is
+built with --pull in a pulling deploy: BuildKit then resolves that base's
+tag itself. A pull
 never creates or moves a tag in the box's local image store: BuildKit
 keeps what it pulled in its own cache. A build without --pull resolves an
 unpinned base from the local image store, and asks the registry only for
@@ -97,6 +99,8 @@ def build_services(target: ReleaseTarget, builds: list[str], *, pull: bool,
     local_base_builds names, with --pull. A base that cannot be read fails
     the build: nothing falls back to the base the box has."""
     local = set(builds) & local_base_builds(target) if pull else set(builds)
+    if pull and unpinned:
+        unpinned = _with_dependents(target, unpinned)
     pulled = [b for b in builds if b not in local and b in unpinned]
     pinned = [b for b in builds if b not in local and b not in unpinned]
     if pinned:
@@ -113,6 +117,22 @@ def build_services(target: ReleaseTarget, builds: list[str], *, pull: bool,
               f"digests resolved for this release, and any base not tracked from this box's "
               f"image store...")
         _compose_build(target, sorted(local), pull=False)
+
+
+def _with_dependents(target: ReleaseTarget, unpinned: frozenset[str]) -> frozenset[str]:
+    """`unpinned` and every build that builds on one of them through a
+    `service:` additional context: building that one builds its context
+    too, which must then be the pulling build it is (a pinned build pulls
+    harmlessly: its named contexts hold its bases)."""
+    specs = _build_specs(target)
+    closed = set(unpinned)
+    grew = True
+    while grew:
+        more = {n for n, spec in specs.items() if n not in closed
+                and service_contexts(spec) & closed}
+        closed |= more
+        grew = bool(more)
+    return frozenset(closed)
 
 
 def _compose_build(target: ReleaseTarget, builds: list[str], *, pull: bool) -> None:
