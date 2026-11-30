@@ -1,4 +1,10 @@
-"""boxmunge add-git-project — create a project from a git repo."""
+"""boxmunge add-git-project — create a project from a git repo.
+
+It registers the project (project_registry) as its last step, as
+project-add does, so prod-deploy and stage take it: a project refused on
+the way is never registered, and a registration that fails says so and
+names project-add as the way to finish.
+"""
 from __future__ import annotations
 
 import sys
@@ -10,7 +16,8 @@ from boxmunge.identity import check_project_identity, register_project_identity
 from boxmunge.intake import scripts_problems
 from boxmunge.log import log_operation
 from boxmunge.manifest import load_manifest_as_written, validate_manifest, ManifestError
-from boxmunge.project_registry import check_new_name
+from boxmunge.project_registry import add_project, check_new_name, is_registered
+from boxmunge.state import StateError
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -23,7 +30,9 @@ def run_add_git_project(
     project_dir = paths.project_dir(name)
 
     if project_dir.exists() and (project_dir / "manifest.yml").exists():
-        print(f"ERROR: Project '{name}' already exists.", file=sys.stderr)
+        unregistered = ("" if is_registered(name, paths)
+                        else f" but is not registered; run: project-add {name}")
+        print(f"ERROR: Project '{name}' already exists{unregistered}.", file=sys.stderr)
         return 1
     try:
         check_new_name(name, paths)
@@ -86,6 +95,12 @@ def run_add_git_project(
         chown_tree_deploy(manifest_dst)
 
     register_project_identity(name, manifest_id, paths)
+    try:
+        add_project(name, paths)
+    except (ValueError, StateError, OSError) as e:
+        print(f"ERROR: Project '{name}' was created from {repo_url} but not registered: "
+              f"{e}\n  Fix that, then run: project-add {name}", file=sys.stderr)
+        return 1
 
     log_operation("add-git-project", f"Added git project from {repo_url}", paths, project=name)
     print(f"Project '{name}' created from {repo_url}.")
