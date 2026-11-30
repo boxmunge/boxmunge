@@ -671,6 +671,28 @@ the digest its Caddy runs. A release that moves Caddy to another tag approves th
 Then the seed writes the override. If it cannot (an unreadable ledger, say), the install fails
 with an `ERROR:` naming the file, and the Caddy already running keeps running.
 
+### Grandfathered digests
+
+Before the seed, every install and upgrade runs `boxmunge-server _supply-chain-grandfather` (as
+root). For each running registry service, Caddy's and every project's production, that its
+ledger has no entry for, it records the registry digest the running image carries as approved
+(`how: grandfather`; `how: compose` for a digest the compose file writes). Nothing is pulled,
+stopped or restarted, and an existing entry is never changed, so it is safe to run again. This is
+how an upgraded box keeps the Caddy digest it runs. Build services and autofix-patched images
+are not registry images and are skipped.
+
+A service whose image has no registry digest for its repository (loaded with `docker load`, or
+built on the box under a registry name) is recorded as not yet identified, and so is one with
+several digests and nothing to choose between them. That night's container-update identifies
+it. The command lists them. A target it cannot record (Docker cannot be asked, its ledger is
+corrupt, another operation holds the project's lock) is named in an `ERROR:` line, the others
+are still recorded, and the install notes the step as incomplete and carries on. To record it
+at once, fix the cause and run:
+
+```
+sudo boxmunge-server _supply-chain-grandfather
+```
+
 ---
 
 ## Reading Logs
@@ -1106,7 +1128,8 @@ project-delete myapp
 It lists what will go and asks first (`--yes` skips the prompt). In order, it removes the production
 and staging containers and the images boxmunge built for them, the Caddy site configs (then reloads
 Caddy), every piece of per-project state (health, deploy, pause and quarantine markers, CVE scan
-state, staging state, container-update state and alert records), and the project directory
+state, staging state, container-update state, alert records, and the supply-chain ledger, decisions
+and in-progress update record), and the project directory
 (including its local backups). It then removes the name from the allowlist. A project later created
 with the same name starts clean of that state, not paused or quarantined. Off-site copies made by
 `backup-sync` are kept, and so are the project's named Docker volumes: a project later created with

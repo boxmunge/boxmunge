@@ -418,6 +418,14 @@ Internal: approve the release floor <floor> (the bundle's
 caddy/floor/compose.yml) for Caddy when nothing is approved for its tag, then
 write caddy/compose.override.yml with the approved digest (install.sh, as
 root, before it starts Caddy).""",
+    "_supply-chain-grandfather": """\
+Usage: boxmunge _supply-chain-grandfather
+
+Internal: record the digest each running registry service (Caddy's and every
+project's) runs as approved, for each its ledger lacks (install.sh, as root,
+before the Caddy seed). Nothing is pulled, stopped or restarted. A service
+whose image has no registry digest stays not yet identified until that
+night's container-update.""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

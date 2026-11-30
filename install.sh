@@ -321,6 +321,26 @@ refresh_caddy() {
         "previous container, if any, keeps running. Start it as supervisor once the cause is" \
         "fixed: sudo ${CADDY_UP}"
 }
+
+# Grandfather (supply_chain.grandfather): the digest each running registry
+# service (Caddy's and every project's) runs is recorded as approved, for
+# each its ledger lacks, with this release's code, before the Caddy seed:
+# so an upgraded box keeps the Caddy digest it runs instead of moving to the
+# release floor. Nothing is pulled, stopped or restarted. A failure is noted,
+# never fatal: the containers run on, and that night's container-update
+# identifies what was not recorded.
+GRANDFATHER="boxmunge-server _supply-chain-grandfather"
+grandfather_digests() {
+    local venv
+    if venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \
+        && "${venv}/bin/boxmunge-server" _supply-chain-grandfather; then
+        return 0
+    fi
+    note_incomplete "the running digests were not all recorded as approved (see above);" \
+        "every container keeps running, and tonight's container-update identifies them." \
+        "To record them now, once the cause is fixed: sudo ${GRANDFATHER}"
+}
+grandfather_digests
 refresh_caddy
 
 # CrowdSec reads Caddy's stdout through Docker; verified after the restart.

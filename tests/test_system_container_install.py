@@ -161,13 +161,14 @@ def _function_body(name: str) -> str:
 
 
 def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
-            seed_rc: int = 0, caddy_exists: bool = True,
+            seed_rc: int = 0, grandfather_rc: int = 0, caddy_exists: bool = True,
             link_active: bool = True) -> subprocess.CompletedProcess:
     """Run the Caddy and boxmunge-system steps, a stand-in for the rest of
     the install, and the final check, as install.sh orders them. The Caddy
     container exists (unless not <caddy_exists>); its `up` exits <caddy_rc>.
     Slot a is live; each slot's boxmunge-server logs its call to `calls`
-    beside docker's, and exits <seed_rc>."""
+    beside docker's, and exits <grandfather_rc> for the grandfathering,
+    <seed_rc> for anything else."""
     (tmp / "bootstrap").mkdir()
     (tmp / "bootstrap" / "system-container.sh").write_text(f"exit {script_rc}\n")
     for name in ("installer-fingerprint.sh", "release-venv.sh"):
@@ -179,7 +180,9 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
     for slot in "ab":
         (tmp / "root" / f"env-{slot}" / "bin").mkdir(parents=True)
         _stub(tmp / "root" / f"env-{slot}" / "bin" / "boxmunge-server",
-              f'echo "env-{slot} $*" >> {calls}\nexit {seed_rc}\n')
+              f'echo "env-{slot} $*" >> {calls}\n'
+              f'[ "$1" = _supply-chain-grandfather ] && exit {grandfather_rc}\n'
+              f'exit {seed_rc}\n')
     if link_active:
         (tmp / "root" / "env-active").symlink_to(tmp / "root" / "env-a")
     stubs = tmp / "stubs"
@@ -199,10 +202,13 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
         'source "${SCRIPT_DIR}/bootstrap/release-venv.sh"\n'
         + CADDY_UP_LINE.search(INSTALL_SH).group(0)
         + _function_body("note_incomplete")
+        + GRANDFATHER_LINE.search(INSTALL_SH).group(0)
+        + _function_body("grandfather_digests")
         + _function_body("refresh_caddy")
         + _function_body("refresh_system_container")
         + _function_body("fail_if_incomplete")
-        + 'refresh_caddy\nrefresh_system_container\necho "rest of the install"\n'
+        + 'grandfather_digests\nrefresh_caddy\nrefresh_system_container\n'
+        + 'echo "rest of the install"\n'
         + 'fail_if_incomplete\necho "incomplete=[${INCOMPLETE}]"\n')
     return subprocess.run([shutil.which("bash"), str(script)], capture_output=True, text=True,
                           env={"PATH": f"{stubs}:/usr/bin:/bin"})
@@ -210,6 +216,7 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
 
 REBUILD = "sudo docker compose -f /opt/boxmunge/system/compose.yml up -d --build"
 CADDY_UP_LINE = re.compile(r'^CADDY_UP=".*"\n', re.M)
+GRANDFATHER_LINE = re.compile(r'^GRANDFATHER=".*"\n', re.M)
 
 
 def _fingerprint_kept(tmp: Path) -> bool:
@@ -297,6 +304,7 @@ def test_caddy_is_seeded_by_this_release_then_started_from_both_files(
     assert proc.returncode == 0, proc.stderr
     root = tmp_path / "root"
     assert (tmp_path / "calls").read_text().splitlines() == [
+        f"env-{slot} _supply-chain-grandfather",
         f"env-{slot} _supply-chain-caddy-seed {tmp_path}/caddy/floor/compose.yml",
         f"docker compose -f {root}/caddy/compose.yml -f {root}/caddy/compose.override.yml up -d",
     ]
@@ -326,6 +334,7 @@ def test_with_no_caddy_container_the_override_is_still_written(tmp_path: Path) -
     proc = _policy(tmp_path, from_shim=0, script_rc=0, caddy_exists=False)
     assert proc.returncode == 0, proc.stderr
     assert (tmp_path / "calls").read_text().splitlines() == [
+        "env-a _supply-chain-grandfather",
         f"env-a _supply-chain-caddy-seed {tmp_path}/caddy/floor/compose.yml"]
 
 
@@ -336,3 +345,36 @@ def test_caddy_is_refreshed_once_the_package_is_installed() -> None:
     refresh = INSTALL_SH.index("\nrefresh_caddy\n")
     crowdsec = INSTALL_SH.index('bootstrap/crowdsec-acquis.sh"')
     assert pip < refresh < crowdsec
+
+
+# --- Grandfather before the Caddy seed (supply_chain.grandfather) -------------
+
+def test_grandfathering_runs_after_the_package_install_and_before_the_caddy_seed() -> None:
+    """The release gate: the seed then finds Caddy's running digest approved
+    and keeps it, instead of moving an upgraded box's Caddy to the floor."""
+    pip = INSTALL_SH.index('--no-build-isolation "${SCRIPT_DIR}"')
+    calls = INSTALL_SH.index("\ngrandfather_digests\nrefresh_caddy\n")
+    assert pip < calls
+    assert INSTALL_SH.count("\ngrandfather_digests\n") == 1
+    # Before anything that restarts a service.
+    for later in ('bootstrap/crowdsec-acquis.sh"', "bootstrap/systemd-units.sh",
+                  "\nfail_if_incomplete\n"):
+        assert calls < INSTALL_SH.index(later), later
+
+
+@pytest.mark.parametrize("from_shim", [0, 1])
+def test_a_failed_grandfathering_is_noted_and_caddy_still_starts(
+        tmp_path: Path, from_shim: int) -> None:
+    """Never fatal at once (the shim would blocklist the release), never a
+    stopped Caddy: the seed and the start still run; tonight's
+    container-update identifies what was not recorded."""
+    proc = _policy(tmp_path, from_shim=from_shim, script_rc=0, grandfather_rc=1)
+    assert "rest of the install" in proc.stdout
+    assert proc.returncode == (0 if from_shim else 1), proc.stderr
+    assert "the running digests were not all recorded as approved" in proc.stderr
+    assert "sudo boxmunge-server _supply-chain-grandfather" in proc.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert [c.split(" ", 2)[1] for c in calls[:2]] == [
+        "_supply-chain-grandfather", "_supply-chain-caddy-seed"]
+    assert calls[2].startswith("docker compose ")
+    assert not _fingerprint_kept(tmp_path)
