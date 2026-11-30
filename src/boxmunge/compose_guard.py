@@ -327,7 +327,7 @@ def stale_containers(paths: BoxPaths, project_name: str, *, component: str,
 def compose_up_checked(
     paths: BoxPaths, project_name: str, *, component: str,
     compose_files: list[str] | None = None, staging: bool = False, record: bool = False,
-    deploying: bool = False,
+    deploying: bool = False, switching: bool = False,
     force_recreate: bool = False, services: list[str] | None = None, start: bool = True,
     txn: str | None = None, regenerated: bool = False,
     earlier: CheckedStart | None = None,
@@ -345,9 +345,13 @@ def compose_up_checked(
     back a platform name it lost first (compose_up_steps). A start
     whose image is missing is refused, naming it, and so is a production
     start whose pinned image is not the one its pin records
-    (image_pins.pinned_image_problem), or whose overlay does not run an
-    approved service at its approved digest
-    (supply_chain.start_check.digest_identity_problem). A running container whose
+    (image_pins.pinned_image_problem), or that does not run an approved
+    service at its approved digest
+    (supply_chain.start_check.digest_identity_problem). Both checks hold
+    every production start but a release switch: `switching` (a deploy's
+    start of the release it installs) or an install transaction (`txn`).
+    `deploying` (recreate every container, as resume does for stale ones)
+    is not a switch. A running container whose
     image the local image store no longer has is recreated
     (compose_up_steps). Raises ComposeRefused, compose_up_steps.ComposeUpFailed once
     the up has run, or DockerError before it."""
@@ -381,9 +385,9 @@ def compose_up_checked(
                        + f": a start runs only images a deploy built or pulled; run {redo}",
                        tampering=False)
     if not staging:
-        switching = deploying or txn is not None
+        switch = switching or txn is not None
         for check in (pinned_image_problem, digest_identity_problem):
-            problem = check(paths, project_name, overlay, images, switching=switching)
+            problem = check(paths, project_name, overlay, images, switching=switch)
             if problem is not None:
                 raise _refused(paths, project_name, component, problem, tampering=False)
     try:

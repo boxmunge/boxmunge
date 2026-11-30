@@ -45,9 +45,8 @@ import yaml
 from boxmunge import docker_containers
 from boxmunge.compose_images import built_image_name, parse_built_ref
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow, read_text_nofollow_or_none
 from boxmunge.manifest import load_manifest
-from boxmunge.overlay_images import overlay_images
 from boxmunge.redeploy_hint import redeploy_command
 from boxmunge.release_txn import open_install_reason
 from boxmunge.state import StateError
@@ -224,6 +223,20 @@ def remap_image_pins(paths: BoxPaths, projects: Iterable[str],
             _write(paths.project_image_pins(project), moved)
 
 
+def _overlay_images(overlay: Path) -> dict[str, object]:
+    """service -> its `image:` in the overlay (None: it sets none). Raises
+    OSError, UnicodeDecodeError or yaml.YAMLError for an overlay it cannot
+    read, ValueError for one not in the shape boxmunge generates."""
+    doc = yaml.safe_load(read_text_nofollow(overlay))
+    services = doc.get("services") if isinstance(doc, dict) else None
+    if not isinstance(services, dict):
+        raise ValueError(f"{overlay} has no services mapping")
+    bad = sorted(str(svc) for svc, spec in services.items() if not isinstance(spec, dict))
+    if bad:
+        raise ValueError(f"{overlay}: service {bad[0]} is not a mapping")
+    return {svc: spec.get("image") for svc, spec in services.items()}
+
+
 def pinned_image_problem(paths: BoxPaths, project: str, overlay: Path | None,
                          starting: Collection[str], *, switching: bool) -> str | None:
     """Why a production start of the services `starting`, from `overlay`
@@ -246,8 +259,8 @@ def pinned_image_problem(paths: BoxPaths, project: str, overlay: Path | None,
                 f"would run the images they replace. Run `{redo}`, which generates it with "
                 f"the release's own images (autofix patches again on the next scan)")
     try:
-        runs = overlay_images(overlay)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        runs = _overlay_images(overlay)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValueError) as e:
         return f"cannot read {overlay} to check its image pins: {e}"
     for pin in pins:
         if runs.get(pin.service) != pin.ref:

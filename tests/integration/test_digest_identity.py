@@ -30,7 +30,6 @@ from boxmunge.supply_chain.registry_probe import probe_digest
 from tests.integration import image_identity_cases as ic
 from tests.integration import nonroot_cases as nc
 from tests.integration.conftest import skip_no_docker
-from tests.integration.test_named_context_base import registry  # noqa: F401 (fixture)
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
 
@@ -44,14 +43,18 @@ def _docker(*args: str, cwd: Path | None = None) -> str:
 
 def _push(tmp_path: Path, ref: str, version: str) -> str:
     """Push an image whose /version says `version` as `ref`, then pull the
-    tag, as a deploy or container update would: the daemon's tag names it."""
+    tag, as a deploy or container update would (the daemon's tag names it),
+    and its digest, as the release paths do before they run it: a start
+    pulls nothing. No attestations, so the image is one manifest and the
+    digest pushed is the one pulled."""
     d = tmp_path / f"img-{version}"
     d.mkdir()
     (d / "Dockerfile").write_text(f"FROM {nc.BUSYBOX}\nRUN echo {version} > /version\n")
-    _docker("build", "-q", "-t", ref, str(d))
+    _docker("build", "-q", "--provenance=false", "--sbom=false", "-t", ref, str(d))
     _docker("push", "-q", ref)
     digest = probe_digest(ref)
     _docker("pull", "-q", ref)
+    _docker("pull", "-q", f"{parse_image_ref(ref).repository}@{digest}")
     return digest
 
 
@@ -87,7 +90,7 @@ def _running(project: str) -> str:
     return _docker("container", "inspect", "--format", "{{.Image}}", f"{project}-app-1")
 
 
-def test_two_projects_one_tag_each_runs_its_own_digest(registry, tmp_path, capsys) -> None:  # noqa: F811
+def test_two_projects_one_tag_each_runs_its_own_digest(registry, tmp_path, capsys) -> None:
     paths = ic.box_paths(tmp_path / "boxmunge")
     a, b = ic.project_name(), ic.project_name()
     repository = f"{registry}/boxmunge-digest/demo{uuid.uuid4().hex[:8]}"

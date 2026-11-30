@@ -61,7 +61,6 @@ from boxmunge import manual_update, start_alerts
 from boxmunge.state import StateError, read_state
 from boxmunge.supply_chain.decisions import read_decisions
 from boxmunge.supply_chain.ledger import read_ledger
-from boxmunge.supply_chain.start_check import digest_identity_problem
 from tests.api.fakes import registry_results
 
 P = "myapp"
@@ -186,16 +185,6 @@ _PATCHES = {"version": 1, "records": [{
     "created_at": "2026-10-14T01:00:00+00:00", "trigger": "urgent"}]}
 
 
-def _digest_start(paths: BoxPaths) -> Any:
-    """What a production start of db finds wrong with its approved digest."""
-    ledger = paths.supply_chain_ledger(P)
-    if os.path.lexists(ledger):
-        ledger.unlink()  # the inventory leaves a link at every row's name
-    _write(ledger, _LEDGER)
-    return digest_identity_problem(paths, P, paths.project_compose_override(P), {"db"},
-                                   switching=False)
-
-
 def _pinned_start(paths: BoxPaths) -> Any:
     """What a production start of web finds wrong with its pinned image."""
     pins = paths.project_image_pins(P)
@@ -285,11 +274,6 @@ READERS = [
     # The overlay a pinned start runs; one it cannot read is the refusal.
     Reader("image_pins overlay", lambda p: p.project_compose_override(P),
            f"services:\n  web:\n    image: {_PIN_REF}\n", _pinned_start,
-           dangling=lambda o, _p: o[0] == "value" and o[1].startswith("cannot read")),
-    # The overlay a start of approved digests runs; one it cannot read is the refusal.
-    Reader("start_check overlay", lambda p: p.project_compose_override(P),
-           f"services:\n  db:\n    image: docker.io/library/postgres@sha256:{'a' * 64}\n",
-           _digest_start,
            dangling=lambda o, _p: o[0] == "value" and o[1].startswith("cannot read")),
     Reader("kev_source_history", lambda p: p.kev_sources,
            {"sources": {"https://cisa.example/kev.json":

@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import time
-import urllib.request
 import uuid
 from pathlib import Path
 
@@ -30,12 +28,11 @@ from boxmunge.compose import (
 )
 from boxmunge.supply_chain.refs import context_name
 from boxmunge.supply_chain.registry_probe import probe_digest
-from tests.integration.conftest import _random_port, skip_no_docker
+from tests.integration.conftest import skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
 
 _ALPINE = "alpine:3.20"      # also used by the other integration tests
-_REGISTRY = "registry:2"
 
 
 def _docker(*args: str, cwd: Path | None = None) -> str:
@@ -44,27 +41,6 @@ def _docker(*args: str, cwd: Path | None = None) -> str:
     if out.returncode != 0:
         raise AssertionError(f"docker {' '.join(args)} failed:\n{out.stderr}")
     return out.stdout.strip()
-
-
-@pytest.fixture(scope="module")
-def registry():
-    """A throwaway registry on a random high local port; yields its host:port."""
-    _docker("pull", "-q", _ALPINE)
-    name = f"bmctx-registry-{uuid.uuid4().hex[:8]}"
-    port = _random_port()
-    _docker("run", "-d", "--rm", "--name", name, "-p", f"127.0.0.1:{port}:5000", _REGISTRY)
-    try:
-        for _ in range(50):
-            try:
-                urllib.request.urlopen(f"http://127.0.0.1:{port}/v2/", timeout=1)
-                break
-            except OSError:
-                time.sleep(0.2)
-        else:
-            pytest.fail("the test registry did not come up")
-        yield f"localhost:{port}"
-    finally:
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
 
 def _push_base(tmp_path: Path, ref: str, version: str) -> str:

@@ -177,7 +177,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `user_drift.py` | `held_back` | a project's user-drift record | `state/` |
 | `cve/suppressions.py` | `load_suppressions`, `_load_history` | `security/suppressions.yml` and its history | `projects/<p>/` (the host's list is in `config/`) |
 | `release.py` | `_read_meta` | `.releases/live.json`, `previous.json` | `projects/<p>/` |
-| `overlay_images.py` | `overlay_images` | `compose.boxmunge.yml`, the images a production start runs: its pins (`image_pins.pinned_image_problem`) and its approved digests (`supply_chain.start_check.digest_identity_problem`) | `projects/<p>/` |
+| `image_pins.py` | `_overlay_images` | `compose.boxmunge.yml`, the images a start's pins must run (`pinned_image_problem`) | `projects/<p>/` |
 | `release_keep.py` | `_reads_as` | `.releases/previous.json`, compared before it is rewritten | `projects/<p>/` |
 | `release_txn.py` | `load_txn`, `_sha` | `.releases/install.json` | `projects/<p>/` |
 | `staged_release.py` | `load_slot` | the staging slot's `meta.json` | `projects/<p>/` |

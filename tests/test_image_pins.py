@@ -28,8 +28,8 @@ from boxmunge.compose_guard import ComposeRefused, check_start, compose_up_check
 from boxmunge.docker_containers import LocalImage
 from boxmunge.docker_run import DockerError
 from boxmunge.image_pins import (
-    ImagePin, clear_pins, forget_pins, pin_ref, read_pins, remap_image_pins,
-    write_pins,
+    ImagePin, clear_pins, forget_pins, pin_ref, pinned_image_problem, read_pins,
+    remap_image_pins, write_pins,
 )
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -307,6 +307,19 @@ def test_an_overlay_rendered_without_the_pin_is_refused(box, monkeypatch) -> Non
         _restart(paths)
 
 
+@pytest.mark.parametrize("text, says", [
+    ("services: [web]\n", "has no services mapping"),
+    ("services:\n  web: nginx\n", "service web is not a mapping")])
+def test_an_overlay_not_in_the_generated_shape_is_the_refusal(box, text, says) -> None:
+    paths, *_ = box
+    _record(paths, _pin_doc())
+    overlay = paths.project_compose_override(NAME)
+    overlay.write_text(text)
+    problem = pinned_image_problem(paths, NAME, overlay, {"web"}, switching=False)
+    assert problem is not None and problem.startswith(f"cannot read {overlay}") \
+        and says in problem
+
+
 def test_a_switching_start_runs_its_release_whatever_the_pins(box, monkeypatch) -> None:
     """A deploy's start runs the release it rendered without the pins,
     before its switch drops them."""
@@ -316,7 +329,7 @@ def test_a_switching_start_runs_its_release_whatever_the_pins(box, monkeypatch) 
     _store(monkeypatch, None)
     up.reset_mock()
     compose_up_checked(paths, NAME, component="deploy", compose_files=PROD, record=True,
-                       deploying=True)
+                       deploying=True, switching=True)
     up.assert_called_once()
 
 
