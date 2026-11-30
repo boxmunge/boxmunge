@@ -39,8 +39,9 @@ MODE_CLASSES = {
     "breakfix": AUTO_CLASSES,
     "latest": frozenset(RELEASE_CLASSES),
 }
-VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
-_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
+# ASCII digits, the whole string (fullmatch: no trailing newline).
+VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_TAG_RE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)")
 
 
 def version_tuple(v: str) -> tuple[int, ...] | None:
@@ -93,7 +94,7 @@ def parse_github_releases(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for r in raw:
         if r.get("draft") or r.get("prerelease"):
             continue
-        match = _TAG_RE.match(r.get("tag_name") or "")
+        match = _TAG_RE.fullmatch(r.get("tag_name") or "")
         url = r.get("html_url") or ""
         if not match or not url.startswith(RELEASE_PAGE_PREFIX):
             continue

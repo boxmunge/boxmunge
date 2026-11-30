@@ -148,7 +148,7 @@ def _endpoint_candidate(result: dict[str, Any], mode: str) -> dict[str, Any] | N
     version, url, cls = offer.get("version"), offer.get("url"), offer.get("class")
     if not isinstance(version, str) or not isinstance(url, str):
         raise EndpointContractError(f"'{mode}' lacks a version or url")
-    if not VERSION_RE.match(version):
+    if not VERSION_RE.fullmatch(version):
         raise EndpointContractError(f"'{mode}' offers {version[:40]!r}, not an X.Y.Z release")
     if cls not in MODE_CLASSES[mode]:
         raise EndpointContractError(f"'{mode}' offers a release of class {cls!r}")
@@ -163,7 +163,7 @@ def _endpoint_blocked(blocked: Any) -> dict[str, Any] | None:
         raise EndpointContractError("'blocked' is not an object")
     version, url, cls = blocked.get("version"), blocked.get("url"), blocked.get("class")
     reason = blocked.get("reason")
-    if not isinstance(version, str) or not VERSION_RE.match(version):
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
         raise EndpointContractError("'blocked' lacks an X.Y.Z version")
     if not isinstance(url, str):
         raise EndpointContractError("'blocked' lacks a url")
@@ -173,7 +173,7 @@ def _endpoint_blocked(blocked: Any) -> dict[str, Any] | None:
         raise EndpointContractError("'blocked' reason must name exactly one cause")
     if "breaking_release" in reason:
         cause = reason["breaking_release"]
-        if not isinstance(cause, str) or not VERSION_RE.match(cause):
+        if not isinstance(cause, str) or not VERSION_RE.fullmatch(cause):
             raise EndpointContractError("'blocked' breaking_release is not X.Y.Z")
     elif "major" in reason:
         if type(reason["major"]) is not int:
@@ -190,7 +190,7 @@ def _endpoint_held(held: Any) -> list[str]:
     versions = []
     for entry in held:
         if (not isinstance(entry, dict) or not isinstance(entry.get("version"), str)
-                or not VERSION_RE.match(entry["version"])
+                or not VERSION_RE.fullmatch(entry["version"])
                 or not isinstance(entry.get("reason"), str)):
             raise EndpointContractError("'held' entries need an X.Y.Z version and a reason")
         versions.append(entry["version"])

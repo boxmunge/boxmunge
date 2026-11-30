@@ -29,7 +29,8 @@ class TestCheck:
     ])
     def test_listed_version_yields_class_title_and_notes(self, tmp_path, cls, marker):
         files = write_tree(tmp_path, "0.11.1", [("0.11.1", cls), ("0.11.0", "feature")])
-        plan = lint.plan_release("v0.11.1", files["releases"], files["pyproject"])
+        plan = lint.plan_release("v0.11.1", files["releases"], files["pyproject"],
+                              files["pending"])
         assert plan.release_class == cls
         if marker:
             assert plan.title == f"v0.11.1 {marker}"
@@ -42,7 +43,8 @@ class TestCheck:
         """The marker we generate is read back by boxes as the listed class."""
         for cls in ("security", "breakfix", "feature"):
             files = write_tree(tmp_path, "0.11.1", [("0.11.1", cls)])
-            plan = lint.plan_release("v0.11.1", files["releases"], files["pyproject"])
+            plan = lint.plan_release("v0.11.1", files["releases"], files["pyproject"],
+                              files["pending"])
             release = {"name": plan.title, "body": plan.notes}
             assert github_release_class(release) == cls
             assert lint.classify_release(plan.title, plan.notes) == cls
@@ -55,17 +57,20 @@ class TestCheck:
     def test_unlisted_version_fails(self, tmp_path):
         files = write_tree(tmp_path, "0.11.2", [("0.11.1", "feature")])
         with pytest.raises(lint.ReleaseLintError, match="0.11.2"):
-            lint.plan_release("v0.11.2", files["releases"], files["pyproject"])
+            lint.plan_release("v0.11.2", files["releases"], files["pyproject"],
+                              files["pending"])
 
     def test_invalid_class_fails(self, tmp_path):
         files = write_tree(tmp_path, "0.11.1", [("0.11.1", "urgent")])
         with pytest.raises(lint.ReleaseLintError, match="urgent"):
-            lint.plan_release("v0.11.1", files["releases"], files["pyproject"])
+            lint.plan_release("v0.11.1", files["releases"], files["pyproject"],
+                              files["pending"])
 
     def test_tag_must_match_pyproject_version(self, tmp_path):
         files = write_tree(tmp_path, "0.11.0", [("0.11.1", "feature")])
         with pytest.raises(lint.ReleaseLintError, match="pyproject"):
-            lint.plan_release("v0.11.1", files["releases"], files["pyproject"])
+            lint.plan_release("v0.11.1", files["releases"], files["pyproject"],
+                              files["pending"])
 
     @pytest.mark.parametrize("tag", [
         "0.11.1", "v0.11", "cli-v0.11.1", "V0.11.1", "v0.11.1rc1", "v0.11.1-rc1",
@@ -75,48 +80,60 @@ class TestCheck:
     def test_malformed_tag_fails(self, tmp_path, tag):
         files = write_tree(tmp_path, "0.11.1", [("0.11.1", "feature")])
         with pytest.raises(lint.ReleaseLintError, match="is not vX.Y.Z or vX.Y.Z-rc.N"):
-            lint.plan_release(tag, files["releases"], files["pyproject"])
+            lint.plan_release(tag, files["releases"], files["pyproject"],
+                              files["pending"])
 
     def test_repository_releases_json_lists_pyproject_version(self):
         """Whatever version pyproject.toml declares is recorded in a valid
         releases.json. (The breaking-bumps-minor rule is checked when that
         version is tagged; already-released versions are not re-judged.)"""
-        from boxmunge.release_version import final
-        version = final(lint.pyproject_release(REPO / "pyproject.toml"))
-        releases = lint._catalog().load_releases(lint.RELEASES_JSON)
-        assert version in {r["version"] for r in releases}
+        from boxmunge.release_version import final, is_candidate
+        version = lint.pyproject_release(REPO / "pyproject.toml")
+        listed = {r["version"] for r in lint._catalog().load_releases(lint.RELEASES_JSON)}
+        pending = lint.load_pending(lint.PENDING_JSON)
+        if is_candidate(version):  # its release is pending, and not offered yet
+            assert pending is not None and pending["version"] == final(version)
+            assert final(version) not in listed
+        else:
+            assert version in listed
+            assert pending is None or pending["version"] != version
 
 
 class TestBreaking:
     def test_breaking_release_gets_marker_in_title_and_notes(self, tmp_path):
         files = write_tree(tmp_path, "0.12.0", [("0.12.0", "security", True)])
-        plan = lint.plan_release("v0.12.0", files["releases"], files["pyproject"])
+        plan = lint.plan_release("v0.12.0", files["releases"], files["pyproject"],
+                              files["pending"])
         assert plan.breaking is True
         assert plan.title == "v0.12.0 [security] [breaking]"
         assert "[security]" in plan.notes and "[breaking]" in plan.notes
 
     def test_breaking_feature_release_title(self, tmp_path):
         files = write_tree(tmp_path, "0.12.0", [("0.12.0", "feature", True)])
-        plan = lint.plan_release("v0.12.0", files["releases"], files["pyproject"])
+        plan = lint.plan_release("v0.12.0", files["releases"], files["pyproject"],
+                              files["pending"])
         assert plan.title == "v0.12.0 [breaking]"
         assert lint.classify_release(plan.title, plan.notes) == "feature"
 
     def test_non_breaking_release_carries_no_breaking_marker(self, tmp_path):
         files = write_tree(tmp_path, "0.12.1", [("0.12.1", "security", False)])
-        plan = lint.plan_release("v0.12.1", files["releases"], files["pyproject"])
+        plan = lint.plan_release("v0.12.1", files["releases"], files["pyproject"],
+                              files["pending"])
         assert plan.breaking is False
         assert "[breaking]" not in plan.title.lower() + plan.notes.lower()
 
     def test_breaking_patch_release_fails(self, tmp_path):
         files = write_tree(tmp_path, "0.12.1", [("0.12.1", "security", True)])
         with pytest.raises(lint.ReleaseLintError, match="minor"):
-            lint.plan_release("v0.12.1", files["releases"], files["pyproject"])
+            lint.plan_release("v0.12.1", files["releases"], files["pyproject"],
+                              files["pending"])
 
     def test_historical_breaking_patch_does_not_block_another_tag(self, tmp_path):
         """The rule judges the tag being released, not earlier entries."""
         files = write_tree(tmp_path, "0.10.2", [("0.10.2", "breakfix"),
                                                 ("0.10.1", "security", True)])
-        plan = lint.plan_release("v0.10.2", files["releases"], files["pyproject"])
+        plan = lint.plan_release("v0.10.2", files["releases"], files["pyproject"],
+                              files["pending"])
         assert plan.release_class == "breakfix"
 
     def test_entry_without_breaking_fails(self, tmp_path):
@@ -125,13 +142,15 @@ class TestBreaking:
         del data["releases"][0]["breaking"]
         files["releases"].write_text(json.dumps(data))
         with pytest.raises(lint.ReleaseLintError, match="breaking"):
-            lint.plan_release("v0.12.0", files["releases"], files["pyproject"])
+            lint.plan_release("v0.12.0", files["releases"], files["pyproject"],
+                              files["pending"])
 
     @pytest.mark.parametrize("cls", ["security", "breakfix", "feature"])
     @pytest.mark.parametrize("breaking", [True, False])
     def test_generated_text_reads_back_as_listed(self, tmp_path, cls, breaking):
         files = write_tree(tmp_path, "0.12.0", [("0.12.0", cls, breaking)])
-        plan = lint.plan_release("v0.12.0", files["releases"], files["pyproject"])
+        plan = lint.plan_release("v0.12.0", files["releases"], files["pyproject"],
+                              files["pending"])
         assert lint.classify_release(plan.title, plan.notes) == cls
         assert lint.is_breaking(plan.title, plan.notes) is breaking
         lint.verify_release(plan.title, plan.notes, cls, breaking)
@@ -261,6 +280,7 @@ class TestCli:
         files = write_tree(tmp_path, "0.11.1", [("0.11.1", "breakfix")])
         out, notes = tmp_path / "gh_output", tmp_path / "notes.md"
         proc = _run("check", "--tag", "v0.11.1", "--releases", str(files["releases"]),
+                    "--pending", str(files["pending"]),
                     "--pyproject", str(files["pyproject"]), *_notes_args(files),
                     "--github-output", str(out), "--notes-out", str(notes))
         assert proc.returncode == 0, proc.stderr
@@ -272,6 +292,7 @@ class TestCli:
     def test_check_failure_is_loud(self, tmp_path):
         files = write_tree(tmp_path, "0.11.2", [("0.11.1", "feature")])
         proc = _run("check", "--tag", "v0.11.2", "--releases", str(files["releases"]),
+                    "--pending", str(files["pending"]),
                     "--pyproject", str(files["pyproject"]), *_notes_args(files),
                     "--github-output", str(tmp_path / "o"), "--notes-out", str(tmp_path / "n"))
         assert proc.returncode == 1
@@ -299,6 +320,7 @@ class TestCli:
         files = write_tree(tmp_path, "0.12.0", [("0.12.0", "feature", True)])
         out = tmp_path / "gh_output"
         proc = _run("check", "--tag", "v0.12.0", "--releases", str(files["releases"]),
+                    "--pending", str(files["pending"]),
                     "--pyproject", str(files["pyproject"]), *_notes_args(files),
                     "--github-output", str(out), "--notes-out", str(tmp_path / "n"))
         assert proc.returncode == 0, proc.stderr

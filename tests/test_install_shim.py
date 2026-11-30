@@ -15,6 +15,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 INSTALL_SH = (REPO / "install.sh").read_text()
 BASH = shutil.which("bash")
@@ -126,9 +128,14 @@ def test_a_release_candidate_is_reported_and_recorded_in_semver(tmp_path: Path) 
         "0.12.0-rc.1", "0.12.0-rc.1")
 
 
-def test_a_version_that_is_no_release_is_not_recorded(tmp_path: Path) -> None:
-    assert _installed_version(tmp_path, from_shim=0, live="0.12.0.dev1") == (
-        "unknown", "0.11.2")
+@pytest.mark.parametrize("from_shim,bundle,live", [(0, "0.11.4", "0.12.0.dev1"),
+                                                   (0, "0.11.4", ""),
+                                                   (1, "0.12.0.dev1", "0.11.3")])
+def test_a_version_that_is_no_release_stops_the_install(
+        tmp_path: Path, from_shim: int, bundle: str, live: str) -> None:
+    with pytest.raises(AssertionError, match="cannot tell which boxmunge release"):
+        _installed_version(tmp_path, from_shim=from_shim, bundle=bundle, live=live)
+    assert (tmp_path / "root" / "config" / "version").read_text() == "0.11.2\n"
 
 
 def test_an_unbuilt_source_shim_is_refused_and_the_old_one_kept(tmp_path: Path) -> None:

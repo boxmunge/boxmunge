@@ -163,6 +163,7 @@ jobs:
       - name: Compose the release notes
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           # GitHub's generated changelog (the PRs since the previous release)
           # quotes PR titles. release-lint.py neutralises every class marker
@@ -170,8 +171,18 @@ jobs:
           # from releases.json first, so no PR title can reclassify a release
           # for boxes that fall back to the GitHub API, or trip the verify
           # step below (as a PR titled "[held] ..." did for v0.11.5).
+          # A release's changelog runs from the previous release, never from
+          # one of its own candidates (GitHub would pick the newest tag): the
+          # latest release on GitHub, which is never a pre-release or a draft.
+          since=()
+          if [[ "$RELEASE_PRERELEASE" == false ]]; then
+            previous="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+            [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+              || { echo "::error::the latest release's tag is '$previous', not vX.Y.Z"; exit 1; }
+            since=(-f previous_tag_name="$previous")
+          fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$GITHUB_REF_NAME" > "$RUNNER_TEMP/generated-notes.json"
+            -f tag_name="$GITHUB_REF_NAME" "${since[@]}" > "$RUNNER_TEMP/generated-notes.json"
           python3 scripts/release-lint.py notes --preamble dist/release-preamble.md \
             --generated-json "$RUNNER_TEMP/generated-notes.json" --out dist/release-notes.md
 

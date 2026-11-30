@@ -34,6 +34,7 @@ def _tree(tmp_path) -> dict:
 
 def _check(files: dict, tmp_path) -> subprocess.CompletedProcess:
     return _run("check", "--tag", "v0.12.0", "--releases", str(files["releases"]),
+                    "--pending", str(files["pending"]),
                 "--pyproject", str(files["pyproject"]), "--notes-dir", str(files["notes"]),
                 "--floor-module", str(files["floor"]),
                 "--github-output", str(tmp_path / "o"), "--notes-out", str(tmp_path / "n"))
@@ -42,6 +43,7 @@ def _check(files: dict, tmp_path) -> subprocess.CompletedProcess:
 def _compile(files: dict, out, tag: str = "v0.12.0") -> subprocess.CompletedProcess:
     return _run("upgrade-notes", "--tag", tag, "--out", str(out),
                 "--notes-dir", str(files["notes"]), "--releases", str(files["releases"]),
+                    "--pending", str(files["pending"]),
                 "--floor-module", str(files["floor"]))
 
 
@@ -89,7 +91,8 @@ class TestUpgradeNotesSubcommand:
         out = tmp_path / "dist" / "upgrade-notes.json"
         out.parent.mkdir()
         proc = _run("upgrade-notes", "--tag", "v99.0.0", "--out", str(out),
-                    "--notes-dir", str(files["notes"]), "--releases", str(files["releases"]))
+                    "--notes-dir", str(files["notes"]), "--releases", str(files["releases"]),
+                    "--pending", str(files["pending"]))
         assert proc.returncode == 0, proc.stderr
         notes = parse_notes(json.loads(out.read_bytes()))
         assert (notes.floor, notes.bridge) == (upgrade_floor.UPGRADE_FLOOR,
@@ -131,5 +134,5 @@ def test_repository_notes_compile_for_the_pyproject_version():
     """What `check` will run when this version is tagged."""
     version = lint.pyproject_release(REPO / "pyproject.toml")
     doc = json.loads(lint.compiled_notes(version, lint.NOTES_DIR, lint.RELEASES_JSON,
-                                         lint.FLOOR_MODULE))
+                                         lint.FLOOR_MODULE, lint.PENDING_JSON))
     assert parse_notes(doc).release == version

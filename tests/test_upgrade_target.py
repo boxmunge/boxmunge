@@ -91,10 +91,12 @@ def test_an_unknown_discovery_answer_fails_noisily(tmp_path: Path) -> None:
     assert error.exit_code == 1 and "'maybe'" in error.message
 
 
-def test_a_malformed_discovered_version_fails_noisily(tmp_path: Path) -> None:
-    with patch(DISCOVER, return_value={"action": "upgrade", "version": "0.12"}):
+@pytest.mark.parametrize("version", ["0.12", "0.12.0-rc.1"])
+def test_a_malformed_discovered_version_fails_noisily(tmp_path: Path, version: str) -> None:
+    """Discovery never offers a candidate; one named here is refused too."""
+    with patch(DISCOVER, return_value={"action": "upgrade", "version": version}):
         error = _refused(_box(tmp_path), None)
-    assert error.exit_code == 1 and "'0.12'" in error.message
+    assert error.exit_code == 1 and f"'{version}'" in error.message
 
 
 @pytest.mark.parametrize("bad", ["0.12", "v0.12.0", "0.12.0rc1", "0.12.0-rc1", "0.12.0-rc.0",

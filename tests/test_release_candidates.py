@@ -36,9 +36,21 @@ def _run(*args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, check=False)
 
 
+def _pending(files: dict, version: str = "0.12.0", cls: str = "feature",
+             breaking: bool = True) -> None:
+    files["pending"].write_text(json.dumps({"version": version, "class": cls,
+                                            "breaking": breaking}))
+
+
 def _tree(tmp_path: Path, pyproject: str = "0.12.0rc1", cls: str = "feature",
-          breaking: bool = True) -> dict:
-    files = write_tree(tmp_path, "0.12.0", [("0.11.11", "breakfix"), ("0.12.0", cls, breaking)])
+          breaking: bool = True, *, shipped: bool = False) -> dict:
+    """0.11.11 released; 0.12.0 pending (its candidates' tree), or, with
+    shipped, listed in releases.json (the release's own tree)."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    releases = [("0.11.11", "breakfix"), *([("0.12.0", cls, breaking)] if shipped else [])]
+    files = write_tree(tmp_path, "0.12.0", releases)
+    if not shipped:
+        _pending(files, cls=cls, breaking=breaking)
     files["pyproject"].write_text(f'[project]\nname = "boxmunge-server"\nversion = "{pyproject}"\n')
     write_notes(files["notes"], "0.12.0", {"version": "0.12.0", "no_project_action": False,
                                            "entries": [ENTRY]})
@@ -47,7 +59,8 @@ def _tree(tmp_path: Path, pyproject: str = "0.12.0rc1", cls: str = "feature",
 
 
 def _plan(files: dict, tag: str = "v0.12.0-rc.1"):
-    return lint.plan_release(tag, files["releases"], files["pyproject"])
+    return lint.plan_release(tag, files["releases"], files["pyproject"],
+                              files["pending"])
 
 
 class TestPlan:
@@ -66,7 +79,54 @@ class TestPlan:
         lint.verify_release(plan.title, plan.notes, "feature", True)
 
     def test_a_release_is_not_a_prerelease(self, tmp_path):
-        assert _plan(_tree(tmp_path, pyproject="0.12.0"), "v0.12.0").prerelease is False
+        plan = _plan(_tree(tmp_path, pyproject="0.12.0", shipped=True), "v0.12.0")
+        assert plan.prerelease is False
+
+    def test_a_candidate_needs_its_release_pending(self, tmp_path):
+        files = _tree(tmp_path)
+        files["pending"].unlink()
+        with pytest.raises(lint.ReleaseLintError, match="needs .*pending-release.json naming 0.12.0"):
+            _plan(files)
+        _pending(files, version="0.13.0")
+        with pytest.raises(lint.ReleaseLintError, match="naming 0.12.0"):
+            _plan(files)
+
+    def test_a_candidate_of_a_listed_release_is_refused(self, tmp_path):
+        """Listed means shipped (or offered by the next service redeploy)."""
+        files = _tree(tmp_path, shipped=True)
+        _pending(files)
+        with pytest.raises(lint.ReleaseLintError, match="already listed"):
+            _plan(files)
+
+    def test_a_release_still_pending_is_refused(self, tmp_path):
+        files = _tree(tmp_path, pyproject="0.12.0", shipped=True)
+        _pending(files)
+        with pytest.raises(lint.ReleaseLintError, match="still names 0.12.0"):
+            _plan(files, "v0.12.0")
+        files["pending"].unlink()
+        with pytest.raises(lint.ReleaseLintError, match="0.12.0 is not listed"):
+            _plan(_tree(tmp_path / "unlisted", pyproject="0.12.0"), "v0.12.0")
+
+    def test_another_pending_release_does_not_block_a_release(self, tmp_path):
+        files = _tree(tmp_path, pyproject="0.12.0", shipped=True)
+        _pending(files, version="0.13.0")
+        assert _plan(files, "v0.12.0").version == "0.12.0"
+
+    @pytest.mark.parametrize("pending", [
+        [], {"version": "0.12.0"}, {"version": "0.12.0-rc.1", "class": "feature", "breaking": True},
+        {"version": "0.12.0", "class": "urgent", "breaking": True},
+        {"version": "0.12.0", "class": "feature", "breaking": "yes"},
+        {"version": "0.12.0", "class": "feature", "breaking": True, "url": "x"}])
+    def test_a_malformed_pending_file_is_refused(self, tmp_path, pending):
+        files = _tree(tmp_path)
+        files["pending"].write_text(json.dumps(pending))
+        with pytest.raises(lint.ReleaseLintError, match="pending-release.json"):
+            _plan(files)
+
+    def test_the_service_image_never_ships_the_pending_file(self):
+        dockerfile = (REPO / "services" / "version-check" / "Dockerfile").read_text()
+        assert "pending" not in dockerfile
+        assert lint.PENDING_JSON.parent == REPO  # outside the service's build context
 
     @pytest.mark.parametrize("pyproject,tag", [
         ("0.12.0rc1", "v0.12.0"), ("0.12.0", "v0.12.0-rc.1"), ("0.12.0rc2", "v0.12.0-rc.1"),
@@ -80,13 +140,9 @@ class TestPlan:
         with pytest.raises(lint.ReleaseLintError, match="pyproject.toml version"):
             _plan(_tree(tmp_path, pyproject=pyproject))
 
-    def test_a_candidate_of_an_unlisted_release_fails(self, tmp_path):
-        files = _tree(tmp_path, pyproject="0.12.1rc1")
-        with pytest.raises(lint.ReleaseLintError, match="0.12.1 is not listed"):
-            _plan(files, "v0.12.1-rc.1")
-
     def test_a_breaking_candidate_of_a_patch_release_fails(self, tmp_path):
-        files = write_tree(tmp_path, "0.12.1", [("0.12.1", "feature", True)])
+        files = write_tree(tmp_path, "0.12.1", [("0.12.0", "feature")])
+        _pending(files, version="0.12.1")
         files["pyproject"].write_text('[project]\nname = "b"\nversion = "0.12.1rc1"\n')
         with pytest.raises(lint.ReleaseLintError, match="minor"):
             _plan(files, "v0.12.1-rc.1")
@@ -94,6 +150,7 @@ class TestPlan:
     def test_check_writes_the_prerelease_output(self, tmp_path):
         files, out = _tree(tmp_path), tmp_path / "gh_output"
         proc = _run("check", "--tag", "v0.12.0-rc.1", "--releases", str(files["releases"]),
+                    "--pending", str(files["pending"]),
                     "--pyproject", str(files["pyproject"]), "--notes-dir", str(files["notes"]),
                     "--floor-module", str(files["floor"]), "--github-output", str(out),
                     "--notes-out", str(tmp_path / "n"))
@@ -148,7 +205,8 @@ class TestWorkflow:
 
     def test_draft_and_published_release_are_verified_with_the_flag(self):
         steps = self._publish()
-        verifies = [i for i, s in enumerate(steps) if "release-lint.py verify" in (s.get("run") or "")]
+        verifies = [i for i, s in enumerate(steps)
+                    if "release-lint.py verify" in (s.get("run") or "")]
         publish = next(i for i, s in enumerate(steps) if "--draft=false" in (s.get("run") or ""))
         assert len(verifies) == 2 and verifies[0] < publish < verifies[1]
         for i in [*verifies, publish]:
@@ -160,11 +218,22 @@ class TestWorkflow:
         assert '--prerelease="$RELEASE_PRERELEASE"' in steps[publish]["run"]
 
 
+    def test_a_release_changelog_runs_from_the_previous_release(self):
+        """Not from its own candidates: GitHub would pick the newest tag."""
+        step = next(s for s in self._publish() if "generate-notes" in (s.get("run") or ""))
+        assert step["env"]["RELEASE_PRERELEASE"] == "${{ needs.build.outputs.prerelease }}"
+        run = step["run"]
+        assert 'releases/latest" --jq .tag_name' in run
+        assert '[[ "$RELEASE_PRERELEASE" == false ]]' in run
+        assert '-f previous_tag_name="$previous"' in run and '"${since[@]}"' in run
+
+
 class TestNotes:
     def _doc(self, tmp_path, tag="v0.12.0-rc.1") -> dict:
-        files = _tree(tmp_path)
+        files = _tree(tmp_path / tag, shipped="rc" not in tag)
         return json.loads(lint.compiled_notes(lint._tag_version(tag), files["notes"],
-                                              files["releases"], files["floor"]))
+                                              files["releases"], files["floor"],
+                                              files["pending"]))
 
     def test_a_candidate_has_its_release_notes_with_itself_in_the_table(self, tmp_path):
         doc = self._doc(tmp_path)
@@ -234,7 +303,7 @@ REFUSED = [
     f"{ID}tags/v0.12.0rc1", f"{ID}tags/v0.12.0-RC.1", f"{ID}tags/v0.12.0-beta.1",
     f"{ID}tags/v0.12.0-rc.1.1", f"{ID}tags/v0.12.0-rc.", f"{ID}tags/v0.12.0-rc.1-x",
     f"{ID}tags/v0.12.0-rc.1+build", f"{ID}tags/v0.12.0-rc.1/x", f"{ID}tags/v0.12",
-    f"{ID}tags/cli-v0.12.0", f"{ID}tags/v0.12.0-rc.1\nx",
+    f"{ID}tags/cli-v0.12.0", f"{ID}tags/v0.12.0-rc.1\nx", f"{ID}tags/v0.12.0-rc.1\n",
     "https://github.com/fork/boxmunge/.github/workflows/release.yml@refs/tags/v0.12.0-rc.1",
     "https://github.com/boxmunge/boxmunge-fork/.github/workflows/release.yml@refs/tags/v0.12.0",
     "https://github.com/boxmunge/boxmunge/.github/workflows/cosign-rehearsal.yml@refs/tags/v0.12.0-rc.1",
@@ -246,18 +315,19 @@ REFUSED = [
 
 
 class TestSigningIdentity:
-    """The pin as cosign applies it (RE2: the same as Python re for this
-    pattern) and as grep -E reads it."""
+    """The pin as cosign applies it and as grep -E reads it. Under RE2
+    (cosign) `$` is the end of the text; Python's `$` also matches before a
+    final newline, so the Python side uses re.fullmatch, which does not."""
 
     @pytest.mark.parametrize("identity", ACCEPTED)
     def test_this_repository_release_workflow_on_a_release_tag(self, identity):
-        assert re.search(_shim_regexp(), identity)
+        assert re.fullmatch(_shim_regexp(), identity)
         assert subprocess.run(["grep", "-qE", _shim_regexp()], input=identity,
                               text=True).returncode == 0
 
     @pytest.mark.parametrize("identity", REFUSED)
     def test_anything_else_is_refused(self, identity):
-        assert not re.search(_shim_regexp(), identity)
+        assert not re.fullmatch(_shim_regexp(), identity)
         if "\n" not in identity:  # grep matches line by line
             assert subprocess.run(["grep", "-qE", _shim_regexp()], input=identity,
                                   text=True).returncode == 1
@@ -272,7 +342,8 @@ class TestSigningIdentity:
 def _policy(tmp_path: Path, version: str, mode: str, installed: str) -> subprocess.CompletedProcess:
     (tmp_path / "version").write_text(installed + "\n")
     script = (f'log() {{ :; }}; die() {{ echo "FATAL: $*" >&2; exit 1; }}; '
-              f'die_logged() {{ die "$1"; }}; source "{SHIM_D}/state.sh"; '
+              f'die_logged() {{ die "$1"; }}; '
+              f'source "{SHIM_D}/state.sh"; source "{SHIM_D}/release.sh"; '
               f'LAST_RELEASE_WITHOUT_MCP_LOCK=0.10.1; BIN_DIR=/bin; '
               f'BLOCKLIST_FILE="{tmp_path}/blocklist.json"; VERSION_FILE="{tmp_path}/version"; '
               f'check_policy "$1" "$2" && echo allowed')
@@ -281,11 +352,16 @@ def _policy(tmp_path: Path, version: str, mode: str, installed: str) -> subproce
 
 
 class TestShimPolicy:
-    @pytest.mark.parametrize("version", ["0.12.0-rc.1", "0.12.1-beta"])
-    def test_auto_update_never_installs_a_pre_release(self, tmp_path, version):
-        proc = _policy(tmp_path, version, "run", "0.11.11")
+    def test_auto_update_never_installs_a_pre_release(self, tmp_path):
+        proc = _policy(tmp_path, "0.12.0-rc.1", "run", "0.11.11")
         assert proc.returncode == 1 and "pre-release" in proc.stderr
-        assert f"upgrade --target {version}" in proc.stderr
+        assert "upgrade --target 0.12.0-rc.1" in proc.stderr
+
+    @pytest.mark.parametrize("mode", ["run", "target", "force"])
+    @pytest.mark.parametrize("version", ["0.12.1-beta", "0.12.0-rc.0", "0.12.0-rc1", "0.12.0+x"])
+    def test_a_version_that_is_no_release_is_refused(self, tmp_path, version, mode):
+        proc = _policy(tmp_path, version, mode, "0.11.11")
+        assert proc.returncode == 1 and "Invalid version" in proc.stderr
 
     @pytest.mark.parametrize("version,installed", [
         ("0.12.0-rc.1", "0.11.11"), ("0.12.0-rc.2", "0.12.0-rc.1"), ("0.12.0", "0.12.0-rc.1")])
@@ -325,6 +401,17 @@ class TestDiscovery:
         mock_open.return_value = _endpoint(**{mode: _offer("0.12.0-rc.1", cls)})
         result = discover_update(_setup(tmp_path, "0.11.11"), mode=mode)
         assert result["action"] == "error" and "X.Y.Z" in result["message"]
+
+    @pytest.mark.parametrize("version", ["0.12.0\n", "0.\u0661\u0662.0", "0.12.0 "])
+    @patch("urllib.request.OpenerDirector.open")
+    def test_an_offer_must_be_exactly_ascii_x_y_z(self, mock_open, tmp_path, version):
+        mock_open.return_value = _endpoint(security=_offer(version, "security"))
+        result = discover_update(_setup(tmp_path, "0.11.11"), mode="security")
+        assert result["action"] == "error" and "X.Y.Z" in result["message"]
+
+    def test_the_github_fallback_takes_exact_ascii_tags_only(self):
+        raw = [_gh_release("0.12.0\n"), _gh_release("0.\u0661\u0662.0"), _gh_release("0.11.11")]
+        assert [r["version"] for r in parse_github_releases(raw)] == ["0.11.11"]
 
     def test_the_github_fallback_drops_candidates_flagged_or_not(self):
         raw = [_gh_release("0.12.0-rc.1", prerelease=True),

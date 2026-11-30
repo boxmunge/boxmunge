@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Health check: is the box behind a release auto-update cannot install,
-has its update discovery gone 48 hours without a usable answer, or has
-boxmunge.yml turned version checks off, so that it discovers nothing?
+has its update discovery gone 48 hours without a usable answer, has
+boxmunge.yml turned version checks off, so that it discovers nothing, or
+does it run a pre-release, which auto-update never moves it off?
 
 Reads what auto-update last recorded (boxmunge.blocked_update and
 boxmunge.discovery_freshness). Warns, never errors: a security or break-fix release blocked by a breaking release needs
@@ -18,6 +19,7 @@ from boxmunge.blocked_update import (
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.config import ConfigError
 from boxmunge.manual_update import ManualStateError, notice_text, read_manual
+from boxmunge.prerelease_notice import running_prerelease, warning_text
 from boxmunge.discovery_freshness import DiscoveryStateError, stale_discovery_warning
 from boxmunge.release_selection import newer
 from boxmunge.version import parse_version_string, read_installed_version
@@ -30,6 +32,10 @@ NAME = "platform-updates"
 
 
 def check_platform_updates(paths: BoxPaths) -> HealthCheck:
+    prerelease = running_prerelease(paths)
+    if prerelease is not None:
+        # Nothing auto-update recorded applies: it installs nothing here.
+        return HealthCheck(NAME, "warn", warning_text(prerelease))
     try:
         if version_checks_off(paths):
             # What auto-update recorded before the opt-out is out of date.

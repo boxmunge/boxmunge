@@ -55,7 +55,7 @@ def read_manual(paths: BoxPaths) -> dict[str, Any] | None:
         raise ManualStateError(f"{path}: unreadable: {e}") from e
     if not isinstance(state, dict) or set(state) != _STATE_KEYS:
         raise ManualStateError(f"{path}: expected keys {sorted(_STATE_KEYS)}")
-    if not isinstance(state["version"], str) or not VERSION_RE.match(state["version"]):
+    if not isinstance(state["version"], str) or not VERSION_RE.fullmatch(state["version"]):
         raise ManualStateError(f"{path}: 'version' is not X.Y.Z")
     try:
         at = datetime.fromisoformat(state["alerted_at"])

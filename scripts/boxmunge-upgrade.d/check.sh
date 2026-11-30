@@ -40,7 +40,7 @@ usage_exit() { echo "Usage: $1" >&2; exit 2; }
 # its, everything else goes to stderr) and the exit code is 0 only for a
 # pass. A refusal comes first, before anything is fetched or written.
 cmd_check() {
-    [[ $# -eq 1 && "$1" =~ $SEMVER_RE ]] || usage_exit "boxmunge-upgrade check <version>"
+    [[ $# -eq 1 && "$1" =~ $RELEASE_RE ]] || usage_exit "boxmunge-upgrade check <version> (X.Y.Z or X.Y.Z-rc.N)"
     exec 3>&1 1>&2
     CHECK_VERSION="$1"
     CHECK_INSTALLED="$(installed_version)"
@@ -305,7 +305,7 @@ print(json.dumps({"check": 1, "target": os.environ["BM_TARGET"], "installed": os
 # deploy side composes the guide). No lock and no rate limit: a few small
 # downloads, and no release code runs.
 cmd_guide() {
-    [[ $# -eq 1 && "$1" =~ $SEMVER_RE ]] || usage_exit "boxmunge-upgrade guide <version>"
+    [[ $# -eq 1 && "$1" =~ $RELEASE_RE ]] || usage_exit "boxmunge-upgrade guide <version> (X.Y.Z or X.Y.Z-rc.N)"
     exec 3>&1 1>&2
     local version="$1" installed notes size status rc=0
     installed="$(installed_version)"

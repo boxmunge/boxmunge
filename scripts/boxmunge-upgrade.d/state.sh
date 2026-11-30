@@ -28,6 +28,14 @@ require_slot() {  # require_slot <value> <where>
         || die_logged "Invalid slot '$(printable "$1")' in $2 (expected a or b); refusing to continue"
 }
 
+# require_release <value> <where>: a version to fetch and install, which the
+# signing identity binds: X.Y.Z or X.Y.Z-rc.N (RELEASE_RE, release.sh).
+# Anything else is refused here, before a download that could only fail.
+require_release() {
+    [[ "$1" =~ $RELEASE_RE ]] \
+        || die "Invalid version '$(printable "$1")' in $2 (expected a release like 0.12.0, or a release candidate like 0.12.0-rc.1)"
+}
+
 require_semver() {  # require_semver <value> <where>
     [[ "$1" =~ $SEMVER_RE ]] \
         || die_logged "Invalid version '$(printable "$1")' in $2 (expected semver like 0.3.5 or 0.3.5-rc.1)"
@@ -195,10 +203,14 @@ add_to_blocklist(BoxPaths(), os.environ['BM_VERSION'], os.environ['BM_REASON'])
 #                                      install (a network blip, a full disk)
 #   cosign_failures <version> [<count>]  cosign refused its signature (an
 #                                      unreachable Sigstore looks the same)
+#   download_failures <version> [<count>]  its bundle or signed SHA256SUMS
+#                                      could not be downloaded (counted for
+#                                      the alert only: never blocklisted)
 # Each prints the count, or sets it (0 forgets it).
 interruptions() { failure_count "$INTERRUPTED_FILE" "$@"; }
 pip_failures() { failure_count "$PIP_FAILURES_FILE" "$@"; }
 cosign_failures() { failure_count "$COSIGN_FAILURES_FILE" "$@"; }
+download_failures() { failure_count "$DOWNLOAD_FAILURES_FILE" "$@"; }
 
 # failure_count <file> <version> [<count>]: the counts behind the above. Kept
 # in a root-only directory, not deploy-writable upgrade-state/, so deploy
@@ -278,7 +290,7 @@ installed_version() {
 # blocklisted.
 check_policy() {
     local version="$1" mode="$2" installed operator_hint
-    require_semver "$version" "requested version"
+    require_release "$version" "requested version"
     if [[ "$mode" == "run" && "$version" == *-* ]]; then
         die_logged "Refusing to install the pre-release $version automatically: discovery never offers one, and auto-update installs releases only. To try it, run: upgrade --target $version"
     fi

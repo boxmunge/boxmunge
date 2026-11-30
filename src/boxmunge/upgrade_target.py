@@ -48,6 +48,17 @@ def _release(value: object, what: str, exit_code: int) -> str:
     return value  # type: ignore[return-value]
 
 
+def _discovered(value: object) -> str:
+    """A release discovery named: X.Y.Z only. Discovery never offers a
+    candidate (one is installed by name), so one here is refused."""
+    try:
+        version_key(value)
+    except NotesError:
+        raise TargetError(1, f"release discovery's newest release {value!r} is not a release "
+                             f"X.Y.Z; {NAME_IT}") from None
+    return value  # type: ignore[return-value]
+
+
 def installed_release(paths: BoxPaths) -> str:
     """The release config/version records, without its +build: X.Y.Z, or
     X.Y.Z-pre on a box that runs a pre-release."""
@@ -115,7 +126,7 @@ def resolve_target(paths: BoxPaths, explicit: str | None) -> str:
     found = discover_update(paths, "latest")
     action = found.get("action")
     if action in ("upgrade", "blocklisted"):
-        return _release(found.get("version"), "release discovery's newest release", 1)
+        return _discovered(found.get("version"))
     if action == "up_to_date":
         return installed
     if action == "error":
