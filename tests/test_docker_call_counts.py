@@ -24,6 +24,8 @@ from boxmunge.commands.restore import run_restore
 from boxmunge.commands.resume_cmd import run_resume
 from boxmunge.commands.stage_cmd import run_stage
 from boxmunge.compose_guard import compose_up_checked
+# Bound at collection, before conftest's autouse fake replaces the module's.
+from boxmunge.docker_containers import fleet_containers as real_fleet_containers
 from boxmunge.project_registry import add_project
 from tests.bundle_helpers import manifest_text, place_bundle
 from tests.docker_call_counter import DockerCalls, docker_calls
@@ -167,3 +169,79 @@ def test_a_file_changed_during_resumes_pull_refuses_the_start(deployed, capsys) 
         assert run_resume("myapp", deployed, yes=True) == 1
     assert "Refused to start myapp" in capsys.readouterr().err
     assert not seen.other_matching("compose", " up ")
+
+
+@pytest.fixture
+def fleet(tmp_path, fake_containers):
+    """The dev fixture box (four projects and Caddy), each target with an
+    approved registry service and its containers, so every view checks
+    every target for digest drift."""
+    from datetime import datetime, timezone
+
+    from boxmunge.api.dev.fixture import make_fixture
+    from boxmunge.docker_containers import LocalImage
+    from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, update_ledger
+
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+    paths = make_fixture(tmp_path / "box", now=now)
+    for n, target in enumerate(("caddy", "billing", "blog", "shop", "wiki")):
+        service = "caddy" if target == "caddy" else "web"
+        digest, image = "sha256:" + f"{n:x}" * 64, "sha256:" + f"{n + 5:x}" * 64
+        entry = Entry(ref="nginx:1", repository="docker.io/library/nginx",
+                      approved=Approval(digest, "deploy", now), image_id=image, seen=(),
+                      last_failed=None, verified=None)
+        update_ledger(paths, target, lambda _, t=target, s=service, e=entry: Ledger(t, {s: e}, {}))
+        fake_containers.images[f"docker.io/library/nginx@{digest}"] = LocalImage(image, ())
+        fake_containers.run(target, service, image)
+        fake_containers.run(target, service, image, running=False)
+    return paths
+
+
+def test_status_reads_the_fleets_containers_once(fleet) -> None:
+    from boxmunge.commands.status import collect_status
+    with docker_calls() as seen:
+        rows = collect_status(fleet).rows
+    assert [r["supply_chain_error"] for r in rows] == [None] * len(rows)
+    _expect(seen, compose_config=0, docker_info=0, other=1)
+    assert seen.other == ["query fleet_containers"]
+
+
+def test_the_security_and_supply_chain_fleet_views_read_the_containers_once(fleet) -> None:
+    from datetime import datetime, timezone
+
+    from boxmunge.supply_chain.views import fleet_view
+    with docker_calls() as seen:
+        view = fleet_view(fleet, datetime.now(timezone.utc))
+    assert view["unreadable"] == [] and len(view["targets"]) == 5
+    _expect(seen, compose_config=0, docker_info=0, other=1)
+    assert seen.other == ["query fleet_containers"]
+
+
+def test_fleet_containers_is_three_docker_calls_for_any_number_of_projects(
+        monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from boxmunge import docker_containers
+    image = "sha256:" + "a" * 64
+    docs = [{"Id": f"c{n}", "Name": f"/p{n}-web-1", "Image": image,
+             "Config": {"Image": "nginx:1", "Labels": {
+                 "com.docker.compose.project": f"p{n}",
+                 "com.docker.compose.service": "web"}},
+             "State": {"Running": True}, "HostConfig": {}} for n in range(6)]
+    calls = []
+
+    def run(cmd, **_k):
+        calls.append(cmd[:3])
+        if cmd[1] == "ps":
+            return SimpleNamespace(returncode=0, stdout="\n".join(d["Id"] for d in docs),
+                                   stderr="")
+        if cmd[1] == "container":
+            return SimpleNamespace(returncode=0, stdout=json.dumps(docs), stderr="")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(
+            [{"Id": image, "RepoDigests": []}]), stderr="")
+    monkeypatch.setattr(docker_containers, "_run", run)
+    fleet = real_fleet_containers()
+    assert sorted(fleet.by_project) == [f"p{n}" for n in range(6)]
+    assert calls == [["docker", "ps", "-a"], ["docker", "container", "inspect"],
+                     ["docker", "image", "inspect"]]

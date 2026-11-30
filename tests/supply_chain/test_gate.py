@@ -211,3 +211,30 @@ def test_probe_failure_still_reports_drift() -> None:
                               "cache": Running("postgres:16", OLD_ID)})
     reason = blocking(steps)
     assert reason.startswith("probe_failed: ") and "digest_drift: db" in reason
+
+
+@pytest.mark.parametrize("local_id, recorded", [(OLD_ID, OLD_ID), (NEW_ID, None), (None, None)],
+                         ids=["runs-the-approved-image", "runs-another", "approved-not-here"])
+def test_an_approval_with_no_image_id_is_identified_on_first_run(local_id, recorded) -> None:
+    from dataclasses import replace
+    seeded = replace(_entry(how="floor"), image_id=None)
+    asked = []
+
+    def local(ref):
+        asked.append(ref)
+        return local_id
+    ledger, _ = plan_target(_ledger(db=seeded), {"db": Running("postgres:16", OLD_ID)},
+                            now=T0, hours=24, held=lambda s: False,
+                            verified=no_publishers_trusted, probe=lambda ref: D1, pull=None,
+                            local=local)
+    assert asked == [f"{REPO}@{D1}"]
+    assert ledger.services["db"].image_id == recorded
+    assert ledger.services["db"].approved == seeded.approved
+
+
+def test_an_entry_with_its_image_id_asks_the_store_nothing() -> None:
+    def local(ref):
+        raise AssertionError(ref)
+    plan_target(_ledger(db=_entry()), {"db": Running("postgres:16", OLD_ID)}, now=T0,
+                hours=24, held=lambda s: False, verified=no_publishers_trusted,
+                probe=lambda ref: D1, pull=None, local=local)

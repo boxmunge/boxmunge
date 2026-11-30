@@ -62,7 +62,6 @@ class DigestDocker:
         monkeypatch.setattr("boxmunge.docker_run.run", self._run)
         monkeypatch.setattr("boxmunge.compose_guard.compose_up", self._up)
         monkeypatch.setattr("boxmunge.docker_containers.local_image", self._local_image)
-        monkeypatch.setattr("boxmunge.supply_chain.drift.local_image", self._local_image)
         monkeypatch.setattr("boxmunge.container_recreate.HEALTHCHECK_POLL_INTERVAL_SEC", 0)
         monkeypatch.setattr(cu, "_now", lambda: self.now)
         # The unit tier's `compose config` resolves compose.yml alone (conftest),

@@ -23,7 +23,7 @@ from boxmunge.pause import awaiting_deploy, is_paused, pause_incomplete
 from boxmunge.state import StateError, read_state
 from boxmunge.config import ConfigError
 from boxmunge.supply_chain.views import (
-    load_supply_chain_config, project_rows, target_json, tier_counts,
+    FleetDrift, load_supply_chain_config, project_rows, target_json, tier_counts,
 )
 from boxmunge.supply_chain.views_text import status_cell
 
@@ -90,26 +90,27 @@ def _row(name: str, state: str, *, last_check: str | None = None,
 @dataclass(frozen=True)
 class _SupplyChain:
     """The host config the tiers need, loaded once per collect_status, or
-    why it cannot be."""
+    why it cannot be, and one FleetDrift for every row."""
 
     config: dict[str, Any] | None
     error: str | None
     now: datetime
+    drift: FleetDrift
 
     @classmethod
     def load(cls, paths: BoxPaths) -> "_SupplyChain":
         now = datetime.now(timezone.utc)
         try:
-            return cls(load_supply_chain_config(paths), None, now)
+            return cls(load_supply_chain_config(paths), None, now, FleetDrift())
         except ConfigError as e:
-            return cls(None, str(e), now)
+            return cls(None, str(e), now, FleetDrift())
 
     def counts(self, paths: BoxPaths, name: str,
                records: tuple) -> tuple[dict[str, Any] | None, str | None]:
         if self.config is None:
             return None, self.error
         try:
-            rows = project_rows(paths, name, self.now, self.config, records)
+            rows = project_rows(paths, name, self.now, self.config, records, self.drift)
         except PROJECT_INPUT_ERRORS as e:
             return None, str(e)
         return tier_counts([target_json(name, rows)]), None

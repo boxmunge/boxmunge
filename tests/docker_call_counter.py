@@ -36,7 +36,8 @@ for _name, _real in _BOOKKEEPING.items():
                            f"tests.docker_call_counter was imported; import it at module level")
 
 _QUERIES = (
-    (docker_containers, ("project_containers", "project_volumes", "local_image",
+    (docker_containers, ("project_containers", "fleet_containers", "project_volumes",
+                         "local_image",
                          "container_bind_sources", "running_without_image", "absent_images",
                          "container_mounts", "container_users", "start_states")),
     (compose_inventory, ("running_inventory",)),
