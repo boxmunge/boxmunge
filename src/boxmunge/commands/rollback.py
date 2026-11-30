@@ -111,21 +111,30 @@ def required_snapshot(snapshot: str, backup_type: str, paths: BoxPaths,
 
 def recorded_digests(paths: BoxPaths, project_name: str, ref: str) -> ReleaseDigests | None:
     """The digests the deploy state records for release `ref`
-    (release_record.history_digests). Raises RollbackUnavailable for a
-    record that cannot be read."""
+    (release_record.history_digests); for the live release an open install
+    replaces, as the ledger approves them now (as_running). Raises
+    RollbackUnavailable, naming what to do, for a record that cannot be
+    read or a live release the ledger does not approve: before anything
+    runs."""
     path = paths.project_deploy_state(project_name)
     try:
         state = read_state(path)
         recorded = history_digests(state, ref)
-        if recorded is not None and state.get("current_ref") == ref:
-            # The live release an open install replaces: what it runs now.
-            recorded = as_running(recorded, read_ledger(paths, project_name))
+    except (StateError, ValueError) as e:
+        raise RollbackUnavailable(
+            f"the image digests {path} records for {ref} cannot be read ({e}). Nothing was "
+            f"changed. Deploy a known-good release instead (`prod-deploy {project_name}`)"
+        ) from e
+    if recorded is None or state.get("current_ref") != ref:
         return recorded
-    except StateError as e:
-        raise RollbackUnavailable(str(e)) from e
-    except ValueError as e:
-        raise RollbackUnavailable(f"the image digests {path} records for {ref} cannot be "
-                                  f"read: {e}") from e
+    try:
+        return as_running(recorded, read_ledger(paths, project_name))
+    except (StateError, ValueError) as e:
+        raise RollbackUnavailable(
+            f"which image digests {ref} runs now cannot be told ({e}). Nothing was changed. "
+            f"Abandon the open install if it allows it (`prod-deploy {project_name} "
+            f"--abandon`), or deploy a known-good release (`prod-deploy {project_name}`), "
+            f"which records its digests afresh") from e
 
 
 def find_rollback_target(paths: BoxPaths, project_name: str,

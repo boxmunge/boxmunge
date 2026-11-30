@@ -374,3 +374,50 @@ def test_promote_keeps_a_held_back_user_change_it_did_not_pull_again(paths, monk
     monkeypatch.setattr(release_config, "_run", lambda cmd, **kw: None)
     release_config.promote_candidates(paths, P)
     assert user_drift.held_back(paths, P) == {"web"}
+
+
+def _unapprove(paths) -> None:
+    """web's ledger entry approves nothing (approved: null)."""
+    from boxmunge.supply_chain.ledger import update_ledger
+
+    def change(ledger):
+        entry = ledger.services["web"]
+        return replace(ledger, services={**ledger.services, "web": replace(entry, approved=None)})
+    update_ledger(paths, P, change)
+
+
+@pytest.mark.parametrize("break_ledger", [lambda p: p.supply_chain_ledger(P).unlink(),
+                                          _unapprove], ids=["removed", "approved-null"])
+def test_a_ledger_that_does_not_approve_the_replaced_release_never_fails_the_switch(
+        paths, registry, capsys, break_ledger) -> None:
+    from tests.stage_helpers import V3
+    _bundles(paths)
+    place_bundle(paths, timestamp=V3, files={"VERSION": "v3\n"})
+    with staging_docker_off():
+        assert run_deploy(P, paths, ref=V1) == 0
+        break_ledger(paths)
+        registry.tag = _d(2)
+        assert run_deploy(P, paths, ref=V2) == 0
+        state = read_state(paths.project_deploy_state(P))
+        assert state["current_ref"] == f"{P}-{V2}"
+        assert "WARNING" in capsys.readouterr().out
+        # The entry keeps the digest V1 was switched to.
+        assert history_digests(state, f"{P}-{V1}").images == {"web": (NGINX, _d(1))}
+        registry.tag = _d(3)
+        assert run_deploy(P, paths, ref=V3) == 0
+    assert read_state(paths.project_deploy_state(P))["current_ref"] == f"{P}-{V3}"
+    assert _approved(paths).digest == _d(3)
+
+
+def test_an_unreadable_switch_time_record_is_recorded_as_none(paths, registry, capsys) -> None:
+    _bundles(paths)
+    with staging_docker_off():
+        assert run_deploy(P, paths, ref=V1) == 0
+        state_path = paths.project_deploy_state(P)
+        state = read_state(state_path)
+        state["digests"] = {"version": 1}
+        state_path.write_text(json.dumps(state))
+        assert run_deploy(P, paths, ref=V2) == 0
+    state = read_state(paths.project_deploy_state(P))
+    assert state["current_ref"] == f"{P}-{V2}" and state["history"][0]["digests"] is None
+    assert "cannot be read" in capsys.readouterr().out

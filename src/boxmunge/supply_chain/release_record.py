@@ -105,27 +105,46 @@ def as_running(rd: ReleaseDigests, ledger: Ledger) -> ReleaseDigests:
     the `ledger`'s approval of each of its services and bases (an
     unattended change since the switch moves them). ValueError when the
     ledger does not approve one of them under the same repository: the
-    ledger is not this release's."""
-    images, ids = {}, {}
+    ledger is not this release's. An image pin (autofix) running on top
+    of an approval is not captured: the approval is."""
+    running, missing = _with_ledger(rd, ledger)
+    if missing:
+        raise ValueError(f"the supply-chain ledger of {ledger.target} approves no digest for "
+                         f"{'; '.join(missing)}, which the running release runs")
+    return running
+
+
+def was_running(rd: ReleaseDigests, ledger: Ledger | None) -> tuple[ReleaseDigests, list[str]]:
+    """as_running for the history push after a switch, which must never
+    fail: each service or base the `ledger` (None: unreadable) does not
+    approve keeps its switch-time digest from `rd`. Returns the digests and
+    one line per digest kept that way, for a WARNING."""
+    if ledger is None:
+        return rd, ["every service and base (the ledger cannot be read)"] if (
+            rd.images or rd.bases) else []
+    return _with_ledger(rd, ledger)
+
+
+def _with_ledger(rd: ReleaseDigests, ledger: Ledger) -> tuple[ReleaseDigests, list[str]]:
+    """`rd` moved to the ledger's approvals, and what the ledger does not
+    approve under the same repository (kept at its digest in `rd`)."""
+    images, ids, missing = dict(rd.images), dict(rd.image_ids), []
     for service, (repository, _digest) in rd.images.items():
         entry = ledger.services.get(service)
         if entry is None or entry.approved is None or entry.repository != repository:
-            raise ValueError(f"the supply-chain ledger of {ledger.target} approves no "
-                             f"{repository} digest for service {service}, which the running "
-                             f"release runs")
+            missing.append(f"service {service} ({repository})")
+            continue
         images[service] = (repository, entry.approved.digest)
         ids[service] = entry.image_id or rd.image_ids[service]
-    bases: dict[str, dict[str, tuple[str, str]]] = {}
+    bases = {service: dict(refs) for service, refs in rd.bases.items()}
     for service, refs in rd.bases.items():
-        bases[service] = {}
         for ref, (repository, _digest) in refs.items():
             entry = ledger.bases.get(service, {}).get(ref)
             if entry is None or entry.approved is None or entry.repository != repository:
-                raise ValueError(f"the supply-chain ledger of {ledger.target} approves no "
-                                 f"{repository} digest for base {ref} of service {service}, "
-                                 f"which the running release builds on")
+                missing.append(f"base {ref} of service {service} ({repository})")
+                continue
             bases[service][ref] = (repository, entry.approved.digest)
-    return replace(rd, images=images, bases=bases, image_ids=ids)
+    return replace(rd, images=images, bases=bases, image_ids=ids), missing
 
 
 def _recorded(doc: object) -> ReleaseDigests | None:
