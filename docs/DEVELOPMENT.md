@@ -135,7 +135,14 @@ those names from timers (health, scan, auto-update), so every such read goes thr
 ### Readers
 
 `read_text_nofollow_or_none`, `read_text_nofollow` and `read_bytes_nofollow` open without following
-a link, never wait on a FIFO, and refuse a file past their cap. Only "nothing at the name" reads as
+a link, never wait on a FIFO, and refuse a file past their cap. `deploy` can also swap a link in for
+a *directory* on the way (`state/health`, `projects/<p>`), so every by-path helper reaches the
+file's directory through `fs_nofollow.open_dir_path`: it walks from `/` and follows a link only
+where it sits in a directory that only root (or the caller's own user) can change, so to root a link
+anywhere under a `deploy`-writable directory is refused. The same holds for root's writes and
+removals: `fileutil.atomic_write_bytes` (and `atomic_write_text`, `state.write_state`),
+`fs_nofollow.mkdir_p_deploy` and `fs_nofollow.unlink_nofollow` act relative to that directory's
+descriptor, never by path. Only "nothing at the name" reads as
 no record: use `read_text_nofollow_or_none` for that, never `Path.exists()`, which follows a link.
 Most JSON state is read through `state.read_state`, which wraps the helper; its callers aren't
 listed.
@@ -256,8 +263,22 @@ fails until you either use a helper or record the new count. That count is a bas
 to take it, the next process creates a new file under the same name and both hold "the" lock. So a
 lock file is never removed while anything can still take it, not even when the thing it guards is
 removed: `project-delete` and `project-forget` leave the project's lock files behind, and a project
-added again under the same name reuses them. Create a new lock under `state/` with
-`fileutil.open_shared_lockfile` (no-follow, mode 0660, group `deploy`).
+added again under the same name reuses them.
+
+There are two kinds, and every new lock is one of them:
+
+- **Shared** (root and `deploy` both take it): `lock_file.LockFile`, or `fileutil.exclusive_lock`
+  and `shared_lock` around it. The directory is reached by `fs_nofollow.open_dir_path`, so a link
+  `deploy` swapped in for any directory on the way is refused, not followed; the file is opened
+  beneath it without following a link (mode 0660, group `deploy`). After every `flock` the name
+  must still be the file locked: if `deploy` replaced or removed it between the open and the lock,
+  the file is opened and locked again, up to `SWAP_RETRIES` times, then the take fails loudly
+  (`LockSwappedError`). `deploy` can still remove a shared lock while it is held; it takes part in
+  these locks anyway, so they serialise honest writers and aren't a defence against `deploy`.
+- **Root-only** (only root ever takes it): in `upgrade-root/`, which is root's alone (0700, in
+  root's `/opt/boxmunge`), so nobody else can remove or replace it. Open it with
+  `lock_file.open_root_lock`, which refuses an `upgrade-root/` that is a link or that any other
+  user can reach, naming the fix.
 
 | Lock file | Taken with | Guards | Lifetime |
 |---|---|---|---|
@@ -270,18 +291,19 @@ added again under the same name reuses them. Create a new lock under `state/` wi
 | `state/.caddy.lock` | `docker.caddy_config_lock`, and `bootstrap/caddy-issuer.sh` (a python3 wrapper: no-follow, non-blocking open, a regular file only) for its edit, validate and reload, each docker call capped at 60 s | writing Caddy site config and reloading | kept for good |
 | `state/.certs-retry.lock` | `certs_retry._cooldown_lock` (blocks; a small file's read and write), inside the project lock, never across the reload | read, check and write of the box's `certs retry` cooldown, `state/certs-retry.json` | kept for good |
 | `state/.legacy-stages.lock` | nothing since 0.11.7: `legacy-stage` took it, up to 0.11.6 | (the legacy-stage records) | left on a box where an older release made it |
-| `state/container-updates/.lock` | `commands/container_update_cmd.py` (doesn't wait) | one container-update run at a time | kept for good |
+| `upgrade-root/container-update.lock` | `commands/container_update_cmd.py`, through `lock_file.open_root_lock` (doesn't wait). Root-only | one container-update run at a time | kept for good |
+| `state/container-updates/.lock` | nothing since 0.12: container-update took it up to 0.11.11 | (container-update runs) | left on a box where an older release made it; inert |
 | `state/supply-chain/locks/<project>.lock` | `supply_chain.decisions.update_decisions` (and its wrappers `add_decision`, `remove_decision`) through `supply_chain.locks.write_lock`, exclusive (blocks; one small file's update; taking it again in the same thread raises), inside the project lock and outside any ledger lock | read, change and save of `decisions/<project>.json`, and of `notices/<project>.json` (a trust or untrust appends its event in the same transaction; the nightly run removes the events it told) | kept for good, after `project-delete` and `project-forget` too |
 | `state/supply-chain/locks/.host.lock` | the same, for the host's decisions: `supply_chain.trust.trust_host` and `untrust_host` (supervisor-only, inline as root) hold it for the decision only, never with a project or ledger lock held inside it; they then update each project's ledger under its project lock, and Caddy's under its ledger lock alone (not container-update's lock: a nightly Caddy plan that overlaps fails loudly, "changed while container-update planned caddy; run it again") | read, change and save of `decisions/.host.json` | kept for good |
 | `state/supply-chain/locks/<target>.ledger.lock` | `supply_chain.ledger.update_ledger` through `supply_chain.locks.write_lock`, exclusive (blocks; re-entry raises), innermost: nothing else is taken while it is held | read, change and save of `ledger/<target>.json` (a project, or `caddy`) | kept for good, as for the project lock |
 | `logs/.<log name>.lock` | `log_rotation` (doesn't wait) | rotating that log | kept for good |
 | `upgrade-root/upgrade.lock` | the upgrade shim, `upgrade_state.upgrade_lock` (doesn't wait: `UpgradeInProgress`) | one platform upgrade at a time | kept for good |
-| `state/jobs/gate.lock` | shared by every running job, from before its claim to after its finish (`api/job_gate.job_gate`, through `fileutil.open_shared_lockfile`); exclusively by the upgrade shim, after `upgrade-root/upgrade.lock`, for an upgrade's whole run (`acquire_lock` and `take_jobs_gate` in `scripts/boxmunge-upgrade.d/locks.sh`: it waits up to 60 minutes for running jobs; `check-probation` takes it, `take_jobs_gate skip`, only right before a step that changes a slot or the units, never across its health run; the readiness check doesn't take it). The shim opens it read-only for the `flock` alone and never reads it: `state/` and `jobs/` without following a link, the gate no-follow and non-blocking, a regular file only. A missing `jobs/` (deploy:deploy 0750) or gate (deploy:deploy 0660) is made as install makes them. `check-probation` skips while jobs run, or while an upgrade waits for them, without feeding the `lock-skips` count behind the held-lock alert | running jobs against a platform upgrade: no job runs while an upgrade does, and an upgrade waits for running jobs | kept for good |
+| `state/jobs/gate.lock` | shared by every running job, from before its claim to after its finish (`api/job_gate.job_gate`, through `lock_file.LockFile`); exclusively by the upgrade shim, after `upgrade-root/upgrade.lock`, for an upgrade's whole run (`acquire_lock` and `take_jobs_gate` in `scripts/boxmunge-upgrade.d/locks.sh`: it waits up to 60 minutes for running jobs; `check-probation` takes it, `take_jobs_gate skip`, only right before a step that changes a slot or the units, never across its health run; the readiness check doesn't take it). The shim opens it read-only for the `flock` alone and never reads it: `state/` and `jobs/` without following a link, the gate no-follow and non-blocking, a regular file only. A missing `jobs/` (deploy:deploy 0750) or gate (deploy:deploy 0660) is made as install makes them. `check-probation` skips while jobs run, or while an upgrade waits for them, without feeding the `lock-skips` count behind the held-lock alert | running jobs against a platform upgrade: no job runs while an upgrade does, and an upgrade waits for running jobs | kept for good |
 | `upgrade-state/upgrade.lock` | nothing since 0.12: shims up to 0.11.11 took it with the one above | (upgrades started by a shim from 0.10.1 or earlier) | left on a box where an older shim made it |
 | `state/.cve-grace.lock` | nothing: retired | (the v0.6 grace window) | deleted by the CVE scan where an old release left it |
 
-`upgrade-root/` is root-only, so `deploy` can't replace the upgrade lock. The others are in
-directories `deploy` can write: they serialise honest writers and aren't a defence against `deploy`.
+`upgrade-root/` is root-only, so `deploy` can't replace the upgrade lock or the container-update
+lock. The others are shared, in directories `deploy` can write (see above).
 
 ## Testing
 
