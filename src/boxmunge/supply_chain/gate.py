@@ -50,6 +50,7 @@ from enum import Enum
 
 from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
+from boxmunge.printable_text import first_line, one_line
 from boxmunge.supply_chain.cooldown import clears_at, is_candidate, newest_soaked, soaking
 from boxmunge.supply_chain.drift import DigestDrift
 from boxmunge.supply_chain.ledger import (
@@ -67,6 +68,7 @@ SignatureCheck = Callable[[Entry, str], "Verification | None"]
 
 PULL_TIMEOUT_SECONDS = 600
 _STDERR_KEPT = 500
+_MESSAGE_KEPT = 800
 
 
 class StepKind(Enum):
@@ -108,7 +110,12 @@ class Running:
 
 
 class PullError(Exception):
-    """`docker pull <repository>@<digest>` did not leave that image here."""
+    """`docker pull <repository>@<digest>` did not leave that image here.
+    Its text is one printable line: it relays the registry's own words
+    (printable_text)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(one_line(message, _MESSAGE_KEPT))
 
 
 def pull_by_digest(ref: str) -> str:
@@ -181,7 +188,8 @@ def plan_target(
             try:
                 probed[service] = probe(entry.ref)
             except (ProbeError, ValueError) as e:
-                steps[service] = Step(service, StepKind.PROBE_FAILED, None, None, None, str(e))
+                steps[service] = Step(service, StepKind.PROBE_FAILED, None, None, None,
+                                      one_line(str(e), _MESSAGE_KEPT))
     if any(s.kind is StepKind.PROBE_FAILED for s in steps.values()):
         for service in probed:
             steps[service] = Step(service, StepKind.UNCHANGED, None, None, None,
@@ -225,7 +233,7 @@ def plan_bases(
         try:
             probed[ref] = probe(ref)
         except (ProbeError, ValueError) as e:
-            failed[ref] = str(e)
+            failed[ref] = one_line(str(e), _MESSAGE_KEPT)
     if failed:
         return ledger, tuple(
             Step(service, StepKind.PROBE_FAILED, None, None, None, failed[ref], base=ref)
@@ -303,8 +311,7 @@ def verify_candidate(entry: Entry, probed: str, *, hours: int, check: SignatureC
     try:
         return check(entry, probed), None
     except VerifyError as e:
-        text = str(e).strip().splitlines()
-        return None, f"signature check failed: {text[0] if text else '(no detail)'}"
+        return None, f"signature check failed: {first_line(str(e))}"
 
 
 def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,

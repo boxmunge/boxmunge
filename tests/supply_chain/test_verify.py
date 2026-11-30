@@ -426,3 +426,11 @@ def test_non_canonical_prefix_refused(prefix):
 def test_identity_is_frozen():
     with pytest.raises(Exception):
         IDENTITY.issuer = "https://evil.example.com"  # type: ignore[misc]
+
+
+def test_cosign_stderr_is_one_printable_line(fake_run):
+    fake_run(returncode=1, stdout="", stderr="Error: x\nshop/web: applied\x1b[2K\n")
+    with pytest.raises(VerifyError) as exc:
+        _verify(REPO, DIGEST, IDENTITY)
+    assert "Error: x shop/web: applied [2K" in str(exc.value)
+    assert "\n" not in str(exc.value)

@@ -48,9 +48,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from boxmunge.printable_text import one_line
+
 COSIGN = "/usr/local/bin/cosign"
 VERIFY_TIMEOUT_SECONDS = 120
 SUBJECT_REGEXP_MAX = 512
+_STDERR_KEPT = 1000
 
 _CHILD_PATH = "/usr/local/bin:/usr/bin:/bin"
 _PROXY_VARS = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
@@ -200,7 +203,8 @@ def _child_env(home: Path, docker_config: Path | None) -> dict[str, str]:
 
 
 def _failure(ref: str, returncode: int, stderr: str) -> VerifyError:
-    stderr = stderr.strip() or "(no output on stderr)"
+    # cosign relays the registry's and Rekor's words: one printable line.
+    stderr = one_line(stderr, _STDERR_KEPT) if stderr.strip() else "(no output on stderr)"
     if _TUF_UNREACHABLE.search(stderr):
         return VerifyError(f"cosign verify {ref} could not reach the sigstore TUF repository "
                            f"({TUF_HOST}), so nothing was verified (exit {returncode}): "

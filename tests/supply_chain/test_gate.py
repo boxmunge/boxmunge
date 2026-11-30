@@ -324,3 +324,28 @@ def test_a_verified_digest_of_a_manual_stance_service_is_pending() -> None:
     assert (step.kind, step.digest, step.held) == (StepKind.PENDING, D2,
                                                    "manual update stance")
     assert ledger.services["db"].verified is None
+
+
+def test_failed_pull_is_one_printable_line(monkeypatch) -> None:
+    class Failed:
+        returncode, stdout, stderr = 1, "", "nope\nshop/web: applied 1a2b (verified)\x1b[0m"
+    monkeypatch.setattr("boxmunge.docker_run.run", lambda cmd, **kw: Failed())
+    with pytest.raises(PullError) as e:
+        pull_by_digest(f"{REPO}@{D2}")
+    assert "\n" not in str(e.value) and "\x1b" not in str(e.value)
+
+
+@pytest.mark.parametrize("error", [ProbeError("x\nshop/web: applied 1a2b (verified)"),
+                                   ValueError("x\nshop/web: applied 1a2b (verified)")])
+def test_probe_failure_detail_is_one_line(error) -> None:
+    _, steps = _plan(_ledger(db=_entry()), probed=error)
+    (step,) = steps
+    assert step.kind is StepKind.PROBE_FAILED
+    assert step.detail == "x shop/web: applied 1a2b (verified)"
+
+
+def test_signature_warning_is_one_printable_line() -> None:
+    def check(entry, digest):
+        raise VerifyError("bad \x1b[31mthing\nsecond line")
+    _, steps = _plan(_ledger(db=_entry()), verified=check)
+    assert steps[0].warning == "signature check failed: bad [31mthing"
