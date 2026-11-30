@@ -34,7 +34,10 @@ parameter schema, a result schema and a tier. Names are `<noun>.<verb>`.
 | `platform` | Changes the platform itself. Never available to plugins |
 
 **Principal.** Who is calling. A plugin's principal is `plugin:<name>`, fixed by the socket it
-connects through. Nothing you send can change it.
+connects through. Nothing you send can change it. An MCP session is `agent:mcp(<client>)`, and
+"not open to agents" below means not open to it. The agent/operator split exists on MCP only:
+over the deploy shell, the deploy key is the operator (`operator:ssh`), so an agent using that
+key has the operator's authority, short of the supervisor-only actions.
 
 **Grant.** The highest tier your plugin may use, set when the operator installs it: `observe` or
 `operate`. The catalog lists only what your grant allows.

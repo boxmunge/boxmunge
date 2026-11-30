@@ -3,8 +3,9 @@
 
 The CLI parses argv and prints usage on a bad value; MCP hands the handler
 whatever JSON the client sent. So before a handler runs: no unknown or
-missing arguments, each value of its schema type, project names in the
-project-name form, and no string that starts with '-', which a handler
+missing arguments, each value of its schema type, a string whose schema
+says `"format": "project"` in the project-name form and one that says
+`"format": "domain"` in the domain-name form, and no string that starts with '-', which a handler
 passing it on as argv would read as an option.
 
 The items of an array argument are exempt from the '-' rule by design:
@@ -13,12 +14,28 @@ parses itself, where an option is meant to be one.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
+from boxmunge.domain_index import DOMAIN_PATTERN
 from boxmunge.paths import InvalidProjectName, validate_project_name
 
 _TYPES: dict[str, type] = {"string": str, "integer": int, "boolean": bool, "array": list}
-_PROJECT_KEYS = frozenset({"project", "name"})
+
+
+def _project_problem(key: str, value: str) -> str | None:
+    try:
+        validate_project_name(value)
+    except InvalidProjectName as e:
+        return str(e)
+    return None
+
+
+def _domain_problem(key: str, value: str) -> str | None:
+    return None if re.fullmatch(DOMAIN_PATTERN, value) else f"{key} {value!r} is not a domain name"
+
+
+_FORMATS = {"project": _project_problem, "domain": _domain_problem}
 
 
 def _value_problem(key: str, spec: dict[str, Any], value: Any) -> str | None:
@@ -29,11 +46,10 @@ def _value_problem(key: str, spec: dict[str, Any], value: Any) -> str | None:
         return f"{key} must be an array of strings, got {value!r}"
     if not isinstance(value, str):
         return None
-    if key in _PROJECT_KEYS:
-        try:
-            validate_project_name(value)
-        except InvalidProjectName as e:
-            return str(e)
+    if "format" in spec:
+        problem = _FORMATS[spec["format"]](key, value)
+        if problem:
+            return problem
     if value.startswith("-"):
         return f"{key} {value!r} may not start with '-': it would be read as an option"
     return None

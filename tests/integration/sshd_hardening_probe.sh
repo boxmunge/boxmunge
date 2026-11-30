@@ -212,3 +212,21 @@ tar -czf /tmp/demo.tar.gz -C /tmp/bundle demo
 echo "SCP $(scp -O -P 922 -o BatchMode=yes -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR /tmp/demo.tar.gz deploy@127.0.0.1: 2>&1)"
 echo "INBOX $(ls /opt/boxmunge/inbox)"
+
+# An sftp Subsystem set by a drop-in (internal-sftp, as hardened images set
+# it) wins over the main file's. Without the drop-in's ForceCommand it serves
+# deploy inside sshd, past the shell; with it, every deploy session is the
+# shell, which refuses SFTP.
+sftp_probe() {
+    local verdict=refused
+    echo 'ls /' | sftp -b - -P 922 -o BatchMode=yes -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR deploy@127.0.0.1 2>/dev/null \
+        | grep -q '/etc' && verdict=allowed
+    report deploy sftp "${verdict}"
+    echo "SFTPCONF ${PHASE} $(sshd -T -C user=deploy,host=localhost,addr=127.0.0.1 \
+        | grep -E '^(forcecommand|subsystem) ' | sort | tr '\n' ',')"
+}
+printf 'Subsystem sftp internal-sftp\n' > /etc/ssh/sshd_config.d/50-sftp.conf
+PHASE=sftp-before; rm -f "${DROPIN}"; restart_sshd; sftp_probe
+PHASE=sftp-after; bash /bootstrap/sshd-hardening.sh >/dev/null || exit 1
+restart_sshd; sftp_probe

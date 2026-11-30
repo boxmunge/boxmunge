@@ -8,9 +8,11 @@ back on, and deploy's key could forward the Docker socket past the
 restricted shell, so a missing or changed file is an error.
 
 The file alone does not say what sshd does with it: AcceptEnv values add up
-across Match blocks, so a later drop-in can widen what deploy accepts. The
+across Match blocks, so a later drop-in can widen what deploy accepts, and a
+drop-in sorting before it could drop the ForceCommand that keeps an SFTP
+subsystem (internal-sftp) from serving deploy past the restricted shell. The
 second check asks sshd (`sshd -T`, root only) for deploy's effective
-environment settings.
+settings.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ ENV_NAME = "sshd-deploy-env"
 SSHD = "/usr/sbin/sshd"
 # What `sshd -T` must report for deploy, as bootstrap/sshd-hardening.sh checks.
 DEPLOY_ACCEPTENV = ("COLORTERM", "LANG", "LC_*", "NO_COLOR")
+DEPLOY_FORCECOMMAND = "/opt/boxmunge/bin/boxmunge-shell"
 INSTALLED = Path("/etc/ssh/sshd_config.d/00-boxmunge.conf")
 _FIX = ("re-run the installer as root (`sudo bash boxmunge-install.sh`, from this "
         "version's GitHub release); it rewrites the file and checks sshd enforces it")
@@ -67,10 +70,16 @@ def check_sshd_deploy_env(run=subprocess.run) -> HealthCheck:
                         f"not exactly {', '.join(DEPLOY_ACCEPTENV)}")
     if "permituserenvironment no" not in lines:
         problems.append("PermitUserEnvironment is not no")
+    forced = [line.split(" ", 1)[1] for line in lines if line.startswith("forcecommand ")]
+    if forced != [DEPLOY_FORCECOMMAND]:
+        problems.append(f"ForceCommand is {', '.join(forced) or 'unset'}, not "
+                        f"{DEPLOY_FORCECOMMAND}, so a session (an SFTP subsystem) can "
+                        f"bypass deploy's restricted shell")
     if problems:
         return HealthCheck(ENV_NAME, "error",
                            "; ".join(problems) + ". Remove the sshd setting that widens it "
                            "(`sudo sshd -T -C user=deploy,host=localhost,addr=127.0.0.1` "
                            "shows the result) and reload sshd; install.sh refuses such a "
                            "box, so this changed after install")
-    return HealthCheck(ENV_NAME, "ok", "deploy accepts only LANG, LC_*, COLORTERM, NO_COLOR")
+    return HealthCheck(ENV_NAME, "ok", "deploy accepts only LANG, LC_*, COLORTERM, NO_COLOR; "
+                                       "every deploy session runs the restricted shell")
