@@ -283,6 +283,24 @@ class TestGate:
         assert entry.approved is None and [s.digest for s in entry.seen] == [digest(2)]
         assert myapp.running() == {"web": image_id(1)}
 
+    def test_a_local_repo_digest_does_not_identify(self, paths, myapp, fake_containers):
+        """A `docker load`ed image on the containerd store carries a local repo
+        digest. Identification never reads one: it pulls the digest the
+        registry names and compares image IDs, so a container whose image
+        claims the probed digest but is another image is only seen."""
+        from boxmunge.container_update import update_target_locked
+        from boxmunge.supply_chain.ledger import Ledger, update_ledger
+        update_ledger(paths, "myapp", lambda _: Ledger("myapp", {}, {}))
+        myapp.publish(WEB_REF, 2)
+        fake_containers.remove("myapp")
+        fake_containers.run("myapp", "web", image_id(4),
+                            repo_digests=(f"{WEB_REPO}@{digest(2)}",))
+        myapp.store["loaded"] = image_id(4)
+        result = update_target_locked(paths, _project_target(paths))
+        assert result["status"] == "no_change"
+        entry = _ledger(paths)
+        assert entry.approved is None and [s.digest for s in entry.seen] == [digest(2)]
+
     def test_held_service_is_pending_not_applied(self, paths, myapp, monkeypatch):
         import boxmunge.container_update as cu
         monkeypatch.setattr(cu, "pinned_services", lambda paths, project: frozenset({"web"}))
