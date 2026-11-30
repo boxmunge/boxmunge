@@ -40,8 +40,8 @@ def soak_text(service: dict[str, Any]) -> str | None:
 def detail_text(service: dict[str, Any]) -> str:
     """Everything after the first line, as one sentence list."""
     parts = []
-    if not service["in_manifest"]:
-        parts.append("not in manifest (not counted)")
+    if not service["declared"]:
+        parts.append("no longer declared (not counted)")
     parts.append(service["why"])
     if service["base_tiers"]:
         parts.append("bases: " + ", ".join(f"{b['ref']} {b['tier']}"

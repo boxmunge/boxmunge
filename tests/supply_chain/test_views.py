@@ -80,7 +80,7 @@ def test_fleet_json_schema_stable(box) -> None:
     web, worker = shop["services"]
     assert set(web) == set(SERVICE_TIER["properties"])
     assert web == {
-        "service": "web", "in_manifest": True, "ref": "postgres:16-alpine", "tier": "cooldown",
+        "service": "web", "declared": True, "ref": "postgres:16-alpine", "tier": "cooldown",
         "why": web["why"], "soak": "soaking", "clears_at": "2026-12-03T09:00:00Z",
         "floating_tag": False, "approved_digest": A, "approved_how": "deploy",
         "last_failed": None, "base_tiers": []}
@@ -154,9 +154,9 @@ def test_a_service_only_in_the_ledger_is_marked_and_not_counted(box) -> None:
     from boxmunge.supply_chain.views import tier_counts
     view = project_view(box, "shop", NOW)
     old = next(s for s in view["services"] if s["service"] == "old")
-    assert old["in_manifest"] is False
+    assert old["declared"] is False
     assert tier_counts([view])["cooldown"] == 0
-    assert "not in manifest" in "\n".join(target_lines(view))
+    assert "no longer declared" in "\n".join(target_lines(view))
 
 
 def test_last_failed_is_surfaced(box) -> None:
@@ -205,3 +205,26 @@ def test_a_cooldown_over_the_limit_is_named_by_its_file(box) -> None:
     box.config_file.write_text(box.config_file.read_text() + "security: {cooldown_hours: 99}\n")
     [fault] = fleet_view(box, NOW)["unreadable"]
     assert "cooldown_hours" in fault["error"] and "above 72" in fault["error"]
+
+
+def test_a_compose_only_service_is_declared_and_counted(box) -> None:
+    """compose-only services are supported: an unidentified db there is an
+    untrusted image running, and is counted."""
+    compose = box.project_compose("shop")
+    doc = yaml.safe_load(compose.read_text())
+    doc["services"]["db"] = {"image": "postgres:16"}
+    compose.write_text(yaml.safe_dump(doc))
+    _ledger(box, "shop", {"db": _entry(ref="postgres:16", approved=None)})
+    from boxmunge.supply_chain.views import tier_counts
+    view = project_view(box, "shop", NOW)
+    db = next(s for s in view["services"] if s["service"] == "db")
+    assert db["declared"] is True and db["tier"] == "untrusted"
+    counts = tier_counts([view])
+    assert counts["untrusted"] == 3
+    assert status_cell(counts) == "3/3 untrusted"
+
+
+def test_a_missing_compose_file_is_a_supply_chain_fault(box) -> None:
+    box.project_compose("shop").unlink()
+    with pytest.raises(StateError, match="compose.yml"):
+        project_view(box, "shop", NOW)

@@ -24,8 +24,9 @@ TIER = enum(*TIERS)
 
 SERVICE_TIER = obj({
     "service": STRING,
-    # False for a service the ledger names but the manifest does not (not counted).
-    "in_manifest": BOOLEAN,
+    # False for a service only the ledger or autofix records name: neither the
+    # manifest nor the compose files declare it any more (not counted).
+    "declared": BOOLEAN,
     "ref": NULLABLE_STRING,
     "tier": TIER,
     "why": STRING,
@@ -42,7 +43,7 @@ SERVICE_TIER = obj({
 
 TARGET = obj({"target": STRING, "services": arr(SERVICE_TIER)})
 
-# Services per tier (manifest services only), and built services' bases per tier.
+# Declared services per tier, and built services' bases per tier.
 TIER_COUNTS = obj({**{tier: INTEGER for tier in TIERS},
                    "bases": obj({tier: INTEGER for tier in TIERS})})
 

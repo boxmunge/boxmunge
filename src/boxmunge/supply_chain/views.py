@@ -2,11 +2,13 @@
 """The supply-chain views: each target's services with their protection
 tier (supply_chain.tiers), approved digest and soak state.
 
-A target is a deployed project, or `caddy`. A project's services are its
-manifest's, plus any its ledger or autofix records name; Caddy's is
-`caddy`. A service the ledger has no record of is shown, as "not yet
-identified", never left out. One the ledger names but the manifest does
-not is shown with `in_manifest: false` and left out of the counts.
+A target is a deployed project, or `caddy`. A project's declared services
+are its manifest's and its compose files' (a compose-only service is
+supported and runs like any other); Caddy's is `caddy`. Each declared
+service is shown, and one the ledger has no record of is "not yet
+identified", never left out. A service only the ledger or autofix records
+name is shown with `declared: false` ("no longer declared") and left out
+of the counts.
 
 The JSON objects here are the action results (api.actions.
 supply_chain_views) and the `--json` output alike, so the two cannot
@@ -28,6 +30,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from boxmunge.compose_references import compose_sources
 from boxmunge.config import ConfigError, load_config
 from boxmunge.cve.autofix_record import PatchRecord, read_records
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
@@ -55,7 +58,7 @@ class Row:
     target: str
     entry: Entry | None
     tier: ServiceTier
-    in_manifest: bool
+    declared: bool
 
 
 def load_supply_chain_config(paths: BoxPaths) -> dict[str, Any]:
@@ -112,6 +115,24 @@ def _hours(paths: BoxPaths, project: str, manifest: dict[str, Any],
     raise ConfigError(f"{paths.config_file}: {problem}")
 
 
+def _compose_services(paths: BoxPaths, project: str) -> set[str]:
+    """The services the project's compose files declare (the top file and
+    its includes, as written). Raises StateError naming the file when they
+    cannot be read."""
+    compose = paths.project_compose(project)
+    try:
+        sources = compose_sources(compose, (paths.project_dir(project),))
+    except ValueError as e:
+        raise StateError(f"cannot list the compose services: {e}") from e
+    names: set[str] = set()
+    for path in sources.project_files:
+        for name in sources.services(path):
+            if not isinstance(name, str):
+                raise StateError(f"{path}: service name {name!r} is not text; quote it")
+            names.add(name)
+    return names
+
+
 def project_rows(paths: BoxPaths, project: str, now: datetime, config: dict[str, Any],
                  records: Sequence[PatchRecord]) -> tuple[Row, ...]:
     """A deployed project's rows, given the host `config`
@@ -122,7 +143,8 @@ def project_rows(paths: BoxPaths, project: str, now: datetime, config: dict[str,
     own_updates = (manifest.get("container_updates") or {}).get("enabled") is not False
     settings = _Settings(_hours(paths, project, manifest, config),
                          pinned_services(paths, project), _host_updates(config) and own_updates)
-    return _rows(paths, read_ledger(paths, project), manifest.get("services") or {},
+    declared = set(manifest.get("services") or {}) | _compose_services(paths, project)
+    return _rows(paths, read_ledger(paths, project), declared,
                  {r.service: r for r in records}, settings, now)
 
 
@@ -140,7 +162,7 @@ def service_json(row: Row) -> dict[str, Any]:
     approved = e.approved if e is not None else None
     return {
         "service": t.service,
-        "in_manifest": row.in_manifest,
+        "declared": row.declared,
         "ref": e.ref if e is not None else None,
         "tier": t.tier.value,
         "why": t.why,
@@ -160,12 +182,12 @@ def target_json(target: str, rows: Iterable[Row]) -> dict[str, Any]:
 
 def tier_counts(targets: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """Services per tier, and the bases of built services per tier under
-    `bases`. A service the manifest does not declare is not counted."""
+    `bases`. A service no longer declared is not counted."""
     counts: dict[str, Any] = dict.fromkeys(TIERS, 0)
     bases = dict.fromkeys(TIERS, 0)
     for target in targets:
         for service in target["services"]:
-            if not service["in_manifest"]:
+            if not service["declared"]:
                 continue
             counts[service["tier"]] += 1
             for base in service["base_tiers"]:

@@ -130,6 +130,10 @@ def write_project(paths: BoxPaths, project: FixtureProject, now: datetime) -> No
         },
         "security": {"posture": project.posture},
     }, sort_keys=False))
+    project_dir.joinpath("compose.yml").write_text(yaml.safe_dump({
+        "services": {svc: {"image": f"registry.example.test/{project.name}/{svc}:1"}
+                     for svc in project.services},
+    }, sort_keys=False))
     _write_state(paths, project, project_id, now)
     _write_scan(paths, project, now)
     _write_backups(paths, project, now)

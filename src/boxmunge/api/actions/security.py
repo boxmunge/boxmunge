@@ -61,9 +61,10 @@ SUMMARY = obj({
     # Services of Caddy and every project, by protection tier (supply_chain.summary);
     # null when the host config cannot be used, which is then in unreadable.
     "tier_counts": nullable(TIER_COUNTS),
-    # Projects left out of the counts because a file could not be read; a
+    # Projects left out of the counts because a file could not be read
+    # ("caddy" when Caddy's supply-chain ledger cannot be read); a
     # null project is a box-wide file (host suppressions, the project
-    # registry), which the error names.
+    # registry, the host config), which the error names.
     "unreadable": arr(obj({"project": NULLABLE_STRING, "error": STRING})),
 })
 

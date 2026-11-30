@@ -591,9 +591,10 @@ An alert counts as sent only when Pushover accepts it. If it is not delivered, t
 untrusted` or `M protected`; the count per tier is `supply_chain` in `--json`). `security
 <project>` shows each service's tier, its approved digest, whether a newer digest is soaking (and
 when it clears), soaked (the next container-update applies it) or pending approval, a digest that
-failed to apply, and why it has that tier (`supply_chain` in `--json`). A service the ledger names
-but the manifest does not is marked "not in manifest" and not counted. Caddy has a tier too, in the `supply_chain.summary`
-action. The tier is derived from the digest ledger and the supply-chain decisions; nobody sets it:
+failed to apply, and why it has that tier (`supply_chain` in `--json`). A compose-only service
+is counted like any other; one that only the ledger still names (neither the manifest nor the
+compose files declare it any more) is marked "no longer declared" and not counted. Caddy has a
+tier too, in the `supply_chain.summary` action. The tier is derived from the digest ledger and the supply-chain decisions; nobody sets it:
 
 | Tier | Meaning |
 |---|---|
