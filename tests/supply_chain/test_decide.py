@@ -2,25 +2,30 @@
 """The decision cores: pin, unpin and approve (supply_chain.decide)."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import pytest
 
 import boxmunge.supply_chain.decide as decide
-from boxmunge.container_update_targets import UpdateTarget
+from boxmunge.lifecycle import Block, BlockReason
 from boxmunge.supply_chain.decisions import pinned_services, read_decisions
+from boxmunge.supply_chain.inflight import InFlight, Pending, write_inflight
 from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, Seen, read_ledger, update_ledger
+from boxmunge.supply_chain.registry_probe import ProbeError
 
 NAME = "myapp"
 NOW = datetime(2026, 12, 3, 3, 10, tzinfo=timezone.utc)
 D_OLD, D_NEW, D_NEWER = ("sha256:" + c * 64 for c in "abc")
 IMAGE = "sha256:" + "f" * 64
+PG, REDIS = "postgres:16-alpine", "redis:7"
 
 
-def _entry(seen: tuple[Seen, ...] = (), how: str = "deploy") -> Entry:
+def _entry(seen: tuple[Seen, ...] = (), how: str = "deploy", ref: str = PG) -> Entry:
     t0 = NOW - timedelta(days=5)
-    return Entry(ref="postgres:16-alpine", repository="docker.io/library/postgres",
-                 approved=Approval(D_OLD, how, t0), image_id=IMAGE,
+    repo = "docker.io/library/" + ref.split(":")[0]
+    return Entry(ref=ref, repository=repo, approved=Approval(D_OLD, how, t0), image_id=IMAGE,
                  seen=(Seen(D_OLD, t0), *seen), last_failed=None, verified=None)
 
 
@@ -28,25 +33,50 @@ def _ledger(paths, **services: Entry) -> None:
     update_ledger(paths, NAME, lambda _: Ledger(NAME, services, {}))
 
 
+@dataclass
+class Box:
+    """What the cores see: the host config, the manifest, the digest each
+    tag names now; every apply recorded instead of run."""
+
+    config: dict[str, Any] = field(default_factory=lambda: {
+        "container_updates": {}, "security": {"cooldown_hours": 24}})
+    manifest: dict[str, Any] = field(default_factory=lambda: {"project": NAME})
+    tags: dict[str, str] = field(default_factory=dict)
+    applied: list[tuple[dict, str]] = field(default_factory=list)
+
+
 @pytest.fixture
-def box(paths, monkeypatch):
-    """A project whose target, drift check and clock the cores see; every
-    apply recorded instead of run."""
-    applied: list[tuple[dict, str]] = []
-    target = UpdateTarget(name=NAME, project_dir=paths.project_dir(NAME),
-                          compose_files=["compose.yml", "compose.boxmunge.yml"],
-                          strategy="rollback_to_previous", has_backup=False,
-                          cooldown_hours=24)
-    monkeypatch.setattr(decide, "_target", lambda paths, project: target)
+def box(paths, monkeypatch) -> Box:
+    b = Box()
+    paths.project_dir(NAME).mkdir(parents=True)
+    paths.project_manifest(NAME).write_text(f"project: {NAME}\n")
+    monkeypatch.setattr(decide, "_config", lambda paths: b.config)
+    monkeypatch.setattr("boxmunge.container_update_targets.load_manifest",
+                        lambda path: b.manifest)
     monkeypatch.setattr(decide, "_drift", lambda paths, project, ledger: ())
     monkeypatch.setattr(decide, "_now", lambda: NOW)
 
-    def apply(paths, tgt, digests, how):
-        assert tgt is target
-        applied.append((dict(digests), how))
+    def probe(ref: str) -> str:
+        if ref not in b.tags:
+            raise ProbeError(f"{ref}: registry said 429")
+        return b.tags[ref]
+    monkeypatch.setattr(decide, "_probe", probe)
+
+    def apply(paths, target, digests, how):
+        assert (target.name, target.cooldown_hours) == (NAME, _hours(b))
+        b.applied.append((dict(digests), how))
         return {"status": "succeeded", "reason": None, "applied": sorted(digests)}
     monkeypatch.setattr(decide, "apply_digests", apply)
-    return applied
+    return b
+
+
+def _hours(b: Box) -> int:
+    return (b.manifest.get("security") or b.config["security"])["cooldown_hours"]
+
+
+def _pinned(paths, *services: str) -> None:
+    for service in services:
+        assert decide.pin_locked(paths, NAME, service, "hold", "operator") == 0
 
 
 def test_pin_holds_service_at_approved(paths, box, capsys) -> None:
@@ -75,43 +105,110 @@ def test_pin_refuses_what_it_cannot_hold(paths, box, capsys) -> None:
     assert read_decisions(paths, NAME) == ()
 
 
-def test_unpin_returns_service_to_cooldown(paths, box, capsys) -> None:
+def test_pin_and_unpin_report_a_corrupt_record(paths, box, capsys) -> None:
     _ledger(paths, db=_entry())
-    decide.pin_locked(paths, NAME, "db", "hold", "operator")
+    paths.supply_chain_decisions(NAME).parent.mkdir(parents=True, exist_ok=True)
+    paths.supply_chain_decisions(NAME).write_text("{not json")
+    assert decide.pin_locked(paths, NAME, "db", "hold", "operator") == 1
+    assert capsys.readouterr().err.startswith("ERROR: ")
+    assert decide.unpin_locked(paths, NAME, "db", "operator") == 1
+    assert capsys.readouterr().err.startswith("ERROR: ")
+
+
+def test_unpin_returns_service_to_cooldown(paths, box, capsys, monkeypatch) -> None:
+    _ledger(paths, db=_entry())
+    decide.pin_locked(paths, NAME, "db", "hold for the migration", "agent:claude")
     capsys.readouterr()
-    assert decide.unpin_locked(paths, NAME, "db", "agent:claude") == 0
+    logged = []
+    monkeypatch.setattr(decide, "log_operation",
+                        lambda c, m, p, **kw: logged.append(kw["detail"]))
+    assert decide.unpin_locked(paths, NAME, "db", "operator") == 0
     assert pinned_services(paths, NAME) == frozenset()
     assert read_decisions(paths, NAME) == ()
-    assert "24h cooldown" in capsys.readouterr().out
+    assert "after the 24h cooldown" in capsys.readouterr().out
+    (detail,) = logged
+    assert detail["actor"] == "operator"
+    assert [(p["actor"], p["reason"]) for p in detail["pins"]] == [
+        ("agent:claude", "hold for the migration")]
     assert decide.unpin_locked(paths, NAME, "db", "operator") == 1
     assert "db is not pinned" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("where", ["box", "project"])
+def test_unpin_with_updates_off_promises_no_nightly(paths, box, capsys, where) -> None:
+    _ledger(paths, db=_entry())
+    _pinned(paths, "db")
+    capsys.readouterr()
+    (box.config if where == "box" else box.manifest)["container_updates"] = {"enabled": False}
+    assert decide.unpin_locked(paths, NAME, "db", "operator") == 0
+    out = capsys.readouterr().out
+    assert f"container updates are off for {'the box' if where == 'box' else NAME}" in out
+    assert "nothing moves it until a deploy" in out
+    assert "container-update applies" not in out
+
+
 def test_approve_applies_pending_and_records_how_approve(paths, box, capsys) -> None:
-    # D_NEW soaked (seen 2 days ago); D_NEWER is newer and soaked too: the newest wins.
+    # db: D_NEW and D_NEWER both soaked: the newest wins. cache: D_NEW soaked.
     _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),
                               Seen(D_NEWER, NOW - timedelta(hours=30)))),
-            cache=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
-    decide.pin_locked(paths, NAME, "db", "hold", "operator")
-    decide.pin_locked(paths, NAME, "cache", "hold", "operator")
+            cache=_entry((Seen(D_NEW, NOW - timedelta(days=2)),), ref=REDIS))
+    box.tags = {PG: D_NEWER, REDIS: D_NEW}
+    _pinned(paths, "db", "cache")
     assert decide.approve_locked(paths, NAME, None, "agent:claude") == 0
-    assert box == [({"db": D_NEWER, "cache": D_NEW}, "approve")]
-    # Naming one applies only that one; the pin stays.
+    assert box.applied == [({"cache": D_NEW, "db": D_NEWER}, "approve")]
+    # Naming one applies only that one; the pins stay.
     assert decide.approve_locked(paths, NAME, "cache", "operator") == 0
-    assert box[-1] == ({"cache": D_NEW}, "approve")
+    assert box.applied[-1] == ({"cache": D_NEW}, "approve")
     assert pinned_services(paths, NAME) == {"db", "cache"}
+
+
+def test_approve_applies_the_older_soaked_digest_and_notes_the_newer(paths, box, capsys) -> None:
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
+    box.tags = {PG: D_NEWER}   # first seen by this approve: it starts its cooldown
+    _pinned(paths, "db")
+    capsys.readouterr()
+    assert decide.approve_locked(paths, NAME, "db", "operator") == 0
+    assert box.applied == [({"db": D_NEW}, "approve")]
+    assert [s.digest for s in read_ledger(paths, NAME).services["db"].seen] == [
+        D_OLD, D_NEW, D_NEWER]
+
+
+def test_approve_prints_each_held_service_still_soaking(paths, box, capsys) -> None:
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)),
+            cache=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),), ref=REDIS))
+    box.tags = {PG: D_NEW, REDIS: D_NEW}
+    _pinned(paths, "db", "cache")
+    capsys.readouterr()
+    assert decide.approve_locked(paths, NAME, None, "operator") == 0
+    assert box.applied == [({"db": D_NEW}, "approve")]
+    assert f"cache: {D_NEW} is in cooldown until 2026-12-04T00:10:00Z" in capsys.readouterr().out
 
 
 def test_approve_never_skips_the_cooldown_for_a_pinned_service(paths, box, capsys) -> None:
     """Pin then approve is no way around the cooldown: a digest still
     soaking is not pending."""
     _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),)))
-    decide.pin_locked(paths, NAME, "db", "hold", "operator")
+    box.tags = {PG: D_NEW}
+    _pinned(paths, "db")
     capsys.readouterr()
     assert decide.approve_locked(paths, NAME, "db", "agent:claude") == 1
-    err = capsys.readouterr().err
-    assert "in cooldown until 2026-12-04T00:10:00Z" in err
-    assert box == []
+    assert "in cooldown until 2026-12-04T00:10:00Z" in capsys.readouterr().err
+    assert box.applied == []
+
+
+def test_approve_with_the_cooldown_off_takes_what_the_tag_names_now(paths, box, capsys) -> None:
+    box.config["security"]["cooldown_hours"] = 0
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),)))
+    _pinned(paths, "db")
+    capsys.readouterr()
+    # The tag moved back to the approved digest: nothing to approve.
+    box.tags = {PG: D_OLD}
+    assert decide.approve_locked(paths, NAME, None, "operator") == 1
+    assert "the cooldown is off" in capsys.readouterr().err
+    assert box.applied == []
+    box.tags = {PG: D_NEW}
+    assert decide.approve_locked(paths, NAME, None, "operator") == 0
+    assert box.applied == [({"db": D_NEW}, "approve")]
 
 
 def test_approve_refuses_a_soaking_auto_service_and_names_skip_cooldown(
@@ -122,23 +219,107 @@ def test_approve_refuses_a_soaking_auto_service_and_names_skip_cooldown(
         "ERROR: db is not pinned: it is in cooldown until 2026-12-04T00:10:00Z and "
         "container-update applies it then. The operator can apply it now with: "
         "boxmunge supply-chain skip-cooldown myapp db --reason ...")
-    assert box == []
+    assert box.applied == []
 
 
 def test_approve_with_nothing_pending_says_so_exit_1(paths, box, capsys) -> None:
     _ledger(paths, db=_entry())
-    decide.pin_locked(paths, NAME, "db", "hold", "operator")
+    box.tags = {PG: D_OLD}
+    assert decide.approve_locked(paths, NAME, None, "operator") == 1
+    assert "nothing to approve" in capsys.readouterr().err   # nothing pinned
+    _pinned(paths, "db")
     capsys.readouterr()
     assert decide.approve_locked(paths, NAME, None, "operator") == 1
     assert "nothing to approve" in capsys.readouterr().err
     assert decide.approve_locked(paths, NAME, "db", "operator") == 1
     assert "nothing to approve" in capsys.readouterr().err
-    assert box == []
+    assert box.applied == []
+
+
+def test_approve_all_skips_a_held_service_compose_now_pins(paths, box, capsys) -> None:
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
+    _pinned(paths, "db")
+    _ledger(paths, db=_entry(how="compose"))   # a later deploy wrote the digest
+    assert decide.approve_locked(paths, NAME, None, "operator") == 1
+    assert "no service is pinned" in capsys.readouterr().err
+
+
+def test_approve_of_a_service_not_in_the_ledger(paths, box, capsys) -> None:
+    _ledger(paths, db=_entry())
+    assert decide.approve_locked(paths, NAME, "web", "operator") == 1
+    assert "no registry service web" in capsys.readouterr().err
+
+
+def _soaked_and_pinned(paths, box) -> None:
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
+    box.tags = {PG: D_NEW}
+    _pinned(paths, "db")
+
+
+def test_approve_refuses_a_blocked_project_with_its_message(paths, box, capsys,
+                                                            monkeypatch) -> None:
+    _soaked_and_pinned(paths, box)
+    block = Block(BlockReason.QUARANTINED, {}, "Project 'myapp' is CVE-quarantined (X).",
+                  "skipped")
+    monkeypatch.setattr(decide, "is_blocked", lambda project, paths: block)
+    capsys.readouterr()
+    assert decide.approve_locked(paths, NAME, None, "operator") == 1
+    captured = capsys.readouterr()
+    assert "ERROR: Project 'myapp' is CVE-quarantined (X)." in captured.err
+    assert "Refused to approve for quarantined project 'myapp'" in captured.err
+    assert box.applied == []
+
+
+def test_approve_refuses_a_monitor_stopped_project(paths, box, capsys, monkeypatch) -> None:
+    _soaked_and_pinned(paths, box)
+    monkeypatch.setattr(decide, "is_monitor_stopped", lambda project, paths: True)
+    assert decide.approve_locked(paths, NAME, None, "operator") == 1
+    assert "boxmunge recover myapp" in capsys.readouterr().err
+    assert box.applied == []
+
+
+@pytest.mark.parametrize("where, named", [
+    ("box", "boxmunge.yml"), ("project", "manifest.yml")])
+def test_approve_refuses_when_container_updates_are_off(paths, box, capsys,
+                                                         where, named) -> None:
+    _soaked_and_pinned(paths, box)
+    (box.config if where == "box" else box.manifest)["container_updates"] = {"enabled": False}
+    capsys.readouterr()
+    assert decide.approve_locked(paths, NAME, None, "operator") == 1
+    err = capsys.readouterr().err
+    assert "container updates are off" in err and named in err
+    assert box.applied == []
+
+
+def test_approve_refuses_a_project_not_deployed(paths, box, capsys) -> None:
+    paths.project_manifest(NAME).unlink()
+    assert decide.approve_locked(paths, NAME, None, "operator") == 1
+    assert "not deployed yet" in capsys.readouterr().err
+
+
+def test_approve_refuses_while_an_interrupted_update_is_left(paths, box, capsys) -> None:
+    _soaked_and_pinned(paths, box)
+    write_inflight(paths, InFlight(NAME, NOW - timedelta(hours=1), {
+        "db": Pending(D_NEW, "cooldown", Approval(D_OLD, "deploy", NOW - timedelta(days=5)),
+                      IMAGE, None, False)}))
+    capsys.readouterr()
+    assert decide.approve_locked(paths, NAME, None, "operator") == 1
+    assert "boxmunge container-update myapp" in capsys.readouterr().err
+    assert box.applied == []
+
+
+def test_approve_refuses_a_probe_failure_and_records_nothing(paths, box, capsys) -> None:
+    _soaked_and_pinned(paths, box)
+    box.tags = {}
+    before = read_ledger(paths, NAME)
+    assert decide.approve_locked(paths, NAME, None, "operator") == 1
+    assert "probe_failed: db" in capsys.readouterr().err
+    assert read_ledger(paths, NAME) == before
+    assert box.applied == []
 
 
 def test_approve_reports_a_failed_apply(paths, box, monkeypatch, capsys) -> None:
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
-    decide.pin_locked(paths, NAME, "db", "hold", "operator")
+    _soaked_and_pinned(paths, box)
     monkeypatch.setattr(decide, "apply_digests", lambda *a, **k: {
         "status": "failed", "reason": "unhealthy: db", "applied": []})
     assert decide.approve_locked(paths, NAME, "db", "operator") == 1
@@ -146,10 +327,9 @@ def test_approve_reports_a_failed_apply(paths, box, monkeypatch, capsys) -> None
 
 
 def test_approve_refuses_digest_drift(paths, box, monkeypatch, capsys) -> None:
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
-    decide.pin_locked(paths, NAME, "db", "hold", "operator")
+    _soaked_and_pinned(paths, box)
     monkeypatch.setattr(decide, "_drift", lambda paths, project, ledger: (
         "db: container myapp-db-1 runs sha256:x",))
     assert decide.approve_locked(paths, NAME, None, "operator") == 1
     assert "digest drift" in capsys.readouterr().err
-    assert box == []
+    assert box.applied == []

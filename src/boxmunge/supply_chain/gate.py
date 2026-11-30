@@ -188,6 +188,22 @@ def _fresh(run: Running, repository: str) -> Entry:
                  seen=(), last_failed=None, verified=None)
 
 
+def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
+                verified: Callable[[str], bool]) -> tuple[str, How, str] | None:
+    """The digest an unheld service moves to, why it may (`how`) and a
+    note; None when none may. `probed` is the digest its tag names now,
+    already observed in `entry`. The gate and `supply-chain approve` (a
+    held service's pending digest) both judge by this."""
+    if is_candidate(entry, probed):
+        if hours == 0:
+            return probed, "cooldown", "the cooldown is off (cooldown_hours: 0)"
+        if verified(probed):
+            return probed, "verified", "its publisher's signature verified"
+    if (done := newest_soaked(entry, now, hours)) is not None:
+        return done.digest, "cooldown", f"first seen {to_z(done.first_seen)}, soaked {hours}h"
+    return None
+
+
 def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
            hours: int, held: Callable[[str], bool],
            verified: Callable[[str, str], bool]) -> Step:
@@ -196,15 +212,8 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
     if digest == approved:
         return Step(service, StepKind.UNCHANGED, digest, None, None,
                     f"{entry.ref} still names the approved digest")
-    pick: tuple[str, How, str] | None = None
-    if is_candidate(entry, digest):
-        if hours == 0:
-            pick = (digest, "cooldown", "the cooldown is off (cooldown_hours: 0)")
-        elif verified(service, digest):
-            pick = (digest, "verified", "its publisher's signature verified")
-    if pick is None and (done := newest_soaked(entry, now, hours)) is not None:
-        pick = (done.digest, "cooldown", f"first seen {to_z(done.first_seen)}, soaked "
-                                         f"{hours}h")
+    pick = pick_digest(entry, digest, now=now, hours=hours,
+                       verified=lambda d: verified(service, d))
     if pick is not None:
         if held(service):
             return Step(service, StepKind.PENDING, pick[0], None, None,
