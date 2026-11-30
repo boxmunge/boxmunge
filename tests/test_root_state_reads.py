@@ -343,6 +343,11 @@ READERS = [
            {start_alerts.hashlib.sha256(b"r").hexdigest()[:16]: ISO},
            lambda p: start_alerts.alerted_recently(p, P, "r", NOW),
            dangling=lambda o, _p: o == ("value", False)),
+    # forget drops an episode's record; one it cannot read has nothing to drop.
+    Reader("start_alerts forget", lambda p: p.state / "start-refused" / f"{P}.json",
+           {start_alerts.hashlib.sha256(b"r").hexdigest()[:16]: ISO},
+           lambda p: start_alerts.forget(p, P, "r"),
+           dangling=lambda o, _p: o == ("value", False)),
     Reader("prerelease_notice", lambda p: p.prerelease_alert_state, {"version": "0.12.0-rc.1"},
            prerelease_notice._alerted, dangling=lambda o, p: _logged_unreadable(o, p, None)),
     Reader("project_alerts", lambda p: alert_state(p, P, "production-down"), {"key": {"k": 1}},

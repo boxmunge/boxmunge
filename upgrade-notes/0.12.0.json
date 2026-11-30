@@ -397,6 +397,21 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-base-image-rebuilds",
+   "scope": "project",
+   "when": "after",
+   "kind": "fact",
+   "title": "The installed release is rebuilt when an approved base image moves",
+   "change": "The nightly container-update now judges each build service's pinned FROM bases. When a base's tag names a new digest, the box records when it first saw it, and once security.cooldown_hours have passed it builds the installed release again on exactly that digest, through the deploy path (the deploy guard's scan, the start, the smoke checks), pulling nothing by tag. It is the release already installed (a git project's installed commit SHA, never its ref). This is automatic and cooldown-gated; a base the release pins itself, takes from the local image store or cannot resolve never triggers one. The rebuild drops the project's autofix pins (autofix repatches after its next scan). A failed rebuild marks the digest failed, follows container_updates.strategy after the start, and sends a push naming the way out.\ncontainer_updates.enabled: false (in boxmunge.yml or the project's manifest) turns it off. A supply-chain pin on the build service holds it back: the moved base is a pending bump.",
+   "verify": "After a base's new digest has soaked, the 'Supply chain tonight' push says 'bases: rebuilt on <service> FROM <ref> at <digest> (cooldown)', and 'log --component rebuild-bases' shows the plan and the rebuild.",
+   "files": [
+    "Dockerfile",
+    "manifest.yml"
+   ],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }
