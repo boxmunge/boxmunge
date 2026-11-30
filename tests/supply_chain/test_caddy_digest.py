@@ -288,7 +288,8 @@ def test_the_guard_leaves_other_dirs_alone(code: str) -> None:
 
 def test_the_caddy_update_target_runs_both_files(paths: BoxPaths) -> None:
     from boxmunge.container_update_targets import _build_caddy_target
-    assert _build_caddy_target(paths, {}).compose_files == list(COMPOSE_FILES)
+    assert _build_caddy_target(
+        paths, {"security": {"cooldown_hours": 24}}).compose_files == list(COMPOSE_FILES)
 
 
 _COMPOSE_LINE = re.compile(r"docker compose .*(caddy|CADDY_DIR\})/compose\.yml")

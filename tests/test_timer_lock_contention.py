@@ -53,15 +53,15 @@ class TestContainerUpdateContention:
         from boxmunge.commands.container_update_cmd import run_container_update
         pulls: list[str] = []
 
-        def fake_pull(project_dir, **_kw):
-            pulls.append(project_dir.name)
+        def fake_plan(paths, target, ctx, *, dry_run):
+            pulls.append(target.name)
             if on_pull:
-                on_pull(project_dir.name)
+                on_pull(target.name)
+            return ctx.ledger, ()
 
         alert = MagicMock()
-        with patch.object(cu, "compose_pull", fake_pull), \
+        with patch.object(cu, "plan", fake_plan), \
              patch("boxmunge.compose_guard.compose_up"), \
-             patch.object(cu, "detect_image_changes", return_value={}), \
              patch("boxmunge.commands.container_update_cmd._send_summary_alert", alert):
             rc = run_container_update(paths)
         return rc, pulls, alert

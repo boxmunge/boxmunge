@@ -17,6 +17,7 @@ from boxmunge.commands.container_update_cmd import update_project
 from boxmunge.container_update_targets import UpdateTarget
 from boxmunge.docker import compose_down, compose_up
 from boxmunge.paths import BoxPaths
+from tests.bundle_helpers import manifest_text
 from tests.integration.conftest import skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
@@ -35,6 +36,8 @@ def mixed_project(tmp_path):
     project_dir.mkdir(parents=True)
     (project_dir / "Dockerfile").write_text(
         f'FROM {_REGISTRY_IMAGE}\nCMD ["sleep", "3600"]\n')
+    # The gate identifies the registry service and renders its overlay.
+    (project_dir / "manifest.yml").write_text(manifest_text(name))
     (project_dir / "compose.yml").write_text(
         "services:\n"
         "  web:\n"
@@ -60,6 +63,6 @@ def test_built_service_with_local_image_name_is_not_pulled(mixed_project):
     assert "pull access denied" in plain.stderr
 
     target = UpdateTarget(name=name, project_dir=project_dir, compose_files=["compose.yml"],
-                          strategy="leave_broken", has_backup=False)
+                          strategy="leave_broken", has_backup=False, cooldown_hours=24)
     result = update_project(paths, target, dry_run=False)
     assert result["status"] == "no_change", result["reason"]

@@ -278,8 +278,37 @@ def _cu_target(paths: BoxPaths, *, has_backup: bool = False, strategy="leave_bro
     from boxmunge.container_update_targets import UpdateTarget
     return UpdateTarget(
         name=NAME, project_dir=paths.project_dir(NAME),
-        compose_files=["compose.yml"], strategy=strategy, has_backup=has_backup,
+        compose_files=["compose.yml", "compose.boxmunge.yml"], strategy=strategy,
+        has_backup=has_backup, cooldown_hours=24,
     )
+
+
+def _gate_applies(paths: BoxPaths, pull):
+    """The gate's plan applies a new digest for web; `pull` records the
+    pull by digest. Returns the patches, as one context manager."""
+    from contextlib import ExitStack
+    from datetime import datetime, timezone
+    import boxmunge.container_update as cu
+    from boxmunge.supply_chain.gate import Step, StepKind
+    from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, read_ledger, update_ledger
+    entry = Entry("nginx:1.25", "docker.io/library/nginx",
+                  Approval("sha256:" + "1" * 64, "deploy",
+                           datetime(2026, 12, 1, tzinfo=timezone.utc)), None, (), None, None)
+    update_ledger(paths, NAME, lambda _: Ledger(NAME, {"web": entry}, {}))
+    step = Step("web", StepKind.APPLY, "sha256:" + "2" * 64, "cooldown", None, "soaked")
+    pull.result = "sha256:" + "3" * 64
+    stack = ExitStack()
+    stack.enter_context(patch.object(cu, "plan", return_value=(read_ledger(paths, NAME),
+                                                               (step,))))
+    stack.enter_context(patch.object(cu, "pull_by_digest", pull))
+    stack.enter_context(patch.object(cu, "guard_pull", return_value={}))
+    from boxmunge.compose import prepare_compose_override
+    from boxmunge.manifest import load_manifest
+    prepare_compose_override(paths, load_manifest(paths.project_dir(NAME) / "manifest.yml"))
+    # The unit tier resolves compose.yml alone, so the start sees the tag.
+    stack.enter_context(patch("boxmunge.compose_guard.digest_identity_problem",
+                              return_value=None))
+    return stack
 
 
 class TestContainerUpdateLock:
@@ -287,10 +316,9 @@ class TestContainerUpdateLock:
         import boxmunge.container_update as cu
         paths = _setup(tmp_path)
         pull, up, backup = _Recorder(paths), _Recorder(paths), _Recorder(paths, 0)
-        with patch.object(cu, "compose_pull", pull), \
+        with _gate_applies(paths, pull), \
              patch("boxmunge.compose_guard.compose_up", up), \
              patch.object(cu, "backup_locked", backup), \
-             patch.object(cu, "detect_image_changes", return_value={"web": "sha256:new"}), \
              patch.object(cu, "wait_healthy", return_value=(True, [])):
             with hold_project_lock(NAME, paths):
                 result = update_project(paths, _cu_target(paths, has_backup=True), dry_run=False)
@@ -316,15 +344,13 @@ class TestContainerUpdateLock:
             backup_kwargs.append(kwargs)
             return backup_rec(name, p)
 
-        pull, up, tag = _Recorder(paths), _Recorder(paths), _Recorder(paths)
+        pull, up = _Recorder(paths), _Recorder(paths)
         health = _Recorder(paths, (False, ["web"]))
         with patch.object(cu, "is_blocked", recording_is_blocked), \
              patch.object(cu, "backup_locked", fake_backup), \
-             patch.object(cu, "compose_pull", pull), \
+             _gate_applies(paths, pull), \
              patch("boxmunge.compose_guard.compose_up", up), \
-             patch.object(cu, "tag_image", tag), \
-             patch.object(cu, "wait_healthy", health), \
-             patch.object(cu, "detect_image_changes", return_value={"web": "sha256:new"}):
+             patch.object(cu, "wait_healthy", health):
             result = update_project(
                 paths, _cu_target(paths, has_backup=True, strategy="rollback_to_previous"),
                 dry_run=False,
@@ -335,7 +361,6 @@ class TestContainerUpdateLock:
         assert backup_kwargs == [{"kind": BackupKind.PREUPDATE}]
         assert pull.calls == [True]
         assert up.calls == [True, True]  # recreate + rollback recreate
-        assert tag.calls == [True]
         assert health.calls == [True, True]
         assert not project_lock_is_held(NAME, paths), "lock released afterwards"
 
@@ -345,7 +370,8 @@ class TestContainerUpdateLock:
         paths = _setup(tmp_path)
         _quarantine(paths)
         pull, up = _Recorder(paths), _Recorder(paths)
-        with patch.object(cu, "compose_pull", pull), patch("boxmunge.compose_guard.compose_up", up):
+        with patch.object(cu, "pull_by_digest", pull), \
+                patch("boxmunge.compose_guard.compose_up", up):
             result = update_project(paths, _cu_target(paths), dry_run=False)
         assert result["status"] == "quarantined"
         assert pull.calls == [] and up.calls == []

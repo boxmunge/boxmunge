@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -208,20 +209,31 @@ def test_upgrade_restart_refuses(tampered) -> None:
 
 
 def test_container_update_refuses_and_does_not_roll_back(tampered, fake_containers) -> None:
-    import boxmunge.container_update as cu  # noqa: F401 (patched by name)
+    import boxmunge.container_update as cu
     from boxmunge.commands.container_update_cmd import update_project
     from boxmunge.container_update_targets import UpdateTarget
+    from boxmunge.supply_chain.gate import Step, StepKind
+    from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, read_ledger, update_ledger
     paths = tampered[0]
+    old, new = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    entry = Entry("nginx:1.27", "docker.io/library/nginx", Approval(old, "deploy", at),
+                  None, (), None, None)
+    update_ledger(paths, NAME, lambda _: Ledger(NAME, {"web": entry}, {}))
+    ledger = read_ledger(paths, NAME)
     target = UpdateTarget(name=NAME, project_dir=paths.project_dir(NAME),
-                          compose_files=["compose.yml"], strategy="rollback_to_previous",
-                          has_backup=False)
-    with patch.object(cu, "compose_pull"), \
-            patch.object(cu, "detect_image_changes", return_value={"web": "nginx:1.28"}), \
-            patch.object(cu, "tag_image") as retag:
+                          compose_files=["compose.yml", "compose.boxmunge.yml"],
+                          strategy="rollback_to_previous", has_backup=False,
+                          cooldown_hours=24)
+    step = Step("web", StepKind.APPLY, new, "cooldown", None, "soaked")
+    with patch.object(cu, "plan", return_value=(ledger, (step,))), \
+            patch.object(cu, "pull_by_digest", return_value="sha256:" + "3" * 64), \
+            patch.object(cu, "guard_pull", return_value={}), \
+            patch.object(cu, "_render"):
         result = update_project(paths, target, dry_run=False)
     assert result["status"] == "failed" and result["reason"].startswith("refused:")
     assert result["rollback_attempted"] is False
-    retag.assert_not_called()
+    assert read_ledger(paths, NAME).services["web"].approved.digest == old
     _assert_refused(tampered)
 
 

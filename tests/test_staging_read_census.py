@@ -139,7 +139,8 @@ def _container_update(box, seen):
     box.paths.config_file.write_text("hostname: box.example.com\nadmin_email: ops@example.com\n")
     with staging_docker_off():
         run_container_update(box.paths, only="myapp", dry_run=True)
-    assert "pull" in seen.docker
+    # It resolved production's model (a dry run probes, and pulls nothing).
+    assert "compose.boxmunge.yml" in seen.docker
 
 
 def _scan_and_quarantine(box, seen, monkeypatch):

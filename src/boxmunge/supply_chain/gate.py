@@ -1,0 +1,255 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The container-update gate: which digest each registry service moves to.
+
+container-update plans each target (plan_target) before it pulls anything.
+Per service, in order:
+
+1. Digest drift (supply_chain.drift): a service running an image the box
+   did not approve is DRIFT, and the whole target applies nothing.
+2. A digest the user wrote in compose.yml (`how=compose`) is NOT_PROBED:
+   only the user moves it.
+3. The registry probe of the service's tag (registry_probe, no pull). Any
+   failure is PROBE_FAILED, and the target records and applies nothing:
+   there is no pull-to-find-out.
+4. A service not yet identified (no approved digest) is identified by
+   pulling `<repository>@<probed>` and comparing image IDs with the
+   running container: the same image is IDENTIFIED (approved,
+   `how=grandfather`); another is only seen, and waits like any new digest.
+5. The probed digest is observed (its first-seen time is the cooldown's
+   clock), then the service is APPLY when the cooldown is off (`hours ==
+   0`, the newest digest seen), the digest is verified, or a digest has
+   soaked (cooldown.newest_soaked); else SOAKING until its clears_at, or
+   UNCHANGED. A held service (pinned) gets PENDING instead of APPLY.
+
+Every pull is `docker pull <repository>@<digest>` (pull_by_digest): no tag
+ever moves. A dry run plans with `pull=None` and pulls nothing.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
+from datetime import datetime
+from enum import Enum
+
+from boxmunge import docker_containers, docker_run
+from boxmunge.docker_run import DockerError
+from boxmunge.supply_chain.cooldown import clears_at, newest_soaked, soaking
+from boxmunge.supply_chain.drift import DigestDrift
+from boxmunge.supply_chain.ledger import Entry, How, Ledger, approve, observe
+from boxmunge.supply_chain.refs import parse_image_ref
+from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
+from boxmunge.supply_chain.timestamps import to_z
+
+PULL_TIMEOUT_SECONDS = 600
+_STDERR_KEPT = 500
+
+
+class StepKind(Enum):
+    UNCHANGED = "unchanged"
+    SOAKING = "soaking"
+    APPLY = "apply"
+    PENDING = "pending"
+    DRIFT = "drift"
+    PROBE_FAILED = "probe_failed"
+    IDENTIFIED = "identified"
+    NOT_PROBED = "not_probed"
+
+
+@dataclass(frozen=True)
+class Step:
+    """What the gate decided for one service tonight."""
+
+    service: str
+    kind: StepKind
+    digest: str | None
+    how: How | None
+    clears_at: datetime | None
+    detail: str
+
+
+@dataclass(frozen=True)
+class Running:
+    """A service as it runs: the image its deployed model names, and the
+    image ID its containers run."""
+
+    ref: str
+    image_id: str
+
+
+class PullError(Exception):
+    """`docker pull <repository>@<digest>` did not leave that image here."""
+
+
+def no_publishers_trusted(service: str, digest: str) -> bool:
+    """No digest is verified yet: publisher verification arrives with S7
+    Task 20, which replaces this. Every digest waits out the cooldown."""
+    return False
+
+
+def pull_by_digest(ref: str) -> str:
+    """Pull `ref` (`<repository>@sha256:<digest>`, nothing else) and return
+    the local image ID it names. Raises ValueError for any other reference
+    (nothing is run), PullError when the pull fails or leaves no image."""
+    name = parse_image_ref(ref)
+    if name.digest is None or name.tag is not None or ref != name.by_digest(name.digest):
+        raise ValueError(f"{ref!r} is not <repository>@sha256:<digest>; a pull by tag "
+                         f"would move the tag")
+    try:
+        result = docker_run.run(["docker", "pull", ref], capture=True, check=False,
+                                timeout=PULL_TIMEOUT_SECONDS)
+    except (DockerError, OSError) as e:
+        raise PullError(f"docker pull {ref} failed: {e}") from e
+    if result.returncode != 0:
+        stderr = (result.stderr or "").strip()[:_STDERR_KEPT]
+        raise PullError(f"docker pull {ref} failed (exit {result.returncode}): "
+                        f"{stderr or '(no stderr output)'}")
+    try:
+        image = docker_containers.local_image(ref)
+    except DockerError as e:
+        raise PullError(f"after docker pull {ref}: {e}") from e
+    if image is None:
+        raise PullError(f"docker pull {ref} succeeded but the local image store has no "
+                        f"such image")
+    return image.image_id
+
+
+def plan_target(
+    ledger: Ledger, running: Mapping[str, Running], *, now: datetime, hours: int,
+    held: Callable[[str], bool], verified: Callable[[str, str], bool],
+    probe: Callable[[str], str] = probe_digest,
+    pull: Callable[[str], str] | None = pull_by_digest,
+    drift: Iterable[DigestDrift] = (),
+) -> tuple[Ledger, tuple[Step, ...]]:
+    """The ledger with tonight's observations and identifications recorded,
+    and one Step per running service, by service. When a probe fails the
+    ledger is returned unchanged and nothing is pulled. `pull` is None for
+    a dry run: a service not yet identified is then only observed. Raises
+    PullError when an identifying pull fails."""
+    drifted: dict[str, list[DigestDrift]] = {}
+    for d in drift:
+        drifted.setdefault(d.service, []).append(d)
+    steps: dict[str, Step] = {}
+    entries: dict[str, Entry] = {}
+    probed: dict[str, str] = {}
+    for service in sorted(running):
+        entry = _entry(ledger.services.get(service), running[service])
+        if service in drifted:
+            steps[service] = _drift_step(service, drifted[service])
+        elif entry is None or (entry.approved is not None and entry.approved.how == "compose"):
+            digest = entry.approved.digest if entry and entry.approved else \
+                parse_image_ref(running[service].ref).digest
+            steps[service] = Step(service, StepKind.NOT_PROBED, digest, "compose", None,
+                                  "compose.yml names the digest; only a deploy moves it")
+        else:
+            entries[service] = entry
+            try:
+                probed[service] = probe(entry.ref)
+            except (ProbeError, ValueError) as e:
+                steps[service] = Step(service, StepKind.PROBE_FAILED, None, None, None, str(e))
+    if any(s.kind is StepKind.PROBE_FAILED for s in steps.values()):
+        for service in probed:
+            steps[service] = Step(service, StepKind.UNCHANGED, None, None, None,
+                                  "not judged: a probe of this target failed, so it changes "
+                                  "nothing tonight")
+        return ledger, tuple(steps[s] for s in sorted(steps))
+    for service, digest in probed.items():
+        entry = entries[service]
+        if entry.approved is None and pull is not None:
+            image_id = pull(parse_image_ref(entry.repository).by_digest(digest))
+            if image_id == running[service].image_id:
+                entries[service] = approve(observe(entry, digest, now), digest,
+                                           "grandfather", now, image_id)
+                steps[service] = Step(service, StepKind.IDENTIFIED, digest, "grandfather",
+                                      None, f"runs {entry.ref} at {digest}")
+                continue
+        entries[service] = observe(entry, digest, now)
+        steps[service] = _judge(ledger.target, service, entries[service], digest, now=now,
+                                hours=hours, held=held, verified=verified)
+    out = replace(ledger, services={**ledger.services, **entries})
+    return out, tuple(steps[s] for s in sorted(steps))
+
+
+def _entry(existing: Entry | None, run: Running) -> Entry | None:
+    """The ledger entry the gate judges, or None when compose.yml names a
+    digest. A service not yet identified whose compose tag changed starts
+    a fresh entry for the new tag."""
+    name = parse_image_ref(run.ref)
+    if existing is not None:
+        if existing.approved is None and name.digest is None and run.ref != existing.ref:
+            return _fresh(run, name.repository)
+        return existing
+    if name.digest is not None:
+        return None
+    return _fresh(run, name.repository)
+
+
+def _fresh(run: Running, repository: str) -> Entry:
+    return Entry(ref=run.ref, repository=repository, approved=None, image_id=run.image_id,
+                 seen=(), last_failed=None, verified=None)
+
+
+def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
+           hours: int, held: Callable[[str], bool],
+           verified: Callable[[str, str], bool]) -> Step:
+    approved = entry.approved.digest if entry.approved else None
+    note = "" if entry.approved else "not yet identified: "
+    if digest == approved:
+        return Step(service, StepKind.UNCHANGED, digest, None, None,
+                    f"{entry.ref} still names the approved digest")
+    pick: tuple[str, How, str] | None = None
+    if digest != entry.last_failed:
+        if hours == 0:
+            pick = (digest, "cooldown", "the cooldown is off (cooldown_hours: 0)")
+        elif verified(service, digest):
+            pick = (digest, "verified", "its publisher's signature verified")
+    if pick is None and (done := newest_soaked(entry, now, hours)) is not None:
+        pick = (done.digest, "cooldown", f"first seen {to_z(done.first_seen)}, soaked "
+                                         f"{hours}h")
+    if pick is not None:
+        if held(service):
+            return Step(service, StepKind.PENDING, pick[0], None, None,
+                        f"{note}{target}/{service} is pinned; {pick[0]} waits for an "
+                        f"approval")
+        return Step(service, StepKind.APPLY, pick[0], pick[1], None, note + pick[2])
+    if (waiting := soaking(entry, now, hours) if hours else None) is not None:
+        clears = clears_at(waiting, hours)
+        return Step(service, StepKind.SOAKING, waiting.digest, None, clears,
+                    f"{note}first seen {to_z(waiting.first_seen)}; the {hours}h cooldown "
+                    f"clears {to_z(clears)}")
+    why = "its apply failed before" if digest == entry.last_failed else \
+        "older than the approved digest"
+    return Step(service, StepKind.UNCHANGED, digest, None, None,
+                f"{note}{entry.ref} names {digest}, not applied: {why}")
+
+
+def _drift_step(service: str, drifts: list[DigestDrift]) -> Step:
+    d = drifts[0]
+    store = d.approved_image_id or "not in the local image store"
+    text = "; ".join(f"container {x.container} runs {x.running_image_id}" for x in drifts)
+    return Step(service, StepKind.DRIFT, d.approved_digest, None, None,
+                f"{text}, not its approved digest {d.approved_digest} ({store})")
+
+
+def blocking(steps: Iterable[Step]) -> str | None:
+    """Why the target applies nothing tonight (`probe_failed: ...` or
+    `digest_drift: ...`), or None."""
+    steps = tuple(steps)
+    for kind, label in ((StepKind.PROBE_FAILED, "probe_failed"),
+                        (StepKind.DRIFT, "digest_drift")):
+        hit = [s for s in steps if s.kind is kind]
+        if hit:
+            return f"{label}: " + "; ".join(f"{s.service}: {s.detail}" for s in hit)
+    return None
+
+
+def to_apply(steps: Iterable[Step]) -> dict[str, tuple[str, How]]:
+    """{service: (digest, how)} the target applies tonight; {} when blocked."""
+    steps = tuple(steps)
+    if blocking(steps) is not None:
+        return {}
+    out: dict[str, tuple[str, How]] = {}
+    for s in steps:
+        if s.kind is StepKind.APPLY:
+            assert s.digest is not None and s.how is not None
+            out[s.service] = (s.digest, s.how)
+    return out

@@ -12,6 +12,7 @@ from boxmunge.commands.autofix_nightly import (
     after_update, describe, nightly_digest, send_digest_after_error, window_end,
 )
 from boxmunge.config import ConfigError
+from boxmunge.cve.alerting import send_alerts
 from boxmunge.host_config_alert import load_for_job
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.container_update import (
@@ -25,94 +26,42 @@ from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.notify import notify
 from boxmunge.pause import pause_incomplete
 from boxmunge.paths import BoxPaths
+from boxmunge.supply_chain.nightly_notice import TargetOutcome, digest_alert
 
 
 def _dry_run_target(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any]:
-    """Pull and report what WOULD change for this target. No recreate.
-
-    The pull only caches the new images' layers and feeds the report. Every
-    tag it moved is pointed back at the image the target's containers were
-    created from, whatever the outcome, so nothing that recreates them later
-    (a restart, a resume) starts an image that no update put through its
-    backup, user and health gates.
-
-    Returns a result dict with status='would_change' or 'no_change' or
-    'failed'. A tag that could not be pointed back makes it 'failed', with
-    the reason and `tags_not_restored` of an aborted update.
-    """
-    from boxmunge.container_update import UpdateError, image_services, running_images
-    from boxmunge.container_update_tags import restore_after_interrupt, restore_and_report
+    """The gate's plan for this target, with nothing pulled, recorded or
+    recreated: status 'would_change' (with the digests in
+    `current_digests`), 'no_change' or 'failed' (a probe failure or digest
+    drift, as a real run would record it). A service not yet identified is
+    not pulled to identify it; the plan says so."""
+    from boxmunge.container_update import (
+        UpdateError, approved_digests, plan, target_context,
+    )
     from boxmunge.deployed_inventory import InventoryError
+    from boxmunge.docker import DockerError
+    from boxmunge.state import StateError
+    from boxmunge.supply_chain.gate import blocking, to_apply
+    result: dict[str, Any] = {"name": target.name, "previous_digests": {},
+                              "current_digests": {}, "plan": ()}
     try:
-        services = image_services(target)
-        running = running_images(services)
-    except (InventoryError, UpdateError) as e:
-        return {"name": target.name, "status": "failed",
-                "reason": f"inventory_failed: {e}",
-                "previous_digests": {}, "current_digests": {}}
-    # Build-only projects have no image: services to pull — a pull would
-    # error. Report no_change without attempting it (mirrors update_target_locked).
-    if not services:
-        return {"name": target.name, "status": "no_change",
-                "previous_digests": {}, "current_digests": {}}
-    # Every exit of the pull puts the tags back: exceptions become the failed
-    # result, interruptions propagate with any restore failure noted on them.
-    try:
-        result = _pull_and_compare(paths, target, services, running)
-    except Exception as e:
-        result = {"name": target.name, "status": "failed",
-                  "reason": f"exception: {type(e).__name__}: {e}",
-                  "previous_digests": {}, "current_digests": {}}
-    except BaseException as e:
-        restore_after_interrupt(paths, target.name, e, services, running)
-        raise
-    reason = restore_and_report(paths, target.name, result, result.get("reason", ""),
-                                services, running)
-    if result["tags_not_restored"]:
-        result["status"], result["reason"] = "failed", reason
-    return result
-
-
-def _pull_and_compare(
-    paths: BoxPaths, target: UpdateTarget, services: dict[str, Any], running: dict[str, Any],
-) -> dict[str, Any]:
-    """The dry run's pull and its report. The pull moves tags to the new
-    images; the caller (_dry_run_target) points them back after any return."""
-    from boxmunge.container_update import UpdateError, detect_image_changes, display_images
-    from boxmunge.docker import compose_pull, DockerError
-    before = display_images(running)
-    try:
-        compose_pull(target.project_dir, compose_files=target.compose_files,
-                     project_name=target.name, services=sorted(services))
-    except DockerError as e:
-        return {"name": target.name, "status": "failed", "reason": f"pull_failed: {e}",
-                "previous_digests": before, "current_digests": before}
-    try:
-        changed = detect_image_changes(services, running)
-    except (UpdateError, DockerError) as e:
-        return {"name": target.name, "status": "failed",
-                "reason": f"inventory_failed: {e}",
-                "previous_digests": before, "current_digests": before}
-    if changed and not target.is_caddy:
-        from boxmunge.run_as import RunAsError
-        from boxmunge.user_drift import guard_pull
-        try:
-            held = guard_pull(paths, target.name, {s: str(services[s].image) for s in changed},
-                              {s: running[s].image_id for s in changed},
-                              component="container-update")
-        except (DockerError, RunAsError) as e:
-            return {"name": target.name, "status": "failed",
-                    "reason": f"inventory_failed: {e}",
-                    "previous_digests": before, "current_digests": before}
-        if held:
-            return {"name": target.name, "status": "failed", "reason": "user_changed: " +
-                    "; ".join(f"{s}: {why}" for s, why in held.items()),
-                    "previous_digests": before, "current_digests": changed}
-    if changed:
-        return {"name": target.name, "status": "would_change",
-                "previous_digests": before, "current_digests": changed}
-    return {"name": target.name, "status": "no_change",
-            "previous_digests": before, "current_digests": before}
+        ctx = target_context(paths, target)
+        result["previous_digests"] = result["current_digests"] = \
+            approved_digests(ctx.ledger, ctx.services)
+        _, steps = plan(paths, target, ctx, dry_run=True) if ctx.services else (None, ())
+    except (InventoryError, UpdateError, StateError, DockerError) as e:
+        return {**result, "status": "failed", "reason": f"inventory_failed: {e}"}
+    result["plan"] = steps
+    blocked = blocking(steps)
+    if blocked is not None:
+        return {**result, "status": "failed", "reason": blocked}
+    changes = to_apply(steps)
+    for step in steps:
+        print(f"{target.name}/{step.service}: {step.kind.value}: {step.detail}")
+    if changes:
+        return {**result, "status": "would_change",
+                "current_digests": {s: d for s, (d, _) in changes.items()}}
+    return {**result, "status": "no_change"}
 
 
 def _send_summary_alert(paths: BoxPaths, results: list[dict[str, Any]]) -> None:
@@ -133,6 +82,16 @@ def _send_summary_alert(paths: BoxPaths, results: list[dict[str, Any]]) -> None:
     )
 
 
+def _send_digest(paths: BoxPaths, results: list[dict[str, Any]]) -> None:
+    """The quiet "Supply chain tonight" digest of what the gate did."""
+    outcomes = [TargetOutcome(r["name"], tuple(r["plan"]), tuple(r["applied"]),
+                              tuple(r["notes"]))
+                for r in results if r.get("plan")]
+    alert = digest_alert(outcomes)
+    if alert is not None:
+        send_alerts((alert,), paths)
+
+
 def _update_one(paths: BoxPaths, target: UpdateTarget, dry_run: bool) -> dict[str, Any]:
     try:
         if dry_run:
@@ -145,7 +104,7 @@ def _update_one(paths: BoxPaths, target: UpdateTarget, dry_run: bool) -> dict[st
                   paths, project=target.name)
         # How far it got is unknown: None, not False, for what it changed.
         return {"name": target.name, "status": "failed", "reason": f"exception: {e}",
-                "recreated": None, "rollback_succeeded": None, "tags_not_restored": None}
+                "recreated": None, "rollback_succeeded": None}
 
 
 def update_project(paths: BoxPaths, target: UpdateTarget, dry_run: bool,
@@ -170,12 +129,11 @@ def _update_project_locked(paths: BoxPaths, target: UpdateTarget,
                         dry_run: bool) -> dict[str, Any]:
     # A CVE-quarantined project must NOT be pulled or recreated by the
     # daily container-update cron — that would silently un-quarantine on
-    # the next image change. Skip entirely (no dry-run pre-fetch either;
+    # the next image change. Skip entirely (no dry-run plan either;
     # the project is intentionally stopped, not paused for resume).
     #
-    # Paused projects DO get a dry-run pre-fetch so resume time stays short
-    # and the operator sees pending updates in the log. It caches layers
-    # only: the tags stay on the images the stopped containers came from.
+    # Paused projects get a dry-run plan, so the operator sees pending
+    # updates in the log. Nothing is pulled or recorded.
     block = is_blocked(target.name, paths)
     if block and block.reason is BlockReason.MIGRATING:
         log_operation("container-update", block.skip_message, paths, project=target.name)
@@ -198,15 +156,11 @@ def _update_project_locked(paths: BoxPaths, target: UpdateTarget,
 
 
 def _prefetch_paused(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any]:
-    """Dry-run pull for a paused project: nothing is recreated, and the
-    pull only caches layers and reports the pending updates. The tags are
-    pointed back (_dry_run_target), so a resume that does not pull starts
-    the images the project was paused on, not ones no update has gated.
+    """The plan of a paused project: nothing is pulled or recreated, and it
+    reports the pending updates. A resume starts the approved digests.
 
-    Failures are non-fatal (e.g. registry outage): this is best-effort
-    visibility. A tag that could not be pointed back is not one of those:
-    the result stays failed, so the run alerts with the command that fixes
-    it."""
+    Failures are non-fatal (a registry outage, say): this is best-effort
+    visibility, logged with the reason."""
     if pause_incomplete(target.name, paths):
         # Its containers may still be serving on the current images, and
         # nothing here updates them: say so rather than call it paused.
@@ -222,8 +176,6 @@ def _prefetch_paused(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any]:
             "reason": f"dry_run_exception: {e}",
             "previous_digests": {}, "current_digests": {},
         }
-    if result.get("tags_not_restored"):
-        return result
     pending = sorted((result.get("current_digests") or {}).keys()
                      if result.get("status") == "would_change" else [])
     checked = result.get("status") != "failed"
@@ -270,10 +222,8 @@ def run_container_update(
 ) -> int:
     """Run the container update flow. Returns 0 on full success, 1 on any failure.
 
-    When dry_run is True, captures digests and pulls but does NOT recreate
-    containers. Reports which targets WOULD change. The pulled images'
-    layers remain in local Docker storage, ready for the next real run; the
-    image tags are pointed back at the images the containers run.
+    When dry_run is True, it reports each target's plan (the gate's steps)
+    and pulls, records and recreates nothing.
 
     A real run also runs the nightly autofix (commands.autofix_nightly) of
     every deployed project, container updates on or off, and sends its
@@ -348,7 +298,8 @@ def _update_all(paths: BoxPaths, run: _Run, *, only: str | None, dry_run: bool,
     """Steps 2 to 6, the lock held: the exit code."""
     # Step 2: Load config
     try:
-        config = load_for_job(paths, "container-update", reads=("container_updates",))
+        config = load_for_job(paths, "container-update",
+                              reads=("container_updates", "security"))
     except ConfigError as e:
         log_error("container-update", f"Config error: {e}", paths)
         print(f"ERROR: {e}", file=sys.stderr)
@@ -370,7 +321,9 @@ def _update_all(paths: BoxPaths, run: _Run, *, only: str | None, dry_run: bool,
                   file=sys.stderr)
             return 1
 
-    # Step 4: Update Caddy first; abort cascade on failure
+    # Step 4: Update Caddy first. A Caddy recreate that failed may have left
+    # the proxy down: the cascade stops. A failure that changed nothing (a
+    # probe failure, digest drift) does not stop the projects' updates.
     results = run.results
     for target in targets:
         if target.is_caddy:
@@ -379,9 +332,11 @@ def _update_all(paths: BoxPaths, run: _Run, *, only: str | None, dry_run: bool,
                 else update_target_locked(paths, target)
             )
             results.append(result)
-            if result["status"] == "failed":
+            if result["status"] == "failed" and result.get("recreated") is not False \
+                    and not dry_run:
                 log_error("container-update", "Aborted: Caddy update failed", paths)
                 _send_summary_alert(paths, results)
+                _send_digest(paths, results)
                 return 1
 
     # Step 5: Update user projects independently
@@ -406,6 +361,8 @@ def _update_all(paths: BoxPaths, run: _Run, *, only: str | None, dry_run: bool,
     )
     if failed:
         _send_summary_alert(paths, results)
+    if not dry_run:
+        _send_digest(paths, results)
     print(
         f"\nSummary: {len(succeeded)} succeeded, {len(failed)} failed, "
         f"{len(no_change)} no-change, {len(skipped)} skipped (busy)"
