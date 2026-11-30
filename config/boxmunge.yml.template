@@ -81,6 +81,22 @@ version_check:
 #   enisa:
 #     enabled: true
 
+# Optional: this box's public addresses, for the DNS preflight that promote,
+# prod-deploy, stage and `certs retry` run (each host's A and AAAA records must
+# point only at them). Unset, the public addresses on the network interfaces
+# are used; set it for a box behind NAT or on a floating IP. It replaces the
+# interfaces' addresses, so list the IPv6 address too if AAAA records point at
+# it. Quote each one (an unquoted address of digit groups reads as a number).
+# Never list a CDN's addresses: mark such hosts proxied_hosts in the manifest.
+# public_addresses: ["203.0.113.10", "2001:db8::10"]
+#
+# Optional: the resolvers the DNS preflight asks instead of Cloudflare, Google
+# and Quad9 (for a provider that blocks one of them). Quote each one. Each
+# address is a view of its own. A loopback address (this box's own cache) is
+# refused; a private one is warned about on every check.
+# dns:
+#   resolvers: ["9.9.9.9", "8.8.8.8"]
+
 # Optional webhooks: a JSON POST (event, project, timestamp, hostname,
 # details) to each url whose events list the event. Events: deploy, stage,
 # promote, unstage, rollback. One event may be given on its own

@@ -11,6 +11,7 @@ from boxmunge.fileutil import LinkedTargetError, atomic_write_text
 from boxmunge.project_yaml import load_project_yaml
 from boxmunge.manifest_fields import (
     SERVICE_NAME_RE, backup_type_problem, deploy_problems, host_problem, port_problem,
+    proxied_hosts_problems,
     retention_problem, route_path_problem, strategy_problem,
 )
 from boxmunge.migration import MigrationError, migrate_manifest
@@ -182,6 +183,7 @@ def validate_manifest(
                 )
                 continue
             errors.append(f"host {entry!r} is invalid: {problem}")
+    errors += proxied_hosts_problems(manifest)
 
     # Services
     services = manifest.get("services", {})

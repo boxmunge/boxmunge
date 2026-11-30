@@ -60,6 +60,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             worst = 2
         from boxmunge.backup_alerts import alert_backups
         alert_backups(paths)
+        if not _watch_certificates(paths):
+            worst = max(worst, 1)
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")
@@ -90,6 +92,21 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
         )
         worst = max(worst, 1)
     return worst
+
+
+def _watch_certificates(paths: BoxPaths) -> bool:
+    """The certificate watch (cert_watch). One that fails is reported
+    loudly and fails the tick (exit 1); the projects are still checked."""
+    from boxmunge.cert_watch import watch_certificates
+    try:
+        watch_certificates(paths)
+    except Exception as e:  # noqa: BLE001 -- reported below, never swallowed
+        print(f"ERROR: check-all: the certificate watch failed: {type(e).__name__}: {e}",
+              file=sys.stderr)
+        log_error("check-all", f"the certificate watch failed: {type(e).__name__}: {e}",
+                  paths)
+        return False
+    return True
 
 
 def _host_config_usable(paths: BoxPaths) -> bool:

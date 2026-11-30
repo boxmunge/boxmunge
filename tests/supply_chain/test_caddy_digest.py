@@ -200,14 +200,13 @@ def test_a_missing_floor_is_refused(box: BoxPaths, tmp_path: Path) -> None:
 # (tests/supply_chain/caddy_compose_guard.py). A new one must be added here,
 # and it is held to the rule: an argv names no file, a helper COMPOSE_FILES.
 CADDY_COMPOSE_CALLS = sorted([
-    ("commands/caddy_status.py", "run_caddy_status", "argv"),
-    ("commands/caddy_status.py", "run_caddy_status", "argv"),
     ("commands/container_update_cmd.py", "_pull_and_compare", "compose_pull"),
     ("commands/doctor.py", "run_doctor", "argv"),
     ("container_update.py", "image_services", "load_deployed_inventory"),
     ("container_update.py", "_recreate", "compose_up_platform"),
     ("container_update.py", "_pull_and_gate", "compose_pull"),
     ("docker.py", "caddy_reload", "argv"),
+    ("docker.py", "caddy_reload", "argv"),   # with and without --force
     ("docker.py", "caddy_validate", "argv"),
     ("userns/bringup.py", "_platform", "compose_up_platform"),
 ])
