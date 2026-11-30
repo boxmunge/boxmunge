@@ -12,7 +12,7 @@ Run these commands in order:
 
 1. `help` -- see all available commands (`help <command>` shows one command's usage; it never runs the command)
 2. `status` -- check the current state of all projects (a project shown `patched` needs its fix brought into the repo: see "Autofix" below)
-3. `agent-help <topic>` -- read documentation (images, conventions, writable, rules, operations, security, cve, cve-incident, upgrade, architecture)
+3. `agent-help <topic>` -- read documentation (images, conventions, writable, rules, operations, security, supply-chain, archetypes, cve, cve-incident, upgrade, architecture)
 
 **Before you write or change a Dockerfile, read `agent-help images`.** Use the smallest official
 image for your stack, pinned by digest, with a multi-stage build. Every OS package in the image can
@@ -192,6 +192,22 @@ The restricted shell does not allow:
   host-wide publisher trust (`supply-chain trust --host`, `supply-chain untrust --host`)
 
 If a task requires any of the above, it requires the **supervisor** user. Note this in your response and let the human operator handle it.
+
+---
+
+## Security settings: identify the archetype first
+
+Before you write or change a project's `security:` block, or answer a question about
+how a project should be protected, first identify which archetype it is
+(`agent-help archetypes`: a static site, a blog with a database, an internal tool
+with logins, an app from a publisher that signs its images, and so on), then use
+that archetype's settings and check the tiers it expects with
+`supply-chain <project>`. Most projects need no `security:` block: the defaults
+are the recommendation. Do not invent a combination of settings, and do not
+tighten one axis to feel safer: in particular, never raise `cooldown_hours` (a
+longer wait is not safer; `agent-help supply-chain`), never set it to `0`, and
+never turn quarantine off to ship faster. If no archetype fits, say so and ask the
+operator.
 
 ---
 
