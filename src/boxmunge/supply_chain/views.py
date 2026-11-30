@@ -20,24 +20,30 @@ never hides anything else: the fleet view lists the target under
 `unreadable`, and the callers that show other state (status, security)
 report it beside that state.
 
-Digest drift is not recorded yet: every service is derived with
-`drift=False` until the drift record exists (S3 Task 12 wires it here).
+Digest drift is read live (supply_chain.drift, every container of the
+target, a stopped one too): a drifted service is untrusted. Docker that
+cannot be asked is a supply-chain fault like an unreadable ledger
+(StateError naming the target), never "no drift".
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from boxmunge import docker_containers
 from boxmunge.compose_references import compose_sources
 from boxmunge.config import ConfigError, load_config
 from boxmunge.cve.autofix_record import PatchRecord, read_records
+from boxmunge.docker_run import DockerError
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
+from boxmunge.image_pins import ImagePin, read_pins
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_registry import read_registry
 from boxmunge.state import StateError
 from boxmunge.supply_chain.decisions import pinned_services
+from boxmunge.supply_chain.drift import find_digest_drift, fleet_lookup
 from boxmunge.supply_chain.ledger import Entry, Ledger, Untracked, read_ledger
 from boxmunge.supply_chain.settings import cooldown_hours, cooldown_problem
 from boxmunge.supply_chain.tiers import ServiceTier, Tier, derive
@@ -78,6 +84,45 @@ class _Settings:
     hours: int
     held: frozenset[str]
     updates_enabled: bool
+    drifted: frozenset[str]
+
+
+class FleetDrift:
+    """Digest drift over the whole box from one read of every container
+    (docker_containers.fleet_containers), made when a target first needs
+    it: a view costs the same few docker calls however many targets it
+    shows. A failed read is kept, so it is not retried per target."""
+
+    def __init__(self) -> None:
+        self._fleet: docker_containers.FleetContainers | None = None
+        self._lookup: Callable[[str], str | None] | None = None
+        self._error: str | None = None
+
+    def services(self, ledger: Ledger, pins: Iterable[ImagePin]) -> frozenset[str]:
+        """The target's services with digest drift. Raises StateError naming
+        the target when Docker cannot be asked, or a container of it has an
+        image the local image store no longer has."""
+        if not any(e.approved is not None for e in ledger.services.values()):
+            return frozenset()
+        try:
+            fleet, lookup = self._read()
+            found = find_digest_drift(ledger, fleet.of(ledger.target), pins=pins, local=lookup)
+        except DockerError as e:
+            raise StateError(f"cannot check {ledger.target} for digest drift: {e}") from e
+        return frozenset(d.service for d in found)
+
+    def _read(self) -> tuple[docker_containers.FleetContainers, Callable[[str], str | None]]:
+        if self._error is not None:
+            raise DockerError(self._error)
+        if self._fleet is None or self._lookup is None:
+            try:
+                fleet = docker_containers.fleet_containers()
+                self._lookup = fleet_lookup(c for cs in fleet.by_project.values() for c in cs)
+            except DockerError as e:
+                self._error = str(e)
+                raise
+            self._fleet = fleet
+        return self._fleet, self._lookup
 
 
 def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
@@ -98,7 +143,8 @@ def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
                           build=service in ledger.bases or service in ledger.untracked,
                           patched=service in patched, hours=settings.hours,
                           held=service in settings.held,
-                          updates_enabled=settings.updates_enabled, drift=False, now=now,
+                          updates_enabled=settings.updates_enabled,
+                          drift=service in settings.drifted, now=now,
                           bases=bases)
         except ValueError as e:
             raise StateError(f"{paths.supply_chain_ledger(ledger.target)}: {service}: "
@@ -139,27 +185,32 @@ def _compose_services(paths: BoxPaths, project: str) -> set[str]:
 
 
 def project_rows(paths: BoxPaths, project: str, now: datetime, config: dict[str, Any],
-                 records: Sequence[PatchRecord]) -> tuple[Row, ...]:
+                 records: Sequence[PatchRecord], drift: FleetDrift) -> tuple[Row, ...]:
     """A deployed project's rows, given the host `config`
-    (load_supply_chain_config) and the project's autofix `records`.
+    (load_supply_chain_config), the project's autofix `records` and the
+    view's one FleetDrift.
     Raises ManifestError or StateError (naming the file) when one of its
     records is unusable."""
     manifest = load_manifest(paths.project_manifest(project))
     own_updates = (manifest.get("container_updates") or {}).get("enabled") is not False
+    ledger = read_ledger(paths, project)
     settings = _Settings(_hours(paths, project, manifest, config),
-                         pinned_services(paths, project), _host_updates(config) and own_updates)
+                         pinned_services(paths, project), _host_updates(config) and own_updates,
+                         drift.services(ledger, read_pins(paths, project)))
     declared = set(manifest.get("services") or {}) | _compose_services(paths, project)
-    return _rows(paths, read_ledger(paths, project), declared,
-                 {r.service: r for r in records}, settings, now)
+    return _rows(paths, ledger, declared, {r.service: r for r in records}, settings, now)
 
 
-def caddy_rows(paths: BoxPaths, now: datetime, config: dict[str, Any]) -> tuple[Row, ...]:
+def caddy_rows(paths: BoxPaths, now: datetime, config: dict[str, Any],
+               drift: FleetDrift) -> tuple[Row, ...]:
     """Caddy's rows: the platform's own stack, updated with the host's settings."""
     hours = config["security"]["cooldown_hours"]
     if cooldown_problem(hours) is not None:
         raise ConfigError(f"{paths.config_file}: {cooldown_problem(hours)}")
-    return _rows(paths, read_ledger(paths, CADDY), [CADDY], {},
-                 _Settings(hours, frozenset(), _host_updates(config)), now)
+    ledger = read_ledger(paths, CADDY)
+    return _rows(paths, ledger, [CADDY], {},
+                 _Settings(hours, frozenset(), _host_updates(config),
+                           drift.services(ledger, ())), now)
 
 
 def service_json(row: Row) -> dict[str, Any]:
@@ -216,7 +267,7 @@ def project_view(paths: BoxPaths, project: str, now: datetime) -> dict[str, Any]
     StateError naming the file that cannot be used."""
     return target_json(project, project_rows(paths, project, now,
                                              load_supply_chain_config(paths),
-                                             read_records(paths, project)))
+                                             read_records(paths, project), FleetDrift()))
 
 
 def fleet_view(paths: BoxPaths, now: datetime) -> dict[str, Any]:
@@ -232,8 +283,9 @@ def fleet_view(paths: BoxPaths, now: datetime) -> dict[str, Any]:
     registry = read_registry(paths)
     targets: list[dict[str, Any]] = []
     unreadable: list[dict[str, Any]] = [{"target": None, "error": p} for p in registry.problems]
+    drift = FleetDrift()
     try:
-        targets.append(target_json(CADDY, caddy_rows(paths, now, config)))
+        targets.append(target_json(CADDY, caddy_rows(paths, now, config, drift)))
     except PROJECT_INPUT_ERRORS as e:
         unreadable.append({"target": CADDY, "error": str(e)})
     for name in sorted(registry.names):
@@ -241,7 +293,7 @@ def fleet_view(paths: BoxPaths, now: datetime) -> dict[str, Any]:
             if not paths.project_manifest(name).exists():
                 continue
             targets.append(target_json(name, project_rows(
-                paths, name, now, config, read_records(paths, name))))
+                paths, name, now, config, read_records(paths, name), drift)))
         except PROJECT_INPUT_ERRORS as e:
             unreadable.append({"target": name, "error": str(e)})
     return {"targets": targets, "counts": tier_counts(targets), "unreadable": unreadable}

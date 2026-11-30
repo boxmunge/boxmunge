@@ -43,7 +43,7 @@ def _container(service: str, image_id: str, n: int = 1, *, running: bool = True,
 def store(monkeypatch: pytest.MonkeyPatch) -> dict[str, LocalImage]:
     """The local image store: ref -> image. A ref absent from it is absent."""
     images: dict[str, LocalImage] = {}
-    monkeypatch.setattr(drift, "local_image", lambda ref: images.get(ref))
+    monkeypatch.setattr(drift.docker_containers, "local_image", lambda ref: images.get(ref))
     return images
 
 
@@ -97,7 +97,7 @@ def test_missing_approved_image_is_drift(store) -> None:
 def test_docker_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(ref: str) -> LocalImage | None:
         raise DockerError("docker image inspect failed: daemon down")
-    monkeypatch.setattr(drift, "local_image", boom)
+    monkeypatch.setattr(drift.docker_containers, "local_image", boom)
     ledger = _ledger(db=_entry(_d(1), _d(10)))
     with pytest.raises(DockerError):
         find_digest_drift(ledger, [_container("db", _d(10))], pins=())
@@ -134,3 +134,28 @@ def test_stopped_container_on_a_wrong_image_is_reported(store) -> None:
 def test_oneoff_container_is_not_the_service(store) -> None:
     ledger = _db_store(store)
     assert find_digest_drift(ledger, [_container("db", _d(11), oneoff=True)], pins=()) == ()
+
+
+def test_the_fleet_lookup_answers_from_the_containers_images() -> None:
+    from dataclasses import replace
+    from boxmunge.supply_chain.drift import fleet_lookup
+    on_tag = replace(_container("db", _d(10)), repo_digests=(f"postgres@{_d(1)}",))
+    on_index = _container("cache", _d(2))
+    local = fleet_lookup([on_tag, on_index])
+    assert local(f"{REPO}@{_d(1)}") == _d(10)
+    assert local(f"docker.io/library/redis@{_d(2)}") == _d(2)
+    assert local(f"{REPO}@{_d(3)}") is None
+    ledger = _ledger(db=_entry(_d(1)), cache=_entry(_d(2)))
+    assert find_digest_drift(ledger, [on_tag, on_index], pins=(), local=local) == ()
+    moved = _container("db", _d(11), 2)
+    assert [d.container for d in find_digest_drift(
+        ledger, [on_tag, moved], pins=(), local=fleet_lookup([on_tag, moved]))] == [moved.name]
+
+
+def test_the_fleet_lookup_refuses_one_reference_on_two_images() -> None:
+    from dataclasses import replace
+    from boxmunge.supply_chain.drift import fleet_lookup
+    a = replace(_container("db", _d(10)), repo_digests=(f"postgres@{_d(1)}",))
+    b = replace(_container("db", _d(11), 2), repo_digests=(f"postgres@{_d(1)}",))
+    with pytest.raises(DockerError, match="names two local images"):
+        fleet_lookup([a, b])
