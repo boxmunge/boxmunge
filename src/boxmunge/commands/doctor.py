@@ -4,7 +4,6 @@ import json
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 from boxmunge.config import load_config, ConfigError, version_check_enabled
 from boxmunge.docker_run import docker_env
