@@ -147,8 +147,8 @@ def read_target_state(paths: "BoxPaths", name: str) -> dict[str, Any] | None:
 
 
 def write_target_state(paths: "BoxPaths", name: str, state: dict[str, Any]) -> None:
-    """Write the state file for a target atomically."""
-    paths.container_update_state.mkdir(parents=True, exist_ok=True)
+    """Write the state file for a target atomically (atomic_write_text makes
+    the directory deploy's: project-delete removes a project's entry)."""
     state_path = paths.container_update_target_state(name)
     atomic_write_text(state_path, json.dumps(state, indent=2) + "\n")
 

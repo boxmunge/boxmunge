@@ -21,7 +21,7 @@ from boxmunge.container_update import (
 )
 from boxmunge.container_update_targets import UpdateTarget, build_targets
 from boxmunge.fileutil import LockError, project_lock
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_nofollow import mkdir_p_deploy, open_regular_nofollow
 from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.notify import notify
@@ -272,7 +272,7 @@ def run_container_update(
         return 1
     nightly_until = None if dry_run else window_end()
     # Step 0: Lock
-    paths.container_update_state.mkdir(parents=True, exist_ok=True)
+    mkdir_p_deploy(paths.container_update_state)
     # state/ is deploy-writable: open("w") would follow a planted symlink and
     # truncate its target as root. Same lock file and mode as before.
     lock_file = os.fdopen(open_regular_nofollow(

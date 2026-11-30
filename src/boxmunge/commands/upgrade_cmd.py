@@ -80,7 +80,8 @@ def _migrate_regenerate_reload(
     ones, is not an upgrade that should report success. Excluded projects
     are reported and alerted, and do not fail it."""
     print(f"[{step}/{total}] Migrating manifests and regenerating configs, project by project...")
-    prepare_deploy_dirs(paths)
+    for problem in prepare_deploy_dirs(paths):
+        print(f"  WARNING: {problem}", file=sys.stderr)
     migrated, regen, excluded = apply_projects(paths)
     if migrated.written:
         print(f"  Migrated: {', '.join(migrated.written)}")

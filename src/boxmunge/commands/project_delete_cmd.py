@@ -10,6 +10,7 @@ clean.
 """
 
 import os
+import pwd
 import shutil
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ from boxmunge.commands.confirm import confirm
 from boxmunge.built_images import remove_built_images
 from boxmunge import docker_containers
 from boxmunge.data_helper import container_owned_dirs, empty_under
+from boxmunge.deploy_dirs import fix_command
 from boxmunge.docker import DockerError, caddy_reload, compose_down
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lifecycle import migration_refusal
@@ -27,7 +29,7 @@ from boxmunge.project_alerts import ALERT_KINDS, alert_state
 from boxmunge.project_registry import is_registered, remove_project as registry_remove
 from boxmunge.staged_release import has_slot, refuse_planted, staging_target
 from boxmunge.start_alerts import record_path
-from boxmunge.supply_chain.forget import forget_supply_chain
+from boxmunge.supply_chain.forget import forget_supply_chain, supply_chain_files
 
 
 def project_state_files(paths: BoxPaths, name: str) -> list[Path]:
@@ -72,6 +74,27 @@ def remove_project_state(paths: BoxPaths, name: str) -> None:
     alerts_dir = paths.project_alerts_dir(name)
     if alerts_dir.is_dir():
         alerts_dir.rmdir()  # fails loudly on a record kind ALERT_KINDS lacks
+
+
+def unremovable_files(paths: BoxPaths, name: str) -> list[str]:
+    """What project-delete would fail to remove outside the project directory,
+    as this user: each file (and the alerts directory) whose directory it
+    cannot write, with the supervisor's fix. Asked before anything changes,
+    so a delete never stops half-way on one (a root-made directory, such as
+    the state/container-updates of 0.11's root timer)."""
+    removed = [*project_state_files(paths, name), *supply_chain_files(paths, name),
+               paths.project_caddy_site(name), paths.project_staging_caddy_site(name),
+               paths.project_alerts_dir(name)]
+    user = pwd.getpwuid(os.geteuid()).pw_name
+    return [f"{f}: {user} cannot remove it, as its directory {f.parent} is not "
+            f"writable by {user}. As the supervisor, remove it (sudo {_rm(f)} {f}) or give "
+            f"the directory to deploy ({fix_command(f.parent)})"
+            for f in removed
+            if os.path.lexists(f) and not os.access(f.parent, os.W_OK | os.X_OK)]
+
+
+def _rm(path: Path) -> str:
+    return "rm -r" if path.is_dir() and not path.is_symlink() else "rm"
 
 
 def run_project_delete(
@@ -180,6 +203,17 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
     if refusal:
         print(f"ERROR: {refusal}", file=sys.stderr)
         return 1
+    blockers = unremovable_files(paths, project_name)
+    if blockers:
+        print(f"ERROR: Cannot delete '{project_name}': files it keeps outside its "
+              f"directory cannot be removed.", file=sys.stderr)
+        for line in blockers:
+            print(f"  - {line}", file=sys.stderr)
+        print("  Nothing was deleted; the containers are untouched. Fix the above and "
+              "run project-delete again.", file=sys.stderr)
+        log_error("project-delete", f"Refused, state not removable: {'; '.join(blockers)}",
+                  paths, project=project_name)
+        return 1
     failures = _teardown(project_name, paths)
     if failures:
         detail = "; ".join(failures)
@@ -215,7 +249,15 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
                       paths, project=project_name)
             rc = 1
 
-    remove_project_state(paths, project_name)
+    try:
+        remove_project_state(paths, project_name)
+    except OSError as e:
+        print(f"ERROR: Could not remove the state of '{project_name}': {e}\n  Its "
+              f"containers are down; its directory and registry entry are kept. Fix "
+              f"the cause and run project-delete again.", file=sys.stderr)
+        log_error("project-delete", f"Removing the project's state failed: {e}",
+                  paths, project=project_name)
+        return 1
 
     project_dir = paths.project_dir(project_name)
     if project_dir.exists():
