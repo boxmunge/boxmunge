@@ -27,10 +27,19 @@ records them in the ledger as approved (`how=deploy` or `promote`).
   A base the box cannot pin (that, an ARG with no value, a remote context)
   is in `unresolved_bases`: the deploy warns, and the build resolves that
   base itself (with --pull in a pulling build).
+
+A nightly rebuild (supply_chain.rebuild, commands/rebuild_bases) runs this
+same path inside rebuilding_on: each registry base a pulling build would
+probe is then answered with the digest the rebuild builds on (a moved base
+at the digest the gate passed, every other at its approved digest), not
+the registry's newest, so the rebuild changes only what waited out the
+cooldown. A base it has no answer for refuses the release.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +63,37 @@ if TYPE_CHECKING:
     from boxmunge.release_target import ReleaseTarget
 
 Probe = Callable[[str], str]
+
+# For the length of one rebuild: {FROM ref: digest} it builds on.
+_REBUILD: ContextVar[Mapping[str, str] | None] = ContextVar("rebuild_bases", default=None)
+
+
+@contextmanager
+def rebuilding_on(bases: Mapping[str, str]) -> Iterator[None]:
+    """For one rebuild of the installed release: answer each registry base
+    a pulling build resolves from `bases` ({FROM ref: digest}) instead of
+    the registry (module docstring)."""
+    token = _REBUILD.set(dict(bases))
+    try:
+        yield
+    finally:
+        _REBUILD.reset(token)
+
+
+def _base_probe(probe: Probe) -> Probe:
+    answers = _REBUILD.get()
+    if answers is None:
+        return probe
+
+    def answer(ref: str) -> str:
+        if ref not in answers:
+            raise DeployRefused([
+                f"FROM {ref}: a rebuild builds only on the bases the supply-chain ledger "
+                f"tracks, and {ref} is not one (its last release did not pin it), so "
+                f"nothing was built or started. A deploy of the release resolves its "
+                f"bases afresh"])
+        return answers[ref]
+    return answer
 
 
 @dataclass(frozen=True)
@@ -138,7 +178,7 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
     refs: dict[str, str] = {}
     ids: dict[str, str] = {}
     bases: dict[str, dict[str, tuple[str, str]]] = {}
-    found = _Bases(probe)
+    found = _Bases(_base_probe(probe))
     problems: list[str] = []
     for service, svc in sorted(services.items()):
         if svc.get("build") is not None:
