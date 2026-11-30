@@ -88,12 +88,13 @@ def test_a_missing_record_says_which_part_of_the_version_output_to_write(tmp_pat
 
 # What config/version holds, byte for byte, and the verdict of both checks:
 # "pass", "below" the floor, or "unreadable". One line (the newline optional),
-# a version as the shim's SEMVER_RE reads it, an optional +build; compared on
-# X.Y.Z alone.
+# a version as the shim's SEMVER_RE reads it, an optional +build; compared by
+# semver precedence, so a pre-release of the floor release is below it.
 RECORDS = [
     (b"0.11.11\n", "pass"), (b"0.11.11", "pass"), (b"0.11.11+abc1234\n", "pass"),
     (b"0.12.0\n", "pass"), (b"1.0.0\n", "pass"), (b"0.100.0\n", "pass"), (b"0.11.12\n", "pass"),
-    (b"0.12.0-rc.1\n", "pass"), (b"0.11.11-rc.1\n", "pass"), (b"0.11.11-rc.1+abc1234", "pass"),
+    (b"0.12.0-rc.1\n", "pass"), (b"0.11.12-rc.1\n", "pass"), (b"0.11.11-rc.1\n", "below"),
+    (b"0.11.11-rc.1+abc1234", "below"), (b"0.011.011-rc.2\n", "below"), (b"0.11.11-beta\n", "below"),
     (b"00.011.011\n", "pass"), (b"0.011.11\n", "pass"),
     (b"99999999999999999999999999.0.0\n", "pass"), (b"0.99999999999999999999999999.0\n", "pass"),
     (b"0.11.10\n", "below"), (b"0.11.0\n", "below"), (b"0.11.6+abc1234\n", "below"),

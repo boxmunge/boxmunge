@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from boxmunge.release_version import from_pep440
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 REQUIRED_BUNDLE_DIRS = [
@@ -48,9 +50,45 @@ REQUIRED_BUNDLE_FILES = [
 ]
 
 
-def _read_version() -> str:
-    with (REPO_ROOT / "pyproject.toml").open("rb") as f:
-        return tomllib.load(f)["project"]["version"]
+def _read_version(pyproject: Path = REPO_ROOT / "pyproject.toml") -> str:
+    """The release as the bundle is named by it: semver (0.12.0-rc.1), not
+    pyproject's PEP 440 (0.12.0rc1)."""
+    with pyproject.open("rb") as f:
+        return from_pep440(tomllib.load(f)["project"]["version"])
+
+
+@pytest.mark.parametrize("pep440,semver", [("0.12.0", "0.12.0"), ("0.12.0rc1", "0.12.0-rc.1")])
+def test_the_bundle_is_named_in_semver(tmp_path: Path, pep440: str, semver: str) -> None:
+    """A release candidate's pyproject says 0.12.0rc1; the Makefile, the
+    installer build and this test all name its bundle boxmunge-0.12.0-rc.1."""
+    if shutil.which("make") is None:
+        pytest.skip("make not available")
+    (tmp_path / "src" / "boxmunge").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "src" / "boxmunge" / "release_version.py",
+                tmp_path / "src" / "boxmunge")
+    shutil.copy(REPO_ROOT / "Makefile", tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nname = "boxmunge-server"\nversion = "{pep440}"\n')
+    made = subprocess.run(["make", "--no-print-directory", "--eval",
+                           "print-bundle: ; @echo $(BUNDLE)", "print-bundle", "DIST=d"],
+                          cwd=tmp_path, capture_output=True, text=True, check=True)
+    assert made.stdout.strip() == f"d/boxmunge-{semver}.tar.gz"
+    assert _read_version(tmp_path / "pyproject.toml") == semver
+    installer = (REPO_ROOT / "scripts" / "build-installer.sh").read_text()
+    assert 'BUNDLE="dist/boxmunge-${VERSION}.tar.gz"' in installer
+    assert "release_version.py pyproject pyproject.toml" in installer
+
+
+def test_the_makefile_refuses_a_version_that_is_no_release(tmp_path: Path) -> None:
+    if shutil.which("make") is None:
+        pytest.skip("make not available")
+    (tmp_path / "src" / "boxmunge").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "src" / "boxmunge" / "release_version.py",
+                tmp_path / "src" / "boxmunge")
+    shutil.copy(REPO_ROOT / "Makefile", tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "b"\nversion = "0.12.0.dev1"\n')
+    made = subprocess.run(["make", "-n", "bundle"], cwd=tmp_path, capture_output=True, text=True)
+    assert made.returncode != 0 and "not a release" in made.stderr
 
 
 @pytest.fixture(scope="module")

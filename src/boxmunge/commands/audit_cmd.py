@@ -15,6 +15,8 @@ from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 
 COMPONENT = "audit"
+# The look-alikes a warning names; the rest are counted.
+LOOK_ALIKES_NAMED = 10
 
 
 def _require_root(command: str) -> None:
@@ -37,7 +39,7 @@ def cmd_audit_seal(args: list[str]) -> None:
         print(f"ERROR: the audit log was not sealed: {e}. Fix: {e.fix}", file=sys.stderr)
         sys.exit(1)
     if skipped:
-        _warn_skipped(paths, skipped)
+        _warn_look_alikes(paths, skipped)
     if reason is None:
         log_operation(COMPONENT, f"sealed {paths.audit_log} append-only", paths)
         print(f"Audit log sealed: {paths.audit_log} (deploy's, 0640, append-only)")
@@ -49,12 +51,14 @@ def cmd_audit_seal(args: list[str]) -> None:
     print(f"WARNING: {message}", file=sys.stderr)
 
 
-def _warn_skipped(paths: BoxPaths, skipped: list[str]) -> None:
-    """Names of an audit archive's form that are not archives: logged and
-    alerted, in one alert, and left alone."""
-    message = (f"{len(skipped)} name(s) in {paths.logs} look like audit log archives but are "
-               f"not plain files, so they were not sealed and were left alone: "
-               + "; ".join(skipped))
+def _warn_look_alikes(paths: BoxPaths, look_alikes: list[str]) -> None:
+    """Names of an audit archive's form that are not archives rotation made:
+    logged and alerted, in one alert, and left alone."""
+    more = (f"; and {len(look_alikes) - LOOK_ALIKES_NAMED} more"
+            if len(look_alikes) > LOOK_ALIKES_NAMED else "")
+    message = (f"{len(look_alikes)} name(s) in {paths.logs} look like audit log archives but "
+               f"are not known to be ones rotation made, so they were left alone: "
+               + "; ".join(look_alikes[:LOOK_ALIKES_NAMED]) + more)
     log_warning(COMPONENT, message, paths)
     notify(paths, "boxmunge: unexpected audit archive", message, component=COMPONENT,
            priority=1)
@@ -67,13 +71,16 @@ def cmd_audit_rotate(args: list[str]) -> None:
     _require_root("_audit-rotate")
     paths = BoxPaths()
     try:
-        archive = rotate(paths, datetime.now(timezone.utc).date())
+        rotation = rotate(paths, datetime.now(timezone.utc).date())
     except SealError as e:
         message = f"{e}. Fix: {e.fix}, then check with: boxmunge health"
         log_error(COMPONENT, message, paths)
         notify(paths, "Audit log rotation failed", message, component=COMPONENT, priority=1)
         print(f"ERROR: {message}", file=sys.stderr)
         sys.exit(1)
-    done = f"rotated the audit log to {archive}" if archive else "audit log empty: not rotated"
+    if rotation.look_alikes:
+        _warn_look_alikes(paths, rotation.look_alikes)
+    done = (f"rotated the audit log to {rotation.archive}" if rotation.archive
+            else "audit log empty: not rotated")
     log_operation(COMPONENT, done, paths)
     print(done)

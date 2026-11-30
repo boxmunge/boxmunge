@@ -34,11 +34,12 @@ slot_works() {
     [[ -x "$server" ]] && "$server" --version >/dev/null 2>&1
 }
 
-# slot_version <slot>: the X.Y.Z release the slot runs (`--version` prints
-# "boxmunge X.Y.Z[+build]"), or nothing when it cannot say.
+# slot_version <slot>: the release the slot runs, in full semver with any
+# pre-release (`--version` prints "boxmunge X.Y.Z[-rc.N][+build]"; the build
+# is dropped), or nothing when it cannot say.
 slot_version() {
     "$BOXMUNGE_ROOT/env-$1/bin/boxmunge-server" --version 2>/dev/null \
-        | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true
+        | grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?' | head -n1 || true
 }
 
 # rollback_target_ok <slot>: a working venv that is not a half-finished upgrade.
@@ -75,9 +76,16 @@ swap_to() {
 
 # report_failure <version> <from_version> <stage> [detail]: best-effort report
 # to the fleet service. Never fails the upgrade, but says on stderr when the
-# report could not be sent (the python side prints the reason).
+# report could not be sent (the python side prints the reason). The service
+# takes X.Y.Z only: a pre-release target is not reported (the service holds
+# releases, never candidates), and a pre-release source is sent as unknown.
 report_failure() {
     local version="$1" from_version="$2" stage="$3" detail="${4:-}"
+    if [[ "$version" == *-* ]]; then
+        log "Not reporting the failure of the pre-release $version to the fleet service (it takes releases only)"
+        return 0
+    fi
+    [[ "$from_version" != *-* ]] || from_version=unknown
     BM_VERSION="$version" BM_FROM_VERSION="$from_version" BM_STAGE="$stage" BM_DETAIL="$detail" "$(active_venv)/bin/python" -c "
 import os
 from boxmunge.report_failure import report_failure

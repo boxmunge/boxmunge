@@ -10,6 +10,11 @@ One classification every fleet operation shares. A project is:
 - DAMAGED: no manifest, yet deploy, scan or health state shows it was
   deployed. It still has data and maybe containers, so it is never skipped:
   fleet operations visit it, report it, and finish with a failing result.
+
+A deploy record is evidence only when it records a deploy (`current_ref`):
+staging registers the project's ID there too, so a project only ever staged
+has a record and no manifest, and is AWAITING (status shows it as staged).
+A record that cannot be read may hold a deploy, so it counts as evidence.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from boxmunge.paths import InvalidProjectName
+from boxmunge.state import StateError, read_state
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -39,11 +45,20 @@ def classify(name: str, paths: BoxPaths) -> Inventory:
     if os.path.lexists(project_dir / "manifest.yml"):
         return Inventory.DEPLOYED
     try:
-        evidence = (paths.project_deploy_state(name), paths.project_scan_state(name),
-                    paths.project_health_state(name))
+        evidence = (paths.project_scan_state(name), paths.project_health_state(name))
+        deploy_record = paths.project_deploy_state(name)
     except InvalidProjectName:
         return Inventory.AWAITING   # no state can be kept under such a name
-    return Inventory.DAMAGED if any(os.path.lexists(f) for f in evidence) else Inventory.AWAITING
+    if _records_a_deploy(deploy_record) or any(os.path.lexists(f) for f in evidence):
+        return Inventory.DAMAGED
+    return Inventory.AWAITING
+
+
+def _records_a_deploy(deploy_record) -> bool:
+    try:
+        return "current_ref" in read_state(deploy_record)
+    except StateError:
+        return True
 
 
 def known_deployed(names, paths: BoxPaths) -> list[str]:

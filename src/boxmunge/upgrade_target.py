@@ -7,9 +7,10 @@ of any class (discovery's "latest" mode, as a plain `upgrade` uses). With
 `version_check.enabled: false` nothing is asked of boxmunge.dev or GitHub,
 so the release must be named: both commands refuse without --version.
 
-A named release is X.Y.Z exactly, as upgrade-notes.json names releases. The
-box itself may run a pre-release (X.Y.Z-pre, which comes before X.Y.Z);
-discovery cannot compare one with releases, so such a box names the target
+A named release is X.Y.Z, or a release candidate X.Y.Z-rc.N, as tags and
+upgrade-notes.json name them. Discovery never offers a candidate: it is
+named. The box itself may run a pre-release (X.Y.Z-pre, which comes before
+X.Y.Z); discovery never moves a box off one, so such a box names the target
 too.
 """
 from __future__ import annotations
@@ -18,6 +19,7 @@ from boxmunge.config import ConfigError
 from boxmunge.paths import BoxPaths
 from boxmunge.upgrade_discovery import discover_update
 from boxmunge.upgrade_floor import RECORD_RE
+from boxmunge.release_version import ReleaseVersionError, precedence, semver_precedence
 from boxmunge.upgrade_notes import NotesError, version_key
 from boxmunge.version_check_optout import RELEASES_PAGE, version_checks_off
 
@@ -38,10 +40,22 @@ class TargetError(Exception):
 
 def _release(value: object, what: str, exit_code: int) -> str:
     try:
+        precedence(value)
+    except ReleaseVersionError:
+        raise TargetError(exit_code, f"{what} {value!r} is not a release X.Y.Z, like "
+                                     f"0.12.0, or a release candidate X.Y.Z-rc.N, like "
+                                     f"0.12.0-rc.1") from None
+    return value  # type: ignore[return-value]
+
+
+def _discovered(value: object) -> str:
+    """A release discovery named: X.Y.Z only. Discovery never offers a
+    candidate (one is installed by name), so one here is refused."""
+    try:
         version_key(value)
     except NotesError:
-        raise TargetError(exit_code, f"{what} {value!r} is not a release X.Y.Z, like "
-                                     f"0.12.0") from None
+        raise TargetError(1, f"release discovery's newest release {value!r} is not a release "
+                             f"X.Y.Z; {NAME_IT}") from None
     return value  # type: ignore[return-value]
 
 
@@ -71,11 +85,11 @@ def _is_release(core: str) -> bool:
 
 
 def is_newer(target: str, installed: str) -> bool:
-    """True if release `target` (X.Y.Z) comes after `installed`, which may be
-    a pre-release: X.Y.Z-pre comes before X.Y.Z (and two pre-releases are
-    never compared: a target is never one)."""
-    core, _, pre = installed.partition("-")
-    return (version_key(target), 1) > (version_key(core), 0 if pre else 1)
+    """True if release `target` (X.Y.Z or X.Y.Z-rc.N) comes after
+    `installed`, which may be any pre-release, by semver precedence:
+    X.Y.Z-pre comes before X.Y.Z, and rc.1 before rc.2."""
+    precedence(target)  # a target is a release or a release candidate
+    return semver_precedence(target) > semver_precedence(installed)
 
 
 def not_newer(command: str, target: str, installed: str, *, explicit: bool) -> TargetError:
@@ -112,7 +126,7 @@ def resolve_target(paths: BoxPaths, explicit: str | None) -> str:
     found = discover_update(paths, "latest")
     action = found.get("action")
     if action in ("upgrade", "blocklisted"):
-        return _release(found.get("version"), "release discovery's newest release", 1)
+        return _discovered(found.get("version"))
     if action == "up_to_date":
         return installed
     if action == "error":

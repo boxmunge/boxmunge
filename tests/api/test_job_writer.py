@@ -402,3 +402,35 @@ def test_complete_finish_refuses_an_unfinished_record(paths) -> None:
 def test_a_job_id_that_is_not_a_ulid_is_refused(paths) -> None:
     with pytest.raises(ValueError, match="not a job id"):
         job_writer.claim(paths, "../../etc/passwd", WORKER, LATER)
+
+
+def test_the_sweep_removes_a_planted_link_itself_never_its_target(paths, tmp_path) -> None:
+    """A temp's name that is a link to a file outside jobs/: the link goes,
+    the file it names stays. A look-alike for another job is left alone."""
+    paths.jobs_dir.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.write_text("keep\n")
+    planted = paths.jobs_dir / f".{JOB_ID}.planted.tmp"
+    planted.symlink_to(outside)
+    other = paths.jobs_dir / f".{JOB_ID[:-1]}X.abc.tmp"
+    other.write_text("")
+    assert job_writer.publish(paths, _record()) is True
+    assert not os.path.lexists(planted)
+    assert outside.read_text() == "keep\n" and other.exists()
+
+
+def test_the_sweep_does_not_follow_a_jobs_dir_swapped_for_a_link(paths, tmp_path) -> None:
+    """jobs/ a link to a directory elsewhere: refused with a StateError (which
+    the job runner reports, where a bare OSError would crash it) naming the
+    directory and the fix; nothing there removed."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    temp = elsewhere / f".{JOB_ID}.abc.tmp"
+    temp.write_text("keep\n")
+    paths.state.mkdir(parents=True, exist_ok=True)
+    paths.jobs_dir.symlink_to(elsewhere)
+    with pytest.raises(StateError) as raised:
+        job_writer._sweep_temps(paths, JOB_ID)
+    assert str(paths.jobs_dir) in str(raised.value) and "run install.sh" in str(raised.value)
+    assert temp.read_text() == "keep\n"
+

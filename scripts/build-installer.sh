@@ -22,7 +22,9 @@ cd "$REPO_DIR"
 # Build the bundle first
 make bundle
 
-BUNDLE="dist/boxmunge-$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"  ).tar.gz"
+# The bundle is named by the release in semver (as the Makefile names it).
+VERSION="$(python3 -P src/boxmunge/release_version.py pyproject pyproject.toml)"
+BUNDLE="dist/boxmunge-${VERSION}.tar.gz"
 
 if [[ ! -f "$BUNDLE" ]]; then
     echo "ERROR: Bundle not found at $BUNDLE" >&2

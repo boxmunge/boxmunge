@@ -39,13 +39,17 @@ if (( $(wc -c < "${RECORD}") != ${#recorded} )) || [[ ! "${recorded%$'\n'}" =~ $
     exit 1
 fi
 installed="${BASH_REMATCH[1]}"
-# Compared on X.Y.Z, each number without its leading zeros (of any length).
+# Compared by semver precedence (as upgrade_floor.py): on X.Y.Z, each number
+# without its leading zeros (of any length), and a pre-release of the floor
+# release itself (X.Y.Z-rc.N) comes before it. The floor is always X.Y.Z.
+prerelease="${BASH_REMATCH[5]}"
 core=""
 for number in "${BASH_REMATCH[@]:2:3}"; do
     number="${number#"${number%%[!0]*}"}"
     core+="${core:+.}${number:-0}"
 done
-if ! printf '%s\n' "${UPGRADE_FLOOR}" "${core}" | sort -V -C; then
+if ! printf '%s\n' "${UPGRADE_FLOOR}" "${core}" | sort -V -C \
+        || [[ "${core}" == "${UPGRADE_FLOOR}" && -n "${prerelease}" ]]; then
     echo "ERROR: this release cannot be installed over boxmunge ${installed}: an upgrade" \
          "must start from ${UPGRADE_FLOOR} or later. Upgrade to ${BRIDGE_RELEASE} first:" \
          "sudo ${BOXMUNGE_ROOT}/bin/boxmunge-upgrade target ${BRIDGE_RELEASE}" >&2

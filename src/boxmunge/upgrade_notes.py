@@ -14,8 +14,15 @@ ignores keys it does not know: a later release may add keys within format 1.
 A new scope, when, kind or class value, or a key whose meaning changes,
 needs FORMAT 2, and every value this module does not know fails closed.
 
-Stdlib only, with no boxmunge imports: release-lint loads this file by path
-before any dependency is installed.
+A release candidate X.Y.Z-rc.N has no entry file and is never in
+releases.json: its notes are those of X.Y.Z, the release it is for, and its
+compiled document names the candidate as its release, with the candidate in
+X.Y.Z's place in the releases table (X.Y.Z itself is not out yet). The
+upgrade shim's gate reads that table for the candidate, so a candidate of a
+breaking release is gated as the release would be.
+
+Stdlib only, importing nothing from boxmunge but release_version (stdlib
+only too): release-lint imports this before any dependency is installed.
 """
 from __future__ import annotations
 
@@ -23,6 +30,8 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from boxmunge.release_version import ReleaseVersionError, final as _final_of
 
 FORMAT = 1
 FIRST_NOTES_RELEASE = "0.11.8"
@@ -123,6 +132,15 @@ def _version(value: object, where: str) -> str:
     except NotesError as e:
         raise NotesError(f"{where}: {e}") from None
     return value  # type: ignore[return-value]
+
+
+def release_final(value: object, where: str) -> str:
+    """The X.Y.Z whose notes a release has: X.Y.Z itself, or the release a
+    candidate X.Y.Z-rc.N is for. Anything else is refused."""
+    try:
+        return _final_of(value)
+    except ReleaseVersionError as e:
+        raise NotesError(f"{where}: {e}") from None
 
 
 def _keys(raw: dict, expected: tuple[str, ...], where: str, *, strict: bool) -> None:
@@ -309,21 +327,33 @@ def _ordered(entries) -> tuple[Entry, ...]:
     return tuple(sorted(entries, key=lambda e: (version_key(e.introduced), e.id)))
 
 
+def _release_table(listed: dict[str, ReleaseInfo], release: str, final: str,
+                   floor: str) -> dict[str, dict]:
+    """The compiled releases table: every listed release from the floor up
+    to `final`, with a candidate `release` in its final's place."""
+    rows = {v: listed[v] for v in sorted(listed, key=version_key)
+            if version_key(floor) <= version_key(v) <= version_key(final)}
+    rows[release] = rows.pop(final)
+    return {v: {"class": info.release_class, "breaking": info.breaking}
+            for v, info in rows.items()}
+
+
 def compile_notes(notes_dir: Path, release: str, releases_doc: dict, floor: str,
                   bridge: str) -> dict:
     """The upgrade-notes.json document for `release`: every entry file up to
     it, and the class and breaking flag of every release from the floor.
-    Every file in the directory is validated, later ones included."""
-    _version(release, "release")
-    _check_bounds(floor, bridge, release, "")
+    Every file in the directory is validated, later ones included. A
+    candidate's notes are those of the release it is for."""
+    final = release_final(release, "release")
+    _check_bounds(floor, bridge, final, "")
     listed = _listed_releases(releases_doc)
-    if release not in listed:
-        raise NotesError(f"{release} is not listed in releases.json; add it with its "
+    if final not in listed:
+        raise NotesError(f"{final} is not listed in releases.json; add it with its "
                          f"class and breaking flag")
     if not notes_dir.is_dir():
         raise NotesError(f"{notes_dir}: no upgrade-notes directory")
     files = {f.version: f for f in map(load_entry_file, sorted(notes_dir.glob("*.json")))}
-    top = version_key(release)
+    top = version_key(final)
     shipped = {v: f for v, f in files.items() if version_key(v) <= top}
     for version in sorted(shipped, key=version_key):
         if version not in listed:
@@ -345,14 +375,12 @@ def compile_notes(notes_dir: Path, release: str, releases_doc: dict, floor: str,
         if version_key(e.superseded_by) > top:
             raise NotesError(f"upgrade-notes/{e.introduced}.json ({e.id}): superseded_by "
                              f"{e.superseded_by} is later than the release being built, "
-                             f"{release}; set it in the release that supersedes the entry")
+                             f"{final}; set it in the release that supersedes the entry")
         if e.superseded_by not in listed:
             raise NotesError(f"upgrade-notes/{e.introduced}.json ({e.id}): superseded_by "
                              f"{e.superseded_by} is not listed in releases.json")
     doc = {"format": FORMAT, "release": release, "floor": floor, "bridge": bridge,
-           "releases": {v: {"class": listed[v].release_class, "breaking": listed[v].breaking}
-                        for v in sorted(listed, key=version_key)
-                        if version_key(floor) <= version_key(v) <= top},
+           "releases": _release_table(listed, release, final, floor),
            "no_action": [v for v in sorted(shipped, key=version_key)
                          if shipped[v].no_project_action],
            "entries": [_entry_doc(e) for e in entries]}
@@ -369,27 +397,40 @@ def dump_notes(doc: dict) -> bytes:
     return data
 
 
-def _string_versions(value: object, release: str, where: str) -> tuple[str, ...]:
+def _string_versions(value: object, final: str, where: str) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise NotesError(f"{where} must be a list of versions")
     for v in value:
-        if version_key(_version(v, where)) > version_key(release):
-            raise NotesError(f"{where}: {v} is later than the release {release}")
+        if version_key(_version(v, where)) > version_key(final):
+            raise NotesError(f"{where}: {v} is later than the release {final}")
     return tuple(value)
 
 
-def _compiled_entry(raw: object, release: str, where: str) -> Entry:
+def _compiled_entry(raw: object, final: str, where: str) -> Entry:
     if not isinstance(raw, dict):
         raise NotesError(f"{where}: an entry must be an object")
     introduced = _version(raw.get("introduced"), f"{where}: introduced")
-    if version_key(introduced) > version_key(release):
+    if version_key(introduced) > version_key(final):
         raise NotesError(f"{where}: introduced {introduced} is later than the release "
-                         f"{release}")
+                         f"{final}")
     entry = _entry(raw, introduced, where, strict=False)
-    if entry.superseded_by and version_key(entry.superseded_by) > version_key(release):
+    if entry.superseded_by and version_key(entry.superseded_by) > version_key(final):
         raise NotesError(f"{where} ({entry.id}): superseded_by {entry.superseded_by} is "
-                         f"later than the release {release}")
+                         f"later than the release {final}")
     return entry
+
+
+def _table_version(v: object, release: str, final: str, where: str) -> str:
+    """A key of the compiled releases table: X.Y.Z, before `final` when the
+    release is a candidate (which stands in its final's place); or the
+    candidate itself."""
+    if v == release:
+        return v
+    _version(v, where)
+    if release != final and version_key(v) >= version_key(final):
+        raise NotesError(f"{where}: {v} is not before {final}, so it cannot be listed "
+                         f"beside the candidate {release}")
+    return v  # type: ignore[return-value]
 
 
 def parse_notes(doc: object) -> Notes:
@@ -402,21 +443,22 @@ def parse_notes(doc: object) -> Notes:
         raise NotesError(f"{COMPILED}: format {_show(fmt)} is not {FORMAT}, the only "
                          f"format this release reads")
     _keys(doc, DOC_KEYS, COMPILED, strict=False)
-    release = _version(doc["release"], f"{COMPILED}: release")
-    _check_bounds(doc["floor"], doc["bridge"], release, f"{COMPILED}: ")
+    release = doc["release"]
+    final = release_final(release, f"{COMPILED}: release")
+    _check_bounds(doc["floor"], doc["bridge"], final, f"{COMPILED}: ")
     raw_releases = doc["releases"]
     if not isinstance(raw_releases, dict):
         raise NotesError(f"{COMPILED}: releases must be an object")
-    releases = {_version(v, f"{COMPILED}: releases"):
+    releases = {_table_version(v, release, final, f"{COMPILED}: releases"):
                 _release_info(info, f"{COMPILED}: releases[{v}]")
                 for v, info in raw_releases.items()}
     if release not in releases:
         raise NotesError(f"{COMPILED}: releases does not list the release {release}")
-    no_action = _string_versions(doc["no_action"], release, f"{COMPILED}: no_action")
+    no_action = _string_versions(doc["no_action"], final, f"{COMPILED}: no_action")
     raw_entries = doc["entries"]
     if not isinstance(raw_entries, list):
         raise NotesError(f"{COMPILED}: entries must be a list")
-    entries = tuple(_compiled_entry(raw, release, f"{COMPILED}: entries[{i}]")
+    entries = tuple(_compiled_entry(raw, final, f"{COMPILED}: entries[{i}]")
                     for i, raw in enumerate(raw_entries))
     _unique_ids(entries, COMPILED)
     return Notes(release, doc["floor"], doc["bridge"], releases, no_action, entries)
@@ -424,9 +466,10 @@ def parse_notes(doc: object) -> Notes:
 
 def select(notes: Notes, installed: str) -> Guide:
     """The entries a box on `installed` is shown for an upgrade to
-    notes.release: introduced after `installed`, up to the release, and not
-    superseded. Below the floor, nothing: that box upgrades by hand first."""
-    at, top = version_key(installed), version_key(notes.release)
+    notes.release: introduced after `installed`, up to the release (for a
+    candidate, the release it is for), and not superseded. Below the floor,
+    nothing: that box upgrades by hand first."""
+    at, top = version_key(installed), version_key(release_final(notes.release, "release"))
     below = at < version_key(notes.floor)
 
     def in_range(version: str) -> bool:

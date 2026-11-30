@@ -16,10 +16,11 @@ from boxmunge.cve.quarantine import (
     checked_quarantine_record, is_quarantined, read_quarantine_state,
 )
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
-from boxmunge.paths import BoxPaths
+from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.manifest import ManifestError
 from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dir_names
 from boxmunge.pause import awaiting_deploy, is_paused, pause_incomplete
+from boxmunge.staged_release import SlotError, load_slot
 from boxmunge.state import StateError, read_state
 from boxmunge.config import ConfigError
 from boxmunge.supply_chain.views import (
@@ -47,12 +48,12 @@ def _short_ts(raw: str) -> str:
 HEALTH_STATES = ("ok", "failing", MONITOR_STOPPED, "unknown")
 # Every value a row's "state" takes.
 ROW_STATES = (*HEALTH_STATES, "quarantined", "paused", "pause_incomplete",
-              "awaiting_deploy", "pre_registered", "error")
+              "awaiting_deploy", "staged", "pre_registered", "error")
 _LABELS = {"ok": "OK", MONITOR_STOPPED: "CRITICAL (stopped)", "failing": "FAILING",
            "unknown": "UNKNOWN", "quarantined": "QUARANTINED", "paused": "PAUSED",
            "pause_incomplete": "PAUSED (incomplete)",
            "awaiting_deploy": "PAUSED (awaiting deploy)",
-           "pre_registered": "PRE-REGISTERED", "error": "ERROR"}
+           "staged": "STAGED (not live)", "pre_registered": "PRE-REGISTERED", "error": "ERROR"}
 
 
 @dataclass
@@ -80,11 +81,11 @@ def _row(name: str, state: str, *, last_check: str | None = None,
          deployed_at: str | None = None, quarantine: dict[str, str] | None = None,
          patched: dict[str, Any] | None = None, autofixing: dict[str, Any] | None = None,
          supply_chain: dict[str, Any] | None = None, supply_chain_error: str | None = None,
-         error: str | None = None) -> dict[str, Any]:
+         error: str | None = None, next_step: str | None = None) -> dict[str, Any]:
     return {"project": name, "state": state, "last_check": last_check,
             "deployed_at": deployed_at, "quarantine": quarantine, "patched": patched,
             "autofixing": autofixing, "supply_chain": supply_chain,
-            "supply_chain_error": supply_chain_error, "error": error}
+            "supply_chain_error": supply_chain_error, "error": error, "next_step": next_step}
 
 
 @dataclass(frozen=True)
@@ -144,8 +145,41 @@ def collect_status(paths: BoxPaths) -> StatusSnapshot:
             snapshot.rows.append(_row(name, "error", error=f"{name}: {e}"))
 
     for name in pre_registered:
-        snapshot.rows.append(_row(name, "pre_registered"))
+        try:
+            snapshot.rows.append(_never_deployed_row(paths, name))
+        except PROJECT_INPUT_ERRORS as e:
+            snapshot.failures.append((name, e))
+            snapshot.rows.append(_row(name, "error", error=f"{name}: {e}"))
     return snapshot
+
+
+def _never_deployed_row(paths: BoxPaths, name: str) -> dict[str, Any]:
+    """Never deployed: "staged" when a release is in the staging slot (its
+    next step depends on how far the stage or a promote got), else
+    "pre_registered". An unreadable slot is a StateError."""
+    try:
+        slot = load_slot(paths, name)
+    except InvalidProjectName:
+        return _row(name, "pre_registered")   # no slot can be kept under such a name
+    except SlotError as e:
+        raise StateError(f"the staged release is unreadable: {e}") from e
+    if slot is None:
+        return _row(name, "pre_registered")
+    return _row(name, "staged", next_step=staged_next_step(name, slot.state))
+
+
+def staged_next_step(name: str, slot_state: str) -> str:
+    """What to run for a project never deployed whose staging slot is in
+    *slot_state* (staged_release.STATES)."""
+    if slot_state == "starting":
+        return (f"nothing is live yet, and the stage did not finish. Upload the bundle "
+                f"and stage again, or remove it with `boxmunge unstage {name}`")
+    if slot_state == "retired":
+        return (f"a promote of the staged release did not finish. Run "
+                f"`boxmunge promote {name}` again to finish it")
+    return (f"nothing is live yet. Put the staged release live with "
+            f"`boxmunge promote {name}`, or upload a new bundle and run "
+            f"`boxmunge prod-deploy {name}`")
 
 
 def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -165,6 +199,7 @@ def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "autofixing": row["autofixing"],
             "supply_chain": row["supply_chain"],
             "supply_chain_error": row["supply_chain_error"],
+            "next_step": row["next_step"],
         }
         if row["quarantine"] is not None:
             item.update(row["quarantine"])
@@ -288,8 +323,20 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
                 print(f"    reason: {explanation}")
             print(f"    lift with: a deploy of a fixed release, or security resume "
                   f"{row['project']}")
+    _print_staged(rows)
     _print_autofix(rows)
     _print_supply_chain_errors(rows)
+
+
+def _print_staged(rows: list[dict[str, Any]]) -> None:
+    """What to run for a project staged but never deployed to production."""
+    staged = [r for r in rows if r["raw_status"] == "staged"]
+    if not staged:
+        return
+    print()
+    print("Staged, awaiting the first production deploy:")
+    for row in staged:
+        print(f"  {row['project']}: {row['next_step']}")
 
 
 def _supply_chain_cell(row: dict[str, Any]) -> str:

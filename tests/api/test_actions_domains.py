@@ -77,7 +77,7 @@ def test_domain_lookup_exact_and_wildcard(box) -> None:
 
 def test_an_unknown_domain_is_not_found_and_names_unreadable_projects(box) -> None:
     (box.projects / "broken").mkdir()
-    box.project_deploy_state("broken").write_text("{}")
+    box.project_deploy_state("broken").write_text('{"current_ref": "v1"}')
     error = _error(box, "domain.lookup", {"domain": "myexample.com"})
     assert error.code is ErrorCode.NOT_FOUND
     assert error.message.startswith("No project on this box serves myexample.com.")
@@ -100,7 +100,7 @@ def test_cli_domains_and_domain(box, monkeypatch, capsys) -> None:
 
 def test_cli_domains_exits_1_naming_a_damaged_project(box, monkeypatch, capsys) -> None:
     (box.projects / "broken").mkdir()
-    box.project_deploy_state("broken").write_text("{}")
+    box.project_deploy_state("broken").write_text('{"current_ref": "v1"}')
     code, out, err = _cli(box, ["domains"], monkeypatch, capsys)
     assert code == 1 and "example.com" in out
     assert "WARNING: broken: DAMAGED: deployed before, but its manifest.yml is missing" in err
@@ -134,7 +134,7 @@ def test_tls_log_domain_must_be_the_projects_and_its_owner_is_not_named(box) -> 
 
 def test_tls_log_of_a_damaged_project_is_a_conflict(box) -> None:
     (box.projects / "broken").mkdir()
-    box.project_deploy_state("broken").write_text("{}")
+    box.project_deploy_state("broken").write_text('{"current_ref": "v1"}')
     error = _error(box, "project.tls_log", {"project": "broken"})
     assert error.code is ErrorCode.CONFLICT and "cannot be read" in error.message
 
@@ -176,7 +176,7 @@ def test_mcp_domains_and_domain_tools(box, monkeypatch) -> None:
     missing = mcp_tools._tool_domain("example.net")
     assert (missing["success"], missing["exit_code"]) == (False, 1)
     (box.projects / "broken").mkdir()
-    box.project_deploy_state("broken").write_text("{}")
+    box.project_deploy_state("broken").write_text('{"current_ref": "v1"}')
     damaged = mcp_tools._tool_domains()
     assert (damaged["success"], damaged["exit_code"]) == (False, 1)
     assert damaged["messages"][0].startswith("WARNING: broken: DAMAGED")

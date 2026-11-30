@@ -5,7 +5,9 @@ An append-only file cannot be renamed or deleted, so rotation clears the
 attribute on the active log, moves it to audit.jsonl.<YYYY-MM-DD>, sets the
 attribute on that archive, opens (or adopts) a new active log and seals it,
 then deletes archives past the newest AUDIT_ARCHIVES_KEPT, clearing each one's
-attribute first. On a host recorded as unable to set the attribute
+attribute first. Only archives it made count (api.audit_seal.scan_archives:
+on a host that can set the attribute, those that carry it), so names deploy
+planted in logs/ never push a real archive out of the kept set. On a host recorded as unable to set the attribute
 (api.audit_seal) the attribute steps are skipped. From step 1 until the new
 log is sealed, a marker in upgrade-root/ says a rotation is in progress, so a
 health tick in that window warns instead of erroring (which would roll back
@@ -17,12 +19,13 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from boxmunge.api.audit_seal import (
-    SealError, archives, mark_rotating, open_log, own_and_seal, read_unsupported,
+    SealError, mark_rotating, open_log, own_and_seal, read_unsupported, scan_archives,
     set_append_only, unmark_rotating,
 )
 
@@ -43,11 +46,20 @@ def _step(number: int, what: str) -> Iterator[None]:
         raise SealError(f"audit log rotation step {number} ({what}) failed: {e}") from e
 
 
-def rotate(paths: BoxPaths, today: date) -> str | None:
+@dataclass(frozen=True)
+class Rotation:
+    """The archive made (None: the log was empty, nothing changed), and why
+    each archive-named look-alike in logs/ is none (api.audit_seal.scan_archives)."""
+    archive: str | None
+    look_alikes: list[str] = field(default_factory=list)
+
+
+def rotate(paths: BoxPaths, today: date) -> Rotation:
     """As root: move the active audit log to an archive named for *today*
-    and start a new sealed one. Returns the archive's name, or None when the
-    active log is empty (nothing is changed then). Raises SealError, whose
-    fix says what to do about that failure."""
+    and start a new sealed one. Raises SealError, whose fix says what to do
+    about that failure. A failure after the move leaves the marker naming
+    the archive, so `_audit-seal` (the fix) seals that archive, and only
+    that one of the unsealed archive names."""
     attribute = read_unsupported(paths) is None
     active = paths.audit_log
     archive = active.with_name(f"{active.name}.{today.isoformat()}")
@@ -58,19 +70,23 @@ def rotate(paths: BoxPaths, today: date) -> str | None:
                         f"audited call is refused") from None
     try:
         if os.fstat(fd).st_size == 0:
-            return None
+            return Rotation(None)
         if os.path.lexists(archive):
             raise SealError(
                 f"audit log rotation step 2 (move to {archive.name}) refused: {archive} "
                 f"already exists. Nothing was changed",
                 fix=f"move {archive} aside (sudo chattr -a {archive}; sudo mv {archive} "
                     f"{archive}.old), then run: {RERUN}")
-        mark_rotating(paths)   # health warns, not errors, while the log is moved aside
+        mark_rotating(paths, archive.name, fd)   # health warns while the log is moved aside
         try:
             _move(fd, active, archive, attribute=attribute)
         except BaseException:
             unmark_rotating(paths)
             raise
+        if attribute:   # a failure from here keeps the marker, naming the archive
+            mark_rotating(paths, archive.name, fd)   # its size now it is the archive
+            with _step(3, f"set the attribute on {archive.name}"):
+                set_append_only(fd, True, where=archive)
     finally:
         os.close(fd)
     try:
@@ -83,21 +99,19 @@ def rotate(paths: BoxPaths, today: date) -> str | None:
     finally:
         unmark_rotating(paths)
     with _step(5, f"delete archives past the newest {AUDIT_ARCHIVES_KEPT}"):
-        for name in archives(paths.logs, active.name)[AUDIT_ARCHIVES_KEPT:]:
+        found = scan_archives(paths, attribute=attribute, today=today)
+        for name in found.archives[AUDIT_ARCHIVES_KEPT:]:
             _delete(paths.logs / name, attribute=attribute)
-    return archive.name
+    return Rotation(archive.name, found.look_alikes)
 
 
 def _move(fd: int, active: Path, archive: Path, *, attribute: bool) -> None:
-    """Steps 1 to 3: the active log, open as *fd*, becomes *archive*."""
+    """Steps 1 and 2: the active log, open as *fd*, becomes *archive*."""
     if attribute:
         with _step(1, "clear the attribute on the active log"):
             set_append_only(fd, False, where=active)
     with _step(2, f"move to {archive.name}"):
         os.rename(active, archive)
-    if attribute:
-        with _step(3, f"set the attribute on {archive.name}"):
-            set_append_only(fd, True, where=archive)
 
 
 def _delete(path: Path, *, attribute: bool) -> None:

@@ -4,18 +4,27 @@
 
 Five subcommands, each exits 1 with an ERROR: line on any violation:
 
-  check  --tag vX.Y.Z --github-output FILE --notes-out FILE
-         [--releases PATH] [--pyproject PATH] [--notes-dir PATH] [--floor-module PATH]
-      Before building: the tag must be vX.Y.Z, match pyproject.toml's version,
-      and be listed in services/version-check/releases.json with a valid class
-      and `breaking` flag (validated by the service's own release_catalog
-      rules). A breaking release must be X.Y.0: breaking changes bump the
-      minor version. The upgrade notes must compile for it (as `upgrade-notes`
-      below): every file in upgrade-notes/ is valid, and the release has its
-      own. Writes `class`, `breaking` and `title` to the GitHub step
-      output file and the release-notes preamble to --notes-out. The markers
-      ([security] or [breakfix], and [breaking]) are generated from
-      releases.json, so the notes cannot disagree with it.
+  check  --tag vX.Y.Z[-rc.N] --github-output FILE --notes-out FILE
+         [--releases PATH] [--pending PATH] [--pyproject PATH] [--notes-dir PATH]
+         [--floor-module PATH]
+      Before building: the tag must be vX.Y.Z, or vX.Y.Z-rc.N for a release
+      candidate, and match pyproject.toml's version (in PEP 440: X.Y.ZrcN for
+      a candidate). A release X.Y.Z must be listed in
+      services/version-check/releases.json with a valid class and `breaking`
+      flag (validated by the service's own release_catalog rules), and must
+      not be pending. A candidate takes the class and flag of the X.Y.Z it is
+      for from pending-release.json at the repository root, which the
+      version-check image never ships, and X.Y.Z must not be in releases.json
+      yet: releases.json is what boxes are offered, so X.Y.Z enters it only
+      with the release (and a candidate of a shipped release is refused). A
+      breaking
+      release must be X.Y.0: breaking changes bump the minor version. The
+      upgrade notes must compile for it (as `upgrade-notes` below): every file
+      in upgrade-notes/ is valid, and X.Y.Z has its own. Writes `class`,
+      `breaking`, `prerelease` and `title` to the GitHub step output file and
+      the release-notes preamble to --notes-out. The markers ([security] or
+      [breakfix], and [breaking]) are generated from releases.json, so the
+      notes cannot disagree with it.
 
   notes  --preamble FILE --generated-json FILE --out FILE
       Before creating the draft: writes the release notes, the preamble from
@@ -26,11 +35,15 @@ Five subcommands, each exits 1 with an ERROR: line on any violation:
       for boxes on the GitHub fallback nor trip `verify`.
 
   verify --release-json FILE --class CLASS --breaking true|false
-      After creating the draft release: FILE is `gh release view --json
-      name,body`. Boxes that fall back to the GitHub API classify a release,
-      and decide whether it is breaking, by the markers in its title and
-      notes, so the draft must read exactly as CLASS and BREAKING: this
-      catches a wrong title or preamble, and any marker `notes` missed.
+         --prerelease true|false
+      After creating the draft release, and again once it is published: FILE
+      is `gh release view --json name,body,isPrerelease`. Boxes that fall
+      back to the GitHub API classify a release, and decide whether it is
+      breaking, by the markers in its title and notes, so the draft must read
+      exactly as CLASS and BREAKING: this catches a wrong title or preamble,
+      and any marker `notes` missed. Its GitHub pre-release flag must be
+      PRERELEASE: set for a release candidate, which boxes on the GitHub
+      fallback then never see, and clear for a release.
 
   audit --github-releases FILE [--releases PATH] [--held X.Y.Z ...]
       Maintenance check, run by hand: FILE is
@@ -42,14 +55,22 @@ Five subcommands, each exits 1 with an ERROR: line on any violation:
       by default) must carry [held] in their title. Edit the title of any
       release it reports.
 
-  upgrade-notes --tag vX.Y.Z --out FILE
-         [--notes-dir PATH] [--releases PATH] [--floor-module PATH]
+  upgrade-notes --tag vX.Y.Z[-rc.N] --out FILE
+         [--notes-dir PATH] [--releases PATH] [--pending PATH] [--floor-module PATH]
       In the publish job, before signing: compiles upgrade-notes/*.json, the
       class and breaking flag of every release from the upgrade floor, and
       UPGRADE_FLOOR and BRIDGE_RELEASE (src/boxmunge/upgrade_floor.py) into
       the upgrade-notes.json the release lists in its signed SHA256SUMS.
-      Boxes compose `upgrade-howto` from it (src/boxmunge/upgrade_notes.py,
-      which this script loads by path).
+      Boxes compose `upgrade-howto` from it (src/boxmunge/upgrade_notes.py).
+      A candidate's notes are those of the X.Y.Z it is for, with the
+      candidate in X.Y.Z's place in the releases table.
+
+  version [--pyproject PATH]
+      Prints pyproject.toml's version as the release tag names it (semver).
+
+src/boxmunge/upgrade_notes.py and src/boxmunge/release_version.py (the one
+mapping between PEP 440 and semver) are imported from src/, which is put on
+sys.path; both are stdlib only, as is the package's __init__.py.
 
 The [held] marker is the GitHub twin of a circuit-breaker hold, for boxes
 that cannot reach the service. Boxes read it from the title only (notes
@@ -62,7 +83,6 @@ Stdlib only, so it runs before any dependency is installed.
 from __future__ import annotations
 
 import argparse
-import functools
 import importlib.util
 import json
 import re
@@ -72,13 +92,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "src"))
+
+from boxmunge import release_version, upgrade_notes  # noqa: E402
+
 RELEASES_JSON = REPO / "services" / "version-check" / "releases.json"
+# The release a candidate is for, until it ships: {"version", "class",
+# "breaking"}. Outside services/version-check/, so no service build serves it.
+PENDING_JSON = REPO / "pending-release.json"
 PYPROJECT = REPO / "pyproject.toml"
 CATALOG_MODULE = REPO / "services" / "version-check" / "release_catalog.py"
-NOTES_MODULE = REPO / "src" / "boxmunge" / "upgrade_notes.py"
 NOTES_DIR = REPO / "upgrade-notes"
 FLOOR_MODULE = REPO / "src" / "boxmunge" / "upgrade_floor.py"
-TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
 
 MARKERS = {"security": "[security]", "breakfix": "[breakfix]"}
 BREAKING_MARKER = "[breaking]"
@@ -95,6 +120,13 @@ PREAMBLE = {
     "feature": ("Feature release. Boxes do not apply it automatically; operators run "
                 "`upgrade` when ready."),
 }
+CANDIDATE_PREAMBLE = (
+    "Release candidate {version} for {final} (a {release_class} release). It is a GitHub "
+    "pre-release, and never listed in releases.json: no box is offered it, by the "
+    "version-check service or by the GitHub fallback, and auto-update never installs it. "
+    "To try it, upgrade a test box deliberately: `upgrade --target {version}`. Boxes whose "
+    "upgrade shim predates release candidates refuse its signature. A box on it moves to "
+    "{final} with `upgrade --target {final}`, and back with the shim's rollback.")
 BREAKING_PREAMBLE = (
     "[breaking] Breaking release: it changes operator workflows or can make existing "
     "projects fail. Boxes never install it, or any later release across it, "
@@ -110,6 +142,7 @@ class ReleasePlan:
     version: str
     release_class: str
     breaking: bool
+    prerelease: bool
     title: str
     notes: str
 
@@ -121,20 +154,24 @@ def _catalog():
     return module
 
 
-@functools.cache
-def _notes_lib():
-    spec = importlib.util.spec_from_file_location("upgrade_notes", NOTES_MODULE)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses resolve their module by name
-    spec.loader.exec_module(module)
-    return module
-
-
 def _tag_version(tag: str) -> str:
-    match = TAG_RE.match(tag)
-    if not match:
-        raise ReleaseLintError(f"tag {tag!r} is not vX.Y.Z")
-    return match.group(1)
+    """The release a tag names: vX.Y.Z, or vX.Y.Z-rc.N for a candidate."""
+    try:
+        if not isinstance(tag, str) or not tag.startswith("v"):
+            raise release_version.ReleaseVersionError("no v prefix")
+        release_version.parse(tag[1:])
+    except release_version.ReleaseVersionError:
+        raise ReleaseLintError(f"tag {tag!r} is not vX.Y.Z or vX.Y.Z-rc.N") from None
+    return tag[1:]
+
+
+def pyproject_release(pyproject_path: Path) -> str:
+    """pyproject.toml's version, in semver."""
+    declared = tomllib.loads(Path(pyproject_path).read_text())["project"]["version"]
+    try:
+        return release_version.from_pep440(declared)
+    except release_version.ReleaseVersionError as e:
+        raise ReleaseLintError(f"pyproject.toml version: {e}") from None
 
 
 def _load_releases(releases_path: Path) -> list[dict]:
@@ -159,16 +196,71 @@ def floor_values(floor_module: Path) -> tuple[str, str]:
     return values[0], values[1]
 
 
-def compiled_notes(version: str, notes_dir: Path, releases_path: Path,
-                   floor_module: Path) -> bytes:
-    """The upgrade-notes.json bytes for `version`, validated end to end."""
-    notes = _notes_lib()
-    floor, bridge = floor_values(floor_module)
-    releases = {"releases": _load_releases(releases_path)}
+def load_pending(pending_path: Path) -> dict | None:
+    """pending-release.json, validated; None when there is none."""
+    path = Path(pending_path)
+    if not path.exists():
+        return None
     try:
-        return notes.dump_notes(
-            notes.compile_notes(Path(notes_dir), version, releases, floor, bridge))
-    except notes.NotesError as e:
+        entry = json.loads(path.read_text())
+    except json.JSONDecodeError as e:
+        raise ReleaseLintError(f"{path}: not valid JSON: {e}") from e
+    where = f"{path}: must be {{\"version\": \"X.Y.Z\", \"class\": ..., \"breaking\": ...}}"
+    if not isinstance(entry, dict) or set(entry) != {"version", "class", "breaking"}:
+        raise ReleaseLintError(where)
+    version = entry["version"]
+    try:
+        if release_version.is_candidate(version):
+            raise ReleaseLintError(f"{where}: the release, not a candidate of it")
+    except release_version.ReleaseVersionError as e:
+        raise ReleaseLintError(f"{where}: {e}") from None
+    if entry["class"] not in _catalog().RELEASE_CLASSES or not isinstance(entry["breaking"], bool):
+        raise ReleaseLintError(f"{where}: class one of {', '.join(_catalog().RELEASE_CLASSES)}, "
+                               f"breaking true or false")
+    return entry
+
+
+def release_entry(version: str, releases_path: Path,
+                  pending_path: Path) -> tuple[dict, list[dict]]:
+    """The class and breaking flag of `version` (its releases.json entry, or
+    for a candidate the pending one), and the releases its notes are
+    compiled from."""
+    final = release_version.final(version)
+    releases = _load_releases(releases_path)
+    listed = next((r for r in releases if r["version"] == final), None)
+    pending = load_pending(pending_path)
+    if not release_version.is_candidate(version):
+        if listed is None:
+            raise ReleaseLintError(
+                f"{final} is not listed in {releases_path}; add it with its class "
+                f"(feature, breakfix or security) before tagging")
+        if pending is not None and pending["version"] == final:
+            raise ReleaseLintError(
+                f"{pending_path} still names {final}: it ships now, so remove that file "
+                f"(its entry is in {releases_path})")
+        return listed, releases
+    if listed is not None:
+        raise ReleaseLintError(
+            f"{final} is already listed in {releases_path}, so it has shipped (or is listed "
+            f"before it ships, which a version-check redeploy would offer to every box); a "
+            f"candidate of it is refused. A candidate's release is named in {pending_path}")
+    if pending is None or pending["version"] != final:
+        raise ReleaseLintError(
+            f"v{version} needs {pending_path} naming {final}: "
+            f'{{"version": "{final}", "class": "feature|breakfix|security", '
+            f'"breaking": true|false}}')
+    return pending, [*releases, pending]
+
+
+def compiled_notes(version: str, notes_dir: Path, releases_path: Path,
+                   floor_module: Path, pending_path: Path) -> bytes:
+    """The upgrade-notes.json bytes for `version`, validated end to end."""
+    floor, bridge = floor_values(floor_module)
+    releases = {"releases": release_entry(version, releases_path, pending_path)[1]}
+    try:
+        return upgrade_notes.dump_notes(
+            upgrade_notes.compile_notes(Path(notes_dir), version, releases, floor, bridge))
+    except upgrade_notes.NotesError as e:
         raise ReleaseLintError(str(e)) from e
 
 
@@ -212,30 +304,46 @@ def compose_notes(preamble: str, changelog: str) -> str:
     return f"{preamble.rstrip()}\n\n{quoted}"
 
 
-def plan_release(tag: str, releases_path: Path, pyproject_path: Path) -> ReleasePlan:
+def plan_release(tag: str, releases_path: Path, pyproject_path: Path,
+                 pending_path: Path) -> ReleasePlan:
     version = _tag_version(tag)
-    declared = tomllib.loads(Path(pyproject_path).read_text())["project"]["version"]
+    declared = pyproject_release(pyproject_path)
     if declared != version:
         raise ReleaseLintError(
-            f"tag {tag} does not match pyproject.toml version {declared}")
-    releases = _load_releases(releases_path)
-    entry = next((r for r in releases if r["version"] == version), None)
-    if entry is None:
-        raise ReleaseLintError(
-            f"{version} is not listed in {releases_path}; add it with its class "
-            f"(feature, breakfix or security) before tagging")
+            f"tag {tag} does not match pyproject.toml version {declared} (for {tag}, "
+            f"set it to \"{release_version.to_pep440(version)}\")")
+    final = release_version.final(version)
+    candidate = release_version.is_candidate(version)
+    entry, _releases = release_entry(version, releases_path, pending_path)
     cls, breaking = entry["class"], entry["breaking"]
-    major, _minor, patch = version.split(".")
-    if breaking and patch != "0":
+    major, _minor, patch, _rc = release_version.parse(final)
+    if breaking and patch != 0:
         raise ReleaseLintError(
-            f"{version} is marked breaking, but breaking changes bump the minor version; "
+            f"{final} is marked breaking, but breaking changes bump the minor version; "
             f"release them as X.Y.0, or set \"breaking\": false if nothing breaks")
     markers = [m for m in (MARKERS.get(cls), BREAKING_MARKER if breaking else None) if m]
     title = " ".join([f"v{version}", *markers])
-    notes = [PREAMBLE[cls].format(major=major)]
+    notes = [CANDIDATE_PREAMBLE.format(version=version, final=final, release_class=cls)
+             if candidate else PREAMBLE[cls].format(major=major)]
     if breaking:
         notes.append(BREAKING_PREAMBLE)
-    return ReleasePlan(version, cls, breaking, title, "\n\n".join(notes) + "\n")
+    return ReleasePlan(version, cls, breaking, candidate, title, "\n\n".join(notes) + "\n")
+
+
+def verify_prerelease(view: dict, expected: bool) -> None:
+    """The GitHub pre-release flag of `gh release view --json isPrerelease`
+    must be `expected`; an answer without it is refused."""
+    flag = view.get("isPrerelease")
+    if not isinstance(flag, bool):
+        raise ReleaseLintError(
+            f"the release view has no boolean isPrerelease ({flag!r}); pass "
+            f"--json name,body,isPrerelease to gh release view")
+    if flag != expected:
+        want = ("a GitHub pre-release: a release candidate must never read as a release"
+                if expected else "not a GitHub pre-release: boxes on the GitHub fallback "
+                "would never see it")
+        raise ReleaseLintError(f"the release's isPrerelease is {str(flag).lower()}; it must "
+                               f"be {want}")
 
 
 def verify_release(name: str, body: str, expected: str, expected_breaking: bool) -> None:
@@ -316,15 +424,17 @@ def _hold_problems(tag: str, name: str, body: str, should_hold: bool) -> list[st
 
 
 def _cmd_check(args: argparse.Namespace) -> None:
-    plan = plan_release(args.tag, Path(args.releases), Path(args.pyproject))
-    notes = json.loads(compiled_notes(plan.version, Path(args.notes_dir),
-                                      Path(args.releases), Path(args.floor_module)))
+    plan = plan_release(args.tag, Path(args.releases), Path(args.pyproject), Path(args.pending))
+    notes = json.loads(compiled_notes(plan.version, Path(args.notes_dir), Path(args.releases),
+                                      Path(args.floor_module), Path(args.pending)))
     Path(args.notes_out).write_text(plan.notes)
     with open(args.github_output, "a") as out:
         out.write(f"class={plan.release_class}\n"
-                  f"breaking={str(plan.breaking).lower()}\ntitle={plan.title}\n")
+                  f"breaking={str(plan.breaking).lower()}\n"
+                  f"prerelease={str(plan.prerelease).lower()}\ntitle={plan.title}\n")
     print(f"{args.tag}: class {plan.release_class}, breaking {plan.breaking}, "
-          f"title {plan.title!r}; upgrade notes: {len(notes['entries'])} entries")
+          f"prerelease {plan.prerelease}, title {plan.title!r}; "
+          f"upgrade notes: {len(notes['entries'])} entries")
 
 
 def _cmd_notes(args: argparse.Namespace) -> None:
@@ -340,10 +450,14 @@ def _cmd_notes(args: argparse.Namespace) -> None:
 
 def _cmd_verify(args: argparse.Namespace) -> None:
     view = json.loads(Path(args.release_json).read_text())
-    breaking = args.breaking == "true"
+    if not isinstance(view, dict):
+        raise ReleaseLintError(f"{args.release_json}: expected a release object")
+    breaking, prerelease = args.breaking == "true", args.prerelease == "true"
     verify_release(view.get("name") or "", view.get("body") or "", args.release_class,
                    breaking)
-    print(f"release text classifies as {args.release_class}, breaking {breaking}")
+    verify_prerelease(view, prerelease)
+    print(f"release text classifies as {args.release_class}, breaking {breaking}, "
+          f"prerelease {prerelease}")
 
 
 def _cmd_audit(args: argparse.Namespace) -> None:
@@ -362,13 +476,18 @@ def _cmd_audit(args: argparse.Namespace) -> None:
 def _cmd_upgrade_notes(args: argparse.Namespace) -> None:
     version = _tag_version(args.tag)
     data = compiled_notes(version, Path(args.notes_dir), Path(args.releases),
-                          Path(args.floor_module))
+                          Path(args.floor_module), Path(args.pending))
     Path(args.out).write_bytes(data)
     print(f"{args.out}: upgrade notes for {version}, "
           f"{len(json.loads(data)['entries'])} entries, {len(data)} bytes")
 
 
+def _cmd_version(args: argparse.Namespace) -> None:
+    print(pyproject_release(Path(args.pyproject)))
+
+
 def _add_notes_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--pending", default=str(PENDING_JSON))
     parser.add_argument("--notes-dir", default=str(NOTES_DIR))
     parser.add_argument("--floor-module", default=str(FLOOR_MODULE))
 
@@ -392,6 +511,7 @@ def main(argv: list[str]) -> int:
     verify.add_argument("--class", dest="release_class", required=True,
                         choices=("feature", "breakfix", "security"))
     verify.add_argument("--breaking", required=True, choices=("true", "false"))
+    verify.add_argument("--prerelease", required=True, choices=("true", "false"))
     audit = sub.add_parser("audit")
     audit.add_argument("--github-releases", required=True)
     audit.add_argument("--releases", default=str(RELEASES_JSON))
@@ -402,10 +522,13 @@ def main(argv: list[str]) -> int:
     compiled.add_argument("--out", required=True)
     compiled.add_argument("--releases", default=str(RELEASES_JSON))
     _add_notes_args(compiled)
+    version = sub.add_parser("version")
+    version.add_argument("--pyproject", default=str(PYPROJECT))
     args = parser.parse_args(argv)
     try:
         {"check": _cmd_check, "notes": _cmd_notes, "verify": _cmd_verify,
-         "audit": _cmd_audit, "upgrade-notes": _cmd_upgrade_notes}[args.command](args)
+         "audit": _cmd_audit, "upgrade-notes": _cmd_upgrade_notes,
+         "version": _cmd_version}[args.command](args)
     except ReleaseLintError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1

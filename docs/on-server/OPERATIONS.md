@@ -544,6 +544,20 @@ none, and the plan says its images are read from the box's local image store, as
   one its local image records after the deploy pulled the images that were missing. A redeploy
   pulls only missing images (`--policy missing`), so it never fetches a tag that moved: that is
   the nightly container update's job, under the cooldown.
+- A registry service whose compose ref (and so its repository) is the one its ledger entry
+  records keeps its approved digest when the box has that image: the nightly container update
+  pulls the approved digest by digest and leaves the tag where the deploy found it, so a
+  redeploy (or a deploy that changed something else) must not run the tag's older image again.
+  The deploy prints, per service, `keeps the approved sha256:...` or `resolved from the tag
+  <ref>` with the reason (no approved digest yet, the ref changed, or a WARNING that the approved
+  image is not in the local image store, in which case it runs and approves what the tag names).
+  A deploy moves a service to another digest when its compose ref changes (a new tag, or a
+  digest written in compose.yml); the nightly update moves it under the cooldown's rules. To run
+  the image a tag names on the box now instead, write its digest in compose.yml
+  (`image: <ref>@sha256:...`, from `docker image inspect <ref>`) and deploy. This applies to a
+  `prod-deploy` and a `stage`, which resolve their digests; a `promote` or `rollback` runs the
+  digests it recorded. On the containerd image store, a kept image must be the one the ledger
+  recorded; any other is confirmed with the registry, as below.
 - An image with no registry digest for its repository (loaded with `docker load`, or built on
   the box under a registry name) cannot be identified, so the deploy is refused before anything
   starts. Run `docker pull <image>`, then the deploy again. On Docker's containerd image store
@@ -747,6 +761,15 @@ while a patch runs, and `patched: running image differs from the release (N pack
 for <CVEs>, since <date>)` once one runs, with the next step (bring the fix into the repo, then
 deploy). `--json` has `patched` and `autofixing` on every row, null when they do not apply. See
 "CVE Policy" below.
+
+A project that has a staged release but has never been deployed to production shows as
+`STAGED (not live)` (`"raw_status": "staged"`), and below the table `status` names the next step
+(`next_step` in `--json`, null on other rows), from the staged release's state: when it is ready,
+`promote <project>` puts it live, or upload a new bundle and run `prod-deploy <project>`; when the
+stage did not finish, stage again or `unstage <project>`; when a promote did not finish, run
+`promote <project>` again. A staged release that cannot be read shows the project as `ERROR`.
+A project with only a directory (secrets set, nothing deployed or staged) shows as
+`PRE-REGISTERED`. A project that was deployed but whose `manifest.yml` is gone shows as `ERROR`.
 
 Health checks also run automatically every 5 minutes via a systemd timer. Failures trigger Pushover alerts after the configured threshold.
 
@@ -1096,11 +1119,22 @@ A log file or archive that is a symlink, a FIFO or a file with a second hard lin
 
 ### The action audit log
 
-Every call through the action API that changes something is recorded in `/opt/boxmunge/logs/audit.jsonl`, one JSON object per line: who asked, which action, its parameters (secrets redacted) and the outcome. Refusals are recorded too. The file belongs to `deploy`, mode 0640, and carries the filesystem's append-only attribute (`chattr +a`, shown by `lsattr`): every writer can add lines, but nobody, `deploy` included, can truncate, rewrite, rename or delete it. Only root can set or clear the attribute. The installer sets it (`boxmunge-server _audit-seal`, as root), creating the file if it is missing; `_audit-seal` also sets it again on every archive. If the log cannot be written, the call is refused with `unavailable` and nothing runs; no writer ever recreates a missing log.
+Every call through the action API that changes something is recorded in `/opt/boxmunge/logs/audit.jsonl`, one JSON object per line: who asked, which action, its parameters (secrets redacted) and the outcome. Refusals are recorded too. The file belongs to `deploy`, mode 0640, and carries the filesystem's append-only attribute (`chattr +a`, shown by `lsattr`): every writer can add lines, but nobody, `deploy` included, can truncate, rewrite, rename or delete it. Only root can set or clear the attribute. The installer sets it (`boxmunge-server _audit-seal`, as root), creating the file if it is missing; `_audit-seal` also seals the archive of a rotation that stopped before sealing it (see below). If the log cannot be written, the call is refused with `unavailable` and nothing runs; no writer ever recreates a missing log.
 
-`boxmunge-audit-rotate.timer` rotates it at 00:15 on the 1st of each month (a month missed while the box was off is rotated at the next boot). As root, it clears the attribute, moves the log to `audit.jsonl.YYYY-MM-DD`, sets the attribute on that archive, starts a new sealed log and deletes archives beyond the newest 12, clearing each one's attribute first. An empty log is left alone. While the log is moved aside, root's marker `upgrade-root/audit-rotating` says so, and `health` warns "rotation in progress" instead of reporting the log missing (a marker older than 10 minutes, left by a rotation that was killed, is ignored). A step that fails is logged and alerted at high priority, naming the step and its fix: usually `sudo boxmunge-server _audit-seal`; for an archive name that is already taken, moving that archive aside; for an archive that is a link, removing it. After either of the last two, `sudo systemctl start boxmunge-audit-rotate.service` runs the rotation again.
+`boxmunge-audit-rotate.timer` rotates it at 00:15 on the 1st of each month (a month missed while the box was off is rotated at the next boot). As root, it clears the attribute, moves the log to `audit.jsonl.YYYY-MM-DD`, sets the attribute on that archive, starts a new sealed log and deletes archives beyond the newest 12 (only archives it made count: see below), clearing each one's attribute first. An empty log is left alone. While the log is moved aside, root's marker `upgrade-root/audit-rotating` says so, and `health` warns "rotation in progress" instead of reporting the log missing (a marker older than 10 minutes, left by a rotation that was killed, is ignored). A step that fails is logged and alerted at high priority, naming the step and its fix: usually `sudo boxmunge-server _audit-seal`; for an archive name that is already taken, moving that archive aside, after which `sudo systemctl start boxmunge-audit-rotate.service` runs the rotation again.
 
-`health` reports the log as an error (`audit-log`) when it is missing, is a link or not a plain file, or has lost the attribute: install sets all of these, so the error means a control is off, and an upgrade in probation that finds it rolls back. The fix is `sudo boxmunge-server _audit-seal`. A name in `logs/` that looks like an archive (`audit.jsonl.YYYY-MM-DD`) but is a link or not a plain file is left alone by the seal, which warns and alerts naming it; remove it if it is not an archive.
+`health` reports the log as an error (`audit-log`) when it is missing, is a link or not a plain file, or has lost the attribute: install sets all of these, so the error means a control is off, and an upgrade in probation that finds it rolls back. The fix is `sudo boxmunge-server _audit-seal`. Only archives rotation made count as archives. `deploy` can create any name in `logs/` but cannot set the append-only attribute, so on a host that can set it an archive is an `audit.jsonl.YYYY-MM-DD` file that carries the attribute. The one exception is the archive a rotation moved but did not seal: root's marker `upgrade-root/audit-rotating` names it before the move. It records the log's identity: device, inode, size, and birth time where the filesystem keeps one. If sealing the archive fails, the marker keeps naming it, and `_audit-seal` (the fix that failure names) seals it and drops the marker. It does this only if every recorded field still matches, so a file `deploy` put under that name, or appended to since, is not sealed.
+
+Any other name of an archive's form is a look-alike: a plain file without the attribute, a day that does not exist, a link, a FIFO, a file with another hard link. It is never counted among the 12 kept, never sealed and never deleted. `_audit-seal` and the rotation warn and alert about it. The warning names the first 10 look-alikes and counts the rest.
+
+What to do depends on the kind:
+- **Plain file without the attribute.** It may be a real archive that lost the attribute in a copy or restore: `rsync`, `tar`, `cp` and backup restores do not keep it. If it is one, set the attribute again with `sudo chattr +a <path>`, and from then on it counts again. If it is not, remove it.
+- **File with another hard link.** Remove it if it is not an archive.
+- **Link, FIFO, or a date that does not exist.** It is not an archive; remove it. Names that deploy plants, whatever their dates, therefore never push a real archive out of the 12 kept, and the seal never makes a forged file look like a real archive.
+
+An archive-named file that cannot be opened or checked for another reason (an I/O error, say) fails the seal. On a host recorded as unable to set the attribute, deploy can delete archives anyway. There an archive is a plain file dated no later than today (UTC), and a later date is a look-alike.
+
+A real archive is never deleted because the clock is wrong. If the clock was behind at rotation, fewer archives are deleted. If it was ahead, the misdated archive still carries the attribute and counts. When its date comes round, that rotation refuses the name as taken (see above).
 
 Some hosts cannot set the attribute at all: a filesystem without it, or a container whose root lacks `CAP_LINUX_IMMUTABLE`. There, install still completes. `_audit-seal` records the reason in `upgrade-root/audit-append-unsupported` (root's, in a directory only root can write), leaves the log `deploy`'s with mode 0640, and prints a warning that `deploy` can rewrite the audit log on this host. `health` then warns, and never errors, so the box can still upgrade. Rotation works the same way but skips the attribute steps. If the host later supports the attribute (the box moved to another filesystem), a run of `_audit-seal` that sets it removes the record. A record root does not own is refused, so `health` still reports an error. Both records are root-only, so `health` run from the deploy shell reports the check as needing root when the log is not sealed; the root health timer gives the verdict.
 

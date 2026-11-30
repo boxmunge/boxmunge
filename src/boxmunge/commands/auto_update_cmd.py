@@ -76,6 +76,10 @@ def run_auto_update(paths: BoxPaths) -> int:
     # its OS updates stopped arriving. Checked first: an upgrade below execs
     # the shim and never returns.
     record_os_updates(paths, inspect_os_updates())
+    # A box on a pre-release is told once, by alert, that nothing installs
+    # automatically; discovery below then refuses, saying how to move on.
+    from boxmunge.prerelease_notice import alert_prerelease_once
+    alert_prerelease_once(paths)
     try:
         # auto_update and version_check are all this reads, and load_config
         # always checks those: no other setting stops a box upgrading.
