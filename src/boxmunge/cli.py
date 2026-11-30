@@ -52,6 +52,7 @@ from boxmunge.commands.container_update_cmd import cmd_container_update
 from boxmunge.commands.discover_update_cmd import cmd_discover_update
 from boxmunge.commands.audit_cmd import cmd_audit_rotate, cmd_audit_seal
 from boxmunge.commands.caddy_seed_cmd import cmd_supply_chain_caddy_seed
+from boxmunge.commands.grandfather_cmd import cmd_supply_chain_grandfather
 from boxmunge.commands.readiness_cmd import cmd_upgrade_readiness
 from boxmunge.commands.job_runner_cmd import cmd_job_runner
 from boxmunge.commands.run_job_cmd import cmd_run_job
@@ -117,6 +118,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_audit-seal": cmd_audit_seal,
     "_audit-rotate": cmd_audit_rotate,
     "_supply-chain-caddy-seed": cmd_supply_chain_caddy_seed,
+    "_supply-chain-grandfather": cmd_supply_chain_grandfather,
     "_run-job": cmd_run_job,
     "job": cmd_job,
     "jobs": cmd_jobs,

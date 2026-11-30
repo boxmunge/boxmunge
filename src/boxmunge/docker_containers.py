@@ -55,6 +55,10 @@ class ProjectContainer:
     exit_code: int | None
     # Restart policy name: "no", "always", "unless-stopped", "on-failure".
     restart_policy: str
+    # The image reference the container was created from (Config.Image), as
+    # Compose passed it. Every container Docker describes has one; None only
+    # in a test double that does not say, and a reader that needs it fails.
+    created_from: str | None = None
 
     @property
     def finished_cleanly(self) -> bool:
@@ -130,6 +134,9 @@ def _container(doc: dict[str, Any], images: dict[str, dict[str, Any]]) -> Projec
     if not running and not isinstance(exit_code, int):
         raise DockerError(f"container {name}: docker reports exit code {exit_code!r}")
     policy = ((doc.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name") or "no"
+    created_from = (doc.get("Config") or {}).get("Image")
+    if not isinstance(created_from, str) or not created_from:
+        raise DockerError(f"container {name}: docker reports Config.Image {created_from!r}")
     return ProjectContainer(
         name=name,
         service=service,
@@ -140,6 +147,7 @@ def _container(doc: dict[str, Any], images: dict[str, dict[str, Any]]) -> Projec
         oneoff=str(labels.get(_ONEOFF_LABEL, "")).lower() == "true",
         exit_code=None if running else exit_code,
         restart_policy=policy,
+        created_from=created_from,
     )
 
 

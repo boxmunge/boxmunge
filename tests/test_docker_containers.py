@@ -28,7 +28,8 @@ def _container(name, service, *, image=_IMG, running=True, health=None, oneoff=F
     state = {"Running": running, "ExitCode": 0}
     if health:
         state["Health"] = {"Status": health}
-    return {"Name": f"/{name}", "Image": image, "Config": {"Labels": labels}, "State": state,
+    return {"Name": f"/{name}", "Image": image,
+            "Config": {"Labels": labels, "Image": f"example/{service}:1"}, "State": state,
             "HostConfig": {"RestartPolicy": {"Name": restart}}}
 
 
@@ -252,3 +253,20 @@ def test_other_local_image_failures_raise(monkeypatch):
         1, stderr="Cannot connect to the Docker daemon"))
     with pytest.raises(DockerError, match="Cannot connect"):
         local_image("x:1")
+
+
+
+def test_a_container_names_the_reference_it_was_created_from(daemon):
+    container = _container("demo-db-1", "db")
+    daemon["containers"] = [container]
+    assert project_containers("demo")[0].created_from == "example/db:1"
+    del container["Config"]["Image"]
+    with pytest.raises(DockerError, match="Config.Image None"):
+        project_containers("demo")
+
+
+def test_a_docker_paused_container_still_runs_its_image(daemon):
+    paused = _container("demo-db-1", "db")
+    paused["State"]["Paused"] = True
+    daemon["containers"] = [paused]
+    assert project_containers("demo")[0].running

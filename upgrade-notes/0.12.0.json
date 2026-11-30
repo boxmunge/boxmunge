@@ -277,6 +277,18 @@
    ]
   },
   {
+   "id": "0.12.0-grandfathered-digests",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Running images were recorded as approved; nothing was frozen",
+   "change": "The upgrade recorded what each running registry service runs (Caddy's and every project's production) in state/supply-chain/ledger/<target>.json. Nothing was pulled, stopped or restarted, and an entry a deploy had written was left as it was. Caddy keeps the digest it ran on Docker's classic image store, and on the containerd store ('docker info' shows io.containerd.snapshotter) when Docker Hub confirms that digest; otherwise Caddy moves to the release floor and the upgrade says why in a WARNING. On containerd a locally built or loaded image carries a local digest under the registry's name, so every project's registry service is recorded as not yet identified, as is any image with no registry digest; that night's container-update identifies them. A target the upgrade could not record was named in a WARNING; the same container-update identifies it, or run sudo boxmunge-server _supply-chain-grandfather.",
+   "verify": "'security <project>' shows each running registry service's approved digest, or 'not yet identified'; the day after the upgrade, none is left not yet identified. 'sudo docker inspect --format {{.Config.Image}} boxmunge-caddy' names the digest Caddy ran before the upgrade, or the release floor after a WARNING saying why.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
    "id": "0.12.0-letsencrypt-only",
    "scope": "box",
    "when": "after",

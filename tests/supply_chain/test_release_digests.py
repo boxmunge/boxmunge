@@ -315,3 +315,71 @@ def test_untracked_bases_are_recorded_and_a_local_base_keeps_its_entry(paths) ->
     ledger = read_ledger(paths, P)
     assert ledger.bases == {"web": {"python:3.13": kept}}
     assert ledger.untracked == {"web": (local, arg)}
+
+
+# --- the containerd image store (supply_chain.identity) ----------------------
+# Shaped as that store reports a built or loaded image: RepoDigests holds a
+# local index digest under the registry's name. Not run on a real containerd
+# daemon here; the release smoke test does that.
+
+@pytest.fixture
+def containerd(monkeypatch) -> None:
+    monkeypatch.setattr("boxmunge.supply_chain.identity.store_kind", lambda: "containerd")
+
+
+def test_containerd_repo_digest_confirmed_by_the_registry(tmp_path, monkeypatch,
+                                                          containerd) -> None:
+    _store(monkeypatch, {"postgres:16": LocalImage(_d(9), (f"{PG}@{_d(1)}",))})
+    probed: list[str] = []
+
+    def probe(ref: str) -> str:
+        probed.append(ref)
+        return _d(1)
+    got = _resolve(tmp_path, {"db": {"image": "postgres:16"}}, probe=probe)
+    assert got.images == {"db": (PG, _d(1))} and probed == [f"{PG}@{_d(1)}"]
+
+
+def test_containerd_local_index_digest_is_the_no_registry_digest_refusal(
+        tmp_path, monkeypatch, containerd) -> None:
+    _store(monkeypatch, {"postgres:16": LocalImage(_d(9), (f"{PG}@{_d(7)}",))})
+    with pytest.raises(DeployRefused) as e:
+        _resolve(tmp_path, {"db": {"image": "postgres:16"}}, probe=lambda ref: _d(1))
+    (problem,) = e.value.problems
+    assert f"no registry digest for {PG}" in problem
+    assert "`docker pull postgres:16`" in problem and f"{PG}@{_d(7)}" in problem
+
+
+def test_containerd_probe_failure_says_the_registry_could_not_be_asked(
+        tmp_path, monkeypatch, containerd) -> None:
+    _store(monkeypatch, {"postgres:16": LocalImage(_d(9), (f"{PG}@{_d(1)}",))})
+
+    def probe(ref: str) -> str:
+        raise ProbeError(f"registry probe of {ref} failed (exit 1): toomanyrequests")
+    with pytest.raises(DeployRefused) as e:
+        _resolve(tmp_path, {"db": {"image": "postgres:16"}}, probe=probe)
+    (problem,) = e.value.problems
+    assert f"could not confirm {PG}@{_d(1)} with the registry" in problem
+    assert "toomanyrequests" in problem and "Check the network" in problem
+    assert "loaded or built" not in problem and f"`prod-deploy {P} --redeploy`" in problem
+
+
+def test_containerd_digest_confirmed_before_needs_no_probe(tmp_path, monkeypatch,
+                                                           containerd) -> None:
+    """An offline or --no-pull redeploy: the ledger approves this digest
+    for this very image, confirmed when it was approved."""
+    _store(monkeypatch, {"postgres:16": LocalImage(_d(9), (f"{PG}@{_d(1)}",))})
+    entry = Entry("postgres:16", PG, Approval(_d(1), "deploy", T0), _d(9), (), None, None)
+    got = _resolve(tmp_path, {"db": {"image": "postgres:16"}},
+                   ledger=Ledger(P, {"db": entry}, {}))  # _no_probe raises if asked
+    assert got.images == {"db": (PG, _d(1))}
+    other = Entry("postgres:16", PG, Approval(_d(1), "deploy", T0), _d(8), (), None, None)
+    with pytest.raises(AssertionError, match="probed"):  # another image: asked again
+        _resolve(tmp_path, {"db": {"image": "postgres:16"}},
+                 ledger=Ledger(P, {"db": other}, {}))
+
+
+def test_containerd_compose_written_digest_needs_no_probe(tmp_path, monkeypatch,
+                                                          containerd) -> None:
+    ref = f"postgres:16@{_d(3)}"
+    _store(monkeypatch, {ref: LocalImage(_d(9), (f"{PG}@{_d(3)}",))})
+    assert _resolve(tmp_path, {"db": {"image": ref}}).images == {"db": (PG, _d(3))}

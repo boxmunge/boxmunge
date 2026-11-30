@@ -124,7 +124,8 @@ class FakeContainers:
     def run(self, project: str, service: str, image_id: str, *,
             repo_digests: tuple[str, ...] = (), name: str | None = None,
             running: bool = True, health: str | None = None, oneoff: bool = False,
-            exit_code: int | None = None, restart_policy: str = "unless-stopped"):
+            exit_code: int | None = None, restart_policy: str = "unless-stopped",
+            created_from: str | None = None):
         from boxmunge.docker_containers import ProjectContainer
 
         existing = self.by_project.setdefault(project, [])
@@ -135,7 +136,7 @@ class FakeContainers:
             running=running, health=health, oneoff=oneoff,
             # A stopped container failed unless the test says otherwise.
             exit_code=None if running else (1 if exit_code is None else exit_code),
-            restart_policy=restart_policy,
+            restart_policy=restart_policy, created_from=created_from,
         )
         existing.append(container)
         return container
@@ -158,7 +159,7 @@ class FakeContainers:
                 name=f"{project}-{svc}-1", service=svc,
                 image_id=self._declared_id(spec["image"]),
                 repo_digests=(spec["image"],), running=True, health=None, oneoff=False,
-                exit_code=None, restart_policy="unless-stopped",
+                exit_code=None, restart_policy="unless-stopped", created_from=spec["image"],
             )
             for svc, spec in services.items()
             if isinstance(spec, dict) and isinstance(spec.get("image"), str)
@@ -213,6 +214,8 @@ def fake_containers(request, monkeypatch) -> FakeContainers:
         monkeypatch.setattr("boxmunge.compose_inventory.running_inventory", fake.inventory)
         monkeypatch.setattr("boxmunge.docker_containers.project_volumes", lambda p: [])
         monkeypatch.setattr("boxmunge.docker_containers.local_image", fake.local_image)
+        # The classic image store: a repo digest is a registry's (supply_chain.identity).
+        monkeypatch.setattr("boxmunge.supply_chain.identity.store_kind", lambda: "classic")
         # The start guard inspects a project's existing container bind mounts;
         # off the integration tier there are none unless a test says otherwise.
         monkeypatch.setattr("boxmunge.docker_containers.container_bind_sources",
