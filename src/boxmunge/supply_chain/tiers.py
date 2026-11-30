@@ -40,7 +40,7 @@ from typing import Literal, get_args
 
 from boxmunge.supply_chain.cooldown import clears_at, newest_soaked, soaking
 from boxmunge.supply_chain.ledger import Entry
-from boxmunge.supply_chain.refs import parse_image_ref
+from boxmunge.supply_chain.refs import base_image, parse_image_ref
 from boxmunge.supply_chain.timestamps import utc_aware
 
 
@@ -95,7 +95,7 @@ def derive(service: str, entry: Entry | None, *, build: bool, patched: bool, hou
         why = ("built on this box from its Dockerfile" if build
                else "autofix patched the image on this box")
         return ServiceTier(service, Tier.BUILT, why, "none", None,
-                           any(parse_image_ref(ref).floating for ref in bases), base_tiers)
+                           any(parse_image_ref(base_image(ref)).floating for ref in bases), base_tiers)
     tier, why = _tier(entry, hours=hours, held=held, updates_enabled=updates_enabled,
                       drift=drift)
     soak, when = _soak(entry, tier, hours, now)

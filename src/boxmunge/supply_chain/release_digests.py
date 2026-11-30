@@ -24,10 +24,14 @@ records them in the ledger as approved (`how=deploy` or `promote`).
   resolves nothing here. A local image with no digest for its
   repository (a `docker load`, a build tagged with a registry name) cannot
   be identified, so the release is refused, naming `docker pull`.
-- A build service's registry bases (supply_chain.build_bases) are resolved
-  before its build by the registry probe, and the overlay pins each as a
-  BuildKit named context, so the build runs on exactly the base the ledger
-  records. With --no-pull or `build: {pull: false}`, a base the local image
+- A build service's registry bases (supply_chain.build_bases: its FROM
+  refs, the images its COPY/ADD --from and RUN --mount from name, and its
+  BuildKit frontend) are resolved before its build by the registry probe,
+  and the overlay pins each, a FROM or --from image as a BuildKit named
+  context, the frontend as build.args BUILDKIT_SYNTAX at its digest, so
+  the build runs on exactly the images the ledger records. The frontend is
+  always probed (BuildKit resolves it from its registry on every build),
+  never taken from the local image store. With --no-pull or `build: {pull: false}`, a base the local image
   store has is built from the store, as before: a named context would make
   BuildKit fetch it from its registry (which --no-pull is for doing
   without, and which a local-only base is not in), so it is not tracked. A
@@ -44,7 +48,7 @@ context, never the registry's newest. An untracked base is never resolved
 unattended: one the local image store has is built from the store, as its
 release was; one it lacks, or one the box cannot check (an ARG with no
 value, a remote Dockerfile, a context that names a registry or URL)
-refuses the release.
+refuses the release. So does an untracked frontend, wherever it is.
 """
 from __future__ import annotations
 
@@ -67,7 +71,9 @@ from boxmunge.supply_chain.ledger import (
 )
 from boxmunge.supply_chain import identity
 from boxmunge.supply_chain.identity import Unconfirmed, registry_identified
-from boxmunge.supply_chain.refs import ImageName, parse_image_ref, recorded_digests
+from boxmunge.supply_chain.refs import (
+    ImageName, base_label, frontend_key, parse_image_ref, recorded_digests,
+)
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 
 if TYPE_CHECKING:
@@ -83,8 +89,9 @@ _REBUILD: ContextVar[Mapping[str, str] | None] = ContextVar("rebuild_bases", def
 @contextmanager
 def rebuilding_on(bases: Mapping[str, str]) -> Iterator[None]:
     """For one rebuild of the installed release (a build that does not
-    pull): each tracked base is built on its digest in `bases` ({FROM ref:
-    digest}); an untracked base only from the local image store (module
+    pull): each tracked base is built on its digest in `bases` ({bases key:
+    digest}: a FROM or --from ref, or refs.frontend_key); an untracked base
+    only from the local image store, an untracked frontend never (module
     docstring)."""
     token = _REBUILD.set(dict(bases))
     try:
@@ -150,7 +157,7 @@ class ReleaseDigests:
     @property
     def unresolved_bases(self) -> tuple[str, ...]:
         """One line per untracked base, for the deploy's warning."""
-        return tuple(f"service {service}: FROM {u.from_ref} is not tracked: {u.why}"
+        return tuple(f"service {service}: {base_label(u.from_ref)} is not tracked: {u.why}"
                      for service, items in sorted(self.untracked.items()) for u in items)
 
     @property
@@ -186,7 +193,7 @@ class _Bases:
         """In a rebuild, refuse a base it cannot build without resolving it."""
         if self.rebuild is not None:
             raise DeployRefused([
-                f"service {service}: FROM {from_ref} is not tracked ({why}), and a rebuild "
+                f"service {service}: {base_label(from_ref)} is not tracked ({why}), and a rebuild "
                 f"never resolves an untracked base unattended: it builds one only from this "
                 f"box's local image store, as its release was built. Nothing was built or "
                 f"started"])
@@ -390,13 +397,45 @@ def _bases(service: str, build: Any, release: Path, *, pulling: bool,
     recorded: dict[str, tuple[str, str]] = {}
     for line in lines:
         if line.ref is None:
-            found.unattended(service, line.raw, line.why)
-            found.not_tracked(service, line.raw, line.why)
+            key = frontend_key(line.raw) if line.frontend else line.raw
+            why = line.why if line.via == "FROM" else f"{line.why} (named by {line.via})"
+            found.unattended(service, key, why)
+            found.not_tracked(service, key, why)
+        elif line.frontend:
+            _frontend_base(service, line.ref, recorded, found)
         elif line.context is not None:
             _own_context(service, line.ref, line.context, recorded, found)
         else:
             _registry_base(service, line.ref, pulling, recorded, found)
     return recorded
+
+
+_FRONTEND_ADVICE = ("BuildKit fetches a build's frontend from its registry on every build, so "
+                    "the build cannot run until the registry answers; or write the frontend's "
+                    "digest in the Dockerfile: `# syntax=<ref>@sha256:<digest>`.")
+
+
+def _frontend_base(service: str, ref: str, recorded: dict[str, tuple[str, str]],
+                   found: _Bases) -> None:
+    """The build's BuildKit frontend: a digest the Dockerfile or build.args
+    writes is the release's own (`compose`); any other is probed and
+    pinned (BUILDKIT_SYNTAX at that digest), whether the build pulls or
+    not, as BuildKit resolves a frontend from its registry either way. In
+    a rebuild, only a tracked one is built with."""
+    key = frontend_key(ref)
+    name = _parsed(service, f"the frontend {ref}", ref)
+    if name.digest is not None:
+        recorded[key] = (name.repository, name.digest)
+        found.written.add((service, key))
+        return
+    if found.rebuild is not None:
+        if key in found.rebuild:
+            recorded[key] = (name.repository, found.rebuild[key])
+            return
+        found.unattended(service, key, "the supply-chain ledger does not track it, and "
+                                       "BuildKit resolves a frontend from its registry")
+    recorded[key] = (name.repository, _probe(service, ref, found.probe, found.probed,
+                                             advice=_FRONTEND_ADVICE))
 
 
 _DOCKER_IMAGE = "docker-image://"
@@ -462,16 +501,17 @@ _PULLING_ADVICE = ("If the registry is only unreachable for now, run the command
 
 
 def _probe(service: str, ref: str, probe: Probe, probed: dict[str, str], *,
-           pulling: bool = True) -> str:
+           pulling: bool = True, advice: str | None = None) -> str:
     """The digest the registry serves for base `ref` now. Raises DockerError
     naming what to do when the registry cannot say."""
     if ref not in probed:
         try:
             probed[ref] = probe(ref)
         except ProbeError as e:
-            advice = _PULLING_ADVICE if pulling else (
-                f"The base is not in this box's local image store either: run "
-                f"`docker pull {ref}` once the registry answers, then the command again.")
+            if advice is None:
+                advice = _PULLING_ADVICE if pulling else (
+                    f"The base is not in this box's local image store either: run "
+                    f"`docker pull {ref}` once the registry answers, then the command again.")
             raise DockerError(
                 f"The base image {ref} of service {service} could not be read from its "
                 f"registry (unreachable, rate-limited, credentials refused, or no such "

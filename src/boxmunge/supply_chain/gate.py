@@ -58,7 +58,7 @@ from boxmunge.supply_chain.drift import DigestDrift
 from boxmunge.supply_chain.ledger import (
     Entry, How, Ledger, Verification, approve, observe, tracked_base,
 )
-from boxmunge.supply_chain.refs import parse_image_ref
+from boxmunge.supply_chain.refs import base_image, parse_image_ref
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 from boxmunge.supply_chain.timestamps import to_z
 from boxmunge.supply_chain.verify import VerifyError
@@ -233,7 +233,7 @@ def plan_bases(
     failed: dict[str, str] = {}
     for ref in sorted({ref for _, ref in tracked}):
         try:
-            probed[ref] = probe(ref)
+            probed[ref] = probe(base_image(ref))
         except (ProbeError, ValueError) as e:
             failed[ref] = one_line(str(e), _MESSAGE_KEPT)
     if failed:

@@ -1015,8 +1015,14 @@ unattended changes: `prod-deploy`, `stage` and `promote` run the images they nam
 
 ### When a base image moves
 
-A build service's registry bases (each `FROM` a deploy pinned, recorded in the project's ledger
-under `bases`) are judged by the same nightly run, for every project it updated that ran to its
+A build service's registry bases (each registry image its build uses that a deploy pinned,
+recorded in the project's ledger under `bases`) are judged by the same nightly run. They are its
+`FROM` images, the images a `COPY --from=`, `ADD --from=` or `RUN --mount=...,from=` names (not a
+stage or the build's own context; pinned, like a `FROM`, by a BuildKit named context of that
+ref), and its BuildKit frontend (`# syntax=<ref>` at the top of the Dockerfile, or
+`build.args.BUILDKIT_SYNTAX`; pinned as `BUILDKIT_SYNTAX: <repository>@<digest>` in the overlay,
+and always resolved from its registry, never from the local image store, as BuildKit does). They
+are judged for every project it updated that ran to its
 end (a build-only project too), after the project's registry services and before its nightly
 autofix: each tracked base's tag is asked for its digest (no pull), a new digest is recorded
 with when this box first saw it, and it waits out `security.cooldown_hours` like a registry
@@ -1035,8 +1041,8 @@ its project directory, a git project's installed commit SHA (never its ref, whic
 newer commit). The rebuild pulls nothing by tag: each tracked base is built on the digest the
 cooldown passed, every other tracked base on its approved digest, and an untracked base only
 from this box's local image store, as its release was built. An untracked base the store does
-not have, or one the box cannot check (an `ARG` with no value, a remote context), refuses the
-rebuild: run the redeploy command the push names. The rebuild skips the DNS preflight (it
+not have, an untracked frontend, or one the box cannot check (an `ARG` with no value, a remote
+context), refuses the rebuild, naming it: run the redeploy command the push names. The rebuild skips the DNS preflight (it
 changes no host, so a resolver blip cannot fail a digest). No new rebuild starts once the
 nightly autofix window has closed; the next night picks it up. Like any deploy, every rebuild
 takes the release's pre-deploy data snapshot (when the project has backups configured; a git

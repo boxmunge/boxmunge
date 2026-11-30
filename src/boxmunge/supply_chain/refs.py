@@ -152,6 +152,32 @@ def context_name(ref: str) -> str:
     return familiar.removesuffix(":latest")
 
 
+# A build's BuildKit frontend (`# syntax=<ref>`, or build.args BUILDKIT_SYNTAX)
+# is recorded among its bases under FRONTEND + <ref>: never a valid image
+# reference ("=" is not in the grammar), so no FROM ref can collide with it.
+FRONTEND = "syntax="
+
+
+def frontend_key(ref: str) -> str:
+    """The bases key of a build's frontend image `ref`."""
+    return FRONTEND + ref
+
+
+def is_frontend(key: str) -> bool:
+    return key.startswith(FRONTEND)
+
+
+def base_image(key: str) -> str:
+    """The image reference a bases key names: the frontend's, or the key."""
+    return key.removeprefix(FRONTEND)
+
+
+def base_label(key: str) -> str:
+    """How a base is named to the operator: `FROM <ref>` (which also covers
+    a `COPY --from` or `RUN --mount from` of that ref), or `# syntax=<ref>`."""
+    return f"# syntax={base_image(key)}" if is_frontend(key) else f"FROM {key}"
+
+
 def same_repository(a: str, b: str) -> bool:
     """True when `a` and `b` name the same repository, in canonical form."""
     return parse_image_ref(a).repository == parse_image_ref(b).repository
