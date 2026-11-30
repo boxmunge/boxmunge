@@ -508,3 +508,22 @@ def test_an_approved_digest_is_a_repo_digest_never_an_image_id(tmp_path, monkeyp
             "web": _d(1), "db": _d(3)}
         assert {s: e.image_id for s, e in ledger.services.items()} == {
             "web": _d(9), "db": _d(7)}
+
+
+def test_a_stage_that_keeps_an_approved_digest_records_it_exactly(tmp_path,
+                                                                  monkeypatch) -> None:
+    """The slot's read-back check compares what staging runs: the kept
+    digest is in it, and the resolution's notes (output only) are not."""
+    from boxmunge.staged_release import SlotDigests, load_slot_digests, write_slot_digests
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"nginx@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"nginx@{_d(2)}",))})
+    got = _resolve(tmp_path / "rel", {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.kept_refs and got.notes
+    slot = tmp_path / "slot"
+    slot.mkdir()
+    write_slot_digests(slot, SlotDigests(got, True))
+    back = load_slot_digests(slot).digests
+    assert back == got and back.images == {"web": (NG, _d(2))}
+    assert back.image_ids == {"web": _d(8)} and back.notes == ()
+    # Anything that runs still counts: another digest is another record.
+    assert rd.ReleaseDigests({"web": (NG, _d(1))}, {}, got.refs, got.image_ids) != got

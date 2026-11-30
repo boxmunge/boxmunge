@@ -90,7 +90,8 @@ class ReleaseDigests:
     own additional context). `local`: (service, FROM ref) untracked only
     because the build takes it from the local image store: its ledger
     entry is kept. `notes`: one Note per registry service whose digest is
-    not written in compose.yml."""
+    not written in compose.yml, set by resolution only; a kept digest is
+    in `images` like any other."""
 
     images: Mapping[str, tuple[str, str]]
     bases: Mapping[str, Mapping[str, tuple[str, str]]]
@@ -100,7 +101,9 @@ class ReleaseDigests:
     untracked: Mapping[str, tuple[Untracked, ...]] = field(default_factory=dict)
     unpinned: frozenset[tuple[str, str]] = frozenset()
     local: frozenset[tuple[str, str]] = frozenset()
-    notes: tuple[Note, ...] = ()
+    # How each digest was chosen, for the release's output: not what it
+    # runs, so a record (release_record) neither keeps nor compares it.
+    notes: tuple[Note, ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         if set(self.refs) != set(self.images) or set(self.image_ids) != set(self.images):
