@@ -66,7 +66,7 @@ if TYPE_CHECKING:
 COMPONENT = "supply-chain"
 
 
-class _Refused(Exception):
+class Refused(Exception):
     """A decision refused; the text is the ERROR line."""
 
 
@@ -74,7 +74,7 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _error(text: str) -> int:
+def error(text: str) -> int:
     print(f"ERROR: {text}", file=sys.stderr)
     return 1
 
@@ -87,13 +87,13 @@ def _probe(ref: str) -> str:
     return probe_digest(ref)
 
 
-def _updates(paths: BoxPaths, project: str) -> tuple[UpdateTarget | None, str | None]:
+def updates_target(paths: BoxPaths, project: str) -> tuple[UpdateTarget | None, str | None]:
     """The project as container-update sees it, or None and why container
     updates are off for it (the box's switch, or the project's). Raises
-    _Refused when it is not deployed yet or cannot be read."""
+    Refused when it is not deployed yet or cannot be read."""
     try:
         if classify(project, paths) is Inventory.AWAITING:
-            raise _Refused(f"{project} is not deployed yet: upload a release and run "
+            raise Refused(f"{project} is not deployed yet: upload a release and run "
                            f"`boxmunge prod-deploy {project}`; its first deploy records its "
                            f"digests")
         config = _config(paths)
@@ -102,35 +102,35 @@ def _updates(paths: BoxPaths, project: str) -> tuple[UpdateTarget | None, str | 
                           f"enabled: false in {paths.config_file})")
         target = build_project_target(paths, config, paths.project_dir(project))
     except PROJECT_INPUT_ERRORS as e:
-        raise _Refused(f"cannot read {project}: {e}") from e
+        raise Refused(f"cannot read {project}: {e}") from e
     if target is None:
         return None, (f"container updates are off for {project} (container_updates."
                       f"enabled: false in {paths.project_manifest(project)})")
     return target, None
 
 
-def _drift(paths: BoxPaths, project: str, ledger: Ledger) -> tuple[str, ...]:
+def drift_texts(paths: BoxPaths, project: str, ledger: Ledger) -> tuple[str, ...]:
     """The project's digest drift, one text per drifted container."""
     try:
         found = find_digest_drift(ledger, docker_containers.project_containers(project),
                                   pins=read_pins(paths, project))
     except (DockerError, StateError) as e:
-        raise _Refused(f"cannot check {project} for digest drift: {e}") from e
+        raise Refused(f"cannot check {project} for digest drift: {e}") from e
     return tuple(f"{d.service}: container {d.container} runs {d.running_image_id}, not "
                  f"{d.approved_digest}" for d in found)
 
 
-def _service_entry(paths: BoxPaths, project: str, service: str) -> Entry:
+def service_entry(paths: BoxPaths, project: str, service: str) -> Entry:
     entry = read_ledger(paths, project).services.get(service)
     if entry is None:
-        raise _Refused(f"{project} has no registry service {service} in "
+        raise Refused(f"{project} has no registry service {service} in "
                        f"{paths.supply_chain_ledger(project)}; `boxmunge supply-chain "
                        f"{project}` lists its services")
     if entry.approved is None:
-        raise _Refused(f"{project}/{service} is not yet identified, so there is no approved "
+        raise Refused(f"{project}/{service} is not yet identified, so there is no approved "
                        f"digest to hold it at; the next container-update identifies it")
     if entry.approved.how == "compose":
-        raise _Refused(f"{project}/{service} is pinned already: its compose file names the "
+        raise Refused(f"{project}/{service} is pinned already: its compose file names the "
                        f"digest, and only a deploy moves it")
     return entry
 
@@ -138,7 +138,7 @@ def _service_entry(paths: BoxPaths, project: str, service: str) -> Entry:
 def pin_locked(paths: BoxPaths, project: str, service: str, reason: str, actor: str) -> int:
     """Hold `service` at its approved digest."""
     try:
-        entry = _service_entry(paths, project, service)
+        entry = service_entry(paths, project, service)
         assert entry.approved is not None
         decision = Decision(
             id=generate_ulid(), kind="pin", project=project, service=service,
@@ -147,14 +147,14 @@ def pin_locked(paths: BoxPaths, project: str, service: str, reason: str, actor: 
 
         def add(decisions: tuple[Decision, ...]) -> tuple[Decision, ...]:
             if any(d.kind == "pin" and d.service == service for d in decisions):
-                raise _Refused(f"{project}/{service} is already pinned; "
+                raise Refused(f"{project}/{service} is already pinned; "
                                f"`boxmunge supply-chain unpin {project} {service}` releases it")
             return (*decisions, decision)
         update_decisions(paths, project, add)
-    except (_Refused, StateError) as e:
-        return _error(str(e))
+    except (Refused, StateError) as e:
+        return error(str(e))
     except ValueError as e:
-        return _error(f"cannot pin {project}/{service}: {e}")
+        return error(f"cannot pin {project}/{service}: {e}")
     log_operation(COMPONENT, f"Pinned {project}/{service} at {decision.digest}", paths,
                   project=project, detail={"service": service, "digest": decision.digest,
                                            "reason": decision.reason, "actor": actor})
@@ -167,18 +167,18 @@ def unpin_locked(paths: BoxPaths, project: str, service: str, actor: str) -> int
     """Release the pin of `service`: it is back under the cooldown."""
     removed: list[Decision] = []
     try:
-        target, off = _updates(paths, project)
+        target, off = updates_target(paths, project)
 
         def remove(decisions: tuple[Decision, ...]) -> tuple[Decision, ...]:
             removed.clear()
             removed.extend(d for d in decisions if d.kind == "pin" and d.service == service)
             if not removed:
-                raise _Refused(f"{project}/{service} is not pinned; `boxmunge supply-chain "
+                raise Refused(f"{project}/{service} is not pinned; `boxmunge supply-chain "
                                f"{project}` shows which services are")
             return tuple(d for d in decisions if d not in removed)
         update_decisions(paths, project, remove)
-    except (_Refused, StateError) as e:
-        return _error(str(e))
+    except (Refused, StateError) as e:
+        return error(str(e))
     log_operation(COMPONENT, f"Unpinned {project}/{service}", paths, project=project,
                   detail={"service": service, "actor": actor, "pins": [
                       {"actor": d.actor, "reason": d.reason, "digest": d.digest,
@@ -232,7 +232,7 @@ def _observed(paths: BoxPaths, project: str, names: list[str],
         try:
             probed[name] = _probe(ledger.services[name].ref)
         except (ProbeError, ValueError) as e:
-            raise _Refused(f"probe_failed: {name}: {e}; nothing is approved") from e
+            raise Refused(f"probe_failed: {name}: {e}; nothing is approved") from e
 
     def record(current: Ledger) -> Ledger:
         services = dict(current.services)
@@ -247,28 +247,28 @@ def _refuse_blocked(paths: BoxPaths, project: str) -> None:
     if block:
         log_operation(COMPONENT, f"Refused to approve for {block.reason.value} project "
                       f"'{project}'", paths, project=project)
-        raise _Refused(block.refuse_message)
+        raise Refused(block.refuse_message)
     if is_monitor_stopped(project, paths):
         log_operation(COMPONENT, f"Refused to approve for '{project}': stopped by the "
                       f"health monitor", paths, project=project)
-        raise _Refused(f"{project} was stopped by the health monitor: `boxmunge recover "
+        raise Refused(f"{project} was stopped by the health monitor: `boxmunge recover "
                        f"{project}` restarts it, then approve")
 
 
 def _plan(paths: BoxPaths, project: str, service: str | None,
           now: datetime) -> tuple[UpdateTarget, dict[str, str], list[str]]:
     """The target, {service: pending digest} and the soaking notes."""
-    target, off = _updates(paths, project)
+    target, off = updates_target(paths, project)
     if target is None:
-        raise _Refused(f"{off}, so no new digest waits for an approval; a deploy "
+        raise Refused(f"{off}, so no new digest waits for an approval; a deploy "
                        f"approves what it runs")
     _refuse_blocked(paths, project)
     hours = target.cooldown_hours
     held = pinned_services(paths, project)
     if service is not None:
-        entry = _service_entry(paths, project, service)
+        entry = service_entry(paths, project, service)
         if service not in held:
-            raise _Refused(_not_held(project, service, entry, now, hours))
+            raise Refused(_not_held(project, service, entry, now, hours))
         names = [service]
     else:
         ledger = read_ledger(paths, project)
@@ -276,11 +276,11 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
                        if (e := ledger.services[n]).approved is not None
                        and e.approved.how != "compose")
     if not names:
-        raise _Refused(f"nothing to approve for {project}: no service is pinned "
+        raise Refused(f"nothing to approve for {project}: no service is pinned "
                        f"(`boxmunge supply-chain pin {project} <service> --reason ...`)")
     record = read_inflight(paths, project)
     if record is not None:
-        raise _Refused(f"an update of {project} was interrupted at "
+        raise Refused(f"an update of {project} was interrupted at "
                        f"{to_z(record.started_at)} ({paths.supply_chain_inflight(project)}): "
                        f"`boxmunge container-update {project}` puts its previous approvals "
                        f"back; approve after that")
@@ -297,10 +297,10 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
         why = ("the cooldown is off, and no held service's tag names a digest newer than "
                "its approved one" if hours == 0 else
                "no held service has a new digest that cleared the cooldown")
-        raise _Refused("; ".join([f"nothing to approve for {project}: {why}", *notes]))
-    drift = _drift(paths, project, ledger)
+        raise Refused("; ".join([f"nothing to approve for {project}: {why}", *notes]))
+    drift = drift_texts(paths, project, ledger)
     if drift:
-        raise _Refused(f"{project} has digest drift, so nothing is approved: "
+        raise Refused(f"{project} has digest drift, so nothing is approved: "
                        f"{'; '.join(drift)}. `boxmunge supply-chain {project}` shows it")
     return target, pending, notes
 
@@ -309,8 +309,8 @@ def approve_locked(paths: BoxPaths, project: str, service: str | None, actor: st
     """Apply the pending digest of each held service, or of `service`."""
     try:
         target, pending, notes = _plan(paths, project, service, _now())
-    except (_Refused, StateError) as e:
-        return _error(str(e))
+    except (Refused, StateError) as e:
+        return error(str(e))
     result = apply_digests(paths, target, pending, how="approve")
     log_operation(COMPONENT, f"Approve {project}: {result['status']}", paths,
                   project=project, detail={"digests": pending, "actor": actor,
@@ -318,7 +318,7 @@ def approve_locked(paths: BoxPaths, project: str, service: str | None, actor: st
     for note in notes:
         print(note)
     if result["status"] != "succeeded":
-        return _error(f"approving {', '.join(f'{s} {d}' for s, d in sorted(pending.items()))} "
+        return error(f"approving {', '.join(f'{s} {d}' for s, d in sorted(pending.items()))} "
                       f"for {project} failed: {result.get('reason')}")
     for name, digest in sorted(pending.items()):
         print(f"Approved {project}/{name} at {digest}; it stays pinned.")

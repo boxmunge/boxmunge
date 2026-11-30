@@ -9,6 +9,7 @@ operate calls are checked separately, in invoke().
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from enum import Enum
@@ -39,7 +40,12 @@ class PrincipalKind(Enum):
 
 # The only tiers a grant can hold. govern and platform are never grantable.
 GRANTABLE = frozenset({Tier.OBSERVE, Tier.OPERATE})
+# An operator's route. "ssh" is the deploy user (the deploy shell, or the
+# CLI run as deploy); "supervisor" is the CLI run as root by the supervisor
+# account (`sudo boxmunge-server ...`: job_cmd and action_call pick it when
+# running_as_root); "upgrade-shim" is the root upgrade shim.
 OPERATOR_VIAS = frozenset({"ssh", "supervisor", "upgrade-shim"})
+SUPERVISOR_VIA = "supervisor"
 AUTO_UPDATE_TIMER = "boxmunge-auto-update"
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 _CLIENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -150,3 +156,26 @@ def _within_grant(principal: Principal, tier: Tier) -> str | None:
     if tier.rank <= principal.grant.rank:
         return None
     return f"{principal.id} is granted {principal.grant.value} only."
+
+
+def supervisor_refusal(principal: Principal, action: str, params: object) -> str | None:
+    """Why *principal* may not run the supervisor_only *action*, or None.
+
+    Only an operator on the supervisor route may: boxmunge-server run as
+    root (`sudo boxmunge-server ...`), where it runs inline, never queued.
+    An operator over the deploy shell ("ssh"), the upgrade shim and every
+    other principal are refused, with the command the supervisor runs.
+
+    The boundary this draws: agents, the deploy shell and the API cannot
+    make these decisions. Code already running as the deploy user is
+    outside it: it holds deploy's authority, and the decision and ledger
+    files are deploy-owned (govern jobs run as deploy), so it could write
+    them directly. supervisor_only does not claim to stop that."""
+    if principal.kind is PrincipalKind.OPERATOR and principal.name == SUPERVISOR_VIA:
+        return None
+    try:
+        given = json.dumps(params, sort_keys=True)
+    except (TypeError, ValueError):
+        given = "<params as JSON>"
+    return (f"{action} is supervisor-only: run it as the supervisor account: "
+            f"sudo boxmunge-server job run {action} '{given}'")

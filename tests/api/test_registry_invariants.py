@@ -36,9 +36,10 @@ RELEASE_ACTIONS = {
 RUNTIME_ACTIONS = {"project.pause", "project.resume", "project.backup", "project.restore",
                    "project.certs_retry"}
 DECISION_ACTIONS = {"supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"}
+GOVERN_DECISIONS = {"supply_chain.skip_cooldown", "supply_chain.accept_drift"}
 # Registered by Task 17 (supply-chain command); Task 17 empties this.
-PENDING_CLI = {"supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"}
-GOVERN_JOBS = {"project.recover", "project.abandon_install"}
+PENDING_CLI = DECISION_ACTIONS | GOVERN_DECISIONS
+GOVERN_JOBS = {"project.recover", "project.abandon_install"} | GOVERN_DECISIONS
 
 
 def _subschemas(schema: dict, path: str = "$"):

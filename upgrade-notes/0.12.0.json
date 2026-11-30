@@ -373,6 +373,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-quarantine-alert-names-skip-cooldown",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "The quarantine alert names a newer image the cooldown holds, and how to start it",
+   "change": "A quarantined project gets no container-update, so a newer image of its registry services (possibly the fix) waits for the operator. The QUARANTINED alert lists each such image and when its cooldown clears, then one way to start them, as the supervisor account: 'sudo boxmunge-server supply-chain skip-cooldown <project> --reason ...' approves them without starting anything, then 'boxmunge security resume <project>' rescans and lifts the quarantine only if they clear it. Pinned services are not listed.\nA quarantined project's scan first renders its overlay again if it does not start the approved digests, so it judges what the lift starts. A stopped project's scan skips a stopped container created from another image reference than 'compose up' starts, which 'up' replaces.",
+   "verify": "In a quarantined project's QUARANTINED alert, a service with a newer digest in its ledger is listed, followed by one 'supply-chain skip-cooldown <project>' command and 'security resume'.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

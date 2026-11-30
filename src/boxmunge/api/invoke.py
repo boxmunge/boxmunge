@@ -16,6 +16,13 @@
 6. Inline actions: take the locks, run the handler, validate its result.
 7. For any tier but observe, write the outcome record.
 
+A supervisor_only action is never queued, job or not: the job worker runs
+as the deploy user and could not tell a queue file the supervisor wrote
+from one deploy forged, so it refuses them all. Called by the supervisor
+account (operator:supervisor, root), it runs inline here as in step 6,
+under the locks its job would take, and its core's non-zero exit
+(CoreFailed) is `failed`. Any other principal is refused in step 2.
+
 A job action needs an Invoker made with jobs=True (unavailable otherwise).
 After step 4 its project must exist (not_found) and no upgrade may hold the
 jobs gate (unavailable, UPGRADE_REFUSAL). Then it gets an id, the accepted
@@ -38,11 +45,12 @@ from typing import Any
 from boxmunge.api.audit import AuditError, AuditLog, audit_record, redact
 from boxmunge.api.actions._common import existing_project
 from boxmunge.api.context import ActionContext, HostProbe
+from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.job_gate import UPGRADE_REFUSAL, upgrade_holds_gate
 from boxmunge.api.job_retention import prune
 from boxmunge.api.job_writer import new_record, publish
 from boxmunge.api.param_tiers import param_tier_refusal
-from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
+from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal, supervisor_refusal
 from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ActionResult, ErrorCode
 from boxmunge.api.schema import validate
@@ -83,7 +91,7 @@ class Invoker:
                approval: dict[str, Any] | None = None) -> ActionResult:
         action = self._admit(name, params, principal, approval)
         safe_params = redact(action.params, params)
-        if action.job:
+        if action.job and not action.supervisor_only:
             return self._publish(action, params, safe_params, principal)
         audited = action.tier is not Tier.OBSERVE
         if audited:
@@ -108,7 +116,8 @@ class Invoker:
         """Steps 1-4 and the job check: everything that refuses before running."""
         try:
             action = self._registry.get(name)
-            why = refusal(principal, action.tier, agent_allowed=action.agent_allowed)
+            why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or (
+                supervisor_refusal(principal, name, params) if action.supervisor_only else None)
             if why is not None:
                 raise ActionError(ErrorCode.FORBIDDEN, why)
             if action.tier not in self._served:
@@ -128,7 +137,9 @@ class Invoker:
             if problem is not None:
                 raise ActionError(ErrorCode.INVALID_PARAMS, problem)
             _check_approval(action, principal, approval)
-            if action.job:
+            if action.supervisor_only and "project" in params:
+                existing_project(self._paths, params["project"])
+            elif action.job:
                 self._check_job(action, params)
         except ActionError as e:
             self._refusal(principal, name, e)
@@ -212,6 +223,9 @@ class Invoker:
                 data = action.handler(params, ctx)
             except PROJECT_INPUT_ERRORS as e:
                 raise ActionError(ErrorCode.FAILED, str(e)) from e
+            except CoreFailed as e:   # a job core run inline (supervisor_only)
+                raise ActionError(ErrorCode.FAILED, f"{action.name} failed: {e}; its "
+                                  f"ERROR lines above say why") from e
         violations = validate(action.result, data, result_schemas=self._result_schema_of)
         if violations:
             log_error("api", f"{action.name} returned a result outside its schema",

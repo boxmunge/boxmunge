@@ -103,7 +103,12 @@ def _job_run(args: list[str]) -> None:
               f"boxmunge jobs --running", file=sys.stderr)
         sys.exit(EXIT_INTERRUPTED)
     if not result.job:
-        raise AssertionError(f"{name} ran inline although its action is a job")
+        if not registry.get(name).supervisor_only:
+            raise AssertionError(f"{name} ran inline although its action is a job")
+        # A supervisor-only action is never queued: it ran here, its output
+        # above, under the project lock its job would take.
+        print(f"{name} done (ran inline as the supervisor account; never queued)")
+        return
     job_id = result.data["id"]
     print(f"job {job_id} queued", flush=True)
     if parsed.has("--detach"):

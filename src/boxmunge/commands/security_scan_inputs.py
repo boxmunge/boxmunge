@@ -35,11 +35,13 @@ from boxmunge.deployed_inventory import (
     DeployedInventory, InventoryError, load_deployed_inventory, startup_image_ref,
 )
 from boxmunge.docker_run import DockerError
-from boxmunge.lifecycle import is_blocked
-from boxmunge.manifest import load_manifest
+from boxmunge.compose import ComposeError, prepare_compose_override
+from boxmunge.lifecycle import BlockReason, is_blocked
+from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
+from boxmunge.supply_chain.start_check import digest_identity_problem
 from boxmunge.security_overlay import (
     PROFILE_OFF, effective_profile, resolve_security, services_with_off_profile,
 )
@@ -304,7 +306,12 @@ def identify_startup_images(
     re-scan checks exactly what the resume will run. A stop marker does not
     prove nothing runs (a stop can fail after the marker is written; `stop`
     leaves one-off containers), so every existing container is scanned too:
-    the scan never covers less than what is running.
+    the scan never covers less than what is running. The one exception is a
+    stopped container of a service `up` starts that was created from
+    another image reference than the one `up` starts (a skip-cooldown
+    approved a new digest on a quarantined project, say): its configuration
+    differs, so `up` always recreates it, and its image is not what comes
+    back.
     """
     inventory = ImageInventory(BASIS_STARTUP_IMAGES, reason)
     for service in _manifest_first(manifest, deployed):
@@ -315,7 +322,8 @@ def identify_startup_images(
                 "no image would be started for it"
             )
             continue
-        refs = dict.fromkeys(c.image_ref for c in deployed_svc.containers)
+        containers = deployed_svc.containers
+        refs = dict.fromkeys(c.image_ref for c in containers)
         if deployed_svc.expected:
             ref = startup_image_ref(deployed.project, deployed_svc)
             image = docker_containers.local_image(ref)
@@ -325,11 +333,25 @@ def identify_startup_images(
                     f"local image store; pull or build it, then scan again"
                 )
             else:
+                refs = dict.fromkeys(c.image_ref for c in containers
+                                     if not _replaced_by_up(c, ref))
                 refs[image.image_ref] = None
         elif not refs:
             inventory.not_started.append(service)
         inventory.targets.extend(ScanTarget(service, r) for r in refs)
     return inventory
+
+
+def _replaced_by_up(container: docker_containers.ProjectContainer, ref: str) -> bool:
+    """Whether `up` (starting `ref`) recreates this stopped container rather
+    than start it again. Docker records every container's reference; a
+    container without one cannot be judged, which is a fault, not a guess."""
+    if container.running or container.oneoff:
+        return False
+    if container.created_from is None:
+        raise ProjectScanError(f"container {container.name}: Docker did not say which image "
+                               f"reference it was created from")
+    return container.created_from != ref
 
 
 def identify(paths: BoxPaths, project: str, meta: ProjectMeta) -> ImageInventory:
@@ -339,9 +361,52 @@ def identify(paths: BoxPaths, project: str, meta: ProjectMeta) -> ImageInventory
         reason = stopped_reason(paths, project)
         if reason is None:
             return identify_images(meta.manifest, deployed)
+        if reason == BlockReason.QUARANTINED.value:
+            deployed = _starting_approved(paths, project, deployed)
         return identify_startup_images(meta.manifest, deployed, reason)
     except (InventoryError, DockerError) as e:
         raise ProjectScanError(f"project {project!r}: {e}") from e
+
+
+def _start_problem(paths: BoxPaths, project: str, deployed: DeployedInventory) -> str | None:
+    overlay = paths.project_compose_override(project)
+    starting = {name: svc.image for name, svc in deployed.services.items()
+                if svc.expected and svc.image}
+    try:
+        return digest_identity_problem(paths, project, overlay if overlay.exists() else None,
+                                       starting, switching=False)
+    except StateError as e:
+        return str(e)
+
+
+def _starting_approved(paths: BoxPaths, project: str,
+                       deployed: DeployedInventory) -> DeployedInventory:
+    """A quarantined project's model, starting exactly the digests its
+    ledger approves. The lift (security resume, or the scan's own) renders
+    the overlay from the ledger before its `up`, so a scan that judged an
+    overlay rendered before an approval (a skip-cooldown stopped between
+    the two, say) would judge images the lift does not start. So an overlay
+    that does not run the approved digests is rendered again here, under
+    the scan's project lock, and the model resolved again; one that still
+    does not is a ProjectScanError, never scanned around."""
+    problem = _start_problem(paths, project, deployed)
+    if problem is None:
+        return deployed
+    try:
+        prepare_compose_override(paths, load_manifest(paths.project_manifest(project)),
+                                 component="cve-scan")
+    except (ComposeError, ManifestError, StateError, OSError, ValueError, DockerError) as e:
+        raise ProjectScanError(f"project {project!r}: its overlay does not start the approved "
+                               f"digests ({problem}), and rendering it again failed: "
+                               f"{e}") from e
+    deployed = load_deployed_inventory(paths.project_dir(project),
+                                       project_compose_files(paths, project), project)
+    problem = _start_problem(paths, project, deployed)
+    if problem is not None:
+        raise ProjectScanError(f"project {project!r}: after rendering its overlay again, "
+                               f"the lift would still not start the approved digests: "
+                               f"{problem}")
+    return deployed
 
 
 def load_prior_decisions(

@@ -51,6 +51,7 @@ from boxmunge.cve.quarantine import (
 from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
+from boxmunge.supply_chain.notes import CooldownNote, cooldown_notes
 
 
 @dataclass(frozen=True)
@@ -220,12 +221,26 @@ def announce_quarantine(
     if not hits:
         return
     try:
-        send_alerts((with_note(format_quarantine_alert(project, hits), note),), paths)
+        cooldown, unread = _cooldown(paths, project)
+        alert = with_note(format_quarantine_alert(project, hits, cooldown), unread)
+        send_alerts((with_note(alert, note),), paths)
     except Exception as e:  # noqa: BLE001 — alerting must never block scan
         log_warning(
             "cve-scan", f"quarantine alert emission failed for {project}: {e}",
             paths, project=project, detail={"error": str(e)},
         )
+
+
+def _cooldown(paths: BoxPaths, project: str) -> tuple[tuple[CooldownNote, ...], str | None]:
+    """The newer images the cooldown holds for the quarantine alert, or none
+    and a line saying they could not be read: the alert goes out either way."""
+    try:
+        return cooldown_notes(paths, project), None
+    except Exception as e:  # noqa: BLE001 — the QUARANTINED alert goes out regardless
+        log_warning("cve-scan", f"cannot read the supply-chain cooldown of {project}: {e}",
+                    paths, project=project, detail={"error": str(e)})
+        return (), (f"Could not read what the supply-chain cooldown holds for {project} "
+                    f"({e}); `boxmunge supply-chain {project}` shows it.")
 
 
 def headline_of(

@@ -93,6 +93,87 @@ def test_stopped_basis_never_covers_less_than_the_containers(box, fake_container
     assert box.scanned == [_RUNNING, _PULLED, _BUILT, _BUILT]
 
 
+def test_quarantined_project_scans_the_approved_image_not_its_stopped_container(
+    box, fake_containers,
+):
+    """skip-cooldown on a quarantined project approves a new digest without
+    starting it: the overlay now names it, and the containers `compose
+    stop` left are on the old image. The lift's `up` replaces a stopped
+    container whose image is not the one it starts, so the old image is not
+    what the lift runs and is not scanned; a running one still would be."""
+    seed_quarantine(box)
+    fake_containers.remove("demo")
+    fake_containers.run("demo", "web", _RUNNING, running=False,
+                        created_from="docker.io/library/demo-web@sha256:" + "0" * 64)
+    fake_containers.run("demo", "worker", _BUILT, running=False, created_from="demo-worker")
+    fake_containers.images["demo-web:1"] = LocalImage(_PULLED, ())
+    scan = _scan(box)
+    assert box.scanned == [_PULLED, _BUILT] and scan.complete
+    # A stopped one-off is not replaced by `up`; it is still scanned.
+    box.scanned.clear()
+    fake_containers.run("demo", "web", _RUNNING, running=False, oneoff=True)
+    _scan(box)
+    assert box.scanned == [_RUNNING, _PULLED, _BUILT]
+
+
+_REPO = "docker.io/library/demo-web"
+_D_OLD, _D_NEW = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+
+
+@pytest.fixture
+def approved_new(box, fake_containers, monkeypatch):
+    """The crash window: web's ledger approves _D_NEW (a skip-cooldown), but
+    the overlay on disk still runs _D_OLD. Rendering the overlay is
+    recorded, and moves what the model resolves to the ledger's digest."""
+    from boxmunge.commands import security_scan_inputs
+    from boxmunge.deployed_inventory import DeployedInventory, DeployedService
+    from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, update_ledger
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    update_ledger(box, "demo", lambda _: Ledger("demo", {"web": Entry(
+        ref="demo-web:1", repository=_REPO, approved=Approval(_D_NEW, "skip_cooldown", at),
+        image_id=_PULLED, seen=(), last_failed=None, verified=None)}, {}))
+    box.project_compose_override("demo").write_text("services: {}\n")
+    seed_quarantine(box)
+    fake_containers.remove("demo")
+    fake_containers.images[f"{_REPO}@{_D_NEW}"] = LocalImage(_PULLED, ())
+    fake_containers.images[f"{_REPO}@{_D_OLD}"] = LocalImage(_RUNNING, ())
+    overlay = {"web": f"{_REPO}@{_D_OLD}"}
+    rendered: list[str] = []
+
+    def inventory(project_dir, compose_files, project):
+        return DeployedInventory(project, {
+            "web": DeployedService("web", overlay["web"], False, True, ()),
+            "worker": DeployedService("worker", "demo-worker", True, True, ())})
+
+    def render(paths, manifest, component):
+        rendered.append(component)
+        overlay["web"] = f"{_REPO}@{_D_NEW}"
+    monkeypatch.setattr(security_scan_inputs, "load_deployed_inventory", inventory)
+    monkeypatch.setattr(security_scan_inputs, "prepare_compose_override", render)
+    return overlay, rendered
+
+
+def test_a_quarantined_scan_renders_the_approved_overlay_first(box, approved_new):
+    """Resume judges what the lift starts: the ledger's digest, rendered
+    under the scan's lock before the scan, not the stale overlay's."""
+    _, rendered = approved_new
+    scan = _scan(box)
+    assert rendered == ["cve-scan"]
+    assert box.scanned == [_PULLED, _BUILT] and scan.complete
+
+
+def test_a_quarantined_scan_refuses_an_overlay_that_will_not_match(box, approved_new,
+                                                                  monkeypatch):
+    from boxmunge.commands import security_scan_inputs
+    from boxmunge.commands.security_scan_inputs import ProjectScanError, identify, load_project_meta
+    _, rendered = approved_new
+    monkeypatch.setattr(security_scan_inputs, "prepare_compose_override",
+                        lambda paths, manifest, component: rendered.append(component))
+    with pytest.raises(ProjectScanError, match="would still not start the approved digests"):
+        identify(box, "demo", load_project_meta(box, "demo"))
+    assert box.scanned == []
+
+
 def test_monitor_stopped_project_scans_what_recover_would_start(box, fake_containers):
     write_state(box.project_health_state("demo"), {
         "status": "critical_stopped", "stopped_at": "2026-10-01T03:00:00+00:00",

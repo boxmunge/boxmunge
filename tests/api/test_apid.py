@@ -275,6 +275,7 @@ API_FRONTENDS = frozenset({
     "commands/action_call.py",  # runs observe actions for the CLI and MCP through the Invoker
     "commands/domains_cmd.py",  # domains / domain: domains.list and domain.lookup via action_call
     "commands/tls_log_cmd.py",  # tls-log: project.tls_log via action_call
+    "shell.py",  # refuses `job run` of a supervisor_only action (registry lookup only)
 })
 
 
