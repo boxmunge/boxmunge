@@ -3,12 +3,16 @@
 
 Root reads a project's files long after deploy validated them: timers and
 upgrades re-run `docker compose up` on compose.yml, `.env` and the
-generated overlays, deploy runs the manifest's pre_deploy command, and
-rollback reinstalls the kept releases. A container that could write any of
-those would hand root a compose file nobody validated (`privileged: true`,
-`/:/host`) on its next recreate. So a read-write bind mount may not be the
-project directory, be or contain one of those files, or lie inside one.
-Mounting them read-only is fine.
+generated overlays, deploy runs the manifest's pre_deploy command (and the
+scripts a git commit installs), and rollback reinstalls the kept releases.
+A container that could write any of those would hand root a compose file
+nobody validated (`privileged: true`, `/:/host`) on its next recreate. The
+backups directory is boxmunge's too: its snapshots and their temps are
+written and read there as deploy or root, by the system container's age
+among others, which sees all of /projects. So a read-write bind mount may
+not be the project directory, be or contain one of those entries, or lie
+inside one. Mounting them read-only is fine; data/ is the box-owned entry
+meant for a container to write.
 
 A container that can write the directory holding a bind source can swap
 that source for a symlink, and Docker follows it the next time the
@@ -29,6 +33,8 @@ off`: they protect the platform, not the container.
 from __future__ import annotations
 
 import os
+import shlex
+import stat
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -37,12 +43,63 @@ from boxmunge.compose_mounts import (
     file_entries, path_within, project_rel, service_bind_entries,
 )
 
-# Project entries boxmunge reads or runs, relative to the project directory.
+_READ_AS_ROOT = "a file boxmunge reads when it restarts the project as root"
+_PRE_DEPLOY = "the deploy.pre_deploy script, which deploy runs on the host on every deploy"
+
+# Project entries boxmunge reads, runs or writes, relative to the project
+# directory, each with why a container may not write it. Every box-owned
+# entry (bundle.BOX_OWNED_ENTRIES, BOXMUNGE_ENTRIES) but data/ is here.
 # repo/.git, not repo/: git runs hooks from it on the next deploy's fetch.
-CONTROL_ENTRIES: tuple[str, ...] = (
-    "compose.yml", "manifest.yml", ".env", "project.env", "secrets.env",
-    "compose.boxmunge.yml", "caddy.override.conf", "security", ".releases", "boxmunge-scripts", "repo/.git",
-)
+CONTROL_ENTRIES: dict[str, str] = {
+    **{name: _READ_AS_ROOT for name in (
+        "compose.yml", "manifest.yml", ".env", "project.env", "secrets.env",
+        "compose.boxmunge.yml", "caddy.override.conf", "security", ".releases",
+        "boxmunge-scripts", "repo/.git")},
+    # age (in the system container: deploy, all of /projects read-write, the
+    # backup key) reads and writes its temps here by name.
+    "backups": "the project's encrypted snapshots and their plaintext temps, which "
+               "boxmunge writes and restores from as deploy or root",
+    # commit_scripts copies it over boxmunge-scripts/ on every checkout.
+    "repo/boxmunge-scripts": "the commit's scripts, which every checkout installs as "
+                             "boxmunge-scripts/ for deploy to run",
+}
+# The directories among them: guarded by these rules, never content-hashed.
+CONTROL_DIRS = frozenset({"security", ".releases", "boxmunge-scripts", "repo/.git",
+                          "backups", "repo/boxmunge-scripts"})
+
+
+def pre_deploy_command(manifest: dict[str, Any]) -> str | None:
+    """The manifest's deploy.pre_deploy command, or None. Its type is
+    validate_manifest's to refuse (manifest_fields)."""
+    deploy = manifest.get("deploy")
+    hook = deploy.get("pre_deploy") if isinstance(deploy, dict) else None
+    return hook if isinstance(hook, str) else None
+
+
+def pre_deploy_files(hook: str | None, base_dir: Path) -> list[Path]:
+    """The project files deploy runs for a ``deploy.pre_deploy`` command
+    (run without a shell from the project directory): its program when that
+    is a relative path, and each relative argument naming an existing
+    non-directory under ``base_dir`` (`python3 tools/migrate.py`). A bare
+    program is looked up on PATH, and a directory argument (`./seed.sh data`)
+    is input, not code. Raises ValueError when shlex cannot split it."""
+    if not hook:
+        return []
+    files = []
+    for i, word in enumerate(shlex.split(hook)):
+        if word.startswith("-") or os.path.isabs(word):
+            continue
+        path = base_dir / word
+        if i == 0:
+            if "/" in word:
+                files.append(path)
+            continue
+        try:
+            if not stat.S_ISDIR(os.lstat(path).st_mode):
+                files.append(path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # not a project file: an ordinary argument
+    return files
 
 
 def _within(path: str, root: str) -> bool:
@@ -84,16 +141,20 @@ def service_binds(doc: dict[str, Any], base_dir: Path) -> list[tuple[str, str, s
     return binds
 
 
-def _protected(base_dir: Path, project_dir: Path, read_files: Iterable[Path]) -> set[str]:
-    protected: set[str] = set()
-    for entry in CONTROL_ENTRIES:
-        protected |= _project_rels(str(base_dir / entry), base_dir, project_dir)
-    for path in read_files:
-        protected |= _project_rels(str(path), base_dir, project_dir)
+def _protected(base_dir: Path, project_dir: Path, read_files: Iterable[Path],
+               run_files: Iterable[Path] = ()) -> dict[str, str]:
+    """Project-relative path of each protected entry, with why."""
+    protected: dict[str, str] = {}
+    for paths_why in ([(base_dir / e, why) for e, why in CONTROL_ENTRIES.items()],
+                      [(p, _READ_AS_ROOT) for p in read_files],
+                      [(p, _PRE_DEPLOY) for p in run_files]):
+        for path, why in paths_why:
+            for rel in _project_rels(str(path), base_dir, project_dir):
+                protected.setdefault(rel, why)
     return protected
 
 
-def _own_file_hit(src: str, rels: set[str], protected: set[str]) -> str | None:
+def _own_file_hit(src: str, rels: set[str], protected: dict[str, str]) -> str | None:
     hit = sorted(p for p in protected for rel in rels
                  if _within(p, rel) or _within(rel, p))
     return hit[0] if hit else None
@@ -101,7 +162,7 @@ def _own_file_hit(src: str, rels: set[str], protected: set[str]) -> str | None:
 
 def _bind_problems(
     binds: list[tuple[str, str, str, bool]], base_dir: Path, project_dir: Path,
-    protected: set[str],
+    protected: dict[str, str],
 ) -> list[str]:
     """`binds`: (user, what, absolute source, read-write), checked against
     the control files and for nesting inside each other."""
@@ -116,8 +177,8 @@ def _bind_problems(
             what = "the project directory" if "." in rels else src
             problems.append(
                 f"{user}: mounts {what} read-write, which would let the "
-                f"container rewrite {hit}, a file boxmunge reads when it "
-                f"restarts the project as root. Mount it read-only (append "
+                f"container rewrite {hit}, {protected[hit]}. Mount it "
+                f"read-only (append "
                 f"':ro'), and mount a data subdirectory such as ./data "
                 f"read-write instead."
             )
@@ -142,18 +203,19 @@ def _bind_problems(
 
 def own_file_problems(
     doc: dict[str, Any], base_dir: Path, project_dir: Path, read_files: Iterable[Path],
-    *, in_place: bool = False,
+    *, in_place: bool = False, run_files: Iterable[Path] = (),
 ) -> list[str]:
     """Every bind mount that would let a container change what boxmunge
     reads, or redirect another mount. `read_files` are the compose, include,
-    extends, env and label files the compose file makes Compose read.
+    extends, env and label files the compose file makes Compose read;
+    `run_files` the files deploy runs (pre_deploy_files).
 
     By default `base_dir` stands in for the project dir the release will be
     installed in (a bundle under intake). `in_place`: the model runs from
     `base_dir` where it is (staging, from the slot's release inside
     `.releases`), so every path is located where it really lies."""
     stand_in = project_dir if in_place else base_dir
-    protected = _protected(stand_in, project_dir, read_files)
+    protected = _protected(stand_in, project_dir, read_files, run_files)
     return _bind_problems(service_binds(doc, base_dir), stand_in, project_dir, protected)
 
 

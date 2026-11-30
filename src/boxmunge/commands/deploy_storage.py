@@ -4,6 +4,8 @@
 - A missing read-write bind source for a numeric non-root service, or any
   one on a remapped box (where container root cannot write a deploy-owned
   directory), is made through the helper and given to the service's user.
+  Never a box-owned entry (backups/, security/...) but data/, nor one inside
+  it: the validator refuses those mounts, and this does not rely on it.
   One inside a directory a container of the project mounts read-write is
   refused: that container could swap part of its path for a link. Its
   parents are made as deploy and walked free of links (bind_sources). On
@@ -22,6 +24,7 @@ import os
 from pathlib import Path
 
 from boxmunge.bind_sources import BindSourceError, project_rel, source_kind
+from boxmunge.bundle import BOX_OWNED_ENTRIES, BOXMUNGE_ENTRIES
 from boxmunge.commands.deploy_checks import service_mounts, volume_name, writable_by_a_container
 from boxmunge.data_helper import (
     compose_volume_labels, mkdir_under, run_helper, volume, volume_labels,
@@ -34,6 +37,9 @@ from boxmunge.release_target import ReleaseTarget, resolved_services
 from boxmunge.run_as import read_users
 from boxmunge.userns.offset import remap_offset
 
+# Project entries boxmunge owns: never made for, or chowned to, a service's
+# user. data/ is the one meant for the containers to write.
+_BOX_OWNED = (set(BOX_OWNED_ENTRIES) | set(BOXMUNGE_ENTRIES)) - {"data"}
 # Characters that `-v src:dst` would read as its own syntax.
 _V_SYNTAX = (":", ",")
 
@@ -51,6 +57,12 @@ def _bind_source(target: ReleaseTarget, paths: BoxPaths, source: str,
             f"link before the source is made. Mount it outside that directory, or stop "
             f"mounting {holder} read-write")
     rel = project_rel(source, project_dir)
+    top = rel.split("/")[0]
+    if top in _BOX_OWNED:
+        raise BindSourceError(
+            f"bind source {source} is {top}, boxmunge's own entry, which is never made "
+            f"for or given to a service's user; only data/ is the containers'. Mount a "
+            f"directory under ./data read-write instead")
     parent = os.path.dirname(rel)
     if parent:
         source_kind(project_dir, parent, create=True)

@@ -17,6 +17,7 @@ from boxmunge.compose import generate_staging_compose_override, load_user_compos
 from boxmunge.compose_mounts import (
     file_entries, has_env_substitution, path_within, project_rel,
 )
+from boxmunge.compose_own_files import pre_deploy_command
 from boxmunge.compose_validate import validate_user_compose
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.project_yaml import load_project_yaml
@@ -131,7 +132,8 @@ def validate_staging_base(paths: BoxPaths, project: str, manifest: dict[str, Any
         files_dir / STAGING_BASE, paths, project_name=project,
         off_services={svc for svc, _ in services_with_off_profile(manifest)},
         cve_policy=manifest.get("security"), manifest_services=manifest.get("services"),
-        user_entries=manifest.get(USER_ENTRIES), project_directory=release)
+        user_entries=manifest.get(USER_ENTRIES), project_directory=release,
+        pre_deploy=pre_deploy_command(manifest))
 
 
 def _refuse_shared(paths: BoxPaths, project: str, staging: dict[str, Any], release: Path,

@@ -22,7 +22,7 @@ from boxmunge import compose_references, compose_resolve
 from boxmunge.compose_images import image_warnings
 from boxmunge.compose_isolation import isolation_problems
 from boxmunge.compose_mounts import has_named_volume
-from boxmunge.compose_own_files import own_file_problems
+from boxmunge.compose_own_files import own_file_problems, pre_deploy_files
 from boxmunge.compose_service_rules import namespace_refusals, pull_policy_problem, service_findings
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
@@ -297,6 +297,7 @@ def validate_user_compose(
     user_entries: dict | None = None,
     project_directory: Path | None = None,
     lenient_values: bool = False,
+    pre_deploy: str | None = None,
 ) -> None:
     """Parse compose.yml and reject hostile keys.
 
@@ -331,6 +332,9 @@ def validate_user_compose(
 
     `lenient_values` (validate_manifest's): for an installed project, a
     `pull_policy` once accepted unchecked is a logged warning, not an error.
+
+    `pre_deploy`: the manifest's deploy.pre_deploy command. The project
+    files it runs may not be mounted read-write (compose_own_files).
 
     Raises ComposeSecurityError on the first hostile key in a non-off
     service, or if the file cannot be read, parsed, or resolved.
@@ -387,8 +391,14 @@ def validate_user_compose(
     isolation = isolation_problems(doc, project_name, base_dir, roots)
     isolation += compose_resolve.model_env_file_problems(doc, base_dir, roots, project_name)
     read_files += compose_resolve.model_env_files(doc, base_dir)
+    try:
+        run_files = pre_deploy_files(pre_deploy, base_dir)
+    except ValueError as e:
+        raise ComposeSecurityError(f"deploy.pre_deploy {pre_deploy!r} cannot be split "
+                                   f"into words: {e}") from e
     isolation += own_file_problems(doc, base_dir, paths.project_dir(project_name), read_files,
-                                   in_place=project_directory is not None)
+                                   in_place=project_directory is not None,
+                                   run_files=run_files)
     if isolation:
         raise ComposeSecurityError(isolation[0] + _profile_note(services, isolation[0]))
     remapped = _remapped(paths)

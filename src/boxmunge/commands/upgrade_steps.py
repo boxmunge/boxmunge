@@ -19,6 +19,7 @@ from boxmunge.commands.upgrade_offline import (
     PutBackError, UnreadableRecord, offline_exit, regenerate_offline, unreadable_record,
 )
 from boxmunge.compose import prepare_compose_override
+from boxmunge.compose_own_files import pre_deploy_command
 from boxmunge.compose_validate import validate_user_compose, ComposeSecurityError
 from boxmunge.user_entries import USER_ENTRIES
 from boxmunge.compose_guard import ComposeRefused, check_start, compose_up_checked
@@ -170,6 +171,7 @@ def compose_refusal(paths: BoxPaths, name: str, manifest: dict[str, Any]) -> str
             manifest_services=manifest.get("services"),
             user_entries=manifest.get(USER_ENTRIES),
             lenient_values=True,
+            pre_deploy=pre_deploy_command(manifest),
         )
     except ComposeSecurityError as e:
         return str(e)

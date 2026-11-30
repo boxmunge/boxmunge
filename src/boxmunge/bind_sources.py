@@ -27,7 +27,7 @@ from typing import Any, Iterable
 
 from boxmunge import compose_mounts
 from boxmunge.compose_mounts import bind_entries
-from boxmunge.compose_own_files import CONTROL_ENTRIES
+from boxmunge.compose_own_files import CONTROL_DIRS, CONTROL_ENTRIES
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.fs_nofollow import open_dir_beneath, open_regular_nofollow, read_text_nofollow
 
@@ -42,14 +42,14 @@ _KINDS = (DIR, FILE, SPECIAL)
 RECORD_VERSION = 2
 
 # CONTROL_ENTRIES that are files worth hashing. The directories among them
-# (security/, .releases/, boxmunge-scripts/, repo/.git) are guarded by the
-# bind-mount rules, not by content hashing. secrets.env is not hashed either:
-# `secrets set` rewrites it between deploys, and its values reach only the
-# containers' environments; the bind-mount rules keep containers off it.
+# (CONTROL_DIRS) are guarded by the bind-mount rules, not by content
+# hashing. secrets.env is not hashed either: `secrets set` rewrites it
+# between deploys, and its values reach only the containers' environments;
+# the bind-mount rules keep containers off it.
 _UNHASHED = frozenset({"secrets.env"})
 _CONTROL_FILES = tuple(
     e for e in CONTROL_ENTRIES
-    if e not in ("security", ".releases", "boxmunge-scripts", "repo/.git") and e not in _UNHASHED
+    if e not in CONTROL_DIRS and e not in _UNHASHED
 )
 OVERLAY = "compose.boxmunge.yml"
 # Hashing streams, which bounds memory but not time: a control file larger

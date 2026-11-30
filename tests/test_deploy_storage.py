@@ -104,3 +104,16 @@ def test_a_source_inside_a_containers_rw_bind_is_refused(paths, monkeypatch) -> 
     with pytest.raises(BindSourceError, match="mounts read-write"):
         ds.prepare_storage(paths, target)
     assert calls == []
+
+
+@pytest.mark.parametrize("rel", ["backups", "backups/exports", "security", "repo/x"])
+def test_a_box_owned_entry_is_never_made_for_a_service_user(paths, monkeypatch, rel) -> None:
+    """Only data/ is the container's: backups/ given to the service user
+    would let it steer the system container's age (audit FILES-01)."""
+    project_dir = paths.project_dir("shop")
+    target, calls = _setup(paths, monkeypatch, volumes=[
+        {"type": "bind", "source": str(project_dir / rel), "target": "/u"}])
+    with pytest.raises(BindSourceError, match=rf"{rel.split('/')[0]}.*boxmunge's own"):
+        ds.prepare_storage(paths, target)
+    assert calls == []
+    assert not (project_dir / rel.split("/")[0]).exists()

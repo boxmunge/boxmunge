@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from boxmunge.bundle import check_bundle_contents, extract_bundle
+from boxmunge.compose_own_files import pre_deploy_command
 from boxmunge.compose_validate import ComposeSecurityError, validate_user_compose
 from boxmunge.identity import check_project_identity
 from boxmunge.log import log_error
@@ -162,6 +163,7 @@ def check_release_compose(tree: Path, project_name: str, paths: BoxPaths,
         manifest_services=manifest.get("services"),
         user_entries=manifest.get(USER_ENTRIES),
         lenient_values=lenient_values,
+        pre_deploy=pre_deploy_command(manifest),
     )
 
 
