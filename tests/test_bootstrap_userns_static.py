@@ -1,5 +1,6 @@
 """init-host remaps before Docker's first start, and shrinks."""
 from pathlib import Path
+from tests.test_file_length import HARD_LIMIT
 
 BOOT = Path(__file__).resolve().parents[1] / "bootstrap"
 INSTALL_DOCKER = "apt-get install -y -qq docker-ce"
@@ -16,7 +17,7 @@ def test_init_host_sources_userns_before_installing_docker() -> None:
     assert "cat > /etc/docker/daemon.json" not in text
     assert text.index("userns_verify") > text.index("systemctl restart docker")
     assert text.index("userns_record") > text.index('cat > "${BOXMUNGE_ROOT}/config/boxmunge.yml"')
-    assert len(text.splitlines()) < 500
+    assert len(text.splitlines()) <= HARD_LIMIT
 
 
 def test_userns_refusals_come_before_init_host_changes_anything() -> None:
