@@ -440,6 +440,20 @@
    ],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-project-cooldown-only-lengthens",
+   "scope": "project",
+   "when": "before",
+   "kind": "required",
+   "title": "A project's security.cooldown_hours may only lengthen the host's cooldown",
+   "change": "A project manifest's security.cooldown_hours now applies only when it is longer than the host's (security.cooldown_hours in /opt/boxmunge/config/boxmunge.yml, 24 unless the operator changed it). Shortening the cooldown, or turning it off with 0, is the operator's, in the host config. A deploy, stage or promote of a manifest with a lower value is refused, naming both values, and validate reports it. A release already installed with a lower value keeps running, but the nightly container-update uses the host's cooldown and status and supply-chain print a WARNING that the project's value is ignored.\nFor each project, check manifest.yml: if security.cooldown_hours is set below the host's value, remove it (or raise it to the host's value or more), rebundle and deploy. If the project really needs a shorter cooldown, ask the operator to lower the host value instead.",
+   "verify": "'validate <project>' reports no security.cooldown_hours error, and 'supply-chain <project>' prints no 'security.cooldown_hours ... is ignored' WARNING.",
+   "files": [
+    "manifest.yml"
+   ],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }
