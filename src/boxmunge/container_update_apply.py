@@ -16,7 +16,10 @@ recreated on; with leave_broken the target stays on the new digests. A
 healthy run, a finished rollback, or a failure that recreated nothing
 removes the record. Anything that stops the run between the approval and
 its end (SIGTERM, an exception) leaves it, and the next container-update of
-the target restores from it (resolve_interrupted).
+the target restores from it (undo_interrupted), except what a newer
+approval has superseded. A kill while leave_broken records its failure
+leaves the record too, so the next run rolls back to the previous
+approval: the safe side, not leave_broken's.
 
 When every changed service runs an autofix patch (image_pins), nothing is
 recreated: the approval is recorded, and the nightly autofix's upstream
@@ -272,19 +275,56 @@ def _undo(paths: BoxPaths, target: UpdateTarget, record: InFlight, *,
     return []
 
 
-def resolve_interrupted(paths: BoxPaths, target: UpdateTarget, record: InFlight) -> str:
-    """Restore the previous approvals of an update that was interrupted,
-    render and recreate on them, and remove the record. Returns what was
-    restored. Raises (the record stays) when that fails."""
-    _restore_ledger(paths, record, failed=False)
-    render(paths, target)
-    recreate(paths, target)
-    clear_inflight(paths, target.name)
-    restored = ", ".join(
-        f"{svc} {p.approved.digest if p.approved else 'its tag (not yet identified)'}"
-        for svc, p in sorted(record.services.items()))
-    return (f"an update of {target.name} was interrupted at {to_z(record.started_at)}; "
-            f"restored {restored}")
+@dataclass(frozen=True)
+class Undo:
+    """What undo_interrupted put back (`restored`, one text per service),
+    what it left because a newer approval superseded it (`superseded`),
+    and, for each service restored to not yet identified, the tag and the
+    image ID it must still name (`tags`)."""
+
+    restored: tuple[str, ...]
+    superseded: tuple[str, ...]
+    tags: tuple[tuple[str, str, str | None], ...]
+
+
+def undo_interrupted(paths: BoxPaths, record: InFlight) -> Undo:
+    """Put back, under the ledger lock, the previous approval of each
+    service the interrupted update left as it left it: still approved at
+    the digest it applied, at the time it started (or already restored by
+    its rollback). A service gone from the ledger, or approved since (a
+    deploy, a decision), is superseded and left alone: a stale record never
+    overwrites a newer approval. With nothing restored the record goes."""
+    restored: list[str] = []
+    superseded: list[str] = []
+    tags: list[tuple[str, str, str | None]] = []
+
+    def restore(ledger: Ledger) -> Ledger:
+        restored.clear(), superseded.clear(), tags.clear()
+        services = dict(ledger.services)
+        for svc, p in sorted(record.services.items()):
+            cur = services.get(svc)
+            ours = cur is not None and cur.approved is not None and \
+                cur.approved.digest == p.digest and cur.approved.at == record.started_at
+            rolled_back = cur is not None and cur.approved == p.approved
+            if not (ours or rolled_back):
+                why = ("it is gone from the ledger" if cur is None
+                       else "it is not yet identified now" if cur.approved is None
+                       else f"superseded by {cur.approved.how} at {to_z(cur.approved.at)}")
+                superseded.append(f"{svc}: {why}; nothing restored")
+                continue
+            assert cur is not None
+            entry = replace(cur, approved=p.approved, image_id=p.image_id,
+                            last_failed=p.last_failed)
+            services[svc] = fail(entry, p.digest) if p.failed else entry
+            if p.approved is None:
+                tags.append((svc, cur.ref, p.image_id))
+            restored.append(f"{svc} "
+                            f"{p.approved.digest if p.approved else 'its tag (not yet identified)'}")
+        return replace(ledger, services=services)
+    update_ledger(paths, record.target, restore)
+    if not restored:
+        clear_inflight(paths, record.target)
+    return Undo(tuple(restored), tuple(superseded), tuple(tags))
 
 
 def render(paths: BoxPaths, target: UpdateTarget) -> None:

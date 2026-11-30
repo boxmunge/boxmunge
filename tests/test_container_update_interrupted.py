@@ -102,3 +102,102 @@ class TestInterrupted:
         fake_containers.run("myapp", "web", image_id(4))
         cu.update_target_locked(paths, _project_target(paths))
         assert len(pushes) == 2          # a new episode
+
+    @staticmethod
+    def _interrupt(paths, myapp, monkeypatch, target):
+        real_wait = cua.wait_healthy
+
+        def interrupt(*a, **k):
+            raise KeyboardInterrupt
+        monkeypatch.setattr(cua, "wait_healthy", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            cu.update_target_locked(paths, target)
+        monkeypatch.setattr(cua, "wait_healthy", real_wait)
+
+    def test_a_deploy_after_the_interruption_supersedes_the_record(
+            self, paths, myapp, monkeypatch, fake_containers):
+        """Review N1: a stale record never overwrites a newer approval."""
+        from datetime import timedelta
+
+        from boxmunge.supply_chain.inflight import read_inflight
+        from boxmunge.supply_chain.ledger import approve, update_ledger
+        from tests.container_update_fakes import T0
+        myapp.publish(WEB_REF, 2)
+        target = _project_target(paths, hours=0)
+        self._interrupt(paths, myapp, monkeypatch, target)
+        # The deploy that follows approves D5 and runs it.
+        repo5 = f"docker.io/library/nginx@{digest(5)}"
+        myapp.store[repo5] = image_id(5)
+        update_ledger(paths, "myapp", lambda ledger: ledger.__class__(
+            ledger.target, {**ledger.services, "web": approve(
+                ledger.services["web"], digest(5), "deploy", T0 + timedelta(hours=1),
+                image_id(5))}, ledger.bases))
+        fake_containers.remove("myapp")
+        fake_containers.run("myapp", "web", image_id(5), health="healthy")
+        result = cu.update_target_locked(paths, target)
+        assert not (result["reason"] or "").startswith("interrupted"), result["reason"]
+        assert _ledger(paths).approved.digest == digest(5)
+        assert read_inflight(paths, "myapp") is None
+
+    def test_a_service_removed_since_clears_the_record_without_a_failure_loop(
+            self, paths, myapp, monkeypatch):
+        from boxmunge.supply_chain.inflight import read_inflight
+        from boxmunge.supply_chain.ledger import update_ledger
+        myapp.publish(WEB_REF, 2)
+        target = _project_target(paths, hours=0)
+        self._interrupt(paths, myapp, monkeypatch, target)
+        update_ledger(paths, "myapp", lambda ledger: ledger.__class__(ledger.target, {}, {}))
+        first = cu.update_target_locked(paths, target)
+        assert not (first["reason"] or "").startswith("interrupted")
+        assert read_inflight(paths, "myapp") is None
+        second = cu.update_target_locked(paths, target)
+        assert not (second["reason"] or "").startswith("interrupted")
+
+    def test_an_unhealthy_restore_is_reported(self, paths, myapp, monkeypatch):
+        from boxmunge.supply_chain.inflight import read_inflight
+        myapp.publish(WEB_REF, 2)
+        target = _project_target(paths, hours=0)
+        self._interrupt(paths, myapp, monkeypatch, target)
+        myapp.health[image_id(1)] = "unhealthy"
+        result = cu.update_target_locked(paths, target)
+        assert result["reason"].startswith("interrupted: ")
+        assert "did not come back healthy: unhealthy: web" in result["reason"]
+        assert read_inflight(paths, "myapp") is None   # ledger and containers agree
+
+    def test_a_not_yet_identified_service_is_restored_to_its_tag_without_a_pull(
+            self, paths, myapp, monkeypatch):
+        from boxmunge.supply_chain.inflight import read_inflight
+        from boxmunge.supply_chain.ledger import Ledger, update_ledger
+        update_ledger(paths, "myapp", lambda _: Ledger("myapp", {}, {}))
+        myapp.publish(WEB_REF, 2)
+        monkeypatch.setattr(cua, "pull_by_digest",   # the identifying pull finds another image
+                            lambda ref: myapp.store.setdefault(ref, image_id(2)))
+        monkeypatch.setattr("boxmunge.container_update.pull_by_digest",
+                            lambda ref: image_id(2))
+        target = _project_target(paths, hours=0)
+        self._interrupt(paths, myapp, monkeypatch, target)
+        pulls = len(myapp.pulls())
+        result = cu.update_target_locked(paths, target)
+        assert result["reason"].startswith("interrupted: ")
+        assert "its tag (not yet identified)" in result["reason"]
+        assert len(myapp.pulls()) == pulls
+        assert _ledger(paths).approved is None
+        assert myapp.running() == {"web": image_id(1)}
+        assert read_inflight(paths, "myapp") is None
+
+    def test_a_tag_that_moved_is_not_restored_to(self, paths, myapp, monkeypatch):
+        from boxmunge.supply_chain.inflight import read_inflight
+        from boxmunge.supply_chain.ledger import Ledger, update_ledger
+        update_ledger(paths, "myapp", lambda _: Ledger("myapp", {}, {}))
+        myapp.publish(WEB_REF, 2)
+        monkeypatch.setattr("boxmunge.container_update.pull_by_digest",
+                            lambda ref: image_id(2))
+        monkeypatch.setattr(cua, "pull_by_digest",
+                            lambda ref: myapp.store.setdefault(ref, image_id(2)))
+        target = _project_target(paths, hours=0)
+        self._interrupt(paths, myapp, monkeypatch, target)
+        myapp.store[WEB_REF] = image_id(3)   # something moved the tag
+        result = cu.update_target_locked(paths, target)
+        assert "could not be put back" in result["reason"]
+        assert "no longer names the image it ran" in result["reason"]
+        assert read_inflight(paths, "myapp") is not None

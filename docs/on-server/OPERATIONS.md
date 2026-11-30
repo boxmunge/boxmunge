@@ -682,9 +682,16 @@ replaces. A healthy run or a finished rollback removes it. If the run is killed 
 in between (a SIGTERM during the health wait, say), the record stays, and the
 `container-updates` health check says "an update of <target> was interrupted at <time>". The
 next `container-update` of that target puts the previous approvals back, renders and recreates
-on them before anything else, keeps a digest's failure if its health check had already failed,
-and reports `interrupted: ... restored <digest>` (never as digest drift). That run changes
-nothing more; the following night's run goes on as usual.
+on them (from local images; nothing is pulled) and waits for health, before anything else. It
+keeps a digest's failure if its health check had already failed, and reports `interrupted: ...
+restored <digest>` (never as digest drift), adding when the restored images did not come back
+healthy. That run changes nothing more; the following night's run goes on as usual. A service a
+deploy, promote or decision approved since, or one no longer in the ledger, is left as it is
+("superseded by deploy at <time>; nothing restored"): a stale record never overwrites a newer
+approval, and one with nothing left to restore is simply removed. A run killed while
+`leave_broken` was recording a failure is rolled back by the next run, the safe side. A service
+that was not yet identified goes back to its tag, which must still name the image it ran;
+otherwise the run fails with the redeploy command.
 
 A service pinned with a supply-chain pin is not moved: its newer digest is listed as pending. A
 service running an autofix patch keeps running its patch: its upstream digest is approved (when

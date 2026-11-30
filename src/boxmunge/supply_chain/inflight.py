@@ -12,7 +12,8 @@ A record still there means the run was killed or interrupted (SIGTERM,
 an exception) between the approval and its end: the ledger may approve a
 digest the containers do not run, or one that never passed its health
 check. The next container-update of the target puts the previous approvals
-back, renders and recreates on them, and reports the interrupted update;
+back (each one a newer approval has not superseded), renders, recreates
+on them and waits for health, and reports the interrupted update;
 the `container-updates` health check shows the record until then. A
 service whose new digest had already failed its health check (`failed`)
 keeps that failure.
@@ -104,7 +105,7 @@ def write_inflight(paths: BoxPaths, record: InFlight) -> None:
                               "failed": p.failed}
                         for svc, p in sorted(record.services.items())}}
     path = paths.supply_chain_inflight(record.target)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # atomic_write_text makes inflight/ deploy-owned (mkdir_p_deploy).
     atomic_write_text(path, json.dumps(doc, indent=1) + "\n", 0o640, refuse_link=True)
 
 

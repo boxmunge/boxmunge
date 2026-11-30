@@ -32,10 +32,10 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge import docker_containers
 from boxmunge.commands.health_state import is_monitor_stopped
-from boxmunge.container_recreate import managed
+from boxmunge.container_recreate import managed, wait_healthy
 from boxmunge.container_update_apply import (
-    COMPONENT, UpdateContext, apply_changes, approved_digests, fail_result, no_change, render,
-    resolve_interrupted, restore_command,
+    COMPONENT, Undo, UpdateContext, apply_changes, approved_digests, fail_result, no_change,
+    recreate, render, restore_command, undo_interrupted,
 )
 from boxmunge.container_update_targets import TargetStateError, UpdateTarget, read_target_state
 from boxmunge.deployed_inventory import (
@@ -54,7 +54,7 @@ from boxmunge.supply_chain.gate import (
     PullError, Running, Step, StepKind, blocking, no_publishers_trusted, plan_target,
     pull_by_digest, to_apply,
 )
-from boxmunge.supply_chain.inflight import read_inflight
+from boxmunge.supply_chain.inflight import clear_inflight, read_inflight
 from boxmunge.supply_chain.ledger import How, Ledger, read_ledger, update_ledger
 from boxmunge.supply_chain.nightly_notice import drift_message
 from boxmunge.supply_chain.timestamps import to_z
@@ -267,26 +267,54 @@ def apply_digests(paths: BoxPaths, target: UpdateTarget, digests: Mapping[str, s
 
 def _resolve_leftover(paths: BoxPaths, target: UpdateTarget,
                       result: dict[str, Any]) -> dict[str, Any] | None:
-    """An earlier update of the target left its in-flight record: put the
-    previous approvals back and recreate on them (container_update_apply).
-    The run then changes nothing more; its result reports what happened.
-    None when there is no record."""
+    """An earlier update of the target left its in-flight record: put back
+    the previous approvals no newer approval has superseded, render,
+    recreate on them (local images only: nothing is pulled) and wait for
+    health. The run then changes nothing more; its result reports what
+    happened. None when there is no record, or when everything in it was
+    superseded (the record goes and the run carries on)."""
     try:
         record = read_inflight(paths, target.name)
     except StateError as e:
         return fail_result(paths, target, result, f"interrupted: {e}")
     if record is None:
         return None
+    when = f"an update of {target.name} was interrupted at {to_z(record.started_at)}"
     try:
-        text = resolve_interrupted(paths, target, record)
+        undo = undo_interrupted(paths, record)
+        if not undo.restored:
+            log_warning(_COMPONENT, f"{when}; " + "; ".join(undo.superseded), paths,
+                        project=target.name)
+            return None
+        _check_tags(undo)
+        render(paths, target)
+        ctx = target_context(paths, target)
+        recreate(paths, target)
+        healthy, unhealthy = wait_healthy(target.name, list(ctx.services), ctx.one_shots)
+        clear_inflight(paths, target.name)
     except Exception as e:  # noqa: BLE001 — reported; the record stays for the next run
         return fail_result(paths, target, result, (
-            f"interrupted: an update of {target.name} was interrupted at "
-            f"{to_z(record.started_at)}, and its previous approvals could not be put back "
+            f"interrupted: {when}, and its previous approvals could not be put back "
             f"({type(e).__name__}: {e}). Run `{restore_command(paths, target)}`"))
+    text = f"{when}; restored {', '.join(undo.restored)}"
+    if undo.superseded:
+        text += "; " + "; ".join(undo.superseded)
+    if not healthy:
+        text += f", but it did not come back healthy: unhealthy: {','.join(unhealthy)}"
     log_warning(_COMPONENT, text, paths, project=target.name)
     result["recreated"] = True
+    result["previous_digests"] = approved_digests(ctx.ledger, ctx.services)
     return fail_result(paths, target, result, f"interrupted: {text}")
+
+
+def _check_tags(undo: Undo) -> None:
+    """A service restored to not yet identified runs its tag again, which
+    must still name the image it ran: nothing is pulled to make it so."""
+    for svc, ref, image_id in undo.tags:
+        image = docker_containers.local_image(ref)
+        if image is None or image.image_id != image_id:
+            raise StateError(f"{svc} was not yet identified before the interrupted update, "
+                             f"and {ref} no longer names the image it ran ({image_id}) here")
 
 
 def _push_drift(paths: BoxPaths, target: UpdateTarget, result: dict[str, Any],
