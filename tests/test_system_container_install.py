@@ -160,20 +160,33 @@ def _function_body(name: str) -> str:
     return m.group(0)
 
 
-def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0) -> subprocess.CompletedProcess:
+def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
+            seed_rc: int = 0, caddy_exists: bool = True,
+            link_active: bool = True) -> subprocess.CompletedProcess:
     """Run the Caddy and boxmunge-system steps, a stand-in for the rest of
     the install, and the final check, as install.sh orders them. The Caddy
-    container exists; its `up` exits <caddy_rc>."""
+    container exists (unless not <caddy_exists>); its `up` exits <caddy_rc>.
+    Slot a is live; each slot's boxmunge-server logs its call to `calls`
+    beside docker's, and exits <seed_rc>."""
     (tmp / "bootstrap").mkdir()
     (tmp / "bootstrap" / "system-container.sh").write_text(f"exit {script_rc}\n")
-    shutil.copy(REPO / "bootstrap" / "installer-fingerprint.sh", tmp / "bootstrap")
+    for name in ("installer-fingerprint.sh", "release-venv.sh"):
+        shutil.copy(REPO / "bootstrap" / name, tmp / "bootstrap")
     (tmp / "caddy").mkdir()
     (tmp / "caddy" / "compose.yml").write_text("services: {}\n")
     (tmp / "root" / "caddy").mkdir(parents=True)
+    calls = tmp / "calls"
+    for slot in "ab":
+        (tmp / "root" / f"env-{slot}" / "bin").mkdir(parents=True)
+        _stub(tmp / "root" / f"env-{slot}" / "bin" / "boxmunge-server",
+              f'echo "env-{slot} $*" >> {calls}\nexit {seed_rc}\n')
+    if link_active:
+        (tmp / "root" / "env-active").symlink_to(tmp / "root" / "env-a")
     stubs = tmp / "stubs"
     stubs.mkdir()
     _stub(stubs / "chown", "exit 0\n")
-    _stub(stubs / "docker", f'[ "$1" = inspect ] && exit 0\nexit {caddy_rc}\n')
+    _stub(stubs / "docker", f'[ "$1" = inspect ] && exit {0 if caddy_exists else 1}\n'
+                            f'echo "docker $*" >> {calls}\nexit {caddy_rc}\n')
     fingerprint = tmp / "root" / "upgrade-root" / "installer.sha256"
     fingerprint.parent.mkdir(parents=True, mode=0o700)
     fingerprint.write_text("0" * 64 + "\n")
@@ -183,6 +196,8 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0) -> 
         f"SCRIPT_DIR={tmp}\nBOXMUNGE_ROOT={tmp / 'root'}\nFROM_UPGRADE_SHIM={from_shim}\n"
         'INCOMPLETE=""\n'
         f'SYSTEM_REBUILD="{REBUILD}"\n'
+        'source "${SCRIPT_DIR}/bootstrap/release-venv.sh"\n'
+        + CADDY_UP_LINE.search(INSTALL_SH).group(0)
         + _function_body("note_incomplete")
         + _function_body("refresh_caddy")
         + _function_body("refresh_system_container")
@@ -194,6 +209,7 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0) -> 
 
 
 REBUILD = "sudo docker compose -f /opt/boxmunge/system/compose.yml up -d --build"
+CADDY_UP_LINE = re.compile(r'^CADDY_UP=".*"\n', re.M)
 
 
 def _fingerprint_kept(tmp: Path) -> bool:
@@ -238,7 +254,7 @@ def test_a_failed_caddy_start_is_noted_not_fatal_at_once(tmp_path: Path, from_sh
     assert "rest of the install" in proc.stdout
     assert proc.returncode == (0 if from_shim else 1), proc.stderr
     assert "Caddy was not started from the new caddy/compose.yml" in proc.stderr
-    assert "caddy/compose.yml up -d" in proc.stderr
+    assert "caddy/compose.yml -f " in proc.stderr and "caddy/compose.override.yml up -d" in proc.stderr
     assert not _fingerprint_kept(tmp_path)
 
 
@@ -268,3 +284,55 @@ def test_an_incomplete_run_leaves_the_installer_fingerprint_unrecorded() -> None
 
 
 INSTALLER_WRITE = re.compile(r'^\s*BOXMUNGE_ROOT=\S+ bash "\$\{SCRIPT_DIR\}/bootstrap/installer-fingerprint\.sh" record ', re.M)
+
+
+# --- Caddy runs its approved digest (supply_chain.caddy_digest) ---------------
+
+@pytest.mark.parametrize(("from_shim", "slot"), [(0, "a"), (1, "b")])
+def test_caddy_is_seeded_by_this_release_then_started_from_both_files(
+        tmp_path: Path, from_shim: int, slot: str) -> None:
+    """Under the shim env-active is still the previous release: the seed is
+    the standby slot's, this release's."""
+    proc = _policy(tmp_path, from_shim=from_shim, script_rc=0)
+    assert proc.returncode == 0, proc.stderr
+    root = tmp_path / "root"
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        f"env-{slot} _supply-chain-caddy-seed {tmp_path}/caddy/floor/compose.yml",
+        f"docker compose -f {root}/caddy/compose.yml -f {root}/caddy/compose.override.yml up -d",
+    ]
+
+
+@pytest.mark.parametrize("from_shim", [0, 1])
+def test_a_failed_seed_fails_the_install_before_caddy_starts(tmp_path: Path, from_shim: int) -> None:
+    """Started without its override, Caddy would run whatever its tag names now."""
+    proc = _policy(tmp_path, from_shim=from_shim, script_rc=0, seed_rc=1)
+    assert proc.returncode != 0
+    assert "rest of the install" not in proc.stdout
+    assert "Caddy was not seeded; it keeps running its current image" in proc.stderr
+    assert "docker compose" not in (tmp_path / "calls").read_text()
+
+
+def test_an_unknown_live_slot_fails_before_the_seed(tmp_path: Path) -> None:
+    (tmp_path / "root").mkdir()
+    (tmp_path / "root" / "env-active").symlink_to(tmp_path / "elsewhere")
+    proc = _policy(tmp_path, from_shim=1, script_rc=0, link_active=False)
+    assert proc.returncode != 0
+    assert "not env-a or env-b" in proc.stderr
+    assert "Caddy was not seeded; it keeps running its current image" in proc.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+def test_with_no_caddy_container_the_override_is_still_written(tmp_path: Path) -> None:
+    proc = _policy(tmp_path, from_shim=0, script_rc=0, caddy_exists=False)
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        f"env-a _supply-chain-caddy-seed {tmp_path}/caddy/floor/compose.yml"]
+
+
+def test_caddy_is_refreshed_once_the_package_is_installed() -> None:
+    """The seed is this release's code: on a re-run by hand env-active has it
+    only after the pip install. CrowdSec is checked after the restart."""
+    pip = INSTALL_SH.index('--no-build-isolation "${SCRIPT_DIR}"')
+    refresh = INSTALL_SH.index("\nrefresh_caddy\n")
+    crowdsec = INSTALL_SH.index('bootstrap/crowdsec-acquis.sh"')
+    assert pip < refresh < crowdsec

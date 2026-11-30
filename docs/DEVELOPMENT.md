@@ -121,7 +121,7 @@ MCP still keep their own tables, so adding a command means touching several plac
 | `/opt/boxmunge/upgrade-state/` | root:deploy | active venv slot, probation, blocklist |
 | `/opt/boxmunge/logs/boxmunge.log` | deploy, group-writable | structured JSON-lines operational log, written by root and deploy |
 | `/opt/boxmunge/logs/audit.jsonl` | deploy, 0640, append-only (+a) | the action audit log, one JSON object per line. Root seals it at install (`_audit-seal`) and rotates it monthly to `audit.jsonl.<YYYY-MM-DD>` (12 kept, each append-only); on a host that cannot set the attribute, root's `upgrade-root/audit-append-unsupported` says why, and `upgrade-root/audit-rotating` marks a rotation in progress |
-| `/opt/boxmunge/caddy/` | root:deploy | Caddyfile and generated `sites/*.conf` |
+| `/opt/boxmunge/caddy/` | root:deploy | Caddyfile, generated `sites/*.conf`, `compose.yml` (Caddy's tag) and generated `compose.override.yml` (its approved digest, root:deploy 0640: `supply_chain.caddy_digest`) |
 
 `src/boxmunge/paths.py` is the source of truth for every path.
 

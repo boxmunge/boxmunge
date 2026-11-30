@@ -237,46 +237,6 @@ note_incomplete() {
     echo "WARNING: $*" >&2
 }
 
-# Refresh system Caddy compose so existing installs pick up new mounts
-# (e.g., the v0.4 maintenance bind-mount). Compose recreates Caddy only when
-# its definition changed; asking every time also finishes a recreate that an
-# earlier run copied the file for but did not get to.
-# A failed `up` (a transient pull of the pinned image, say) is noted.
-refresh_caddy() {
-    [[ -f "${SCRIPT_DIR}/caddy/compose.yml" ]] || return 0
-    cp "${SCRIPT_DIR}/caddy/compose.yml" "${BOXMUNGE_ROOT}/caddy/compose.yml"
-    chown root:deploy "${BOXMUNGE_ROOT}/caddy/compose.yml"
-    chmod 640 "${BOXMUNGE_ROOT}/caddy/compose.yml"
-    docker inspect boxmunge-caddy >/dev/null 2>&1 || return 0
-    docker compose -f "${BOXMUNGE_ROOT}/caddy/compose.yml" up -d && return 0
-    note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); the" \
-        "previous container, if any, keeps running. Start it as supervisor once the cause is" \
-        "fixed: sudo docker compose -f ${BOXMUNGE_ROOT}/caddy/compose.yml up -d"
-}
-refresh_caddy
-
-# Let's Encrypt as Caddy's only certificate issuer (no ZeroSSL fallback): see
-# the script. A Caddyfile it cannot rewrite is noted with the line to add.
-refresh_caddy_issuer() {
-    local rc=0
-    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-issuer.sh" || rc=$?
-    case "${rc}" in
-        0) ;;
-        3) note_incomplete "${BOXMUNGE_ROOT}/caddy/Caddyfile was not changed (see above): add" \
-               "'cert_issuer acme' to its global options block and reload Caddy" ;;
-        *) note_incomplete "Caddy's issuer setting was not applied (see above); fix the cause" \
-               "and run install.sh again" ;;
-    esac
-}
-refresh_caddy_issuer
-
-# CrowdSec reads Caddy's stdout through Docker; verified after the restart.
-if command -v cscli >/dev/null 2>&1; then
-    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"
-else
-    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log"
-fi
-
 # rclone config for off-site backup-sync. Mounted read-only into the
 # boxmunge-system container at /config/rclone (a directory mount, so editing
 # rclone.conf in place is seen without recreating the container). An empty
@@ -328,6 +288,67 @@ fi
 # pip install as root leaves root-owned build artifacts in the source directory.
 # Clean them up so the deploy user can rm the extraction dir on future upgrades.
 rm -rf "${SCRIPT_DIR}/build" "${SCRIPT_DIR}/src/"*.egg-info
+
+# Refresh system Caddy compose so existing installs pick up new mounts
+# (e.g., the v0.4 maintenance bind-mount). Compose recreates Caddy only when
+# its definition changed; asking every time also finishes a recreate that an
+# earlier run copied the file for but did not get to.
+# Caddy runs the digest this box approved, from caddy/compose.override.yml
+# (supply_chain.caddy_digest). The seed writes it, with this release's code
+# (bootstrap/release-venv.sh), so it runs once the package is installed:
+# with nothing approved yet it approves the release floor
+# (caddy/floor/compose.yml); an upgraded box keeps the digest it runs. A
+# seed that fails (an unreadable ledger, say) fails the install, since Caddy
+# would start on whatever its tag names now. A failed `up` (a transient
+# pull of the approved digest, say) is noted.
+# shellcheck source=bootstrap/release-venv.sh
+source "${SCRIPT_DIR}/bootstrap/release-venv.sh"
+CADDY_UP="docker compose -f ${BOXMUNGE_ROOT}/caddy/compose.yml -f ${BOXMUNGE_ROOT}/caddy/compose.override.yml up -d"
+refresh_caddy() {
+    local venv
+    [[ -f "${SCRIPT_DIR}/caddy/compose.yml" ]] || return 0
+    cp "${SCRIPT_DIR}/caddy/compose.yml" "${BOXMUNGE_ROOT}/caddy/compose.yml"
+    chown root:deploy "${BOXMUNGE_ROOT}/caddy/compose.yml"
+    chmod 640 "${BOXMUNGE_ROOT}/caddy/compose.yml"
+    if ! venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \
+        || ! "${venv}/bin/boxmunge-server" _supply-chain-caddy-seed "${SCRIPT_DIR}/caddy/floor/compose.yml"; then
+        echo "ERROR: Caddy was not seeded; it keeps running its current image (see above)" >&2
+        exit 1
+    fi
+    docker inspect boxmunge-caddy >/dev/null 2>&1 || return 0
+    ${CADDY_UP} && return 0
+    note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); the" \
+        "previous container, if any, keeps running. Start it as supervisor once the cause is" \
+        "fixed: sudo ${CADDY_UP}"
+}
+refresh_caddy
+
+# Let's Encrypt as Caddy's only certificate issuer (no ZeroSSL fallback): see
+# the script. A Caddyfile it cannot rewrite is noted with the line to add.
+# After refresh_caddy on purpose: a recreate starts Caddy on the Caddyfile as
+# it was, and the issuer change then arrives by reload, so a host holding a
+# ZeroSSL certificate keeps serving it (it is listed, alerted 14 days before
+# expiry and shown in caddy-status) rather than losing it mid-upgrade when its
+# DNS or CAA do not yet allow Let's Encrypt.
+refresh_caddy_issuer() {
+    local rc=0
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-issuer.sh" || rc=$?
+    case "${rc}" in
+        0) ;;
+        3) note_incomplete "${BOXMUNGE_ROOT}/caddy/Caddyfile was not changed (see above): add" \
+               "'cert_issuer acme' to its global options block and reload Caddy" ;;
+        *) note_incomplete "Caddy's issuer setting was not applied (see above); fix the cause" \
+               "and run install.sh again" ;;
+    esac
+}
+refresh_caddy_issuer
+
+# CrowdSec reads Caddy's stdout through Docker; verified after the restart.
+if command -v cscli >/dev/null 2>&1; then
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"
+else
+    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log"
+fi
 
 # ---------------------------------------------------------------------------
 # CLI wrappers (use env-active, not a fixed venv path)

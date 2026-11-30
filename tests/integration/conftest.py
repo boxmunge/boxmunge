@@ -6,6 +6,7 @@ import shutil
 import uuid
 import subprocess
 import time
+import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -271,3 +272,26 @@ def helper_image(real_system_container: str, monkeypatch) -> str:
     image = system_image(real_system_container)
     monkeypatch.setattr(dh, "HELPER_IMAGE", image)
     return image
+
+
+@pytest.fixture(scope="module")
+def registry() -> Iterator[str]:
+    """A throwaway registry (registry:2) on a random high local port;
+    yields its host:port."""
+    name = f"bm-registry-{uuid.uuid4().hex[:8]}"
+    port = _random_port()
+    subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-p",
+                    f"127.0.0.1:{port}:5000", "registry:2"],
+                   check=True, capture_output=True, timeout=300)
+    try:
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/v2/", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            pytest.fail("the test registry did not come up")
+        yield f"localhost:{port}"
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)

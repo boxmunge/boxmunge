@@ -86,3 +86,33 @@ def test_an_overrun_removes_the_one_off(paths, run) -> None:
     with pytest.raises(BackupError, match="timed out after 10s; its one-off container"):
         backup_offline.run_offline(paths, "shop", "app", "dump", timeout=10, component="c")
     assert len(run["removed"]) == 1 and run["removed"][0].startswith("shop-app-dump-")
+
+
+def _approved(paths) -> str:
+    from datetime import datetime, timezone
+
+    from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, update_ledger
+    digest = "sha256:" + "c" * 64
+    now = datetime.now(timezone.utc)
+    entry = Entry(ref="shop-app:1", repository="docker.io/library/shop-app",
+                  approved=Approval(digest, "deploy", now), image_id=None, seen=(),
+                  last_failed=None, verified=None)
+    update_ledger(paths, "shop", lambda _old: Ledger("shop", {"app": entry}, {}))
+    return f"docker.io/library/shop-app@{digest}"
+
+
+def test_a_one_off_on_the_tag_of_an_approved_service_is_refused(paths, run) -> None:
+    """No stopped container: the one-off runs what the name gives, which
+    must be the approved digest, not the tag."""
+    approved = _approved(paths)
+    with pytest.raises(BackupError, match=f"cannot start: .*not its approved digest {approved}"):
+        backup_offline.run_offline(paths, "shop", "app", "dump", timeout=10, component="c")
+    assert "cmd" not in run
+
+
+def test_a_one_off_on_the_approved_digest_runs(paths, run, monkeypatch) -> None:
+    approved = _approved(paths)
+    monkeypatch.setattr(backup_offline, "resolve_deployed_config",
+                        lambda *a, **k: {"services": {"app": {"image": approved}}})
+    backup_offline.run_offline(paths, "shop", "app", "dump", timeout=10, component="c")
+    assert "cmd" in run

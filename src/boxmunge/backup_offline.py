@@ -35,6 +35,7 @@ from boxmunge.docker import compose_command
 from boxmunge.docker_containers import absent_images, project_containers
 from boxmunge.docker_run import DockerError, docker_env, run as _run
 from boxmunge.paths import BoxPaths
+from boxmunge.supply_chain.start_check import digest_identity_problem
 
 PROD_FILES = ["compose.yml", "compose.boxmunge.yml"]
 _RM_TIMEOUT = 60
@@ -90,13 +91,20 @@ def run_offline(paths: BoxPaths, project: str, service: str, command: str, *,
     try:
         check_start(paths, project, component=component, compose_files=PROD_FILES)
         pinned = _stopped_image(project, service)
-        missing = [] if pinned else absent_images({service: _image(paths, project, service)})
+        named = None if pinned else {service: _image(paths, project, service)}
+        missing = absent_images(named) if named else []
     except DockerError as e:
         raise BackupError(f"the one-off dump container cannot start: {e}") from e
     if missing:
         raise BackupError(f"the image of {service} ({missing[0][1]}) is not in the local "
                           f"image store, so there is nothing to dump with; a deploy "
                           f"builds or pulls it")
+    # With no stopped container, the one-off runs the image its name gives:
+    # that must be the approved digest, as for any other start.
+    problem = named and digest_identity_problem(
+        paths, project, paths.project_compose_override(project), named, switching=False)
+    if problem:
+        raise BackupError(f"the one-off dump container cannot start: {problem}")
     project_dir = paths.project_dir(project)
     name = f"{project}-{service}-dump-{secrets.token_hex(6)}"
     with tempfile.TemporaryDirectory(prefix="boxmunge-dump-") as scratch:

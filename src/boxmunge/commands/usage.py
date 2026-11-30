@@ -444,6 +444,13 @@ creating it if it is missing. install.sh runs it; run it again when health
 reports the audit log missing or not append-only. On a host that cannot set
 the attribute it records why and warns. Operator-only: run it as root, as
 boxmunge-server.""",
+    "_supply-chain-caddy-seed": """\
+Usage: boxmunge _supply-chain-caddy-seed <floor>
+
+Internal: approve the release floor <floor> (the bundle's
+caddy/floor/compose.yml) for Caddy when nothing is approved for its tag, then
+write caddy/compose.override.yml with the approved digest (install.sh, as
+root, before it starts Caddy).""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

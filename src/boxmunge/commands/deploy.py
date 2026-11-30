@@ -362,7 +362,7 @@ def _start(project_name: str, paths: BoxPaths, component: str, txn: str | None) 
         # builds nothing.
         compose_up_checked(paths, project_name, component=component,
                            compose_files=["compose.yml", "compose.boxmunge.yml"],
-                           record=True, deploying=True, txn=txn)
+                           record=True, deploying=True, switching=True, txn=txn)
     except ComposeUpFailed as e:
         print(f"  ERROR: {e}", file=sys.stderr)
         log_error("deploy", f"Deploy failed: container start: {e}", paths, project=project_name)

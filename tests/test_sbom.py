@@ -62,7 +62,7 @@ class TestAssemble:
         dockerfile = (REPO / "system" / "Dockerfile").read_text()
         assert names["age"] == re.search(r"^ARG AGE_VERSION=(\S+)", dockerfile, re.M)[1]
         assert names["rclone"] == re.search(r"^ARG RCLONE_VERSION=(\S+)", dockerfile, re.M)[1]
-        assert names["caddy"] == "2-alpine" and names["postgres"] == "16-alpine"
+        assert names["caddy"] == "2-alpine" and names["postgres"] == "18-alpine"
 
     def test_sbom_names_caddy_and_postgres_by_digest(self):
         bom = sbom.assemble(_python_bom(), BOX_REQUIREMENTS, REPO)
