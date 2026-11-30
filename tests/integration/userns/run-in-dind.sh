@@ -49,6 +49,11 @@ i=0
 until docker info >/dev/null 2>&1; do
     i=$((i + 1)); [ "$i" -lt 60 ] || { tail -50 /var/log/dockerd.log; exit 1; }; sleep 1
 done
+# CI sets the mirror: a daemon that does not report it fails the job here.
+if [ -n "${BOXMUNGE_DIND_REGISTRY_MIRROR:-}" ]; then
+    docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -q "$BOXMUNGE_DIND_REGISTRY_MIRROR" \
+        || { echo "dind dockerd does not report $BOXMUNGE_DIND_REGISTRY_MIRROR" >&2; exit 1; }
+fi
 export BOXMUNGE_REQUIRE_INTEGRATION=1 BOXMUNGE_USERNS_DIND=1
 [ "$#" -gt 0 ] || set -- tests/integration/userns
 status=0
