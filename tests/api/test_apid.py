@@ -272,6 +272,9 @@ API_FRONTENDS = frozenset({
     "commands/run_job_cmd.py",  # _run-job: the job worker, started by the job runner
     "commands/job_cmd.py",  # job run/show and jobs: the operator's job frontend (Invoker, JobStore)
     "commands/job_runner_cmd.py",  # _job-runner: the job runner, boxmunge-jobs.service
+    "commands/action_call.py",  # runs observe actions for the CLI and MCP through the Invoker
+    "commands/domains_cmd.py",  # domains / domain: domains.list and domain.lookup via action_call
+    "commands/tls_log_cmd.py",  # tls-log: project.tls_log via action_call
 })
 
 

@@ -29,3 +29,8 @@ class LiveHost:
             self._paths.project_dir(project), service=service, tail=tail,
             compose_files=compose_files, project_name=project,
         )
+
+    def caddy_runtime_log(self, since_minutes: int) -> str:
+        """Raises DockerError when the log cannot be read."""
+        from boxmunge.caddy_runtime_log import read_caddy_runtime_log
+        return read_caddy_runtime_log(since_minutes)

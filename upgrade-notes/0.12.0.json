@@ -222,6 +222,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-domains-and-tls-log",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "New read-only commands: domains, domain and tls-log",
+   "change": "'domains [<project>]' lists every domain the box serves with its project and whether it is production or staging; 'domain <name>' says which project serves a name (an exact host beats a wildcard host). 'tls-log <project> [--domain D] [--since 7d]' shows the project's certificate entries from Caddy's runtime log (obtain, renew, ACME challenges) and nothing about other projects: entries naming another project's domain are filtered out and text naming one is withheld. All three run from the deploy shell, take --json, and are the action API's domains.list, domain.lookup and project.tls_log and the MCP tools domains, domain and tls_log.",
+   "verify": "Run 'domains': every project's hosts are listed. Run 'tls-log <project>': it ends with a line counting the entries shown and the lines filtered out.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

@@ -81,6 +81,8 @@ These operations are safe to run without human confirmation:
 | Check server/project health | `status` or `check <project>` |
 | Tail container logs | `logs <project>` (staging: `logs <project> --staging`) |
 | Query ops audit log | `log --tail 50` |
+| Which project serves a domain (all domains: `domains`) | `domain <name>` |
+| A project's certificate (TLS/ACME) log | `tls-log <project>` (`--domain D`, `--since 7d`) |
 | Validate a project config | `validate <project>` |
 | Run a backup | `backup <project>` |
 | Run diagnostics | `doctor` |

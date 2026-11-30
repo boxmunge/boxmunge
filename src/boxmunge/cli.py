@@ -17,6 +17,7 @@ from boxmunge.commands.check import cmd_check
 from boxmunge.commands.check_all import cmd_check_all
 from boxmunge.commands.deploy import cmd_deploy
 from boxmunge.commands.doctor import cmd_doctor
+from boxmunge.commands.domains_cmd import cmd_domain, cmd_domains
 from boxmunge.commands.help import cmd_help, cmd_agent_help, cmd_init_host
 from boxmunge.commands.log_cmd import cmd_log
 from boxmunge.commands.logs import cmd_logs
@@ -30,6 +31,7 @@ from boxmunge.commands.stage_cmd import cmd_stage
 from boxmunge.commands.status import cmd_status
 from boxmunge.commands.test_alert import cmd_test_alert
 from boxmunge.commands.test_restore_cmd import cmd_test_restore
+from boxmunge.commands.tls_log_cmd import cmd_tls_log
 from boxmunge.commands.diff_cmd import cmd_diff
 from boxmunge.commands.secrets_cmd import cmd_secrets
 from boxmunge.commands.security_cmd import cmd_security
@@ -85,6 +87,9 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "restore": cmd_restore,
     "validate": cmd_validate,
     "caddy-status": cmd_caddy_status,
+    "domains": cmd_domains,
+    "domain": cmd_domain,
+    "tls-log": cmd_tls_log,
     "test-restore": cmd_test_restore,
     "console": cmd_console,
     "add-git-project": cmd_add_git_project,

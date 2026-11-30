@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Run an observe action from the CLI or MCP, as the action API runs it.
+
+Commands backed by an action call it through the Invoker, so the CLI, the
+MCP tool and the API return the same checked result.
+"""
+from __future__ import annotations
+
+import sys
+from typing import TYPE_CHECKING, Any, NoReturn
+
+from boxmunge.fs_nofollow import running_as_root
+
+if TYPE_CHECKING:
+    from boxmunge.api.principal import Principal
+    from boxmunge.api.result import ActionError
+    from boxmunge.paths import BoxPaths
+
+EXIT_USAGE = 2
+
+
+def operator_principal() -> Principal:
+    from boxmunge.api.principal import Principal
+    return Principal.operator("supervisor" if running_as_root() else "ssh")
+
+
+def call_action(name: str, params: dict[str, Any], paths: BoxPaths,
+                principal: Principal) -> dict[str, Any]:
+    """The action's result data. ActionError when it refuses or fails."""
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.audit import AuditLog
+    from boxmunge.api.host import LiveHost
+    from boxmunge.api.invoke import Invoker
+    invoker = Invoker(build_registry(), paths, LiveHost(paths),
+                      AuditLog(paths.audit_log, create=False))
+    return invoker.invoke(name, params, principal).data
+
+
+def error_exit_code(error: ActionError) -> int:
+    from boxmunge.api.result import ErrorCode
+    return EXIT_USAGE if error.code is ErrorCode.INVALID_PARAMS else 1
+
+
+def fail(error: ActionError) -> NoReturn:
+    """Print the action's error the CLI way and exit."""
+    print(f"ERROR: {error.message}", file=sys.stderr)
+    for violation in (error.details or {}).get("violations", []):
+        print(f"  {violation}", file=sys.stderr)
+    sys.exit(error_exit_code(error))
+
+
+def mcp_result(name: str, params: dict[str, Any], paths: BoxPaths) -> dict[str, Any]:
+    """An MCP tool's answer: the action's data, or its error as a message."""
+    from boxmunge.api.principal import Principal
+    from boxmunge.api.result import ActionError
+    try:
+        data = call_action(name, params, paths, Principal.agent("mcp-serve"))
+    except ActionError as e:
+        return {"success": False, "exit_code": error_exit_code(e), "data": {},
+                "messages": [f"ERROR: {e.message}"]}
+    return {"success": True, "exit_code": 0, "data": data, "messages": []}

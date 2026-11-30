@@ -38,6 +38,8 @@ secrets              manage project and host secrets
 check <project>      run health checks
 log [filters]        query structured ops audit log
 logs <project>       tail container/host logs
+domains [<project>]  every domain served and its project (one: domain <name>)
+tls-log <project>    the project's certificate log from Caddy
 backup <project>     run encrypted backup
 restore <project>    restore from a backup snapshot
 validate <project>   validate project config

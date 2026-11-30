@@ -120,6 +120,7 @@ def make_fixture(root: Path, *, now: datetime | None = None) -> BoxPaths:
     _write_inbox(paths, now)
     _write_oplog(paths, now)
     _write_jobs(paths, now)
+    _write_caddy_log(paths, now)
     (root / FIXTURE_MARKER).write_text(
         "boxmunge dev fixture. boxmunge-apid --dev serves only directories with this file.\n")
     return paths
@@ -144,6 +145,29 @@ def _write_oplog(paths: BoxPaths, now: datetime) -> None:
             entry["detail"] = detail
         lines.append(json.dumps(entry))
     paths.log_file.write_text("".join(f"{line}\n" for line in lines))
+
+
+def _write_caddy_log(paths: BoxPaths, now: datetime) -> None:
+    """Caddy's runtime log as it reads it: a renewal per deployed project,
+    a maintenance entry with no domain and an access log line."""
+    lines = [{"level": "info", "ts": (now - timedelta(hours=6)).timestamp(),
+              "logger": "tls.cache.maintenance", "msg": "started background certificate "
+              "maintenance", "cache": "0xc000123"}]
+    for i, project in enumerate(p for p in PROJECTS if p.deploys_hours_ago):
+        host = f"{project.name}.example.test"
+        ts = (now - timedelta(hours=5, minutes=-i)).timestamp()
+        lines += [
+            {"level": "info", "ts": ts, "logger": "tls.renew", "msg": "renewing certificate",
+             "identifier": host, "remaining": 2591999.9},
+            {"level": "info", "ts": ts + 2, "logger": "tls.renew",
+             "msg": "certificate renewed successfully", "identifier": host,
+             "issuer": "acme-v02.api.letsencrypt.org-directory"},
+        ]
+    lines.append({"level": "info", "ts": (now - timedelta(hours=1)).timestamp(),
+                  "logger": "http.log.access", "msg": "handled request",
+                  "request": {"host": "shop.example.test", "uri": "/"}})
+    (paths.root / DEV_DIR / "caddy.log").write_text(
+        "".join(f"{json.dumps(line)}\n" for line in lines))
 
 
 def _write_jobs(paths: BoxPaths, now: datetime) -> None:

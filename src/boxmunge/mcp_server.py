@@ -15,6 +15,8 @@ from boxmunge.mcp_tools import (
     _tool_agent_help,
     _tool_backup,
     _tool_check,
+    _tool_domain,
+    _tool_domains,
     _tool_prod_deploy,
     _tool_handshake,
     _tool_health,
@@ -30,6 +32,7 @@ from boxmunge.mcp_tools import (
     _tool_self_test,
     _tool_stage,
     _tool_status,
+    _tool_tls_log,
     _tool_unstage,
     _tool_upgrade,
     _tool_upgrade_check,
@@ -277,6 +280,47 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             },
         },
         "handler": _tool_log,
+    },
+    {
+        "name": "domains",
+        "description": "List every domain this box serves, with the project serving it "
+                       "and whether it is production or staging.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "Only this project's domains"},
+            },
+        },
+        "handler": _tool_domains,
+    },
+    {
+        "name": "domain",
+        "description": "Which project serves a domain (exact host, or a wildcard host).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "The domain name"},
+            },
+            "required": ["name"],
+        },
+        "handler": _tool_domain,
+    },
+    {
+        "name": "tls_log",
+        "description": "One project's certificate entries (obtain, renew, ACME) from "
+                       "Caddy's log; other projects' entries are filtered out.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "Project name"},
+                "domain": {"type": "string",
+                           "description": "Only entries about this one of its domains"},
+                "since": {"type": "string",
+                          "description": "How far back: '30m', '6h', '7d' (default 24h)"},
+            },
+            "required": ["project"],
+        },
+        "handler": _tool_tls_log,
     },
     {
         "name": "status",
