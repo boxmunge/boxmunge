@@ -18,6 +18,7 @@ from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_inventory import Inventory, classify, damaged_detail
 from boxmunge.fs_nofollow import read_text_nofollow
 from boxmunge.supply_chain.caddy_digest import COMPOSE_FILES as CADDY_COMPOSE_FILES
+from boxmunge.supply_chain.settings import cooldown_hours
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,6 +33,9 @@ class UpdateTarget:
     compose_files: list[str]
     strategy: str
     has_backup: bool
+    # security.cooldown_hours in force (supply_chain.settings): the manifest's,
+    # else the host's; Caddy's is the host's.
+    cooldown_hours: int
     is_caddy: bool = False
 
 
@@ -42,19 +46,21 @@ def resolve_strategy(box: dict[str, Any], project: dict[str, Any] | None) -> str
     return box.get("strategy", "leave_broken")
 
 
-def _build_caddy_target(paths: "BoxPaths", box_cu: dict[str, Any]) -> UpdateTarget:
+def _build_caddy_target(paths: "BoxPaths", config: dict[str, Any]) -> UpdateTarget:
+    box_cu = config.get("container_updates", {})
     return UpdateTarget(
         name="caddy",
         project_dir=paths.caddy,
         compose_files=list(CADDY_COMPOSE_FILES),
         strategy=resolve_strategy(box_cu, project=None),
         has_backup=False,
+        cooldown_hours=cooldown_hours({}, config),
         is_caddy=True,
     )
 
 
 def _build_project_target(
-    paths: "BoxPaths", box_cu: dict[str, Any], project_dir: "Path"
+    paths: "BoxPaths", config: dict[str, Any], project_dir: "Path"
 ) -> UpdateTarget | None:
     """Build a target for a user project, or None if it should be skipped."""
     manifest_path = project_dir / "manifest.yml"
@@ -65,6 +71,7 @@ def _build_project_target(
         return None
     manifest = load_manifest(manifest_path)
 
+    box_cu = config.get("container_updates", {})
     proj_cu = manifest.get("container_updates", {})
     if proj_cu.get("enabled") is False:
         return None
@@ -83,6 +90,7 @@ def _build_project_target(
         compose_files=compose_files,
         strategy=resolve_strategy(box_cu, proj_cu),
         has_backup=has_backup,
+        cooldown_hours=cooldown_hours(manifest, config),
     )
 
 
@@ -95,14 +103,14 @@ def build_targets(paths: "BoxPaths", config: dict[str, Any]) -> list[UpdateTarge
     if not box_cu.get("enabled", True):
         return []
 
-    targets: list[UpdateTarget] = [_build_caddy_target(paths, box_cu)]
+    targets: list[UpdateTarget] = [_build_caddy_target(paths, config)]
 
     if paths.projects.exists():
         for project_dir in sorted(paths.projects.iterdir()):
             if not project_dir.is_dir():
                 continue
             try:
-                target = _build_project_target(paths, box_cu, project_dir)
+                target = _build_project_target(paths, config, project_dir)
             except PROJECT_INPUT_ERRORS as e:
                 # One broken or stranded project must not stop updates for
                 # the rest of the fleet; it must not vanish silently either.
@@ -141,26 +149,25 @@ def write_target_state(paths: "BoxPaths", name: str, state: dict[str, Any]) -> N
     atomic_write_text(state_path, json.dumps(state, indent=2) + "\n")
 
 
-def persist_result(
-    paths: "BoxPaths", target: UpdateTarget,
-    result: dict[str, Any], before: dict[str, str] | None,
-) -> None:
+def persist_result(paths: "BoxPaths", target: UpdateTarget, result: dict[str, Any]) -> None:
     """Update the per-target state file with this run's outcome.
 
-    previous_digests is only updated when a successful change occurred —
-    we preserve the prior previous_digests on no-change or failed runs so
-    that any future rollback can still find the older digest.
+    `current_digests` and `previous_digests` are approved digests
+    ({service: sha256:...}, supply_chain.ledger), never display references.
+    previous_digests moves only when a run changed what is approved; a
+    no-change or failed run keeps the prior one.
     """
     existing = read_target_state(paths, target.name) or {}
+    before, after = result["previous_digests"], result["current_digests"]
+    changed = result["status"] == "succeeded" and before != after
     state = {
         "last_check": result["ts"],
-        "last_change": result["ts"] if result["status"] == "succeeded" else existing.get("last_change"),
+        "last_change": result["ts"] if changed else existing.get("last_change"),
         "last_status": result["status"],
-        "current_digests": result.get("current_digests") or before or {},
-        "previous_digests": (
-            before
-            if result["status"] == "succeeded" and before != result.get("current_digests")
-            else existing.get("previous_digests", before or {})
-        ),
+        "current_digests": after,
+        "previous_digests": before if changed else existing.get("previous_digests", before),
+        # The digest drift last pushed (container_update._push_drift); a run
+        # that did not look keeps it.
+        "drift": existing.get("drift", []) if result["drift"] is None else result["drift"],
     }
     write_target_state(paths, target.name, state)

@@ -245,21 +245,30 @@ In this release no job can be started through the API, so jobs come from the fix
 
 ## Operate actions and approvals (planned)
 
-Operate actions (stage, promote, unstage, deploy, rollback, pause, resume, backup, restore) will
+Operate actions (stage, promote, unstage, deploy, rollback, pause, resume, backup, restore,
+certs retry) will
 be served to plugins granted `operate`. Each runs as a job holding the project lock and does what
 its CLI command does, without a dry run. These are defined:
 
 | Action | Parameters | Returns | CLI |
 |---|---|---|---|
-| `project.stage` | `project`, `ref`?, `no_pull`?, `allow_security_regression`? | `ref` and `id` of the staged release | `stage` |
-| `project.promote` | `project`, `no_pull`?, `allow_security_regression`? | nothing | `promote` |
+| `project.stage` | `project`, `ref`?, `no_pull`?, `dns_pending`?, `allow_security_regression`? | `ref` and `id` of the staged release | `stage` |
+| `project.promote` | `project`, `no_pull`?, `dns_pending`?, `allow_security_regression`? | nothing | `promote` |
 | `project.unstage` | `project` | nothing | `unstage` |
-| `project.deploy` | `project`, `ref`?, `no_snapshot`?, `no_pull`?, `redeploy`?, `accept_stale_kev`?, `allow_security_regression`? | nothing | `prod-deploy` |
+| `project.deploy` | `project`, `ref`?, `no_snapshot`?, `no_pull`?, `redeploy`?, `dns_pending`?, `accept_stale_kev`?, `allow_security_regression`? | nothing | `prod-deploy` |
 | `project.rollback` | `project`, `allow_security_regression`? | nothing | `rollback` |
 | `project.pause` | `project`, `reason`?, `no_snapshot`? | nothing | `pause` |
 | `project.resume` | `project`, `skip_security_checks`?, `no_start`? | nothing | `resume` |
 | `project.backup` | `project` | `snapshot`, the name of the snapshot it took | `backup` |
 | `project.restore` | `project`, `snapshot`? (the newest when omitted), `no_safety_snapshot`? | nothing | `restore` |
+| `project.certs_retry` | `project`, `dns_pending`? | `hosts` (each `host`, `issued`, the `probe` of what Caddy serves on 127.0.0.1:443, `last_error`) and `all_issued` | `certs retry` |
+
+stage, promote and deploy run the DNS preflight first: a host whose A or AAAA records (at any
+public resolver or authoritative server) are not this box's, or whose CAA bars Let's Encrypt,
+fails the job naming it, unless `dns_pending` is true. `project.certs_retry` refuses within 15
+minutes of the box's last retry (any project's; a failed reload does not count), forces a Caddy reload (restarting pending issuance for every
+name on the box without a certificate; issued sites are untouched) and fails when a host still
+has no valid certificate after 2 minutes.
 
 `allow_security_regression` (the reason, logged and alerted), `accept_stale_kev`, `no_snapshot`
 (a later rollback would have no data to restore), `no_safety_snapshot` and

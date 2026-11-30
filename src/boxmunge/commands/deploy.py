@@ -23,6 +23,7 @@ from boxmunge.commands.quarantine_gate import (
 )
 from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.cve.quarantine import is_quarantined
+from boxmunge.dns_preflight import release_ready
 from boxmunge.docker import CaddyConfigRejected, caddy_reload, DockerError
 from boxmunge.fileutil import project_lock, LockError
 from boxmunge.identity import register_project_identity
@@ -101,6 +102,8 @@ def _deploy_bundle(
             tree = extract_candidate(bundle_path, workspace)
             manifest = validate_release_tree(tree, project_name, paths, component)
             check_installable(tree, paths.project_dir(project_name))
+            if not release_ready(paths, project_name, manifest, command="prod-deploy"):
+                return 1
             if dry_run:
                 print(f"[DRY RUN] Bundle {bundle_path.name} is valid")
                 print(f"[DRY RUN] Would install it and deploy '{project_name}'")
@@ -148,6 +151,8 @@ def redeploy_installed(
     except ReleaseStateError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
+    if not release_ready(paths, project_name, manifest, command="prod-deploy"):
+        return 1
     if dry_run:
         print(f"[DRY RUN] Would redeploy {project_name} (ref: {actual_ref})")
         return 0
@@ -164,7 +169,7 @@ def _deploy_repo(
     full SHA, and deploy exactly that commit (commands/git_deploy.py)."""
     from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
     from boxmunge.git_slot import (
-        GitRefError, fetch, require_regular_control_files, resolve_ref,
+        GitRefError, fetch, manifest_at, require_regular_control_files, resolve_ref,
     )
     repo_dir = paths.project_dir(project_name) / "repo"
     try:
@@ -173,8 +178,11 @@ def _deploy_repo(
         fetch(repo_dir)
         sha = resolve_ref(repo_dir, wanted)
         require_regular_control_files(repo_dir, sha)
+        target = manifest_at(repo_dir, sha)
     except (ManifestError, GitRefError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    if not release_ready(paths, project_name, target, command="prod-deploy"):
         return 1
     if dry_run:
         print(f"[DRY RUN] Would deploy {project_name} at {wanted} ({sha})")
@@ -488,8 +496,9 @@ def cmd_deploy(args: list[str]) -> None:
     from boxmunge.commands.argv import parse_args, require_project_name, usage_error
     from boxmunge.commands.kev_acceptance import ACCEPT_FLAG, prod_deploy_acceptance
     from boxmunge.commands import security_regression_guard as guard
+    from boxmunge.dns_preflight import FLAG as DNS_PENDING, dns_pending
     others = {"--no-snapshot", "--dry-run", "--no-pull", "--redeploy", ACCEPT_FLAG,
-              guard.OVERRIDE_FLAG}
+              guard.OVERRIDE_FLAG, DNS_PENDING}
     parsed = parse_args("prod-deploy", args, flags=others | {"--abandon"},
                         options={"--ref", guard.REASON_OPTION}, min_positional=1, max_positional=1)
     project = require_project_name("prod-deploy", parsed.positional[0])
@@ -499,7 +508,8 @@ def cmd_deploy(args: list[str]) -> None:
         from boxmunge.commands import install_abandon
         sys.exit(install_abandon.run_abandon(project, BoxPaths()))
     paths, reason = BoxPaths(), guard.override_reason("prod-deploy", parsed)
-    with (prod_deploy_acceptance(paths, project, parsed.has(ACCEPT_FLAG)),
+    with (dns_pending(parsed.has(DNS_PENDING)),
+          prod_deploy_acceptance(paths, project, parsed.has(ACCEPT_FLAG)),
           guard.regression_override(paths, project, reason)):
         sys.exit(run_deploy(project, paths, ref=parsed.get("--ref"),
                             no_snapshot=parsed.has("--no-snapshot"),

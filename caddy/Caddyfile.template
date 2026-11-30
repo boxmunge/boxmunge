@@ -1,5 +1,6 @@
 {
     email __ADMIN_EMAIL__
+    cert_issuer acme
 }
 
 import /etc/caddy/sites/*.conf

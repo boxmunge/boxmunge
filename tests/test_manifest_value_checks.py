@@ -140,3 +140,18 @@ def test_a_bad_backup_type_still_reports_the_missing_commands() -> None:
         _manifest(backup={"type": False}), "shop", lenient_values=True)
     assert any("dump_command" in e for e in errors), errors
     assert any("backup.type must be" in w for w in warnings), warnings
+
+
+@pytest.mark.parametrize("proxied, says", [
+    (["www.shop.example.com"], "proxied host 'www.shop.example.com' is not one of 'hosts'"),
+    ("shop.example.com", "'proxied_hosts' must be a list of hostnames from 'hosts'"),
+    ([""], "'proxied_hosts' must be a list of hostnames from 'hosts'"),
+], ids=["not-a-host", "not-a-list", "empty-name"])
+def test_proxied_hosts_must_be_some_of_the_hosts(proxied, says) -> None:
+    errors, _ = validate_manifest(_manifest(proxied_hosts=proxied), "shop")
+    assert says in errors
+
+
+def test_proxied_hosts_listing_hosts_pass() -> None:
+    errors, _ = validate_manifest(_manifest(proxied_hosts=["Shop.example.com."]), "shop")
+    assert errors == []

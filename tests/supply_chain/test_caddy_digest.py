@@ -200,14 +200,11 @@ def test_a_missing_floor_is_refused(box: BoxPaths, tmp_path: Path) -> None:
 # (tests/supply_chain/caddy_compose_guard.py). A new one must be added here,
 # and it is held to the rule: an argv names no file, a helper COMPOSE_FILES.
 CADDY_COMPOSE_CALLS = sorted([
-    ("commands/caddy_status.py", "run_caddy_status", "argv"),
-    ("commands/caddy_status.py", "run_caddy_status", "argv"),
-    ("commands/container_update_cmd.py", "_pull_and_compare", "compose_pull"),
     ("commands/doctor.py", "run_doctor", "argv"),
     ("container_update.py", "image_services", "load_deployed_inventory"),
-    ("container_update.py", "_recreate", "compose_up_platform"),
-    ("container_update.py", "_pull_and_gate", "compose_pull"),
+    ("container_update_apply.py", "recreate", "compose_up_platform"),
     ("docker.py", "caddy_reload", "argv"),
+    ("docker.py", "caddy_reload", "argv"),   # with and without --force
     ("docker.py", "caddy_validate", "argv"),
     ("userns/bringup.py", "_platform", "compose_up_platform"),
 ])
@@ -288,7 +285,8 @@ def test_the_guard_leaves_other_dirs_alone(code: str) -> None:
 
 def test_the_caddy_update_target_runs_both_files(paths: BoxPaths) -> None:
     from boxmunge.container_update_targets import _build_caddy_target
-    assert _build_caddy_target(paths, {}).compose_files == list(COMPOSE_FILES)
+    assert _build_caddy_target(
+        paths, {"security": {"cooldown_hours": 24}}).compose_files == list(COMPOSE_FILES)
 
 
 _COMPOSE_LINE = re.compile(r"docker compose .*(caddy|CADDY_DIR\})/compose\.yml")

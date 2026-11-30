@@ -30,6 +30,7 @@ from boxmunge.docker_containers import local_image
 from boxmunge.paths import BoxPaths
 from boxmunge.staged_release import release_dir, slot_dir, staging_target
 from boxmunge.staging_prepare import write_staging_files
+from tests.bundle_helpers import manifest_text
 from tests.integration.conftest import skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
@@ -113,6 +114,9 @@ def project(tmp_path: Path):
     }}))
     manifest = {"project": name, "hosts": [f"{name}.example.com"],
                 "services": {"web": {"port": 8080}}}
+    # container-update's gate identifies `cache` and renders the overlay from
+    # the manifest on disk.
+    (project_dir / "manifest.yml").write_text(manifest_text(name))
     yield paths, name, project_dir, manifest
     _teardown(name, paths)
     _remove_everything(name, [project_dir])
@@ -158,7 +162,7 @@ def test_deploy_stage_update_and_delete_use_platform_names(project) -> None:
     # container-update pulls only the registry image, not the built one.
     result = update_project(paths, UpdateTarget(
         name=name, project_dir=project_dir, compose_files=files,
-        strategy="leave_broken", has_backup=False,
+        strategy="leave_broken", has_backup=False, cooldown_hours=24,
     ), dry_run=False)
     assert result["status"] == "no_change", result
     assert _container_image(f"{name}-web-1") == built
@@ -197,7 +201,7 @@ def test_own_build_run_by_another_service_is_not_pulled(project) -> None:
     compose_up(project_dir, compose_files=files, project_name=name)
     result = update_project(paths, UpdateTarget(
         name=name, project_dir=project_dir, compose_files=files,
-        strategy="leave_broken", has_backup=False,
+        strategy="leave_broken", has_backup=False, cooldown_hours=24,
     ), dry_run=False)
     assert result["status"] == "no_change", result
 

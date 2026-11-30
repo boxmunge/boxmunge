@@ -463,6 +463,7 @@ else
 cat > "${BOXMUNGE_ROOT}/caddy/Caddyfile" <<EOF
 {
     email ${ADMIN_EMAIL}
+    cert_issuer acme
 }
 
 import /etc/caddy/sites/*.conf

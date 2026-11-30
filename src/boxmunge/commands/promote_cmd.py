@@ -28,10 +28,12 @@ from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
 from boxmunge.commands.unstage_cmd import teardown_staging_locked
 from boxmunge.cve.quarantine import is_quarantined
 from boxmunge.data_dirs import ReleaseStateError
+from boxmunge.dns_preflight import release_ready
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.git_slot import GitRefError, is_full_sha, require_regular_control_files, rev_parse
 from boxmunge.intake import IntakeError, check_installable, report_refusal, validate_release_tree
 from boxmunge.log import log_error, log_operation
+from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.probation import clear_probation_if_active
 from boxmunge.release_txn import (
     InstallTxn, close_txn, load_txn, options_text, rollback_refused,
@@ -88,6 +90,8 @@ def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
     if isinstance(found, int):
         return found
     if dry_run:
+        if found.meta.state != "retired" and not _dns_dry_run(project, paths):
+            return 1
         what = ("finish tearing down staging" if found.meta.state == "retired"
                 else f"promote '{project}' ({found.meta.ref}) to production")
         print(f"[DRY RUN] Would {what}")
@@ -98,6 +102,9 @@ def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
     if isinstance(verified, int):
         return verified
     manifest, staged = verified
+    if not found.resuming and not release_ready(paths, project, manifest,
+                                                command="promote"):
+        return 1
     try:
         rc = _deploy(project, paths, found.meta, manifest, staged, pull)
     except _RetireFailed as e:
@@ -135,6 +142,16 @@ def _eligibility(project: str, paths: BoxPaths, dry_run: bool) -> _Promotion | i
               f"or unstage.", file=sys.stderr)
         return 1
     return _Promotion(meta, txn, resuming)
+
+
+def _dns_dry_run(project: str, paths: BoxPaths) -> bool:
+    """The DNS preflight a promote would run, over the staged release's hosts."""
+    try:
+        manifest = load_manifest(release_dir(slot_dir(paths, project)) / "manifest.yml")
+    except ManifestError as e:
+        print(f"ERROR: The staged release's manifest cannot be read: {e}", file=sys.stderr)
+        return False
+    return release_ready(paths, project, manifest, command="promote")
 
 
 def _unreadable_advice(project: str, txn: InstallTxn | None) -> str:
@@ -402,11 +419,14 @@ def cmd_promote(args: list[str]) -> None:
     from boxmunge.commands.security_regression_guard import (
         OVERRIDE_FLAG, REASON_OPTION, override_reason, regression_override,
     )
+    from boxmunge.dns_preflight import FLAG as DNS_PENDING, dns_pending
     from boxmunge.paths import BoxPaths
-    parsed = parse_args("promote", args, flags={"--dry-run", "--no-pull", OVERRIDE_FLAG},
+    parsed = parse_args("promote", args,
+                        flags={"--dry-run", "--no-pull", OVERRIDE_FLAG, DNS_PENDING},
                         options={REASON_OPTION}, min_positional=1, max_positional=1)
     project = require_project_name("promote", parsed.positional[0])
     paths = BoxPaths()
-    with regression_override(paths, project, override_reason("promote", parsed)):
+    with (dns_pending(parsed.has(DNS_PENDING)),
+          regression_override(paths, project, override_reason("promote", parsed))):
         sys.exit(run_promote(project, paths, dry_run=parsed.has("--dry-run"),
                              pull=not parsed.has("--no-pull")))

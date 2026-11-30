@@ -33,7 +33,8 @@ PHASE_A_ACTIONS = {
 RELEASE_ACTIONS = {
     "project.stage", "project.promote", "project.unstage", "project.deploy", "project.rollback",
 }
-RUNTIME_ACTIONS = {"project.pause", "project.resume", "project.backup", "project.restore"}
+RUNTIME_ACTIONS = {"project.pause", "project.resume", "project.backup", "project.restore",
+                   "project.certs_retry"}
 GOVERN_JOBS = {"project.recover", "project.abandon_install"}
 
 

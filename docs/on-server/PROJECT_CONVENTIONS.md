@@ -142,6 +142,14 @@ hosts:
 # hosts:
 #   - "*.example.com"
 
+# OPTIONAL. Hosts (each also in `hosts`) behind a CDN that proxies them, so
+# their public DNS points at the CDN, not at this box. The DNS preflight on
+# promote, prod-deploy and stage then skips only the match against this box's
+# addresses for them, and says so. See OPERATIONS.md, "The DNS preflight".
+#
+# proxied_hosts:
+#   - www.example.com
+
 # REQUIRED. One or more services. Each key is the Docker Compose service name.
 services:
   frontend:
@@ -234,13 +242,15 @@ deploy:
   # none. `prod-deploy --no-snapshot` skips it for one deploy.
   snapshot_before_deploy: true
 
-# Optional. The daily container-update pulls this project's `image:` services
-# and recreates those whose image changed (taking a pre-update snapshot first
-# when a backup is configured). `enabled: false` opts the project out.
-# `strategy` overrides boxmunge.yml's container_updates.strategy (default
-# leave_broken); rollback_to_previous puts back the image that ran before
-# when an updated container does not come up healthy. A strategy other than
-# those two is refused (and `container_updates` must be a mapping).
+# Optional. The daily container-update moves this project's `image:` services
+# to the digest their tag names once it has waited out security.cooldown_hours
+# (OPERATIONS.md, "Container updates and the cooldown"), pulling it by digest
+# and recreating (taking a pre-update snapshot first when a backup is
+# configured). `enabled: false` opts the project out. `strategy` overrides
+# boxmunge.yml's container_updates.strategy (default leave_broken);
+# rollback_to_previous puts back the digest approved before when an updated
+# container does not come up healthy. A strategy other than those two is
+# refused (and `container_updates` must be a mapping).
 #
 # container_updates:
 #   enabled: true
@@ -270,7 +280,7 @@ boxmunge validates `manifest.yml` on every deploy and rejects invalid manifests 
 3. **`project` is required** and must exactly match the project's directory name. A mismatch is an error. Project names are lowercase letters, digits, and hyphens (1-63 characters, starting with a letter or digit). Names ending in `-staging` are reserved, because boxmunge runs a project's staging copy as `<project>-staging`; `caddy` and `system` are reserved for the platform's own containers. A project created under such a name before it was reserved cannot be managed; fleet commands (`check-all`, `health`, `status`, container updates, upgrades) report it as an error and carry on with the other projects. Recreate it under another name.
 4. **`source` is required** and must be `bundle` or `git`.
 5. **`repo` is required if `source: git`**. The `ref` field defaults to `main` if omitted.
-6. **`hosts` is required** and must contain at least one hostname. Wildcard hosts (e.g. `*.example.com`) are rejected unless the manifest top level sets `allow_wildcard_hosts: true` — see SECURITY.md for the trade-off.
+6. **`hosts` is required** and must contain at least one hostname. Wildcard hosts (e.g. `*.example.com`) are rejected unless the manifest top level sets `allow_wildcard_hosts: true` — see SECURITY.md for the trade-off. **`proxied_hosts`**, when set, must be a list of hostnames each also in `hosts`.
 7. **Each service must have `port`** and **at least one entry in `routes`**, unless it sets `internal: true` (a service Caddy does not route to, declared to give it a read-only root filesystem and `writable:` paths) or is an entry holding only its `security` block (it only says who a compose-only service runs as; see "Who a service runs as"); either may omit both. `internal` must be `true` or `false`, and `internal: true` together with `routes` is refused: internal means Caddy does not route to the service, so remove one of the two. Routes must be dicts with a `path` key. Both values are written into the Caddy config, so they are checked strictly: `port` is an unquoted integer from 1 to 65535, and `path` starts with `/` and contains only letters, digits, `.`, `_`, `~`, `-`, and `/`, with an optional trailing `*` (`/`, `/api/*`, `/static*`). Spaces, braces, quotes, and wildcards in the middle of a path are rejected. `/` is the catch-all; every other path matches exactly unless it ends in `*`, so a path ending in `/` without `*` (such as `/api/`) draws a warning: it would not route `/api/health`.
 8. **`limits`** fields are optional per service, and a service without `limits` draws a warning. They are copied into the overlay's `deploy.resources.limits` unchecked, so Compose reports a bad value: `limits.memory` takes Docker memory format (e.g., `256m`, `1g`), `limits.cpus` a numeric string (e.g., `"0.5"`, `"2.0"`).
 9. **`backup.type` is a free-form label** (such as `db-dump` or `postgres`): only `none` changes behaviour, and it must be a non-empty string (quote `"none"`; an unquoted `no` or `off` is a YAML boolean). **`backup.retention`**, when set, must be a whole number of at least 1. **If `backup.type` is not `none`**, both `dump_command` and `restore_command` are mandatory, and `backup.service` is too unless the manifest has exactly one service. A backup you cannot restore is not a backup. The checks in rules 7 and 9, and on `container_updates.strategy`, refuse at deploy, stage, promote and validate; on upgrade, container restart and rollback they only warn, so a project that is already running is never stopped by them.

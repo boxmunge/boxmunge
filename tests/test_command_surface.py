@@ -43,6 +43,7 @@ BASE_ARGS: dict[str, list[str]] = {
     "stash": ["list"],
     "test-restore": ["myapp"],
     "tls-log": ["myapp"],
+    "certs": ["retry", "myapp"],
     "unstage": ["myapp"],
     "validate": ["myapp"],
     "userns": ["check"],

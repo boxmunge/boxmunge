@@ -159,8 +159,8 @@ def test_a_deploy_or_an_install_core_is_not_held_to_the_old_overlay(stale, bypas
 
 
 def _container_update(paths) -> None:
-    from boxmunge.container_update import _recreate
-    _recreate(paths, SimpleNamespace(is_caddy=False, name=NAME, compose_files=PROD))
+    from boxmunge.container_update_apply import recreate
+    recreate(paths, SimpleNamespace(is_caddy=False, name=NAME, compose_files=PROD))
 
 
 def _restore(paths) -> None:

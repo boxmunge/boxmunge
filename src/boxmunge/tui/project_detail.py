@@ -50,6 +50,8 @@ class ProjectDetailScreen(Screen):
         ("4", "show_tab('config')", "Config"),
         ("d", "deploy", "Deploy"),
         ("D", "redeploy", "Redeploy"),
+        ("p", "deploy_dns_pending", "Deploy (DNS pending)"),
+        ("P", "redeploy_dns_pending", "Redeploy (DNS pending)"),
         ("b", "backup", "Backup"),
         ("r", "rollback", "Rollback"),
         ("f", "filter_logs", "Filter"),
@@ -284,6 +286,12 @@ class ProjectDetailScreen(Screen):
 
     def action_redeploy(self) -> None:
         self.app.run_action_with_confirm("redeploy", self.project_name)
+
+    def action_deploy_dns_pending(self) -> None:
+        self.app.run_action_with_confirm("deploy-dns-pending", self.project_name)
+
+    def action_redeploy_dns_pending(self) -> None:
+        self.app.run_action_with_confirm("redeploy-dns-pending", self.project_name)
 
     def action_backup(self) -> None:
         self.app.run_action_with_confirm("backup", self.project_name)
