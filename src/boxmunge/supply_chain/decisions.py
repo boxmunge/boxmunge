@@ -21,8 +21,12 @@ Fields by kind: `pin`, `skip_cooldown` and `accept_drift` are a project's,
 name its `service` and `digest`, and have no identity or attestation. A
 `trust` has an `identity` and no service or digest; a project trust (an
 agent may make one) carries the `attestation` of what was checked, a host
-trust (project null, operator-only) none. Only a trust may be the host's. A record out of shape is corrupt (StateError naming
-the file), never defaulted. Root reads the file through fs_nofollow.
+trust (project null, operator-only) none. Only a trust may be the
+host's. A trust's identity is verify.Identity, so a record whose identity
+cosign could not be asked to check (an unanchored subject regexp, a
+non-canonical match_prefix) is refused when made and corrupt when read.
+A record out of shape is corrupt (StateError naming the file), never
+defaulted. Root reads the file through fs_nofollow.
 """
 from __future__ import annotations
 
@@ -39,6 +43,7 @@ from boxmunge.state import StateError
 from boxmunge.supply_chain.locks import write_lock
 from boxmunge.supply_chain.refs import DIGEST_RE
 from boxmunge.supply_chain.timestamps import parse_z, to_z, utc_aware
+from boxmunge.supply_chain.verify import Identity
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -54,20 +59,6 @@ _ULID_RE = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 _FIELDS = ("id", "kind", "project", "service", "repository", "digest", "identity",
            "reason", "attestation", "actor", "created_at")
 _IDENTITY_FIELDS = ("issuer", "subject_regexp", "match_prefix")
-
-
-@dataclass(frozen=True)
-class Identity:
-    """The signer a `trust` accepts, for images under `match_prefix`."""
-
-    issuer: str
-    subject_regexp: str
-    match_prefix: str
-
-    def __post_init__(self) -> None:
-        for field in _IDENTITY_FIELDS:
-            if not isinstance(getattr(self, field), str) or not getattr(self, field):
-                raise ValueError(f"identity {field} {getattr(self, field)!r} is not a string")
 
 
 @dataclass(frozen=True)

@@ -153,6 +153,15 @@ class Identity:
         return repository == self.match_prefix
 
 
+def check_repository(repository: str, action: str) -> None:
+    """Raise ValueError, starting with `action`, unless `repository` is a
+    canonical repository (<registry host>/<path>, docker.io/<ns>/<name>)."""
+    problem = _canonical_problem(repository, prefix=False) if isinstance(repository, str) \
+        else "not a string"
+    if problem is not None:
+        raise ValueError(f"{action} {repository!r}: {problem}")
+
+
 def _hub_canonical(reference: str) -> str:
     """A repository reference in the canonical form: Docker Hub aliases and
     the implicit library/ namespace normalised to docker.io/library/<name>."""
@@ -187,9 +196,7 @@ def verify_image(repository: str, digest: str, identity: Identity, *,
     failure and ValueError (before cosign runs) on a ref that is not a
     canonical repository at a sha256 digest, or one outside the identity's
     prefix."""
-    problem = _canonical_problem(repository, prefix=False)
-    if problem is not None:
-        raise ValueError(f"cannot verify {repository!r}: {problem}")
+    check_repository(repository, "cannot verify")
     if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
         raise ValueError(f"cannot verify {repository} at {digest!r}: only a sha256 digest "
                          "is verified, never a tag")

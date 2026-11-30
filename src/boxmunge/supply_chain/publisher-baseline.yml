@@ -1,0 +1,14 @@
+# The publishers boxmunge ships as trusted on every box, for the `verified`
+# tier. See docs/on-server/SECURITY.md#verified for what an entry means and
+# how a project or the host trusts more.
+#
+# An entry is added only after a live `cosign verify` of the publisher's
+# image against the identity on the publisher's own docs, with the command
+# and its output in the pull request. There is no Docker Official Images
+# entry: Docker retired Content Trust for them in August 2025 and publishes
+# no keyless identity for them.
+publishers:
+  - name: Distroless
+    issuer: https://accounts.google.com
+    subject_regexp: ^keyless@distroless\.iam\.gserviceaccount\.com$
+    match_prefix: gcr.io/distroless/

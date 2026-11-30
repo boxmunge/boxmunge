@@ -132,6 +132,7 @@ RAW_READS: dict[str, int] = {
     "lock_holder.py": 2,  # /proc/locks and /proc/<pid>/cmdline are kernel files, not deploy-writable
     "health_checks/sshd.py": 2, "health_checks/userns.py": 1,
     "system_container.py": 1,
+    "supply_chain/publishers.py": 1,  # shipped package data: deploy cannot write the install
     "readiness.py": 1, "upgrade_discovery.py": 1, "upgrade_floor.py": 1,
     "upgrade_notes.py": 1, "upgrade_target.py": 1,
     "userns/marker.py": 1,
