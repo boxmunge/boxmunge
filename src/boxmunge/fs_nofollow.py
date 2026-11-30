@@ -472,3 +472,32 @@ def open_writable_dir(parent: int, name: str, path: Path, project: str) -> int:
     print(f"  NOTE: replaced the empty {path}, owned by uid {st.st_uid} (Docker creates a "
           f"missing bind source that way), with one of this user's")
     return os.open(name, _DIR_FLAGS, dir_fd=parent)
+
+
+def atomic_write_beneath(dir_fd: int, name: str, data: bytes, *, where: Path,
+                         mode: int = 0o600) -> None:
+    """Write ``name`` in the directory open at ``dir_fd`` atomically and
+    durably: a temp made O_EXCL there, renamed over ``name``, every step
+    relative to the descriptor. A link swapped in for the directory (once it
+    is open) or for the temp leads nowhere. Given to deploy when root writes
+    it, as atomic_write_bytes does. ``where`` names the directory in errors."""
+    if name in ("", ".", "..") or "/" in name:
+        raise ValueError(f"{where}: {name!r} is not a plain file name")
+    tmp = f".{name}.{os.urandom(6).hex()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                 mode, dir_fd=dir_fd)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fchmod(f.fileno(), mode)
+            fchown_deploy(f.fileno(), str(where / tmp))
+            os.fsync(f.fileno())
+        os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
+        raise
+    os.fsync(dir_fd)
