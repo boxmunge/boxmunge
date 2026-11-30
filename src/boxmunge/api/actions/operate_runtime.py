@@ -37,7 +37,7 @@ PAUSE_NO_SNAPSHOT = {
 }
 SKIP_SECURITY_CHECKS = {
     **BOOLEAN, "x-tier": "govern",
-    "description": "Start without pulling the current images first "
+    "description": "Start without pulling the approved digests first "
                    "(--skip-security-checks).",
 }
 NO_SAFETY_SNAPSHOT = {

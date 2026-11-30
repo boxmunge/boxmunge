@@ -1559,15 +1559,23 @@ to the previous release with the data the pause's snapshot saved. `resume myapp`
 cause goes away. `--no-start` also takes a pause that did not finish while an install is open (`pause` itself
 is refused then).
 
-`resume` pulls the latest images by default. This is a deliberate safety guarantee: a project that was paused for hours or days should not come back on stale, potentially vulnerable images.
+`resume` starts the digests the project's ledger approved: before the start it pulls each
+registry service as `<repository>@<approved digest>` (never its tag), so the project comes back on
+exactly the images it was approved to run, present again if they were pruned. It fetches no newer
+image: a fix published while the project was paused arrives through the nightly `container-update`,
+after the cooldown (see [Container updates and the cooldown](#container-updates-and-the-cooldown)), or through a deploy. A service
+not yet identified (no approved digest) is not pulled; resume says so, and it starts on its local
+image until `container-update` identifies it.
 
-For emergency overrides (e.g., the registry is unreachable and you need the site up now):
+If the registry is unreachable and you need the site up now:
 
 ```
-boxmunge resume myapp --skip-security-checks   # only if you accept the risk
+boxmunge resume myapp --skip-security-checks
 ```
 
-This brings containers up on whatever images are already cached locally. Do not use it casually -- you are explicitly accepting that the project may be running known-vulnerable code.
+This skips the pull. The start still runs the approved digests, from the local image store (no
+start pulls), so one the store no longer has fails the start: run `resume myapp` without the flag
+once the registry answers.
 
 ### Caddy maintenance-dir mount
 

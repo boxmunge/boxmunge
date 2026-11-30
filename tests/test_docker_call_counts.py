@@ -158,7 +158,7 @@ def test_a_file_changed_during_resumes_pull_refuses_the_start(deployed, capsys) 
 
     def pull_window(*_a, **_k):
         _rewrite_compose(deployed)
-        return {}
+        return {}, ()
 
     with patch("boxmunge.commands.resume_cmd._services_to_pull", pull_window), \
             docker_calls() as seen:

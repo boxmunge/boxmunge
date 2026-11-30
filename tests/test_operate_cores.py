@@ -118,7 +118,7 @@ def test_pause_core(tmp_path, lock_attempts) -> None:
 def test_resume_core(tmp_path, lock_attempts) -> None:
     paths = _setup(tmp_path)
     write_paused_state(NAME, paths)
-    with patch.object(resume_cmd, "compose_pull"), \
+    with patch.object(resume_cmd, "pull_by_digest"), \
             patch("boxmunge.compose_guard.compose_up"), \
             patch.object(resume_cmd, "caddy_reload"), \
             patch.object(resume_cmd, "prepare_caddy_config"), \

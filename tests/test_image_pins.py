@@ -562,8 +562,11 @@ def test_container_update_leaves_a_pinned_service_alone(paths) -> None:
 
 def test_resume_pulls_no_pinned_service(paths) -> None:
     from boxmunge.commands.resume_cmd import _services_to_pull
+    from tests.test_resume_digests import approve
     _model_runs_the_pin(paths)
-    assert _services_to_pull(NAME, paths) == {"db": "postgres:16"}
+    db = "docker.io/library/postgres@sha256:" + "1" * 64
+    approve(paths, NAME, "db", "postgres:16", db)
+    assert _services_to_pull(NAME, paths) == ({"db": db}, ())
 
 
 # --- security.autofix -----------------------------------------------------
