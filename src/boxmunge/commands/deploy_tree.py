@@ -229,7 +229,7 @@ def switch_and_close(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: I
                                     rc)
     try:
         generate_release_config(project_name, paths, req.manifest, req.component,
-                                decision.users)
+                                decision.users, decision.digests)
     except (OSError, ValueError) as e:
         if decision.clearance is not None:
             keep_quarantined(paths, project_name)
@@ -253,7 +253,8 @@ def switch_and_close(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: I
     try:
         rc = replace_release(project_name, paths, req.manifest, req.ref, txn.snapshot or None,
                              component=req.component, txn=txn.id,
-                             replaced_ref=txn.replaced_ref, clearance=decision.clearance)
+                             replaced_ref=txn.replaced_ref, clearance=decision.clearance,
+                             digests=decision.digests)
     except NotStarted as e:
         return report_left_open(project_name, paths, txn, req,
                                 f"its start stopped before `compose up` ran: {e}")

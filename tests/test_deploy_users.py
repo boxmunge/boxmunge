@@ -12,6 +12,7 @@ from boxmunge.project_registry import add_project
 from boxmunge.release_target import DeployRefused, production_target
 from boxmunge.release_txn import load_txn
 from boxmunge.run_as import ServiceUser, read_users, write_users
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 from tests.bundle_helpers import manifest_text, place_bundle
 from tests.txn_helpers import docker_off
 
@@ -20,6 +21,7 @@ pytestmark = pytest.mark.decides_users
 MANIFEST = {"project": "shop", "services": {"web": {"port": 8080}}}
 DB_IMAGE = {"security": {"user": "image", "reason": "drops to postgres"}}
 V1, V2 = "2026-10-16T090000000000", "2026-10-16T100000000000"
+NO_DIGESTS = ReleaseDigests({}, {})
 
 
 @pytest.fixture
@@ -27,9 +29,14 @@ def images(monkeypatch):
     """No builds or pulls; every image sets no USER."""
     built: list[list[str]] = []
     monkeypatch.setattr(di, "build_and_pull",
-                        lambda target, s, refetch=frozenset(), *, pull: built.append(sorted(s)) or {})
+                        lambda target, s, refetch=frozenset(), *, pull, ledger, rerun, render:
+                        built.append(sorted(s)) or ({}, NO_DIGESTS))
     monkeypatch.setattr(di, "image_facts", lambda ref: ImageFacts("sha256:" + "a" * 64, "", ()))
     return built
+
+
+def _render(digests: ReleaseDigests) -> None:
+    pass
 
 
 def _resolved(monkeypatch, services, compose_users=None):
@@ -46,7 +53,7 @@ def test_every_root_registry_service_is_listed_and_nothing_recorded(
     _resolved(monkeypatch, {**SERVICES, "cache": {"image": "redis:7"}})
     with pytest.raises(DeployRefused) as e:
         di.prepare_release_users(paths, production_target(paths, "shop"), MANIFEST,
-                                 component="deploy", pull=False)
+                                 component="deploy", pull=False, render=_render)
     assert len(e.value.problems) == 3  # cache and db, both named, and how to merge them
     assert "merge their blocks" in e.value.problems[-1]
     assert read_users(paths, "shop") == {}
@@ -56,7 +63,7 @@ def test_decisions_are_recorded_and_opt_outs_logged(paths, images, monkeypatch) 
     _resolved(monkeypatch, SERVICES)
     manifest = {**MANIFEST, "services": {**MANIFEST["services"], "db": DB_IMAGE}}
     users = di.prepare_release_users(paths, production_target(paths, "shop"), manifest,
-                                     component="deploy", pull=False)
+                                     component="deploy", pull=False, render=_render).users
     assert users["web"].emitted() == "10001:10001" and users["db"].emitted() is None
     assert read_users(paths, "shop") == {}  # recorded only once the configs are written
     di.record_release_users(paths, production_target(paths, "shop"), manifest, users,
@@ -72,7 +79,7 @@ def test_the_overlays_own_user_is_not_taken_for_compose_ymls(paths, images, monk
         **SERVICES["web"], "user": "1000"}}
     _resolved(monkeypatch, services, compose_users={"worker": 1000})
     users = di.prepare_release_users(paths, production_target(paths, "shop"), MANIFEST,
-                                     component="deploy", pull=False)
+                                     component="deploy", pull=False, render=_render).users
     assert users["web"].source == "default" and users["worker"].source == "compose"
 
 
@@ -82,7 +89,7 @@ def test_check_refusals_stop_before_recording(paths, images, monkeypatch) -> Non
     manifest = {**MANIFEST, "services": {**MANIFEST["services"], "db": DB_IMAGE}}
     with pytest.raises(DeployRefused, match="no"):
         di.prepare_release_users(paths, production_target(paths, "shop"), manifest,
-                                 component="deploy", pull=False)
+                                 component="deploy", pull=False, render=_render)
     assert read_users(paths, "shop") == {}
 
 
@@ -91,12 +98,13 @@ def test_a_rollback_keeps_the_recorded_user_of_an_undeclared_service(
     _resolved(monkeypatch, SERVICES)
     write_users(paths, "shop", {"db": ServiceUser(None, "manifest")})
     users = di.prepare_release_users(paths, production_target(paths, "shop"), MANIFEST,
-                                     component="rollback", pull=False, rollback=True)
+                                     component="rollback", pull=False, rollback=True,
+                                     render=_render).users
     assert users["db"] == ServiceUser(None, "manifest")
     assert "keeps its recorded user" in capsys.readouterr().out
     with pytest.raises(DeployRefused):
         di.prepare_release_users(paths, production_target(paths, "shop"), MANIFEST,
-                                 component="deploy", pull=False)
+                                 component="deploy", pull=False, render=_render)
 
 
 COMPOSE = "services:\n  web:\n    build: .\n  db:\n    image: postgres:16\n"
@@ -214,7 +222,8 @@ def test_a_refused_stage_starts_nothing_and_a_good_one_records_staging_users(
 def test_a_rollback_of_an_undecided_project_stays_undecided(paths, images, monkeypatch) -> None:
     _resolved(monkeypatch, SERVICES)
     assert di.prepare_release_users(paths, production_target(paths, "shop"), MANIFEST,
-                                    component="rollback", pull=False, rollback=True) == {}
+                                    component="rollback", pull=False, rollback=True,
+                                    render=_render).users == {}
     assert images == [["db", "web"]]  # still built: the start does not build
     assert read_users(paths, "shop") == {}
 
@@ -226,7 +235,7 @@ def test_a_rollbacks_restore_runs_the_restored_releases_images(paths, monkeypatc
     order: list[str] = []
     from boxmunge.commands.release_config import ReleaseDecision
     monkeypatch.setattr(rollback, "decide_release_users",
-                        lambda *a, pull, carry_record: order.append("decide") or ReleaseDecision({}))
+                        lambda *a, pull, carry_record: order.append("decide") or ReleaseDecision({}, NO_DIGESTS))
     monkeypatch.setattr(rollback, "promote_candidates", lambda *a: order.append("promote"))
     monkeypatch.setattr(rollback, "prepare_compose_override", lambda *a, **k: None)
     monkeypatch.setattr(rollback, "check_start", lambda *a, **k: None)

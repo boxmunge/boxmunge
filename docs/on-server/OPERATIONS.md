@@ -365,15 +365,44 @@ Promoting, or deploying, recreates production's containers through Compose: expe
 worth of downtime. A `stage` with `staging.copy_data` stops production for the copy.
 
 `stage`, `prod-deploy` and `promote` build `build:` services on the current digest of each base
-image (`FROM`). A base image that has not changed is not downloaded again, and the build cache
-holds. A base image that cannot be read from its registry (unreachable, rate-limited, credentials
-refused, or no such image) fails the build before anything starts. `--no-pull` builds from the
-base images in the box's local image store (`docker image ls`). A base a pulling build fetched is
-not put there, so `--no-pull` still needs the registry for a base the store does not have. A
-service whose `FROM` names an image only this box has sets `build: {pull: false}` in
-`compose.yml`. `promote` checks the registry too: if a base image moved between `stage` and
-`promote`, production gets a base that staging never ran, so stage again to test it first.
-`rollback` builds from the local image store (CVE_POLICY.md, "Base images and the build cache").
+image (`FROM`). Before the build, the box asks each base's registry which digest its tag names
+now (no pull), and the generated overlay pins the build to exactly that digest (a BuildKit named
+context), so the build runs on the base the box records. A base image that has not changed is not
+downloaded again, and the build cache holds. A base image that cannot be read from its registry
+(unreachable, rate-limited, credentials refused, or no such image) fails the deploy before
+anything is built or started. `--no-pull` takes each base's digest from the box's local image
+store (`docker image ls`) instead, and asks the registry only for a base the store does not have
+(a base a pulling build fetched is not put there). A service whose `FROM` names an image only this
+box has sets `build: {pull: false}` in `compose.yml`. `promote` checks the registry too: if a base
+image moved between `stage` and `promote`, production gets a base that staging never ran, so stage
+again to test it first. `rollback` builds from the local image store (CVE_POLICY.md, "Base images
+and the build cache").
+
+### What a deploy records: the approved digests
+
+A deploy runs the images its release names at once, and records their digests as approved in
+the project's supply-chain ledger (`state/supply-chain/ledger/<project>.json`): `prod-deploy`,
+`rollback` and the install that resumes one as `deploy`, `promote` as `promote`, and a digest
+the release writes itself (`image: postgres:16@sha256:...`, or a `FROM` with a digest) as
+`compose`. A deploy is never held by the cooldown (`security.cooldown_hours`), a first deploy of a
+new project included: the cooldown holds only unattended changes (the nightly container update,
+the base-image rebuild, autofix catching up with upstream). `stage` runs the digests it resolved
+in staging and approves nothing; the `promote` that follows resolves and approves what it runs.
+
+- A registry service runs `<repository>@<digest>`: the digest its compose file writes, or the
+  one its local image records after the deploy pulled the images that were missing. A redeploy
+  pulls only missing images (`--policy missing`), so it never fetches a tag that moved: that is
+  the nightly container update's job, under the cooldown.
+- An image with no registry digest for its repository (loaded with `docker load`, or built on
+  the box under a registry name) cannot be identified, so the deploy is refused before anything
+  starts. Run `docker pull <image>`, then the deploy again.
+- Each registry base of a build service is recorded as resolved before the build. A `FROM` the
+  box cannot pin is printed as a WARNING and is not recorded (`base not tracked`); the build
+  resolves that base itself, with `--pull` in a pulling deploy. That is a `FROM` with a build
+  ARG that has no value in the build (`FROM ${BASE}` without a default or a `build.args` value),
+  a remote build context, or a local-only base with no registry digest.
+- Every later start of the project (a restart, `resume`, an upgrade) runs those approved digests,
+  and refuses an overlay that does not.
 
 A `stage` takes its bundle out of the inbox, as a deploy does. A `prod-deploy` that finds no new
 bundle refuses and says what to run: `promote` for a staged release, or upload the bundle again.
@@ -967,7 +996,8 @@ A project with `backup.type: none` rolls back its code only.
 Rollback rebuilds the previous release's `build:` services without `--pull`, so it works when the
 registry cannot be reached, provided each base image is in the box's local image store
 (`docker image ls`; a base that only a pulling build fetched is not, and still needs its
-registry). The rebuild uses that local base, which can be older than the base the release ran on
+registry). The rollback approves the digests the restored release runs, as a deploy does
+("What a deploy records: the approved digests"). The rebuild uses that local base, which can be older than the base the release ran on
 before. Run `prod-deploy <project> --redeploy` afterwards to rebuild the rolled-back release on
 current base images (a git project: `prod-deploy <project> --ref <commit>`). The redeploy checks
 the release as strictly as a new deploy, where the rollback kept the recorded decisions a release

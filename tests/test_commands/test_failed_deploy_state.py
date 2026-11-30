@@ -17,7 +17,11 @@ import yaml
 from boxmunge.commands import deploy
 from boxmunge.commands.rollback import find_rollback_target
 from boxmunge.state import read_state, write_state
+from boxmunge.supply_chain.release_digests import ReleaseDigests
+
 from tests.git_helpers import commit, git, origin_with
+
+NO_DIGESTS = ReleaseDigests({}, {})
 
 NAME = "myapp"
 
@@ -57,7 +61,8 @@ def _start(paths, manifest, ref, snapshot, smoke=True) -> int:
             patch.object(deploy, "promote_candidates"), \
             patch.object(deploy, "post_deploy_diagnostics"), \
             patch.object(deploy, "smoke_ok", return_value=smoke):
-        return deploy.replace_release(NAME, paths, manifest, ref, snapshot)
+        return deploy.replace_release(NAME, paths, manifest, ref, snapshot,
+                                      digests=NO_DIGESTS)
 
 
 V1_LIVE = {"current_ref": "V1", "pre_deploy_snapshot": "S0",

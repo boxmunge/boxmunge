@@ -398,7 +398,8 @@ def _users_decided_without_images(request, monkeypatch):
     """Off the integration tier, deploy, stage and promote build no images:
     the step that builds them and decides users records nothing, so the
     overlay emits no user, as for a project deployed before users were
-    decided; and there are no candidate images to remove. Tests of that
+    decided, and resolves no digests, as for a release that runs no
+    registry image; and there are no candidate images to remove. Tests of that
     step are marked `decides_users`."""
     if request.node.get_closest_marker("integration"):
         return
@@ -406,9 +407,12 @@ def _users_decided_without_images(request, monkeypatch):
                         lambda project_name: None)
     if request.node.get_closest_marker("decides_users"):
         return
+    from boxmunge.commands.deploy_images import ReleasePrep
+    from boxmunge.supply_chain.release_digests import ReleaseDigests
     monkeypatch.setattr("boxmunge.commands.deploy_images.prepare_release_users",
-                        lambda paths, target, manifest, *, component, pull, rollback=False,
-                        refetch=frozenset(): {})
+                        lambda paths, target, manifest, *, component, pull, render,
+                        rollback=False, refetch=frozenset():
+                        ReleasePrep({}, ReleaseDigests({}, {})))
 
 
 @pytest.fixture(autouse=True, scope="session")

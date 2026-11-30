@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pulling builds with real Docker and a local registry (#124).
 
-Releases are built with --pull unless the operator passes --no-pull. A base
-whose digest moved is built on; one that has not moved costs a registry
-check and nothing else, also for a second compose project (a stage's build,
-then a promote's). The pull never moves the base's tag in the local image
-store, which is why promote pulls too. A registry that cannot be reached
-fails the build and names --no-pull; a service whose compose.yml sets
-`build: {pull: false}` builds from the local image store meanwhile.
+Releases resolve each base's digest from its registry unless the operator
+passes --no-pull, and build on it (the overlay pins it as a named context:
+supply_chain.release_digests). A base whose digest moved is built on; one
+that has not moved costs a registry check and nothing else, also for a
+second compose project (a stage's build, then a promote's). Neither the
+probe nor the build moves the base's tag in the local image store, which is
+why promote probes too. A registry that cannot be reached fails the deploy
+and names --no-pull; a service whose compose.yml sets `build: {pull: false}`
+builds from the local image store meanwhile.
 """
 from __future__ import annotations
 
@@ -20,11 +22,15 @@ import uuid
 from pathlib import Path
 
 import pytest
+import yaml
 
-from boxmunge.commands.deploy_images import build_and_pull
+from boxmunge.commands import deploy_images
 from boxmunge.docker_run import DockerError
 from boxmunge.release_target import ReleaseTarget
 from boxmunge.staged_release import ComposeTarget
+from boxmunge.supply_chain.ledger import Ledger
+from boxmunge.supply_chain.refs import context_name
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 from tests.integration.conftest import skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
@@ -72,6 +78,30 @@ def _base(tmp_path: Path, ref: str, version: str) -> str:
     return _docker("image", "inspect", "-f", "{{.Id}}", ref)
 
 
+OVERLAY = "compose.digests.yml"
+
+
+def render_into(overlay: Path):
+    """A render that writes the resolved bases into `overlay` as the
+    generated overlay does (compose_approved): one named context per base."""
+    def render(digests: ReleaseDigests) -> None:
+        services = {svc: {"build": {"additional_contexts": {
+            context_name(ref): f"docker-image://{at}" for ref, at in refs.items()}}}
+            for svc, refs in digests.overlay()["bases"].items()}
+        overlay.write_text(yaml.safe_dump({"services": services}))
+    return render
+
+
+def build_and_pull(target: ReleaseTarget, services: dict[str, dict], *,
+                   pull: bool) -> ReleaseDigests:
+    """deploy_images.build_and_pull on a project with no ledger yet, its
+    resolved bases written into the project's OVERLAY."""
+    _decided, digests = deploy_images.build_and_pull(
+        target, services, pull=pull, ledger=Ledger(target.project, {}, {}), rerun="(rerun)",
+        render=render_into(target.compose.cwd / OVERLAY))
+    return digests
+
+
 def _project(root: Path, bases: dict[str, str], pull_false: set[str] = frozenset()
              ) -> tuple[ReleaseTarget, dict[str, dict]]:
     """A compose project, one build service per entry of `bases`, each
@@ -90,8 +120,9 @@ def _project(root: Path, bases: dict[str, str], pull_false: set[str] = frozenset
         lines.append(f"  {svc}:\n    build:\n      context: ./{svc}\n{pull}    image: {image}")
         services[svc] = {"build": f"./{svc}", "image": image}
     (root / "compose.yml").write_text("\n".join(lines) + "\n")
+    (root / OVERLAY).write_text("services: {}\n")
     return ReleaseTarget(name, ComposeTarget(cwd=root, project_name=name,
-                                             files=["compose.yml"])), services
+                                             files=["compose.yml", OVERLAY])), services
 
 
 def _read(image: str, path: str) -> str:

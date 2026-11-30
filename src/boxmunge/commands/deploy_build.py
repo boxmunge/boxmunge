@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """`compose build` of a release's build services, with or without --pull.
 
-A pulling build asks each base image's registry for its tag's current
-digest, so a base image's fixes reach the release; an unchanged digest
-downloads nothing and keeps the build cache. The pull never creates or
-moves a tag in the box's local image store: BuildKit keeps what it pulled
-in its own cache. A build without --pull resolves each base from the local
-image store, and asks the registry only for a base that is not there.
+The release's bases are resolved before its build (supply_chain.
+release_digests: in a pulling deploy, each base's registry is asked for
+its tag's current digest, so a base image's fixes reach the release) and
+the overlay pins each as a BuildKit named context, so the build runs on
+exactly the base the ledger records and needs no --pull. Only a service
+with a base the overlay cannot pin (`unpinned`) is built with --pull in a
+pulling deploy: BuildKit then resolves that base's tag itself. A pull
+never creates or moves a tag in the box's local image store: BuildKit
+keeps what it pulled in its own cache. A build without --pull resolves an
+unpinned base from the local image store, and asks the registry only for
+a base that is not there.
 
 A service whose compose files set `build: {pull: false}` builds from the
 local image store even in a pulling deploy: its FROM may name an image
@@ -86,21 +91,28 @@ def _refuse_pulling_contexts(specs: dict[str, dict], local: dict[str, str | None
         raise DeployRefused(problems)
 
 
-def build_services(target: ReleaseTarget, builds: list[str], *, pull: bool) -> None:
-    """Build `builds`; with `pull`, every one but those local_base_builds
-    names asks its base images' registries. A base that cannot be read fails
+def build_services(target: ReleaseTarget, builds: list[str], *, pull: bool,
+                   unpinned: frozenset[str]) -> None:
+    """Build `builds`; with `pull`, each with an `unpinned` base, but those
+    local_base_builds names, with --pull. A base that cannot be read fails
     the build: nothing falls back to the base the box has."""
-    local = sorted(set(builds) & local_base_builds(target)) if pull else builds
-    pulled = [b for b in builds if b not in local]
+    local = set(builds) & local_base_builds(target) if pull else set(builds)
+    pulled = [b for b in builds if b not in local and b in unpinned]
+    pinned = [b for b in builds if b not in local and b not in unpinned]
+    if pinned:
+        print(f"  Building {', '.join(pinned)} on the base digests resolved for this "
+              f"release...")
+        _compose_build(target, pinned, pull=False)
     if pulled:
-        print(f"  Building {', '.join(pulled)} on each base image's current registry "
-              f"digest...")
+        print(f"  Building {', '.join(pulled)} on each untracked base image's current "
+              f"registry digest...")
         _compose_build(target, pulled, pull=True)
     if local:
         why = "compose build.pull: false" if pull else "--no-pull"
-        print(f"  Building {', '.join(local)} from the base images in this box's image "
-              f"store ({why})...")
-        _compose_build(target, local, pull=False)
+        print(f"  Building {', '.join(sorted(local))} without --pull ({why}): on the base "
+              f"digests resolved for this release, and any base not tracked from this box's "
+              f"image store...")
+        _compose_build(target, sorted(local), pull=False)
 
 
 def _compose_build(target: ReleaseTarget, builds: list[str], *, pull: bool) -> None:

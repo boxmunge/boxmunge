@@ -11,6 +11,9 @@ from boxmunge.compose import prepare_compose_override
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import add_project
 from boxmunge.state import read_state
+from boxmunge.supply_chain.release_digests import ReleaseDigests
+
+NO_DIGESTS = ReleaseDigests({}, {})
 
 
 MANIFEST = {
@@ -33,14 +36,17 @@ MANIFEST = {
 
 class TestRecordDeployState:
     def test_records_current_ref(self, paths: BoxPaths) -> None:
-        record_deploy_state(paths, "myapp", "abc123", None)
+        record_deploy_state(paths, "myapp", "abc123", None, digests=NO_DIGESTS,
+                            component="deploy")
         state = read_state(paths.project_deploy_state("myapp"))
         assert state["current_ref"] == "abc123"
         assert "deployed_at" in state
 
     def test_pushes_previous_to_history(self, paths: BoxPaths) -> None:
-        record_deploy_state(paths, "myapp", "ref1", "snap1.age")
-        record_deploy_state(paths, "myapp", "ref2", "snap2.age")
+        record_deploy_state(paths, "myapp", "ref1", "snap1.age", digests=NO_DIGESTS,
+                            component="deploy")
+        record_deploy_state(paths, "myapp", "ref2", "snap2.age", digests=NO_DIGESTS,
+                            component="deploy")
         state = read_state(paths.project_deploy_state("myapp"))
         assert state["current_ref"] == "ref2"
         assert len(state["history"]) == 1
