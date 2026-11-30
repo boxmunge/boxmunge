@@ -33,6 +33,10 @@ from boxmunge.mcp_tools import (
     _tool_self_test,
     _tool_stage,
     _tool_status,
+    _tool_supply_chain,
+    _tool_supply_chain_approve,
+    _tool_supply_chain_pin,
+    _tool_supply_chain_unpin,
     _tool_tls_log,
     _tool_unstage,
     _tool_upgrade,
@@ -349,6 +353,45 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "required": ["project"],
         },
         "handler": _tool_certs_retry,
+    },
+    {
+        "name": "supply_chain",
+        "description": "Each registry service's protection tier, approved digest and soak "
+                       "state: Caddy and every project, or one project.",
+        "inputSchema": {"type": "object", "properties": {
+            "project": {"type": "string", "description": "Only this project"}}},
+        "handler": _tool_supply_chain,
+    },
+    {
+        "name": "supply_chain_pin",
+        "description": "Hold a registry service at its approved digest: a newer digest "
+                       "waits for supply_chain_approve. Runs as a job; waits for it.",
+        "inputSchema": {"type": "object", "properties": {
+            "project": {"type": "string", "description": "Project name"},
+            "service": {"type": "string", "description": "A registry service"},
+            "reason": {"type": "string", "description": "Why it is held; recorded"}},
+            "required": ["project", "service", "reason"]},
+        "handler": _tool_supply_chain_pin,
+    },
+    {
+        "name": "supply_chain_unpin",
+        "description": "Release a pin: the service is back under the first-seen cooldown.",
+        "inputSchema": {"type": "object", "properties": {
+            "project": {"type": "string", "description": "Project name"},
+            "service": {"type": "string", "description": "The pinned service"}},
+            "required": ["project", "service"]},
+        "handler": _tool_supply_chain_unpin,
+    },
+    {
+        "name": "supply_chain_approve",
+        "description": "Apply a pinned service's soaked pending digest (each held service, "
+                       "or the one named), with backup, health check and rollback. Runs as "
+                       "a job; waits for it.",
+        "inputSchema": {"type": "object", "properties": {
+            "project": {"type": "string", "description": "Project name"},
+            "service": {"type": "string", "description": "Only this held service"}},
+            "required": ["project"]},
+        "handler": _tool_supply_chain_approve,
     },
     {
         "name": "status",

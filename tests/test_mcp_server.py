@@ -132,7 +132,7 @@ class TestToolDefinitions:
 
     def test_tool_count(self) -> None:
         from boxmunge.mcp_server import _TOOL_DEFS
-        assert len(_TOOL_DEFS) == 27
+        assert len(_TOOL_DEFS) == 31
 
     def test_unique_tool_names(self) -> None:
         from boxmunge.mcp_server import _TOOL_DEFS
@@ -190,3 +190,71 @@ class TestNewToolsRegistered:
         stage = next(t for t in _TOOL_DEFS if t["name"] == "stage")
         ref = stage["inputSchema"]["properties"]["ref"]["description"]
         assert "bundle" in ref.lower() and "git" not in ref.lower()
+
+
+class TestSupplyChainTools:
+    """Agents get the views, pin, unpin and approve; never the govern verbs
+    (spec decision 7: skip-cooldown and accept-drift are operator-only)."""
+
+    def test_mcp_has_no_govern_supply_chain_tools(self) -> None:
+        from boxmunge.api.actions import build_registry
+        from boxmunge.mcp_server import _TOOL_DEFS
+        names = {d["name"] for d in _TOOL_DEFS}
+        assert {n for n in names if n.startswith("supply_chain")} == {
+            "supply_chain", "supply_chain_pin", "supply_chain_unpin", "supply_chain_approve"}
+        assert not {n for n in names if "cooldown" in n or "drift" in n}
+        registry = build_registry()
+        exposed = {a.name for a in registry.actions()
+                   if a.name.startswith("supply_chain.") and a.mcp}
+        assert exposed == {"supply_chain.summary", "supply_chain.project",
+                           "supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"}
+        for name in ("supply_chain.skip_cooldown", "supply_chain.accept_drift"):
+            action = registry.get(name)
+            assert not action.mcp and not action.agent_allowed and action.supervisor_only
+
+    @pytest.mark.parametrize("tool, arguments, action, params", [
+        ("supply_chain_pin", {"project": "myapp", "service": "db", "reason": "hold"},
+         "supply_chain.pin", {"project": "myapp", "service": "db", "reason": "hold"}),
+        ("supply_chain_unpin", {"project": "myapp", "service": "db"},
+         "supply_chain.unpin", {"project": "myapp", "service": "db"}),
+        ("supply_chain_approve", {"project": "myapp"},
+         "supply_chain.approve", {"project": "myapp"}),
+        ("supply_chain_approve", {"project": "myapp", "service": "db"},
+         "supply_chain.approve", {"project": "myapp", "service": "db"}),
+    ])
+    def test_decision_tools_run_their_action_as_the_agent(
+            self, tool, arguments, action, params) -> None:
+        from boxmunge.mcp_server import call_tool
+        calls = []
+
+        def fake(name, given, paths, principal) -> int:
+            calls.append((name, given, principal.id))
+            print("job x succeeded")
+            return 0
+        with patch("boxmunge.commands.supply_chain_decide.run_decision", fake):
+            result = call_tool(tool, arguments)
+        assert calls == [(action, params, "agent:mcp(mcp-serve)")]
+        assert result["success"] is True and result["messages"] == ["job x succeeded"]
+
+    @pytest.mark.parametrize("arguments, action, params", [
+        ({}, "supply_chain.summary", {}),
+        ({"project": "myapp"}, "supply_chain.project", {"project": "myapp"}),
+    ])
+    def test_view_tool_calls_the_view_action(self, arguments, action, params) -> None:
+        from boxmunge.mcp_server import call_tool
+        data = {"targets": [], "counts": None, "unreadable": []}
+        ok = {"success": True, "exit_code": 0, "data": data, "messages": []}
+        with patch("boxmunge.commands.action_call.mcp_result", return_value=ok) as call:
+            result = call_tool("supply_chain", arguments)
+        assert call.call_args[0][:2] == (action, params)
+        assert result["success"] is True
+
+    def test_view_tool_fails_when_a_target_is_unreadable(self) -> None:
+        from boxmunge.mcp_server import call_tool
+        data = {"targets": [], "counts": None,
+                "unreadable": [{"target": "myapp", "error": "ledger corrupt"}]}
+        ok = {"success": True, "exit_code": 0, "data": data, "messages": []}
+        with patch("boxmunge.commands.action_call.mcp_result", return_value=ok):
+            result = call_tool("supply_chain", {})
+        assert result["success"] is False and result["exit_code"] == 1
+        assert result["messages"] == ["WARNING: myapp: ledger corrupt"]

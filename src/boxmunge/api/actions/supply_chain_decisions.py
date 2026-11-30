@@ -20,6 +20,7 @@ principal is the decision's actor.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from boxmunge.api.actions._operate import PROJECT, non_blank, operate_job, run_core
@@ -109,28 +110,33 @@ def _govern_job(name: str, summary: str, service: str, reason: str, handler: Han
                   cli="supply-chain", param_check=check, supervisor_only=True)
 
 
+def _agent_tool(action: Action) -> Action:
+    """An operate decision an agent may make, so an MCP tool (spec decision 7)."""
+    return replace(action, mcp=True)
+
+
 ACTIONS = (
-    operate_job(
+    _agent_tool(operate_job(
         "supply_chain.pin",
         "Hold a registry service at its approved digest: a new digest waits for an "
         "approval (supply-chain pin).",
         params={"service": SERVICE, "reason": REASON}, result=NO_RESULT, handler=_pin,
         cli="supply-chain", param_check=_pin_check,
-    ),
-    operate_job(
+    )),
+    _agent_tool(operate_job(
         "supply_chain.unpin",
         "Release a pin: the service is back under the first-seen cooldown "
         "(supply-chain unpin).",
         params={"service": SERVICE}, result=NO_RESULT, handler=_unpin,
         cli="supply-chain", param_check=_required("service"),
-    ),
-    operate_job(
+    )),
+    _agent_tool(operate_job(
         "supply_chain.approve",
         "Apply the pending digest (soaked, waiting only for the pin) of each held service, "
         "or of the one named, with backup, health check and rollback (supply-chain approve).",
         params={"service": {**SERVICE, "description": "Approve only this held service."}},
         result=NO_RESULT, handler=_approve, cli="supply-chain",
-    ),
+    )),
     _govern_job(
         "supply_chain.skip_cooldown",
         "Apply now the digest the cooldown holds for a service, or for every soaking one; "

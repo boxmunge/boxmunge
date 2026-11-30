@@ -37,8 +37,6 @@ RUNTIME_ACTIONS = {"project.pause", "project.resume", "project.backup", "project
                    "project.certs_retry"}
 DECISION_ACTIONS = {"supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"}
 GOVERN_DECISIONS = {"supply_chain.skip_cooldown", "supply_chain.accept_drift"}
-# Registered by Task 17 (supply-chain command); Task 17 empties this.
-PENDING_CLI = DECISION_ACTIONS | GOVERN_DECISIONS
 GOVERN_JOBS = {"project.recover", "project.abandon_install"} | GOVERN_DECISIONS
 
 
@@ -82,17 +80,7 @@ def test_every_object_schema_is_closed(action) -> None:
 
 @pytest.mark.parametrize("action", REGISTRY.actions(), ids=lambda a: a.name)
 def test_every_action_cli_names_a_real_command(action) -> None:
-    if action.name in PENDING_CLI:
-        return
     assert action.cli is None or action.cli in cli.COMMANDS
-
-
-def test_pending_cli_hides_only_supply_chain_actions() -> None:
-    """PENDING_CLI may only hold real actions backed by the supply-chain
-    command, which is not registered yet: it cannot hide anything else."""
-    for name in PENDING_CLI:
-        assert REGISTRY.get(name).cli == "supply-chain", name
-    assert "supply-chain" not in cli.COMMANDS, "registered: empty PENDING_CLI"
 
 
 @pytest.mark.parametrize("grant", sorted(Tier, key=lambda t: t.rank), ids=lambda t: t.value)

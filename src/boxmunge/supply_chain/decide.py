@@ -94,7 +94,7 @@ def updates_target(paths: BoxPaths, project: str) -> tuple[UpdateTarget | None, 
     try:
         if classify(project, paths) is Inventory.AWAITING:
             raise Refused(f"{project} is not deployed yet: its first deploy records its "
-                           f"digests (`boxmunge prod-deploy {project}`)")
+                           f"digests (upload its bundle, then `boxmunge prod-deploy {project}`)")
         config = _config(paths)
         if config.get("container_updates", {}).get("enabled", True) is False:
             return None, (f"container updates are off for the box (container_updates."

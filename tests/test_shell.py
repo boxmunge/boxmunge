@@ -105,6 +105,32 @@ class TestAllowedCommands:
                      "add-project"]:
             assert cmd not in ALLOWED_COMMANDS, f"{cmd} should not be allowed"
 
+    @pytest.mark.parametrize("args", [
+        ["skip-cooldown", "myapp", "--reason", "x"],
+        ["accept-drift", "myapp", "db", "--reason", "x"],
+        ["--json", "skip-cooldown", "myapp"],
+        ["--reason", "x", "accept-drift", "myapp"],
+        ["--digest", "sha256:" + "a" * 64, "skip-cooldown", "myapp", "db"],
+        ["myapp", "--host"],
+        ["pin", "myapp", "db", "--reason", "x", "--host"],
+        ["--host=1"],
+    ])
+    def test_shell_refuses_skip_cooldown_and_accept_drift_and_host(self, args) -> None:
+        from boxmunge.shell import operator_only_reason
+        reason = operator_only_reason("supply-chain", args)
+        assert reason is not None and "operator-only" in reason
+
+    @pytest.mark.parametrize("args", [
+        [], ["myapp"], ["--json"], ["myapp", "--json"],
+        ["approve", "myapp"], ["approve", "myapp", "db"],
+        ["pin", "myapp", "db", "--reason", "skip-cooldown"],
+        ["unpin", "myapp", "db"],
+    ])
+    def test_shell_allows_views_approve_pin_unpin(self, args) -> None:
+        from boxmunge.shell import operator_only_reason
+        assert "supply-chain" in ALLOWED_COMMANDS
+        assert operator_only_reason("supply-chain", args) is None
+
     def test_shell_allows_job_and_jobs(self) -> None:
         assert {"job", "jobs"} <= ALLOWED_COMMANDS
 

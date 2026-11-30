@@ -138,7 +138,21 @@ class TestProtocolIsolation:
         assert b"stray print" in result.stderr
 
 
+def _shell_form(tool: str) -> tuple[str, list[str]] | None:
+    """The deploy-shell command (and subcommand) a tool name spells:
+    `supply_chain_pin` is `supply-chain pin`."""
+    command = tool.replace("_", "-")
+    if command in ALLOWED_COMMANDS:
+        return command, []
+    for allowed in ALLOWED_COMMANDS:
+        if command.startswith(allowed + "-"):
+            return allowed, [command[len(allowed) + 1:]]
+    return None
+
+
 def test_every_mcp_tool_is_an_allowlisted_shell_command() -> None:
+    from boxmunge.shell import operator_only_reason
     for defn in _TOOL_DEFS:
-        command = defn["name"].replace("_", "-")
-        assert command in ALLOWED_COMMANDS, f"MCP tool {defn['name']} has no shell command"
+        form = _shell_form(defn["name"])
+        assert form is not None, f"MCP tool {defn['name']} has no shell command"
+        assert operator_only_reason(*form) is None, f"MCP tool {defn['name']} is operator-only"

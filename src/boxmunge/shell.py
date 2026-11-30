@@ -67,6 +67,9 @@ ALLOWED_COMMANDS: set[str] = {
     "health",
     # Jobs: start a job action and follow it; list what is queued or running
     "job", "jobs",
+    # Supply chain: the views, approve, pin and unpin. skip-cooldown,
+    # accept-drift and --host are refused by operator_only_reason below.
+    "supply-chain",
     # Self-test
     "self-test",
     # Upgrade (auto-update is root's: its timer runs it, and it locks
@@ -80,13 +83,28 @@ ALLOWED_COMMANDS: set[str] = {
 
 def _supervisor_only(action: str) -> bool:
     """Whether `action` names a supervisor_only action. The registry is
-    imported here, for a `job run` only."""
+    imported here, for a `job run` or a supply-chain verb only."""
     from boxmunge.api.actions import build_registry
     from boxmunge.api.result import ActionError
     try:
         return build_registry().get(action).supervisor_only
     except ActionError:
         return False   # an unknown action: `job run` refuses it itself
+
+
+def _supply_chain_operator_only(args: list[str]) -> str | None:
+    """A supply-chain form refused here: any --host (host-scope decisions),
+    and a supervisor_only verb (skip-cooldown, accept-drift: they weaken the
+    cooldown or the drift check, spec decision 7), wherever the options sit."""
+    if any(a.startswith("--host") for a in args):
+        return "host-scope supply-chain decisions apply to every project and are operator-only"
+    from boxmunge.commands.supply_chain_decide import DECISION_VERBS, verb_of
+    verb = verb_of(args)
+    if verb is not None and _supervisor_only(DECISION_VERBS[verb].action):
+        return (f"`supply-chain {verb}` sets aside a supply-chain control and is "
+                f"operator-only: run it as the supervisor account: sudo boxmunge-server "
+                f"supply-chain {' '.join(shlex.quote(a) for a in args)}")
+    return None
 
 
 def operator_only_reason(command: str, args: list[str]) -> str | None:
@@ -112,13 +130,8 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
             "the KEV watch is run by its systemd timer as root and is "
             "operator-only"
         )
-    if command == "supply-chain" and args[:1] in (["skip-cooldown"], ["accept-drift"]):
-        # Govern decisions that weaken the cooldown or the drift check
-        # (spec decision 7); their actions are not open to agents either.
-        return (
-            f"`supply-chain {args[0]}` sets aside a supply-chain control and is "
-            f"operator-only"
-        )
+    if command == "supply-chain":
+        return _supply_chain_operator_only(args)
     if command == "job" and args[:1] == ["run"]:
         named = [a for a in args[1:] if not a.startswith("-")][:1]
         if named and _supervisor_only(named[0]):

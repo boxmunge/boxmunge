@@ -963,6 +963,70 @@ every service it would have protected shows `untrusted`. Above 72 is refused: pa
 days, waiting costs more than it protects (SECURITY.md#cooldown). The cooldown holds only
 unattended changes: `prod-deploy`, `stage` and `promote` run the images they name at once.
 
+### The supply-chain command
+
+`supply-chain` shows every registry service's protection tier and lets you decide about its
+digests. The views are read-only; each decision is an audited action, written to
+`state/supply-chain/decisions/<project>.json` with your reason and who made it.
+
+```
+supply-chain                         # Caddy and every project, then the tier counts
+supply-chain myapp                   # one project
+supply-chain myapp --json            # the supply_chain.project result (no project: .summary)
+```
+
+Each service line gives its tier (see "Protection tiers" above), approved digest, soak state
+(soaking with when its cooldown clears, soaked, or pending a decision), a digest that failed to
+apply, and why. A target whose records cannot be read is named in an `ERROR:` line and the view
+exits 1; the others are still shown.
+
+**Hold a service: pin, approve, unpin.** These run in the deploy shell and as MCP tools (an
+agent may make them: a pin only holds a service, and approve applies only a digest that has
+already waited out the cooldown):
+
+```
+supply-chain pin myapp db --reason "hold postgres until the migration ships"
+supply-chain approve myapp db        # apply db's soaked pending digest now
+supply-chain approve myapp           # every held service's
+supply-chain unpin myapp db          # back under the cooldown
+```
+
+A pinned service stays on its approved digest: the nightly container-update records a newer one
+and lists it as pending instead of applying it. `approve` asks the registry what the tag names
+now (no pull), then applies the digest the nightly run would have applied were the service not
+held (the newest that has soaked), through container-update's own path: pull by digest, the
+pre-update backup, recreate, health check, rollback. A digest still soaking is not pending, so
+pin then approve is no way round the cooldown. `approve` refuses a service that is not pinned
+(container-update applies its digests itself), and refuses, naming what resolves it, a project
+not deployed yet, with container updates off, quarantined, paused, migrating or stopped by the
+health monitor, an interrupted update, a registry it cannot reach, and digest drift.
+
+Each runs as a job (see "Jobs") under the project's lock: the command prints `job <id> queued`,
+follows its output, and exits 0 when it succeeds, 1 when it fails or is refused (`ERROR:`), 2 on
+a usage error. Ctrl-C stops following, never the job.
+
+**Set aside a control: skip-cooldown, accept-drift (operator only).** These weaken the
+cooldown or the drift check, so only the supervisor account runs them, as root. The deploy shell
+refuses them wherever the options sit (as it refuses any `--host`), they are not MCP tools, and
+an agent is refused:
+
+```
+sudo boxmunge-server supply-chain skip-cooldown myapp --reason "the fix for CVE-..."
+sudo boxmunge-server supply-chain skip-cooldown myapp db --reason "..." --digest sha256:<64 hex>
+sudo boxmunge-server supply-chain accept-drift myapp web --reason "hotfix pushed by hand"
+```
+
+`skip-cooldown` applies now the digest the cooldown holds for the service (or for every soaking
+service that is not pinned): what the views and the alerts showed, with no new probe. With
+`--digest` (and a service) it applies only if that is still the digest held. On a
+CVE-quarantined project it approves the digest and pulls it, starting nothing: then
+`security resume myapp` rescans and lifts the quarantine only if the new image clears it.
+`accept-drift` approves the digest a drifted service runs now (or every drifted service's), only
+when the drift is exactly what the nightly push reported; a named service is refused while
+another one drifts too. Both run inline in your session (never queued) under the project's
+lock, print `... done (ran inline as the supervisor account; never queued)`, and leave the
+service `untrusted` until a later approval replaces the one they made.
+
 ---
 
 ## Reading Logs
@@ -3113,8 +3177,10 @@ Configure your AI agent (Claude Code, Cursor, etc.) to use boxmunge via MCP:
 The agent discovers the tools automatically: `prod_deploy`, `stage`, `promote`, `unstage`,
 `rollback`, `check`, `backup`, `restore`, `validate`, `secrets`, `upgrade`, `self_test`, `health`,
 `log`, `status`, `inbox`, `agent_help`, `project_add`, `project_delete`, `project_list`,
-`handshake`, `domains`, `domain`, `tls_log` and `certs` (`certs retry`). The deploy shell's other commands (`prod-deploy --abandon`, `data`, `pause`, `resume`,
-`recover`, `security`, `logs`, ...) are not MCP tools.
+`handshake`, `domains`, `domain`, `tls_log`, `certs` (`certs retry`), `supply_chain` (the
+view), `supply_chain_pin`, `supply_chain_unpin` and `supply_chain_approve`. The deploy shell's
+other commands (`prod-deploy --abandon`, `data`, `pause`, `resume`, `recover`, `security`,
+`logs`, ...) are not MCP tools, nor are `supply-chain skip-cooldown` and `accept-drift`.
 
 `restore` and `rollback` replace a project's running state, so they only run when called with
 `confirm: true`. `upgrade` goes through the same root upgrade shim as the shell's `upgrade`
