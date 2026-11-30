@@ -52,6 +52,13 @@ F01_REJECTED = {
     "label level": {"security_opt": ["label=level:s0:c1,c2"]},
     "custom seccomp file": {"security_opt": ["seccomp=./allow-all.json"]},
     "custom seccomp colon": {"security_opt": ["seccomp:/srv/allow.json"]},
+    # FILES-04: AppArmor 4 ships flags=(unconfined) application profiles.
+    "apparmor runc": {"security_opt": ["apparmor=runc"]},
+    "apparmor colon other": {"security_opt": ["apparmor:boxmunge-system"]},
+    "apparmor no value": {"security_opt": ["apparmor"]},
+    "writable cgroups": {"security_opt": ["writable-cgroups=true"]},
+    "unknown key": {"security_opt": ["proc-opts=foo"]},
+    "nnp odd value": {"security_opt": ["no-new-privileges:maybe"]},
     "pid padded upper": {"pid": " HOST "},
     "ipc joins container": {"ipc": "container:projb-db-1"},
     "network joins container": {"network_mode": "container:projb-db-1"},
@@ -85,6 +92,21 @@ def test_f01_hostile_spellings_rejected(paths: BoxPaths, svc: dict) -> None:
         _validate(paths, svc)
 
 
+@pytest.mark.parametrize("opt", ["apparmor=runc", "writable-cgroups=true"])
+def test_files04_refusal_names_the_value(paths: BoxPaths, opt: str) -> None:
+    with pytest.raises(ComposeSecurityError, match=opt):
+        _validate(paths, {"security_opt": [opt]})
+
+
+def test_files04_off_profile_only_warns(paths: BoxPaths) -> None:
+    project_dir = paths.project_dir("myapp")
+    project_dir.mkdir(parents=True, exist_ok=True)
+    compose = project_dir / "compose.yml"
+    compose.write_text(yaml.safe_dump({"services": {"web": {
+        "image": "alpine", "security_opt": ["apparmor=runc", "writable-cgroups=true"]}}}))
+    validate_user_compose(compose, paths, project_name="myapp", off_services={"web"})
+
+
 def test_f01_boxmunge_root_rejected(paths: BoxPaths) -> None:
     with pytest.raises(ComposeSecurityError, match="protected host path"):
         _validate(paths, {"volumes": [f"{paths.root}:/bm"]})
@@ -100,6 +122,9 @@ F01_ACCEPTED = {
     "dropped cap re-added": {"cap_add": ["NET_ADMIN", "SYS_PTRACE"]},
     "default seccomp": {"security_opt": ["seccomp=runtime/default"]},
     "named apparmor profile": {"security_opt": ["apparmor=docker-default"]},
+    "apparmor colon spelling": {"security_opt": ["apparmor:docker-default"]},
+    "nnp bare": {"security_opt": ["no-new-privileges"]},
+    "nnp true": {"security_opt": ["no-new-privileges=true"]},
     "project data dir": {"volumes": ["./data:/data", "data:/d"]},
     "network via sibling service": {"network_mode": "service:db"},
     "shareable ipc": {"ipc": "shareable"},

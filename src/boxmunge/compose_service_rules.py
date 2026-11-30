@@ -45,6 +45,13 @@ _STRICT_BOOL_KEYS: tuple[str, ...] = ("privileged", "read_only", "init")
 _NAMESPACE_KEYS: tuple[str, ...] = ("pid", "ipc", "network_mode", "uts", "cgroup")
 
 _SECCOMP_DEFAULTS: frozenset[str] = frozenset({"runtime/default", "builtin"})
+# The only AppArmor profile a project may name: Docker's own, the one its
+# containers get anyway. boxmunge's profiles (bootstrap/apparmor.sh) are the
+# platform containers'. Any other loaded profile could be an application's
+# `flags=(unconfined)` one (AppArmor 4 ships several), so it is refused.
+_APPARMOR_ALLOWED: frozenset[str] = frozenset({"docker-default"})
+# no-new-privileges may only be switched on: bare, or `true`.
+_NNP_ON: frozenset[str | None] = frozenset({None, "true"})
 
 
 def _check_strict_bools(svc: dict[str, Any]) -> list[Finding]:
@@ -200,7 +207,9 @@ def _split_security_opt(entry: str) -> tuple[str, str | None]:
 
 
 def _security_opt_problem(entry: str) -> str | None:
-    """Return advice for a hostile security_opt entry, or None if benign."""
+    """Return advice for a security_opt entry, or None for one on the
+    allowlist (no-new-privileges on, Docker's default seccomp and AppArmor
+    profiles). Unknown keys are refused."""
     lowered = entry.lower()
     key, value = _split_security_opt(entry)
     if "unconfined" in lowered:
@@ -213,14 +222,27 @@ def _security_opt_problem(entry: str) -> str | None:
         return ("sets the container's SELinux label, which can run it unconfined "
                 "or under another identity; remove it or set security.profile: off "
                 "with reason")
-    if key == "no-new-privileges" and value == "false":
-        return HARDENING_ADVICE
+    if key == "no-new-privileges":
+        return None if value in _NNP_ON else HARDENING_ADVICE
     if key == "seccomp" and value not in _SECCOMP_DEFAULTS:
         return (
             "replaces Docker's default seccomp profile with a custom one, "
             "which boxmunge cannot verify; remove it"
         )
-    return None
+    if key == "seccomp":
+        return None
+    if key == "apparmor":
+        if value in _APPARMOR_ALLOWED:
+            return None
+        return ("names an AppArmor profile other than docker-default, which may run "
+                "the container unconfined (AppArmor ships flags=(unconfined) "
+                "application profiles); remove it, or set security.profile: off "
+                "with reason")
+    # writable-cgroups=true and any option boxmunge does not know: only the
+    # ones above are understood, so anything else is refused, not trusted.
+    return ("is not a security_opt boxmunge allows (only no-new-privileges, "
+            "seccomp=runtime/default and apparmor=docker-default); remove it, or "
+            "set security.profile: off with reason")
 
 
 def _check_security_opt(svc: dict[str, Any]) -> list[Finding]:
