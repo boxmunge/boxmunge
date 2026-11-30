@@ -9,10 +9,21 @@ container update has just updated or found unchanged
 upstream first, under the same project lock, while a patch could still
 start in the maintenance window (reconcile_upstream):
 
-- the image the release itself names for the service (its overlay rendered
-  without the pins) is pulled, as container update pulls image services,
-  and held back the same way when the new image changes the user the
-  service runs as (user_drift);
+- the digest the project's ledger approved for the service is pulled as
+  `<repository>@<approved digest>` (supply_chain.gate.pull_by_digest),
+  never by its tag. "Upstream moved" means that approval moved, and only
+  the nightly gate (container-update, after the cooldown) or a release
+  moves it: the gate approves a pinned service's new digest without
+  recreating it, and leaves the switch to this catch-up. So the catch-up
+  judges no digest the cooldown has not passed, and the image it scans is
+  the one production runs after a switch: with the pin gone, the overlay
+  runs the approved digest. A patch built on one digest outlives a later
+  approval of another: the catch-up judges the new approval, and a switch
+  lands on it. The users of an approved digest were decided when it was
+  approved (the gate's user_drift check, or the release's users), so a
+  pull by digest needs no check of its own. A pinned service not yet
+  identified (no approved digest) is not caught up: container-update
+  identifies it first;
 - that image is still the one the patch was built from: the patch is kept,
   and nothing is said;
 - a new image is scanned the way the deploy guard scans a release (the
@@ -38,8 +49,7 @@ keeps its patch until its next deploy.
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,7 +58,7 @@ from typing import TYPE_CHECKING, Literal
 from boxmunge.backup import BackupKind
 from boxmunge.commands.backup_cmd import backup_locked
 from boxmunge.commands.security_scan_inputs import load_project_meta
-from boxmunge.compose import load_user_compose, render_compose_override
+from boxmunge.compose import load_user_compose, recorded_digests, render_compose_override
 from boxmunge.compose_images import is_platform_image
 from boxmunge.container_recreate import managed, recreate_project, start_refusal, wait_healthy
 from boxmunge.container_update import one_shot_services
@@ -64,7 +74,6 @@ from boxmunge.cve.autofix_run import (
 )
 from boxmunge.cve.policy_types import Disposition
 from boxmunge.deployed_inventory import load_deployed_inventory
-from boxmunge.docker import compose_pull
 from boxmunge.docker_containers import local_image
 from boxmunge.docker_run import DockerError
 from boxmunge.image_pins import clear_pins, read_pins, write_pins
@@ -73,7 +82,8 @@ from boxmunge.log import log_error, log_operation
 from boxmunge.manifest import load_manifest
 from boxmunge.release_target import production_target, resolved_services
 from boxmunge.state import StateError
-from boxmunge.user_drift import guard_pull
+from boxmunge.supply_chain.gate import PullError, pull_by_digest
+from boxmunge.supply_chain.refs import parse_image_ref
 
 if TYPE_CHECKING:
     from boxmunge.cve.autofix_record import PatchRecord
@@ -81,7 +91,6 @@ if TYPE_CHECKING:
     from boxmunge.deployed_inventory import DeployedService
     from boxmunge.image_pins import ImagePin
     from boxmunge.paths import BoxPaths
-    from boxmunge.release_target import ReleaseTarget
 
 _COMPONENT = "autofix"
 Reconciled = Literal["kept", "switched", "repatched"]
@@ -113,55 +122,39 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-@dataclass(frozen=True)
-class _Release:
-    """The release as it runs without its pins: the scratch target, and
-    {service: the image it names} (None: a build, or a build of the
-    project's another service runs)."""
-    target: ReleaseTarget
-    images: dict[str, str | None]
-
-
-@contextmanager
-def _release_images(paths: BoxPaths, project: str) -> Iterator[_Release]:
-    """The release with its overlay rendered as a release switch renders
-    it, without the pins (`installing`), in a scratch file that lasts as
-    long as the context. It renders no digests: the catch-up asks what each
-    tag names upstream now, and nothing starts from this overlay."""
+def _release_images(paths: BoxPaths, project: str) -> dict[str, str | None]:
+    """{service: the image the release runs it on without its pins} (None:
+    a build, or a build of the project's another service runs). Its
+    overlay is rendered as a release switch renders it, without the pins
+    (`installing`), on the digests and bases its ledger approved
+    (compose.recorded_digests), in a scratch file: what production runs
+    once a pin goes. So a registry service the ledger approved names
+    `<repository>@<approved digest>`, and one not yet identified its tag.
+    Nothing starts from this overlay."""
     manifest = load_manifest(paths.project_manifest(project))
     user_compose = load_user_compose(paths.project_dir(project) / "compose.yml", project)
+    digests, bases = recorded_digests(paths, project)
     with tempfile.TemporaryDirectory(prefix="boxmunge-upstream-") as scratch:
         overlay = Path(scratch) / "compose.boxmunge.yml"
         overlay.write_text(render_compose_override(paths, manifest, user_compose,
-                                                   installing=True, digests={}, bases={}))
-        target = production_target(paths, project, overlay)
-        _model, services = resolved_services(target)
-        images: dict[str, str | None] = {}
-        for name, svc in services.items():
-            ref = svc.get("image")
-            images[name] = (ref if isinstance(ref, str) and ref and "build" not in svc
-                            and not is_platform_image(ref) else None)
-        yield _Release(target, images)
+                                                   installing=True, digests=digests,
+                                                   bases=bases))
+        _model, services = resolved_services(production_target(paths, project, overlay))
+    images: dict[str, str | None] = {}
+    for name, svc in services.items():
+        ref = svc.get("image")
+        images[name] = (ref if isinstance(ref, str) and ref and "build" not in svc
+                        and not is_platform_image(ref) else None)
+    return images
 
 
-def _pull_upstream(paths: BoxPaths, project: str, target: ReleaseTarget, service: str,
-                   ref: str) -> str:
-    """Pull `ref` for `service`, as container update pulls; the image ID it
-    names now. Raises UpstreamFailed for a new image that changes the
-    service's user (held back: its tag points back), DockerError."""
-    before = local_image(ref)
-    c = target.compose
-    compose_pull(c.cwd, list(c.files), project_name=project, services=[service],
-                 project_directory=c.project_directory, env_file=c.env_file)
-    pulled = local_image(ref)
-    if pulled is None:
-        raise UpstreamFailed(f"{ref} is not in the local image store after the pull")
-    drift = guard_pull(paths, project, {service: ref},
-                       {service: before.image_id if before is not None else None},
-                       component=_COMPONENT)
-    if drift:
-        raise UpstreamFailed(f"the new upstream image is held back: {drift[service]}")
-    return pulled.image_id
+def _pull_approved(ref: str) -> str:
+    """Pull `ref` (`<repository>@<approved digest>`) by its digest; the
+    local image ID it names. Raises UpstreamFailed when the pull fails."""
+    try:
+        return pull_by_digest(ref)
+    except PullError as e:
+        raise UpstreamFailed(str(e)) from e
 
 
 def reconcile_upstream(paths: BoxPaths, project: str, *,
@@ -180,17 +173,17 @@ def reconcile_upstream(paths: BoxPaths, project: str, *,
         return (_failed(paths, project, None, (), e),)
     results: list[UpstreamResult] = []
     try:
-        with _release_images(paths, project) as release:
-            for pin in pins:
-                if _now() > start_by:
-                    log_operation(_COMPONENT, f"{project}: upstream catch-up of the rest "
-                                  f"waits for the next maintenance window", paths,
-                                  project=project)
-                    break
-                result = _catch_up(paths, project, release, pin.service,
-                                   records.get(pin.service, ()))
-                if result is not None:
-                    results.append(result)
+        images = _release_images(paths, project)
+        for pin in pins:
+            if _now() > start_by:
+                log_operation(_COMPONENT, f"{project}: upstream catch-up of the rest "
+                              f"waits for the next maintenance window", paths,
+                              project=project)
+                break
+            result = _catch_up(paths, project, images.get(pin.service), pin.service,
+                               records.get(pin.service, ()))
+            if result is not None:
+                results.append(result)
     except Exception as e:  # noqa: BLE001 — the release could not be resolved
         done = {r.service for r in results}
         results += [_failed(paths, project, p.service, records.get(p.service, ()), e)
@@ -198,15 +191,20 @@ def reconcile_upstream(paths: BoxPaths, project: str, *,
     return tuple(results)
 
 
-def _catch_up(paths: BoxPaths, project: str, release: _Release, service: str,
+def _catch_up(paths: BoxPaths, project: str, ref: str | None, service: str,
               cves: tuple[str, ...]) -> UpstreamResult | None:
-    ref = release.images.get(service)
     if ref is None:
         log_operation(_COMPONENT, f"{project}/{service}: not caught up with upstream: it "
                       f"is a build, which a deploy brings anew", paths, project=project)
         return None
+    if parse_image_ref(ref).digest is None:
+        log_operation(_COMPONENT, f"{project}/{service}: not caught up with upstream: it is "
+                      f"not yet identified (no approved digest), so there is no approved "
+                      f"upstream to judge; container-update identifies it", paths,
+                      project=project)
+        return None
     try:
-        digest = _pull_upstream(paths, project, release.target, service, ref)
+        digest = _pull_approved(ref)
         outcome = reconcile_pinned_service(paths, project, service, digest)
     except Exception as e:  # noqa: BLE001 — rolled back; one result of the run
         return _failed(paths, project, service, cves, e)
@@ -225,12 +223,12 @@ def _failed(paths: BoxPaths, project: str, service: str | None, cves: tuple[str,
 
 def reconcile_pinned_service(paths: BoxPaths, project: str, service: str,
                              upstream_digest: str) -> Reconciled:
-    """Chart 4 for one pinned `service`, whose release's image now names
-    `upstream_digest`: "kept" when that is the image its patch was built
-    from, "switched" to it when it is clean, else "repatched" from it. The
-    caller holds the project lock (RuntimeError otherwise). Raises
-    UpstreamFailed, its changes rolled back; ValueError for a service that
-    is not pinned."""
+    """Chart 4 for one pinned `service`, whose approved upstream digest is
+    the local image `upstream_digest` (an image ID): "kept" when that is
+    the image its patch was built from, "switched" to it when it is clean,
+    else "repatched" from it. The caller holds the project lock
+    (RuntimeError otherwise). Raises UpstreamFailed, its changes rolled
+    back; ValueError for a service that is not pinned."""
     require_lock_held(paths, project)
     pins = read_pins(paths, project)
     pin = next((p for p in pins if p.service == service), None)

@@ -15,8 +15,10 @@ from boxmunge.pause import is_paused
 from boxmunge.paths import BoxPaths
 from boxmunge.probation import clear_probation_if_active
 from boxmunge.pending_snapshot import KEY as PENDING_SNAPSHOT, age, pending_for_live
-from boxmunge.state import read_state, write_state
+from boxmunge.state import StateError, read_state, write_state
+from boxmunge.supply_chain.ledger import read_ledger
 from boxmunge.supply_chain.release_digests import ReleaseDigests, record_release
+from boxmunge.supply_chain.release_record import digests_doc, parse_digests, was_running
 
 
 def record_deploy_state(
@@ -46,6 +48,16 @@ def record_deploy_state(
     over an attempt that switched): that is the rollback target, paired
     with ``snapshot``, so history[0] names it.
 
+    ``digests`` (the state's) records the digests this release runs
+    (supply_chain.release_record). The history entry the next switch
+    pushes holds what that release was running when it was replaced: those
+    digests as the ledger approves them then (release_record.as_running:
+    the nightly gate may have moved them since its switch). So a rollback
+    restores the digests its target ran, not what a shared tag names by
+    then. An entry whose replaced release is not the recorded current one,
+    or was switched before digests were recorded, has none (null). The
+    push never raises (_was_running): the new release has started.
+
     Then the image pins of the release before are cleared
     (clear_release_overrides), in the same step as the approval: from here
     on a start runs the approved digests, not a pin.
@@ -64,11 +76,13 @@ def record_deploy_state(
         snapshot = current.get("pre_deploy_snapshot", "")
     elif "current_ref" in current:
         replaced = replaced_ref or current["current_ref"]
+        was_current = replaced == current["current_ref"]
         history.insert(0, {
             "ref": replaced,
-            "deployed_at": (current.get("deployed_at", "")
-                            if replaced == current["current_ref"] else ""),
+            "deployed_at": current.get("deployed_at", "") if was_current else "",
             "snapshot": current.get("pre_deploy_snapshot", ""),
+            "digests": _was_running(paths, project_name, state_path,
+                                    current.get("digests")) if was_current else None,
         })
         history = history[:10]
 
@@ -84,6 +98,7 @@ def record_deploy_state(
         "last_started_at": now_iso,
         "pre_deploy_snapshot": snapshot or "",
         "history": history,
+        "digests": digests_doc(digests),
     }
     # This deploy paired (or chose not to pair) its rollback target with a
     # snapshot; one data chown took for it is spent either way.
@@ -93,6 +108,44 @@ def record_deploy_state(
     clear_release_overrides(paths, project_name)
     record_release(paths, project_name, digests, "promote" if component == "promote"
                    else "deploy", datetime.now(timezone.utc))
+
+
+def _was_running(paths: BoxPaths, project_name: str, state_path: Path,
+                 doc: object) -> dict | None:
+    """The replaced release's recorded digests as the ledger approves them
+    now (release_record.was_running). The new release has started, so
+    this never raises: a digest the ledger does not approve keeps its
+    switch-time value, and a switch-time record that cannot be read is
+    null (rollback then reads its images from the local image store, and
+    says so); each is a WARNING. None for a release switched before
+    digests were recorded."""
+    if doc is None:
+        return None
+    try:
+        recorded = parse_digests(doc)
+    except ValueError as e:
+        _history_warning(paths, project_name,
+                         f"{state_path}: the digests recorded for the replaced release cannot "
+                         f"be read ({e}), so its history entry records none; a rollback to "
+                         f"it reads its images from the local image store")
+        return None
+    try:
+        ledger = read_ledger(paths, project_name)
+    except StateError as e:
+        _history_warning(paths, project_name, f"{e}")
+        ledger = None
+    running, kept = was_running(recorded, ledger)
+    for what in kept:
+        _history_warning(paths, project_name,
+                         f"the supply-chain ledger approves no digest for {what} of the "
+                         f"replaced release, so its history entry keeps the digest it was "
+                         f"switched to; a rollback to it runs that digest")
+    return digests_doc(running)
+
+
+def _history_warning(paths: BoxPaths, project_name: str, text: str) -> None:
+    print(f"  WARNING: {text}")
+    log_warning("deploy", text, paths, project=project_name)
 
 
 def clear_release_overrides(paths: BoxPaths, project_name: str) -> None:

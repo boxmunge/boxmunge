@@ -3,13 +3,15 @@
 
 Such a service (security.user: image, an image USER, profile: off) would
 start writing its data as someone else with the new image. Every path
-that pulls without deciding users (container-update and its dry run,
-resume) checks what it pulled against the users record; for each service
+that pulls a new digest without deciding users (container-update and its
+dry run) checks what it pulled against the users record; for each service
 whose image's USER changed it points a moved tag back at the image it
 named before the pull (a pull by digest moves none), records the service (`state/deploy/<p>.user-drift.json`)
 and alerts. The deploy the alert asks for pulls those services' images
 again (prepare_release_users' `refetch`), decides their users from the new
-image, and clears the record once its own record is written.
+image, and clears the record once its own record is written. resume and
+the autofix upstream catch-up pull only approved digests, whose users were
+decided when they were approved, so they do not check.
 """
 from __future__ import annotations
 
@@ -72,9 +74,16 @@ def held_back(paths: BoxPaths, project: str) -> frozenset[str]:
     return frozenset(services)
 
 
-def clear(paths: BoxPaths, project: str) -> None:
+def clear(paths: BoxPaths, project: str, services: frozenset[str]) -> None:
+    """The held-back `services` were decided: only the rest stay held back
+    (a release run from its recorded digests decides none of them)."""
     path = paths.project_user_drift(project)
-    if os.path.lexists(path):
+    if not os.path.lexists(path):
+        return
+    left = held_back(paths, project) - services
+    if left:
+        atomic_write_text(path, json.dumps({"services": sorted(left)}) + "\n")
+    else:
         path.unlink()
 
 

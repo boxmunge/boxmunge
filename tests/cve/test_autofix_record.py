@@ -139,3 +139,18 @@ def test_write_leaves_the_directory_deploy_owned(paths) -> None:
         write_records(paths, P, (_record(),))
         mark_autofixing(paths, P, ("CVE-2026-1",), downtime=False)
     assert str(paths.project_autofix_records(P).parent) in chowned
+
+
+def test_the_userns_migration_moves_the_records_to_the_new_image_ids(paths) -> None:
+    """The catch-up compares the approved upstream image with the record's
+    base by image ID: after the migration loaded both under new IDs, an
+    unchanged base must still match."""
+    from boxmunge.cve.autofix_record import remap_patch_records
+    new_base, new_patched = "sha256:" + "c" * 64, "sha256:" + "d" * 64
+    write_records(paths, P, [_record()])
+    image_map = {"sha256:" + "b" * 64: new_base, IMG: new_patched}
+    remap_patch_records(paths, [P, "other"], image_map)
+    [moved] = read_records(paths, P)
+    assert (moved.base_digest, moved.patched_image_id) == (new_base, new_patched)
+    remap_patch_records(paths, [P], image_map)   # again: nothing left to move
+    assert read_records(paths, P) == (moved,)

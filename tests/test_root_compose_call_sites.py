@@ -253,7 +253,7 @@ def test_resume_refuses_before_pulling_or_releasing_restart_policies(tampered) -
     from boxmunge.pause import is_paused, write_paused_state
     paths = tampered[0]
     write_paused_state(NAME, paths)
-    with patch.object(resume_cmd, "compose_pull") as pull, \
+    with patch.object(resume_cmd, "pull_by_digest") as pull, \
             patch.object(resume_cmd, "release_restart_policies") as release:
         assert resume_cmd.run_resume(NAME, paths, yes=True) == 3
     pull.assert_not_called()

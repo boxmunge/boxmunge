@@ -118,6 +118,23 @@ def _held_all(paths: BoxPaths, projects: list[str]) -> tuple[dict[str, str], dic
     return held, unreadable
 
 
+def left_down(paths: BoxPaths, inv: Inventory) -> dict[str, str]:
+    """project -> why the bring-up leaves it down (held: paused,
+    quarantined, stopped by the health monitor)."""
+    projects = [p for p in inv.projects if paths.project_manifest(p).exists()]
+    return _held_all(paths, projects)[0]
+
+
+def startable(paths: BoxPaths, inv: Inventory) -> dict[str, list[str]]:
+    """project -> the services a full bring-up of `inv` starts: every
+    project it does not leave down (held, or unreadable: bring_up reports
+    those), with the services the inventory saw running."""
+    projects = [p for p in inv.projects if paths.project_manifest(p).exists()]
+    held, unreadable = _held_all(paths, projects)
+    return {p: _services_to_start(inv, p, False) for p in projects
+            if p not in held and p not in unreadable}
+
+
 def _failed_before(journal: Journal, project: str) -> bool:
     """An earlier bring-up of this journal left the project failed: it may run
     yet still sit behind the maintenance page (its smoke tests failed), so

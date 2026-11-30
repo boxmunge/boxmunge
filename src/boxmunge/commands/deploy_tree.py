@@ -47,6 +47,7 @@ from boxmunge.release_txn import (
 )
 from boxmunge.staged_release import has_slot, sweep_debris
 from boxmunge.staging_isolation import StagingIsolationError, check_install_isolation
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -67,6 +68,9 @@ class TreeDeploy:
     # A quarantined project's manifest before this install replaced it; set by
     # _fresh only (a resumed install has already replaced it).
     previous_manifest: dict | None = None
+    # The digests the release recorded (a promote's staged slot): run
+    # exactly, never resolved again.
+    recorded: ReleaseDigests | None = None
 
 
 def deploy_tree_locked(project_name: str, paths: BoxPaths, req: TreeDeploy) -> int:
@@ -194,7 +198,8 @@ def _decide(project_name: str, paths: BoxPaths, req: TreeDeploy,
     clearance), or the exit code of a refusal (reported)."""
     try:
         return decide_release_users(project_name, paths, req.manifest, req.component,
-                                    req.previous_manifest, pull=req.pull)
+                                    req.previous_manifest, pull=req.pull,
+                                    recorded=req.recorded)
     except DeployRefused as e:
         print(f"ERROR: {req.ref} cannot start as it is:\n{e}", file=sys.stderr)
         log_error(req.component, f"{req.ref} cannot start as it is: {e}", paths,

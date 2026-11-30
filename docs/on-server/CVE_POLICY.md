@@ -721,10 +721,18 @@ service up with its upstream before patching. It does so for a project
 whose container update ran to the end tonight, under the same lock and
 inside the same window:
 
-- The image the release names for the service is pulled. If it is still
-  the image the patch was built from, the patch stays and nothing is said.
-  A new image that changes the user the service runs as is held back, as
-  container update holds it.
+- The digest the project's ledger approved for the service is pulled by
+  that digest (`<repository>@sha256:...`), never by its tag. Upstream
+  "moves" only when that approval moves: container-update approves a
+  patched service's new digest once it has passed the cooldown (without
+  recreating it), or a release approves what it runs. So the catch-up
+  judges no image the cooldown has not passed, and what it scans is what
+  production runs after a switch. A patch built on one digest outlives a
+  later approval of another until this catch-up, which judges the new
+  approval. If the approved digest is still the image the patch was built
+  from, the patch stays and nothing is said. A service not yet identified
+  (no approved digest) is not caught up until container-update identifies
+  it.
 - A new image is scanned the way the deploy guard scans a release. The
   pre-update backup is taken first when the project declares backups; if
   it fails, nothing changes.
@@ -1887,9 +1895,11 @@ Rules:
   apply on `until`, under the same policy and fix deadlines. The expiry
   alert reports what this scan's enforcement actually did. Either is
   priority-1 when a project is or will be quarantined, held, left at risk
-  or not judged, and normal priority otherwise. Each names the `unsuppress` and
-  `suppress … --until` commands that extend the suppression, and
-  `security <project>` to review it.
+  or not judged, and normal priority otherwise. The two use the same words,
+  the warning for what will happen and the expiry alert for what did. Each
+  names the `unsuppress` and `suppress … --until` commands that extend the
+  suppression, `security <project>` to review it, and who added the
+  suppression and why.
 - Suppression IDs are unique per project. To replace an existing
   suppression, `unsuppress` first, then `suppress` with the new fields.
   This is deliberate — silent overwrites would erase audit-trail entries.
