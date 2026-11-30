@@ -224,11 +224,11 @@ def _failed(paths: BoxPaths, project: str, service: str | None, cves: tuple[str,
 def reconcile_pinned_service(paths: BoxPaths, project: str, service: str,
                              upstream_digest: str) -> Reconciled:
     """Chart 4 for one pinned `service`, whose approved upstream digest is
-    the local image `upstream_digest` (an image ID): "kept" when that is the image its patch was built
-    from, "switched" to it when it is clean, else "repatched" from it. The
-    caller holds the project lock (RuntimeError otherwise). Raises
-    UpstreamFailed, its changes rolled back; ValueError for a service that
-    is not pinned."""
+    the local image `upstream_digest` (an image ID): "kept" when that is
+    the image its patch was built from, "switched" to it when it is clean,
+    else "repatched" from it. The caller holds the project lock
+    (RuntimeError otherwise). Raises UpstreamFailed, its changes rolled
+    back; ValueError for a service that is not pinned."""
     require_lock_held(paths, project)
     pins = read_pins(paths, project)
     pin = next((p for p in pins if p.service == service), None)
