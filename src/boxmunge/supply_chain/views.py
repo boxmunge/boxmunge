@@ -44,7 +44,9 @@ from boxmunge.project_registry import read_registry
 from boxmunge.state import StateError
 from boxmunge.supply_chain.drift import find_digest_drift, fleet_lookup
 from boxmunge.supply_chain.ledger import Entry, Ledger, Untracked, read_ledger
-from boxmunge.supply_chain.settings import cooldown_hours, cooldown_problem, update_stance
+from boxmunge.supply_chain.settings import (
+    cooldown_hours, cooldown_problem, ignored_cooldown_warning, update_stance,
+)
 from boxmunge.supply_chain.stance import NOT_HELD, Held, held
 from boxmunge.supply_chain.tiers import ServiceTier, Tier, derive
 from boxmunge.supply_chain.timestamps import to_z
@@ -73,6 +75,15 @@ def load_supply_chain_config(paths: BoxPaths) -> dict[str, Any]:
     """The host config, refusing a wrong cooldown or container-update
     setting (ConfigError naming boxmunge.yml)."""
     return load_config(paths, reads=_CONFIG_READS)
+
+
+def cooldown_warning(paths: BoxPaths, project: str, config: dict[str, Any]) -> str | None:
+    """`<project>: <why>` when the project's installed manifest sets a
+    cooldown below the host's, which is ignored; else None. A view prints
+    it once per project. Raises ManifestError as project_rows does."""
+    why = ignored_cooldown_warning(load_manifest(paths.project_manifest(project)), config,
+                                   paths.config_file)
+    return None if why is None else f"{project}: {why}"
 
 
 def _host_updates(config: dict[str, Any]) -> bool:
@@ -157,13 +168,12 @@ def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
 def _hours(paths: BoxPaths, project: str, manifest: dict[str, Any],
            config: dict[str, Any]) -> int:
     """The cooldown in force, any fault named by the file it comes from."""
-    hours = cooldown_hours(manifest, config)
-    problem = cooldown_problem(hours)
-    if problem is None:
-        return hours
-    if (manifest.get("security") or {}).get("cooldown_hours") is not None:
+    if problem := cooldown_problem(config["security"]["cooldown_hours"]):
+        raise ConfigError(f"{paths.config_file}: {problem}")
+    own = (manifest.get("security") or {}).get("cooldown_hours")
+    if own is not None and (problem := cooldown_problem(own)):
         raise ManifestError(f"{paths.project_manifest(project)}: {problem}")
-    raise ConfigError(f"{paths.config_file}: {problem}")
+    return cooldown_hours(manifest, config)
 
 
 def _compose_services(paths: BoxPaths, project: str) -> set[str]:
