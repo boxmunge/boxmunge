@@ -56,7 +56,7 @@ ELSEWHERE: dict[Site, str] = {
     ("release_keep.py", "_reads_as"): "test_release_record_reads.py",
     ("release_txn.py", "_sha"): "test_release_record_reads.py",
     ("start_alerts.py", "record"): "test_root_state_reads.py (recorded over a link)",
-    ("commands/caddy_status.py", "run_caddy_status"): "test_remaining_raw_reads.py",
+    ("commands/caddy_status.py", "_sites"): "test_remaining_raw_reads.py",
     ("commands/diff_cmd.py", "run_diff"): "test_remaining_raw_reads.py",
     ("commands/logs.py", "_show_boxmunge_logs"): "test_remaining_raw_reads.py",
     ("compose_up_steps.py", "sweep_live_scripts"): "test_remaining_raw_reads.py",
@@ -129,6 +129,7 @@ RAW_READS: dict[str, int] = {
     "commands/auto_update_cmd.py": 1, "commands/bundle_cmd.py": 1,
     "commands/doctor.py": 1, "commands/health_cmd.py": 1, "commands/help.py": 1,
     "config.py": 1, "cve/kev_http.py": 1,
+    "dns_preflight.py": 1,  # caddy/Caddyfile is root's: deploy cannot write it
     "lock_holder.py": 2,  # /proc/locks and /proc/<pid>/cmdline are kernel files, not deploy-writable
     "health_checks/sshd.py": 2, "health_checks/userns.py": 1,
     "system_container.py": 1,

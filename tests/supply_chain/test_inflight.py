@@ -17,9 +17,9 @@ D1, D2 = ("sha256:" + c * 64 for c in "12")
 
 
 def _record(target="myapp") -> InFlight:
-    return InFlight(target, T0, {"web": Pending(D2, Approval(D1, "deploy", T0), D1, None,
-                                                False),
-                                 "db": Pending(D2, None, None, D1, True)})
+    return InFlight(target, T0, {"web": Pending(D2, "cooldown", Approval(D1, "deploy", T0),
+                                                D1, None, False),
+                                 "db": Pending(D2, "cooldown", None, None, D1, True)})
 
 
 def test_round_trip_and_clear(paths) -> None:

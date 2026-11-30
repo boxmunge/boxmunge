@@ -11,6 +11,7 @@ docker argv the code runs is recorded.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -25,8 +26,16 @@ T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 
 
+def manifest(n: int) -> bytes:
+    """The raw manifest the registry serves for image n."""
+    return json.dumps({"schemaVersion": 2,
+                       "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                       "annotations": {"n": str(n)}}).encode()
+
+
 def digest(n: int) -> str:
-    return "sha256:" + f"{n:x}" * 64
+    """Image n's digest: the sha256 of its manifest, as the probe computes it."""
+    return "sha256:" + hashlib.sha256(manifest(n)).hexdigest()
 
 
 def image_id(n: int) -> str:
@@ -39,6 +48,7 @@ class DigestDocker:
         import boxmunge.container_update as cu
         self.paths, self.project, self.services = paths, project, services
         self.containers = fake_containers
+        self._manifests = {digest(n): manifest(n) for n in range(1, 10)}
         self.registry = {ref: digest(1) for ref in services.values()}
         self.store: dict[str, str] = {}
         for ref in services.values():
@@ -92,10 +102,12 @@ class DigestDocker:
     def _run(self, cmd, **kwargs):
         self.argv.append(list(cmd))
         if cmd[:4] == ["docker", "buildx", "imagetools", "inspect"]:
+            assert kwargs.get("text") is False, "the probe hashes the raw bytes"
             if self.probe_error is not None:
-                return SimpleNamespace(returncode=1, stdout="", stderr=self.probe_error)
-            return SimpleNamespace(returncode=0, stdout=json.dumps(
-                {"digest": self.registry[cmd[-1]]}), stderr="")
+                return SimpleNamespace(returncode=1, stdout=b"",
+                                       stderr=self.probe_error.encode())
+            return SimpleNamespace(returncode=0, stdout=self._manifests[self.registry[cmd[-1]]],
+                                   stderr=b"")
         if cmd[:2] == ["docker", "pull"]:
             ref = cmd[2]
             published = getattr(self, "_published", {})

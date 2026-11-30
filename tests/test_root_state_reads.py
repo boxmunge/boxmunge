@@ -203,7 +203,7 @@ _LEDGER = {"version": 1, "target": P, "bases": {}, "untracked": {}, "services": 
     "seen": [{"digest": "sha256:" + "a" * 64, "first_seen": "2026-12-01T03:10:00Z"}],
     "last_failed": None, "verified": None}}}
 _INFLIGHT = {"version": 1, "target": P, "started_at": "2026-12-01T03:10:00Z", "services": {
-    "db": {"digest": "sha256:" + "c" * 64, "approved": _LEDGER["services"]["db"]["approved"],
+    "db": {"digest": "sha256:" + "c" * 64, "how": "cooldown", "approved": _LEDGER["services"]["db"]["approved"],
            "image_id": "sha256:" + "b" * 64, "last_failed": None, "failed": False}}}
 _DECISIONS = {"version": 1, "decisions": [{
     "id": JOB_ID, "kind": "pin", "project": P, "service": "db",

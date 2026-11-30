@@ -52,7 +52,9 @@ from boxmunge.supply_chain.gate import PullError, pull_by_digest
 from boxmunge.supply_chain.inflight import (
     InFlight, Pending, clear_inflight, write_inflight,
 )
-from boxmunge.supply_chain.ledger import How, Ledger, approve, fail, read_ledger, update_ledger
+from boxmunge.supply_chain.ledger import (
+    Approval, How, Ledger, approve, fail, read_ledger, update_ledger,
+)
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.timestamps import to_z
 from boxmunge.user_drift import guard_pull
@@ -143,9 +145,9 @@ def _switch(paths: BoxPaths, target: UpdateTarget, result: dict[str, Any], ctx: 
 
     def approve_all(ledger: Ledger) -> Ledger:
         record = InFlight(target.name, now, {
-            svc: Pending(digest, ledger.services[svc].approved, ledger.services[svc].image_id,
-                         ledger.services[svc].last_failed, False)
-            for svc, (digest, _) in changes.items()})
+            svc: Pending(digest, how, ledger.services[svc].approved,
+                         ledger.services[svc].image_id, ledger.services[svc].last_failed, False)
+            for svc, (digest, how) in changes.items()})
         write_inflight(paths, record)   # under the ledger lock, before the approval
         records.append(record)
         services = dict(ledger.services)
@@ -303,8 +305,10 @@ def undo_interrupted(paths: BoxPaths, record: InFlight) -> Undo:
         services = dict(ledger.services)
         for svc, p in sorted(record.services.items()):
             cur = services.get(svc)
-            ours = cur is not None and cur.approved is not None and \
-                cur.approved.digest == p.digest and cur.approved.at == record.started_at
+            # The approval the interrupted run wrote, exactly: a deploy of the
+            # same digest keeps its time (release_digests) but not its how.
+            ours = cur is not None and cur.approved == Approval(p.digest, p.how,
+                                                                record.started_at)
             rolled_back = cur is not None and cur.approved == p.approved
             if not (ours or rolled_back):
                 why = ("it is gone from the ledger" if cur is None
