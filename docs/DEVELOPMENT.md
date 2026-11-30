@@ -232,10 +232,8 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `compose_images.py` | `read_dockerfile` |
 | `fileutil.py` | `durable_rename` |
 | `log_rotation.py` | `first_entry_day`, `_archive` |
-| `restore_safety.py` | `verify_plaintext` |
 | `stash.py` | `_open_archive` |
 | `commands/log_cmd.py` | `parse_log_file` |
-| `commands/restore.py` | `_run_restore_command` |
 | `commands/stage_cmd.py` | `_sha256` |
 | `commands/upgrade_offline.py` | `_read` |
 | `commands/userns_cmd.py` | `_held_on` |

@@ -490,6 +490,21 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-compose-mount-and-security-opt-refusals",
+   "scope": "project",
+   "when": "after",
+   "kind": "recommended",
+   "title": "Read-write mounts of backups/ or the pre_deploy script, and unknown security_opt, refused at deploy",
+   "change": "Deploy, stage, promote and validate now refuse: a read-write bind mount of backups/ (or inside it), of repo/boxmunge-scripts/, or of the script deploy.pre_deploy runs (a relative program such as ./tools/migrate.sh, or a project file argument such as tools/migrate.py); and any security_opt but no-new-privileges, seccomp=runtime/default and apparmor=docker-default (another AppArmor profile, writable-cgroups=true, any unknown option). ':ro' stays allowed. Deploy no longer creates a missing read-write source under ./repo/ or another box-owned entry for a service.\nA project already deployed with one keeps running: each start logs an ERROR and one alert per episode names it. A rollback refuses a read-write mount of what its pre_deploy hook runs. The next deploy is refused until fixed: mount it read-only or write under ./data, or remove the security_opt entry; then redeploy.",
+   "verify": "'validate <project>' passes for each project, and no '<project>: compose.yml must be fixed before its next deploy' alert arrives after the upgrade (or, once one does, after the fixed release is deployed).",
+   "files": [
+    "compose.yml",
+    "manifest.yml"
+   ],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

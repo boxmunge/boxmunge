@@ -12,6 +12,7 @@ more on a box than is counted here.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from unittest.mock import patch
 
@@ -114,9 +115,8 @@ def _restore(box, monkeypatch, while_restoring=lambda: None) -> tuple[int, Docke
     box.backup_key.parent.mkdir(parents=True, exist_ok=True)
     box.backup_key.write_text("# public key: age1test\nAGE-SECRET-KEY-1TEST\n")
 
-    def age(cmd, **_kw):
-        out = box.projects / cmd[cmd.index("-o") + 1].removeprefix("/projects/")
-        out.write_bytes(b"a dump")
+    def age(cmd, stdin=None, stdout=None):
+        os.write(stdout, b"a dump")
         return subprocess.CompletedProcess(cmd, 0)
 
     def answer(cmd, stdout=None, **_kw):

@@ -22,7 +22,7 @@ from boxmunge import compose_references, compose_resolve
 from boxmunge.compose_images import image_warnings
 from boxmunge.compose_isolation import isolation_problems
 from boxmunge.compose_mounts import has_named_volume
-from boxmunge.compose_own_files import own_file_problems
+from boxmunge.compose_own_files import own_file_problems, pre_deploy_files
 from boxmunge.compose_service_rules import namespace_refusals, pull_policy_problem, service_findings
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
@@ -297,6 +297,9 @@ def validate_user_compose(
     user_entries: dict | None = None,
     project_directory: Path | None = None,
     lenient_values: bool = False,
+    pre_deploy: str | None = None,
+    tolerated: list[str] | None = None,
+    runs_pre_deploy: bool = False,
 ) -> None:
     """Parse compose.yml and reject hostile keys.
 
@@ -331,6 +334,17 @@ def validate_user_compose(
 
     `lenient_values` (validate_manifest's): for an installed project, a
     `pull_policy` once accepted unchecked is a logged warning, not an error.
+
+    `pre_deploy`: the manifest's deploy.pre_deploy command. The project
+    files it runs may not be mounted read-write (compose_own_files).
+
+    With `lenient_values`, what is refused only since 0.12 (a read-write
+    mount of backups/ or the pre_deploy script, a security_opt off the
+    allowlist) does not refuse an installed release: each is printed as a
+    WARN and appended to `tolerated`, for the start to log and alert
+    (compose_guard). A deploy, stage or validate refuses it, and so does
+    an operation that runs the pre_deploy hook next (`runs_pre_deploy`, a
+    rollback) for what that hook runs.
 
     Raises ComposeSecurityError on the first hostile key in a non-off
     service, or if the file cannot be read, parsed, or resolved.
@@ -387,8 +401,16 @@ def validate_user_compose(
     isolation = isolation_problems(doc, project_name, base_dir, roots)
     isolation += compose_resolve.model_env_file_problems(doc, base_dir, roots, project_name)
     read_files += compose_resolve.model_env_files(doc, base_dir)
-    isolation += own_file_problems(doc, base_dir, paths.project_dir(project_name), read_files,
-                                   in_place=project_directory is not None)
+    try:
+        run_files = pre_deploy_files(pre_deploy, base_dir)
+    except ValueError as e:
+        raise ComposeSecurityError(f"deploy.pre_deploy {pre_deploy!r} cannot be split "
+                                   f"into words: {e}") from e
+    own = own_file_problems(doc, base_dir, paths.project_dir(project_name), read_files,
+                            in_place=project_directory is not None, run_files=run_files,
+                            installed=lenient_values, runs_pre_deploy=runs_pre_deploy)
+    isolation += own.refused
+    kept: list[str] = list(own.tolerated)
     if isolation:
         raise ComposeSecurityError(isolation[0] + _profile_note(services, isolation[0]))
     remapped = _remapped(paths)
@@ -449,7 +471,11 @@ def validate_user_compose(
                 )
             continue
 
-        first = findings[0]
+        strict = [f for f in findings if not (lenient_values and f.tolerated)]
+        if not strict:
+            kept += [f"service {svc_name}: {f.key} = {f.value} {f.advice}" for f in findings]
+            continue
+        first = strict[0]
         message = f"service {svc_name}: {first.key} = {first.value} {first.advice}"
         raise ComposeSecurityError(message + _profile_note(services, message))
 
@@ -489,3 +515,10 @@ def validate_user_compose(
     # pass it post-v0.9.
     if manifest_services is not None and isinstance(manifest_services, dict):
         _check_writable_conflict(services, manifest_services)
+
+    # Only an installed release (lenient_values) gets here with any: every
+    # other check passed, so it starts, and its starter alerts.
+    for problem in kept:
+        print(f"  WARN: {problem} (refused from 0.12 at the next deploy)")
+    if tolerated is not None:
+        tolerated += kept

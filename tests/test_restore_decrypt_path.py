@@ -1,26 +1,25 @@
-"""Restore and test-restore must decrypt somewhere the system container can see.
+"""Restore and test-restore decrypt through the system container's age.
 
-When age runs in the system container, every path handed to it must
-translate through ``container_path``. A decrypt target under /tmp does
-not, which crashed restore and test-restore on container-age hosts.
+age reads the snapshot and writes the plaintext through descriptors
+(FILES-01): the only path handed to it is the identity, which must
+translate through ``container_path``. The plaintext is an unnamed file in
+a private 0700 dir outside every project.
 """
 
+import os
 import stat
 import subprocess
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 import yaml
 
-from boxmunge import backup
-from boxmunge.backup import BackupError
 from boxmunge.system_container import SystemContainerError
 from boxmunge.commands.restore import run_restore
 from boxmunge.commands.test_restore_cmd import run_test_restore
 from boxmunge.paths import BoxPaths
 from tests.deploy_helpers import mark_deployed
-from tests.fake_system_container import FakeSystemContainer, host_path
+from tests.fake_system_container import FakeSystemContainer, read_fd
 
 PROJECT = "myapp"
 SNAPSHOT = f"{PROJECT}-2026-10-11T181604.tar.gz.age"
@@ -30,21 +29,20 @@ PROJECTS = ["myapp", "config"]
 
 
 class FakeAge:
-    """Stand-in for age in the container: checks paths translate, writes output."""
+    """Stand-in for age in the container: reads and writes the descriptors."""
 
     def __init__(self, paths: BoxPaths) -> None:
         self.paths = paths
         self.calls: list[list[str]] = []
         self.output_dir_mode: int | None = None
 
-    def __call__(self, cmd: list[str]) -> subprocess.CompletedProcess:
+    def __call__(self, cmd: list[str], stdin=None, stdout=None) -> subprocess.CompletedProcess:
         self.calls.append(cmd)
-        out = cmd[cmd.index("-o") + 1]
-        # The container path must map back onto the real host path.
-        assert out.startswith("/projects/")
-        host_out = host_path(self.paths, out)
-        self.output_dir_mode = stat.S_IMODE(host_out.parent.stat().st_mode)
-        host_out.write_bytes(b"plaintext snapshot")
+        assert read_fd(stdin) == b"encrypted"
+        # The plaintext is unnamed, in a 0700 dir outside every project.
+        assert list(self.paths.restore_scratch.iterdir()) == []
+        self.output_dir_mode = stat.S_IMODE(self.paths.restore_scratch.stat().st_mode)
+        os.write(stdout, b"plaintext snapshot")
         return subprocess.CompletedProcess(cmd, 0)
 
 
@@ -70,14 +68,6 @@ def _leftovers(paths: BoxPaths) -> list[str]:
                   if p.name != SNAPSHOT)
 
 
-class TestContainerPath:
-    def test_untranslatable_path_raises_backup_error(self, project, fake_age) -> None:
-        with pytest.raises(BackupError, match="outside the system container"):
-            backup.decrypt_file(project.project_backups(PROJECT) / SNAPSHOT,
-                                Path("/tmp/x/out.tar.gz"), project)
-        assert fake_age.calls == []
-
-
 class TestProjectNamedConfig:
     def test_test_restore_of_project_named_config(self, project, fake_age) -> None:
         bdir = project.project_backups("config")
@@ -85,10 +75,7 @@ class TestProjectNamedConfig:
         (bdir / "config-2026-10-11T181604.tar.gz.age").write_bytes(b"encrypted")
         fake = fake_age
         assert run_test_restore("config", project) == 0
-        cmd = fake.calls[0]
-        assert cmd[cmd.index("-o") + 1].startswith("/projects/config/backups/.restore-")
-        assert cmd[-1] == "/projects/config/backups/config-2026-10-11T181604.tar.gz.age"
-        assert cmd[cmd.index("-i") + 1] == "/config/backup.key"
+        assert fake.calls == [["age", "--decrypt", "-i", "/config/backup.key"]]
 
 
 class TestTestRestore:
@@ -146,7 +133,7 @@ class TestRestore:
     def test_failed_decrypt_never_stops_the_project(self, project, env, monkeypatch) -> None:
         up, _ = env
 
-        def age_fails(cmd):
+        def age_fails(cmd, stdin=None, stdout=None):
             raise SystemContainerError("age failed")
         FakeSystemContainer(project, handler=age_fails).install(monkeypatch)
         with patch("boxmunge.commands.restore.compose_down") as down:

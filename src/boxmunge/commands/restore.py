@@ -40,7 +40,6 @@ from boxmunge.compose_guard import (
 from boxmunge.docker import compose_down, DockerError
 from boxmunge.docker_run import docker_env
 from boxmunge.fileutil import LockError, project_lock
-from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.lifecycle import refuse_if_blocked
 from boxmunge.log import log_operation, log_error
 from boxmunge.manifest import load_manifest, ManifestError
@@ -307,7 +306,7 @@ def _replace_data(
     paths: BoxPaths,
     service: str,
     restore_command: str,
-    plaintext: Path,
+    plaintext: int,
     snapshot_path: Path,
     safety: Path | None,
     leave_stopped: bool,
@@ -417,10 +416,11 @@ def _wait_ready(project_name: str, service: str) -> None:
 
 def _run_restore_command(
     project_dir: Path, project_name: str, service: str,
-    restore_command: str, plaintext: Path,
+    restore_command: str, plaintext: int,
 ) -> None:
-    # No-follow: see verify_plaintext.
-    with os.fdopen(open_regular_nofollow(plaintext, os.O_RDONLY), "rb") as inf:
+    """`plaintext`: decrypted_snapshot's descriptor; read from the start."""
+    with os.fdopen(os.dup(plaintext), "rb") as inf:
+        inf.seek(0)
         try:
             result = run_in_service(
                 project_dir, project_name, service, restore_command,

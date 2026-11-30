@@ -49,9 +49,9 @@ def execute_dump(
         # Written and chowned through mkstemp's descriptor, never reopened by
         # name: the backups dir is deploy-writable, and a root-run backup
         # reopening a swapped-in symlink would overwrite its target.
-        # The dump is later read by age in the system container (the deploy
-        # uid); align ownership so a root-invoked backup's 0600 dump is
-        # readable to it.
+        # Deploy-owned like every backup temp, so a deploy-run backup can
+        # handle what a root-run one left (age reads it through a no-follow
+        # descriptor, never by name: backup.encrypt_file).
         with os.fdopen(fd, "wb") as outf:
             _backup.fchown_for_system_container(outf.fileno(), paths)
             try:

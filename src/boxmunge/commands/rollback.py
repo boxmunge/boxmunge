@@ -346,7 +346,7 @@ def _roll_back_release(project_name: str, paths: BoxPaths, target: RollbackTarge
     print("\n--- Checking the previous release ---")
     try:
         manifest = validate_release_tree(tree, project_name, paths, "rollback",
-                                         lenient_values=True)
+                                         lenient_values=True, runs_pre_deploy=True)
         check_installable(tree, paths.project_dir(project_name))
     except IntakeError as e:
         return report_refusal(e)

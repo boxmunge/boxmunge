@@ -226,6 +226,10 @@ class SystemTools:
     def run(self, cmd: list[str], timeout: int = _DEFAULT_TIMEOUT) -> subprocess.CompletedProcess[Any]:
         return system_exec(cmd, timeout=timeout, name=self.name)
 
+    def pipe(self, cmd: list[str], *, stdin: int, stdout: int,
+             timeout: int = _DEFAULT_TIMEOUT) -> None:
+        system_pipe(cmd, stdin=stdin, stdout=stdout, timeout=timeout, name=self.name)
+
 
 def connect(paths: BoxPaths) -> SystemTools:
     """Verify the system container is running, as the deploy user, in a user
@@ -269,3 +273,28 @@ def system_exec(
         raise SystemContainerError(
             f"Command failed in system container: {' '.join(cmd)}\n{(e.stderr or '').strip()}"
         ) from e
+
+
+def system_pipe(
+    cmd: list[str], *, stdin: int, stdout: int, timeout: int = _DEFAULT_TIMEOUT,
+    name: str = CONTAINER_NAME,
+) -> None:
+    """Execute a command inside the system container reading ``stdin`` and
+    writing ``stdout``, descriptors the caller opened. The tool opens no
+    file by name: the container sees all of /projects read-write, where a
+    name a container can write could be swapped for a link elsewhere.
+
+    Raises SystemContainerError on failure or timeout, with the tool's stderr.
+    """
+    try:
+        subprocess.run(
+            ["docker", "exec", "-i", name, *cmd],
+            stdin=stdin, stdout=stdout, stderr=subprocess.PIPE, check=True,
+            timeout=timeout, env=docker_env(),
+        )
+    except subprocess.TimeoutExpired as e:
+        raise SystemContainerError(f"Command timed out after {timeout}s: {' '.join(cmd)}") from e
+    except subprocess.CalledProcessError as e:
+        err = (e.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise SystemContainerError(
+            f"Command failed in system container: {' '.join(cmd)}\n{err}") from e
