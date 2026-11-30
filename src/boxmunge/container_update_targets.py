@@ -59,7 +59,7 @@ def _build_caddy_target(paths: "BoxPaths", config: dict[str, Any]) -> UpdateTarg
     )
 
 
-def _build_project_target(
+def build_project_target(
     paths: "BoxPaths", config: dict[str, Any], project_dir: "Path"
 ) -> UpdateTarget | None:
     """Build a target for a user project, or None if it should be skipped."""
@@ -110,7 +110,7 @@ def build_targets(paths: "BoxPaths", config: dict[str, Any]) -> list[UpdateTarge
             if not project_dir.is_dir():
                 continue
             try:
-                target = _build_project_target(paths, config, project_dir)
+                target = build_project_target(paths, config, project_dir)
             except PROJECT_INPUT_ERRORS as e:
                 # One broken or stranded project must not stop updates for
                 # the rest of the fleet; it must not vanish silently either.
