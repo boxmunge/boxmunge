@@ -16,10 +16,11 @@ from boxmunge.cve.quarantine import (
     checked_quarantine_record, is_quarantined, read_quarantine_state,
 )
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
-from boxmunge.paths import BoxPaths
+from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.manifest import ManifestError
 from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dir_names
 from boxmunge.pause import awaiting_deploy, is_paused, pause_incomplete
+from boxmunge.staged_release import has_slot
 from boxmunge.state import StateError, read_state
 from boxmunge.config import ConfigError
 from boxmunge.supply_chain.views import (
@@ -47,12 +48,12 @@ def _short_ts(raw: str) -> str:
 HEALTH_STATES = ("ok", "failing", MONITOR_STOPPED, "unknown")
 # Every value a row's "state" takes.
 ROW_STATES = (*HEALTH_STATES, "quarantined", "paused", "pause_incomplete",
-              "awaiting_deploy", "pre_registered", "error")
+              "awaiting_deploy", "staged", "pre_registered", "error")
 _LABELS = {"ok": "OK", MONITOR_STOPPED: "CRITICAL (stopped)", "failing": "FAILING",
            "unknown": "UNKNOWN", "quarantined": "QUARANTINED", "paused": "PAUSED",
            "pause_incomplete": "PAUSED (incomplete)",
            "awaiting_deploy": "PAUSED (awaiting deploy)",
-           "pre_registered": "PRE-REGISTERED", "error": "ERROR"}
+           "staged": "STAGED (not live)", "pre_registered": "PRE-REGISTERED", "error": "ERROR"}
 
 
 @dataclass
@@ -142,9 +143,18 @@ def collect_status(paths: BoxPaths) -> StatusSnapshot:
             snapshot.failures.append((name, e))
             snapshot.rows.append(_row(name, "error", error=f"{name}: {e}"))
 
+    # Never deployed: staged (a release waits in the staging slot, so the
+    # first production deploy is a promote) or only pre-registered.
     for name in pre_registered:
-        snapshot.rows.append(_row(name, "pre_registered"))
+        snapshot.rows.append(_row(name, "staged" if _staged(paths, name) else "pre_registered"))
     return snapshot
+
+
+def _staged(paths: BoxPaths, name: str) -> bool:
+    try:
+        return has_slot(paths, name)
+    except InvalidProjectName:
+        return False   # no slot can be kept under such a name
 
 
 def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -287,8 +297,22 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
                 print(f"    reason: {explanation}")
             print(f"    lift with: a deploy of a fixed release, or security resume "
                   f"{row['project']}")
+    _print_staged(rows)
     _print_autofix(rows)
     _print_supply_chain_errors(rows)
+
+
+def _print_staged(rows: list[dict[str, Any]]) -> None:
+    """What to run for a project staged but never deployed to production."""
+    staged = [r["project"] for r in rows if r["raw_status"] == "staged"]
+    if not staged:
+        return
+    print()
+    print("Staged, awaiting the first production deploy:")
+    for name in staged:
+        print(f"  {name}: nothing is live yet. Put the staged release live with "
+              f"`boxmunge promote {name}`, or deploy a new bundle with "
+              f"`boxmunge prod-deploy {name}`")
 
 
 def _supply_chain_cell(row: dict[str, Any]) -> str:

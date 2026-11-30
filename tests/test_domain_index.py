@@ -63,7 +63,7 @@ def test_an_unreadable_staged_manifest_is_reported_not_skipped(paths) -> None:
 def test_damaged_and_unreadable_projects_are_listed_and_awaiting_ones_are_not(paths) -> None:
     deploy(paths, "good", ["example.com"])
     (paths.projects / "broken").mkdir()
-    paths.project_deploy_state("broken").write_text("{}")        # deployed once: damaged
+    paths.project_deploy_state("broken").write_text('{"current_ref": "v1"}')        # deployed once: damaged
     (paths.projects / "garbled").mkdir()
     (paths.projects / "garbled" / "manifest.yml").write_text("hosts: [unclosed\n")
     (paths.projects / "fresh").mkdir()                            # never deployed
@@ -113,7 +113,7 @@ def test_a_wildcard_serves_only_while_every_other_project_is_known(paths) -> Non
     assert wildcard_trusted(index) and serves(index, "wild", "x.example.com")
     assert not serves(index, "wild", "api.example.com") and serves(index, "api", "api.example.com")
     (paths.projects / "api" / "manifest.yml").unlink()
-    paths.project_deploy_state("api").write_text("{}")
+    paths.project_deploy_state("api").write_text('{"current_ref": "v1"}')
     index = collect(paths)
     assert not wildcard_trusted(index) and wildcard_trusted(index, "api")
     assert not serves(index, "wild", "x.example.com")

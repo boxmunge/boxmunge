@@ -22,7 +22,8 @@ DAMAGED, HEALTHY, WAITING = "alpha", "omega", "pending-one"
 def _deployed(paths, name):
     pdir = backed_up_project(paths, name)
     paths.project_deploy_state(name).parent.mkdir(parents=True, exist_ok=True)
-    paths.project_deploy_state(name).write_text(json.dumps({"deployed_at": "2026-11-01T00:00:00+00:00"}))
+    paths.project_deploy_state(name).write_text(json.dumps(
+        {"current_ref": "v1", "deployed_at": "2026-11-01T00:00:00+00:00"}))
     add_project(name, paths)
     return pdir
 
@@ -136,3 +137,42 @@ def test_the_console_shows_the_damaged_project_marked_damaged(paths, fleet) -> N
     (fleet / "manifest.yml").unlink()
     rows = {r.name: r for r in load_all_project_status(paths)}
     assert rows[DAMAGED].status == "damaged" and WAITING not in rows
+
+
+def _staged_only(paths, name):
+    """What a stage of a never-deployed bundle project leaves: the staging
+    slot and a deploy record holding only the project's ID."""
+    (paths.project_releases(name) / "staged").mkdir(parents=True)
+    paths.project_deploy_state(name).parent.mkdir(parents=True, exist_ok=True)
+    paths.project_deploy_state(name).write_text(json.dumps({"project_id": "01ABC"}))
+    add_project(name, paths)
+
+
+def test_a_project_only_ever_staged_is_awaiting_not_damaged(paths) -> None:
+    _staged_only(paths, "fresh")
+    assert classify("fresh", paths) is Inventory.AWAITING
+
+
+def test_an_unreadable_deploy_record_counts_as_a_deploy(paths, fleet) -> None:
+    (fleet / "manifest.yml").unlink()
+    paths.project_deploy_state(DAMAGED).write_text("{not json")
+    assert classify(DAMAGED, paths) is Inventory.DAMAGED
+
+
+def test_status_shows_a_staged_only_project_as_staged(paths, fleet) -> None:
+    from boxmunge.commands.status import collect_status
+    _staged_only(paths, "fresh")
+    snap = collect_status(paths)
+    rows = {r["project"]: r for r in snap.rows}
+    assert rows["fresh"]["state"] == "staged"
+    assert rows[WAITING]["state"] == "pre_registered"
+    assert "fresh" not in {n for n, _ in snap.failures}
+
+
+def test_status_names_the_next_step_for_a_staged_only_project(paths, capsys) -> None:
+    from boxmunge.commands.status import run_status
+    _staged_only(paths, "fresh")
+    assert run_status(paths) == 0
+    out = capsys.readouterr()
+    assert "STAGED (not live)" in out.out and "ERROR" not in out.out + out.err
+    assert "boxmunge promote fresh" in out.out

@@ -730,6 +730,12 @@ for <CVEs>, since <date>)` once one runs, with the next step (bring the fix into
 deploy). `--json` has `patched` and `autofixing` on every row, null when they do not apply. See
 "CVE Policy" below.
 
+A project that has a staged release but has never been deployed to production shows as
+`STAGED (not live)` (`"raw_status": "staged"`), and below the table `status` names the next step:
+`promote <project>` puts the staged release live, or `prod-deploy <project>` deploys a new bundle.
+A project with only a directory (secrets set, nothing deployed or staged) shows as
+`PRE-REGISTERED`. A project that was deployed but whose `manifest.yml` is gone shows as `ERROR`.
+
 Health checks also run automatically every 5 minutes via a systemd timer. Failures trigger Pushover alerts after the configured threshold.
 
 A project whose manifest or state files cannot be read does not stop the others being checked.
