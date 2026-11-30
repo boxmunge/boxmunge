@@ -342,7 +342,7 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
            verified: Callable[[str], bool]) -> Step:
     step = _judged(target, service, entry, digest, now=now, hours=hours, held=held,
                    verified=verified)
-    stale = moved_on(entry, now, hours)
+    stale = moved_on(entry, now, hours, digest)
     if stale is None:
         return step
     if step.kind is StepKind.APPLY:   # an older digest stayed published and applies

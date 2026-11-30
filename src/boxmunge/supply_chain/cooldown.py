@@ -14,7 +14,9 @@ sees the tag name it moves forward). So a tag pointed at a digest only
 around one probe (or served so to this box alone), then moved on, applies
 nothing. Nor does a tag that names a new digest on every nightly probe:
 none of its digests is seen through its cooldown. That is never silent:
-the gate's step carries moved_on_text as its warning (the nightly push
+the gate's step carries moved_on_text as its warning, once per digest
+(the run after its window ended, and not when the tag is back on the
+approved digest) (the nightly push
 shows it) and the tier's
 soak is `moved_on`, with the remedies: trust the publisher's signature (a
 verified digest applies the night it is seen), pin and approve, or follow
@@ -39,6 +41,8 @@ from boxmunge.supply_chain.ledger import Entry, Seen
 from boxmunge.supply_chain.settings import cooldown_problem
 
 SOAK_TICK_SLACK = timedelta(hours=1)
+# A moved-on digest is told by the one nightly run after its window ended.
+MOVED_ON_TOLD = timedelta(hours=24) + SOAK_TICK_SLACK
 MOVED_ON_REMEDY = ("to take this tag's digests: trust the publisher's signature (supply-chain "
                    "trust), pin the service and approve a digest, or follow a less volatile "
                    "tag")
@@ -109,15 +113,22 @@ def newest_soaked(entry: Entry, now: datetime, hours: int) -> Seen | None:
     return max(done, key=lambda s: s.first_seen, default=None)
 
 
-def moved_on(entry: Entry, now: datetime, hours: int) -> Seen | None:
+def moved_on(entry: Entry, now: datetime, hours: int, named: str | None) -> Seen | None:
     """The newest candidate that soaked but is not eligible (its tag
     stopped naming it before the box saw it through its window), newer
-    than every eligible one; None when there is none or the cooldown is off."""
+    than every eligible one, reported once: only while its window ended
+    since the previous nightly run (within MOVED_ON_TOLD of `now`). None
+    when there is none, when the tag names the approved digest now
+    (`named`: a blip that came back), or when the cooldown is off."""
     if _hours(hours) == 0:
+        return None
+    if entry.approved is not None and named == entry.approved.digest:
         return None
     done = [s for s in candidates(entry) if soaked(s, now, hours)]
     newest = max(done, key=lambda s: s.first_seen, default=None)
-    return None if newest is None or eligible(newest, hours) else newest
+    if newest is None or eligible(newest, hours):
+        return None
+    return newest if clears_at(newest, hours) > now - MOVED_ON_TOLD else None
 
 
 def soaking(entry: Entry, now: datetime, hours: int) -> Seen | None:

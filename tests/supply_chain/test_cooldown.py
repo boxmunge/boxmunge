@@ -44,7 +44,7 @@ def test_a_tag_that_moves_every_night_applies_nothing_and_says_so() -> None:
     now = T0 + 2 * DAY
     assert newest_soaked(entry, now, 24) is None
     assert soaking(entry, now, 24) == Seen(C, T0 + 2 * DAY)
-    assert moved_on(entry, now, 24) == Seen(B, T0 + DAY)
+    assert moved_on(entry, now, 24, C) == Seen(B, T0 + DAY)
     text = moved_on_text(Seen(B, T0 + DAY))
     assert text.startswith(f"the tag moved on before {B} finished its cooldown; nothing applied")
     assert "supply-chain trust" in text and "approve" in text and "less volatile tag" in text
@@ -54,7 +54,7 @@ def test_a_weekly_tag_applies_after_its_cooldown() -> None:
     """Named on a later probe past its window: it stayed published."""
     entry = _entry([Seen(A, T0), Seen(B, T0 + DAY, T0 + 4 * DAY), Seen(C, T0 + 8 * DAY)])
     assert newest_soaked(entry, T0 + 8 * DAY, 24) == entry.seen[1]
-    assert moved_on(entry, T0 + 8 * DAY, 24) is None
+    assert moved_on(entry, T0 + 8 * DAY, 24, C) is None
 
 
 def test_last_failed_is_not_offered_again() -> None:
@@ -121,14 +121,14 @@ def test_a_digest_seen_at_one_probe_only_is_not_eligible() -> None:
     stable = Seen(A, T0 - 5 * DAY, T0)
     entry = _entry([stable, Seen(B, T0 + DAY), Seen(C, T0 + 2 * DAY)], at=T0 - 5 * DAY)
     assert newest_soaked(entry, T0 + 2 * DAY, 24) is None
-    assert moved_on(entry, T0 + 2 * DAY, 24) == Seen(B, T0 + DAY)
+    assert moved_on(entry, T0 + 2 * DAY, 24, C) == Seen(B, T0 + DAY)
 
 
 def test_named_at_the_end_of_its_window_is_eligible() -> None:
     stable = Seen(A, T0 - 5 * DAY, T0)
     entry = _entry([stable, Seen(B, T0 + DAY, T0 + 2 * DAY)], at=T0 - 5 * DAY)
     assert newest_soaked(entry, T0 + 2 * DAY, 24) == entry.seen[1]
-    assert moved_on(entry, T0 + 2 * DAY, 24) is None
+    assert moved_on(entry, T0 + 2 * DAY, 24, B) is None
 
 
 def test_a_longer_cooldown_needs_the_whole_window_named() -> None:
@@ -140,3 +140,10 @@ def test_a_longer_cooldown_needs_the_whole_window_named() -> None:
     whole = Seen(B, T0 + DAY, T0 + 4 * DAY)
     entry = _entry([stable, whole], at=T0 - 9 * DAY)
     assert newest_soaked(entry, T0 + 4 * DAY, 72) == whole
+
+
+def test_moved_on_is_told_once_and_never_when_the_tag_is_back_on_the_approved() -> None:
+    entry = _entry([Seen(A, T0), Seen(B, T0 + DAY), Seen(C, T0 + 2 * DAY, T0 + 9 * DAY)])
+    assert moved_on(entry, T0 + 2 * DAY, 24, C) == Seen(B, T0 + DAY)
+    assert moved_on(entry, T0 + 3 * DAY, 24, C) is None          # told the night before
+    assert moved_on(entry, T0 + 2 * DAY, 24, A) is None          # back on the approved

@@ -147,9 +147,11 @@ def _soak(entry: Entry | None, tier: Tier, hours: int,
     if done is not None:
         # A held service's soaked digest is what approve applies (gate.pick_digest).
         return ("pending", None) if tier is Tier.PINNED else ("soaked", clears_at(done, hours))
-    if moved_on(entry, now, hours) is not None:
-        # Louder than a newer digest soaking: on a tag that moves every
-        # night that soaking digest never applies either.
+    # What the tag names now: the digest the last probe saw.
+    named = max(entry.seen, key=lambda s: s.last_seen).digest if entry.seen else None
+    if waiting is not None and waiting.digest == named:
+        return "soaking", clears_at(waiting, hours)
+    if moved_on(entry, now, hours, named) is not None:
         return "moved_on", None
     if waiting is not None:
         return "soaking", clears_at(waiting, hours)

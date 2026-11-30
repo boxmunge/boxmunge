@@ -400,3 +400,17 @@ def test_a_weekly_tag_applies_after_its_cooldown() -> None:
     assert steps[0].kind is StepKind.SOAKING
     ledger, steps = _plan(ledger, now=T0 + DAY, probed=D2)
     assert to_apply(steps) == {"db": (D2, "cooldown")}
+
+def test_a_one_off_blip_is_told_once_then_silent() -> None:
+    """Approved D1; the tag names D2 for one probe. Back on D1: never told.
+    On to a stable G instead: told the night D2's window ended, then silent."""
+    g = "sha256:" + "7" * 64
+    for after, told in ((D1, set()), (g, {1})):
+        ledger = _ledger(db=_entry(seen=((D1, T0 - 10 * DAY),)))
+        warned = set()
+        for night in (0, 1, 2, 30):
+            probed = D2 if night == 0 else after
+            ledger, steps = _plan(ledger, now=T0 + night * DAY, probed=probed)
+            if steps[0].warning and "moved on before" in steps[0].warning:
+                warned.add(night)
+        assert warned == told, after

@@ -952,8 +952,9 @@ cooldown. For each target it:
    stopped naming earlier (pointed there around one run and moved away, or served that way to
    this box alone) is never applied. Nor is any digest of a tag that names a new digest every
    night: none is seen through its cooldown. Either way the push line says "the tag moved on
-   before <digest> finished its cooldown; nothing applied", and the service's soak state is
-   `moved_on`. To take such a tag's digests: trust the publisher's signature (a verified digest
+   before <digest> finished its cooldown; nothing applied", once per digest (the run after its
+   cooldown would have ended; never when the tag is back on the approved digest), and the
+   service's soak state is `moved_on` while no newer digest the tag names is soaking. To take such a tag's digests: trust the publisher's signature (a verified digest
    applies the night it is seen), pin the service and `approve` a digest, or follow a less
    volatile tag. A new
    digest whose publisher the box trusts for that image (see "Trusting a publisher" below) is

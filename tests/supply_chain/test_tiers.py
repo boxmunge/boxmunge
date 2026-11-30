@@ -136,10 +136,12 @@ def test_a_held_service_with_a_soaked_digest_is_pending() -> None:
 
 
 def test_a_tag_that_moved_on_before_its_cooldown_shows_moved_on() -> None:
-    """Louder than the newer digest soaking: on a nightly tag it never applies either."""
+    """The tag names a digest that is neither soaking nor approved: the one
+    it moved on from shows; a newer digest the tag names shows soaking."""
+    entry = _entry(seen=(Seen(B, T0 + timedelta(hours=1)),))
+    assert _derive(entry, now=T0 + timedelta(hours=30)).soak == "moved_on"
     entry = _entry(seen=(Seen(B, T0 + timedelta(hours=1)), Seen(C, T0 + timedelta(hours=29))))
-    result = _derive(entry, now=T0 + timedelta(hours=30))
-    assert (result.soak, result.clears_at) == ("moved_on", None)
+    assert _derive(entry, now=T0 + timedelta(hours=30)).soak == "soaking"
 
 
 def test_a_held_service_with_a_newer_digest_and_the_cooldown_off_is_pending() -> None:
