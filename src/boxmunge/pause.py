@@ -12,6 +12,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any
 
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge import restart_hold
 from boxmunge.docker import compose_stop
 from boxmunge.fileutil import atomic_write_text
@@ -148,7 +149,7 @@ def hand_over_restart_policies(
 
 def clear_paused_state(project_name: str, paths: BoxPaths) -> None:
     """Mark the project as no longer paused. Idempotent."""
-    paths.project_paused_state(project_name).unlink(missing_ok=True)
+    unlink_nofollow(paths.project_paused_state(project_name), missing_ok=True)
 
 
 def read_paused_state(

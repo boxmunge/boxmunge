@@ -86,7 +86,7 @@ class TestContainerUpdatePaths:
 
     def test_container_update_lock(self, tmp_path):
         paths = BoxPaths(root=tmp_path / "bm")
-        assert paths.container_update_lock == paths.container_update_state / ".lock"
+        assert paths.container_update_lock == paths.upgrade_root / "container-update.lock"
 
     def test_container_update_target_state(self, tmp_path):
         paths = BoxPaths(root=tmp_path / "bm")

@@ -25,14 +25,13 @@ naming the file), never defaulted.
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow_or_none, unlink_nofollow
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import HOWS, Approval
 from boxmunge.supply_chain.refs import DIGEST_RE
@@ -115,9 +114,7 @@ def write_inflight(paths: BoxPaths, record: InFlight) -> None:
 
 
 def clear_inflight(paths: BoxPaths, target: str) -> None:
-    path = paths.supply_chain_inflight(target)
-    if os.path.lexists(path):
-        path.unlink()
+    unlink_nofollow(paths.supply_chain_inflight(target), missing_ok=True)
 
 
 def inflight_targets(paths: BoxPaths) -> list[str]:

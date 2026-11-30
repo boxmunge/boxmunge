@@ -5,9 +5,9 @@ The directory is deploy's (project-delete removes a project's record
 there), in state/, which is deploy's too: deploy can swap either for a
 link. Root's nightly container-update therefore never reaches it by path.
 It opens the directory once, refusing a link (open_dir_beneath), and
-takes its run lock, reads and writes every record relative to that
-descriptor. A link in place of the directory, the lock or a record is
-refused, loudly.
+reads and writes every record relative to that descriptor. A link in place
+of the directory or a record is refused, loudly. The run lock is not here:
+it is root's alone, in upgrade-root/ (lock_file.open_root_lock).
 """
 from __future__ import annotations
 
@@ -18,18 +18,15 @@ from typing import TYPE_CHECKING
 
 from boxmunge import fs_nofollow
 from boxmunge.fs_nofollow import (
-    atomic_write_beneath, mkdir_p_deploy, open_dir_beneath, open_regular_nofollow,
-    read_text_nofollow,
+    atomic_write_beneath, mkdir_p_deploy, open_dir_beneath, read_text_nofollow,
 )
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
-LOCK_NAME = ".lock"
-
 
 class StateDirError(OSError):
-    """state/container-updates (or its lock) is not what container-update made."""
+    """state/container-updates is not what container-update made."""
 
 
 def open_state_dir(paths: BoxPaths, *, create: bool) -> int | None:
@@ -80,27 +77,3 @@ def write_record(paths: BoxPaths, name: str, text: str) -> None:
                              where=paths.container_update_state)
     finally:
         os.close(dir_fd)
-
-
-def open_run_lock(dir_fd: int) -> int:
-    """Open (making it if missing) the run lock in the open directory. A link
-    there is refused (NotPlainFileError)."""
-    return open_regular_nofollow(Path(LOCK_NAME), os.O_WRONLY | os.O_CREAT, 0o644,
-                                 dir_fd=dir_fd)
-
-
-def check_run_lock(dir_fd: int, lock_fd: int, paths: BoxPaths) -> None:
-    """After the flock: the name still is the file locked. A lock file swapped
-    between the open and the flock would let a second run lock another inode
-    beside this one. Raises StateDirError."""
-    held = os.fstat(lock_fd)
-    try:
-        named = os.stat(LOCK_NAME, dir_fd=dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        named = None
-    if named is None or (named.st_dev, named.st_ino) != (held.st_dev, held.st_ino):
-        raise StateDirError(
-            errno.ESTALE, f"{paths.container_update_lock} was replaced or removed while "
-            f"container-update took it; nothing was updated. Something other than "
-            f"container-update changed it: check state/container-updates, then run "
-            f"container-update again")

@@ -22,6 +22,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.supply_chain.locks import write_lock
 
 if TYPE_CHECKING:
@@ -42,7 +43,7 @@ def forget_supply_chain(paths: BoxPaths, project: str) -> None:
     if not any(os.path.lexists(f) for f in supply_chain_files(paths, project)):
         return
     with write_lock(paths.supply_chain_govern(project)):
-        paths.supply_chain_decisions(project).unlink(missing_ok=True)
+        unlink_nofollow(paths.supply_chain_decisions(project), missing_ok=True)
         with write_lock(paths.supply_chain_ledger_lock(project)):
-            paths.supply_chain_ledger(project).unlink(missing_ok=True)
-            paths.supply_chain_inflight(project).unlink(missing_ok=True)
+            unlink_nofollow(paths.supply_chain_ledger(project), missing_ok=True)
+            unlink_nofollow(paths.supply_chain_inflight(project), missing_ok=True)

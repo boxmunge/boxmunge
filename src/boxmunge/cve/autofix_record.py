@@ -49,7 +49,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow_or_none, unlink_nofollow
 from boxmunge.image_pins import ImagePin
 from boxmunge.state import StateError
 
@@ -163,7 +163,7 @@ def _write_doc(path: Path, doc: dict[str, Any], what: str) -> None:
 
 def _unlink(path: Path, what: str) -> None:
     try:
-        path.unlink(missing_ok=True)
+        unlink_nofollow(path, missing_ok=True)
     except OSError as e:
         raise StateError(f"cannot remove the {what} {path}: {e}") from e
 

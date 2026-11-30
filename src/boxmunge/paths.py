@@ -147,7 +147,8 @@ class BoxPaths:
         self.active_slot = self.upgrade_state / "active-slot"
         self.cosign_pub = self.config / "cosign.pub"
         self.container_update_state = self.state / "container-updates"
-        self.container_update_lock = self.container_update_state / ".lock"
+        # Root's alone: only root runs container-update (lock_file.open_root_lock).
+        self.container_update_lock = self.upgrade_root / "container-update.lock"
         # CISA KEV catalog cache (singleton, fleet-wide). Refreshed best-effort
         # before each scan; consumed by the CVE policy engine as the
         # active-exploitation signal.

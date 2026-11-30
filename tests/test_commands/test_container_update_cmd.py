@@ -395,7 +395,7 @@ class TestSkipsQuarantinedProjects:
 
 class TestLock:
     def test_skips_when_lock_held(self, paths):
-        paths.container_update_state.mkdir(parents=True)
+        paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
         # Simulate held lock
         import fcntl
         f = open(paths.container_update_lock, "w")

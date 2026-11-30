@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -35,7 +36,7 @@ from boxmunge.cve.scanner import (
     AttackVector, Finding, PkgClass, ScanResult, Severity, VulnStatus,
 )
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_nofollow import open_dir_path, read_text_nofollow_or_none
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -128,13 +129,20 @@ class ScanCache:
         self._prune(keep=path.name)
 
     def _prune(self, keep: str) -> None:
+        """Through a descriptor of the directory (open_dir_path): a link
+        swapped in for scans/ or cache/ is refused, so nothing elsewhere is
+        listed or removed."""
         cutoff = time.time() - CACHE_MAX_AGE.total_seconds()
-        with os.scandir(self.dir) as entries:
-            for entry in entries:
-                if (entry.name != keep and entry.name.endswith(".json")
-                        and entry.is_file(follow_symlinks=False)
-                        and entry.stat(follow_symlinks=False).st_mtime < cutoff):
-                    os.unlink(entry.path)
+        dir_fd = open_dir_path(self.dir)
+        try:
+            for name in os.listdir(dir_fd):
+                if name == keep or not name.endswith(".json"):
+                    continue
+                st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                if stat.S_ISREG(st.st_mode) and st.st_mtime < cutoff:
+                    os.unlink(name, dir_fd=dir_fd)
+        finally:
+            os.close(dir_fd)
 
 
 def cached_results(paths: BoxPaths, project: str, digests: dict[str, str],

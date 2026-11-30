@@ -15,6 +15,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.commands.confirm import confirm
 from boxmunge.built_images import remove_built_images
 from boxmunge import docker_containers
@@ -69,7 +70,7 @@ def remove_project_state(paths: BoxPaths, name: str) -> None:
     the supply-chain ones under their own locks (supply_chain.forget).
     Caller holds the project lock."""
     for state_file in project_state_files(paths, name):
-        state_file.unlink(missing_ok=True)
+        unlink_nofollow(state_file, missing_ok=True)
     forget_supply_chain(paths, name)
     alerts_dir = paths.project_alerts_dir(name)
     if alerts_dir.is_dir():

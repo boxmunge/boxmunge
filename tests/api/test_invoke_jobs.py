@@ -9,7 +9,7 @@ import stat
 
 import pytest
 
-from boxmunge import fileutil, fs_nofollow
+from boxmunge import fileutil, fs_nofollow, lock_file
 from boxmunge.api import invoke as invoke_mod
 from boxmunge.api import job_writer
 from boxmunge.api.audit import AuditLog
@@ -20,7 +20,7 @@ from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import BOOLEAN, obj
 from boxmunge.api.timefmt import format_utc
-from boxmunge.fileutil import open_shared_lockfile
+from boxmunge.lock_file import LockFile
 from boxmunge.state import StateError
 from tests.api.fakes import StubHost, read_audit
 
@@ -102,7 +102,7 @@ def test_unwritable_audit_publishes_nothing(shop) -> None:
 
 
 def test_upgrade_holding_the_gate_refuses_with_why_and_when(shop) -> None:
-    fd = open_shared_lockfile(shop.jobs_gate)
+    fd = LockFile(shop.jobs_gate).fd
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         with pytest.raises(ActionError) as excinfo:
@@ -228,19 +228,17 @@ def test_publish_as_root_leaves_deploy_owned_files(shop, monkeypatch) -> None:
     monkeypatch.setattr(fs_nofollow, "deploy_ids", lambda: (os.getuid(), os.getgid()))
     files: list[tuple[str, int]] = []
     dirs: list[str] = []
-    real_fchown, real_chown = fs_nofollow.fchown_deploy, fs_nofollow._chown_deploy
+    real_fchown = fs_nofollow.fchown_deploy
 
     def fchown(fd, what):
-        files.append((what, os.fstat(fd).st_ino))
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            dirs.append(what)
+        else:
+            files.append((what, os.fstat(fd).st_ino))
         real_fchown(fd, what)
 
-    def chown(path):
-        dirs.append(path)
-        real_chown(path)
-
-    for module in (job_writer, fileutil):
+    for module in (job_writer, fileutil, lock_file, fs_nofollow):
         monkeypatch.setattr(module, "fchown_deploy", fchown)
-    monkeypatch.setattr(fs_nofollow, "_chown_deploy", chown)
 
     record = _invoker(shop).invoke("project.stage", {"project": "shop"}, OPERATOR).data
     job_id = record["id"]

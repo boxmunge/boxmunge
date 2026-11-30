@@ -592,7 +592,7 @@ def test_a_held_container_update_lock_still_patches_the_fleet(tmp_path, monkeypa
     box = Box(tmp_path, monkeypatch, projects=("blog", "shop"))
     box.scan("blog")
     box.scan("shop")
-    box.paths.container_update_state.mkdir(parents=True, exist_ok=True)
+    box.paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
     with open(box.paths.container_update_lock, "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with project_lock("shop", box.paths):
@@ -608,7 +608,7 @@ def test_a_held_lock_and_a_dry_run_never_patch(tmp_path, monkeypatch) -> None:
     import fcntl
     box = Box(tmp_path, monkeypatch)
     box.scan()
-    box.paths.container_update_state.mkdir(parents=True, exist_ok=True)
+    box.paths.upgrade_root.mkdir(mode=0o700, exist_ok=True)
     with open(box.paths.container_update_lock, "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         box.update(dry_run=True)

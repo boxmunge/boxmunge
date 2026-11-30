@@ -99,12 +99,27 @@ def open_regular_nofollow(path: Path, flags: int, mode: int = 0o600, *,
     flag is cleared once the file is known to be regular, so callers get an
     ordinary blocking descriptor.
 
+    Without ``dir_fd``, the file's directory is reached by open_dir_path, so
+    a link swapped in for any directory on the way is refused as well; with
+    it, ``path`` is opened relative to that directory.
+
     ``links`` is the exact link count required: 1, unless the caller has
     already established, under a lock, which names the file's other links
     are (a job record mid-move is in queue/ and jobs/ at once).
     """
+    if dir_fd is not None:
+        return _open_regular(str(path), flags, mode, dir_fd, links, path)
+    parent, name = _parent_and_name(path)
     try:
-        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, mode,
+        return _open_regular(name, flags, mode, parent, links, path)
+    finally:
+        os.close(parent)
+
+
+def _open_regular(name: str, flags: int, mode: int, dir_fd: int, links: int,
+                  path: Path) -> int:
+    try:
+        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, mode,
                      dir_fd=dir_fd)
     except OSError as e:
         # ENXIO: a write-only open of a FIFO (or socket) nobody reads.
@@ -112,7 +127,7 @@ def open_regular_nofollow(path: Path, flags: int, mode: int = 0o600, *,
             if e.errno == code:
                 raise NotPlainFileError(code, f"{path} is {what}, not a plain regular "
                                         "file; refusing to use it. Remove it so it can be recreated.") from e
-        raise
+        raise _named(e, path) from e
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != links:
         os.close(fd)
@@ -144,6 +159,94 @@ def open_dir_beneath(root: Path, parts: Sequence[str]) -> int:
     return fd
 
 
+def _named(e: OSError, path: Path | str) -> OSError:
+    """``e`` again (the same OSError subclass), naming ``path`` rather than
+    the bare name a call relative to a descriptor reports."""
+    return OSError(e.errno, e.strerror, str(path))
+
+
+def _trusted_dir(st: os.stat_result) -> bool:
+    """A directory only root or this process's own user can change: a link
+    in it was put there by one of them. Anything else (to root, every
+    directory deploy owns or can write) may hold a link planted to redirect us."""
+    return st.st_uid in (0, os.geteuid()) and not st.st_mode & 0o022
+
+
+def open_dir_path(path: Path, *, create: bool = False) -> int:
+    """A descriptor of the directory at ``path``, reached one component at a
+    time from /. A component is followed if it is a link only where it sits
+    in a directory _trusted_dir trusts; anywhere else a link is refused
+    (ELOOP or ENOTDIR), so a link deploy swaps in for state/health, say,
+    never takes root's write elsewhere. With ``create``, a missing component
+    is made, as mkdir -p does, and given to deploy when root makes it.
+    Raises OSError."""
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    here = Path("/")
+    try:
+        for part in Path(os.path.abspath(path)).parts[1:]:
+            here = here / part
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+            if not _trusted_dir(os.fstat(fd)):
+                flags |= os.O_NOFOLLOW
+            try:
+                child, made = _open_child(fd, part, flags, create)
+            except OSError as e:
+                raise _named(e, here) from e
+            os.close(fd)
+            fd = child
+            if made:
+                fchown_deploy(fd, str(here))
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _open_child(fd: int, part: str, flags: int, create: bool) -> tuple[int, bool]:
+    """(a descriptor of directory ``part`` in ``fd``, whether it was made)."""
+    try:
+        return os.open(part, flags, dir_fd=fd), False
+    except FileNotFoundError:
+        if not create:
+            raise
+    try:
+        os.mkdir(part, 0o777, dir_fd=fd)
+        made = True
+    except FileExistsError:
+        made = False   # another process made it first: it owns it
+    return os.open(part, flags | os.O_NOFOLLOW, dir_fd=fd), made
+
+
+def _parent_and_name(path: Path) -> tuple[int, str]:
+    """open_dir_path of ``path``'s directory, and the name in it."""
+    name = Path(os.path.abspath(path)).name
+    if not name:
+        raise OSError(errno.EINVAL, f"{path} names no file")
+    return open_dir_path(Path(os.path.abspath(path)).parent), name
+
+
+def unlink_nofollow(path: Path, *, missing_ok: bool = False) -> None:
+    """Remove the name ``path``, its directory reached by open_dir_path: a
+    link swapped in for a directory on the way is refused, not followed, so
+    root never removes a file elsewhere. A link at the name itself is removed,
+    not its target. Raises OSError."""
+    try:
+        dir_fd, name = _parent_and_name(path)
+    except FileNotFoundError:
+        if missing_ok:
+            return
+        raise
+    try:
+        os.unlink(name, dir_fd=dir_fd)
+    except FileNotFoundError as e:
+        if not missing_ok:
+            raise _named(e, path) from e
+    except OSError as e:
+        raise _named(e, path) from e
+    finally:
+        os.close(dir_fd)
+
+
 def open_resolved_nofollow(path: Path, flags: int) -> int:
     """open_regular_nofollow for a symlink-free absolute path (a realpath),
     walked from / so that no component, at any depth, is followed if it has
@@ -170,8 +273,10 @@ def read_bytes_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int
     open_regular_nofollow) and refused past ``limit`` bytes. The one way
     root reads a file by name in a directory deploy can write (state/,
     a project's tree). With ``dir_fd``, ``path`` is a plain name in that
-    open directory (one opened by open_dir_beneath, say). Raises OSError; a
-    missing file raises FileNotFoundError, as Path.read_bytes does."""
+    open directory (one opened by open_dir_beneath, say); without, its
+    directory is reached by open_dir_path, so a link swapped in for any
+    directory on the way is refused too. Raises OSError; a missing file (or
+    directory) raises FileNotFoundError, as Path.read_bytes does."""
     if dir_fd is not None and (path.is_absolute() or len(path.parts) != 1):
         raise ValueError(f"{path} is not a plain name in the directory it is read beneath")
     with os.fdopen(open_regular_nofollow(path, os.O_RDONLY, links=links, dir_fd=dir_fd),
@@ -258,7 +363,9 @@ def chmod_nofollow(path: Path, mode: int | None = None, add: int = 0) -> None:
 
 
 def mkdir_p_deploy(path: Path) -> None:
-    """mkdir -p, then chown each newly-created directory to deploy.
+    """mkdir -p, giving each directory it makes to deploy (open_dir_path
+    with ``create``: no link on the way is followed where deploy could have
+    planted it).
 
     Plain ``Path.mkdir(parents=True, exist_ok=True)`` running as root leaves
     every new intermediate directory owned by root. A subsequent atomic-write
@@ -267,29 +374,12 @@ def mkdir_p_deploy(path: Path) -> None:
     tried to write the first entry into a root-owned `<project>/security/`
     that an earlier root-run code path had created.
 
-    This helper creates the same chain but chowns each directory we
-    actually create to deploy. Pre-existing directories are intentionally
-    left untouched: we don't want to retroactively re-own legitimately
-    root-owned parents (e.g. /opt/boxmunge itself). Best-effort like
-    `_chown_deploy` — silent when not running as root or when the deploy
-    user does not yet exist.
+    Directories that already exist are left alone: we don't re-own
+    legitimately root-owned parents (/opt/boxmunge itself), nor one another
+    process made first. Best-effort like `fchown_deploy`: silent when not
+    running as root or when the deploy user does not yet exist.
     """
-    to_create: list[Path] = []
-    cur = path
-    while not cur.exists():
-        to_create.append(cur)
-        parent = cur.parent
-        if parent == cur:
-            break
-        cur = parent
-    for p in reversed(to_create):
-        try:
-            p.mkdir()
-        except FileExistsError:
-            # Race: another process created it between exists() and mkdir().
-            # Don't chown — ownership belongs to whoever won the race.
-            continue
-        _chown_deploy(str(p))
+    os.close(open_dir_path(path, create=True))
 
 
 def chown_tree_deploy(path: Path) -> None:

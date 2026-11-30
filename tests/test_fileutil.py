@@ -12,9 +12,18 @@ import threading
 
 from boxmunge import fileutil
 from boxmunge.fileutil import (
-    LockError, LockWaitTimeout, open_shared_lockfile, project_lock, project_lock_wait,
+    LockError, LockWaitTimeout, project_lock, project_lock_wait,
 )
 from boxmunge.fs_nofollow import mkdir_p_deploy
+from boxmunge.lock_file import LockFile
+
+
+def open_shared_lockfile(path: Path) -> int:
+    """The lock file's descriptor, as a LockFile opens it (its directory's
+    descriptor is closed: these tests use only the file's)."""
+    lock = LockFile(path)
+    os.close(lock._dir)
+    return lock.fd
 from boxmunge.paths import BoxPaths
 
 
@@ -89,45 +98,43 @@ class TestMkdirPDeploy:
         existing.mkdir()
         chowned: list[str] = []
         with patch(
-            "boxmunge.fs_nofollow._chown_deploy",
-            side_effect=lambda p: chowned.append(p),
+            "boxmunge.fs_nofollow.fchown_deploy",
+            side_effect=lambda fd, what: chowned.append(os.fstat(fd).st_ino),
         ):
             mkdir_p_deploy(existing / "b" / "c")
-        assert str(existing) not in chowned, (
+        assert existing.stat().st_ino not in chowned, (
             "pre-existing dir must not be chowned"
         )
-        assert str(existing / "b") in chowned
-        assert str(existing / "b" / "c") in chowned
+        assert chowned == [(existing / "b").stat().st_ino,
+                           (existing / "b" / "c").stat().st_ino]
 
     def test_existing_target_is_noop(self, tmp_path: Path) -> None:
         target = tmp_path / "already-here"
         target.mkdir()
         chowned: list[str] = []
         with patch(
-            "boxmunge.fs_nofollow._chown_deploy",
-            side_effect=lambda p: chowned.append(p),
+            "boxmunge.fs_nofollow.fchown_deploy",
+            side_effect=lambda fd, what: chowned.append(what),
         ):
             mkdir_p_deploy(target)
         assert chowned == [], "nothing was created, nothing to chown"
 
     def test_race_loser_does_not_chown(self, tmp_path: Path) -> None:
-        """If another process creates the dir between our exists() check
-        and mkdir(), we must not chown — ownership belongs to the winner."""
+        """If another process creates the dir between our failed open and
+        our mkdir(), we must not chown — ownership belongs to the winner."""
         target = tmp_path / "race"
         chowned: list[str] = []
-        real_mkdir = Path.mkdir
+        real_mkdir = os.mkdir
 
-        def racing_mkdir(self, *args, **kwargs):
+        def racing_mkdir(name, mode=0o777, *, dir_fd=None):
             # Simulate another process winning: create the dir, then let
             # our mkdir raise FileExistsError as it would in production.
-            if str(self) == str(target):
-                real_mkdir(self, *args, **kwargs)
-                raise FileExistsError
-            return real_mkdir(self, *args, **kwargs)
+            real_mkdir(name, mode, dir_fd=dir_fd)
+            raise FileExistsError
 
-        with patch.object(Path, "mkdir", racing_mkdir), patch(
-            "boxmunge.fs_nofollow._chown_deploy",
-            side_effect=lambda p: chowned.append(p),
+        with patch("boxmunge.fs_nofollow.os.mkdir", racing_mkdir), patch(
+            "boxmunge.fs_nofollow.fchown_deploy",
+            side_effect=lambda fd, what: chowned.append(what),
         ):
             mkdir_p_deploy(target)
         assert target.is_dir()
@@ -423,9 +430,9 @@ class TestDurability:
             events.append(f"fsync-{kind}")
             real_fsync(fd)
 
-        def rename(src, dst) -> None:
+        def rename(src, dst, **kw) -> None:
             events.append("rename")
-            real_rename(src, dst)
+            real_rename(src, dst, **kw)
 
         return (patch("boxmunge.fileutil.os.fsync", fsync),
                 patch("boxmunge.fileutil.os.rename", rename))
@@ -530,9 +537,9 @@ class TestDurability:
         seen: list[tuple[str, int]] = []
         real_rename = os.rename
 
-        def rename(src, dst) -> None:
-            seen.append(("rename", os.stat(src).st_mode & 0o777))
-            real_rename(src, dst)
+        def rename(src, dst, **kw) -> None:
+            seen.append(("rename", os.stat(src, dir_fd=kw.get("src_dir_fd")).st_mode & 0o777))
+            real_rename(src, dst, **kw)
 
         with patch("boxmunge.fileutil.os.rename", rename), \
              patch("boxmunge.fileutil.fchown_deploy",
@@ -624,3 +631,39 @@ class TestOpenRegularNofollow:
         script.chmod(start)
         chmod_nofollow(script, add=0o755)
         assert script.stat().st_mode & 0o777 == start | 0o755
+
+
+class TestAtomicWriteBeneathTheDirectory:
+    """atomic_write_bytes works relative to its directory's descriptor."""
+
+    def test_a_temp_swapped_for_a_link_is_not_renamed_into_place(self, tmp_path: Path) -> None:
+        victim = tmp_path / "victim"
+        victim.write_text("keep")
+        target = tmp_path / "state" / "x.json"
+        target.parent.mkdir()
+
+        def swap(fd: int, what: str) -> None:   # deploy, as root hands the temp over
+            os.unlink(what)
+            os.symlink(victim, what)
+
+        with patch("boxmunge.fileutil.fchown_deploy", side_effect=swap), \
+                pytest.raises(OSError, match="was replaced or removed while it was written"):
+            atomic_write_text(target, "{}")
+        assert not os.path.lexists(target) and victim.read_text() == "keep"
+        assert list(target.parent.iterdir()) == []
+
+    def test_the_directory_is_resolved_once(self, tmp_path: Path) -> None:
+        """A directory renamed away mid-write takes the file with it: the
+        rename lands in the directory first opened, never in a new one put
+        at its name."""
+        target = tmp_path / "state" / "x.json"
+        target.parent.mkdir()
+        moved = tmp_path / "moved"
+
+        def move(fd: int, what: str) -> None:
+            os.rename(target.parent, moved)
+            target.parent.mkdir()
+
+        with patch("boxmunge.fileutil.fchown_deploy", side_effect=move):
+            atomic_write_text(target, "{}")
+        assert (moved / "x.json").read_text() == "{}" and not target.exists()

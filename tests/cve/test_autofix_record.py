@@ -135,7 +135,8 @@ def test_write_rejects_duplicate_services(paths) -> None:
 def test_write_leaves_the_directory_deploy_owned(paths) -> None:
     from unittest.mock import patch
     chowned: list[str] = []
-    with patch("boxmunge.fs_nofollow._chown_deploy", side_effect=chowned.append):
+    with patch("boxmunge.fs_nofollow.fchown_deploy",
+               side_effect=lambda fd, what: chowned.append(what)):
         write_records(paths, P, (_record(),))
         mark_autofixing(paths, P, ("CVE-2026-1",), downtime=False)
     assert str(paths.project_autofix_records(P).parent) in chowned

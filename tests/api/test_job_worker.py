@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from boxmunge import fileutil
+from boxmunge.lock_file import LockFile
 from boxmunge.api import job_capture, job_failure, job_gate, job_worker, job_writer
 from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.job_worker import EX_TEMPFAIL, run_job
@@ -345,7 +346,7 @@ def test_handler_steps_reach_the_event_log(box):
 
 
 def _hold_gate_exclusively(paths) -> int:
-    fd = fileutil.open_shared_lockfile(paths.jobs_gate)
+    fd = LockFile(paths.jobs_gate).fd
     fcntl.flock(fd, fcntl.LOCK_EX)
     return fd
 

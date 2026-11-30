@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import fcntl
 import math
-import os
 import sys
 import time
 from collections.abc import Iterator
@@ -49,7 +48,7 @@ from boxmunge.cert_state import last_error, served_hosts
 from boxmunge.dns_preflight import dns_ready, local_ca_host, project_proxied
 from boxmunge.docker import CaddyConfigRejected, DockerError, caddy_reload
 from boxmunge.domain_index import collect, project_entry
-from boxmunge.fileutil import open_shared_lockfile
+from boxmunge.lock_file import LockFile
 from boxmunge.log import log_operation
 from boxmunge.manifest import ManifestError
 from boxmunge.paths import BoxPaths
@@ -120,12 +119,9 @@ def _cooldown(paths: BoxPaths, now: datetime) -> tuple[timedelta, str] | None:
 def _cooldown_lock(paths: BoxPaths) -> Iterator[None]:
     """state/.certs-retry.lock, box-wide: the cooldown's read and write are
     one step, so two projects' retries at once cannot both pass it."""
-    fd = open_shared_lockfile(paths.certs_retry_lock)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with LockFile(paths.certs_retry_lock) as lock:
+        lock.acquire(fcntl.LOCK_EX)
         yield
-    finally:
-        os.close(fd)
 
 
 def _claim(paths: BoxPaths, project: str, failing: list[str]) -> str | None:

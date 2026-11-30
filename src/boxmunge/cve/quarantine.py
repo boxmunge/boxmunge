@@ -42,7 +42,7 @@ from boxmunge import restart_hold
 from boxmunge.compose_guard import compose_up_checked
 from boxmunge.docker import DockerError, caddy_reload, compose_stop
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import mkdir_p_deploy, read_text_nofollow_or_none
+from boxmunge.fs_nofollow import mkdir_p_deploy, read_text_nofollow_or_none, unlink_nofollow
 from boxmunge.pause import (
     hand_over_restart_policies, is_paused, render_maintenance_caddy_config,
 )
@@ -216,7 +216,7 @@ def hold_for_kev_withdrawal(
 
 def clear_quarantine_state(project_name: str, paths: BoxPaths) -> None:
     """Remove the quarantine state file. Idempotent (no-op if missing)."""
-    paths.project_quarantine_state(project_name).unlink(missing_ok=True)
+    unlink_nofollow(paths.project_quarantine_state(project_name), missing_ok=True)
 
 
 # ---------- compound actions ----------

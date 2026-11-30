@@ -221,6 +221,7 @@ def test_first_write_leaves_the_directory_deploy_owned(paths: BoxPaths) -> None:
     """Root writing first must not leave state/cve/fix_grace root-owned."""
     from unittest.mock import patch
     chowned: list[str] = []
-    with patch("boxmunge.fs_nofollow._chown_deploy", side_effect=chowned.append):
+    with patch("boxmunge.fs_nofollow.fchown_deploy",
+               side_effect=lambda fd, what: chowned.append(what)):
         _run(paths, T0, _fixable())
     assert str(paths.project_fix_grace(P).parent) in chowned

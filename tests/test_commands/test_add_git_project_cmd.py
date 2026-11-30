@@ -100,8 +100,14 @@ class TestAddGitProjectAsRoot:
         def chown(path, *args, **kw):
             chowned.append(os.fspath(path))
             return real_chown(path, *args, **kw)
+        real_fchown_deploy = fs_nofollow.fchown_deploy
+
+        def fchown_deploy(fd, what):   # the directories mkdir_p_deploy makes
+            chowned.append(what)
+            real_fchown_deploy(fd, what)
         monkeypatch.setattr(as_deploy.subprocess, "Popen", popen)
         monkeypatch.setattr(fs_nofollow.os, "chown", chown)
+        monkeypatch.setattr(fs_nofollow, "fchown_deploy", fchown_deploy)
         return spawned, chowned
 
     def test_the_clone_runs_as_deploy(self, paths: BoxPaths, origin: str, as_root) -> None:

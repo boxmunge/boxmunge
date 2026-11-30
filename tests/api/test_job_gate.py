@@ -12,7 +12,7 @@ import pytest
 
 from boxmunge.api import job_gate
 from boxmunge.api.job_gate import GateTimeout, job_gate as gate, upgrade_holds_gate
-from boxmunge.fileutil import open_shared_lockfile
+from boxmunge.lock_file import LockFile
 from boxmunge.paths import BoxPaths
 
 
@@ -22,7 +22,7 @@ def paths(tmp_path: Path) -> BoxPaths:
 
 
 def _hold(paths: BoxPaths, mode: int) -> int:
-    fd = open_shared_lockfile(paths.jobs_gate)
+    fd = LockFile(paths.jobs_gate).fd
     fcntl.flock(fd, mode)
     return fd
 
@@ -83,7 +83,7 @@ def test_shared_holders_do_not_block_each_other(paths: BoxPaths) -> None:
 
 def test_gate_is_held_shared_for_the_block(paths: BoxPaths) -> None:
     with gate(paths):
-        fd = open_shared_lockfile(paths.jobs_gate)
+        fd = LockFile(paths.jobs_gate).fd
         try:
             with pytest.raises(BlockingIOError):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

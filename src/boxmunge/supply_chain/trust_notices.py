@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Literal
 
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow_or_none, unlink_nofollow
 from boxmunge.state import StateError
 from boxmunge.supply_chain.decisions import Decision, text_problem
 from boxmunge.supply_chain.locks import write_lock
@@ -154,4 +154,4 @@ def mark_sent(paths: BoxPaths, sent: tuple[Notice, ...]) -> None:
             if left:
                 _write(paths, project, left)
             else:
-                paths.supply_chain_notices(project).unlink(missing_ok=True)
+                unlink_nofollow(paths.supply_chain_notices(project), missing_ok=True)

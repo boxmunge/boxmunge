@@ -2,13 +2,16 @@
 
 Lock order
 ----------
-Root timers and deploy-user commands coordinate through advisory flocks.
+Root timers and deploy-user commands coordinate through advisory flocks,
+each taken through lock_file: a shared lock file is reached without following
+a link and held only while its name is the file locked.
 To rule out deadlock, a process only ever acquires them in this order
 (outermost first) and releases them in reverse:
 
 1. ``upgrade-root/upgrade.lock``: one platform upgrade at a time (upgrade
    shim, ``auto-update``, ``check-probation``).
-2. ``state/container-updates/.lock``: one ``container-update`` run at a time.
+2. ``upgrade-root/container-update.lock``: one ``container-update`` run at
+   a time. Root's alone (lock_file.open_root_lock), as only root runs it.
 3. ``state/<project>.lock`` (``project_lock``): every mutation of one
    project's compose, Caddy, or lifecycle state: deploy, stage, promote,
    unstage, rollback, restore, backup, pause, resume, recover,
@@ -43,51 +46,22 @@ Network calls that do not need the lock (webhooks, Pushover) run after it
 is released.
 """
 
+import errno
 import fcntl
 import os
 import shutil
 import stat
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Callable, Iterator
 
 from boxmunge.lock_holder import lock_holder
-from boxmunge.fs_nofollow import fchown_deploy, mkdir_p_deploy, open_regular_nofollow
+from boxmunge.fs_nofollow import fchown_deploy, open_dir_path, open_regular_nofollow
+from boxmunge.lock_file import LockFile
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
-
-
-def open_shared_lockfile(path: Path) -> int:
-    """Open (or create) a lock file usable by both root and the deploy user.
-
-    boxmunge runs ops under multiple uids: root for the upgrade shim and
-    systemd timers, deploy for the restricted shell. Without explicit perms,
-    whichever uid creates a lock file first locks the other out forever
-    (lock files persist across reboots in /opt/boxmunge/state).
-
-    This helper:
-    - Creates the parent directory if needed.
-    - Opens the file with mode 0o660 so both root and any uid in the deploy
-      group can take the flock, and nobody else can: flock needs only a
-      read-only descriptor, so a world-readable lock file would let any
-      local user hold it and stall boxmunge.
-    - Chmods explicitly post-open in case umask narrowed the create mode.
-    - Best-effort chgrp deploy when running as root, so a deploy uid can
-      open the same file later.
-
-    Returns the fd. Caller is responsible for fcntl.flock and os.close.
-    """
-    mkdir_p_deploy(path.parent)
-    fd = open_regular_nofollow(path, os.O_CREAT | os.O_RDWR, 0o660)
-    try:
-        os.fchmod(fd, 0o660)
-    except OSError:
-        pass  # not the owner: root, which owns it, set it up
-    fchown_deploy(fd, str(path))
-    return fd
 
 
 def fsync_dir(path: Path) -> None:
@@ -165,11 +139,16 @@ def atomic_write_bytes(
 ) -> None:
     """Write bytes to path atomically and durably via temp file + rename.
 
-    Creates parent directories if needed. Mode and ownership (``owner``, or
-    deploy when running as root) are set on the temp file's descriptor, so
-    the final file is never visible with the wrong permissions and a temp
-    swapped for a symlink cannot redirect them. See durable_rename for the
-    crash guarantee.
+    Creates parent directories if needed (as mkdir_p_deploy does). The
+    directory is opened once, by fs_nofollow.open_dir_path, so a link
+    swapped in for any directory on the way (state/health, say) is refused
+    rather than followed, and the temp, its rename and the sync all happen
+    relative to that descriptor. Mode and ownership (``owner``, or deploy
+    when running as root) are set on the temp file's descriptor, so the
+    final file is never visible with the wrong permissions. The file's data
+    is synced before the rename and the directory after it, as
+    durable_rename does; a failure of that last sync alone raises
+    RenamedNotSyncedError.
 
     With ``refuse_link``, a symlink at path raises LinkedTargetError instead
     of being replaced. It is checked after the temp is written, right before
@@ -177,28 +156,64 @@ def atomic_write_bytes(
     the instant between the two is still replaced. Only a writer of path's
     directory can do that, and it could replace the file anyway.
     """
-    mkdir_p_deploy(path.parent)
-
-    fd, tmp_name = tempfile.mkstemp(
-        dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp"
-    )
-    tmp_path = Path(tmp_name)
+    dir_fd, name = open_dir_path(path.parent, create=True), path.name
+    tmp = f".{path.stem}.{os.urandom(6).hex()}.tmp"
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(content)
-            f.flush()
-            if mode is not None:
-                os.fchmod(f.fileno(), mode)
-            if owner is not None:
-                os.fchown(f.fileno(), *owner)
-            else:
-                fchown_deploy(f.fileno(), tmp_name)
-        if refuse_link and path.is_symlink():
-            raise LinkedTargetError(f"{path} is a symlink; refusing to replace it")
-        durable_rename(tmp_path, path)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o600, dir_fd=dir_fd)
+        except OSError as e:
+            raise OSError(e.errno, e.strerror, str(path.parent / tmp)) from e
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(content)
+                f.flush()
+                if mode is not None:
+                    os.fchmod(f.fileno(), mode)
+                if owner is not None:
+                    os.fchown(f.fileno(), *owner)
+                else:
+                    fchown_deploy(f.fileno(), str(path.parent / tmp))
+                os.fsync(f.fileno())
+                _check_still_named(tmp, dir_fd, os.fstat(f.fileno()), path)
+            if refuse_link and _is_link(name, dir_fd):
+                raise LinkedTargetError(f"{path} is a symlink; refusing to replace it")
+            os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
+            raise
+        try:
+            os.fsync(dir_fd)
+        except OSError as e:
+            raise RenamedNotSyncedError(
+                e.errno, f"{tmp} was renamed to {path}, but {path.parent} was not "
+                f"synced: {e.strerror or e}") from e
+    finally:
+        os.close(dir_fd)
+
+
+def _check_still_named(tmp: str, dir_fd: int, written: os.stat_result, path: Path) -> None:
+    """The temp's name is still the file written: one swapped (for a link to
+    another file, say) by a writer of the directory would be renamed into
+    place instead. Raises OSError."""
+    try:
+        named = os.stat(tmp, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        named = None
+    if named is None or (named.st_dev, named.st_ino) != (written.st_dev, written.st_ino):
+        raise OSError(errno.ESTALE, f"the temp file for {path} was replaced or removed while "
+                      f"it was written, so {path} was not written. Something else writes "
+                      f"in {path.parent}: find what, then run the command again")
+
+
+def _is_link(name: str, dir_fd: int) -> bool:
+    try:
+        return stat.S_ISLNK(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+    except FileNotFoundError:
+        return False
 
 
 DISCARDED = ".discarded"
@@ -299,21 +314,13 @@ def project_lock(project_name: str, paths: "BoxPaths") -> Iterator[None]:
     Raises LockError if another operation holds the lock.
     Lock files are left on disk after release (advisory flock).
     """
-    lock_path = paths.project_lock_file(project_name)
-    fd = open_shared_lockfile(lock_path)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        os.close(fd)
-        raise LockError(
-            f"Another operation is in progress for '{project_name}'. "
-            f"Try again shortly."
-        )
-    try:
+    with LockFile(paths.project_lock_file(project_name)) as lock:
+        if not lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
+            raise LockError(
+                f"Another operation is in progress for '{project_name}'. "
+                f"Try again shortly."
+            )
         yield
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
 
 
 LOCK_POLL_SECONDS = 1
@@ -344,31 +351,19 @@ def project_lock_wait(
     runs out.
     """
     lock_path = paths.project_lock_file(project)
-    fd = open_shared_lockfile(lock_path)
     start = time.monotonic()
     announced = False
-    try:
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                holder = lock_holder(lock_path)
-                if not announced:
-                    announced = True
-                    on_wait(holder)
-                waited = time.monotonic() - start
-                if waited >= timeout:
-                    raise LockWaitTimeout(project, waited, holder)
-                time.sleep(LOCK_POLL_SECONDS)
-    except BaseException:
-        os.close(fd)
-        raise
-    try:
+    with LockFile(lock_path) as lock:
+        while not lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
+            holder = lock_holder(lock_path)
+            if not announced:
+                announced = True
+                on_wait(holder)
+            waited = time.monotonic() - start
+            if waited >= timeout:
+                raise LockWaitTimeout(project, waited, holder)
+            time.sleep(LOCK_POLL_SECONDS)
         yield
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
 
 
 @contextmanager
@@ -398,13 +393,9 @@ def exclusive_lock(lock_path: Path) -> Iterator[None]:
     For short critical sections only (a small file's read-modify-write),
     so waiting is preferable to failing with "try again".
     """
-    fd = open_shared_lockfile(lock_path)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with LockFile(lock_path) as lock:
+        lock.acquire(fcntl.LOCK_EX)
         yield
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
 
 
 @contextmanager
@@ -412,10 +403,6 @@ def shared_lock(lock_path: Path) -> Iterator[None]:
     """Hold a shared flock on lock_path for the block. Blocking. Readers
     take it beside writers' exclusive_lock: they wait out a write, never
     each other."""
-    fd = open_shared_lockfile(lock_path)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_SH)
+    with LockFile(lock_path) as lock:
+        lock.acquire(fcntl.LOCK_SH)
         yield
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
