@@ -168,7 +168,7 @@ def test_unhealthy_digest_rolls_back_to_the_previous_approval(
 
 
 def _registry_that_goes_away() -> tuple[str, str]:
-    """(host:port, container): a second throwaway registry the test stops."""
+    """(address, container): a second throwaway registry the test stops."""
     name = f"bm-gone-{uuid.uuid4().hex[:8]}"
     port = 20000 + uuid.uuid4().int % 9000
     _docker("run", "-d", "--rm", "--name", name, "-p", f"127.0.0.1:{port}:5000", "registry:2")
