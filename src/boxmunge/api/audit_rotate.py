@@ -13,9 +13,16 @@ log is sealed, a marker in upgrade-root/ says a rotation is in progress, so a
 health tick in that window warns instead of erroring (which would roll back
 an upgrade in probation). A failed step raises SealError naming it and its
 fix; `_audit-rotate` alerts both.
+
+The attribute is off for the move, so deploy-level code could truncate or
+rewrite the month's log in that window. Rotation therefore hashes the log
+through its descriptor before clearing the attribute and, once the archive
+is sealed, checks that its first bytes (the size then) still hash the same.
+Lines appended meanwhile are accepted; anything else raises SealError.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -25,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from boxmunge.api.audit_seal import (
-    SealError, mark_rotating, open_log, own_and_seal, read_unsupported, scan_archives,
+    SEAL_FIX, SealError, mark_rotating, open_log, own_and_seal, read_unsupported, scan_archives,
     set_append_only, unmark_rotating,
 )
 
@@ -78,15 +85,21 @@ def rotate(paths: BoxPaths, today: date) -> Rotation:
                 fix=f"move {archive} aside (sudo chattr -a {archive}; sudo mv {archive} "
                     f"{archive}.old), then run: {RERUN}")
         mark_rotating(paths, archive.name, fd)   # health warns while the log is moved aside
+        before = _Content.of(fd)   # the attribute is still set: this is the record
         try:
             _move(fd, active, archive, attribute=attribute)
         except BaseException:
             unmark_rotating(paths)
             raise
         if attribute:   # a failure from here keeps the marker, naming the archive
-            mark_rotating(paths, archive.name, fd)   # its size now it is the archive
+            # The size is the archive's, post-move, by necessity: the seal matches the
+            # marker's size, and lines may have been appended. It does not vouch for the
+            # content: `verify` below guards the pre-clear bytes.
+            mark_rotating(paths, archive.name, fd)
             with _step(3, f"set the attribute on {archive.name}"):
                 set_append_only(fd, True, where=archive)
+            with _step(3, f"verify {archive.name} is the log as it was"):
+                before.verify(fd, archive)
     finally:
         os.close(fd)
     try:
@@ -103,6 +116,40 @@ def rotate(paths: BoxPaths, today: date) -> Rotation:
         for name in found.archives[AUDIT_ARCHIVES_KEPT:]:
             _delete(paths.logs / name, attribute=attribute)
     return Rotation(archive.name, found.look_alikes)
+
+
+@dataclass(frozen=True)
+class _Content:
+    """The size and sha256 of the active log's content before the attribute
+    is cleared, to check the sealed archive against."""
+    size: int
+    sha256: str
+
+    @classmethod
+    def of(cls, fd: int, size: int | None = None) -> _Content:
+        size = os.fstat(fd).st_size if size is None else size
+        h = hashlib.sha256()
+        offset = 0
+        while offset < size:
+            chunk = os.pread(fd, min(1 << 20, size - offset), offset)
+            if not chunk:
+                break
+            h.update(chunk)
+            offset += len(chunk)
+        return cls(offset, h.hexdigest())
+
+    def verify(self, fd: int, archive: Path) -> None:
+        """The archive's first *size* bytes must be this content; appended
+        lines are fine. Call once the archive is sealed, so it cannot change."""
+        if _Content.of(fd, self.size) != self:
+            raise SealError(
+                f"{archive.name} does not begin with the {self.size} bytes the audit log held "
+                f"before rotation cleared its attribute: it was truncated or rewritten while "
+                f"the attribute was off (tampering). The archive is sealed as it is now",
+                fix=f"treat the box as compromised: investigate {archive}, restore the "
+                    f"month's record from backups or the off-box copy, and do not trust it. "
+                    f"Then run: {SEAL_FIX} (it re-creates the active log; every audited "
+                    f"call is refused until then)")
 
 
 def _move(fd: int, active: Path, archive: Path, *, attribute: bool) -> None:
