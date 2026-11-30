@@ -14,12 +14,12 @@ from boxmunge.capabilities import (
     normalise_cap,
 )
 from boxmunge.published_ports import published_ports_problems
-from boxmunge.supply_chain.settings import cooldown_problem
+from boxmunge.supply_chain.settings import cooldown_problem, validate_stance
 
 # Fields that describe the whole project and are refused in a service block.
 _PROJECT_ONLY_FIELDS = (
     "posture", "dangerously_disable_quarantine", "runtimes", "published_ports", "autofix",
-    "cooldown_hours",
+    "cooldown_hours", "update_stance",
 )
 
 # Profile names. v0.5 ships `default` and `off`. Future tiers add `strict` and
@@ -230,6 +230,8 @@ def validate_security_block(
                 f"It applies to the whole project."
             )
     if "cooldown_hours" in block and (problem := cooldown_problem(block["cooldown_hours"])):
+        raise SecurityValidationError(f"{context}: {problem}")
+    if "update_stance" in block and (problem := validate_stance(block["update_stance"])):
         raise SecurityValidationError(f"{context}: {problem}")
 
     if "profile" in block:

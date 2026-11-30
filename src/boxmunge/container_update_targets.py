@@ -18,7 +18,7 @@ from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_inventory import Inventory, classify, damaged_detail
 from boxmunge.fs_nofollow import read_text_nofollow
 from boxmunge.supply_chain.caddy_digest import COMPOSE_FILES as CADDY_COMPOSE_FILES
-from boxmunge.supply_chain.settings import cooldown_hours
+from boxmunge.supply_chain.settings import UpdateStance, cooldown_hours, update_stance
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,6 +37,9 @@ class UpdateTarget:
     # else the host's; Caddy's is the host's.
     cooldown_hours: int
     is_caddy: bool = False
+    # security.update_stance (supply_chain.settings): the manifest's; Caddy,
+    # not a project, is always auto.
+    update_stance: UpdateStance = "auto"
 
 
 def resolve_strategy(box: dict[str, Any], project: dict[str, Any] | None) -> str:
@@ -91,6 +94,7 @@ def build_project_target(
         strategy=resolve_strategy(box_cu, proj_cu),
         has_backup=has_backup,
         cooldown_hours=cooldown_hours(manifest, config),
+        update_stance=update_stance(manifest),
     )
 
 

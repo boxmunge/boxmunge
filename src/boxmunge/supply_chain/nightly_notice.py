@@ -3,7 +3,8 @@
 
 One quiet (priority -1) "Supply chain tonight" alert per run lists, per
 target, the services applied (with how), those soaking (with when the
-cooldown clears), those pending behind a pin, those newly identified and
+cooldown clears), those pending behind a pin or the manual update stance
+(with which), those newly identified and
 those whose probe failed. A night with none of those sends nothing.
 
 A target's probe failure and its other failures also reach the operator
@@ -49,7 +50,8 @@ def _lines(outcome: TargetOutcome) -> list[str]:
             lines.append(f"{where}: {_short(step.digest)} soaking, cooldown clears "
                          f"{to_z(step.clears_at)}")
         elif step.kind is StepKind.PENDING:
-            lines.append(f"{where}: {_short(step.digest)} pending (pinned)")
+            assert step.held is not None
+            lines.append(f"{where}: {_short(step.digest)} pending ({step.held})")
         elif step.kind is StepKind.IDENTIFIED:
             lines.append(f"{where}: identified as {_short(step.digest)}")
         elif step.kind is StepKind.PROBE_FAILED:

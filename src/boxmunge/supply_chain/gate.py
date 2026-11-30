@@ -19,7 +19,8 @@ Per service, in order:
    clock), then the service is APPLY when the cooldown is off (`hours ==
    0`, the newest digest seen), the digest is verified, or a digest has
    soaked (cooldown.newest_soaked); else SOAKING until its clears_at, or
-   UNCHANGED. A held service (pinned) gets PENDING instead of APPLY.
+   UNCHANGED. A held service (supply_chain.stance: pinned, or the
+   manual update stance) gets PENDING instead of APPLY.
 
 An approved service whose ledger records no image ID (Caddy as install's
 seed leaves it: the release floor, `how=floor`) is identified on its first
@@ -62,7 +63,8 @@ class StepKind(Enum):
 
 @dataclass(frozen=True)
 class Step:
-    """What the gate decided for one service tonight."""
+    """What the gate decided for one service tonight. `held` is why a
+    PENDING step waits for an approval (stance.Held.why)."""
 
     service: str
     kind: StepKind
@@ -70,6 +72,7 @@ class Step:
     how: How | None
     clears_at: datetime | None
     detail: str
+    held: str | None = None
 
 
 @dataclass(frozen=True)
@@ -125,7 +128,7 @@ def _local_image_id(ref: str) -> str | None:
 
 def plan_target(
     ledger: Ledger, running: Mapping[str, Running], *, now: datetime, hours: int,
-    held: Callable[[str], bool], verified: Callable[[str, str], bool],
+    held: Callable[[str], str | None], verified: Callable[[str, str], bool],
     probe: Callable[[str], str] = probe_digest,
     pull: Callable[[str], str] | None = pull_by_digest,
     drift: Iterable[DigestDrift] = (),
@@ -133,7 +136,8 @@ def plan_target(
 ) -> tuple[Ledger, tuple[Step, ...]]:
     """The ledger with tonight's observations and identifications recorded,
     and one Step per running service, by service. When a probe fails the
-    ledger is returned unchanged and nothing is pulled. `pull` is None for
+    ledger is returned unchanged and nothing is pulled. `held` names why a
+    service is held (stance.Held.why), None when it is not. `pull` is None for
     a dry run: a service not yet identified is then only observed. `local`
     names the local image ID of a `<repository>@<digest>` (None: not
     here); by default the local image store is asked. Raises PullError
@@ -218,7 +222,7 @@ def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
     """The digest an unheld service moves to, why it may (`how`) and a
     note; None when none may. `probed` is the digest its tag names now,
     already observed in `entry`. The gate and `supply-chain approve` (a
-    held service's pending digest) both judge by this."""
+    held service's pending digest) both judge by this, under either stance."""
     if is_candidate(entry, probed):
         if hours == 0:
             return probed, "cooldown", "the cooldown is off (cooldown_hours: 0)"
@@ -230,7 +234,7 @@ def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
 
 
 def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
-           hours: int, held: Callable[[str], bool],
+           hours: int, held: Callable[[str], str | None],
            verified: Callable[[str, str], bool]) -> Step:
     approved = entry.approved.digest if entry.approved else None
     note = "" if entry.approved else "not yet identified: "
@@ -240,10 +244,10 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
     pick = pick_digest(entry, digest, now=now, hours=hours,
                        verified=lambda d: verified(service, d))
     if pick is not None:
-        if held(service):
+        if (why := held(service)) is not None:
             return Step(service, StepKind.PENDING, pick[0], None, None,
-                        f"{note}{target}/{service} is pinned; {pick[0]} waits for an "
-                        f"approval")
+                        f"{note}{target}/{service} is held ({why}); {pick[0]} waits for "
+                        f"supply-chain approve", held=why)
         return Step(service, StepKind.APPLY, pick[0], pick[1], None, note + pick[2])
     if (waiting := soaking(entry, now, hours) if hours else None) is not None:
         clears = clears_at(waiting, hours)

@@ -10,7 +10,8 @@ A tier is derived, never configured. The vocabulary is closed and stable:
   an operator's `skip_cooldown` or `accept_drift`, or, for a service the
   cooldown governs, the cooldown turned off (`cooldown_hours: 0`).
 - `pinned`: the digest changes only by a decision. The compose file names
-  the digest, the service is held (a pin, or the manual stance), or
+  the digest, the service is held (supply_chain.stance: a pin, or the
+  manual update stance, and `why` says which), or
   container updates are off for the target. The cooldown does not govern
   these, so `cooldown_hours: 0` leaves them pinned.
 - `verified`: the approved digest passed the publisher's signature check.
@@ -76,13 +77,15 @@ _OPERATOR_HOWS = {
 
 
 def derive(service: str, entry: Entry | None, *, build: bool, patched: bool, hours: int,
-           held: bool, updates_enabled: bool, drift: bool, now: datetime,
+           held: str | None, updates_enabled: bool, drift: bool, now: datetime,
            bases: Mapping[str, Entry | None]) -> ServiceTier:
     """The tier of `service`, from its ledger `entry` (None when the ledger
     has none). A built service (`build` or `patched`) is given the ledger
     entries of what it is built from in `bases`, keyed by ref: a build
     service's `FROM` bases, or a patched service's registry image. A base
-    the ledger has no record of is None, and is untrusted."""
+    the ledger has no record of is None, and is untrusted. `held` is why
+    the service is held (stance.Held.why), None when it is not; a built
+    service's bases are held with it."""
     utc_aware(now, "now")
     if build or patched:
         flags = dict(hours=hours, held=held, updates_enabled=updates_enabled, now=now)
@@ -100,7 +103,7 @@ def derive(service: str, entry: Entry | None, *, build: bool, patched: bool, hou
                        entry is not None and parse_image_ref(entry.ref).floating, {})
 
 
-def _tier(entry: Entry | None, *, hours: int, held: bool, updates_enabled: bool,
+def _tier(entry: Entry | None, *, hours: int, held: str | None, updates_enabled: bool,
           drift: bool) -> tuple[Tier, str]:
     if drift:
         return Tier.UNTRUSTED, ("digest drift: a container of this service (running or "
@@ -115,8 +118,8 @@ def _tier(entry: Entry | None, *, hours: int, held: bool, updates_enabled: bool,
         return Tier.UNTRUSTED, _OPERATOR_HOWS[how]
     if how == "compose":
         return Tier.PINNED, "the compose file names the digest"
-    if held:
-        return Tier.PINNED, "held: a new digest waits for supply-chain approve"
+    if held is not None:
+        return Tier.PINNED, f"{held}: a new digest waits for supply-chain approve"
     if not updates_enabled:
         return Tier.PINNED, "container updates are off for it (container_updates.enabled)"
     verified = entry.verified

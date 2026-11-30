@@ -373,6 +373,20 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-update-stance",
+   "scope": "project",
+   "when": "after",
+   "kind": "fact",
+   "title": "security.update_stance: manual holds every new digest for an approval",
+   "change": "A project's manifest can set security: {update_stance: manual} (project level only; the default is auto, and only the exact words auto and manual are accepted). Under manual, every registry service and every build service's bases are held as if pinned: the nightly container-update still records when it first sees each new digest, but one that has waited out the cooldown is listed as pending in the quiet 'Supply chain tonight' push instead of being applied, and every service shows the pinned tier with the why 'manual update stance'. 'boxmunge supply-chain approve <project> [<service>]' applies the pending digests through the nightly's own path. A digest still in its cooldown is not pending, so approve does not skip the cooldown. Under auto nothing changes. Deploys are never held.",
+   "verify": "For a project with update_stance: manual, 'security <project>' shows each registry service pinned with the why 'manual update stance', and after a nightly run that saw a soaked digest, the 'Supply chain tonight' push lists '<project>/<service>: <digest> pending (manual update stance)'.",
+   "files": [
+    "manifest.yml"
+   ],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

@@ -39,7 +39,8 @@ def _plan(ledger, *, now=T0, hours=24, probed=D2, held=frozenset(), pull=None,
             raise probed
         return probed
     return plan_target(ledger, running or {"db": Running("postgres:16", OLD_ID)},
-                       now=now, hours=hours, held=lambda s: s in held, verified=verified,
+                       now=now, hours=hours, held=lambda s: "pinned" if s in held else None,
+                       verified=verified,
                        probe=probe, pull=pull, drift=drift)
 
 
@@ -148,7 +149,7 @@ def test_compose_digest_is_not_probed() -> None:
     written = f"{REPO}@{D1}"
     for ledger in (_ledger(), _ledger(db=_entry(how="compose"))):
         _, steps = plan_target(ledger, {"db": Running(written, OLD_ID)}, now=T0, hours=24,
-                               held=lambda s: False, verified=no_publishers_trusted,
+                               held=lambda s: None, verified=no_publishers_trusted,
                                probe=probe, pull=None)
         assert steps[0].kind is StepKind.NOT_PROBED
 
@@ -224,7 +225,7 @@ def test_an_approval_with_no_image_id_is_identified_on_first_run(local_id, recor
         asked.append(ref)
         return local_id
     ledger, _ = plan_target(_ledger(db=seeded), {"db": Running("postgres:16", OLD_ID)},
-                            now=T0, hours=24, held=lambda s: False,
+                            now=T0, hours=24, held=lambda s: None,
                             verified=no_publishers_trusted, probe=lambda ref: D1, pull=None,
                             local=local)
     assert asked == [f"{REPO}@{D1}"]
@@ -236,5 +237,5 @@ def test_an_entry_with_its_image_id_asks_the_store_nothing() -> None:
     def local(ref):
         raise AssertionError(ref)
     plan_target(_ledger(db=_entry()), {"db": Running("postgres:16", OLD_ID)}, now=T0,
-                hours=24, held=lambda s: False, verified=no_publishers_trusted,
+                hours=24, held=lambda s: None, verified=no_publishers_trusted,
                 probe=lambda ref: D1, pull=None, local=local)

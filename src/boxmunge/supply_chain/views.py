@@ -42,10 +42,10 @@ from boxmunge.image_pins import ImagePin, read_pins
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_registry import read_registry
 from boxmunge.state import StateError
-from boxmunge.supply_chain.decisions import pinned_services
 from boxmunge.supply_chain.drift import find_digest_drift, fleet_lookup
 from boxmunge.supply_chain.ledger import Entry, Ledger, Untracked, read_ledger
-from boxmunge.supply_chain.settings import cooldown_hours, cooldown_problem
+from boxmunge.supply_chain.settings import cooldown_hours, cooldown_problem, update_stance
+from boxmunge.supply_chain.stance import NOT_HELD, Held, held
 from boxmunge.supply_chain.tiers import ServiceTier, Tier, derive
 from boxmunge.supply_chain.timestamps import to_z
 
@@ -82,7 +82,7 @@ def _host_updates(config: dict[str, Any]) -> bool:
 @dataclass(frozen=True)
 class _Settings:
     hours: int
-    held: frozenset[str]
+    held: Held
     updates_enabled: bool
     drifted: frozenset[str]
 
@@ -142,7 +142,7 @@ def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
             tier = derive(service, entry,
                           build=service in ledger.bases or service in ledger.untracked,
                           patched=service in patched, hours=settings.hours,
-                          held=service in settings.held,
+                          held=settings.held.why(service),
                           updates_enabled=settings.updates_enabled,
                           drift=service in settings.drifted, now=now,
                           bases=bases)
@@ -195,7 +195,8 @@ def project_rows(paths: BoxPaths, project: str, now: datetime, config: dict[str,
     own_updates = (manifest.get("container_updates") or {}).get("enabled") is not False
     ledger = read_ledger(paths, project)
     settings = _Settings(_hours(paths, project, manifest, config),
-                         pinned_services(paths, project), _host_updates(config) and own_updates,
+                         held(paths, project, update_stance(manifest)),
+                         _host_updates(config) and own_updates,
                          drift.services(ledger, read_pins(paths, project)))
     declared = set(manifest.get("services") or {}) | _compose_services(paths, project)
     return _rows(paths, ledger, declared, {r.service: r for r in records}, settings, now)
@@ -209,7 +210,7 @@ def caddy_rows(paths: BoxPaths, now: datetime, config: dict[str, Any],
         raise ConfigError(f"{paths.config_file}: {cooldown_problem(hours)}")
     ledger = read_ledger(paths, CADDY)
     return _rows(paths, ledger, [CADDY], {},
-                 _Settings(hours, frozenset(), _host_updates(config),
+                 _Settings(hours, NOT_HELD, _host_updates(config),
                            drift.services(ledger, ())), now)
 
 
