@@ -19,7 +19,7 @@ service block.
 | Quarantine opt-out | `security.dangerously_disable_quarantine` (project) | `true`, `false` | `false` | Alert instead of quarantine; needs `read_only: true` written in compose.yml on every service not on `profile: off` (CVE_POLICY.md) |
 | Runtimes | `security.runtimes` (project) | a non-empty list of ecosystems (`python`, `node`, ...) | inferred from the images | Which language runtimes the CVE relevance gate counts as used (CVE_POLICY.md) |
 | Writable paths | `services.<svc>.writable` (manifest service block, schema_version 3) | `ephemeral`, `persistent`, `external` | none: the root filesystem is read-only | What a service may write (PROJECT_CONVENTIONS.md) |
-| Cooldown | `security.cooldown_hours` (project; host default in `boxmunge.yml`) | whole hours, `0` to `72`; `0` turns it off | `24` | How long a new image digest waits before an unattended change applies it ("Cooldown" below) |
+| Cooldown | `security.cooldown_hours` (host, in `boxmunge.yml`; a project may only lengthen it) | whole hours, `0` to `72`; `0` (host only) turns it off | `24` | How long a new image digest waits before an unattended change applies it ("Cooldown" below) |
 | Update stance | `security.update_stance` (project) | `auto`, `manual` | `auto` | Whether unattended changes apply digests at all, or every new digest waits for `supply-chain approve` ("Cooldown" below) |
 
 The **protection tier** of each service (`verified`, `pinned`, `cooldown`, `built`,
@@ -500,12 +500,14 @@ run that release. A redeploy still pulls only missing images (`--policy missing`
 so it never fetches a tag that moved; that stays the nightly's job, under the
 cooldown.
 
-**Turning it off or down.** Set `security: {cooldown_hours: <hours>}` in
-`boxmunge.yml` for the host (Caddy uses this one) or `security.cooldown_hours` in a
-project's manifest, which wins. `0` turns the cooldown off: the nightly applies the
-newest digest it sees the same night, and every service that would have shown
-`cooldown` shows `untrusted` instead. A `verified` or `pinned` service keeps its
-tier.
+**Turning it off or down.** This is the operator's: set
+`security: {cooldown_hours: <hours>}` in `boxmunge.yml` for the host (Caddy uses this
+one). A project's manifest may set `security.cooldown_hours` only to lengthen it: the
+longer of the two applies. A deploy refuses a manifest value below the host's, naming
+both, and one installed before 0.12 is ignored, with a WARNING in `status` and
+`supply-chain`. `0` turns the cooldown off: the nightly applies the newest digest it
+sees the same night, and every service that would have shown `cooldown` shows
+`untrusted` instead. A `verified` or `pinned` service keeps its tier.
 
 **Holding instead of waiting.** A pin (`supply-chain pin <project> <service> --reason ...`)
 holds one registry service at its approved digest. `security.update_stance: manual`

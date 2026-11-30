@@ -19,12 +19,25 @@ from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.commands.supply_chain_decide import DECISION_VERBS, positionals, run_verb
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.paths import BoxPaths, validate_project_name
-from boxmunge.supply_chain.views import fleet_view, project_view
+from boxmunge.supply_chain.views import (
+    CADDY, cooldown_warning, fleet_view, load_supply_chain_config, project_view,
+)
 from boxmunge.supply_chain.views_text import format_text, tier_line
 
 
 def _print(view: dict, targets: list[dict], as_json: bool) -> None:
     print(json.dumps(view, indent=2, sort_keys=True) if as_json else format_text(targets))
+
+
+def _warn_ignored_cooldowns(paths: BoxPaths, projects: list[str]) -> None:
+    """Once per project: a manifest cooldown below the host's is ignored."""
+    if not projects:
+        return
+    config = load_supply_chain_config(paths)
+    for project in projects:
+        warning = cooldown_warning(paths, project, config)
+        if warning:
+            print(f"WARNING: {warning}", file=sys.stderr)
 
 
 def run_view(paths: BoxPaths, project: str | None, as_json: bool) -> int:
@@ -37,6 +50,7 @@ def run_view(paths: BoxPaths, project: str | None, as_json: bool) -> int:
                       f"{paths.project_manifest(project)})", file=sys.stderr)
                 return 1
             view = project_view(paths, project, now)
+            _warn_ignored_cooldowns(paths, [project])
         except PROJECT_INPUT_ERRORS as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 1
@@ -47,6 +61,7 @@ def run_view(paths: BoxPaths, project: str | None, as_json: bool) -> int:
     except PROJECT_INPUT_ERRORS as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
+    _warn_ignored_cooldowns(paths, [t["target"] for t in view["targets"] if t["target"] != CADDY])
     _print(view, view["targets"], as_json)
     if not as_json and view["counts"] is not None:
         print(f"\nTiers: {tier_line(view['counts'])}")

@@ -13,7 +13,10 @@ from typing import NamedTuple
 
 from boxmunge.compose_validate import ComposeSecurityError
 from boxmunge.identity import check_project_identity
-from boxmunge.intake import EXIT_COMPOSE_REJECTED, check_release_compose, scripts_problems
+from boxmunge.intake import (
+    EXIT_COMPOSE_REJECTED, IntakeError, check_release_compose, cooldown_floor_check,
+    scripts_problems,
+)
 from boxmunge.manifest import (
     ManifestError, at_current_schema, load_manifest_as_written, validate_manifest,
 )
@@ -75,6 +78,10 @@ def gather_validation(project_name: str, paths: BoxPaths) -> Validation:
     me, mw = validate_manifest(written, project_name)
     errors.extend(me)
     warnings.extend(mw)
+    try:
+        cooldown_floor_check(paths, written)
+    except IntakeError as e:
+        errors.append(str(e))
     warnings.extend(f"manifest key '{key}' is ignored: {why}"
                     for key, why in IGNORED_KEYS.items() if key in written)
 

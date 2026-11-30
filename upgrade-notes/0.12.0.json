@@ -253,7 +253,7 @@
    "when": "after",
    "kind": "fact",
    "title": "Every service shows a protection tier in status and security <project>",
-   "change": "Each service now has a derived protection tier: verified (its approved digest is signed), pinned (the digest changes only by a decision: a pin, a digest in compose.yml, or container updates off), cooldown (a new digest waits out the first-seen cooldown), built (built on the box, or patched by autofix; its bases show their own tiers) or untrusted (not yet identified, digest drift, a skipped cooldown or accepted drift, or cooldown_hours: 0 for a service the cooldown would protect). 'status' adds a SUPPLY CHAIN column (untrusted services) and a supply_chain key in --json with the count per tier; 'security <project>' adds a Supply chain block per service, and its --json a supply_chain list. Until the next deploy or container-update records a service's digest, it shows as untrusted: not yet identified. Both read boxmunge.yml for the cooldown and container-update settings; a supply-chain fault shows as ERROR in that column or block and changes nothing else.",
+   "change": "Each service now has a derived protection tier: verified (its approved digest is signed), pinned (the digest changes only by a decision: a pin, a digest in compose.yml, or container updates off), cooldown (a new digest waits out the first-seen cooldown), built (built on the box, or patched by autofix; its bases show their own tiers) or untrusted (not yet identified, digest drift, a skipped cooldown or accepted drift, or the host's cooldown_hours: 0 for a service the cooldown would protect). 'status' adds a SUPPLY CHAIN column (untrusted services) and a supply_chain key in --json with the count per tier; 'security <project>' adds a Supply chain block per service, and its --json a supply_chain list. Until the next deploy or container-update records a service's digest, it shows as untrusted: not yet identified. Both read boxmunge.yml for the cooldown and container-update settings; a supply-chain fault shows as ERROR in that column or block and changes nothing else.",
    "verify": "Run 'status': each project row has a SUPPLY CHAIN count. After a deploy, 'security <project>' shows a tier other than untrusted for each registry service.",
    "files": [],
    "superseded_by": null,
@@ -353,8 +353,8 @@
    "scope": "box",
    "when": "after",
    "kind": "recommended",
-   "title": "Unattended image changes wait out a 24-hour cooldown; cooldown_hours: 0 opts out",
-   "change": "A first-seen cooldown now gates unattended changes only: the nightly container-update, base-image rebuilds, Caddy's update and autofix's upstream catch-up. A new digest is recorded when this box first sees it and applied once security.cooldown_hours (default 24) have passed if the tag still names it: with the nightly timer, 24 to 48 hours after the push. It is pulled as <repository>@<digest>; no tag moves. A digest that fails its health check is never offered again. A tag that moves on sooner (or every night) never auto-applies; the push says so and how (trust, pin and approve, a steadier tag). An unreachable registry fails that target (probe_failed); digest drift blocks its target and is pushed.\nprod-deploy, stage and promote are never held. Set security: {cooldown_hours: <0-72>} in boxmunge.yml, or in a project's manifest (it wins); above 72 is refused. 0 opts out: new digests apply the same night, and the services the cooldown would protect show the untrusted tier.",
+   "title": "Unattended image changes wait out a 24-hour cooldown; the operator's cooldown_hours: 0 opts out",
+   "change": "A first-seen cooldown now gates unattended changes only: the nightly container-update, base-image rebuilds, Caddy's update and autofix's upstream catch-up. A new digest is recorded when this box first sees it and applied once security.cooldown_hours (default 24) have passed if the tag still names it: with the nightly timer, 24 to 48 hours after the push. It is pulled as <repository>@<digest>; no tag moves. A digest that fails its health check is never offered again. A tag that moves on sooner (or every night) never auto-applies; the push says so and how (trust, pin and approve, a steadier tag). An unreachable registry fails that target; digest drift blocks it and is pushed.\nprod-deploy, stage and promote are never held. Set it in boxmunge.yml: security: {cooldown_hours: <0-72>}. A project's manifest may only lengthen it; lowering it or 0 is the operator's. 0 opts the box out: new digests apply the same night, and the services the cooldown would protect show the untrusted tier.",
    "verify": "After the next nightly run, 'log --component container-update' shows each target's plan, and a new upstream digest appears as soaking (with when its cooldown clears) in the 'Supply chain tonight' push and in 'security <project>'. 'health' shows container-updates ok.",
    "files": [],
    "superseded_by": null,
@@ -462,6 +462,20 @@
    "change": "Webhook POSTs no longer follow redirects. A receiver that answers 301, 302, 303, 307 or 308 used to be followed (and, for most of them, re-sent as a GET to the new address); now the delivery is reported as failed with 'HTTPError (HTTP 3xx)'. Set each webhook's url in boxmunge.yml to the final address.",
    "verify": "After the upgrade, a webhook whose url redirects shows 'HTTPError (HTTP 301)' (or the code it answers) in the delivery failure; point the url at the final address and the failure stops.",
    "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-project-cooldown-only-lengthens",
+   "scope": "project",
+   "when": "before",
+   "kind": "required",
+   "title": "A project's security.cooldown_hours may only lengthen the host's cooldown",
+   "change": "A project manifest's security.cooldown_hours now applies only when it is longer than the host's (security.cooldown_hours in /opt/boxmunge/config/boxmunge.yml, 24 unless the operator changed it). Shortening the cooldown, or turning it off with 0, is the operator's, in the host config. A deploy, stage or promote of a manifest with a lower value is refused, naming both values, and validate reports it. A release already installed with a lower value keeps running, but the nightly container-update uses the host's cooldown and status and supply-chain print a WARNING that the project's value is ignored.\nFor each project, check manifest.yml: if security.cooldown_hours is set below the host's value, remove it (or raise it to the host's value or more), rebundle and deploy. If the project really needs a shorter cooldown, ask the operator to lower the host value instead.",
+   "verify": "'validate <project>' reports no security.cooldown_hours error, and 'supply-chain <project>' prints no 'security.cooldown_hours ... is ignored' WARNING.",
+   "files": [
+    "manifest.yml"
+   ],
    "superseded_by": null,
    "refs": []
   }

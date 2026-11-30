@@ -23,8 +23,10 @@ later, and `writable:` needs 3.
   has had about a day to spot a bad image, a longer wait mostly keeps a
   published vulnerability running longer (SECURITY.md, "Cooldown"). To
   review changes by hand, use `update_stance: manual`.
-- **Do not set `cooldown_hours: 0`** to get updates sooner. Every service it
-  covers becomes `untrusted`. To take one update early, the operator runs
+- **Do not ask for `cooldown_hours: 0`** to get updates sooner. A project
+  cannot set it below the host's (a deploy refuses it); only the operator can,
+  for the whole box in `boxmunge.yml`, and every service it covers becomes
+  `untrusted`. To take one update early, the operator runs
   `supply-chain skip-cooldown`; to take a release now, deploy it (a deploy is
   never held).
 - **Do not reach for `dangerously_disable_quarantine` for uptime.** Under the

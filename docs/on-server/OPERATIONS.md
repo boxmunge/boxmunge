@@ -1009,10 +1009,15 @@ target's plan and pulls, records and recreates nothing (a service not yet identi
 pulled to identify it), also for a target the probe or drift blocks. A paused project gets the
 same plan in the log; it is not in the nightly push, which lists only what the real run saw.
 
-To change the cooldown, set `security: {cooldown_hours: <hours>}` in `boxmunge.yml` for the host,
-or `security.cooldown_hours` in a project's manifest, which wins. It is a whole number from 0 to
-72. `0` turns the cooldown off: the newest digest seen is applied the same night, and the tier of
-every service it would have protected shows `untrusted`. Above 72 is refused: past about three
+To change the cooldown, set `security: {cooldown_hours: <hours>}` in `boxmunge.yml` for the host.
+A project's manifest may set `security.cooldown_hours` only to lengthen it: the longer of the two
+applies. Shortening it, or turning it off, is the operator's, in `boxmunge.yml`. A deploy, stage
+or promote refuses a manifest value below the host's, naming both, and `validate` reports it. A
+release installed before 0.12 with a lower value keeps the host's cooldown, and `status` and
+`supply-chain` print a WARNING that the project's value is ignored. It is a whole number from 0 to
+72. `0` in `boxmunge.yml` turns the cooldown off for every project that does not set a longer one:
+the newest digest seen is applied the same night, and the tier of every service it would have
+protected shows `untrusted`. Above 72 is refused: past about three
 days, waiting costs more than it protects (SECURITY.md#cooldown). The cooldown holds only
 unattended changes: `prod-deploy`, `stage` and `promote` run the images they name at once.
 

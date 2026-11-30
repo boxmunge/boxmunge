@@ -33,8 +33,8 @@ class UpdateTarget:
     compose_files: list[str]
     strategy: str
     has_backup: bool
-    # security.cooldown_hours in force (supply_chain.settings): the manifest's,
-    # else the host's; Caddy's is the host's.
+    # security.cooldown_hours in force (supply_chain.settings): the host's, or
+    # the manifest's when longer; Caddy's is the host's.
     cooldown_hours: int
     is_caddy: bool = False
     # security.update_stance (supply_chain.settings): the manifest's; Caddy,
