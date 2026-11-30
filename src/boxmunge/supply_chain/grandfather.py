@@ -66,7 +66,9 @@ from boxmunge.paths import InvalidProjectName
 from boxmunge.project_inventory import project_dir_names
 from boxmunge.state import StateError
 from boxmunge.supply_chain.identity import Probe, Unconfirmed, registry_identified
-from boxmunge.supply_chain.ledger import Entry, How, Ledger, approve, observe, update_ledger
+from boxmunge.supply_chain.ledger import (
+    Entry, How, Ledger, approve, observe, read_ledger, update_ledger,
+)
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import probe_digest
 from boxmunge.supply_chain.timestamps import utc_aware
@@ -159,20 +161,35 @@ class _Unchanged(Exception):
     """Nothing to add or refresh: the ledger is left as it is, unwritten."""
 
 
+_Identified = tuple[str | None, How, str | None]
+
+
 def _record(paths: BoxPaths, target: str, now: datetime) -> TargetResult:
+    """Identify outside the ledger lock (Caddy's probe is network), then
+    write under it only what still holds: an entry that changed since it
+    was read is left as it is (compare-and-set)."""
     running, skipped = _running(target)
     result = TargetResult(skipped=skipped)
     if not running:
         return result
+    before = read_ledger(paths, target).services
+    identified = {s: _identify(r, probe_digest if target == CADDY
+                               and _writes(before.get(s), r) else None)
+                  for s, r in running.items()}
 
     def change(ledger: Ledger) -> Ledger:
         services = dict(ledger.services)
         result.warnings.clear()
         result.unconfirmed.clear()
         for service, r in sorted(running.items()):
-            entry = _updated(target, service, ledger.services.get(service), r, now, result)
-            if entry is not None:
-                services[service] = entry
+            entry = ledger.services.get(service)
+            if entry != before.get(service):
+                result.warnings.append(f"{target}/{service}: its ledger entry changed while "
+                                       f"grandfathering ran; left as it is")
+                continue
+            new = _updated(target, service, entry, r, now, identified[service], result)
+            if new is not None:
+                services[service] = new
         result.unidentified = sorted(s for s in running if services[s].approved is None)
         if services == dict(ledger.services):
             raise _Unchanged
@@ -186,24 +203,29 @@ def _record(paths: BoxPaths, target: str, now: datetime) -> TargetResult:
     return result
 
 
+def _writes(entry: Entry | None, r: _Running) -> bool:
+    """Whether grandfathering writes this entry for what runs: none yet, or
+    one it wrote itself for another image. One still on the image it was
+    grandfathered on is left as it is, so a later install whose probe
+    fails does not take its approval away."""
+    if entry is None:
+        return True
+    ours = entry.approved is not None and entry.approved.how == "grandfather"
+    return ours and (entry.image_id != r.image_id or entry.ref != r.ref)
+
+
 def _updated(target: str, service: str, entry: Entry | None, r: _Running, now: datetime,
-             result: TargetResult) -> Entry | None:
-    """The entry to write for a running service, or None to leave it. Only
-    a service grandfathering may write is asked of the registry (Caddy):
-    one still on the image it was grandfathered on is left as it is, so a
-    later install whose probe fails does not take its approval away."""
-    a = entry.approved if entry is not None else None
-    ours = entry is None or (a is not None and a.how == "grandfather")
-    if ours and entry is not None and entry.image_id == r.image_id and entry.ref == r.ref:
-        return None
-    probe = probe_digest if target == CADDY and ours else None
-    digest, how, unconfirmed = _identify(r, probe)
-    if unconfirmed is not None:
-        result.unconfirmed[service] = unconfirmed
-    if ours:
+             identified: _Identified, result: TargetResult) -> Entry | None:
+    """The entry to write for a running service, or None to leave it."""
+    digest, how, unconfirmed = identified
+    if _writes(entry, r):
+        if unconfirmed is not None:
+            result.unconfirmed[service] = unconfirmed
         return _fresh(entry, r, digest, how, now)
-    if a is not None and ((digest is not None and digest != a.digest)
-                          or (entry.image_id is not None and entry.image_id != r.image_id)):
+    a = entry.approved if entry is not None else None
+    if a is not None and a.how != "grandfather" and (
+            (digest is not None and digest != a.digest)
+            or (entry.image_id is not None and entry.image_id != r.image_id)):
         result.warnings.append(f"{target}/{service} runs {digest or r.image_id}, but its "
                                f"ledger approves {a.digest} (how={a.how}); left as it is: "
                                f"the next start runs the approved digest")

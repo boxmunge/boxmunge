@@ -92,9 +92,10 @@ def _render(paths: BoxPaths, changed: list[str]) -> bool:
                 continue
             why = _render_project(paths, target)
         except (StateError, ManifestError, ComposeError, LockError, OSError) as e:
+            fix = ("sudo boxmunge-server " + COMMAND if target == CADDY
+                   else redeploy_command(paths, target))
             print(f"ERROR: {target}: its overlay was not rendered again: {e}. Its ledger "
-                  f"is recorded; the next start renders it, or run: sudo boxmunge-server "
-                  f"{COMMAND}", file=sys.stderr)
+                  f"is recorded; fix the cause, then run: {fix}", file=sys.stderr)
             log_error(COMPONENT, f"{target}: overlay not rendered: {e}", paths)
             ok = False
             continue

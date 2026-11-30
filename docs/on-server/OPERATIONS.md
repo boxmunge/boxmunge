@@ -398,8 +398,10 @@ in staging and approves nothing; the `promote` that follows resolves and approve
   starts. Run `docker pull <image>`, then the deploy again. On Docker's containerd image store
   (`docker info` shows `io.containerd.snapshotter`), a loaded or built image records a local
   digest under the registry's name too, so the deploy asks the registry whether it serves that
-  digest (one manifest read, no pull). If the registry serves another digest, or cannot be
-  reached, the deploy is refused in the same way.
+  digest (one manifest read, no pull). It does not ask again for a digest the ledger already
+  approves for that same image, so an offline or `--no-pull` redeploy works. If the registry
+  serves another digest, the deploy is refused in the same way. If it cannot be reached
+  (network, rate limit), the deploy is refused saying so: check the network or retry.
 - Each registry base of a build service is recorded as resolved before the build. A `FROM` the
   box cannot pin is printed as a WARNING and is not recorded (`base not tracked`); the build
   resolves that base itself, with `--pull` in a pulling deploy. That is a `FROM` with a build
@@ -704,9 +706,14 @@ The command lists, each with its reason, every service it did not record (replic
 different images, a reference that does not parse, a build under Compose's default
 `<project>-<service>` name): a redeploy identifies them.
 
-An entry it wrote itself (`how: grandfather`) follows what runs if that changes, for example
-after a rollback and a second upgrade. Any other entry is never changed. One that disagrees with
-what runs is printed as a `WARNING:`, and the next start runs the approved digest.
+An entry it wrote itself (`how: grandfather`) is refreshed to whatever the service now runs,
+whatever moved it: a rollback and a second upgrade, a hand `docker compose up` that pulled a new
+image, or a change of image store. A grandfathered approval was never an operator's or a
+deploy's decision, so it does not hold the service back. Moving the daemon from the classic
+store to the containerd store gives every image a new ID, so on the next run each grandfathered
+project entry drops to not yet identified until the nightly identifies it again (Caddy is
+probed, as above). Any other entry is never changed. One that disagrees with what runs is
+printed as a `WARNING:`, and the next start runs the approved digest.
 
 Run by hand, the command then renders the compose overlay of each project whose ledger it
 changed (under the project's lock; nothing is started), and Caddy's override. A project the

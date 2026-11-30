@@ -187,20 +187,24 @@ def _image(service: str, image: str, read_from: str, ledger: Ledger,
     entry = ledger.services.get(service)
     approved = (entry.approved.digest if entry is not None and entry.approved is not None
                 and entry.repository == name.repository else None)
-    unconfirmed = ""
+    known = approved if entry is not None and entry.image_id == local.image_id else None
+    mismatch = ""
     try:
         digest = registry_identified(name.repository, local.repo_digests, approved=approved,
-                                     probe=probe)
+                                     known=known, probe=probe)
     except ValueError as e:
         raise DeployRefused([f"service {service}: {e}. Run `docker pull {image}`, then "
                              f"`{rerun}`"]) from e
     except Unconfirmed as e:
-        digest, unconfirmed = None, f" ({e})"
+        if e.failed:
+            raise DeployRefused([f"service {service}: {e}. Check the network, or wait out "
+                                 f"the registry's rate limit, then retry: `{rerun}`"]) from e
+        digest, mismatch = None, f" ({e})"
     if digest is None:
         raise DeployRefused([
             f"service {service}: the local image {image} has no registry digest for "
             f"{name.repository} (it was loaded or built on this box under that name), so "
-            f"the box cannot say which image it would run{unconfirmed}. Run `docker pull "
+            f"the box cannot say which image it would run{mismatch}. Run `docker pull "
             f"{image}`, then `{rerun}`"])
     return name.repository, digest, local.image_id
 

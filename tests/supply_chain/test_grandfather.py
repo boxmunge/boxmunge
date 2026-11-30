@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from boxmunge import docker_containers
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import project_lock
 from boxmunge.paths import BoxPaths
@@ -30,6 +31,8 @@ T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
 T1 = T0 + timedelta(days=1)
 D1, D2, D3 = ("sha256:" + c * 64 for c in "123")
 ID1, ID2 = ("sha256:" + c * 64 for c in "ab")
+# Bound at import: conftest's fake_containers replaces the module attribute.
+_PROJECT_CONTAINERS = docker_containers.project_containers
 # Bound at import, uncached: conftest stands a classic store in for it.
 _STORE_KIND = identity.store_kind.__wrapped__
 
@@ -145,6 +148,32 @@ def test_containerd_caddy_confirmed_by_docker_hub_is_kept(box, fake_containers, 
     assert grandfather(box, T1).changed == [] and len(probed) == 1  # same image: no probe
 
 
+def test_caddy_is_probed_before_the_ledger_lock_and_set_only_if_unchanged(
+        box, fake_containers, containerd, monkeypatch) -> None:
+    """The probe is network: it runs before the ledger lock. An entry that
+    changed meanwhile (a seed, a nightly) is left as it is."""
+    from boxmunge.supply_chain import locks
+    held: list[bool] = []
+
+    def probe(ref: str) -> str:
+        held.append(box.supply_chain_ledger_lock("caddy") in locks._held.__dict__.get(
+            "paths", set()))
+        # Another writer approves Caddy while the probe runs (it could not,
+        # were the lock held: update_ledger would raise RuntimeError).
+        floor = Entry("caddy:2-alpine", "docker.io/library/caddy",
+                      Approval(D3, "floor", T0), None, (Seen(D3, T0),), None, None)
+        update_ledger(box, "caddy", lambda _: Ledger("caddy", {"caddy": floor}, {}))
+        return D1
+
+    monkeypatch.setattr(gf, "probe_digest", probe)
+    _caddy(fake_containers)
+    result = grandfather(box, T0)
+    assert held == [False]
+    assert read_ledger(box, "caddy").services["caddy"].approved.how == "floor"
+    assert result.targets["caddy"].warnings == [
+        "caddy/caddy: its ledger entry changed while grandfathering ran; left as it is"]
+
+
 @pytest.mark.parametrize("probe", ["fails", "other"])
 def test_containerd_caddy_unconfirmed_goes_to_the_floor(box, fake_containers, containerd,
                                                         monkeypatch, probe) -> None:
@@ -195,6 +224,30 @@ def test_platform_stopped_and_oneoff_containers_take_no_lock(box, fake_container
     assert result.changed == [] and result.targets["myapp"].skipped == {}
     assert not box.supply_chain_ledger("myapp").exists()
     assert not box.supply_chain_ledger_lock("myapp").exists()
+
+
+def test_a_docker_paused_container_is_recorded_as_running(box, monkeypatch) -> None:
+    """`docker pause` freezes the processes; the container still runs its
+    image (State.Running), so it is grandfathered like any other. Through
+    the real container discovery, Docker answering as for a paused one."""
+    doc = {"Name": "/myapp-db-1", "Image": ID2,
+           "Config": {"Image": "postgres:16", "Labels": {
+               "com.docker.compose.project": "myapp", "com.docker.compose.service": "db"}},
+           "State": {"Running": True, "Paused": True, "Status": "paused", "ExitCode": 0},
+           "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}}}
+
+    def run(cmd, capture=False, check=True, **kw):
+        if cmd[:2] == ["docker", "ps"]:
+            out = "myapp-db-1" if "label=com.docker.compose.project=myapp" in cmd else ""
+        elif cmd[:3] == ["docker", "container", "inspect"]:
+            out = json.dumps([doc])
+        else:
+            out = json.dumps([{"Id": ID2, "RepoDigests": [f"postgres@{D2}"]}])
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+    monkeypatch.setattr(docker_containers, "project_containers", _PROJECT_CONTAINERS)
+    monkeypatch.setattr(docker_containers, "_run", run)
+    grandfather(box, T0)
+    assert read_ledger(box, "myapp").services["db"].approved == Approval(D2, "grandfather", T0)
 
 
 def test_a_caddy_created_from_a_digest_is_left_to_the_seed(box, fake_containers) -> None:
@@ -263,23 +316,36 @@ def test_a_corrupt_ledger_fails_its_target(box, fake_containers) -> None:
 
 # --- identity.store_kind ---------------------------------------------------------
 
+def _info(monkeypatch, stdout: str | None, *, fail: bool = False) -> None:
+    def run(cmd, capture=False, **kw):
+        assert cmd[:2] == ["docker", "info"]
+        if fail:
+            raise DockerError("docker info failed: Cannot connect to the Docker daemon")
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+    monkeypatch.setattr(identity.docker_run, "run", run)
+
+
 @pytest.mark.parametrize(("status", "kind"), [
     ([["Backing Filesystem", "extfs"], ["Supports d_type", "true"]], "classic"),
+    ([], "classic"),
+    (None, "classic"),  # a graph driver may report none
     ([["driver-type", "io.containerd.snapshotter.v1"]], "containerd"),
 ])
 def test_store_kind_reads_docker_info(monkeypatch, status, kind) -> None:
-    def run(cmd, capture=False, **kw):
-        assert cmd[:2] == ["docker", "info"]
-        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(status) + "\n", stderr="")
-    monkeypatch.setattr(identity.docker_run, "run", run)
+    _info(monkeypatch, json.dumps({"Driver": "overlayfs", "DriverStatus": status}) + "\n")
     assert _STORE_KIND() == kind
 
 
-@pytest.mark.parametrize("out", ["null", "not json", '{"a": 1}'])
-def test_store_kind_never_guesses(monkeypatch, out) -> None:
-    monkeypatch.setattr(identity.docker_run, "run", lambda cmd, **kw: subprocess.CompletedProcess(
-        cmd, 0, stdout=out, stderr=""))
-    with pytest.raises(DockerError):
+@pytest.mark.parametrize("out", ["not json", "[]", '{"DriverStatus": [["one"]]}'])
+def test_store_kind_refuses_an_answer_it_cannot_read(monkeypatch, out) -> None:
+    _info(monkeypatch, out)
+    with pytest.raises(DockerError, match="storage driver's type"):
+        _STORE_KIND()
+
+
+def test_store_kind_fails_when_docker_cannot_be_asked(monkeypatch) -> None:
+    _info(monkeypatch, None, fail=True)
+    with pytest.raises(DockerError, match="Cannot connect"):
         _STORE_KIND()
 
 
@@ -357,3 +423,23 @@ def test_an_unconfirmed_caddy_exits_3_with_a_warning(box, fake_containers, conta
     err = capsys.readouterr().err
     assert "WARNING: caddy/caddy: its running digest was not confirmed" in err
     assert "the Caddy seed approves the release floor" in err
+
+
+def test_a_failed_render_names_the_redeploy(box, fake_containers, monkeypatch, capsys) -> None:
+    from boxmunge.commands import grandfather_cmd as cmd
+    from boxmunge.state import StateError
+    _run(fake_containers, "myapp", "db", "postgres:16", ID2, f"postgres@{D2}")
+
+    def fail(p, m, component):
+        raise StateError("compose.boxmunge.yml is a link")
+    monkeypatch.setattr(cmd, "running_as_root", lambda: True)
+    monkeypatch.setattr(cmd, "BoxPaths", lambda: box)
+    monkeypatch.setattr(cmd, "compose_refusal", lambda p, n, m: None)
+    monkeypatch.setattr(cmd, "override_refusal", lambda p, n: None)
+    monkeypatch.setattr(cmd, "prepare_compose_override", fail)
+    with pytest.raises(SystemExit) as e:
+        cmd.cmd_supply_chain_grandfather([])
+    assert e.value.code == 1
+    err = capsys.readouterr().err
+    assert "myapp: its overlay was not rendered again" in err
+    assert "then run: prod-deploy myapp --redeploy" in err
