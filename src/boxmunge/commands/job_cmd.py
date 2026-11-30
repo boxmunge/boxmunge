@@ -69,9 +69,9 @@ def cmd_jobs(args: list[str]) -> None:
     elif jobs:
         print(f"{'ID':<26}  {'STATE':<9}  {'ACTION':<24}  {'PROJECT':<20}  CREATED")
         for job in jobs:
-            error = f"  ({job['error']['code']})" if job["error"] else ""
-            print(f"{job['id']:<26}  {job['state']:<9}  {job['action']:<24}  "
-                  f"{job['project'] or '-':<20}  {job['created_at']}{error}")
+            error = f"  ({escape_controls(str(job['error']['code']))})" if job["error"] else ""
+            print(f"{job['id']:<26}  {job['state']:<9}  {escape_controls(str(job['action'])):<24}  "
+                  f"{escape_controls(str(job['project'] or '-')):<20}  {job['created_at']}{error}")
     else:
         print("No queued or running jobs." if running else "No jobs.")
     for bad in listing.unreadable:
@@ -157,7 +157,7 @@ def _job_show(args: list[str]) -> None:
         shown: Any = record if events is None else {"job": record, "events": events}
         print(json.dumps(shown, indent=2))
         return
-    print(f"job {record['id']}  {record['action']}  {record['state']}")
+    print(f"job {record['id']}  {escape_controls(str(record['action']))}  {record['state']}")
     for label, key in (("project", "project"), ("principal", "principal"),
                        ("params", "params"), ("created", "created_at"),
                        ("started", "started_at"), ("finished", "finished_at")):

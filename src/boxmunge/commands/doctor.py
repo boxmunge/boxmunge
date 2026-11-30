@@ -1,6 +1,7 @@
 """boxmunge doctor — verify host health and configuration."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -43,12 +44,20 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
     # (`sshd -T`, root only), as health does: the main sshd_config's text
     # says nothing of what a drop-in read first sets.
     from boxmunge.health_checks.sshd import check_sshd_deploy_env
-    confined = check_sshd_deploy_env()
     name = "deploy sessions confined to the restricted shell"
-    if confined.status in ("ok", "error"):
-        check(name, confined.status == "ok", confined.detail)
+    if os.geteuid() != 0:
+        info(name, "needs root to ask sshd; the operator verifies it with "
+                   "`sudo boxmunge-server health`")
     else:
-        warn(name, confined.detail)
+        try:
+            confined = check_sshd_deploy_env()
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+            warn(name, f"could not ask sshd ({type(e).__name__}: {e})")
+        else:
+            if confined.status in ("ok", "error"):
+                check(name, confined.status == "ok", confined.detail)
+            else:
+                warn(name, confined.detail)
 
     # MCP is part of every install; without it agents cannot operate the box.
     from boxmunge.commands.mcp_serve_cmd import MCP_REPAIR, mcp_import_error

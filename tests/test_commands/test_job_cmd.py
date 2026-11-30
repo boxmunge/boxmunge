@@ -444,3 +444,26 @@ def test_follow_escapes_a_forged_newline(box, monkeypatch, capsys):
     capsys.readouterr()
     job_cmd._follow(job_cmd._store(box, registry), job_id)
     _assert_neutralised(capsys.readouterr().out)
+
+
+def test_jobs_and_show_escape_control_characters_in_record_fields(box, monkeypatch, capsys):
+    from types import SimpleNamespace
+    evil = "act\x1b[31m\nion"
+    record = {"id": "01J" + "F" * 23, "state": "failed", "action": evil, "project": "p\x1b[2J",
+              "created_at": "t", "error": {"code": "c\x1bX", "message": "m"},
+              "principal": "x", "params": "{}", "result": None, "started_at": None, "finished_at": None}
+
+    class _Store:
+        def recent(self, **_kw):
+            return SimpleNamespace(jobs=[record], unreadable=[])
+
+        def get(self, _id):
+            return record
+
+    monkeypatch.setattr(job_cmd, "_store", lambda _paths: _Store())
+    monkeypatch.setattr(job_cmd, "_require_registered", lambda *_a: None)
+    job_cmd.cmd_jobs([])
+    job_cmd.cmd_job(["show", record["id"]])
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert out.count("\n") == 2 + 1 + 6 + 1  # table, show header, six fields, error

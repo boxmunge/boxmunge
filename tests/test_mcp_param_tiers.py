@@ -63,5 +63,8 @@ def test_a_govern_param_reaching_call_tool_is_refused_before_the_handler() -> No
          patch("boxmunge.mcp_server._handler", side_effect=AssertionError("ran")):
         result = call_tool("rollback", {"project": "shop", "confirm": True,
                                         "allow_security_regression": "because"})
-    assert result["success"] is False and result["exit_code"] == 1
+    from boxmunge.api.result import ActionError, ErrorCode
+    from boxmunge.commands.action_call import error_exit_code
+    assert result["success"] is False
+    assert result["exit_code"] == error_exit_code(ActionError(ErrorCode.FORBIDDEN, "x"))
     assert "allow_security_regression needs the govern tier" in result["messages"][0]

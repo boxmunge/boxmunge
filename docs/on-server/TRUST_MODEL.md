@@ -17,7 +17,7 @@ boxmunge's defences are calibrated against a specific set of attackers. Future e
 ### Out of scope (current product)
 
 - **Malicious operators** — whoever holds the `supervisor` key is root by design and fully trusted. The `deploy` key is trusted with every project on the box (single owner), not with the host: it reaches only the restricted shell, whose allowlist is all it can run (see "SSH access" below), and the code a project ships: a bundle's `deploy.pre_deploy` hook runs on the host as deploy, which the docker group makes root-equivalent. Any other way for the deploy key to run something is a security bug.
-- **Malicious agents / MCP tools** — at present, agents and tools invoked through the deploy shell or MCP are treated equivalently to operators. A future product evolution may split agent trust from operator trust; today they are the same principal. MCP and the shell do take the same privileged paths: MCP `upgrade` uses the shell's sudo route to the upgrade shim, and MCP `restore`/`rollback` require an explicit `confirm: true`.
+- **Malicious agents / MCP tools** — over the deploy shell, an agent using the deploy key is the operator principal (the key is the credential; the shell cannot tell who holds it). Over MCP the caller is `agent:mcp`, a distinct principal: the action API refuses it govern actions and flags (see PLUGIN_API and AGENT_RULES). A future product evolution may split agent trust from operator trust further. MCP and the shell do take the same privileged paths: MCP `upgrade` uses the shell's sudo route to the upgrade shim, and MCP `restore`/`rollback` require an explicit `confirm: true`.
 
 ### Single human operator
 

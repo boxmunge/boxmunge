@@ -151,10 +151,29 @@ class TestDoctorDeploySessions:
         line = self._line(paths, monkeypatch, capsys, stdout)
         assert line["status"] == "FAIL" and "ForceCommand" in line["detail"]
 
-    def test_without_root_it_warns(self, paths: BoxPaths, monkeypatch, capsys) -> None:
+    def test_without_root_it_is_info_naming_the_operator_check(
+            self, paths: BoxPaths, monkeypatch, capsys) -> None:
         from boxmunge.commands.doctor import run_doctor
         monkeypatch.setattr("boxmunge.health_checks.sshd.os.geteuid", lambda: 1000)
         run_doctor(paths, as_json=True)
         results = {r["name"]: r for r in json.loads(capsys.readouterr().out)}
         line = results["deploy sessions confined to the restricted shell"]
-        assert line["status"] == "WARN" and "needs root" in line["detail"]
+        assert line["status"] == "INFO"
+        assert "sudo boxmunge-server health" in line["detail"]
+
+    @pytest.mark.parametrize("exc", [
+        __import__("subprocess").TimeoutExpired(["sshd", "-T"], 30), FileNotFoundError("sshd")])
+    def test_a_probe_that_cannot_run_warns_and_doctor_finishes(
+            self, paths: BoxPaths, monkeypatch, capsys, exc) -> None:
+        from boxmunge.commands.doctor import run_doctor
+        from boxmunge.health_checks import sshd
+
+        def boom(cmd, *args, **kwargs):
+            raise exc
+
+        monkeypatch.setattr("boxmunge.health_checks.sshd.os.geteuid", lambda: 0)
+        monkeypatch.setattr(sshd.check_sshd_deploy_env, "__defaults__", (boom,))
+        run_doctor(paths, as_json=True)
+        results = {r["name"]: r for r in json.loads(capsys.readouterr().out)}
+        line = results["deploy sessions confined to the restricted shell"]
+        assert line["status"] == "WARN" and type(exc).__name__ in line["detail"]

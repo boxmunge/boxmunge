@@ -334,6 +334,7 @@ class TestDispatchCommand:
         "/usr/lib/openssh/sftp-server",
         "/opt/boxmunge/bin/boxmunge-sftp",
         "sftp-server",
+        "internal-sftp",
     ])
     @patch("boxmunge.shell.subprocess.run")
     def test_sftp_is_refused(
