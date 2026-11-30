@@ -70,7 +70,7 @@ def test_records_running_digests_as_grandfather(box, fake_containers) -> None:
     db = read_ledger(box, "myapp").services["db"]
     assert db == Entry(ref="postgres:16-alpine", repository="docker.io/library/postgres",
                        approved=Approval(D2, "grandfather", T0), image_id=ID2,
-                       seen=(Seen(D2, T0),), last_failed=None, verified=None)
+                       seen=(Seen(D2, T0, T0),), last_failed=None, verified=None)
     caddy = read_ledger(box, "caddy").services["caddy"]
     assert caddy.approved == Approval(D1, "grandfather", T0) and caddy.ref == "caddy:2-alpine"
 
@@ -161,7 +161,7 @@ def test_caddy_is_probed_before_the_ledger_lock_and_set_only_if_unchanged(
         # Another writer approves Caddy while the probe runs (it could not,
         # were the lock held: update_ledger would raise RuntimeError).
         floor = Entry("caddy:2-alpine", "docker.io/library/caddy",
-                      Approval(D3, "floor", T0), None, (Seen(D3, T0),), None, None)
+                      Approval(D3, "floor", T0), None, (Seen(D3, T0, T0),), None, None)
         update_ledger(box, "caddy", lambda _: Ledger("caddy", {"caddy": floor}, {}))
         return D1
 
@@ -201,7 +201,7 @@ def test_second_run_changes_nothing(box, fake_containers) -> None:
 
 def test_an_entry_grandfathering_did_not_write_is_never_touched(box, fake_containers) -> None:
     deployed = Entry("postgres:16", "docker.io/library/postgres",
-                     Approval(D3, "deploy", T0), ID1, (Seen(D3, T0),), None, None)
+                     Approval(D3, "deploy", T0), ID1, (Seen(D3, T0, T0),), None, None)
     update_ledger(box, "myapp", lambda _: Ledger("myapp", {"db": deployed}, {}))
     _run(fake_containers, "myapp", "db", "postgres:16", ID2, f"postgres@{D2}")
     _run(fake_containers, "myapp", "cache", "redis:7", ID2, f"redis@{D1}")

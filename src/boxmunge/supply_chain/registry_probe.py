@@ -20,14 +20,21 @@ import json
 
 from boxmunge import docker_run
 from boxmunge.docker_run import DockerError
+from boxmunge.printable_text import one_line
 from boxmunge.supply_chain.refs import parse_image_ref
 
 PROBE_TIMEOUT_SECONDS = 60
 _STDERR_KEPT = 500
+_MESSAGE_KEPT = 800
 
 
 class ProbeError(Exception):
-    """The registry did not say which digest a reference names."""
+    """The registry did not say which digest a reference names. Its text
+    is one printable line: it relays the registry's own words, which reach
+    the operator's terminal and nightly push (printable_text)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(one_line(message, _MESSAGE_KEPT))
 
 
 def probe_digest(ref: str, *, timeout: int = PROBE_TIMEOUT_SECONDS) -> str:

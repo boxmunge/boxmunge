@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from boxmunge.log import log_warning
+from boxmunge.printable_text import first_line
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import Entry, Verification
 from boxmunge.supply_chain.publishers import Publisher, platform_publishers_for, publishers_for
@@ -49,10 +50,6 @@ def docker_config_dir() -> Path | None:
     """The invoking user's docker config directory, or None when it has none."""
     found = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".docker"
     return found if found.is_dir() else None
-
-
-def first_line(text: str) -> str:
-    return text.strip().splitlines()[0] if text.strip() else "(no detail)"
 
 
 def covering(paths: BoxPaths, project: str | None, repository: str) -> tuple[Publisher, ...]:

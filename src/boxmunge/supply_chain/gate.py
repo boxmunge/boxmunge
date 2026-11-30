@@ -21,9 +21,12 @@ Per service, in order:
    signatures.SignatureCheck); the Verification is recorded on the entry
    only when the digest is APPLY `how=verified`. Then the service is APPLY
    when the cooldown is off (`hours == 0`, the newest digest seen), the
-   digest verified tonight (`how=verified`), or a digest has soaked
+   digest verified tonight (`how=verified`), or a digest has soaked and
+   the tag still named it at the end of its cooldown
    (cooldown.newest_soaked); else SOAKING until its clears_at, or
-   UNCHANGED. A held service (supply_chain.stance: pinned, or the manual
+   UNCHANGED. A digest the tag moved on from before its cooldown ended is
+   never applied, and the step's warning says so
+   (cooldown.moved_on_text). A held service (supply_chain.stance: pinned, or the manual
    update stance) gets PENDING instead of APPLY, verified or not. A failed
    signature check is not a refusal: the digest soaks like any other, and
    its step carries "signature check failed: <first line>" (Step.warning),
@@ -50,12 +53,15 @@ from enum import Enum
 
 from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
-from boxmunge.supply_chain.cooldown import clears_at, is_candidate, newest_soaked, soaking
+from boxmunge.printable_text import first_line, one_line
+from boxmunge.supply_chain.cooldown import (
+    clears_at, is_candidate, moved_on, moved_on_text, newest_soaked, soaking,
+)
 from boxmunge.supply_chain.drift import DigestDrift
 from boxmunge.supply_chain.ledger import (
     Entry, How, Ledger, Verification, approve, observe, tracked_base,
 )
-from boxmunge.supply_chain.refs import parse_image_ref
+from boxmunge.supply_chain.refs import base_image, parse_image_ref
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 from boxmunge.supply_chain.timestamps import to_z
 from boxmunge.supply_chain.verify import VerifyError
@@ -67,6 +73,7 @@ SignatureCheck = Callable[[Entry, str], "Verification | None"]
 
 PULL_TIMEOUT_SECONDS = 600
 _STDERR_KEPT = 500
+_MESSAGE_KEPT = 800
 
 
 class StepKind(Enum):
@@ -108,7 +115,12 @@ class Running:
 
 
 class PullError(Exception):
-    """`docker pull <repository>@<digest>` did not leave that image here."""
+    """`docker pull <repository>@<digest>` did not leave that image here.
+    Its text is one printable line: it relays the registry's own words
+    (printable_text)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(one_line(message, _MESSAGE_KEPT))
 
 
 def pull_by_digest(ref: str) -> str:
@@ -181,7 +193,8 @@ def plan_target(
             try:
                 probed[service] = probe(entry.ref)
             except (ProbeError, ValueError) as e:
-                steps[service] = Step(service, StepKind.PROBE_FAILED, None, None, None, str(e))
+                steps[service] = Step(service, StepKind.PROBE_FAILED, None, None, None,
+                                      one_line(str(e), _MESSAGE_KEPT))
     if any(s.kind is StepKind.PROBE_FAILED for s in steps.values()):
         for service in probed:
             steps[service] = Step(service, StepKind.UNCHANGED, None, None, None,
@@ -223,9 +236,9 @@ def plan_bases(
     failed: dict[str, str] = {}
     for ref in sorted({ref for _, ref in tracked}):
         try:
-            probed[ref] = probe(ref)
+            probed[ref] = probe(base_image(ref))
         except (ProbeError, ValueError) as e:
-            failed[ref] = str(e)
+            failed[ref] = one_line(str(e), _MESSAGE_KEPT)
     if failed:
         return ledger, tuple(
             Step(service, StepKind.PROBE_FAILED, None, None, None, failed[ref], base=ref)
@@ -252,9 +265,9 @@ def _checked_judge(target: str, service: str, entry: Entry, digest: str, *,
     and keeps its approved digest's verification), and the step, carrying a
     failed check's warning."""
     signed, warning = verify_candidate(entry, digest, hours=hours, check=check)
-    step = replace(_judge(target, service, entry, digest, now=now, hours=hours, held=held,
-                          verified=lambda d: signed is not None and signed.digest == d),
-                   warning=warning)
+    step = _judge(target, service, entry, digest, now=now, hours=hours, held=held,
+                  verified=lambda d: signed is not None and signed.digest == d)
+    step = replace(step, warning="; ".join(w for w in (warning, step.warning) if w) or None)
     if step.kind is StepKind.APPLY and step.how == "verified":
         entry = replace(entry, verified=signed)
     return entry, step
@@ -303,8 +316,7 @@ def verify_candidate(entry: Entry, probed: str, *, hours: int, check: SignatureC
     try:
         return check(entry, probed), None
     except VerifyError as e:
-        text = str(e).strip().splitlines()
-        return None, f"signature check failed: {text[0] if text else '(no detail)'}"
+        return None, f"signature check failed: {first_line(str(e))}"
 
 
 def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
@@ -328,6 +340,20 @@ def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
 def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
            hours: int, held: Callable[[str], str | None],
            verified: Callable[[str], bool]) -> Step:
+    step = _judged(target, service, entry, digest, now=now, hours=hours, held=held,
+                   verified=verified)
+    stale = moved_on(entry, now, hours, digest)
+    if stale is None:
+        return step
+    if step.kind is StepKind.APPLY:   # an older digest stayed published and applies
+        return replace(step, detail=f"{step.detail}; {stale.digest} is skipped: the tag "
+                                    f"moved on before it finished its cooldown")
+    return replace(step, warning=moved_on_text(stale))
+
+
+def _judged(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
+            hours: int, held: Callable[[str], str | None],
+            verified: Callable[[str], bool]) -> Step:
     approved = entry.approved.digest if entry.approved else None
     note = "" if entry.approved else "not yet identified: "
     if digest == approved:

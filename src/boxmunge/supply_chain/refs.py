@@ -22,7 +22,9 @@ from dataclasses import dataclass
 from boxmunge.compose_images import is_platform_image
 
 DOCKER_HUB = "docker.io"
-_HUB_ALIASES = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io"})
+_HUB_ALIASES = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io",
+                          "registry.hub.docker.com"})
+NAME_MAX = 255   # Docker's longest name, as written
 FLOATING_TAGS = frozenset({"latest", "edge"})
 
 # Docker's reference grammar (distribution/reference). The repository path
@@ -82,6 +84,9 @@ def parse_image_ref(ref: str) -> ImageName:
         name, tag = name.rsplit(":", 1)
         if not _TAG.fullmatch(tag):
             raise ValueError(f"image reference {ref!r}: tag {tag!r} is not a Docker tag")
+    if len(name) > NAME_MAX:
+        raise ValueError(f"image reference {ref[:40]!r}...: the name is longer than "
+                         f"{NAME_MAX} characters")
     registry, path = _split_registry(name, ref)
     if registry in _HUB_ALIASES:
         registry = DOCKER_HUB
@@ -145,6 +150,32 @@ def context_name(ref: str) -> str:
     if at:
         return f"{familiar}@{digest}"
     return familiar.removesuffix(":latest")
+
+
+# A build's BuildKit frontend (`# syntax=<ref>`, or build.args BUILDKIT_SYNTAX)
+# is recorded among its bases under FRONTEND + <ref>: never a valid image
+# reference ("=" is not in the grammar), so no FROM ref can collide with it.
+FRONTEND = "syntax="
+
+
+def frontend_key(ref: str) -> str:
+    """The bases key of a build's frontend image `ref`."""
+    return FRONTEND + ref
+
+
+def is_frontend(key: str) -> bool:
+    return key.startswith(FRONTEND)
+
+
+def base_image(key: str) -> str:
+    """The image reference a bases key names: the frontend's, or the key."""
+    return key.removeprefix(FRONTEND)
+
+
+def base_label(key: str) -> str:
+    """How a base is named to the operator: `FROM <ref>` (which also covers
+    a `COPY --from` or `RUN --mount from` of that ref), or `# syntax=<ref>`."""
+    return f"# syntax={base_image(key)}" if is_frontend(key) else f"FROM {key}"
 
 
 def same_repository(a: str, b: str) -> bool:

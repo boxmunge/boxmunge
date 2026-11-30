@@ -39,9 +39,11 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal, get_args
 
-from boxmunge.supply_chain.cooldown import candidates, clears_at, newest_soaked, soaking
+from boxmunge.supply_chain.cooldown import (
+    candidates, clears_at, moved_on, newest_soaked, soaking,
+)
 from boxmunge.supply_chain.ledger import Entry
-from boxmunge.supply_chain.refs import parse_image_ref
+from boxmunge.supply_chain.refs import base_image, parse_image_ref
 from boxmunge.supply_chain.timestamps import utc_aware
 
 
@@ -53,7 +55,7 @@ class Tier(Enum):
     UNTRUSTED = "untrusted"
 
 
-Soak = Literal["none", "soaking", "soaked", "pending"]
+Soak = Literal["none", "soaking", "soaked", "pending", "moved_on"]
 SOAKS: tuple[str, ...] = get_args(Soak)
 
 NOT_IDENTIFIED = ("not yet identified: the ledger has no record of it; the next deploy or "
@@ -96,7 +98,7 @@ def derive(service: str, entry: Entry | None, *, build: bool, patched: bool, hou
         why = ("built on this box from its Dockerfile" if build
                else "autofix patched the image on this box")
         return ServiceTier(service, Tier.BUILT, why, "none", None,
-                           any(parse_image_ref(ref).floating for ref in bases), base_tiers)
+                           any(parse_image_ref(base_image(ref)).floating for ref in bases), base_tiers)
     tier, why = _tier(entry, hours=hours, held=held, updates_enabled=updates_enabled,
                       drift=drift)
     soak, when = _soak(entry, tier, hours, now)
@@ -145,6 +147,12 @@ def _soak(entry: Entry | None, tier: Tier, hours: int,
     if done is not None:
         # A held service's soaked digest is what approve applies (gate.pick_digest).
         return ("pending", None) if tier is Tier.PINNED else ("soaked", clears_at(done, hours))
+    # What the tag names now: the digest the last probe saw.
+    named = max(entry.seen, key=lambda s: s.last_seen).digest if entry.seen else None
+    if waiting is not None and waiting.digest == named:
+        return "soaking", clears_at(waiting, hours)
+    if moved_on(entry, now, hours, named) is not None:
+        return "moved_on", None
     if waiting is not None:
         return "soaking", clears_at(waiting, hours)
     return "none", None

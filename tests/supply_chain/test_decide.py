@@ -26,7 +26,7 @@ def _entry(seen: tuple[Seen, ...] = (), how: str = "deploy", ref: str = PG) -> E
     t0 = NOW - timedelta(days=5)
     repo = "docker.io/library/" + ref.split(":")[0]
     return Entry(ref=ref, repository=repo, approved=Approval(D_OLD, how, t0), image_id=IMAGE,
-                 seen=(Seen(D_OLD, t0), *seen), last_failed=None, verified=None)
+                 seen=(Seen(D_OLD, t0, t0), *seen), last_failed=None, verified=None)
 
 
 def _ledger(paths, **services: Entry) -> None:
@@ -163,9 +163,9 @@ def test_unpin_with_updates_off_promises_no_nightly(paths, box, capsys, where) -
 
 def test_approve_applies_pending_and_records_how_approve(paths, box, capsys) -> None:
     # db: D_NEW and D_NEWER both soaked: the newest wins. cache: D_NEW soaked.
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),
-                              Seen(D_NEWER, NOW - timedelta(hours=30)))),
-            cache=_entry((Seen(D_NEW, NOW - timedelta(days=2)),), ref=REDIS))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=2)),
+                              Seen(D_NEWER, NOW - timedelta(hours=30), NOW - timedelta(hours=30)))),
+            cache=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=2)),), ref=REDIS))
     box.tags = {PG: D_NEWER, REDIS: D_NEW}
     _pinned(paths, "db", "cache")
     assert decide.approve_locked(paths, NAME, None, "agent:claude") == 0
@@ -177,7 +177,7 @@ def test_approve_applies_pending_and_records_how_approve(paths, box, capsys) -> 
 
 
 def test_approve_applies_the_older_soaked_digest_and_notes_the_newer(paths, box, capsys) -> None:
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=1)),)))
     box.tags = {PG: D_NEWER}   # first seen by this approve: it starts its cooldown
     _pinned(paths, "db")
     capsys.readouterr()
@@ -188,8 +188,8 @@ def test_approve_applies_the_older_soaked_digest_and_notes_the_newer(paths, box,
 
 
 def test_approve_prints_each_held_service_still_soaking(paths, box, capsys) -> None:
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)),
-            cache=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),), ref=REDIS))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=2)),)),
+            cache=_entry((Seen(D_NEW, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),), ref=REDIS))
     box.tags = {PG: D_NEW, REDIS: D_NEW}
     _pinned(paths, "db", "cache")
     capsys.readouterr()
@@ -201,7 +201,7 @@ def test_approve_prints_each_held_service_still_soaking(paths, box, capsys) -> N
 def test_approve_never_skips_the_cooldown_for_a_pinned_service(paths, box, capsys) -> None:
     """Pin then approve is no way around the cooldown: a digest still
     soaking is not pending."""
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),)))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),)))
     box.tags = {PG: D_NEW}
     _pinned(paths, "db")
     capsys.readouterr()
@@ -212,7 +212,7 @@ def test_approve_never_skips_the_cooldown_for_a_pinned_service(paths, box, capsy
 
 def test_approve_with_the_cooldown_off_takes_what_the_tag_names_now(paths, box, capsys) -> None:
     box.config["security"]["cooldown_hours"] = 0
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),)))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),)))
     _pinned(paths, "db")
     capsys.readouterr()
     # The tag moved back to the approved digest: nothing to approve.
@@ -227,7 +227,7 @@ def test_approve_with_the_cooldown_off_takes_what_the_tag_names_now(paths, box, 
 
 def test_approve_refuses_a_soaking_auto_service_and_names_skip_cooldown(
         paths, box, capsys) -> None:
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),)))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),)))
     assert decide.approve_locked(paths, NAME, "db", "agent:claude") == 1
     assert capsys.readouterr().err.strip() == (
         "ERROR: db is not pinned: it is in cooldown until 2026-12-04T00:10:00Z and "
@@ -251,7 +251,7 @@ def test_approve_with_nothing_pending_says_so_exit_1(paths, box, capsys) -> None
 
 
 def test_approve_all_skips_a_held_service_compose_now_pins(paths, box, capsys) -> None:
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=2)),)))
     _pinned(paths, "db")
     _ledger(paths, db=_entry(how="compose"))   # a later deploy wrote the digest
     assert decide.approve_locked(paths, NAME, None, "operator") == 1
@@ -265,7 +265,7 @@ def test_approve_of_a_service_not_in_the_ledger(paths, box, capsys) -> None:
 
 
 def _soaked_and_pinned(paths, box) -> None:
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=2)),)))
     box.tags = {PG: D_NEW}
     _pinned(paths, "db")
 
@@ -360,7 +360,7 @@ def test_approve_takes_a_verified_digest_the_gate_would_apply(paths, box, capsys
     def factory(paths, target, now):
         return lambda entry, digest: Verification(digest, "Example", now, "project", trust)
     monkeypatch.setattr(decide, "signature_check", factory)
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),)))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),)))
     box.tags = {PG: D_NEW}
     _pinned(paths, "db")
     capsys.readouterr()
@@ -378,8 +378,8 @@ def test_approve_applies_every_manual_stance_pending_digest(paths, box, capsys) 
     """Under the manual update stance every registry service is held, with
     no pin: approve applies what the gate would have, and only that."""
     _manual(box)
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)),
-            cache=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),), ref=REDIS))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=2)),)),
+            cache=_entry((Seen(D_NEW, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),), ref=REDIS))
     box.tags = {PG: D_NEW, REDIS: D_NEW}
     assert decide.approve_locked(paths, NAME, None, "agent:claude") == 0
     assert box.applied == [({"db": D_NEW}, "approve")]
@@ -405,7 +405,7 @@ def test_approve_all_under_manual_skips_a_service_no_longer_declared(
     """A ledger entry the project no longer declares is held by the stance
     too, but approve-all neither probes nor applies it."""
     _manual(box)
-    soaked = (Seen(D_NEW, NOW - timedelta(days=2)),)
+    soaked = (Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=2)),)
     _ledger(paths, db=_entry(soaked), old=_entry(soaked, ref="mysql:8"))
     box.tags = {PG: D_NEW}   # mysql:8 is not answered: a probe of it would refuse
     assert decide.approve_locked(paths, NAME, None, "operator") == 0
@@ -425,7 +425,7 @@ def test_manual_stance_approve_takes_a_verified_digest(paths, box, capsys,
                                                   "01JDQ8V7Z3K4M5N6P7Q8R9S0TV")
     monkeypatch.setattr(decide, "signature_check", factory)
     _manual(box)
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),)))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),)))
     box.tags = {PG: D_NEW}
     assert decide.approve_locked(paths, NAME, None, "agent:claude") == 0
     assert box.applied == [({"db": D_NEW}, "approve")]

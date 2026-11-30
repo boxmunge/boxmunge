@@ -20,7 +20,7 @@ ATTESTATION = ("Searched the web for example.org's reputation: no incident. The 
 IDENTITY = {"issuer": "https://token.actions.githubusercontent.com",
             "subject_regexp": r"^https://github\.com/example/app/\.github/workflows/"
                               r"release\.yml@refs/tags/[^/@]+$",
-            "match_prefix": "ghcr.io/example/"}
+            "match_prefix": "ghcr.io/example/", "source_repository": "example/app"}
 TRUST = {"project": "myapp", "name": "Example", **IDENTITY, "reason": "the app's own images",
          "attestation": ATTESTATION}
 HOST_TRUST = {"name": "Example", **IDENTITY, "reason": "every project uses it"}
@@ -174,3 +174,13 @@ def test_trust_text_is_one_printable_line_with_a_url(box, field, value) -> None:
     error = _refusal(box, "supply_chain.trust", {**TRUST, field: value},
                      Principal.agent("claude"))
     assert error.code is ErrorCode.INVALID_PARAMS
+
+
+def test_project_trust_at_github_refused_without_source_repository(box) -> None:
+    """SUPPLY-02: a reusable workflow's subject names every caller."""
+    params = {k: v for k, v in TRUST.items() if k != "source_repository"}
+    error = _refusal(box, "supply_chain.trust", params, Principal.agent("claude"))
+    assert error.code is ErrorCode.INVALID_PARAMS and "source_repository" in str(error)
+    host = {k: v for k, v in HOST_TRUST.items() if k != "source_repository"}
+    action = build_registry().get("supply_chain.trust_host")
+    assert action.param_check(host) is None

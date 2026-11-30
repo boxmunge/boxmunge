@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from boxmunge.printable_text import printable
+
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
@@ -49,11 +51,6 @@ def guide_command(paths: BoxPaths, version: str) -> list[str]:
     """argv for `upgrade-howto`: the shim prints release `version`'s
     upgrade-notes.json once its signed SHA256SUMS verifies it."""
     return ["sudo", "-n", str(paths.bin / "boxmunge-upgrade"), "guide", version]
-
-
-def printable(text: str) -> str:
-    """`text` with every character but printable ones and newlines dropped."""
-    return "".join(c for c in text if c == "\n" or c.isprintable())
 
 
 def printable_lines(text: str) -> list[str]:

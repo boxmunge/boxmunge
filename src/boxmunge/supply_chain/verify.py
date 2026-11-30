@@ -2,9 +2,11 @@
 """cosign keyless verification of one registry image at one digest.
 
 `verify_image` runs the box's pinned cosign (bootstrap/cosign.sh) against
-`<repository>@<digest>` with an exact OIDC issuer and an anchored subject
-regexp, and returns only when cosign exits 0 *and* its output confirms a
-signature on that digest from that issuer and subject. Every other outcome
+`<repository>@<digest>` with an exact OIDC issuer, an anchored subject
+regexp and, when the identity names one, the GitHub workflow repository
+(`--certificate-github-workflow-repository`), and returns only when cosign
+exits 0 *and* its output confirms a signature on that digest from that
+issuer, subject and repository. Every other outcome
 raises: a non-zero exit, cosign missing or not executable, a timeout, or
 output that does not say what was asked. Nothing here falls back to a tag,
 to a pull, or to "unverified is fine".
@@ -48,17 +50,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from boxmunge.printable_text import one_line
+
 COSIGN = "/usr/local/bin/cosign"
 VERIFY_TIMEOUT_SECONDS = 120
 SUBJECT_REGEXP_MAX = 512
+_STDERR_KEPT = 1000
 
 _CHILD_PATH = "/usr/local/bin:/usr/bin:/bin"
 _PROXY_VARS = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# A registry host: localhost or a dotted lowercase name, optionally a port.
-_HOST = (r"(?:localhost|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
-         r"(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)(?::[0-9]{1,5})?")
+# A registry host as refs.parse_image_ref reads one (Docker's rule): localhost
+# or a dotted lowercase name, optionally a port, or one label with a port
+# (`myreg:5000`). Every repository it parses is one this module accepts.
+_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+_HOST = (rf"(?:(?:localhost|{_LABEL}(?:\.{_LABEL})+)(?::[0-9]+)?"
+         rf"|{_LABEL}:[0-9]+)")
+# The canonical form of Docker's longest name (refs.NAME_MAX, as written):
+# docker.io/library/ added to it.
+_REPOSITORY_MAX = 255 + len("docker.io/library/")
 _COMPONENT = r"[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*"
 _REPOSITORY = re.compile(rf"{_HOST}(?:/{_COMPONENT})+")
 _PREFIX = re.compile(rf"{_HOST}(?:/{_COMPONENT})+/")
@@ -73,7 +84,8 @@ class VerifyError(Exception):
 def _canonical_problem(value: str, *, prefix: bool) -> str | None:
     """Why `value` is not a canonical repository (or, with `prefix`, a
     canonical repository prefix ending in "/"); None when it is."""
-    if len(value) > 255 or not (_PREFIX if prefix else _REPOSITORY).fullmatch(value):
+    shape_ok = (_PREFIX if prefix else _REPOSITORY).fullmatch(value)
+    if len(value) > _REPOSITORY_MAX or not shape_ok:
         shape = "<registry host>/<path>/" if prefix else "<registry host>/<path>"
         return f"not a canonical repository{' prefix' if prefix else ''} ({shape}, lowercase)"
     host, _, path = value.partition("/")
@@ -129,21 +141,43 @@ def _anchoring_problem(pattern: str) -> str | None:
     return None
 
 
+GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com"
+# A GitHub repository, owner/name, as the certificate's workflow-repository
+# extension (Fulcio OID 1.3.6.1.4.1.57264.1.5) carries it.
+_GITHUB_REPOSITORY = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")
+
+
 @dataclass(frozen=True)
 class Identity:
     """A keyless signing identity: the OIDC issuer (exact), the certificate
-    subject (an anchored regexp), and which repositories it may vouch for
+    subject (an anchored regexp), which repositories it may vouch for
     (`match_prefix`: a canonical repository prefix ending in "/", or one full
-    canonical repository)."""
+    canonical repository) and, for the GitHub Actions issuer, the GitHub
+    repository whose workflow run signed (`source_repository`, owner/name).
+
+    The subject of a GitHub Actions certificate is the workflow that ran,
+    which for a reusable workflow is the shared workflow's own file: every
+    repository that calls it gets the same subject. The source repository is
+    the caller's, so it pins the signer to the publisher's own repository."""
 
     issuer: str
     subject_regexp: str
     match_prefix: str
+    source_repository: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("issuer", "subject_regexp", "match_prefix"):
             if not isinstance(getattr(self, name), str):
                 raise ValueError(f"identity {name} must be a string")
+        if self.source_repository is not None:
+            if not isinstance(self.source_repository, str) \
+                    or not _GITHUB_REPOSITORY.fullmatch(self.source_repository):
+                raise ValueError(f"identity source_repository {self.source_repository!r} "
+                                 f"is not a GitHub repository, owner/name")
+            if self.issuer != GITHUB_ACTIONS_ISSUER:
+                raise ValueError(f"identity source_repository is the GitHub repository a "
+                                 f"workflow run signed from: it is for the issuer "
+                                 f"{GITHUB_ACTIONS_ISSUER} only, not {self.issuer}")
         parts = urlsplit(self.issuer)
         if (not self.issuer.startswith("https://") or not parts.hostname
                 or any(c.isspace() or not c.isprintable() for c in self.issuer)):
@@ -200,7 +234,8 @@ def _child_env(home: Path, docker_config: Path | None) -> dict[str, str]:
 
 
 def _failure(ref: str, returncode: int, stderr: str) -> VerifyError:
-    stderr = stderr.strip() or "(no output on stderr)"
+    # cosign relays the registry's and Rekor's words: one printable line.
+    stderr = one_line(stderr, _STDERR_KEPT) if stderr.strip() else "(no output on stderr)"
     if _TUF_UNREACHABLE.search(stderr):
         return VerifyError(f"cosign verify {ref} could not reach the sigstore TUF repository "
                            f"({TUF_HOST}), so nothing was verified (exit {returncode}): "
@@ -234,8 +269,10 @@ def verify_image(repository: str, digest: str, identity: Identity, *,
                           f"is not an existing absolute directory")
     argv = [COSIGN, "verify",
             "--certificate-oidc-issuer", identity.issuer,
-            "--certificate-identity-regexp", identity.subject_regexp,
-            ref]
+            "--certificate-identity-regexp", identity.subject_regexp]
+    if identity.source_repository is not None:
+        argv += ["--certificate-github-workflow-repository", identity.source_repository]
+    argv.append(ref)
     home = Path(tempfile.mkdtemp(prefix="boxmunge-cosign-"))   # 0700, this verify's only
     try:
         result = subprocess.run(argv, capture_output=True, text=True, errors="replace",
@@ -257,7 +294,8 @@ def _check_output(ref: str, repository: str, digest: str, identity: Identity,
                   stdout: str) -> None:
     """Fail unless cosign's JSON lists at least one signature, and every one
     it lists is for `repository` (compared canonically) at `digest`, from the
-    issuer, with a subject the regexp matches in full."""
+    issuer, with a subject the regexp matches in full and, when the identity
+    names one, from its source repository."""
     try:
         entries = json.loads(stdout)
     except ValueError:
@@ -285,3 +323,7 @@ def _check_output(ref: str, repository: str, digest: str, identity: Identity,
         if not isinstance(subject, str) or not re.fullmatch(identity.subject_regexp, subject):
             raise VerifyError(f"cosign verify {ref} listed a signature whose subject "
                               f"{subject!r} does not match {identity.subject_regexp}")
+        source = optional.get("githubWorkflowRepository")
+        if identity.source_repository is not None and source != identity.source_repository:
+            raise VerifyError(f"cosign verify {ref} listed a signature from the workflow "
+                              f"repository {source!r}, not {identity.source_repository}")

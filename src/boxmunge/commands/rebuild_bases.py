@@ -51,6 +51,7 @@ from boxmunge import start_alerts
 from boxmunge.dns_preflight import not_needed
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
+from boxmunge.printable_text import printable
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.release import ReleaseStateError, live_ref
 from boxmunge.release_txn import (
@@ -58,6 +59,7 @@ from boxmunge.release_txn import (
 )
 from boxmunge.state import StateError
 from boxmunge.supply_chain import rebuild
+from boxmunge.supply_chain.refs import base_label, is_frontend
 from boxmunge.supply_chain.gate import StepKind, plan_bases
 from boxmunge.supply_chain.signatures import signature_check
 from boxmunge.supply_chain.ledger import How, Ledger, read_ledger, update_ledger
@@ -109,7 +111,7 @@ def _what_failed(stderr: str, rc: int) -> str:
     start = next((i for i, line in enumerate(lines) if "ERROR" in line), None)
     if start is None:
         return f"the deploy path exited {rc} (its output is in the journal)"
-    text = "\n".join(lines[start:]).strip()
+    text = printable("\n".join(lines[start:])).strip()
     return text if len(text) <= _WHY_KEPT else text[:_WHY_KEPT] + " [...]"
 
 
@@ -184,7 +186,9 @@ def _back_steps(project: str, before: Ledger, bases: Mapping[str, Mapping[str, s
     does it, so the exact edit and deploy."""
     was = rebuild.answers(before, {})   # each tracked base's approved digest before
     pins = "; ".join(
-        f"in service {service}'s Dockerfile change `FROM {ref}` to `FROM {ref}@{was[ref]}`"
+        f"in service {service}'s Dockerfile change `{base_label(ref)}` to "
+        f"`{base_label(ref)}@{was[ref]}`" + ("" if is_frontend(ref) else " (and each "
+                                             f"--from={ref} to --from={ref}@{was[ref]})")
         for service, refs in sorted(bases.items()) for ref in sorted(refs))
     return (f"boxmunge will not retry {rebuild.moved_text(bases)}. To run this release on the "
             f"bases it ran before, pin them: {pins}, then deploy that release (a git project: "

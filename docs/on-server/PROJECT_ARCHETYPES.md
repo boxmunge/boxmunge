@@ -164,7 +164,8 @@ project, once the checks in AGENT_RULES.md ("Trusting a publisher") are done:
 ```
 supply-chain trust myapp Example --issuer https://token.actions.githubusercontent.com \
     --subject-regexp '^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/[^/@]+$' \
-    --match-prefix ghcr.io/example/ --reason "the app's own images" \
+    --match-prefix ghcr.io/example/ --source-repository example/app \
+    --reason "the app's own images" \
     --attestation "what was checked, and where (URLs)"
 ```
 

@@ -426,3 +426,54 @@ def test_non_canonical_prefix_refused(prefix):
 def test_identity_is_frozen():
     with pytest.raises(Exception):
         IDENTITY.issuer = "https://evil.example.com"  # type: ignore[misc]
+
+
+def test_cosign_stderr_is_one_printable_line(fake_run):
+    fake_run(returncode=1, stdout="", stderr="Error: x\nshop/web: applied\x1b[2K\n")
+    with pytest.raises(VerifyError) as exc:
+        _verify(REPO, DIGEST, IDENTITY)
+    assert "Error: x shop/web: applied [2K" in str(exc.value)
+    assert "\n" not in str(exc.value)
+
+
+# --- SUPPLY-02: the GitHub workflow repository -------------------------------
+
+GH = "https://token.actions.githubusercontent.com"
+GH_REPO = "ghcr.io/example/app"
+# A reusable workflow: every repository that calls it gets this subject.
+SHARED = ("https://github.com/slsa-framework/slsa-github-generator/.github/workflows/"
+          "generator_container_slsa3.yml@refs/tags/v2.0.0")
+SHARED_RE = (r"^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/"
+             r"generator_container_slsa3\.yml@refs/tags/[^/@]+$")
+PINNED = Identity(GH, SHARED_RE, "ghcr.io/example/", "example/app")
+
+
+def _gh_entry(source: str | None) -> dict:
+    entry = _entry(issuer=GH, subject=SHARED, reference=GH_REPO)
+    if source is not None:
+        entry["optional"]["githubWorkflowRepository"] = source
+    return entry
+
+
+def test_argv_pins_the_workflow_repository(fake_run):
+    fake = fake_run(stdout=json.dumps([_gh_entry("example/app")]))
+    _verify(GH_REPO, DIGEST, PINNED)
+    args = fake.calls[0][0]
+    assert args[-3:] == ["--certificate-github-workflow-repository", "example/app",
+                         f"{GH_REPO}@{DIGEST}"]
+
+
+@pytest.mark.parametrize("source", ["attacker/throwaway", None])
+def test_a_signature_from_another_workflow_repository_is_refused(fake_run, source):
+    """The attacker's throwaway repository calls the same reusable workflow:
+    same issuer, same subject, another source repository."""
+    fake_run(stdout=json.dumps([_gh_entry(source)]))
+    with pytest.raises(VerifyError, match="workflow repository"):
+        _verify(GH_REPO, DIGEST, PINNED)
+
+
+@pytest.mark.parametrize("source, issuer", [
+    ("example", GH), ("example/app/x", GH), ("-x/app", GH), ("example/app", ISSUER)])
+def test_source_repository_is_a_github_repository_at_the_github_issuer(source, issuer):
+    with pytest.raises(ValueError, match="source_repository"):
+        Identity(issuer, SHARED_RE, "ghcr.io/example/", source)

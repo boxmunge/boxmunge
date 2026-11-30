@@ -2,6 +2,7 @@
 """The container-update gate's plan: probe, identify, cooldown, per service."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -42,7 +43,7 @@ def signs(*digests: str):
 def _entry(approved=D1, seen=((D1, T0 - 10 * DAY),), last_failed=None, how="deploy") -> Entry:
     return Entry(ref="postgres:16", repository=REPO,
                  approved=Approval(approved, how, T0 - 10 * DAY) if approved else None,
-                 image_id=OLD_ID, seen=tuple(Seen(d, t) for d, t in seen),
+                 image_id=OLD_ID, seen=tuple(Seen(d, t, t) for d, t in seen),
                  last_failed=last_failed, verified=None)
 
 
@@ -67,7 +68,7 @@ def test_new_digest_soaks_then_applies_next_night() -> None:
     (step,) = steps
     assert step.kind is StepKind.SOAKING and step.digest == D2
     assert step.clears_at == T0 + DAY - timedelta(hours=1)
-    assert ledger.services["db"].seen[-1] == Seen(D2, T0)
+    assert ledger.services["db"].seen[-1] == Seen(D2, T0, T0)
     assert to_apply(steps) == {}
 
     _, steps = _plan(ledger, now=T0 + DAY)
@@ -91,7 +92,7 @@ def test_cooldown_zero_does_not_retry_the_digest_that_failed() -> None:
 def test_unchanged_when_the_tag_names_the_approved_digest() -> None:
     ledger, steps = _plan(_ledger(db=_entry()), probed=D1)
     assert steps[0].kind is StepKind.UNCHANGED
-    assert ledger.services["db"] == _entry()
+    assert ledger.services["db"] == replace(_entry(), seen=(Seen(D1, T0 - 10 * DAY, T0),))
 
 
 def test_gate_applies_verified_digest_without_soak() -> None:
@@ -185,7 +186,7 @@ def test_unidentified_mismatch_becomes_seen_not_applied() -> None:
     ledger, steps = _plan(_ledger(db=_entry(approved=None, seen=())), pull=lambda ref: NEW_ID)
     assert steps[0].kind is StepKind.SOAKING
     entry = ledger.services["db"]
-    assert entry.approved is None and entry.seen == (Seen(D2, T0),)
+    assert entry.approved is None and entry.seen == (Seen(D2, T0, T0),)
 
 
 def test_service_absent_from_the_ledger_gets_an_entry() -> None:
@@ -324,3 +325,110 @@ def test_a_verified_digest_of_a_manual_stance_service_is_pending() -> None:
     assert (step.kind, step.digest, step.held) == (StepKind.PENDING, D2,
                                                    "manual update stance")
     assert ledger.services["db"].verified is None
+
+
+def test_failed_pull_is_one_printable_line(monkeypatch) -> None:
+    class Failed:
+        returncode, stdout, stderr = 1, "", "nope\nshop/web: applied 1a2b (verified)\x1b[0m"
+    monkeypatch.setattr("boxmunge.docker_run.run", lambda cmd, **kw: Failed())
+    with pytest.raises(PullError) as e:
+        pull_by_digest(f"{REPO}@{D2}")
+    assert "\n" not in str(e.value) and "\x1b" not in str(e.value)
+
+
+@pytest.mark.parametrize("error", [ProbeError("x\nshop/web: applied 1a2b (verified)"),
+                                   ValueError("x\nshop/web: applied 1a2b (verified)")])
+def test_probe_failure_detail_is_one_line(error) -> None:
+    _, steps = _plan(_ledger(db=_entry()), probed=error)
+    (step,) = steps
+    assert step.kind is StepKind.PROBE_FAILED
+    assert step.detail == "x shop/web: applied 1a2b (verified)"
+
+
+def test_signature_warning_is_one_printable_line() -> None:
+    def check(entry, digest):
+        raise VerifyError("bad \x1b[31mthing\nsecond line")
+    _, steps = _plan(_ledger(db=_entry()), verified=check)
+    assert steps[0].warning == "signature check failed: bad [31mthing"
+
+
+@pytest.mark.parametrize("ref", ["myreg:5000/app:1", "registry.hub.docker.com/library/app:1"])
+def test_a_port_registry_or_hub_alias_soaks_with_the_real_signature_check(paths, ref) -> None:
+    """SUPPLY-08: no publisher covers the repository, so the candidate soaks;
+    the target is not failed every night."""
+    from boxmunge.supply_chain.refs import parse_image_ref
+    from boxmunge.supply_chain.signatures import signature_check
+    entry = replace(_entry(), ref=ref, repository=parse_image_ref(ref).repository)
+    _, steps = plan_target(_ledger(db=entry), {"db": Running(ref, OLD_ID)}, now=T0,
+                           hours=24, held=lambda s: None,
+                           verified=signature_check(paths, "myapp", T0),
+                           probe=lambda r: D2, pull=None)
+    (step,) = steps
+    assert step.kind is StepKind.SOAKING and step.digest == D2 and step.warning is None
+
+
+def test_a_digest_named_only_around_one_probe_is_never_applied() -> None:
+    """SUPPLY-04: X at night 0, M at night 1 (each around one probe), G at
+    night 2: nothing applies, M neither, and the step says why."""
+    x, m, g = ("sha256:" + c * 64 for c in "789")
+    entry = _entry(seen=((D1, T0 - 10 * DAY),))
+    entry = replace(entry, seen=(Seen(D1, T0 - 10 * DAY, T0 - 3 * DAY), Seen(x, T0 - 2 * DAY, T0 - 2 * DAY),
+                                 Seen(m, T0 - DAY, T0 - DAY)))
+    _, steps = _plan(_ledger(db=entry), probed=g)
+    (step,) = steps
+    assert step.kind is StepKind.SOAKING and step.digest == g and to_apply(steps) == {}
+    assert step.warning.startswith(f"the tag moved on before {m} finished its cooldown; "
+                                   f"nothing applied")
+    # Still named a cooldown later: it stayed published, and applies.
+    _, steps = _plan(_ledger(db=entry), probed=m)
+    assert to_apply(steps) == {"db": (m, "cooldown")} and steps[0].warning is None
+
+
+def test_a_tag_that_moves_every_night_applies_nothing_and_says_so() -> None:
+    ledger = _ledger(db=_entry(seen=((D1, T0 - 10 * DAY),)))
+    for night, digest in enumerate("sha256:" + c * 64 for c in "456789"):
+        ledger, steps = _plan(ledger, now=T0 + night * DAY, probed=digest)
+        assert to_apply(steps) == {}
+        if night:
+            assert "nothing applied (to take this tag's digests: trust the publisher's " \
+                   "signature" in steps[0].warning
+
+
+def test_a_weekly_tag_applies_after_its_cooldown() -> None:
+    ledger = _ledger(db=_entry(seen=((D1, T0 - 10 * DAY),)))
+    ledger, steps = _plan(ledger, now=T0, probed=D2)
+    assert steps[0].kind is StepKind.SOAKING
+    ledger, steps = _plan(ledger, now=T0 + DAY, probed=D2)
+    assert to_apply(steps) == {"db": (D2, "cooldown")}
+
+def test_a_one_off_blip_is_told_once_then_silent() -> None:
+    """Approved D1; the tag names D2 for one probe. Back on D1: never told.
+    On to a stable G instead: told the night D2's window ended, then silent."""
+    g = "sha256:" + "7" * 64
+    for after, told in ((D1, set()), (g, {1})):
+        ledger = _ledger(db=_entry(seen=((D1, T0 - 10 * DAY),)))
+        warned = set()
+        for night in (0, 1, 2, 30):
+            probed = D2 if night == 0 else after
+            ledger, steps = _plan(ledger, now=T0 + night * DAY, probed=probed)
+            if steps[0].warning and "moved on before" in steps[0].warning:
+                warned.add(night)
+        assert warned == told, after
+
+
+def test_plan_bases_applies_a_base_still_named_and_not_one_moved_on_from() -> None:
+    """The base path judges like plan_target: tonight's probe is observed
+    (last_seen) before eligibility, so a base still named applies; one the
+    tag moved on from does not, and says so."""
+    from boxmunge.supply_chain.gate import plan_bases
+    base = replace(_entry(), ref="python:3.13", repository="docker.io/library/python",
+                   image_id=None, seen=(Seen(D1, T0 - 10 * DAY, T0 - 10 * DAY),))
+    ledger = Ledger("myapp", {}, {"web": {"python:3.13": base}})
+    kw = dict(hours=24, held=lambda s: None, verified=unsigned)
+    ledger, steps = plan_bases(ledger, now=T0, probe=lambda r: D2, **kw)
+    assert steps[0].kind is StepKind.SOAKING
+    _, steps = plan_bases(ledger, now=T0 + DAY, probe=lambda r: D2, **kw)
+    assert (steps[0].kind, steps[0].digest) == (StepKind.APPLY, D2)
+    _, steps = plan_bases(ledger, now=T0 + DAY, probe=lambda r: D3, **kw)
+    assert steps[0].kind is StepKind.SOAKING and steps[0].digest == D3
+    assert "moved on before" in steps[0].warning
