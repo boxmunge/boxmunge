@@ -816,7 +816,7 @@ tier too, in the `supply_chain.summary` action. The tier is derived from the dig
 | Tier | Meaning |
 |---|---|
 | `verified` | The approved digest passed the signature check of a publisher the box trusts for it (the shipped baseline, a host trust or the project's), named with the trust's decision id. |
-| `pinned` | The digest changes only by a decision: a pin, the project's manual update stance, a digest written in compose.yml, or `container_updates.enabled: false`. A newer digest shows as pending, and the why says which hold applies (`pinned` or `manual update stance`). `cooldown_hours: 0` does not change it. |
+| `pinned` | The digest changes only by a decision: a pin, the project's manual update stance, a digest written in compose.yml, or `container_updates.enabled: false`. A newer digest shows as soaking, then as pending once soaked, and the why says which hold applies (`pinned` or `manual update stance`). `cooldown_hours: 0` does not change it. |
 | `cooldown` | A new digest waits `security.cooldown_hours` after this box first sees it, then the nightly container-update applies it. |
 | `built` | The box builds the image (a `build:` service, or one autofix patched). Not a problem: each base shows its own tier, and the counts include the bases by tier. |
 | `untrusted` | Nothing protects the next change: the service is not yet identified (no approved digest recorded), its digest drifted, the operator skipped the cooldown or accepted a drift, or `cooldown_hours` is 0 for a service the cooldown would otherwise protect. |
@@ -1063,10 +1063,10 @@ the store, the next start of its service is refused and names the redeploy, whic
 explicit deploy, resolves each base afresh rather than waiting out the cooldown.
 
 One build resolves each `FROM` ref once, so a ref two build services share moves only when both
-move to the same digest: a pin on one holds it back for both, and the push says so. A pinned
-build service's moved base is listed as pending (`pending (pinned)`), and so is every build
-service's under `security.update_stance: manual` (`pending (manual update stance)`); nothing is
-rebuilt for it. `container_updates.enabled: false` (in
+move to the same digest: one whose new digest is still soaking holds it back for both, and the
+push says so. Only `security.update_stance: manual` holds a base: every build service's moved
+base is then listed as pending (`pending (manual update stance)`), and nothing is rebuilt for
+it. `supply-chain pin` holds registry services only; it refuses a build service. `container_updates.enabled: false` (in
 `boxmunge.yml`, or a project's manifest) turns the rebuild off with the rest of
 container-update; a dry run (`container-update --dry-run`) does not judge bases.
 
@@ -1282,7 +1282,7 @@ A log file or archive that is a symlink, a FIFO or a file with a second hard lin
 
 ### The action audit log
 
-Every call through the action API that changes something is recorded in `/opt/boxmunge/logs/audit.jsonl`, one JSON object per line: who asked, which action, its parameters (secrets redacted) and the outcome. Refusals are recorded too. The file belongs to `deploy`, mode 0640, and carries the filesystem's append-only attribute (`chattr +a`, shown by `lsattr`): every writer can add lines, but nobody, `deploy` included, can truncate, rewrite, rename or delete it. Only root can set or clear the attribute. The installer sets it (`boxmunge-server _audit-seal`, as root), creating the file if it is missing; `_audit-seal` also seals the archive of a rotation that stopped before sealing it (see below). If the log cannot be written, the call is refused with `unavailable` and nothing runs; no writer ever recreates a missing log.
+Every call through the action API that changes something is recorded in `/opt/boxmunge/logs/audit.jsonl`, one JSON object per line: who asked, which action, its parameters (secrets redacted) and the outcome. Refusals are recorded too. The file belongs to `deploy`, mode 0640, and carries the filesystem's append-only attribute (`chattr +a`, shown by `lsattr`): every writer can add lines, but no file operation by `deploy` or any other non-root user can truncate, rewrite, rename or delete it. Only root can set or clear the attribute. That stops casual or accidental tampering and makes tampering without root show (the `audit-log` health check below); it does not stop a deliberate takeover of `deploy`, which is in the root-equivalent `docker` group and can reach root through Docker, clear the attribute and rewrite the log (SECURITY.md, "The audit log is append-only"). The installer sets it (`boxmunge-server _audit-seal`, as root), creating the file if it is missing; `_audit-seal` also seals the archive of a rotation that stopped before sealing it (see below). If the log cannot be written, the call is refused with `unavailable` and nothing runs; no writer ever recreates a missing log.
 
 `boxmunge-audit-rotate.timer` rotates it at 00:15 on the 1st of each month (a month missed while the box was off is rotated at the next boot). As root, it clears the attribute, moves the log to `audit.jsonl.YYYY-MM-DD`, sets the attribute on that archive, starts a new sealed log and deletes archives beyond the newest 12 (only archives it made count: see below), clearing each one's attribute first. An empty log is left alone. While the log is moved aside, root's marker `upgrade-root/audit-rotating` says so, and `health` warns "rotation in progress" instead of reporting the log missing (a marker older than 10 minutes, left by a rotation that was killed, is ignored). A step that fails is logged and alerted at high priority, naming the step and its fix: usually `sudo boxmunge-server _audit-seal`; for an archive name that is already taken, moving that archive aside, after which `sudo systemctl start boxmunge-audit-rotate.service` runs the rotation again.
 

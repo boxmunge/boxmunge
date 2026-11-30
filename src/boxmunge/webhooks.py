@@ -57,6 +57,17 @@ _MALFORMED = ("its url setting is malformed; correct 'url' of the entry in "
               "'webhooks' in the host config")
 
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """A webhook is never redirected: a 3xx is a failed delivery, so a
+    receiver cannot make this box send requests to a URL of its choosing."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirects)
+
+
 def _url_host(url: str) -> str:
     """Scheme and host only: webhook URL paths, queries and userinfo often
     carry secret tokens. Parsing a malformed URL can raise, and a host that
@@ -105,7 +116,7 @@ def fire_webhook(event: str, project: str, config: dict[str, Any],
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(request, timeout=_POST_TIMEOUT_SEC):
+            with _OPENER.open(request, timeout=_POST_TIMEOUT_SEC):
                 pass
         except Exception as e:  # noqa: BLE001 — best-effort delivery, logged by caller
             failures.append(_describe(url, e))

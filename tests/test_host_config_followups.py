@@ -46,7 +46,7 @@ def _fired(paths: BoxPaths, event: str = "deploy") -> list[str]:
         urls.append(request.full_url)
         return _Response()
 
-    with patch("boxmunge.webhooks.urllib.request.urlopen", urlopen):
+    with patch("boxmunge.webhooks._OPENER.open", urlopen):
         thread = webhook_safe(event, "shop", paths)
         if thread is not None:
             thread.join()
