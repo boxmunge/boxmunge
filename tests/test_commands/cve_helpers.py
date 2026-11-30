@@ -57,8 +57,9 @@ def fresh_kev(monkeypatch, *cves: str):
     return kev
 
 
-def scan_result(ref: str, findings=()) -> ScanResult:
-    return ScanResult(ref, tuple(findings), datetime.now(timezone.utc), None)
+def scan_result(ref: str, findings=(), *, at: datetime | None = None) -> ScanResult:
+    """A Trivy result for ``ref``, scanned ``at`` (default: the wall clock)."""
+    return ScanResult(ref, tuple(findings), at or datetime.now(timezone.utc), None)
 
 
 def write_project(
