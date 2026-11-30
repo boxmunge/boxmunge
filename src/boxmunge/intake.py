@@ -88,6 +88,23 @@ def extract_candidate(bundle_path: Path, workspace: Path) -> Path:
     return tree
 
 
+def cooldown_floor_check(paths: BoxPaths, manifest: dict[str, Any]) -> None:
+    """Refuse (IntakeError) a manifest whose security.cooldown_hours is
+    below the host's: a project may only lengthen the cooldown. The host
+    config is read only when the manifest sets one."""
+    if (manifest.get("security") or {}).get("cooldown_hours") is None:
+        return
+    from boxmunge.config import ConfigError, load_config
+    from boxmunge.supply_chain.settings import cooldown_floor_refusal
+    try:
+        config = load_config(paths, reads=("security.cooldown_hours",))
+    except ConfigError as e:
+        raise IntakeError(f"cannot check security.cooldown_hours against the host's: {e}") from e
+    refusal = cooldown_floor_refusal(manifest, config, paths.config_file)
+    if refusal:
+        raise IntakeError(refusal)
+
+
 def validate_release_tree(
     tree: Path, project_name: str, paths: BoxPaths, component: str,
     *, lenient_values: bool = False,
@@ -119,6 +136,10 @@ def validate_release_tree(
         raise IntakeError(f"Manifest validation failed:\n{detail}")
     for w in warnings:
         print(f"  WARN: {w}")
+    # A start or rollback of an installed release is not refused for it: the
+    # host's cooldown applies, and the views warn (supply_chain.settings).
+    if not lenient_values:
+        cooldown_floor_check(paths, written)
     try:
         manifest = at_current_schema(written, manifest_path)
     except ManifestError as e:

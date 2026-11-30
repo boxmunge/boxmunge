@@ -120,6 +120,9 @@ def test_project_updates_off_and_cooldown_zero(box) -> None:
     manifest = yaml.safe_load(manifest_path.read_text())
     manifest["security"]["cooldown_hours"] = 0
     manifest_path.write_text(yaml.safe_dump(manifest))
+    # A project cannot lower the host's cooldown (SHELL-03): still cooldown.
+    assert project_view(box, "shop", NOW)["services"][0]["tier"] == "cooldown"
+    box.config_file.write_text(box.config_file.read_text() + "security: {cooldown_hours: 0}\n")
     assert project_view(box, "shop", NOW)["services"][0]["tier"] == "untrusted"
     manifest["container_updates"] = {"enabled": False}
     manifest_path.write_text(yaml.safe_dump(manifest))

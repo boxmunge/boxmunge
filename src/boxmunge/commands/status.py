@@ -24,7 +24,8 @@ from boxmunge.staged_release import SlotError, load_slot
 from boxmunge.state import StateError, read_state
 from boxmunge.config import ConfigError
 from boxmunge.supply_chain.views import (
-    FleetDrift, load_supply_chain_config, project_rows, target_json, tier_counts,
+    FleetDrift, cooldown_warning, load_supply_chain_config, project_rows, target_json,
+    tier_counts,
 )
 from boxmunge.supply_chain.views_text import status_cell
 
@@ -75,6 +76,8 @@ class StatusSnapshot:
     projects_dir_exists: bool
     rows: list[dict[str, Any]] = field(default_factory=list)
     failures: list[tuple[str, Exception]] = field(default_factory=list)
+    # Settings a project's manifest sets that are ignored (views.cooldown_warning).
+    warnings: list[str] = field(default_factory=list)
 
 
 def _row(name: str, state: str, *, last_check: str | None = None,
@@ -139,7 +142,11 @@ def collect_status(paths: BoxPaths) -> StatusSnapshot:
         try:
             if classify(name, paths) is Inventory.DAMAGED:
                 raise ManifestError(damaged_detail(name))
-            snapshot.rows.append(_project_row(name, paths, supply_chain))
+            row = _project_row(name, paths, supply_chain)
+            snapshot.rows.append(row)
+            if supply_chain.config is not None and row["supply_chain_error"] is None:
+                warning = cooldown_warning(paths, name, supply_chain.config)
+                snapshot.warnings.extend([warning] if warning else [])
         except PROJECT_INPUT_ERRORS as e:
             snapshot.failures.append((name, e))
             snapshot.rows.append(_row(name, "error", error=f"{name}: {e}"))
@@ -226,6 +233,8 @@ def run_status(paths: BoxPaths, as_json: bool = False) -> int:
 
     for name, error in snapshot.failures:
         report_project_failure("status", name, error, paths)
+    for warning in snapshot.warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
 
     rows = display_rows(snapshot.rows)
     if as_json:
