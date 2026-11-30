@@ -222,8 +222,12 @@ upgrade_to() {
         [[ "$FETCH_STEP" != bundle_extract ]] || extract_failed "$version" "$FETCH_ERROR"
         [[ "$FETCH_STEP" != cosign_verify ]] || cosign_verify_failed "$version" "$from_version"
         case "$FETCH_STEP" in
-            bundle_download|checksum_download|signature_download|certificate_download)
-                download_failed "$version" ;;
+            bundle_download|checksum_download) download_failed "$version" ;;
+            # The bundle and SHA256SUMS are there, the signature is not: the
+            # release exists and is defective, so it counts as a refusal.
+            signature_download|certificate_download)
+                COSIGN_REASON="$FETCH_ERROR"
+                cosign_verify_failed "$version" "$from_version" ;;
         esac
         preflight_fail "$version" "$from_version" "preflight_failed: $FETCH_STEP" "$FETCH_ERROR"
     fi

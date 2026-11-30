@@ -21,7 +21,9 @@ stub() {  # stub <path> <bash body>
 }
 stub "$FIXTURE/bin/python3" "if [[ \"\$1 \$2\" == '-m venv' ]]; then mkdir -p \"\$3\"; cp -R '$FIXTURE/venv/bin' \"\$3/\"; exit 0; fi
 exec '$REAL_PYTHON3' \"\$@\""
-stub "$FIXTURE/bin/curl" 'echo "curl ${@: -1}" >> "$BOXMUNGE_ROOT/calls"; cp "$RELEASE/$(basename "${@: -1}")" "$3"'
+stub "$FIXTURE/bin/curl" 'echo "curl ${@: -1}" >> "$BOXMUNGE_ROOT/calls"
+[[ -z "${NO_SIG:-}" || "$(basename "${@: -1}")" != SHA256SUMS.sig ]] || exit 22
+cp "$RELEASE/$(basename "${@: -1}")" "$3"'
 # cosign: records its arguments; verifies only the identity of SIGNED_TAG
 # (the tag whose release workflow signed the files served), by default the
 # tag of the release asked for.
@@ -81,12 +83,27 @@ esac >> "$BOXMUNGE_ROOT/calls"'
 calls() { cat "$BOXMUNGE_ROOT/calls"; }
 blocklisted() { grep -q "^blocklist " "$BOXMUNGE_ROOT/calls"; }
 reported() { grep -q "^report " "$BOXMUNGE_ROOT/calls"; }
+DL_FAILURES_REL="upgrade-root/download-failures.json"
 count_of() {
     python3 -c 'import json, os, sys
 p = sys.argv[1]
-print(json.load(open(p)).get(sys.argv[2], 0) if os.path.exists(p) else 0)' \
-        "$BOXMUNGE_ROOT/upgrade-root/download-failures.json" "$1"
+print(json.load(open(p)).get(sys.argv[2], {}).get("count", 0) if os.path.exists(p) else 0)' \
+        "$BOXMUNGE_ROOT/$DL_FAILURES_REL" "$1"
 }
+# seed_failure <version> <count> <seconds since the first> <since the last> <since the alert>
+seed_failure() {
+    [[ -d "$BOXMUNGE_ROOT/upgrade-root" ]] || mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
+    python3 - "$BOXMUNGE_ROOT/$DL_FAILURES_REL" "$@" <<'PY'
+import json, os, sys, time
+path, version, count, since, last, alerted = sys.argv[1:]
+now = int(time.time())
+doc = json.load(open(path)) if os.path.exists(path) else {}
+doc[version] = {"count": int(count), "since": now - int(since), "last": now - int(last),
+                "alerted": now - int(alerted)}
+json.dump(doc, open(path, "w"))
+PY
+}
+alerted() { grep -q "^alert title=boxmunge upgrade failed msg=Could not download release $1" "$BOXMUNGE_ROOT/calls"; }
 
 # --- the exact identity of the requested release --------------------------------
 
@@ -107,7 +124,8 @@ drop_root
 
 # --- a version that is no release is refused before any download ---------------
 
-for v in 1.6.0-foo 1.6.0-rc.0 1.6.0-rc1 1.6.0rc1 1.6.0-rc.1.1 1.6.0+abc v1.6.0; do
+for v in 1.6.0-foo 1.6.0-rc.0 1.6.0-rc1 1.6.0rc1 1.6.0-rc.1.1 1.6.0+abc v1.6.0 01.6.0 1.06.0 \
+        1.6.00 1.6.0-rc.01 123456.0.0; do
     box 1.4.0
     for verb in target force-target; do
         run_shim "$verb" "$v"
@@ -131,16 +149,47 @@ for n in 1 2 3; do
     expect 1 "1.7.0 not blocklisted" "download failure $n fails the upgrade"
     ! blocklisted && ! reported && pass "download failure $n is neither blocklisted nor reported" \
         || fail "calls: $(calls)"
-    grep -q "^alert title=boxmunge upgrade failed msg=Could not download release 1.7.0 (bundle_download, $n times in a row)" \
-        "$BOXMUNGE_ROOT/calls" && pass "download failure $n is alerted with its count" || fail "calls: $(calls)"
+    if [[ "$n" == 1 ]]; then
+        alerted "1.7.0 (bundle_download, 1 times in a row, failing for 0h)" \
+            && pass "the first download failure is alerted" || fail "calls: $(calls)"
+    else
+        ! alerted 1.7.0 && pass "download failure $n within the day is not alerted again" \
+            || fail "calls: $(calls)"
+    fi
 done
 [[ "$(count_of 1.7.0)" == 3 ]] && pass "the failures are counted" || fail "count: $(count_of 1.7.0)"
 [[ ! -e "$BOXMUNGE_ROOT/env-b" ]] && pass "the standby is dropped" || fail "standby left"
 drop_root
 
+# A day after the last alert it is said again, with how long it has failed;
+# a version with no failure for 30 days is forgotten.
 box 1.4.0
-mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
-echo '{"1.6.0-rc.1": 2}' > "$BOXMUNGE_ROOT/upgrade-root/download-failures.json"
+seed_failure 1.7.0 5 $((50 * 3600)) 3600 $((25 * 3600))
+seed_failure 1.6.9 2 $((40 * 86400)) $((31 * 86400)) $((31 * 86400))
+run_shim run 1.7.0 https://example.invalid/ignored security
+alerted "1.7.0 (bundle_download, 6 times in a row, failing for 50h)" \
+    && pass "a failure a day after the last alert is alerted, saying how long" || fail "calls: $(calls)"
+[[ "$(count_of 1.6.9)" == 0 && "$(count_of 1.7.0)" == 6 ]] \
+    && pass "an entry with no failure for 30 days is pruned" || fail "$(cat "$BOXMUNGE_ROOT/$DL_FAILURES_REL")"
+drop_root
+
+# --- a release that is there without its signature: defective ------------------
+
+box 1.4.0
+RC=0; OUT="$(NO_SIG=1 bash "$SHIM" run 1.5.0 https://example.invalid/ignored security 2>&1)" || RC=$?
+expect 1 "1.5.0 not blocklisted" "a missing signature is first a counted refusal"
+grep -q "^alert title=boxmunge upgrade failed msg=Cosign could not verify the signature of 1.5.0" \
+    "$BOXMUNGE_ROOT/calls" && ! blocklisted && pass "it is alerted as a signature refusal" \
+    || fail "calls: $(calls)"
+: > "$BOXMUNGE_ROOT/calls"
+RC=0; OUT="$(NO_SIG=1 bash "$SHIM" run 1.5.0 https://example.invalid/ignored security 2>&1)" || RC=$?
+expect 1 "blocklisting 1.5.0" "a second missing signature blocklists the defective release"
+blocklisted && reported && pass "the defective release is blocklisted and reported" || fail "calls: $(calls)"
+[[ "$(count_of 1.5.0)" == 0 ]] && pass "it is not a download failure" || fail "count: $(count_of 1.5.0)"
+drop_root
+
+box 1.4.0
+seed_failure 1.6.0-rc.1 2 7200 3600 7200
 run_shim target 1.6.0-rc.1
 expect 0 "probation started" "a verified download installs"
 [[ "$(count_of 1.6.0-rc.1)" == 0 ]] && pass "a verified download clears its count" || fail "count: $(count_of 1.6.0-rc.1)"

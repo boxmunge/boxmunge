@@ -460,8 +460,11 @@ The shim verifies a signature against the exact identity of the tag of the versi
 downloads anything. A signature from another release (another release's `SHA256SUMS`, and so
 its `upgrade-notes.json`, served under this release's name) does not verify. A bundle or
 `SHA256SUMS` that cannot be downloaded, for example a 404 for a release not published yet, is
-counted and alerted on every attempt but never blocklisted or reported, so it installs once it
-is published.
+never blocklisted or reported, so it installs once it is published: it is counted and logged,
+alerted on the first failure and then at most once a day (saying how long it has failed), and
+forgotten after 30 days without a failure. A release whose bundle downloads but whose signature
+or certificate does not is defective, and is treated as a refused signature (the second time in
+a row blocklists and reports it).
 
 pyproject.toml and package metadata say `0.12.0rc1`; tags, bundles, `config/version`, the shim
 and upgrade notes say `0.12.0-rc.1`. `src/boxmunge/release_version.py` is the only mapping

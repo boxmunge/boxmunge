@@ -20,7 +20,8 @@
 # vX.Y.Z alone, so they refuse a candidate's signature.
 COSIGN_CERT_IDENTITY_REGEXP='^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
 # What a release a box installs is named: X.Y.Z, or X.Y.Z-rc.N (rc.1 up).
-RELEASE_RE='^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
+# The grammar of src/boxmunge/release_version.py: no leading zeros, bounded.
+RELEASE_RE='^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(-rc\.[1-9][0-9]{0,3})?$'
 COSIGN_IDENTITY_PREFIX='https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v'
 COSIGN_OIDC_ISSUER='https://token.actions.githubusercontent.com'
 
@@ -197,18 +198,20 @@ cosign_verify_failed() {
 # be published yet (a 404: a version-check service listing it too early),
 # or the network failed. So it is never blocklisted or reported to the fleet
 # service, however often it repeats (a blocklisted release would stay
-# uninstallable once it is published); each failure is counted, logged and
-# alerted, and auto-update retries it. A verified download clears the count.
+# uninstallable once it is published); each failure is counted and logged,
+# alerted the first time and then at most once a day (download_failures), and
+# auto-update retries it. A verified download clears the record.
+# (A missing signature or certificate of a release whose bundle downloaded is
+# a defective release: upgrade_to sends that to cosign_verify_failed.)
 download_failed() {
-    local version="$1" count
-    count=$(( $(download_failures "$version") + 1 ))
-    download_failures "$version" "$count"
-    log "$FETCH_ERROR ($FETCH_STEP; $count times in a row); $version not blocklisted: auto-update retries it"
+    local version="$1" count hours alert
+    read -r count hours alert <<<"$(download_failures "$version" record)"
+    log "$FETCH_ERROR ($FETCH_STEP; $count times in a row, failing for ${hours}h); $version not blocklisted: auto-update retries it"
     remove_slot "$(standby_slot)"
     bm_log warn upgrade "download of $version failed (not blocklisted): $FETCH_ERROR" \
-        "{\"version\": \"$version\", \"step\": \"$FETCH_STEP\", \"failures\": $count}"
-    send_notification "boxmunge upgrade failed" \
-        "Could not download release $version ($FETCH_STEP, $count times in a row): it may not be published yet, or the network failed. Not blocklisted; auto-update retries it. $FETCH_ERROR"
+        "{\"version\": \"$version\", \"step\": \"$FETCH_STEP\", \"failures\": $count, \"hours\": $hours}"
+    [[ "$alert" != 1 ]] || send_notification "boxmunge upgrade failed" \
+        "Could not download release $version ($FETCH_STEP, $count times in a row, failing for ${hours}h): it may not be published yet, or the network failed. Not blocklisted; auto-update retries it, and this alert repeats at most once a day. $FETCH_ERROR"
     exit 1
 }
 
@@ -272,7 +275,7 @@ fetch_release() {
     local out
     out="$(tar xzf "$dir/$bundle" -C "$dir" 2>&1)" \
         || { fetch_failed bundle_extract "Failed to extract the verified bundle in $dir: $out"; return 1; }
-    [[ "$mode" == readonly ]] || download_failures "$version" 0
+    [[ "$mode" == readonly ]] || download_failures "$version" clear
 }
 
 # fetch_signed_sums <version> <dir> [readonly]: download release <version>'s

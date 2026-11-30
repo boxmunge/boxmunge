@@ -339,6 +339,26 @@ class TestSigningIdentity:
             r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$")
 
 
+RELEASE_SAMPLES = ["0.12.0", "0.0.0", "10.20.30", "0.12.0-rc.1", "1.0.0-rc.9999",
+                   "99999.99999.99999", "01.2.3", "1.02.3", "1.2.03", "1.2.3-rc.0",
+                   "1.2.3-rc.01", "1.2.3-rc.10000", "123456.0.0", "1.2.3-rc1", "1.2.3rc1",
+                   "1.2.3-beta.1", "1.2.3-rc.1.1", "1.2.3+b", "v1.2.3", "1.2", ""]
+
+
+@pytest.mark.parametrize("version", RELEASE_SAMPLES)
+def test_the_shim_release_grammar_is_release_versions(version):
+    """The shim's RELEASE_RE (bash) accepts exactly what release_version does."""
+    from boxmunge import release_version
+    shim = subprocess.run([BASH, "-c", f'source "{SHIM_D}/release.sh"; [[ "$1" =~ $RELEASE_RE ]]',
+                           "_", version], capture_output=True).returncode == 0
+    try:
+        release_version.parse(version)
+        python = True
+    except release_version.ReleaseVersionError:
+        python = False
+    assert shim is python
+
+
 def _policy(tmp_path: Path, version: str, mode: str, installed: str) -> subprocess.CompletedProcess:
     (tmp_path / "version").write_text(installed + "\n")
     script = (f'log() {{ :; }}; die() {{ echo "FATAL: $*" >&2; exit 1; }}; '

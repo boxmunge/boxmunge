@@ -203,14 +203,64 @@ add_to_blocklist(BoxPaths(), os.environ['BM_VERSION'], os.environ['BM_REASON'])
 #                                      install (a network blip, a full disk)
 #   cosign_failures <version> [<count>]  cosign refused its signature (an
 #                                      unreachable Sigstore looks the same)
-#   download_failures <version> [<count>]  its bundle or signed SHA256SUMS
-#                                      could not be downloaded (counted for
-#                                      the alert only: never blocklisted)
 # Each prints the count, or sets it (0 forgets it).
 interruptions() { failure_count "$INTERRUPTED_FILE" "$@"; }
 pip_failures() { failure_count "$PIP_FAILURES_FILE" "$@"; }
 cosign_failures() { failure_count "$COSIGN_FAILURES_FILE" "$@"; }
-download_failures() { failure_count "$DOWNLOAD_FAILURES_FILE" "$@"; }
+
+# download_failures <version> record|clear: failed downloads of a release's
+# bundle or SHA256SUMS (download_failed), never blocklisted, so only the alert
+# is throttled: record counts one and prints "<count> <hours failing> <alert>"
+# (alert 1 on the first failure, then at most once a day per version); clear
+# forgets the version. Entries with no failure for DOWNLOAD_FAILURES_KEEP_DAYS
+# are pruned on every call. Root-only, like failure_count's files.
+DOWNLOAD_FAILURES_KEEP_DAYS=30
+download_failures() {
+    refuse_symlink "$UPGRADE_ROOT_DIR"
+    refuse_symlink "$DOWNLOAD_FAILURES_FILE"
+    [[ -d "$UPGRADE_ROOT_DIR" ]] || mkdir -m 0700 "$UPGRADE_ROOT_DIR"
+    BM_VERSION="$1" BM_ACTION="$2" BM_FILE="$DOWNLOAD_FAILURES_FILE" BM_SEMVER_RE="$SEMVER_RE" \
+        BM_KEEP_DAYS="$DOWNLOAD_FAILURES_KEEP_DAYS" python3 - <<'PYDL' \
+        || die "$DOWNLOAD_FAILURES_FILE is malformed; inspect it and repair or remove it"
+import json, os, re, sys, tempfile, time
+path, version, action = os.environ["BM_FILE"], os.environ["BM_VERSION"], os.environ["BM_ACTION"]
+now, day = int(time.time()), 86400
+entries = {}
+if os.path.exists(path):
+    with open(path) as f:
+        entries = json.load(f)
+pattern = re.compile(os.environ["BM_SEMVER_RE"])
+fields = {"count", "since", "last", "alerted"}
+if not isinstance(entries, dict) or not all(
+        isinstance(k, str) and pattern.fullmatch(k) and isinstance(v, dict) and set(v) == fields
+        and all(type(v[x]) is int for x in fields) for k, v in entries.items()):
+    sys.exit(f"{os.path.basename(path)} is not an object of semver version -> {sorted(fields)}")
+entries = {k: v for k, v in entries.items()
+           if now - v["last"] < int(os.environ["BM_KEEP_DAYS"]) * day}
+if action == "clear":
+    entries.pop(version, None)
+elif action == "record":
+    e = entries.setdefault(version, {"count": 0, "since": now, "last": now, "alerted": 0})
+    e["count"] += 1
+    e["last"] = now
+    alert = e["alerted"] == 0 or now - e["alerted"] >= day
+    if alert:
+        e["alerted"] = now
+    print(e["count"], (now - e["since"]) // 3600, int(alert))
+else:
+    sys.exit(f"download_failures: unknown action {action!r}")
+directory = os.path.dirname(path)
+fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(path)}.")
+with os.fdopen(fd, "w") as f:
+    json.dump(entries, f)
+    f.flush()
+    os.fsync(f.fileno())
+os.replace(tmp, path)
+dir_fd = os.open(directory, os.O_RDONLY)
+os.fsync(dir_fd)
+os.close(dir_fd)
+PYDL
+}
 
 # failure_count <file> <version> [<count>]: the counts behind the above. Kept
 # in a root-only directory, not deploy-writable upgrade-state/, so deploy
