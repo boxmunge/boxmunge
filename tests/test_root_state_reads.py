@@ -342,6 +342,11 @@ READERS = [
            {start_alerts.hashlib.sha256(b"r").hexdigest()[:16]: ISO},
            lambda p: start_alerts.alerted_recently(p, P, "r", NOW),
            dangling=lambda o, _p: o == ("value", False)),
+    # forget drops an episode's record; one it cannot read has nothing to drop.
+    Reader("start_alerts forget", lambda p: p.state / "start-refused" / f"{P}.json",
+           {start_alerts.hashlib.sha256(b"r").hexdigest()[:16]: ISO},
+           lambda p: start_alerts.forget(p, P, "r"),
+           dangling=lambda o, _p: o == ("value", False)),
     Reader("project_alerts", lambda p: alert_state(p, P, "production-down"), {"key": {"k": 1}},
            _alerted, dangling=lambda o, p: _logged_unreadable(o, p, True)),
     # Text, one name per line. A dangling link must not read as "no registry

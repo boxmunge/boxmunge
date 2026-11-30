@@ -59,18 +59,21 @@ def record(paths: BoxPaths, project_name: str, reason: str, now: datetime) -> No
     atomic_write_text(path, json.dumps(doc) + "\n")
 
 
-def forget(paths: BoxPaths, project_name: str, reason: str) -> None:
+def forget(paths: BoxPaths, project_name: str, reason: str) -> bool:
     """Drop `reason`'s record: the next alert for it goes out at once (an
-    episode that ended)."""
+    episode that ended). True when there was one to drop; a record that
+    cannot be read (a link is not followed) has none."""
     path = record_path(paths, project_name)
     key = hashlib.sha256(reason.encode()).hexdigest()[:16]
     try:
         doc = json.loads(read_text_nofollow(path))
     except (OSError, ValueError):
-        return
-    if isinstance(doc, dict) and key in doc:
-        del doc[key]
-        atomic_write_text(path, json.dumps(doc) + "\n")
+        return False
+    if not isinstance(doc, dict) or key not in doc:
+        return False
+    del doc[key]
+    atomic_write_text(path, json.dumps(doc) + "\n")
+    return True
 
 
 def record_or_warn(paths: BoxPaths, project_name: str, reason: str, now: datetime,
