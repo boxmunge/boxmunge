@@ -7,8 +7,10 @@ an agent may run them (spec decision 7): a pin only holds a service, and
 approve applies only a digest that already cleared the cooldown, so
 neither weakens it. supply_chain.skip_cooldown and accept_drift
 (supply_chain.decide_govern) weaken it, so they are govern and not
-agent_allowed: never an MCP tool, refused to an agent, and refused in the
-deploy shell (shell.operator_only_reason), so the operator runs them as
+agent_allowed: never an MCP tool and refused to an agent. They are also
+supervisor_only: an operator through the deploy shell ("ssh") is refused
+too, by invoke and again by the job worker, and the deploy shell refuses
+their forms early (shell.operator_only_reason). The operator runs them as
 the supervisor account. The principal is the decision's actor.
 """
 from __future__ import annotations
@@ -72,7 +74,7 @@ def _reason_check(params: dict[str, Any]) -> str | None:
 def _skip_cooldown(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     run_core("supply-chain", lambda: skip_cooldown_locked(
         ctx.paths, params["project"], params.get("service"), params["reason"],
-        ctx.principal.id))
+        ctx.principal.id, params.get("digest")))
     return {}
 
 
@@ -83,15 +85,23 @@ def _accept_drift(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     return {}
 
 
-def _govern_job(name: str, summary: str, service: str, reason: str,
-                handler: Handler) -> Action:
-    """A govern decision run as a job under the project lock, closed to agents."""
+def _skip_check(params: dict[str, Any]) -> str | None:
+    if "digest" in params and "service" not in params:
+        return "digest names one service's digest: give service too"
+    return _reason_check(params)
+
+
+def _govern_job(name: str, summary: str, service: str, reason: str, handler: Handler,
+                *, extra: dict[str, dict[str, Any]] | None = None,
+                check=_reason_check) -> Action:
+    """A govern decision run as a job under the project lock, closed to agents
+    and to the deploy shell's operator: only the supervisor account runs it."""
     params = {"service": {**SERVICE, "description": service},
-              "reason": {**REASON, "description": reason}}
+              "reason": {**REASON, "description": reason}, **(extra or {})}
     return Action(name=name, tier=Tier.GOVERN, summary=summary,
                   params=obj({"project": PROJECT, **params}, optional=tuple(params)),
                   result=NO_RESULT, handler=handler, locks=("project",), job=True,
-                  cli="supply-chain", param_check=_reason_check)
+                  cli="supply-chain", param_check=check, supervisor_only=True)
 
 
 ACTIONS = (
@@ -122,7 +132,10 @@ ACTIONS = (
         "on a quarantined project approve it unstarted for security resume "
         "(supply-chain skip-cooldown, operator-only).",
         "Skip only this service's cooldown.", "Why the cooldown is skipped; recorded.",
-        _skip_cooldown),
+        _skip_cooldown, check=_skip_check, extra={"digest": {
+            "type": "string", "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "Apply only if the digest the cooldown holds for the service is "
+                           "this one (a compare-and-set against what was shown)."}}),
     _govern_job(
         "supply_chain.accept_drift",
         "Approve the digest a drifted service runs now, or every drifted service's, as "

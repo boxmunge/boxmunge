@@ -4,8 +4,9 @@
 A quarantined project gets no unattended change: container-update leaves
 it alone. So a newer digest of one of its registry services (possibly the
 fix) waits for the operator's `skip-cooldown`, then `security resume`.
-That holds both while it soaks and after its cooldown has cleared.
-cooldown_notes names each such digest and when its cooldown clears. It
+That holds both while it soaks and after its cooldown has cleared:
+skip-cooldown without a service takes them all. cooldown_notes names each
+such digest and when its cooldown clears, or cleared. It
 reads the ledger, the decisions and the settings, so the alert formatter
 stays pure.
 
@@ -16,7 +17,7 @@ updates or the cooldown are off for the project.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from boxmunge.config import load_config
@@ -31,11 +32,17 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class CooldownNote:
-    """`service`'s newer `digest` clears its cooldown at `clears_at` (UTC)."""
+    """`service`'s newer `digest` clears its cooldown at `clears_at` (UTC);
+    `cleared`: that time has passed."""
 
     service: str
     digest: str
     clears_at: datetime
+    cleared: bool
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _config(paths: BoxPaths) -> dict[str, Any]:
@@ -50,12 +57,13 @@ def cooldown_notes(paths: BoxPaths, project: str) -> tuple[CooldownNote, ...]:
     if target is None or target.cooldown_hours == 0:
         return ()
     held = pinned_services(paths, project)
+    now = _now()
     notes = []
     for service, entry in sorted(read_ledger(paths, project).services.items()):
         if service in held or entry.approved is None or entry.approved.how == "compose":
             continue
         newest = max(candidates(entry), key=lambda s: s.first_seen, default=None)
         if newest is not None:
-            notes.append(CooldownNote(service, newest.digest,
-                                      clears_at(newest, target.cooldown_hours)))
+            when = clears_at(newest, target.cooldown_hours)
+            notes.append(CooldownNote(service, newest.digest, when, now >= when))
     return tuple(notes)

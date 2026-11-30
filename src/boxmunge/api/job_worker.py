@@ -47,7 +47,7 @@ from boxmunge.api.job_recovery import advice_text, retry_command
 from boxmunge.api.job_failure import COMPONENT, fail_if_expired
 from boxmunge.api.job_writer import claim, finish, load_for_recovery
 from boxmunge.api.param_tiers import param_tier_refusal
-from boxmunge.api.principal import Principal, Tier, refusal
+from boxmunge.api.principal import Principal, Tier, refusal, supervisor_refusal
 from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import validate
@@ -211,8 +211,9 @@ class _Worker:
             principal = _principal(self._record["principal"])
         except StateError as e:
             return _failed(ErrorCode.FAILED, f"{e} Nothing was run.")
-        why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or \
-            param_tier_refusal(action, params, principal, frozenset(Tier))
+        why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or (
+            supervisor_refusal(principal, self._name, params) if action.supervisor_only
+            else None) or param_tier_refusal(action, params, principal, frozenset(Tier))
         if why is not None:
             return _failed(ErrorCode.FORBIDDEN,
                            f"{principal.id} may no longer make this {self._name} call "

@@ -169,21 +169,25 @@ def _quarantine_hit():
 
 
 def test_quarantine_alert_names_skip_cooldown_and_clear_time() -> None:
-    """Spec decision 5: no automatic bypass, but the alert names the
-    one-command skip, the resume after it, and when the cooldown clears."""
+    """Spec decision 5: no automatic bypass, but the alert names each newer
+    image with when its cooldown clears (or cleared), and the one command
+    that takes them all, then the resume."""
     from boxmunge.cve._alerting_formatters import format_quarantine_alert
     from boxmunge.supply_chain.notes import CooldownNote
 
-    digest = "sha256:" + "b" * 64
-    note = CooldownNote("db", digest, datetime(2026, 12, 4, 0, 10, tzinfo=timezone.utc))
-    alert = format_quarantine_alert("demo", [_quarantine_hit()], (note,))
-    assert ("A newer db image (sha256:bbbbbbbbbbbb) is in cooldown until "
-            "2026-12-04T00:10:00Z; container-update applies nothing to a quarantined "
-            "project, so it waits for the operator either way. To start it now (operator, "
-            "as the supervisor account): boxmunge supply-chain skip-cooldown demo db "
-            "--reason '...', then boxmunge security resume demo (it rescans, and lifts the "
-            "quarantine only if the new image clears it).") in alert.body
-    assert alert.body.endswith("clears it).")
+    at = datetime(2026, 12, 4, 0, 10, tzinfo=timezone.utc)
+    notes = (CooldownNote("cache", "sha256:" + "c" * 64, at, True),
+             CooldownNote("db", "sha256:" + "b" * 64, at, False))
+    alert = format_quarantine_alert("demo", [_quarantine_hit()], notes)
+    assert alert.body.endswith(
+        "Newer images the cooldown holds (container-update applies nothing to a quarantined "
+        "project, so they wait for the operator either way):\n"
+        "- cache: sha256:cccccccccccc, cleared its cooldown at 2026-12-04T00:10:00Z\n"
+        "- db: sha256:bbbbbbbbbbbb, in cooldown until 2026-12-04T00:10:00Z\n"
+        "To start them now (operator, as the supervisor account): sudo boxmunge-server "
+        "supply-chain skip-cooldown demo --reason '...', then boxmunge security resume demo "
+        "(it rescans, and lifts the quarantine only if the new images clear it).")
+    assert alert.body.count("skip-cooldown") == 1
 
 
 def test_quarantine_alert_unchanged_without_notes() -> None:

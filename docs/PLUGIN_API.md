@@ -285,13 +285,21 @@ leaves unclear what to dump) fails, saying which. A blank `reason` on `project.p
 Four govern actions run as jobs the same way, and are not open to agents: `project.recover`
 (`project`; restarts the build the health monitor stopped, as `recover`),
 `project.abandon_install` (`project`; undoes an open install before its hook ran, as
-`prod-deploy --abandon`), `supply_chain.skip_cooldown` (`project`, `service`?, `reason`;
-applies now the digest the first-seen cooldown holds for the service, or for every soaking
-service when omitted, as `supply-chain skip-cooldown`; on a CVE-quarantined project it approves
-the digest without starting it, for `security resume`) and `supply_chain.accept_drift`
-(`project`, `service`?, `reason`; approves the digest a drifted service runs now, or every
-drifted service's when omitted, only when the drift is exactly what container-update
-reported, as `supply-chain accept-drift`). All four return nothing.
+`prod-deploy --abandon`), `supply_chain.skip_cooldown` (`project`, `service`?, `reason`,
+`digest`? (apply only if the digest the cooldown holds for `service` is this one); applies now
+the digest the first-seen cooldown holds for the service, or for every soaking service when
+omitted, as `supply-chain skip-cooldown`; on a CVE-quarantined project it approves the digest
+without starting it, for `security resume`) and `supply_chain.accept_drift` (`project`,
+`service`?, `reason`; approves the digest a drifted service runs now, or every drifted
+service's when omitted, only when the drift is exactly what container-update reported, as
+`supply-chain accept-drift`). All four return nothing.
+
+The two supply-chain ones are also supervisor-only. Only an operator on the supervisor route
+may run them: the supervisor account running `sudo boxmunge-server ...` as root
+(`operator:supervisor`). The deploy user's operator (`operator:ssh`, the deploy shell) is
+refused with `forbidden`, both when the call is made and again when the job worker runs it,
+and the message names the command the supervisor runs:
+`sudo boxmunge-server job run <action> '<params>'`.
 
 Each call will need the operator's fresh approval:
 

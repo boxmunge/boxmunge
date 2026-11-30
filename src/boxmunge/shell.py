@@ -78,6 +78,17 @@ ALLOWED_COMMANDS: set[str] = {
     "mcp-serve",
 }
 
+def _supervisor_only(action: str) -> bool:
+    """Whether `action` names a supervisor_only action. The registry is
+    imported here, for a `job run` only."""
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.result import ActionError
+    try:
+        return build_registry().get(action).supervisor_only
+    except ActionError:
+        return False   # an unknown action: `job run` refuses it itself
+
+
 def operator_only_reason(command: str, args: list[str]) -> str | None:
     """Why this form of an allowed command is refused here, or None.
 
@@ -108,6 +119,11 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
             f"`supply-chain {args[0]}` sets aside a supply-chain control and is "
             f"operator-only"
         )
+    if command == "job" and args[:1] == ["run"]:
+        named = [a for a in args[1:] if not a.startswith("-")][:1]
+        if named and _supervisor_only(named[0]):
+            return (f"{named[0]} is supervisor-only: run it as the supervisor account: "
+                    f"sudo boxmunge-server job {' '.join(shlex.quote(a) for a in args)}")
     if command == "security" and args[:1] == ["autofix-queue"]:
         # Deliberately refused: it patches and restarts any project as root.
         # The scans start its unit; a deploy-shell `security scan <project>`

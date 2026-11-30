@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from boxmunge.api.context import ActionContext
 from boxmunge.api.param_tiers import tier_rule_problem
-from boxmunge.api.principal import Principal, Tier, refusal
+from boxmunge.api.principal import Principal, Tier, refusal, supervisor_refusal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import SchemaDefinitionError, check_schema, keyword_values
 
@@ -47,6 +47,9 @@ class Action:
     cli: str | None = None          # the CLI/shell command this backs
     mcp: bool = False               # expose as an MCP tool
     agent_allowed: bool = False     # a govern action an agent may run
+    # A govern action only the supervisor account may run (principal.
+    # supervisor_refusal): not an operator through the deploy shell.
+    supervisor_only: bool = False
     param_check: ParamCheck | None = None
 
     def catalog_entry(self) -> dict[str, Any]:
@@ -102,6 +105,9 @@ class Registry:
             raise RegistryError(f"{name}: the project lock needs a required 'project' parameter")
         if action.agent_allowed and action.tier is not Tier.GOVERN:
             raise RegistryError(f"{name}: agent_allowed applies to govern actions only")
+        if action.supervisor_only and (action.tier is not Tier.GOVERN or action.agent_allowed):
+            raise RegistryError(f"{name}: supervisor_only applies to govern actions closed "
+                                f"to agents only")
         self._actions[name] = action
 
     def get(self, name: str) -> Action:
@@ -121,4 +127,5 @@ class Registry:
         return tuple(
             a for a in self.actions()
             if refusal(principal, a.tier, agent_allowed=a.agent_allowed) is None
+            and not (a.supervisor_only and supervisor_refusal(principal, a.name, {}))
         )

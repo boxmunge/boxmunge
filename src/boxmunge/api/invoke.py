@@ -42,7 +42,7 @@ from boxmunge.api.job_gate import UPGRADE_REFUSAL, upgrade_holds_gate
 from boxmunge.api.job_retention import prune
 from boxmunge.api.job_writer import new_record, publish
 from boxmunge.api.param_tiers import param_tier_refusal
-from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
+from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal, supervisor_refusal
 from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ActionResult, ErrorCode
 from boxmunge.api.schema import validate
@@ -108,7 +108,8 @@ class Invoker:
         """Steps 1-4 and the job check: everything that refuses before running."""
         try:
             action = self._registry.get(name)
-            why = refusal(principal, action.tier, agent_allowed=action.agent_allowed)
+            why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or (
+                supervisor_refusal(principal, name, params) if action.supervisor_only else None)
             if why is not None:
                 raise ActionError(ErrorCode.FORBIDDEN, why)
             if action.tier not in self._served:

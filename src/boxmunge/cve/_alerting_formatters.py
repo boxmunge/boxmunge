@@ -74,15 +74,19 @@ def _cve_count(hits: Sequence[Hit]) -> int:
 
 
 def _cooldown_lines(project: str, cooldown: Sequence[CooldownNote]) -> list[str]:
-    """One line per newer image the cooldown holds: the two-step way to start it."""
+    """Each newer image the cooldown holds, then the one two-step way to
+    start them all (skip-cooldown without a service takes every one)."""
+    def when(note: CooldownNote) -> str:
+        verb = "cleared its cooldown at" if note.cleared else "in cooldown until"
+        return f"- {note.service}: {note.digest[:19]}, {verb} {to_z(note.clears_at)}"
     return [
-        f"A newer {note.service} image ({note.digest[:19]}) is in cooldown until "
-        f"{to_z(note.clears_at)}; container-update applies nothing "
-        f"to a quarantined project, so it waits for the operator either way. To start it "
-        f"now (operator, as the supervisor account): boxmunge supply-chain skip-cooldown "
-        f"{project} {note.service} --reason '...', then boxmunge security resume {project} "
-        f"(it rescans, and lifts the quarantine only if the new image clears it)."
-        for note in cooldown
+        "Newer images the cooldown holds (container-update applies nothing to a "
+        "quarantined project, so they wait for the operator either way):",
+        *(when(note) for note in cooldown),
+        "To start them now (operator, as the supervisor account): sudo boxmunge-server "
+        f"supply-chain skip-cooldown {project} --reason '...', then boxmunge security "
+        f"resume {project} (it rescans, and lifts the quarantine only if the new images "
+        f"clear it).",
     ]
 
 

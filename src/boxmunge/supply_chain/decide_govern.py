@@ -9,7 +9,11 @@ quarantine alert, the supply-chain view). Without a service it takes every
 soaking service that is not pinned. A pinned service is refused: its
 digests wait for `approve` once soaked, or for an unpin. The digest goes
 through container_update.apply_digests (`how=skip_cooldown`): pull by
-digest, backup, recreate, health check and rollback.
+digest, backup, recreate, health check and rollback. A digest the
+publisher-verification hook accepts (gate.no_publishers_trusted, which
+accepts none until Task 20) is approved `how=verified` instead. With
+`digest` (one service only) it is a compare-and-set: the digest it would
+apply must be that one.
 
 A CVE-quarantined project cannot be recreated, and container-update
 applies nothing to it, so skip-cooldown is its way out (spec decision 5).
@@ -17,8 +21,13 @@ It records the approval, pulls by digest and renders the overlay, and
 starts nothing. `boxmunge security resume` then rescans what the overlay
 starts and lifts the quarantine if that image clears it. On a quarantined
 project a digest that has soaked is taken too, approved `how=cooldown`,
-since nothing else would apply it. A paused, migrating or
-monitor-stopped project is refused, with the command that brings it back.
+since nothing else would apply it. Its drift check leaves out a stopped
+container of a service whose approved digest a skip-cooldown set: nothing
+has started it since (a quarantine starts nothing), and the lift's `up`
+recreates it on the approved digest. So the alert's one command, which
+names no service, can be run again for a digest seen later. An open
+install refuses it, as a paused, migrating or monitor-stopped project
+does, each with the command that resolves it.
 
 accept-drift records what a drifted service runs now as its approved
 digest (`how=accept_drift`), through apply_digests. Without a service it
@@ -60,9 +69,15 @@ from boxmunge.state import StateError
 from boxmunge.supply_chain import decide
 from boxmunge.supply_chain.cooldown import newest_soaked, soaking
 from boxmunge.supply_chain.decide import Refused, error
-from boxmunge.supply_chain.decisions import Decision, pinned_services, update_decisions
+from boxmunge.data_dirs import ReleaseStateError
+from boxmunge.release_txn import load_txn, start_refusal
+from boxmunge.supply_chain.decisions import (
+    Decision, pinned_services, read_decisions, update_decisions,
+)
 from boxmunge.supply_chain.drift import DigestDrift, find_digest_drift
-from boxmunge.supply_chain.gate import PullError, drift_step, pull_by_digest
+from boxmunge.supply_chain.gate import (
+    PullError, drift_step, no_publishers_trusted, pull_by_digest,
+)
 from boxmunge.supply_chain.identity import Unconfirmed, registry_identified
 from boxmunge.supply_chain.inflight import read_inflight
 from boxmunge.supply_chain.ledger import How, Ledger, approve, read_ledger, update_ledger
@@ -110,6 +125,13 @@ def _quarantined(paths: BoxPaths, project: str, verb: str, *,
     if is_monitor_stopped(project, paths):
         raise Refused(f"{project} was stopped by the health monitor: `boxmunge recover "
                       f"{project}` restarts it, then {verb}")
+    if block is not None:
+        try:
+            txn = load_txn(paths, project)
+        except ReleaseStateError as e:
+            raise Refused(str(e)) from e
+        if txn is not None:
+            raise Refused(start_refusal(paths, project, txn, None))
     record = read_inflight(paths, project)
     if record is not None:
         raise Refused(f"an update of {project} was interrupted at "
@@ -131,9 +153,24 @@ def _record(paths: BoxPaths, project: str, kind: str, ledger: Ledger,
 
 # --- skip-cooldown ----------------------------------------------------------
 
-def _skip_plan(paths: BoxPaths, project: str, service: str | None, now: datetime,
-               hours: int, quarantined: bool) -> dict[str, tuple[str, How]]:
+def _drift(paths: BoxPaths, project: str, ledger: Ledger, quarantined: bool) -> list[str]:
+    """The project's digest drift, one text per drifted container. On a
+    quarantined project a stopped container of a service a skip-cooldown
+    approved (the decision names the approved digest) is not drift yet."""
+    drifted, containers = _drifted(paths, project, ledger)
+    skipped = {(d.service, d.digest) for d in read_decisions(paths, project)
+               if d.kind == "skip_cooldown"} if quarantined else set()
+    return [f"{d.service}: container {d.container} runs {d.running_image_id}, not "
+            f"{d.approved_digest}" for drifts in drifted.values() for d in drifts
+            if containers[d.container].running or (d.service, d.approved_digest) not in skipped]
+
+
+def _skip_plan(paths: BoxPaths, project: str, service: str | None, digest: str | None,
+               now: datetime, hours: int,
+               quarantined: bool) -> dict[str, tuple[str, How]]:
     """{service: (digest, how)} to apply."""
+    if digest is not None and service is None:
+        raise Refused("a digest to compare against names one service: give the service too")
     if hours == 0:
         raise Refused(f"the cooldown is off for {project} (security.cooldown_hours: 0), "
                       f"so nothing waits in it")
@@ -154,7 +191,8 @@ def _skip_plan(paths: BoxPaths, project: str, service: str | None, now: datetime
     for name in names:
         entry = ledger.services[name]
         if (waiting := soaking(entry, now, hours)) is not None:
-            plan[name] = (waiting.digest, "skip_cooldown")
+            plan[name] = (waiting.digest, "verified" if no_publishers_trusted(
+                name, waiting.digest) else "skip_cooldown")
         elif quarantined and (done := newest_soaked(entry, now, hours)) is not None:
             plan[name] = (done.digest, "cooldown")
         elif service is not None:
@@ -167,7 +205,11 @@ def _skip_plan(paths: BoxPaths, project: str, service: str | None, now: datetime
     if not plan:
         raise Refused(f"nothing of {project} is in cooldown" + (
             f" outside its pinned services ({', '.join(sorted(held))})" if held else ""))
-    drift = decide.drift_texts(paths, project, ledger)
+    if digest is not None and plan[service][0] != digest:
+        raise Refused(f"{project}/{service} would apply {plan[service][0]}, not {digest}: "
+                      f"what the cooldown holds changed since it was shown; check "
+                      f"`boxmunge supply-chain {project}`, then run it again")
+    drift = _drift(paths, project, ledger, quarantined)
     if drift:
         raise Refused(f"{project} has digest drift, so the cooldown is not skipped: "
                       f"{'; '.join(drift)}. `boxmunge supply-chain {project}` shows it")
@@ -212,14 +254,15 @@ def _approve_only(paths: BoxPaths, target: UpdateTarget,
 
 
 def skip_cooldown_locked(paths: BoxPaths, project: str, service: str | None,
-                         reason: str, actor: str) -> int:
+                         reason: str, actor: str, digest: str | None = None) -> int:
     """Apply, now, the digest the cooldown holds for `service` (or for
-    every soaking service that is not pinned)."""
+    every soaking service that is not pinned); `digest`: only if it is that."""
     now = _now()
     try:
         target = _target(paths, project, "skip-cooldown")
         quarantined = _quarantined(paths, project, "skip-cooldown", quarantine_ok=True)
-        plan = _skip_plan(paths, project, service, now, target.cooldown_hours, quarantined)
+        plan = _skip_plan(paths, project, service, digest, now, target.cooldown_hours,
+                          quarantined)
         _record(paths, project, "skip_cooldown", read_ledger(paths, project),
                 {s: d for s, (d, _) in plan.items()}, reason, actor, now)
         if quarantined:
@@ -233,20 +276,23 @@ def skip_cooldown_locked(paths: BoxPaths, project: str, service: str | None,
     if quarantined:
         log_operation(COMPONENT, f"Skip-cooldown {project}: approved, not started", paths,
                       project=project, detail=detail)
-        for svc, (digest, _) in sorted(plan.items()):
-            print(f"approved {svc} {_short(digest)}; run `boxmunge security resume "
+        for svc, (d, _) in sorted(plan.items()):
+            print(f"approved {svc} {_short(d)}; run `boxmunge security resume "
                   f"{project}` to rescan and start it")
         return 0
-    result = apply_digests(paths, target, {s: d for s, (d, _) in plan.items()},
-                           how="skip_cooldown")
-    log_operation(COMPONENT, f"Skip-cooldown {project}: {result['status']}", paths,
-                  project=project, detail={**detail, "result": result.get("reason")})
-    if result["status"] != "succeeded":
-        return error(f"skipping the cooldown of "
-                     f"{', '.join(f'{s} {d}' for s, (d, _) in sorted(plan.items()))} for "
-                     f"{project} failed: {result.get('reason')}")
-    for svc, (digest, _) in sorted(plan.items()):
-        print(f"Applied {project}/{svc} at {digest}, skipping its cooldown.")
+    # One apply per `how` (verified, or skip_cooldown): apply_digests takes one.
+    for how in sorted({how for _, how in plan.values()}):
+        digests = {s: d for s, (d, h) in plan.items() if h == how}
+        result = apply_digests(paths, target, digests, how=how)
+        log_operation(COMPONENT, f"Skip-cooldown {project}: {result['status']}", paths,
+                      project=project, detail={**detail, "how": how,
+                                               "result": result.get("reason")})
+        if result["status"] != "succeeded":
+            return error(f"skipping the cooldown of "
+                         f"{', '.join(f'{s} {d}' for s, d in sorted(digests.items()))} for "
+                         f"{project} failed: {result.get('reason')}")
+    for svc, (d, _) in sorted(plan.items()):
+        print(f"Applied {project}/{svc} at {d}, skipping its cooldown.")
     return 0
 
 

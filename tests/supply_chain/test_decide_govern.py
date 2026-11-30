@@ -145,8 +145,8 @@ def test_skip_cooldown_refuses_a_monitor_stopped_project(paths, gbox, capsys,
 
 def test_skip_cooldown_refuses_digest_drift(paths, gbox, capsys, monkeypatch) -> None:
     _ledger(paths, db=_entry((SOAKING,)))
-    monkeypatch.setattr(govern.decide, "drift_texts", lambda p, project, ledger: (
-        "db: container myapp-db-1 runs sha256:x",))
+    monkeypatch.setattr(govern, "_drift", lambda p, project, ledger, quarantined: [
+        "db: container myapp-db-1 runs sha256:x"])
     assert govern.skip_cooldown_locked(paths, NAME, "db", "now", "operator") == 1
     assert "digest drift" in capsys.readouterr().err
     assert gbox.applied == [] and read_decisions(paths, NAME) == ()
@@ -179,6 +179,72 @@ def test_skip_cooldown_on_a_quarantined_project_approves_without_starting(
     out = capsys.readouterr().out
     assert ("approved db sha256:bbbbbbbbbbbb; run `boxmunge security resume myapp` to "
             "rescan and start it") in out
+
+
+def test_following_the_alert_for_a_two_service_project(paths, gbox, quarantined,
+                                                       fake_containers, monkeypatch,
+                                                       capsys) -> None:
+    """The alert's one command takes every service the cooldown holds, and
+    can be run again for a digest seen later: the stopped containers of the
+    services it approved are not drift."""
+    new_image = "sha256:" + "d" * 64
+    redis = "docker.io/library/redis"
+    _ledger(paths, db=_entry((SOAKING,)), cache=_entry((SOAKING,), ref=REDIS))
+    fake_containers.remove(NAME)
+    for service in ("db", "cache"):
+        fake_containers.run(NAME, service, IMAGE, running=False)
+    for repo in (PG_REPO, redis):
+        fake_containers.images[f"{repo}@{D_OLD}"] = LocalImage(IMAGE, ())
+        fake_containers.images[f"{repo}@{D_NEW}"] = LocalImage(new_image, ())
+        fake_containers.images[f"{repo}@{D_NEWER}"] = LocalImage(new_image, ())
+    monkeypatch.setattr("boxmunge.supply_chain.notes._config", lambda paths: gbox.config)
+    monkeypatch.setattr("boxmunge.supply_chain.notes._now", lambda: NOW)
+    assert [n.service for n in cooldown_notes(paths, NAME)] == ["cache", "db"]
+    assert govern.skip_cooldown_locked(paths, NAME, None, "the fix", "operator") == 0
+    out = capsys.readouterr().out
+    assert "approved cache" in out and "approved db" in out
+    # A newer cache digest is seen later; the command is run again.
+    update_ledger(paths, NAME, lambda ledger: replace(ledger, services={
+        **ledger.services, "cache": replace(ledger.services["cache"], seen=(
+            *ledger.services["cache"].seen, Seen(D_NEWER, NOW - timedelta(minutes=5))))}))
+    assert govern.skip_cooldown_locked(paths, NAME, None, "newer fix", "operator") == 0
+    assert read_ledger(paths, NAME).services["cache"].approved.digest == D_NEWER
+    # A running container on another image is drift, quarantine or not.
+    fake_containers.run(NAME, "db", IMAGE, name="myapp-db-2")
+    update_ledger(paths, NAME, lambda ledger: replace(ledger, services={
+        **ledger.services, "db": replace(ledger.services["db"], seen=(
+            *ledger.services["db"].seen, Seen(D_NEWER, NOW - timedelta(minutes=5))))}))
+    assert govern.skip_cooldown_locked(paths, NAME, "db", "again", "operator") == 1
+    assert "myapp-db-2" in capsys.readouterr().err
+
+
+def test_skip_cooldown_on_a_quarantined_project_refuses_an_open_install(
+        paths, gbox, quarantined, monkeypatch, capsys) -> None:
+    _ledger(paths, db=_entry((SOAKING,)))
+    monkeypatch.setattr(govern, "load_txn", lambda paths, project: "txn")
+    monkeypatch.setattr(govern, "start_refusal",
+                        lambda paths, project, txn, stale: "an install of v2 is open")
+    assert govern.skip_cooldown_locked(paths, NAME, "db", "the fix", "operator") == 1
+    assert "an install of v2 is open" in capsys.readouterr().err
+    assert quarantined == []
+
+
+def test_skip_cooldown_compares_the_digest_it_was_shown(paths, gbox, capsys) -> None:
+    _ledger(paths, db=_entry((SOAKING,)))
+    assert govern.skip_cooldown_locked(paths, NAME, "db", "now", "operator", D_NEWER) == 1
+    assert f"would apply {D_NEW}, not {D_NEWER}" in capsys.readouterr().err
+    assert gbox.applied == [] and read_decisions(paths, NAME) == ()
+    assert govern.skip_cooldown_locked(paths, NAME, "db", "now", "operator", D_NEW) == 0
+    assert gbox.applied == [({"db": D_NEW}, "skip_cooldown")]
+
+
+def test_skip_cooldown_honours_the_verification_hook(paths, gbox, monkeypatch) -> None:
+    """A digest the publisher check accepts is approved as verified (no
+    publisher is trusted before Task 20, so this is a no-op today)."""
+    _ledger(paths, db=_entry((SOAKING,)), cache=_entry((SOAKING,), ref=REDIS))
+    monkeypatch.setattr(govern, "no_publishers_trusted", lambda service, d: service == "db")
+    assert govern.skip_cooldown_locked(paths, NAME, None, "now", "operator") == 0
+    assert gbox.applied == [({"cache": D_NEW}, "skip_cooldown"), ({"db": D_NEW}, "verified")]
 
 
 def test_a_failed_render_puts_the_previous_approval_back(paths, gbox, quarantined, capsys,
@@ -290,8 +356,9 @@ def test_govern_actions_refuse_agents(paths) -> None:
     registry = build_registry()
     for name in GOVERN:
         action = registry.get(name)
-        assert (action.tier, action.agent_allowed, action.job, action.locks, action.cli) == (
-            ApiTier.GOVERN, False, True, ("project",), "supply-chain"), name
+        assert (action.tier, action.agent_allowed, action.supervisor_only, action.job,
+                action.locks, action.cli) == (
+            ApiTier.GOVERN, False, True, True, ("project",), "supply-chain"), name
         with pytest.raises(ActionError) as excinfo:
             make_invoker(paths).invoke(name, {"project": NAME, "reason": "now"},
                                        Principal.agent("x"))
@@ -299,6 +366,43 @@ def test_govern_actions_refuse_agents(paths) -> None:
         assert "not open to agents" in excinfo.value.message
         assert "reason is required" in action.param_check({"project": NAME})
         assert "reason is blank" in action.param_check({"project": NAME, "reason": " "})
+
+
+@pytest.mark.parametrize("name", GOVERN)
+def test_govern_actions_refuse_the_deploy_shell_operator(paths, name) -> None:
+    params = {"project": NAME, "reason": "now"}
+    with pytest.raises(ActionError) as excinfo:
+        make_invoker(paths).invoke(name, params, Principal.operator("ssh"))
+    assert excinfo.value.code is ErrorCode.FORBIDDEN
+    assert excinfo.value.message == (
+        f"{name} is supervisor-only: run it as the supervisor account: sudo boxmunge-server "
+        f"job run {name} '{{\"project\": \"myapp\", \"reason\": \"now\"}}'")
+    # The supervisor account passes every refusal; the stub invoker serves no
+    # jobs, so it stops there, past the principal checks.
+    with pytest.raises(ActionError) as excinfo:
+        make_invoker(paths).invoke(name, params, Principal.operator("supervisor"))
+    assert excinfo.value.code is ErrorCode.UNAVAILABLE
+    assert build_registry().get(name) in build_registry().available_to(
+        Principal.operator("supervisor"))
+    assert name not in {a.name for a in build_registry().available_to(Principal.operator())}
+
+
+def test_other_govern_actions_stay_open_to_the_deploy_shell_operator() -> None:
+    """supervisor_only is the decisions' alone: recover and the rest keep
+    the operator over SSH."""
+    only = {a.name for a in build_registry().actions() if a.supervisor_only}
+    assert only == set(GOVERN)
+    for name in ("project.recover", "project.abandon_install"):
+        action = build_registry().get(name)
+        assert (action.tier, action.supervisor_only) == (ApiTier.GOVERN, False)
+
+
+def test_skip_cooldown_digest_needs_a_service() -> None:
+    action = build_registry().get(GOVERN[0])
+    assert "give service too" in action.param_check(
+        {"project": NAME, "reason": "r", "digest": D_NEW})
+    assert action.param_check({"project": NAME, "service": "db", "reason": "r",
+                               "digest": D_NEW}) is None
 
 
 def test_handlers_run_the_cores_as_the_principal(paths, monkeypatch) -> None:
@@ -312,7 +416,7 @@ def test_handlers_run_the_cores_as_the_principal(paths, monkeypatch) -> None:
     registry.get(GOVERN[0]).handler({"project": NAME, "reason": "r"}, ctx)
     registry.get(GOVERN[1]).handler({"project": NAME, "service": "db", "reason": "r"}, ctx)
     actor = Principal.operator().id
-    assert calls == [(paths, NAME, None, "r", actor), (paths, NAME, "db", "r", actor)]
+    assert calls == [(paths, NAME, None, "r", actor, None), (paths, NAME, "db", "r", actor)]
 
 
 @pytest.mark.parametrize("sub", ["skip-cooldown", "accept-drift"])
@@ -321,16 +425,27 @@ def test_the_deploy_shell_refuses_the_govern_forms(sub) -> None:
     assert operator_only_reason("supply-chain", ["approve", NAME]) is None
 
 
+@pytest.mark.parametrize("name", GOVERN)
+def test_the_deploy_shell_refuses_job_run_of_a_supervisor_only_action(name) -> None:
+    args = ["run", "--detach", name, '{"project": "myapp", "reason": "x"}']
+    assert operator_only_reason("job", args) == (
+        f"{name} is supervisor-only: run it as the supervisor account: sudo boxmunge-server "
+        f"job run --detach {name} '{{\"project\": \"myapp\", \"reason\": \"x\"}}'")
+    assert operator_only_reason("job", ["run", "project.recover", "{}"]) is None
+    assert operator_only_reason("job", ["run", "no.such", "{}"]) is None
+
+
 # --- the quarantine alert's notes -------------------------------------------
 
 def test_cooldown_notes_name_what_the_cooldown_holds(paths, gbox, monkeypatch) -> None:
     monkeypatch.setattr("boxmunge.supply_chain.notes._config", lambda paths: gbox.config)
+    monkeypatch.setattr("boxmunge.supply_chain.notes._now", lambda: NOW)
     _ledger(paths, db=_entry((SOAKING,)), cache=_entry((SOAKED,), ref=REDIS),
             web=_entry(), pinned=_entry((SOAKING,)), own=_entry((SOAKING,), how="compose"))
     _pinned(paths, "pinned")
     assert cooldown_notes(paths, NAME) == (
-        CooldownNote("cache", D_NEW, NOW - timedelta(days=1, hours=1)),
-        CooldownNote("db", D_NEW, NOW + timedelta(hours=21)))
+        CooldownNote("cache", D_NEW, NOW - timedelta(days=1, hours=1), True),
+        CooldownNote("db", D_NEW, NOW + timedelta(hours=21), False))
     gbox.config["security"]["cooldown_hours"] = 0
     assert cooldown_notes(paths, NAME) == ()
 
@@ -347,7 +462,7 @@ def test_the_quarantine_alert_carries_the_notes_or_says_they_failed(paths, monke
     monkeypatch.setattr(security_enforce, "format_quarantine_alert",
                         lambda project, hits, cooldown: formatted.append(cooldown) or Alert(
                             kind="quarantine", title="t", body="body", priority=1))
-    note = CooldownNote("db", D_NEW, NOW)
+    note = CooldownNote("db", D_NEW, NOW, False)
     monkeypatch.setattr(security_enforce, "cooldown_notes", lambda p, project: (note,))
     security_enforce.announce_quarantine(paths, NAME, ())
     assert formatted == [(note,)] and sent[-1].body == "body"

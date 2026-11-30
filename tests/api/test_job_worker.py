@@ -89,9 +89,9 @@ def box(paths, tmp_path, monkeypatch):
     return paths
 
 
-def _publish(paths, params=None) -> None:
+def _publish(paths, params=None, principal: str = "operator:ssh") -> None:
     record = job_writer.new_record(JOB_ID, "project.backup", params or {"project": "myapp"},
-                                   "operator:ssh", "myapp", NOW)
+                                   principal, "myapp", NOW)
     assert job_writer.publish(paths, record)
 
 
@@ -603,3 +603,30 @@ def test_sigterm_during_after_release_keeps_the_handlers_outcome(box):
     [alert] = box.alerts
     assert "after-release" in alert["body"] and alert["priority"] == 1
     assert _outcomes(box)[0]["outcome"] == "succeeded"
+
+
+def _supervisor_registry(handler) -> Registry:
+    registry = Registry()
+    registry.register(Action(
+        name="project.backup", tier=Tier.GOVERN, summary="A supervisor-only job.",
+        params=obj({"project": PROJECT}), result=obj({"n": INTEGER}), handler=handler,
+        locks=("project",), job=True, cli="backup", supervisor_only=True))
+    return registry
+
+
+@pytest.mark.parametrize("principal, runs", [
+    ("operator:ssh", False), ("agent:mcp(x)", False), ("operator:supervisor", True)])
+def test_the_worker_rechecks_a_supervisor_only_action(box, principal, runs):
+    """The worker refuses a supervisor_only job anyone but the supervisor
+    account published, whatever let it into the queue."""
+    _publish(box, principal=principal)
+    handler = Handler()
+    assert run_job(box, JOB_ID, _supervisor_registry(handler), StubHost(), proc=box.proc) == 0
+    record = _record(box)
+    assert bool(handler.calls) is runs
+    if runs:
+        assert record["state"] == "succeeded"
+    else:
+        assert (record["state"], record["error"]["code"]) == ("failed", "forbidden")
+        assert "Nothing was run" in record["error"]["message"]
+
