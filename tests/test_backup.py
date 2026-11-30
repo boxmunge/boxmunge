@@ -1,7 +1,9 @@
 """Tests for boxmunge.backup — service resolution, encryption, decryption."""
 
 import os
+import stat
 import subprocess
+import tempfile
 
 import pytest
 from unittest.mock import patch, MagicMock
@@ -11,6 +13,7 @@ from tests.fake_system_container import read_fd
 from boxmunge.backup import (
     encrypt_file,
     decrypt_file,
+    decrypted_snapshot,
     resolve_backup_service,
     BackupError,
 )
@@ -117,8 +120,9 @@ class TestNoHostFallback:
         snap = no_container / "myapp-1.tar.gz.age"
         snap.write_bytes(b"x")
         with patch("subprocess.run") as host_run:
-            with pytest.raises(BackupError, match="never fall back to host tools"):
-                decrypt_file(snap, no_container / "out", paths)
+            with pytest.raises(BackupError, match="never fall back to host tools"), \
+                    tempfile.TemporaryFile() as out:
+                decrypt_file(snap, out.fileno(), paths)
         host_run.assert_not_called()
 
 
@@ -175,20 +179,55 @@ class TestDecryptFile:
         input_file = bdir / "myapp-1.tar.gz.age"
         input_file.write_bytes(b"encrypted data")
 
-        decrypt_file(input_file, bdir / "out.tar.gz", paths)
+        with tempfile.TemporaryFile() as out:
+            decrypt_file(input_file, out.fileno(), paths)
+            out.seek(0)
+            assert out.read() == b"plaintext snapshot"
 
         [cmd] = system_container.calls
         assert cmd == ["age", "--decrypt", "-i", "/config/backup.key"]
-        assert (bdir / "out.tar.gz").read_bytes() == b"plaintext snapshot"
 
-    def test_decrypt_writes_anywhere_the_caller_can(self, paths, system_container,
-                                                    tmp_path) -> None:
-        """age opens no path, so the output need not be on a container mount."""
+
+class TestDecryptedSnapshot:
+    """The plaintext is an unnamed file outside every project (P2-1)."""
+
+    @pytest.fixture
+    def snap(self, paths, system_container):
         bdir = paths.project_backups("myapp")
         bdir.mkdir(parents=True)
-        (bdir / "myapp-1.tar.gz.age").write_bytes(b"x")
-        decrypt_file(bdir / "myapp-1.tar.gz.age", tmp_path / "out", paths)
-        assert (tmp_path / "out").read_bytes() == b"plaintext snapshot"
+        snap = bdir / "myapp-1.tar.gz.age"
+        snap.write_bytes(b"x")
+        return snap
+
+    def test_yields_the_plaintext_and_leaves_no_name(self, paths, snap) -> None:
+        with decrypted_snapshot(snap, paths) as fd:
+            assert os.read(fd, 100) == b"plaintext snapshot"
+            assert list(paths.restore_scratch.iterdir()) == []
+            assert stat.S_IMODE(paths.restore_scratch.stat().st_mode) == 0o700
+        assert sorted(f.name for f in snap.parent.iterdir()) == [snap.name]
+
+    def test_a_swap_in_backups_during_decrypt_touches_nothing_outside(
+            self, paths, snap, system_container) -> None:
+        """A container that could write backups/ plants links and a dir
+        named like the old temp dir while age runs: the plaintext never
+        goes near them, and nothing they point at changes."""
+        victim_dir = paths.project_dir("victim")
+        victim_dir.mkdir(parents=True)
+        victim = victim_dir / "secrets.env"
+        victim.write_bytes(b"VICTIM=1\n")
+
+        def age_while_swapping(cmd, stdin=None, stdout=None):
+            (snap.parent / ".restore-planted").symlink_to(victim_dir)
+            (snap.parent / snap.stem).symlink_to(victim)
+            read_fd(stdin)
+            os.write(stdout, b"plaintext snapshot")
+            return subprocess.CompletedProcess(cmd, 0)
+        system_container.handler = age_while_swapping
+
+        with decrypted_snapshot(snap, paths) as fd:
+            assert os.read(fd, 100) == b"plaintext snapshot"
+        assert victim.read_bytes() == b"VICTIM=1\n"
+        assert sorted(f.name for f in victim_dir.iterdir()) == ["secrets.env"]
 
 
 class TestSwappedNames:
@@ -247,17 +286,6 @@ class TestSwappedNames:
                                                     system_container) -> None:
         snap = bdir / "myapp-1.tar.gz.age"
         snap.symlink_to(victim)
-        with pytest.raises(BackupError, match="link"):
-            decrypt_file(snap, bdir / "out", paths)
+        with pytest.raises(BackupError, match="link"), tempfile.TemporaryFile() as out:
+            decrypt_file(snap, out.fileno(), paths)
         assert system_container.calls == []
-        assert not (bdir / "out").exists()
-
-    def test_decrypt_never_writes_through_a_planted_link(self, paths, bdir, victim,
-                                                         system_container) -> None:
-        snap = bdir / "myapp-1.tar.gz.age"
-        snap.write_bytes(b"x")
-        (bdir / "out").symlink_to(victim)
-        with pytest.raises(BackupError, match="exists"):
-            decrypt_file(snap, bdir / "out", paths)
-        assert system_container.calls == []
-        assert victim.read_bytes() == b"VICTIM=1\n"

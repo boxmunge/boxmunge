@@ -216,9 +216,10 @@ class TestV0916Regression:
         snapshot = self._snapshot(int_paths)
         # age now reads and writes descriptors (FILES-01): a /tmp output
         # never reaches the container, and the plaintext is right.
-        with tempfile.TemporaryDirectory() as tmpdir:
-            decrypt_file(snapshot, Path(tmpdir) / "test-restore.tar.gz", int_paths)
-            assert (Path(tmpdir) / "test-restore.tar.gz").read_bytes() == b"snapshot payload"
+        with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryFile() as out:
+            decrypt_file(snapshot, out.fileno(), int_paths)
+            out.seek(0)
+            assert out.read() == b"snapshot payload"
             assert tripwire[-1] == ["age", "--decrypt", "-i", "/config/backup.key"]
             execs_before = len(tripwire)
             # A path handed to the container untranslated, the tripwire stops it.

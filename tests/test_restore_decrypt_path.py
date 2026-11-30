@@ -2,8 +2,8 @@
 
 age reads the snapshot and writes the plaintext through descriptors
 (FILES-01): the only path handed to it is the identity, which must
-translate through ``container_path``. The plaintext lands in a private
-0700 temp dir beside the snapshot, always removed.
+translate through ``container_path``. The plaintext is an unnamed file in
+a private 0700 dir outside every project.
 """
 
 import os
@@ -42,9 +42,9 @@ class FakeAge:
     def __call__(self, cmd: list[str], stdin=None, stdout=None) -> subprocess.CompletedProcess:
         self.calls.append(cmd)
         assert read_fd(stdin) == b"encrypted"
-        [tmpdir] = [d for p in self.paths.projects.iterdir()
-                    for d in (p / "backups").glob(".restore-*")]
-        self.output_dir_mode = stat.S_IMODE(tmpdir.stat().st_mode)
+        # The plaintext is unnamed, in a 0700 dir outside every project.
+        assert list(self.paths.restore_scratch.iterdir()) == []
+        self.output_dir_mode = stat.S_IMODE(self.paths.restore_scratch.stat().st_mode)
         os.write(stdout, b"plaintext snapshot")
         return subprocess.CompletedProcess(cmd, 0)
 

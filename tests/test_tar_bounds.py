@@ -9,15 +9,25 @@ from __future__ import annotations
 import gzip
 import io
 import lzma
+import os
 import tarfile
 from pathlib import Path
 
 import pytest
 
 from boxmunge import tar_bounds
-from boxmunge.restore_safety import RestoreError, verify_plaintext
+from boxmunge.restore_safety import RestoreError, verify_plaintext as _verify_fd
 from boxmunge.tar_bounds import BoundedTarInfo, TarBoundsError, bounded_members
 from boxmunge.userns.layers import LayerScanError, high_ids
+
+
+def verify_plaintext(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        _verify_fd(fd)
+        assert os.lseek(fd, 0, os.SEEK_CUR) == 0  # left at the start for the restore
+    finally:
+        os.close(fd)
 
 
 def _tar(n: int, *, name_len: int = 4, uid: int = 0) -> bytes:
@@ -74,6 +84,21 @@ class TestVerifyPlaintext:
     def test_a_real_tar_still_verifies(self, tmp_path: Path, compress) -> None:
         snap = tmp_path / "s.tar"
         snap.write_bytes(compress(_tar(50)))
+        verify_plaintext(snap)
+
+    def test_a_huge_first_pax_header_is_refused_unread(self, tmp_path: Path) -> None:
+        """tarfile.is_tarfile would read a first extended header whole."""
+        header = tarfile.TarInfo("././@PaxHeader")
+        header.type = tarfile.XHDTYPE
+        header.size = 4 * 1024 ** 3   # claims 4 GiB; the file holds 1 KiB
+        snap = tmp_path / "s.tar"
+        snap.write_bytes(header.tobuf(format=tarfile.USTAR_FORMAT) + b"\0" * 1024)
+        with pytest.raises(RestoreError, match="extended"):
+            verify_plaintext(snap)
+
+    def test_a_plain_sql_dump_is_not_a_tar(self, tmp_path: Path) -> None:
+        snap = tmp_path / "s.sql"
+        snap.write_bytes(b"-- SQL dump\nCREATE TABLE t();\n" * 50)
         verify_plaintext(snap)
 
     def test_a_truncated_tar_is_refused(self, tmp_path: Path) -> None:

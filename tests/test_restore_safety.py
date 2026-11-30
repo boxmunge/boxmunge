@@ -168,8 +168,8 @@ class TestVerifiedBeforeStop:
         assert "Production was not touched" in capsys.readouterr().err
         assert box.leftovers() == []
 
-    def test_unwritable_backups_dir_leaves_prod_alone(self, box):
-        with patch("boxmunge.backup.tempfile.mkdtemp",
+    def test_unwritable_scratch_dir_leaves_prod_alone(self, box):
+        with patch("boxmunge.backup.tempfile.mkstemp",
                    side_effect=PermissionError(13, "Permission denied")):
             assert _restore(box) == 1
         assert box.events == []

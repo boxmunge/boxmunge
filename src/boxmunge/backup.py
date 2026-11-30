@@ -15,7 +15,6 @@ import enum
 import os
 import re
 import secrets
-import shutil
 import stat
 import tempfile
 from collections.abc import Iterator
@@ -25,7 +24,9 @@ from pathlib import Path
 from typing import Any
 
 from boxmunge.fileutil import fsync_dir
-from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
+from boxmunge.fs_nofollow import (
+    NotPlainFileError, chmod_nofollow, mkdir_p_deploy, open_regular_nofollow,
+)
 from boxmunge.paths import BoxPaths
 from boxmunge.system_container import (
     SystemContainerError, SystemTools, connect, platform_owner,
@@ -298,9 +299,6 @@ def _open_for_age(path: Path, flags: int, what: str) -> int:
     except NotPlainFileError as e:
         raise BackupError(f"Refusing the {what} {path}: it is a link or not a plain "
                           f"file, so something replaced it. {e}") from e
-    except FileExistsError as e:
-        raise BackupError(f"The {what} {path} already exists; refusing to write "
-                          f"over it, or through it if it is a link.") from e
 
 
 def encrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
@@ -357,12 +355,13 @@ def _check_still_named(fd: int, path: Path) -> None:
                           f"what before the next backup.")
 
 
-def decrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
-    """Decrypt an age-encrypted file with the identity at ``paths.backup_key``.
+def decrypt_file(input_path: Path, out_fd: int, paths: BoxPaths) -> None:
+    """Decrypt an age-encrypted file with the identity at ``paths.backup_key``
+    into ``out_fd``, a descriptor the caller opened.
 
-    age reads the snapshot from a no-follow descriptor and writes to one
-    for ``output_path``, which is created and must not exist: no name is
-    opened in the container, and a planted link is never written through.
+    age reads the snapshot from a no-follow descriptor and writes to
+    ``out_fd``: no name is opened in the container, and the plaintext lands
+    nowhere a container could reach by name.
     """
     key_path = paths.backup_key
     if not key_path.exists():
@@ -372,32 +371,32 @@ def decrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
         identity = tools.path(key_path)
         in_fd = _open_for_age(input_path, os.O_RDONLY, "snapshot")
         try:
-            out_fd = _open_for_age(output_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                                   "decrypted output")
-            try:
-                tools.pipe(["age", "--decrypt", "-i", identity],
-                           stdin=in_fd, stdout=out_fd, timeout=BACKUP_CMD_TIMEOUT)
-            finally:
-                os.close(out_fd)
+            tools.pipe(["age", "--decrypt", "-i", identity],
+                       stdin=in_fd, stdout=out_fd, timeout=BACKUP_CMD_TIMEOUT)
         finally:
             os.close(in_fd)
 
 
 @contextmanager
-def decrypted_snapshot(snapshot_path: Path, paths: BoxPaths) -> Iterator[Path]:
-    """Decrypt a snapshot into a private temp dir beside it; yield the plaintext.
+def decrypted_snapshot(snapshot_path: Path, paths: BoxPaths) -> Iterator[int]:
+    """Decrypt a snapshot; yield a descriptor of the plaintext, at offset 0.
 
-    The temp dir lives in the project's backups directory (the snapshot's
-    disk, not a size-limited /tmp). It is 0700, owned by whoever restores,
-    dot-prefixed so prune/sync globs ignore it, and always removed.
+    The plaintext is an unnamed file in ``paths.restore_scratch``: made with
+    mkstemp and unlinked at once, so no name exists for anything to swap or
+    for a crash to leave behind, and it sits outside every project, where no
+    container's bind mount reaches. Closed (and so freed) on exit.
     """
-    tmpdir = Path(tempfile.mkdtemp(dir=snapshot_path.parent, prefix=".restore-"))
+    if not os.path.lexists(paths.restore_scratch):
+        mkdir_p_deploy(paths.restore_scratch)
+        chmod_nofollow(paths.restore_scratch, 0o700)
+    fd, name = tempfile.mkstemp(dir=paths.restore_scratch, prefix="restore-")
     try:
-        output = tmpdir / snapshot_path.stem  # strips .age
-        decrypt_file(snapshot_path, output, paths)
-        yield output
+        os.unlink(name)
+        decrypt_file(snapshot_path, fd, paths)
+        os.lseek(fd, 0, os.SEEK_SET)
+        yield fd
     finally:
-        shutil.rmtree(tmpdir)
+        os.close(fd)
 
 
 def prune_backups(

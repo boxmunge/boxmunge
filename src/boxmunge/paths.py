@@ -94,6 +94,9 @@ class BoxPaths:
         self.state = root / "state"
         self.health_state = self.state / "health"
         self.deploy_state = self.state / "deploy"
+        # Decrypted snapshots during a restore: outside every project (no
+        # container mounts it), on the snapshots' disk rather than a tmpfs.
+        self.restore_scratch = self.state / "restore-scratch"
         # Action API jobs: finished records and event logs here, every
         # unfinished (queued or running) record under queue/.
         self.jobs_dir = self.state / "jobs"
