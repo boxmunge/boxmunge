@@ -29,7 +29,8 @@ def images(monkeypatch):
     """No builds or pulls; every image sets no USER."""
     built: list[list[str]] = []
     monkeypatch.setattr(di, "build_and_pull",
-                        lambda target, s, refetch=frozenset(), *, pull, ledger, rerun, render:
+                        lambda target, s, refetch=frozenset(), *, pull, ledger, rerun, render,
+                        recorded=None:
                         built.append(sorted(s)) or ({}, NO_DIGESTS))
     monkeypatch.setattr(di, "image_facts", lambda ref: ImageFacts("sha256:" + "a" * 64, "", ()))
     return built
@@ -235,7 +236,7 @@ def test_a_rollbacks_restore_runs_the_restored_releases_images(paths, monkeypatc
     order: list[str] = []
     from boxmunge.commands.release_config import ReleaseDecision
     monkeypatch.setattr(rollback, "decide_release_users",
-                        lambda *a, pull, carry_record: order.append("decide") or ReleaseDecision({}, NO_DIGESTS))
+                        lambda *a, pull, carry_record, recorded: order.append("decide") or ReleaseDecision({}, NO_DIGESTS))
     monkeypatch.setattr(rollback, "promote_candidates", lambda *a: order.append("promote"))
     monkeypatch.setattr(rollback, "prepare_compose_override", lambda *a, **k: None)
     monkeypatch.setattr(rollback, "check_start", lambda *a, **k: None)
@@ -243,5 +244,5 @@ def test_a_rollbacks_restore_runs_the_restored_releases_images(paths, monkeypatc
 
     class Txn:
         id = "t1"
-    assert rollback.restore_rolled_back_data("shop", paths, MANIFEST, "snap", Txn())
+    assert rollback.restore_rolled_back_data("shop", paths, MANIFEST, "snap", Txn(), None)
     assert order == ["decide", "promote", "restore"]

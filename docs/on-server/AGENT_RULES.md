@@ -91,7 +91,7 @@ These operations are safe to run without human confirmation:
 | Run a backup | `backup <project>` |
 | Run diagnostics | `doctor` |
 | Read documentation | `agent-help <topic>` |
-| Resume a paused project (pulls latest images) | `resume <project> --yes` (it asks first; without a terminal it needs `--yes`) |
+| Resume a paused project (on its approved digests) | `resume <project> --yes` (it asks first; without a terminal it needs `--yes`) |
 | Restart a project the health monitor stopped (same build) | `recover <project> --yes` (it asks first; without a terminal it needs `--yes`) |
 | Show effective container security posture | `security <project> [--json]` |
 | Audit overall platform health | `health` |
@@ -150,7 +150,7 @@ These commands prompt for confirmation before executing. Use `--yes` only when y
 - `restore <project>` -- restores from a backup
 - `project-delete <project>` -- destructively deletes a project (containers, files including local backups, registry entry); off-site backup copies are kept
 - `pause <project>` -- takes the site offline with a maintenance page, after a data snapshot (the deploy that ends the pause rolls back to it); `pause <project> --no-snapshot` for an emergency pause, giving up that data rollback
-- `resume <project>` -- brings it back online; with `--skip-security-checks` (DANGEROUS) it starts potentially vulnerable images without pulling fresh ones
+- `resume <project>` -- brings it back online on its approved digests (pulled by digest first, never a newer image); `--skip-security-checks` skips that pull (a registry outage), and the start fails for an approved image the box no longer has
 - `resume <project> --no-start` -- starts nothing: hands the pause to the next `prod-deploy`/`promote` (or `rollback`), which ends it once its containers start. Use it when `resume` refuses and names it (only a deploy can repair what it found). The deploy after it is `prod-deploy <project> --redeploy` for a bundle project, `prod-deploy <project> --ref <deployed commit SHA>` for a git project
 - `recover <project>` -- restarts a project the health monitor stopped
 - `inbox clean [project]` -- removes every uploaded bundle (of that project)

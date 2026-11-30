@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -54,7 +54,7 @@ from boxmunge.image_pins import ImagePin
 from boxmunge.state import StateError
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
     from boxmunge.paths import BoxPaths
@@ -225,6 +225,24 @@ def write_records(paths: BoxPaths, project: str, records: Sequence[PatchRecord])
         raise StateError(f"refusing to write a bad autofix record for {project}: {e}") from e
     _write_doc(paths.project_autofix_records(project),
                {"version": RECORD_VERSION, "records": _record_rows(records)}, "autofix record")
+
+
+def remap_patch_records(paths: BoxPaths, projects: Iterable[str],
+                        image_map: Mapping[str, str]) -> None:
+    """After the user-namespace migration (or its rollback) loaded images
+    under new IDs (`image_map`: old ID to new), point each project's patch
+    records at them: the image each patch was built from and the patched
+    image (the pins move with image_pins.remap_image_pins). Otherwise the
+    upstream catch-up would take an unchanged base for a new one. Safe to
+    run again. Raises StateError."""
+    for project in projects:
+        records = read_records(paths, project)
+        moved = tuple(replace(r, base_digest=image_map.get(r.base_digest, r.base_digest),
+                              patched_image_id=image_map.get(r.patched_image_id,
+                                                             r.patched_image_id))
+                      for r in records)
+        if moved != records:
+            write_records(paths, project, moved)
 
 
 def _record_rows(records: Sequence[PatchRecord]) -> list[dict[str, Any]]:

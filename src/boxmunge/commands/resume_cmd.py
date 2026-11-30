@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """boxmunge resume <project> — bring a paused project back online safely.
 
-By default, pulls the latest images for all `image:` services before
-starting the project. This closes the window where a long-paused project
-could come back online with stale, vulnerable container images.
+A resume starts the digests the project's ledger approved: before the
+start, each registry service it approved is pulled as
+`<repository>@<approved digest>` (supply_chain.gate.pull_by_digest), never
+by its tag, so the image it starts is exactly the approved one, present
+again if it was pruned. It fetches no newer image: a fix arrives through
+container-update, after the cooldown. A service not yet identified (no
+approved digest) is not pulled, and starts on its local image.
 
-The --skip-security-checks flag bypasses the pre-resume image pull. Use
-only when the operator explicitly accepts the risk (e.g., registry outage).
+--skip-security-checks starts without that pull (a registry outage): the
+start still runs the approved digests, from the local image store, so it
+is refused before the start when one is not on the box (no start pulls).
 """
 from __future__ import annotations
 
@@ -17,8 +22,6 @@ from boxmunge.commands.confirm import confirm
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.caddy import prepare_caddy_config
 from boxmunge.compose import prepare_compose_override
-from boxmunge.run_as import RunAsError
-from boxmunge.user_drift import guard_pull, image_ids
 from boxmunge.compose_guard import (
     ComposeRefused, check_start, compose_up_checked, stale_containers,
 )
@@ -26,7 +29,8 @@ from boxmunge.compose_up_steps import ComposeUpFailed
 from boxmunge.deployed_inventory import (
     InventoryError, load_deployed_inventory, pulled_services,
 )
-from boxmunge.docker import compose_pull, caddy_reload, DockerError
+from boxmunge.docker import caddy_reload, DockerError
+from boxmunge.docker_containers import local_image
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.health_checks.smoke import run_smoke
 from boxmunge.cve.quarantine import is_quarantined
@@ -42,16 +46,32 @@ from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.redeploy_hint import redeploy_command
 from boxmunge.release_txn import open_install_reason
-from boxmunge.state import read_state, write_state
+from boxmunge.state import StateError, read_state, write_state
+from boxmunge.supply_chain.gate import PullError, pull_by_digest
+from boxmunge.supply_chain.ledger import read_ledger
+from boxmunge.supply_chain.refs import parse_image_ref
 
 
-def _services_to_pull(project_name: str, paths: BoxPaths) -> dict[str, str]:
-    """{service: image} a resume pulls: the services `up` starts from a
-    registry image (deployed_inventory.pulled_services). Raises InventoryError."""
+def _services_to_pull(project_name: str, paths: BoxPaths
+                      ) -> tuple[dict[str, str], tuple[str, ...]]:
+    """({service: `<repository>@<approved digest>`} a resume pulls, the
+    services not yet identified it does not). Both are among the services
+    `up` starts from a registry image (deployed_inventory.pulled_services);
+    a service pinned to an autofix image runs its pin, which is not one.
+    Raises InventoryError, or StateError for a ledger that cannot be read."""
     inventory = load_deployed_inventory(
         paths.project_dir(project_name), _compose_files(project_name, paths), project_name,
     )
-    return {name: str(svc.image) for name, svc in sorted(pulled_services(inventory).items())}
+    ledger = read_ledger(paths, project_name)
+    refs: dict[str, str] = {}
+    unidentified: list[str] = []
+    for name in sorted(pulled_services(inventory)):
+        entry = ledger.services.get(name)
+        if entry is None or entry.approved is None:
+            unidentified.append(name)
+        else:
+            refs[name] = parse_image_ref(entry.repository).by_digest(entry.approved.digest)
+    return refs, tuple(unidentified)
 
 
 def _refuse_unless_resumable(project_name: str, paths: BoxPaths) -> bool:
@@ -116,17 +136,17 @@ def run_resume(
 
     if not yes:
         try:
-            pull_image_services = _services_to_pull(project_name, paths)
-        except InventoryError as e:
+            pull_image_services, _ = _services_to_pull(project_name, paths)
+        except (InventoryError, StateError) as e:
             print(f"ERROR: cannot read the project's services: {e}", file=sys.stderr)
             return 1
         print(f"This will resume '{project_name}':")
         if skip_security_checks:
-            print("  - SKIPPING image pull (--skip-security-checks set)")
+            print("  - SKIPPING the pull of the approved digests (--skip-security-checks set)")
         elif pull_image_services:
-            print("  - Pull latest images (security check)")
+            print("  - Pull the approved digests (no newer image)")
         else:
-            print("  - No image: services to pull")
+            print("  - No approved digests to pull")
         print("  - Start containers")
         print("  - Restore Caddy routing + run smoke test")
         if not confirm("resume"):
@@ -164,7 +184,6 @@ def resume_locked(
               f"--no-start` first, which hands the pause to the install's deploy.",
               file=sys.stderr)
         return 1, None
-    project_dir = paths.project_dir(project_name)
     try:
         manifest = load_manifest(paths.project_manifest(project_name))
     except ManifestError as e:
@@ -210,37 +229,9 @@ def resume_locked(
         log_warning("resume", f"Recreating containers made before the mount rules: {stale}",
                     paths, project=project_name)
 
-    # Pull images (unless overridden or no image: services).
-    try:
-        pull_image_services = {} if skip_security_checks else _services_to_pull(
-            project_name, paths)
-    except InventoryError as e:
-        print(f"ERROR: cannot read the project's services: {e}", file=sys.stderr)
-        log_error("resume", f"Inventory failed: {e}", paths, project=project_name)
+    # Pull the approved digests (unless overridden), never a tag.
+    if not _pull_approved(project_name, paths, skip_security_checks):
         return 1, None
-    if pull_image_services:
-        print("  Pulling latest images...")
-        try:
-            before = image_ids(pull_image_services)
-            compose_pull(project_dir, compose_files=compose_files,
-                         project_name=project_name, services=sorted(pull_image_services))
-            held = guard_pull(paths, project_name, pull_image_services, before,
-                              component="resume")
-            for svc, why in held.items():
-                print(f"  WARNING: {svc} resumes on its previous image: the new one's "
-                      f"{why}; {redeploy_command(paths, project_name)} decides from it.")
-        except RunAsError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            log_error("resume", str(e), paths, project=project_name)
-            return 1, None
-        except DockerError as e:
-            print(f"ERROR: Image pull failed: {e}", file=sys.stderr)
-            print("       Use --skip-security-checks to resume without "
-                  "pulling (accepts vulnerability risk).",
-                  file=sys.stderr)
-            log_error("resume", f"Image pull failed: {e}", paths,
-                      project=project_name)
-            return 1, None
 
     # Start containers, then give back the restart policies the pause held:
     # until the start has run they stay held, so nothing a failed start
@@ -308,6 +299,44 @@ def resume_locked(
     suffix = f" — {smoke_msg}" if not smoke_ok else ""
     print(f"  Smoke: {'PASS' if smoke_ok else 'FAIL'}{suffix}")
     return 0, (None if smoke_ok else smoke_msg)
+
+
+def _pull_approved(project_name: str, paths: BoxPaths, skip_pull: bool) -> bool:
+    """Pull each approved digest the start runs (none with `skip_pull`, the
+    --skip-security-checks flag). False, having said why, when the start
+    must not go ahead: the services cannot be read, a pull failed, or with
+    `skip_pull` an approved image is not on the box (no start pulls)."""
+    try:
+        refs, unidentified = _services_to_pull(project_name, paths)
+        missing = [svc for svc, ref in refs.items() if local_image(ref) is None]
+    except (InventoryError, StateError, DockerError) as e:
+        print(f"ERROR: cannot read the project's services: {e}", file=sys.stderr)
+        log_error("resume", f"Inventory failed: {e}", paths, project=project_name)
+        return False
+    for svc in unidentified:
+        print(f"  {svc} is not yet identified (no approved digest): it starts on its local "
+              f"image, and the nightly container-update identifies it.")
+    absent = (f"{', '.join(missing)}'s approved image is not on the box; the registry must "
+              f"answer: run `resume {project_name}` again then.")
+    if skip_pull:
+        if missing:
+            print(f"ERROR: {absent}", file=sys.stderr)
+            log_error("resume", absent, paths, project=project_name)
+            return False
+        return True
+    if refs:
+        print("  Pulling the approved digests...")
+    try:
+        for ref in refs.values():
+            pull_by_digest(ref)
+    except PullError as e:
+        print(f"ERROR: Image pull failed: {e}", file=sys.stderr)
+        print(f"       {absent}" if missing else
+              "       Every approved image is on the box: --skip-security-checks resumes "
+              "on them without the pull.", file=sys.stderr)
+        log_error("resume", f"Image pull failed: {e}", paths, project=project_name)
+        return False
+    return True
 
 
 def _deploy_hint(project_name: str, paths: BoxPaths) -> str:

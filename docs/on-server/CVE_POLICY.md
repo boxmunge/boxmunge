@@ -721,10 +721,18 @@ service up with its upstream before patching. It does so for a project
 whose container update ran to the end tonight, under the same lock and
 inside the same window:
 
-- The image the release names for the service is pulled. If it is still
-  the image the patch was built from, the patch stays and nothing is said.
-  A new image that changes the user the service runs as is held back, as
-  container update holds it.
+- The digest the project's ledger approved for the service is pulled by
+  that digest (`<repository>@sha256:...`), never by its tag. Upstream
+  "moves" only when that approval moves: container-update approves a
+  patched service's new digest once it has passed the cooldown (without
+  recreating it), or a release approves what it runs. So the catch-up
+  judges no image the cooldown has not passed, and what it scans is what
+  production runs after a switch. A patch built on one digest outlives a
+  later approval of another until this catch-up, which judges the new
+  approval. If the approved digest is still the image the patch was built
+  from, the patch stays and nothing is said. A service not yet identified
+  (no approved digest) is not caught up until container-update identifies
+  it.
 - A new image is scanned the way the deploy guard scans a release. The
   pre-update backup is taken first when the project declares backups; if
   it fails, nothing changes.

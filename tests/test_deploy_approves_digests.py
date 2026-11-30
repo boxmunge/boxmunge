@@ -57,11 +57,11 @@ def resolved(monkeypatch) -> list[tuple[str, bool]]:
     calls: list[tuple[str, bool]] = []
 
     def prepare(paths, target, manifest, *, component, pull, render, rollback=False,
-                refetch=frozenset()):
+                refetch=frozenset(), recorded=None):
         release = target.compose.project_directory or target.compose.cwd
         digest = DIGEST[(release / "VERSION").read_text().strip()]
-        digests = ReleaseDigests({"web": (NGINX, digest)}, {}, {"web": "nginx"},
-                                 {"web": _d(9)})
+        digests = recorded or ReleaseDigests({"web": (NGINX, digest)}, {}, {"web": "nginx"},
+                                             {"web": _d(9)})
         render(digests)
         calls.append((component, pull))
         return di.ReleasePrep({}, digests)
