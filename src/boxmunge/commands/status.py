@@ -311,7 +311,7 @@ def _print_staged(rows: list[dict[str, Any]]) -> None:
     print("Staged, awaiting the first production deploy:")
     for name in staged:
         print(f"  {name}: nothing is live yet. Put the staged release live with "
-              f"`boxmunge promote {name}`, or deploy a new bundle with "
+              f"`boxmunge promote {name}`, or upload a new bundle and run "
               f"`boxmunge prod-deploy {name}`")
 
 

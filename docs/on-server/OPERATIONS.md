@@ -732,7 +732,7 @@ deploy). `--json` has `patched` and `autofixing` on every row, null when they do
 
 A project that has a staged release but has never been deployed to production shows as
 `STAGED (not live)` (`"raw_status": "staged"`), and below the table `status` names the next step:
-`promote <project>` puts the staged release live, or `prod-deploy <project>` deploys a new bundle.
+`promote <project>` puts the staged release live, or upload a new bundle and run `prod-deploy <project>`.
 A project with only a directory (secrets set, nothing deployed or staged) shows as
 `PRE-REGISTERED`. A project that was deployed but whose `manifest.yml` is gone shows as `ERROR`.
 
