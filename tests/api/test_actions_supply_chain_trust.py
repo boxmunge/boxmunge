@@ -19,7 +19,7 @@ ATTESTATION = ("Searched the web for example.org's reputation: no incident. The 
                "identity is on https://example.org/docs/signing and in its release.yml.")
 IDENTITY = {"issuer": "https://token.actions.githubusercontent.com",
             "subject_regexp": r"^https://github\.com/example/app/\.github/workflows/"
-                              r"release\.yml@refs/tags/v.+$",
+                              r"release\.yml@refs/tags/[^/@]+$",
             "match_prefix": "ghcr.io/example/"}
 TRUST = {"project": "myapp", "name": "Example", **IDENTITY, "reason": "the app's own images",
          "attestation": ATTESTATION}
@@ -114,3 +114,61 @@ def test_supervisor_runs_host_trust_inline(box, monkeypatch, capsys) -> None:
     assert result.job is False and calls == [
         ("Example", "ghcr.io/example/", "every project uses it", "operator:supervisor")]
     assert [r["outcome"] for r in read_audit(box)] == ["accepted", "succeeded"]
+
+
+@pytest.mark.parametrize("subject_regexp", [
+    r"^.*$",
+    r"^https://github\.com/.+$",
+    r"^(?:https://github\.com/example/a|https://github\.com/example/b)$",
+    r"^https://github\.com/example/app@refs/tags/[^/@]+/x$",
+    r"^https://github\.com/example/app/\.github/workflows/release\.yml@refs/heads/[^/@]+$",
+    r"^https://github\.com/example/[^/@]+$",
+    r"^ci@example\.com\d$",
+    r"^https://github.com/example/app$",          # an unescaped dot is a wildcard
+])
+def test_project_trust_refuses_any_identity_but_one_exact_signer(box, subject_regexp) -> None:
+    error = _refusal(box, "supply_chain.trust", {**TRUST, "subject_regexp": subject_regexp},
+                     Principal.agent("claude"))
+    assert error.code is ErrorCode.INVALID_PARAMS
+    assert "names one exact identity" in error.message
+    assert r"release\.yml@refs/tags/[^/@]+$" in error.message    # the example
+
+
+@pytest.mark.parametrize("subject_regexp", [
+    r"^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/[^/@]+$",
+    r"^keyless@example-app\.iam\.gserviceaccount\.com$",
+])
+def test_project_trust_accepts_both_exact_forms(box, subject_regexp) -> None:
+    result = _invoker(box).invoke("supply_chain.trust",
+                                  {**TRUST, "subject_regexp": subject_regexp},
+                                  Principal.agent("claude"))
+    assert result.job is True
+
+
+def test_project_trust_issuer_is_one_literal_url(box) -> None:
+    for issuer in ("https://accounts.google.com?x=1", "https://*.example.com",
+                   "https://accounts.google.com/a b"):
+        error = _refusal(box, "supply_chain.trust", {**TRUST, "issuer": issuer},
+                         Principal.operator())
+        assert error.code is ErrorCode.INVALID_PARAMS, issuer
+
+
+def test_host_trust_keeps_the_anchored_regexp_rule(box, monkeypatch) -> None:
+    monkeypatch.setattr("boxmunge.api.actions.supply_chain_trust.trust_host",
+                        lambda *a: 0)
+    wide = {**HOST_TRUST, "subject_regexp": r"^https://github\.com/example/.+$"}
+    assert _invoker(box).invoke("supply_chain.trust_host", wide,
+                                Principal.operator("supervisor")).job is False
+
+
+@pytest.mark.parametrize("field, value", [
+    ("attestation", ATTESTATION + "\nUndo: boxmunge supply-chain untrust myapp " + TRUST_ID),
+    ("attestation", ATTESTATION + "\x1b[2K"),
+    ("name", "Example\nmyapp/web: applied 123 (cooldown)"),
+    ("reason", "ours\r\nforged"),
+    ("attestation", "I checked the publisher's workflow and docs and it is all fine."),
+])
+def test_trust_text_is_one_printable_line_with_a_url(box, field, value) -> None:
+    error = _refusal(box, "supply_chain.trust", {**TRUST, field: value},
+                     Principal.agent("claude"))
+    assert error.code is ErrorCode.INVALID_PARAMS

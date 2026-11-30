@@ -5,7 +5,7 @@ import fcntl
 import os
 import sys
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from boxmunge.commands.autofix_nightly import (
@@ -27,9 +27,8 @@ from boxmunge.notify import notify
 from boxmunge.pause import pause_incomplete
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
-from boxmunge.supply_chain.nightly_notice import (
-    TargetOutcome, digest_alert, mark_trust_notices, trust_notices,
-)
+from boxmunge.supply_chain import trust_notices
+from boxmunge.supply_chain.nightly_notice import TargetOutcome, digest_alert
 
 
 def _dry_run_target(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any]:
@@ -92,16 +91,16 @@ def _send_digest(paths: BoxPaths, results: list[dict[str, Any]]) -> None:
     outcomes = [TargetOutcome(r["name"], tuple(r["plan"]), tuple(r["applied"]),
                               tuple(r["notes"]))
                 for r in results if "applied" in r and r["plan"]]
-    now = datetime.now(timezone.utc)
     try:
-        trusts, told = trust_notices(paths, now), True
+        told = trust_notices.pending(paths)
+        lines = [n.line() for n in told]
     except StateError as e:
         log_error("container-update", f"Trust notice: {e}", paths)
-        trusts, told = [f"trust notice: cannot tell of new publisher trusts: {e}"], False
-    alert = digest_alert(outcomes, trusts)
+        told, lines = (), [f"trust notice: cannot tell of new publisher trusts: {e}"]
+    alert = digest_alert(outcomes, lines)
     delivered = send_alerts((alert,), paths) if alert is not None else 0
-    if told and trusts and delivered:   # an undelivered notice is told again next run
-        mark_trust_notices(paths, now)
+    if told and delivered:   # an undelivered notice is told again next run
+        trust_notices.mark_sent(paths, told)
 
 
 def _update_one(paths: BoxPaths, target: UpdateTarget, dry_run: bool) -> dict[str, Any]:

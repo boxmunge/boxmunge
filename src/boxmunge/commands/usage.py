@@ -383,8 +383,10 @@ it has soaked; without <service>, every held service's. unpin puts the
 service back under the cooldown. trust trusts a publisher's keyless signing
 identity for the project, once each of its images under --match-prefix
 verifies: a new digest it signs skips the cooldown. --attestation (40-2000
-characters) says what was checked and where (agent-help rules, "Trusting a
-publisher"). untrust takes it back. Each runs as a job and is followed to
+characters, one line, with an https:// URL) says what was checked and where
+(agent-help rules, "Trusting a publisher"). A project trust names one exact
+identity: --subject-regexp is the escaped literal identity, or a workflow
+identity up to @refs/tags/ then [^/@]+. untrust takes it back. Each runs as a job and is followed to
 the end, like `job run`.
 Operator only (as root, refused by the deploy shell): skip-cooldown applies
 now the digest the cooldown holds (each soaking service's, or the one named;

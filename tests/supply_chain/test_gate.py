@@ -290,3 +290,13 @@ def test_an_entry_with_its_image_id_asks_the_store_nothing() -> None:
     plan_target(_ledger(db=_entry()), {"db": Running("postgres:16", OLD_ID)}, now=T0,
                 hours=24, held=lambda s: False, verified=unsigned,
                 probe=lambda ref: D1, pull=None, local=local)
+
+
+def test_a_held_verified_candidate_keeps_the_approved_digests_verification() -> None:
+    """Only what is applied records its Verification: a pinned service's
+    verified candidate is PENDING and the approved digest stays verified."""
+    mine = Verification(D1, "Example", T0 - DAY, "project", TRUST_ID)
+    entry = Entry(**{**_entry().__dict__, "verified": mine})
+    ledger, steps = _plan(_ledger(db=entry), verified=signs(D2), held={"db"})
+    assert steps[0].kind is StepKind.PENDING and steps[0].digest == D2
+    assert ledger.services["db"].verified == mine

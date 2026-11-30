@@ -18,8 +18,8 @@ Per service, in order:
 5. The probed digest is observed (its first-seen time is the cooldown's
    clock). When it is a candidate (newer than the approved digest) and the
    cooldown is on, its publisher signature is checked (`verified`, a
-   signatures.SignatureCheck): a pass records the Verification on the
-   entry. Then the service is APPLY when the cooldown is off (`hours ==
+   signatures.SignatureCheck); the Verification is recorded on the entry
+   only when the digest is APPLY `how=verified`. Then the service is APPLY when the cooldown is off (`hours ==
    0`, the newest digest seen), the digest verified tonight
    (`how=verified`), or a digest has soaked (cooldown.newest_soaked); else
    SOAKING until its clears_at, or UNCHANGED. A held service (pinned) gets
@@ -184,13 +184,15 @@ def plan_target(
                 steps[service] = Step(service, StepKind.IDENTIFIED, digest, "grandfather",
                                       None, f"runs {entry.ref} at {digest}")
                 continue
-        entry, signed, warning = verify_candidate(observe(entry, digest, now), digest,
-                                                  hours=hours, check=verified)
-        entries[service] = entry
-        steps[service] = replace(
+        entry = observe(entry, digest, now)
+        signed, warning = verify_candidate(entry, digest, hours=hours, check=verified)
+        step = replace(
             _judge(ledger.target, service, entry, digest, now=now, hours=hours, held=held,
                    verified=lambda d, v=signed: v is not None and v.digest == d),
             warning=warning)
+        if step.kind is StepKind.APPLY and step.how == "verified":
+            entry = replace(entry, verified=signed)   # what is applied, nothing else
+        entries[service], steps[service] = entry, step
     out = replace(ledger, services={**ledger.services, **entries})
     return out, tuple(steps[s] for s in sorted(steps))
 
@@ -226,22 +228,20 @@ def _fresh(run: Running, repository: str) -> Entry:
 
 
 def verify_candidate(entry: Entry, probed: str, *, hours: int, check: SignatureCheck,
-                     ) -> tuple[Entry, Verification | None, str | None]:
+                     ) -> tuple[Verification | None, str | None]:
     """Check the publisher signature of `probed` (already observed in
     `entry`) when it is a candidate and the cooldown is on. Returns the
-    entry (with the Verification recorded when it passed), that
-    Verification (None: no publisher covers it, or not checked), and the
-    warning to show when the check failed."""
+    Verification (None: no publisher covers it, or not checked) and the
+    warning to show when the check failed. The caller records the
+    Verification on the entry only for the digest it applies, so a held or
+    failed candidate never replaces the approved digest's."""
     if hours == 0 or not is_candidate(entry, probed):
-        return entry, None, None
+        return None, None
     try:
-        signed = check(entry, probed)
+        return check(entry, probed), None
     except VerifyError as e:
         text = str(e).strip().splitlines()
-        return entry, None, f"signature check failed: {text[0] if text else '(no detail)'}"
-    if signed is None:
-        return entry, None, None
-    return replace(entry, verified=signed), signed, None
+        return None, f"signature check failed: {text[0] if text else '(no detail)'}"
 
 
 def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,

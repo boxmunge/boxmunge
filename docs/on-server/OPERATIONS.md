@@ -1078,30 +1078,38 @@ written attestation agent-help rules ("Trusting a publisher") asks for:
 
 ```
 supply-chain trust myapp Example --issuer https://token.actions.githubusercontent.com \
-    --subject-regexp '^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/v.+$' \
+    --subject-regexp '^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/[^/@]+$' \
     --match-prefix ghcr.io/example/ --reason "the app's own images" \
     --attestation "what was checked, and where (URLs)"
 supply-chain untrust myapp <decision id>
 ```
 
+A project trust names one exact signer: the issuer is one literal URL, and the subject regexp is
+either the literal identity with its metacharacters escaped, or a workflow identity up to
+`@refs/tags/` followed by exactly `[^/@]+`; anything broader (`^.*$`, `.+`, an alternation) is
+refused. The attestation is one line, 40 to 2000 characters, with at least one `https://` URL.
 `trust` first verifies, with cosign, the digest of every service of the project whose image is
 under `--match-prefix`: its approved digest, or the newest one seen when it is not yet
 identified. It is refused when the identity covers none of the project's images, when any
 verification fails (cosign's own words are shown), and when the project already trusts that
 identity. Only then is the decision recorded, with the attestation; each approved digest it
 verified shows `verified` at once. It prints the decision id and the `untrust` command. The
-nightly push tells you, once, of every project trust made since the last one: who made it, the
-identity, the first 300 characters of the attestation, and the command that undoes it. The
-audit log keeps the full call, attestation included.
+nightly push tells you, once, of every project trust and untrust not yet told (a trust then
+untrust before the night shows both): who made it, the identity, the first 300 characters of
+the attestation, and the command that undoes it. These wait in
+`state/supply-chain/notices/<project>.json` until a push carrying them is delivered. The audit
+log keeps the full call, attestation included.
 
 `untrust` removes the trust and every verification that rested on it, and says which approved
 digests it had let past the cooldown: they keep running, and their next change waits out the
 cooldown again. Refused for an unknown id, it lists the project's trusts with their ids (the
-`verified` tier's reason names the trust too). Both run as jobs, like `pin`.
+`verified` tier's reason names the trust too); given a host trust's id it is refused, naming
+`untrust --host`, since only the operator removes a host trust. Both run as jobs, like `pin`.
 
 The host-wide forms are the operator's only (the deploy shell refuses any `--host`, and they are
 not MCP tools). `trust --host` verifies every approved image on the box the identity covers, and
-is refused when there is none; it takes no `--attestation`, as the decision is your own.
+is refused when there is none; it takes no `--attestation`, as the decision is your own, and
+its subject regexp need only be anchored `^...$` (RE2).
 
 ```
 sudo boxmunge-server supply-chain trust --host Example --issuer ... --subject-regexp ... \
@@ -1109,8 +1117,10 @@ sudo boxmunge-server supply-chain trust --host Example --issuer ... --subject-re
 sudo boxmunge-server supply-chain untrust --host <decision id>
 ```
 
-They run inline and wait for each project's lock to update its ledger. If `untrust --host` stops
-part-way (a lock held past ten minutes), run it again: it clears what is left. Verification needs
+They run inline and wait for each project's lock to update its ledger. If `trust --host` cannot
+mark a target's ledger it exits 1, saying the trust is in force and only the tier lags. If
+`untrust --host` stops part-way (a lock held past ten minutes), run it again: it clears what is
+left. Verification needs
 egress to the image's registry, Rekor and `tuf-repo-cdn.sigstore.dev` (SECURITY.md#verified).
 
 ---

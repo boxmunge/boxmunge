@@ -413,7 +413,7 @@ A publisher is a signing identity: the OIDC issuer of its signing certificates (
 
 - **The shipped baseline** (`publisher-baseline.yml` in the package): publishers whose identity was checked with a live `cosign verify` of their image against the identity on their own documentation. Today that is Distroless (`gcr.io/distroless/`). Docker Official Images are not in it: Docker publishes no keyless identity for them.
 - **Host trust**, the operator's decision for every project and Caddy (`sudo boxmunge-server supply-chain trust --host ...`).
-- **Project trust** for one project (`supply-chain trust <project> ...`). An agent may make it, with a written attestation of what it checked (AGENT_RULES.md, "Trusting a publisher"). The operator is told of each one in the next nightly push, with the command that undoes it.
+- **Project trust** for one project (`supply-chain trust <project> ...`). An agent may make it, with a written attestation of what it checked (AGENT_RULES.md, "Trusting a publisher"). It must name one exact signer: the literal identity, or a release workflow identity with any one tag (`...@refs/tags/[^/@]+$`); a pattern that would match other signers at the issuer is refused. The operator is told of each trust and untrust in the next nightly push, with the command that undoes it.
 
 A trust is refused unless the images it covers verify first. `untrust` removes it and every verification that rested on it.
 

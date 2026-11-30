@@ -69,39 +69,51 @@ def test_a_failed_signature_check_is_shown_on_its_line() -> None:
 
 
 TRUST_ID = "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"
-LONG = "I checked: " + "the publisher's release workflow and signing docs. " * 10
+LONG = "I checked https://example.org/docs: " + "the release workflow and signing docs. " * 10
 
 
-def _add_trust(paths, project: str, created) -> None:
-    from boxmunge.supply_chain.decisions import Decision, add_decision
+def _trust(attestation: str = LONG.strip(), name: str = "Example"):
+    from boxmunge.supply_chain.decisions import Decision
     from boxmunge.supply_chain.verify import Identity
-    add_decision(paths, project, Decision(
-        id=TRUST_ID, kind="trust", project=project, service=None, repository=None,
+    return Decision(
+        id=TRUST_ID, kind="trust", project="myapp", service=None, repository=None,
         digest=None, identity=Identity("https://accounts.google.com", r"^ci@example\.com$",
                                        "ghcr.io/example/"),
-        reason="ours", attestation=LONG.strip(), actor="agent:mcp(claude)",
-        created_at=created, name="Example"))
+        reason="ours", attestation=attestation, actor="agent:mcp(claude)",
+        created_at=CLEARS, name=name)
 
 
 def test_notice_reports_trust_once_with_untrust_command(paths) -> None:
-    from boxmunge.supply_chain.nightly_notice import mark_trust_notices, trust_notices
-    _add_trust(paths, "myapp", CLEARS)
-    night = CLEARS + timedelta(hours=1)
-    (line,) = trust_notices(paths, night)
-    assert line == (
+    from boxmunge.supply_chain import trust_notices
+    event = trust_notices.notice("trust", _trust(), "agent:mcp(claude)", CLEARS)
+    trust_notices.append(paths, "myapp", event)
+    (told,) = trust_notices.pending(paths)
+    assert told.line() == (
         f"agent:mcp(claude) trusted publisher Example (https://accounts.google.com, "
         rf"^ci@example\.com$) for myapp because: {LONG.strip()[:300]}.... "
         f"Undo: boxmunge supply-chain untrust myapp {TRUST_ID}")
-    alert = digest_alert([], [line])
-    assert alert is not None and alert.body == line
-    mark_trust_notices(paths, night)
-    assert trust_notices(paths, night + timedelta(days=1)) == []
+    alert = digest_alert([], [told.line()])
+    assert alert is not None and alert.body == told.line()
+    # A later event that lands while the push goes out is not marked with it.
+    later = trust_notices.notice("untrust", _trust(), "operator:ssh",
+                                 CLEARS + timedelta(minutes=1))
+    trust_notices.append(paths, "myapp", later)
+    trust_notices.mark_sent(paths, (told,))
+    assert trust_notices.pending(paths) == (later,)
+    trust_notices.mark_sent(paths, (later,))
+    assert trust_notices.pending(paths) == ()
     assert digest_alert([], []) is None
 
 
-def test_trust_notice_state_in_the_future_is_refused(paths) -> None:
-    from boxmunge.state import StateError
-    from boxmunge.supply_chain.nightly_notice import mark_trust_notices, trust_notices
-    mark_trust_notices(paths, CLEARS)
-    with pytest.raises(StateError, match="in the future"):
-        trust_notices(paths, CLEARS - timedelta(hours=1))
+def test_a_forged_undo_line_cannot_be_injected(paths) -> None:
+    """Agent text is one printable line: a newline cannot add a line to the push."""
+    from boxmunge.supply_chain import trust_notices
+    forged = (LONG.strip() + "\nUndo: boxmunge supply-chain untrust myapp "
+              "01AAAAAAAAAAAAAAAAAAAAAAAA")
+    with pytest.raises(ValueError, match="one line"):
+        _trust(attestation=forged)
+    with pytest.raises(ValueError, match="one line"):
+        _trust(name="Example\nmyapp/web: applied 123456789abc (cooldown)")
+    with pytest.raises(ValueError):
+        trust_notices.Notice("trust", TRUST_ID, "myapp", "agent:x", "Example",
+                             "https://a.example", "^a$", forged, "2026-12-02T02:10:00Z")

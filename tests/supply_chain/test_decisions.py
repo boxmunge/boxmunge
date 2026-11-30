@@ -17,7 +17,7 @@ T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
 D1 = "sha256:" + "a" * 64
 IDENTITY = Identity("https://token.actions.githubusercontent.com",
                     r"^https://github\.com/example/app/.+$", "ghcr.io/example/")
-ATTESTATION = "I checked the workflow that signs these images and it is ours."
+ATTESTATION = "I checked https://github.com/example/app/actions: the workflow that signs is ours."
 
 
 def _ulid(n: int) -> str:

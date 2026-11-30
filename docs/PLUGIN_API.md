@@ -298,10 +298,13 @@ service's when omitted, only when the drift is exactly what container-update rep
 `supply_chain.trust` (`project`, `name`, `issuer`, `subject_regexp`, `match_prefix`, `reason`,
 `attestation`; returns nothing; `supply-chain trust`) is a govern job that agents may run: it
 trusts a publisher's keyless signing identity for the project, so a new digest it signs skips the
-first-seen cooldown. `subject_regexp` must be anchored `^...$` (RE2 syntax), `match_prefix` a
-canonical repository prefix ending in `/` or one full repository, and `attestation` 40 to 2000
-characters (without surrounding space) saying what was checked and where; an identity cosign
-could not be asked to check, or a short attestation, is `invalid_params`. The job verifies the
+first-seen cooldown. It names one exact signer: `issuer` is one literal https URL, and
+`subject_regexp` is either `^<the identity, metacharacters escaped>$` or a workflow identity up to
+`@refs/tags/` followed by exactly `[^/@]+$`. `match_prefix` is a canonical repository prefix
+ending in `/` or one full repository, and `attestation` is 40 to 2000 characters (without
+surrounding space) on one line, with at least one `https://` URL, saying what was checked and
+where. `name`, `reason` and `attestation` refuse control characters. Anything else is
+`invalid_params`. The job verifies the
 project's images under the prefix and fails, recording nothing, when any does not verify or none
 matches. The `accepted` audit record carries every parameter, the attestation included.
 

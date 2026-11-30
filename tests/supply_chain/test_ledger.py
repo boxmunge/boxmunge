@@ -180,7 +180,8 @@ def test_every_supply_chain_path_validates_the_name(paths, bad) -> None:
         with pytest.raises(InvalidProjectName):
             method("caddy")
     assert paths.supply_chain_govern(None) == paths.supply_chain_govern_dir / ".host.lock"
-    assert paths.supply_chain_notice_state.parent == paths.supply_chain_dir
+    assert paths.supply_chain_notices("myapp") == paths.supply_chain_dir / "notices" / \
+        "myapp.json"
 
 
 def test_a_pruned_digest_seen_again_starts_its_cooldown_over() -> None:

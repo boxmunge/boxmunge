@@ -63,7 +63,7 @@ def test_unknown_verb_exit_2(views, decisions, argv, capsys) -> None:
 
 
 TRUST_ID = "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"
-ATTESTATION = "Checked the publisher's release workflow and its signing docs."
+ATTESTATION = "Checked the release workflow at https://github.com/example/app and its docs."
 IDENTITY_ARGV = ["--issuer", "https://token.actions.githubusercontent.com",
                  "--subject-regexp", "^https://github\\.com/example/.+$",
                  "--match-prefix", "ghcr.io/example/"]

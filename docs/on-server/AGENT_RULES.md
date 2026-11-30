@@ -219,15 +219,23 @@ Before you run it, do all of these:
    own repository: the workflow file and ref that sign the images. Never take an identity from a
    third-party blog, an issue comment, or from the image's signature alone: a signature proves
    who signed, not that the signer is the publisher.
-3. **The exact identity.** Write the issuer exactly, and a subject regexp anchored `^...$` that
-   is as narrow as the publisher's practice allows (one repository's release workflow on tags,
-   say, not a whole organisation). Make `--match-prefix` the publisher's own images only.
+3. **The exact identity.** A project trust names one signer, never a pattern: a regexp that
+   matches more (`^.*$`, `^https://github\.com/.+$`, an alternation) would let anyone with a
+   throwaway repository at that issuer sign an image that skips the cooldown. Write the issuer
+   as the one literal URL, and the subject regexp in one of two forms, which the command
+   enforces: the literal identity with its metacharacters escaped (`^ci@example\.com$`), or
+   the publisher's release workflow up to `@refs/tags/` followed by exactly `[^/@]+` (any one
+   tag), as
+   `^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/[^/@]+$`. Make
+   `--match-prefix` the publisher's own images only.
 4. **A passing verification.** The command verifies the project's images under the prefix
    itself and refuses if any fails or none matches. If it is refused, stop: do not widen the
    regexp or the prefix until it passes.
-5. **The attestation.** `--attestation` (40 to 2000 characters) says what you checked and
-   where: the searches and what they found, and the URLs of the docs or workflow that name the
-   identity. Write it for the operator who reads it in the morning.
+5. **The attestation.** `--attestation` (40 to 2000 characters, one line, with at least one
+   `https://` URL) says what you checked and where: the searches and what they found, and the
+   URLs of the docs or workflow that name the identity. Write it for the operator who reads it
+   in the morning. The push tells the operator of every trust and every untrust, so an
+   untrust does not hide a trust.
 
 Only project scope is open to you. Host-wide trust (`--host`) reaches every project and Caddy,
 and is the operator's decision: if a publisher should be trusted everywhere, say so and let the

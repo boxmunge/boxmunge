@@ -23,7 +23,7 @@ IMAGE = "sha256:" + "f" * 64
 APP = "ghcr.io/example/app"
 IDENTITY = Identity("https://token.actions.githubusercontent.com",
                     r"^https://github\.com/example/app/\.github/workflows/release\.yml"
-                    r"@refs/tags/v.+$", "ghcr.io/example/")
+                    r"@refs/tags/[^/@]+$", "ghcr.io/example/")
 ATTESTATION = ("Searched the web for the example.org publisher: nothing negative. Identity "
                "from https://example.org/docs/signing and its release.yml.")
 
@@ -173,3 +173,95 @@ def test_host_trust_refused_when_no_approved_image_matches(paths, cosign, capsys
     assert trust.trust_host(paths, "Example", IDENTITY, "x", "operator:supervisor") == 1
     assert "matches no approved image on this box" in capsys.readouterr().err
     assert read_decisions(paths, None) == ()
+
+
+def test_core_refuses_a_pattern_identity_whoever_calls_it(paths, cosign, capsys) -> None:
+    calls, _ = cosign
+    _ledger(paths, web=_entry())
+    wide = Identity(IDENTITY.issuer, r"^https://github\.com/.+$", IDENTITY.match_prefix)
+    assert _trust(paths, identity=wide) == 1
+    assert "names one exact identity" in capsys.readouterr().err
+    assert calls == [] and read_decisions(paths, "myapp") == ()
+
+
+def test_trust_then_untrust_before_the_night_tells_both(paths, cosign) -> None:
+    from boxmunge.supply_chain import trust_notices
+    _ledger(paths, web=_entry())
+    assert _trust(paths) == 0
+    (decision,) = read_decisions(paths, "myapp")
+    assert trust.untrust_locked(paths, "myapp", decision.id, "agent:mcp(claude)") == 0
+    told = trust_notices.pending(paths)
+    assert [(n.event, n.decision_id) for n in told] == [
+        ("trust", decision.id), ("untrust", decision.id)]
+    assert told[0].line().startswith("agent:mcp(claude) trusted publisher Example (")
+    assert told[0].line().endswith(f"Undo: boxmunge supply-chain untrust myapp {decision.id}")
+    assert told[1].line().startswith("agent:mcp(claude) untrusted publisher Example (")
+    trust_notices.mark_sent(paths, told)
+    assert trust_notices.pending(paths) == ()
+
+
+def test_project_untrust_of_a_host_trust_is_refused(paths, cosign, capsys) -> None:
+    _ledger(paths, "myapp", web=_entry())
+    assert trust.trust_host(paths, "Example", IDENTITY, "everywhere", "operator:supervisor") == 0
+    (decision,) = read_decisions(paths, None)
+    capsys.readouterr()
+    assert trust.untrust_locked(paths, "myapp", decision.id, "agent:mcp(claude)") == 1
+    err = capsys.readouterr().err
+    assert "is a host-wide trust" in err
+    assert f"sudo boxmunge-server supply-chain untrust --host {decision.id}" in err
+    assert read_decisions(paths, None) == (decision,)
+    assert read_ledger(paths, "myapp").services["web"].verified.decision_id == decision.id
+
+
+def test_untrust_host_clears_every_target_and_a_rerun_finishes_it(paths, cosign, capsys,
+                                                                  monkeypatch) -> None:
+    from contextlib import contextmanager
+
+    from boxmunge.fileutil import LockError
+    _ledger(paths, "myapp", web=_entry())
+    _ledger(paths, "demo", api=_entry("ghcr.io/example/api"))
+    assert trust.trust_host(paths, "Example", IDENTITY, "everywhere", "operator:supervisor") == 0
+    (decision,) = read_decisions(paths, None)
+    real = trust._target_locked
+
+    @contextmanager
+    def busy(paths, target):
+        if target == "myapp":
+            raise LockError("'myapp' stayed locked for 600s, held by a deploy.")
+        with real(paths, target):
+            yield
+    monkeypatch.setattr(trust, "_target_locked", busy)
+    capsys.readouterr()
+    assert trust.untrust_host(paths, decision.id, "operator:supervisor") == 1
+    err = capsys.readouterr().err
+    assert "the trust is removed, but a ledger still marks digests" in err
+    assert f"untrust --host {decision.id}` again" in err
+    assert read_decisions(paths, None) == ()
+    monkeypatch.setattr(trust, "_target_locked", real)
+    assert trust.untrust_host(paths, decision.id, "operator:supervisor") == 0
+    assert _tier(paths, "web") is Tier.COOLDOWN and _tier(paths, "api", "demo") is Tier.COOLDOWN
+    assert trust.untrust_host(paths, decision.id, "operator:supervisor") == 1
+    assert "the host has no trust" in capsys.readouterr().err
+
+
+def test_targets_are_caddy_then_projects_by_name(paths) -> None:
+    for target in ("zeta", "caddy", "alpha"):
+        _ledger(paths, target, web=_entry())
+    assert trust._targets(paths) == ["caddy", "alpha", "zeta"]
+
+
+def test_host_trust_that_cannot_mark_a_ledger_exits_1(paths, cosign, capsys,
+                                                      monkeypatch) -> None:
+    from contextlib import contextmanager
+
+    from boxmunge.fileutil import LockError
+    _ledger(paths, "myapp", web=_entry())
+
+    @contextmanager
+    def busy(paths, target):
+        raise LockError("held")
+        yield
+    monkeypatch.setattr(trust, "_target_locked", busy)
+    assert trust.trust_host(paths, "Example", IDENTITY, "x", "operator:supervisor") == 1
+    assert "is recorded and in force" in capsys.readouterr().err
+    assert len(read_decisions(paths, None)) == 1

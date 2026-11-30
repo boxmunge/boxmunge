@@ -30,7 +30,10 @@ from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
 from boxmunge.api.schema import obj
-from boxmunge.supply_chain.decisions import ATTESTATION_MAX, ATTESTATION_MIN, NAME_MAX, REASON_MAX
+from boxmunge.supply_chain.decisions import (
+    ATTESTATION_MAX, ATTESTATION_MIN, NAME_MAX, REASON_MAX, attestation_problem, text_problem,
+)
+from boxmunge.supply_chain.exact_identity import EXAMPLE, exact_identity_problem
 from boxmunge.supply_chain.trust import trust_host, trust_project_locked, untrust_host, untrust_locked
 from boxmunge.supply_chain.verify import SUBJECT_REGEXP_MAX, Identity
 
@@ -47,8 +50,10 @@ IDENTITY: dict[str, dict[str, Any]] = {
                "description": "The OIDC issuer of the signing certificates, exactly "
                               "(https://token.actions.githubusercontent.com, say)."},
     "subject_regexp": {"type": "string", "minLength": 3, "maxLength": SUBJECT_REGEXP_MAX,
-                       "description": "The certificate subject, an RE2 regexp anchored "
-                                      "^...$ as a whole."},
+                       "description": "The certificate subject, anchored ^...$. A project "
+                                      "trust names one exact identity: the literal "
+                                      "identity escaped, or a workflow identity up to "
+                                      "@refs/tags/ then [^/@]+ (" + EXAMPLE + ")."},
     "match_prefix": {"type": "string", "minLength": 3, "maxLength": 255,
                      "description": "The images it may vouch for: a canonical repository "
                                     "prefix ending in / (ghcr.io/example/), or one full "
@@ -63,7 +68,8 @@ ATTESTATION: dict[str, Any] = {
     "description": "What was checked and where before trusting: the publisher's reputation "
                    "(a web search with no significant negative signal), and the signing "
                    "identity confirmed on the publisher's own documentation or release "
-                   "workflow, with the URLs. Recorded and audited.",
+                   "workflow, with at least one https:// URL. One line. Recorded, audited "
+                   "and told to the operator.",
 }
 
 
@@ -78,18 +84,16 @@ def _identity_check(params: dict[str, Any]) -> str | None:
         return str(e)
     if params["name"] != params["name"].strip():
         return "name has leading or trailing space"
-    return non_blank("name", "reason")(params)
+    return (text_problem("the name", params["name"])
+            or text_problem("the reason", params["reason"])
+            or non_blank("name", "reason")(params))
 
 
 def _trust_check(params: dict[str, Any]) -> str | None:
-    problem = _identity_check(params)
-    if problem is not None:
-        return problem
-    if len(params["attestation"].strip()) < ATTESTATION_MIN:
-        return (f"attestation is {len(params['attestation'].strip())} characters without its "
-                f"surrounding space: say, in at least {ATTESTATION_MIN}, what was checked "
-                f"and where")
-    return None
+    """A project trust: one exact identity (exact_identity), and an
+    attestation of what was checked and where."""
+    return (_identity_check(params) or exact_identity_problem(_identity(params))
+            or attestation_problem(params["attestation"]))
 
 
 def _trust(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:

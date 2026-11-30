@@ -20,7 +20,7 @@ EXAMPLE = Identity("https://token.actions.githubusercontent.com",
 OTHER = Identity("https://token.actions.githubusercontent.com",
                  r"^https://github\.com/other/tool/\.github/workflows/ci\.yml@refs/heads/main$",
                  "ghcr.io/other/tool")
-ATTESTATION = "I checked the workflow that signs these images and it is the publisher's own."
+ATTESTATION = "I checked https://github.com/example/app: the signing workflow is the publisher's own."
 
 
 def _trust(n: int, project: str | None, identity: Identity) -> Decision:

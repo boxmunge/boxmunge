@@ -400,22 +400,26 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "description": "Trust a publisher's keyless signing identity for one project: its "
                        "signed digests skip the cooldown. First follow agent-help rules, "
                        "'Trusting a publisher': search the publisher's reputation, confirm "
-                       "the identity on its own docs or release workflow, and write what you "
-                       "checked and where as the attestation. The project's covered images "
-                       "must verify. Runs as a job; waits for it.",
+                       "the identity on its own docs or release workflow, name that one exact "
+                       "identity (no wildcards), and write what you checked and where, with "
+                       "the URLs, as the attestation. The project's covered images must "
+                       "verify. Runs as a job; waits for it.",
         "inputSchema": {"type": "object", "properties": {
             "project": {"type": "string", "description": "Project name"},
             "publisher": {"type": "string", "description": "The publisher's name"},
             "issuer": {"type": "string", "description": "OIDC issuer URL, exactly"},
             "subject_regexp": {"type": "string",
-                               "description": "Certificate subject, RE2, anchored ^...$"},
+                               "description": "One exact certificate subject: ^<identity, "
+                                              "metacharacters escaped>$, or ^<workflow "
+                                              "identity>@refs/tags/[^/@]+$"},
             "match_prefix": {"type": "string",
                              "description": "Repository prefix ending in / (ghcr.io/x/), or "
                                             "one full repository"},
             "reason": {"type": "string", "description": "Why; recorded"},
             "attestation": {"type": "string",
-                            "description": "40-2000 characters: what you checked and where "
-                                           "(URLs); recorded, audited, sent to the operator"}},
+                            "description": "40-2000 characters on one line: what you "
+                                           "checked and where (https:// URLs); recorded, "
+                                           "audited, sent to the operator"}},
             "required": ["project", "publisher", "issuer", "subject_regexp", "match_prefix",
                          "reason", "attestation"]},
         "handler": _tool_supply_chain_trust,

@@ -9,10 +9,13 @@ trust_project_locked (supply-chain trust <project>) first verifies the
 digest of every service of the project whose repository the identity
 covers: its approved digest, or the newest digest seen when it is not yet
 identified. It refuses when the identity covers none of the project's
-images, and when any verification fails (cosign's own words shown). Only
-then does it record the decision, with the attestation of what was
-checked, and mark each approved digest it verified (the tier shows
-`verified`). An agent may make it; the job worker holds the project lock.
+images, when any verification fails (cosign's own words shown), and when
+the identity is not one exact signer (exact_identity). Only then does it
+record the decision, with the attestation of what was checked, and its
+notice for the operator's nightly push (trust_notices) in the same
+decision transaction; after that is saved it marks each approved digest it
+verified (the tier shows `verified`). An agent may make it; the job worker
+holds the project lock.
 
 trust_host and untrust_host are the host-wide forms, the operator's only
 (supervisor_only actions, run inline as root). trust_host verifies every
@@ -23,9 +26,11 @@ target's ledger is updated under its project lock (waited for), Caddy's
 under its ledger lock only.
 
 untrust_locked and untrust_host remove the decision and clear every
-verification that rested on it from the ledgers, saying which approved
-digests it had let past the cooldown (they keep running; their next
-change waits out the cooldown). An untrust whose decision is already gone
+verification of their scope (source project, or host) that rested on it,
+saying which approved digests it had let past the cooldown (they keep
+running; their next change waits out the cooldown). A project untrust
+writes its notice too, and refuses a host trust's id, naming the
+operator's `untrust --host`. An untrust whose decision is already gone
 still clears verifications that name it, so running it again finishes
 one that stopped part-way.
 
@@ -33,7 +38,6 @@ Lock order: project, then the decision lock, then the ledger lock.
 """
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -43,8 +47,10 @@ from typing import TYPE_CHECKING
 from boxmunge.fileutil import LockError, project_lock_wait
 from boxmunge.log import log_operation
 from boxmunge.state import StateError
+from boxmunge.supply_chain import trust_notices
 from boxmunge.supply_chain.decide import Refused, error
 from boxmunge.supply_chain.decisions import Decision, read_decisions, update_decisions
+from boxmunge.supply_chain.exact_identity import exact_identity_problem
 from boxmunge.supply_chain.ledger import (
     Entry, Ledger, Verification, VerifiedBy, read_ledger, update_ledger,
 )
@@ -154,13 +160,14 @@ def _marked(ledger: Ledger, checked: Iterable[Checked], decision: Decision,
     return replace(ledger, services=services)
 
 
-def _cleared(ledger: Ledger, decision_id: str, rested: list[str]) -> Ledger:
-    """`ledger` without the verifications that name `decision_id`; `rested`
-    gets a line for each."""
+def _cleared(ledger: Ledger, decision_id: str, source: VerifiedBy,
+             rested: list[str]) -> Ledger:
+    """`ledger` without the verifications from `source` that name
+    `decision_id`; `rested` gets a line for each."""
     services = dict(ledger.services)
     for service, entry in sorted(ledger.services.items()):
         v = entry.verified
-        if v is None or v.decision_id != decision_id:
+        if v is None or v.decision_id != decision_id or v.source != source:
             continue
         services[service] = replace(entry, verified=None)
         rested.append(_rested_line(ledger.target, service, entry))
@@ -204,9 +211,14 @@ def _report_trust(paths: BoxPaths, decision: Decision, checked: list[Checked]) -
 def trust_project_locked(paths: BoxPaths, project: str, name: str, identity: Identity,
                          reason: str, attestation: str, actor: str) -> int:
     """Trust `identity` as publisher `name` for `project`, after verifying
-    its images. The caller holds the project lock."""
+    its images. The caller holds the project lock. The decision and its
+    notice (trust_notices) are written in one decision transaction; the
+    approved digests it verified are marked after that is saved."""
     now = _now()
     try:
+        problem = exact_identity_problem(identity)
+        if problem is not None:
+            raise Refused(problem)
         decision = _trust_decision(project, name, identity, reason, attestation, actor, now)
         _refuse_baseline(identity)
         _refuse_known(read_decisions(paths, project), project, identity)
@@ -220,10 +232,12 @@ def trust_project_locked(paths: BoxPaths, project: str, name: str, identity: Ide
 
         def add(decisions: tuple[Decision, ...]) -> tuple[Decision, ...]:
             _refuse_known(decisions, project, identity)
-            update_ledger(paths, project,
-                          lambda current: _marked(current, checked, decision, "project", now))
+            trust_notices.append(paths, project, trust_notices.notice(
+                "trust", decision, actor, now))
             return (*decisions, decision)
         update_decisions(paths, project, add)
+        update_ledger(paths, project,
+                      lambda current: _marked(current, checked, decision, "project", now))
     except (Refused, StateError) as e:
         return error(str(e))
     except ValueError as e:
@@ -253,18 +267,40 @@ def _no_trust(paths: BoxPaths, project: str | None, decision_id: str) -> Refused
                    f"{'; '.join(trusts) or 'none'}")
 
 
+def _host_trust_refusal(paths: BoxPaths, project: str, decision_id: str) -> Refused | None:
+    """The refusal for a project untrust given a host trust's id, or None."""
+    host = any(d.id == decision_id for d in read_decisions(paths, None))
+    marked = any(e.verified is not None and e.verified.decision_id == decision_id
+                 and e.verified.source == "host"
+                 for e in read_ledger(paths, project).services.values())
+    if not (host or marked):
+        return None
+    return Refused(f"{decision_id} is a host-wide trust: it applies to every project, and "
+                   f"untrusting it here would change nothing. The operator removes it with "
+                   f"`{_untrust_command(None, decision_id)}`")
+
+
 def untrust_locked(paths: BoxPaths, project: str, decision_id: str, actor: str) -> int:
-    """Remove trust `decision_id` of `project` and the verifications that
-    rested on it. The caller holds the project lock."""
+    """Remove trust `decision_id` of `project` and the project verifications
+    that rested on it, with its notice in the same decision transaction.
+    The caller holds the project lock."""
     removed: list[Decision] = []
     rested: list[str] = []
 
     def remove(decisions: tuple[Decision, ...]) -> tuple[Decision, ...]:
         removed[:] = [d for d in decisions if d.id == decision_id and d.kind == "trust"]
         rested.clear()
-        update_ledger(paths, project, lambda current: _cleared(current, decision_id, rested))
+        if not removed:
+            host = _host_trust_refusal(paths, project, decision_id)
+            if host is not None:
+                raise host
+        update_ledger(paths, project,
+                      lambda current: _cleared(current, decision_id, "project", rested))
         if not removed and not rested:
             raise _no_trust(paths, project, decision_id)
+        for d in removed:
+            trust_notices.append(paths, project, trust_notices.notice(
+                "untrust", d, actor, _now()))
         return tuple(d for d in decisions if d not in removed)
     try:
         update_decisions(paths, project, remove)
@@ -323,6 +359,8 @@ def trust_host(paths: BoxPaths, name: str, identity: Identity, reason: str,
         return error(str(e))
     except ValueError as e:
         return error(f"cannot trust {name!r} for the host: {e}")
+    _report_trust(paths, decision, checked)
+    unmarked = []
     for target in sorted({c.target for c in checked}):
         mine = [c for c in checked if c.target == target]
         try:
@@ -330,10 +368,11 @@ def trust_host(paths: BoxPaths, name: str, identity: Identity, reason: str,
                 update_ledger(paths, target,
                               lambda current: _marked(current, mine, decision, "host", now))
         except (LockError, StateError) as e:
-            print(f"WARNING: {target}: its approved digests are not marked verified ({e}). "
-                  f"The trust holds all the same: its tier shows verified from the next "
-                  f"digest this publisher signs that it approves", file=sys.stderr)
-    _report_trust(paths, decision, checked)
+            unmarked.append(f"{target}: {e}")
+    if unmarked:
+        return error(f"the trust {decision.id} is recorded and in force, but these approved "
+                     f"digests are not marked verified, so their tier does not show it until "
+                     f"this publisher's next signed digest is approved: {'; '.join(unmarked)}")
     return 0
 
 
@@ -348,19 +387,21 @@ def untrust_host(paths: BoxPaths, decision_id: str, actor: str) -> int:
     rested: list[str] = []
     try:
         update_decisions(paths, None, remove)
+    except StateError as e:
+        return error(str(e))
+    try:
         for target in _targets(paths):
             if not any(e.verified is not None and e.verified.decision_id == decision_id
                        for e in read_ledger(paths, target).services.values()):
                 continue
             with _target_locked(paths, target):
                 update_ledger(paths, target,
-                              lambda current: _cleared(current, decision_id, rested))
-        if not removed and not rested:
-            raise _no_trust(paths, None, decision_id)
-    except (Refused, StateError) as e:
-        return error(str(e))
-    except LockError as e:
-        return error(f"the trust is removed, but {e} Its ledger still marks digests "
-                     f"verified by it: run `{_untrust_command(None, decision_id)}` again")
+                              lambda current: _cleared(current, decision_id, "host", rested))
+    except (LockError, StateError) as e:
+        return error(f"the trust is removed, but a ledger still marks digests verified by "
+                     f"it ({e}): run `{_untrust_command(None, decision_id)}` again; it "
+                     f"clears what is left")
+    if not removed and not rested:
+        return error(str(_no_trust(paths, None, decision_id)))
     _untrust_report(paths, None, decision_id, removed[0] if removed else None, rested, actor)
     return 0

@@ -82,7 +82,7 @@ from boxmunge.supply_chain.gate import (
 from boxmunge.supply_chain.identity import Unconfirmed, registry_identified
 from boxmunge.supply_chain.inflight import read_inflight
 from boxmunge.supply_chain.ledger import (
-    Entry, How, Ledger, approve, read_ledger, update_ledger,
+    How, Ledger, Verification, approve, read_ledger, update_ledger,
 )
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import probe_digest
@@ -192,17 +192,17 @@ def _skip_plan(paths: BoxPaths, project: str, service: str | None, digest: str |
         names = sorted(n for n, e in ledger.services.items() if n not in held
                        and e.approved is not None and e.approved.how != "compose")
     plan: dict[str, tuple[str, How]] = {}
-    signed: dict[str, Entry] = {}
+    signed: dict[str, Verification] = {}
     check = signature_check(paths, project, now)
     for name in names:
         entry = ledger.services[name]
         if (waiting := soaking(entry, now, hours)) is not None:
-            checked, verification, warning = verify_candidate(
+            verification, warning = verify_candidate(
                 entry, waiting.digest, hours=hours, check=check)
             if warning is not None:
                 print(f"{name}: {warning}; skipping its cooldown as asked")
             if verification is not None:
-                signed[name] = checked
+                signed[name] = verification
             plan[name] = (waiting.digest, "verified" if verification else "skip_cooldown")
         elif quarantined and (done := newest_soaked(entry, now, hours)) is not None:
             plan[name] = (done.digest, "cooldown")
@@ -226,8 +226,8 @@ def _skip_plan(paths: BoxPaths, project: str, service: str | None, digest: str |
                       f"{'; '.join(drift)}. `boxmunge supply-chain {project}` shows it")
     if signed:   # what passed the signature check is recorded, as the gate records it
         update_ledger(paths, project, lambda current: replace(current, services={
-            **current.services, **{n: replace(current.services[n], verified=e.verified)
-                                   for n, e in signed.items()}}))
+            **current.services, **{n: replace(current.services[n], verified=v)
+                                   for n, v in signed.items()}}))
     return plan
 
 

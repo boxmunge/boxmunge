@@ -292,21 +292,21 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
     check = signature_check(paths, project, now)
     pending, signed, notes = {}, {}, []
     for name in names:
-        entry, verification, warning = verify_candidate(
-            ledger.services[name], probed[name], hours=hours, check=check)
-        if verification is not None:
-            signed[name] = entry
+        entry = ledger.services[name]
+        verification, warning = verify_candidate(entry, probed[name], hours=hours,
+                                                 check=check)
         if warning is not None:
             notes.append(f"{name}: {warning}")
         pick = pick_digest(entry, probed[name], now=now, hours=hours,
                            verified=lambda d, v=verification: v is not None and v.digest == d)
         if pick is not None:
             pending[name] = pick[0]
+            if verification is not None and pick[0] == verification.digest:
+                signed[name] = verification   # approve applies it: record it
     if signed:
         ledger = update_ledger(paths, project, lambda current: replace(
             current, services={**current.services, **{
-                n: replace(current.services[n], verified=e.verified)
-                for n, e in signed.items()}}))
+                n: replace(current.services[n], verified=v) for n, v in signed.items()}}))
     entries = [(name, ledger.services[name]) for name in names]
     notes += _soaking_notes(((n, e) for n, e in entries if n not in pending), now, hours)
     if not pending:
