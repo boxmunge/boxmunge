@@ -385,6 +385,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-supply-chain-command",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "The supply-chain command: tiers, pin, unpin, approve, skip-cooldown, accept-drift",
+   "change": "'boxmunge supply-chain [<project>] [--json]' shows each registry service's protection tier, approved digest and soak state, for Caddy and every project. 'supply-chain pin <project> <service> --reason ...' holds a service at its approved digest (a newer one waits as pending), 'supply-chain approve <project> [<service>]' applies a held service's soaked pending digest with backup, health check and rollback, and 'supply-chain unpin' puts it back under the cooldown. These three run as audited jobs, in the deploy shell and as MCP tools (supply_chain, supply_chain_pin, supply_chain_unpin, supply_chain_approve).\n'supply-chain skip-cooldown' and 'supply-chain accept-drift' set aside the cooldown or the drift check, so only the supervisor account runs them: 'sudo boxmunge-server supply-chain skip-cooldown <project> [<service>] --reason ...'. The deploy shell refuses them, and any --host, wherever the options sit; agents cannot run them.",
+   "verify": "Run 'supply-chain' in the deploy shell: each project's services are listed with a tier. 'supply-chain skip-cooldown <project> --reason x' there is refused as operator-only.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

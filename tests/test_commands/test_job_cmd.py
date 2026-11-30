@@ -178,7 +178,8 @@ def test_usage_errors_exit_2(box, monkeypatch, capsys, argv, says):
 def test_job_run_as_root_is_the_supervisor_principal(box, monkeypatch, capsys):
     _use(monkeypatch, _registry())
     monkeypatch.setattr(job_cmd, "running_as_root", lambda: True)
-    job_cmd.cmd_job(["run", "project.backup", '{"project":"myapp"}', "--detach"])
+    assert _exit_code(lambda: job_cmd.cmd_job(
+        ["run", "project.backup", '{"project":"myapp"}', "--detach"])) == 0
     job_id = _queued_id(box)
     record = json.loads((box.jobs_queue / f"{job_id}.json").read_text())
     assert record["principal"] == "operator:supervisor"
@@ -290,7 +291,8 @@ def test_stripped_quotes_show_the_form_that_works(box, monkeypatch, capsys):
 def test_detach_prints_the_follow_command_and_returns(box, monkeypatch, capsys):
     _use(monkeypatch, _registry())
     monkeypatch.setattr(job_cmd, "_sleep", lambda _s: pytest.fail("--detach must not follow"))
-    job_cmd.cmd_job(["run", "project.backup", '{"project":"myapp"}', "--detach"])
+    assert _exit_code(lambda: job_cmd.cmd_job(
+        ["run", "project.backup", '{"project":"myapp"}', "--detach"])) == 0
     job_id = _queued_id(box)
     assert capsys.readouterr().out.splitlines() == [
         f"job {job_id} queued", f"follow it with: boxmunge job show {job_id} --events"]

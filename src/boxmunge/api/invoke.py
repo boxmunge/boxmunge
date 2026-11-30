@@ -88,8 +88,11 @@ class Invoker:
                 if a.tier in self._served]
 
     def invoke(self, name: str, params: Any, principal: Principal,
-               approval: dict[str, Any] | None = None) -> ActionResult:
-        action = self._admit(name, params, principal, approval)
+               approval: dict[str, Any] | None = None, *,
+               command: str | None = None) -> ActionResult:
+        """*command* is the boxmunge-server command line the caller ran, when
+        it was not `job run`: a supervisor_only refusal names that form."""
+        action = self._admit(name, params, principal, approval, command)
         safe_params = redact(action.params, params)
         if action.job and not action.supervisor_only:
             return self._publish(action, params, safe_params, principal)
@@ -112,12 +115,13 @@ class Invoker:
         return ActionResult(action=name, data=data)
 
     def _admit(self, name: str, params: Any, principal: Principal,
-               approval: dict[str, Any] | None) -> Action:
+               approval: dict[str, Any] | None, command: str | None = None) -> Action:
         """Steps 1-4 and the job check: everything that refuses before running."""
         try:
             action = self._registry.get(name)
             why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or (
-                supervisor_refusal(principal, name, params) if action.supervisor_only else None)
+                supervisor_refusal(principal, name, params, command)
+                if action.supervisor_only else None)
             if why is not None:
                 raise ActionError(ErrorCode.FORBIDDEN, why)
             if action.tier not in self._served:

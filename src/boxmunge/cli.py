@@ -53,6 +53,7 @@ from boxmunge.commands.discover_update_cmd import cmd_discover_update
 from boxmunge.commands.audit_cmd import cmd_audit_rotate, cmd_audit_seal
 from boxmunge.commands.caddy_seed_cmd import cmd_supply_chain_caddy_seed
 from boxmunge.commands.grandfather_cmd import cmd_supply_chain_grandfather
+from boxmunge.commands.supply_chain_cmd import cmd_supply_chain
 from boxmunge.commands.readiness_cmd import cmd_upgrade_readiness
 from boxmunge.commands.job_runner_cmd import cmd_job_runner
 from boxmunge.commands.run_job_cmd import cmd_run_job
@@ -105,6 +106,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "recover": cmd_recover,
     "secrets": cmd_secrets,
     "security": cmd_security,
+    "supply-chain": cmd_supply_chain,
     "diff": cmd_diff,
     "bundle": cmd_bundle,
     "health": cmd_health,
@@ -147,7 +149,7 @@ UNWIND_ON_SIGTERM = frozenset({
     "add-git-project", "pause", "resume", "recover", "staging-teardown-all",
     "backup", "backup-all", "restore", "test-restore", "self-test",
     "check", "check-all", "security", "container-update", "upgrade", "auto-update", "userns",
-    "_run-job", "certs",
+    "_run-job", "certs", "supply-chain",
 })
 
 

@@ -269,6 +269,41 @@ def _tool_tls_log(project: str, domain: str | None = None, since: str | None = N
                       _get_paths())
 
 
+# --- Supply chain: the views, and the decisions an agent may make ---
+
+def _tool_supply_chain(project: str | None = None) -> dict:
+    from boxmunge.commands.action_call import mcp_result
+    result = (mcp_result("supply_chain.summary", {}, _get_paths()) if project is None
+              else mcp_result("supply_chain.project", {"project": project}, _get_paths()))
+    unreadable = result["data"].get("unreadable", []) if result["success"] else []
+    if not unreadable:
+        return result
+    # As the CLI's `supply-chain`: a target that cannot be read fails the call.
+    return {**result, "success": False, "exit_code": 1,
+            "messages": [f"WARNING: {u['target'] or 'box'}: {u['error']}" for u in unreadable]}
+
+
+def _decision(action: str, params: dict[str, Any]) -> dict:
+    """Queue the decision's job as the agent and follow it to the end."""
+    from boxmunge.commands import supply_chain_decide
+    given = {k: v for k, v in params.items() if v is not None}
+    return capture_tool_call(lambda: supply_chain_decide.run_decision_as_agent(
+        action, given, _get_paths(), "mcp-serve"))
+
+
+def _tool_supply_chain_pin(project: str, service: str, reason: str) -> dict:
+    return _decision("supply_chain.pin",
+                     {"project": project, "service": service, "reason": reason})
+
+
+def _tool_supply_chain_unpin(project: str, service: str) -> dict:
+    return _decision("supply_chain.unpin", {"project": project, "service": service})
+
+
+def _tool_supply_chain_approve(project: str, service: str | None = None) -> dict:
+    return _decision("supply_chain.approve", {"project": project, "service": service})
+
+
 # --- cmd_* wrappers (catch SystemExit) ---
 
 def _tool_status() -> dict:
