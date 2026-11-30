@@ -390,8 +390,8 @@ characters, one line, with an https:// URL) says what was checked and where
 identity: --subject-regexp is the escaped literal identity, or a workflow
 identity up to @refs/tags/ then [^/@]+. At the GitHub Actions issuer it also
 names --source-repository, the GitHub repository whose workflow signs (a
-reusable workflow's subject is shared by every caller). untrust takes it back. Each runs as a job and is followed to
-the end, like `job run`.
+reusable workflow's subject is shared by every caller). untrust takes it back.
+Each runs as a job and is followed to the end, like `job run`.
 Operator only (as root, refused by the deploy shell): skip-cooldown applies
 now the digest the cooldown holds (each soaking service's, or the one named;
 --digest: only if it is still that one); accept-drift approves the digest a

@@ -84,7 +84,8 @@ class VerifyError(Exception):
 def _canonical_problem(value: str, *, prefix: bool) -> str | None:
     """Why `value` is not a canonical repository (or, with `prefix`, a
     canonical repository prefix ending in "/"); None when it is."""
-    if len(value) > _REPOSITORY_MAX or not (_PREFIX if prefix else _REPOSITORY).fullmatch(value):
+    shape_ok = (_PREFIX if prefix else _REPOSITORY).fullmatch(value)
+    if len(value) > _REPOSITORY_MAX or not shape_ok:
         shape = "<registry host>/<path>/" if prefix else "<registry host>/<path>"
         return f"not a canonical repository{' prefix' if prefix else ''} ({shape}, lowercase)"
     host, _, path = value.partition("/")
