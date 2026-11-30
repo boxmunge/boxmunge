@@ -161,7 +161,8 @@ def _function_body(name: str) -> str:
 
 
 def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
-            seed_rc: int = 0, caddy_exists: bool = True) -> subprocess.CompletedProcess:
+            seed_rc: int = 0, caddy_exists: bool = True,
+            link_active: bool = True) -> subprocess.CompletedProcess:
     """Run the Caddy and boxmunge-system steps, a stand-in for the rest of
     the install, and the final check, as install.sh orders them. The Caddy
     container exists (unless not <caddy_exists>); its `up` exits <caddy_rc>.
@@ -179,7 +180,8 @@ def _policy(tmp: Path, *, from_shim: int, script_rc: int, caddy_rc: int = 0,
         (tmp / "root" / f"env-{slot}" / "bin").mkdir(parents=True)
         _stub(tmp / "root" / f"env-{slot}" / "bin" / "boxmunge-server",
               f'echo "env-{slot} $*" >> {calls}\nexit {seed_rc}\n')
-    (tmp / "root" / "env-active").symlink_to(tmp / "root" / "env-a")
+    if link_active:
+        (tmp / "root" / "env-active").symlink_to(tmp / "root" / "env-a")
     stubs = tmp / "stubs"
     stubs.mkdir()
     _stub(stubs / "chown", "exit 0\n")
@@ -306,7 +308,18 @@ def test_a_failed_seed_fails_the_install_before_caddy_starts(tmp_path: Path, fro
     proc = _policy(tmp_path, from_shim=from_shim, script_rc=0, seed_rc=1)
     assert proc.returncode != 0
     assert "rest of the install" not in proc.stdout
+    assert "Caddy was not seeded; it keeps running its current image" in proc.stderr
     assert "docker compose" not in (tmp_path / "calls").read_text()
+
+
+def test_an_unknown_live_slot_fails_before_the_seed(tmp_path: Path) -> None:
+    (tmp_path / "root").mkdir()
+    (tmp_path / "root" / "env-active").symlink_to(tmp_path / "elsewhere")
+    proc = _policy(tmp_path, from_shim=1, script_rc=0, link_active=False)
+    assert proc.returncode != 0
+    assert "not env-a or env-b" in proc.stderr
+    assert "Caddy was not seeded; it keeps running its current image" in proc.stderr
+    assert not (tmp_path / "calls").exists()
 
 
 def test_with_no_caddy_container_the_override_is_still_written(tmp_path: Path) -> None:

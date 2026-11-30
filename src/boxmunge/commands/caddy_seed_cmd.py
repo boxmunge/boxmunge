@@ -37,8 +37,12 @@ def cmd_supply_chain_caddy_seed(args: list[str]) -> None:
         log_error(COMPONENT, message, paths)
         print(f"ERROR: {message}", file=sys.stderr)
         sys.exit(1)
-    if approved is None:
-        raise RuntimeError("seed returned with no approved Caddy digest")
+    if approved is None:  # seed approves or raises: a bug if reached
+        message = (f"the seed left {paths.supply_chain_ledger(TARGET)} with no approved "
+                   f"digest for Caddy; it keeps running its current image")
+        log_error(COMPONENT, message, paths)
+        print(f"ERROR: {message}", file=sys.stderr)
+        sys.exit(1)
     done = (f"Caddy runs {approved.digest} (approved by {approved.how}): "
             f"{override_path(paths)}")
     log_operation(COMPONENT, done, paths)

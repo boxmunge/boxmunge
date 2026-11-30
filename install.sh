@@ -310,8 +310,11 @@ refresh_caddy() {
     cp "${SCRIPT_DIR}/caddy/compose.yml" "${BOXMUNGE_ROOT}/caddy/compose.yml"
     chown root:deploy "${BOXMUNGE_ROOT}/caddy/compose.yml"
     chmod 640 "${BOXMUNGE_ROOT}/caddy/compose.yml"
-    venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")"
-    "${venv}/bin/boxmunge-server" _supply-chain-caddy-seed "${SCRIPT_DIR}/caddy/floor/compose.yml"
+    if ! venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \
+        || ! "${venv}/bin/boxmunge-server" _supply-chain-caddy-seed "${SCRIPT_DIR}/caddy/floor/compose.yml"; then
+        echo "ERROR: Caddy was not seeded; it keeps running its current image (see above)" >&2
+        exit 1
+    fi
     docker inspect boxmunge-caddy >/dev/null 2>&1 || return 0
     ${CADDY_UP} && return 0
     note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); the" \

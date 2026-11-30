@@ -13,8 +13,9 @@
 # swap when they differ, so new system pieces (apt packages, systemd units,
 # install.sh-only migrations) need no manual re-run. A release that changes
 # only bootstrap/sshd-hardening.sh, system/Dockerfile, a systemd unit, Caddy's
-# compose file, its release floor (caddy/floor/, which a fresh install seeds
-# from) or the maintenance page re-runs it too.
+# compose file, its release floor (caddy/floor/: only a box with no Caddy
+# approval yet, a fresh install, is seeded from it) or the maintenance page
+# re-runs it too.
 #
 # It is kept in root-only upgrade-root/: releases up to 0.11.3 kept it in
 # deploy-writable state/, where deploy could plant a link, a FIFO or the

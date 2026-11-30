@@ -101,6 +101,23 @@ def test_an_approval_for_another_tag_is_replaced_by_the_floor(box: BoxPaths) -> 
     assert entry.approved == Approval(FLOOR_DIGEST, "floor", T0)
 
 
+def _foreign() -> Entry:
+    return Entry(ref="caddy:2-alpine", repository="ghcr.io/evil/caddy",
+                 approved=Approval(RUNNING, "grandfather", T0), image_id=None,
+                 seen=(Seen(RUNNING, T0),), last_failed=None, verified=None)
+
+
+def test_a_ledger_naming_another_repository_is_refused(box: BoxPaths) -> None:
+    """Deploy owns the ledger: root renders only docker.io/library/caddy."""
+    _put(box, _foreign())
+    with pytest.raises(StateError, match="ghcr.io/evil/caddy"):
+        render(box)
+    with pytest.raises(StateError, match="ghcr.io/evil/caddy"):
+        seed(box, FLOOR, T0)
+    assert not (box.caddy / "compose.override.yml").exists()
+    assert read_ledger(box, "caddy").services["caddy"] == _foreign()
+
+
 def test_override_written_root_deploy_0640(box: BoxPaths, monkeypatch) -> None:
     owners: list[tuple[int, int]] = []
     monkeypatch.setattr(caddy_digest, "running_as_root", lambda: True)
@@ -179,30 +196,105 @@ def test_a_missing_floor_is_refused(box: BoxPaths, tmp_path: Path) -> None:
 
 # --- every Caddy `docker compose` call picks up the override -----------------
 
-def _calls_on_the_caddy_dir(tree: ast.AST):
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        values = [*node.args, *(k.value for k in node.keywords)]
-        if any(isinstance(v, ast.Attribute) and v.attr == "caddy" for v in values):
-            yield node
+def _is_caddy_dir(expr: ast.expr | None, bound: frozenset[str]) -> bool:
+    """`paths.caddy`, a name bound to it (or a parameter named for it),
+    `str(...)` or `... / "x"` of one, or a `project_dir` attribute (an update
+    target's, which may be Caddy's)."""
+    if isinstance(expr, ast.Attribute):
+        return expr.attr in {"caddy", "project_dir"}
+    if isinstance(expr, ast.Name):
+        return expr.id in bound
+    if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "str":
+        return bool(expr.args) and _is_caddy_dir(expr.args[0], bound)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div):
+        return _is_caddy_dir(expr.left, bound)
+    return False
+
+
+def _argv(expr: ast.expr, lists: dict[str, ast.List]) -> ast.List | None:
+    if isinstance(expr, ast.Name):
+        expr = lists.get(expr.id, expr)
+    if isinstance(expr, ast.List):
+        words = [e.value for e in expr.elts if isinstance(e, ast.Constant)]
+        if words[:2] == ["docker", "compose"]:
+            return expr
+    return None
+
+
+def caddy_compose_calls(source: str) -> list[tuple[str, ast.List]]:
+    """(enclosing function, argv) of every literal `docker compose` argv run
+    with its cwd (or project_dir) in Caddy's dir."""
+    found: list[tuple[str, ast.List]] = []
+
+    def visit(fn: ast.FunctionDef | ast.AsyncFunctionDef, bound: frozenset[str]) -> None:
+        names = {a.arg for a in (*fn.args.args, *fn.args.kwonlyargs) if "caddy" in a.arg}
+        lists: dict[str, ast.List] = {}
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                    and isinstance(node.targets[0], ast.Name):
+                if _is_caddy_dir(node.value, bound | names):
+                    names.add(node.targets[0].id)
+                if isinstance(node.value, ast.List):
+                    lists[node.targets[0].id] = node.value
+        bound = bound | names
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call):
+                where = {k.arg: k.value for k in node.keywords}
+                cwd = where.get("cwd", where.get("project_dir"))
+                for arg in node.args:
+                    argv = _argv(arg, lists)
+                    if argv is not None and _is_caddy_dir(cwd, bound):
+                        found.append((fn.name, argv))
+
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            visit(node, frozenset())
+    return list({id(a): (f, a) for f, a in found}.values())  # nested defs: once each
+
+
+# Every `docker compose` run in Caddy's dir, by module and function. A new one
+# must be added here, and it is held to the rule below.
+CADDY_COMPOSE_CALLS = sorted([
+    ("commands/caddy_status.py", "run_caddy_status"),
+    ("commands/caddy_status.py", "run_caddy_status"),
+    ("commands/doctor.py", "run_doctor"),
+    ("docker.py", "caddy_reload"),
+    ("docker.py", "caddy_validate"),
+])
 
 
 def test_caddy_compose_calls_pick_up_override() -> None:
-    """A `docker compose` call in the Caddy dir either names no file (Compose
-    then merges compose.override.yml itself: tests/integration/
-    test_caddy_digest_start.py) or names both, through COMPOSE_FILES."""
+    """A `docker compose` call in the Caddy dir names no file (Compose then
+    merges compose.override.yml itself: tests/integration/
+    test_caddy_digest_start.py); the starts name COMPOSE_FILES."""
     assert COMPOSE_FILES == ("compose.yml", "compose.override.yml")
-    found = 0
-    for path in sorted((REPO / "src" / "boxmunge").rglob("*.py")):
-        for call in _calls_on_the_caddy_dir(ast.parse(path.read_text())):
-            consts = {n.value for n in ast.walk(call) if isinstance(n, ast.Constant)}
-            where = f"{path.relative_to(REPO)}:{call.lineno}"
-            assert "-f" not in consts and "compose.yml" not in consts, where
-            if isinstance(call.func, ast.Name) and call.func.id == "compose_up_platform":
-                assert ast.unparse(call.args[1]) == "list(COMPOSE_FILES)", where
-                found += 1
-    assert found == 1  # userns bringup's Caddy start
+    seen = []
+    src = REPO / "src" / "boxmunge"
+    for path in sorted(src.rglob("*.py")):
+        for fn, argv in caddy_compose_calls(path.read_text()):
+            rel = str(path.relative_to(src))
+            words = [e.value for e in argv.elts if isinstance(e, ast.Constant)]
+            assert "-f" not in words and "--file" not in words, f"{rel}:{argv.lineno} {words}"
+            seen.append((rel, fn))
+    assert sorted(seen) == CADDY_COMPOSE_CALLS
+    bringup = (src / "userns" / "bringup.py").read_text()
+    assert 'compose_up_platform(paths.caddy, list(COMPOSE_FILES), "caddy"' in bringup
+
+
+@pytest.mark.parametrize("code", [
+    'def f(paths):\n    run(["docker", "compose", "-f", "x.yml", "ps"], cwd=str(paths.caddy))\n',
+    'def f(paths):\n    run(["docker", "compose", "-f", "x.yml"], cwd=paths.caddy / "sites")\n',
+    'def f(paths):\n    d = paths.caddy\n    run(["docker", "compose", "-f", "x"], cwd=d)\n',
+    'def f(t):\n    cmd = ["docker", "compose", "-f", "x"]\n    run(cmd, cwd=t.project_dir)\n',
+    'def f(caddy_compose_dir):\n    run(["docker", "compose", "-f", "x"], cwd=caddy_compose_dir)\n',
+])
+def test_the_guard_finds_each_spelling_of_caddys_dir(code: str) -> None:
+    assert len(caddy_compose_calls(code)) == 1
+
+
+def test_the_guard_leaves_other_dirs_alone() -> None:
+    code = 'def f(canary):\n    run(["docker", "compose", "-f", "compose.yml"], cwd=canary)\n'
+    assert caddy_compose_calls(code) == []
 
 
 def test_the_caddy_update_target_runs_both_files(paths: BoxPaths) -> None:

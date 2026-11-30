@@ -18,8 +18,11 @@ the digest it runs. Then it renders.
 
 The override is root:deploy 0640, in root:deploy caddy/, written
 atomically: deploy reads it to reach Caddy (`docker compose exec`) and
-cannot change what Caddy runs. Nothing here is defaulted: an unreadable or
-malformed floor, ledger or compose file is a StateError naming it.
+cannot write it. Deploy owns the ledger, though, so root takes nothing from
+it but a digest of docker.io/library/caddy: a Caddy entry naming any other
+repository is refused (StateError), never rendered. Nothing here is
+defaulted: an unreadable or malformed floor, ledger or compose file is a
+StateError naming it.
 """
 from __future__ import annotations
 
@@ -75,6 +78,8 @@ def seed(paths: BoxPaths, floor_file: Path, now: datetime) -> None:
 
     def change(ledger: Ledger) -> Ledger:
         entry = ledger.services.get(SERVICE)
+        if entry is not None:
+            _own_repository(paths, entry)
         if entry is not None and entry.approved is not None and entry.ref == ref:
             return ledger
         if entry is None or entry.ref != ref:
@@ -90,7 +95,11 @@ def seed(paths: BoxPaths, floor_file: Path, now: datetime) -> None:
 def render(paths: BoxPaths) -> Path:
     """Write caddy/compose.override.yml from the ledger's approved Caddy
     digest and return its path. Raises StateError when none is approved."""
-    approved = overlay_images(read_ledger(paths, TARGET)).get(SERVICE)
+    ledger = read_ledger(paths, TARGET)
+    entry = ledger.services.get(SERVICE)
+    if entry is not None:
+        _own_repository(paths, entry)
+    approved = overlay_images(ledger).get(SERVICE)
     path = override_path(paths)
     if approved is None:
         raise StateError(f"{paths.supply_chain_ledger(TARGET)} has no approved digest for "
@@ -107,8 +116,18 @@ def render(paths: BoxPaths) -> Path:
     return path
 
 
+def _own_repository(paths: BoxPaths, entry: Entry) -> None:
+    if entry.repository != REPOSITORY:
+        raise StateError(f"{paths.supply_chain_ledger(TARGET)} records Caddy from "
+                         f"{entry.repository!r}, not {REPOSITORY}: refused. Move the file "
+                         f"aside, then run the install again")
+
+
 def _owner() -> tuple[int, int] | None:
-    """root:deploy on a box. Off one (not root) the writer keeps it."""
+    """(0, deploy's gid) as root, so the file is root:deploy; raises
+    StateError as root with no deploy user. Not root (off a box): None, and
+    atomic_write_bytes leaves the file the writer's (its chown to deploy
+    only happens as root)."""
     if not running_as_root():
         return None
     ids = deploy_ids()
