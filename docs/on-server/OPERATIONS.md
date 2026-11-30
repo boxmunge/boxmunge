@@ -731,8 +731,11 @@ deploy). `--json` has `patched` and `autofixing` on every row, null when they do
 "CVE Policy" below.
 
 A project that has a staged release but has never been deployed to production shows as
-`STAGED (not live)` (`"raw_status": "staged"`), and below the table `status` names the next step:
-`promote <project>` puts the staged release live, or upload a new bundle and run `prod-deploy <project>`.
+`STAGED (not live)` (`"raw_status": "staged"`), and below the table `status` names the next step
+(`next_step` in `--json`, null on other rows), from the staged release's state: when it is ready,
+`promote <project>` puts it live, or upload a new bundle and run `prod-deploy <project>`; when the
+stage did not finish, stage again or `unstage <project>`; when a promote did not finish, run
+`promote <project>` again. A staged release that cannot be read shows the project as `ERROR`.
 A project with only a directory (secrets set, nothing deployed or staged) shows as
 `PRE-REGISTERED`. A project that was deployed but whose `manifest.yml` is gone shows as `ERROR`.
 

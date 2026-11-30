@@ -29,7 +29,7 @@ from boxmunge.release_txn import ABANDON_PHASES, PHASES, SOURCES, load_txn
 from boxmunge.staged_release import STATES as STAGING_STATES, SlotError, load_slot
 from boxmunge.state import StateError, read_state
 
-LIFECYCLES = ("registered", "pre_registered", "quarantined", "paused", "monitor_stopped",
+LIFECYCLES = ("registered", "pre_registered", "staged", "quarantined", "paused", "monitor_stopped",
               "running")
 
 INSTALL_VIEW = nullable(obj({"id": STRING, "source": enum(*SOURCES), "ref": STRING,
@@ -107,7 +107,7 @@ def _project_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     return {
         "project": name,
         "lifecycle": _lifecycle(name, paths, has_dir=has_dir, deployed=deployed,
-                                paused=paused is not None,
+                                staged=slot is not None, paused=paused is not None,
                                 quarantined=quarantine is not None),
         "health": {
             "status": health_status,
@@ -140,15 +140,16 @@ def _project_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     }
 
 
-def _lifecycle(name: str, paths: BoxPaths, *, has_dir: bool, deployed: bool, paused: bool,
-               quarantined: bool) -> str:
+def _lifecycle(name: str, paths: BoxPaths, *, has_dir: bool, deployed: bool, staged: bool,
+               paused: bool, quarantined: bool) -> str:
     """Quarantine wins over pause, as in lifecycle.is_blocked. "registered"
     is a name project-add recorded before any directory exists;
-    "pre_registered" has a directory (secrets set) but no manifest yet."""
+    "pre_registered" has a directory (secrets set) but no manifest yet;
+    "staged" has no manifest but a staged release (status.get says the same)."""
     if not has_dir:
         return "registered"
     if not deployed:
-        return "pre_registered"
+        return "staged" if staged else "pre_registered"
     if quarantined:
         return "quarantined"
     if paused:
