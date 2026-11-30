@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Image references, parsed by Docker's rules into a canonical repository.
+
+`postgres:16`, `docker.io/library/postgres:16` and
+`index.docker.io/library/postgres:16` name the same repository, so every
+comparison here is made on the canonical form: the registry host spelled
+out, and Docker Hub's official images under `library/`. The first path
+component is a registry when it contains `.` or `:` or is `localhost`;
+otherwise the image is on Docker Hub.
+
+A reference that does not parse raises ValueError: a malformed name is
+never guessed into a repository. So does a name under the platform's own
+host (`boxmunge.invalid/...`), which is built on the box and no registry
+serves.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from boxmunge.compose_images import is_platform_image
+
+DOCKER_HUB = "docker.io"
+_HUB_ALIASES = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io"})
+FLOATING_TAGS = frozenset({"latest", "edge"})
+
+# Docker's reference grammar (distribution/reference). The repository path
+# is lowercase; a tag may carry uppercase.
+_COMPONENT = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
+_HOST = re.compile(
+    r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*"
+    r"(?::[0-9]+)?")
+_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class ImageName:
+    """A parsed image reference. `repository` is canonical
+    (`docker.io/library/postgres`, `ghcr.io/org/app`)."""
+
+    registry: str
+    repository: str
+    tag: str | None
+    digest: str | None
+
+    def by_digest(self, digest: str) -> str:
+        """The reference that runs exactly `digest` from this repository."""
+        _check_digest(digest, self.repository)
+        return f"{self.repository}@{digest}"
+
+    @property
+    def floating(self) -> bool:
+        """True when the reference names whatever its publisher pushed last:
+        no tag, `latest` or `edge`, and no digest."""
+        return self.digest is None and (self.tag is None or self.tag in FLOATING_TAGS)
+
+
+def _check_digest(digest: str, where: str) -> None:
+    if not DIGEST_RE.fullmatch(digest):
+        raise ValueError(f"{where}: digest {digest!r} is not sha256:<64 lowercase hex>")
+
+
+def parse_image_ref(ref: str) -> ImageName:
+    """Parse `ref` by Docker's rules. Raises ValueError for an empty or
+    malformed reference, an uppercase repository, or a platform image."""
+    if not ref or not ref.strip():
+        raise ValueError("image reference is empty")
+    if ref != ref.strip():
+        raise ValueError(f"image reference {ref!r} has surrounding whitespace")
+    if is_platform_image(ref):
+        raise ValueError(f"{ref} is built on this server (boxmunge.invalid/): "
+                         "no registry serves it")
+    name, digest = ref, None
+    if "@" in ref:
+        name, digest = ref.split("@", 1)
+        _check_digest(digest, ref)
+    tag = None
+    last = name.rsplit("/", 1)[-1]
+    if ":" in last:
+        name, tag = name.rsplit(":", 1)
+        if not _TAG.fullmatch(tag):
+            raise ValueError(f"image reference {ref!r}: tag {tag!r} is not a Docker tag")
+    registry, path = _split_registry(name, ref)
+    if registry in _HUB_ALIASES:
+        registry = DOCKER_HUB
+        if "/" not in path:
+            path = f"library/{path}"
+    return ImageName(registry=registry, repository=f"{registry}/{path}", tag=tag,
+                     digest=digest)
+
+
+def _split_registry(name: str, ref: str) -> tuple[str, str]:
+    first, sep, rest = name.partition("/")
+    if sep and ("." in first or ":" in first or first == "localhost"):
+        if not _HOST.fullmatch(first):
+            raise ValueError(f"image reference {ref!r}: {first!r} is not a registry host")
+        registry, path = first.lower(), rest
+    else:
+        registry, path = DOCKER_HUB, name
+    for component in path.split("/"):
+        if not _COMPONENT.fullmatch(component):
+            what = "uppercase" if component.lower() != component else "malformed"
+            raise ValueError(f"image reference {ref!r}: path component {component!r} "
+                             f"is {what} (repositories are lowercase a-z0-9 . _ -)")
+    return registry, path
+
+
+def same_repository(a: str, b: str) -> bool:
+    """True when `a` and `b` name the same repository, in canonical form."""
+    return parse_image_ref(a).repository == parse_image_ref(b).repository
+
+
+def repo_digest_for(repository: str, repo_digests: Iterable[str], *,
+                    approved: str | None = None,
+                    preferred: frozenset[str] = frozenset()) -> str | None:
+    """The digest among `repo_digests` (LocalImage.repo_digests entries,
+    `name@sha256:...`) recorded for `repository`, or None when none is.
+
+    One image can record several digests for one repository: a publisher
+    that republishes an index (new attestations, same platform manifest)
+    leaves a re-pulled image with both. Then `approved` wins when it is
+    among them, else the one candidate in `preferred`; anything else is
+    ambiguous and raises ValueError naming every candidate, never picking
+    one. Platform entries (`boxmunge.invalid/...`) are skipped; any other
+    malformed entry raises ValueError."""
+    wanted = parse_image_ref(repository)
+    if wanted.tag is not None or wanted.digest is not None:
+        raise ValueError(f"{repository!r} is a reference, not a repository")
+    found = {name.digest for name in
+             (parse_image_ref(entry) for entry in repo_digests if not is_platform_image(entry))
+             if name.repository == wanted.repository}
+    if len(found) <= 1:
+        return found.pop() if found else None
+    if approved is not None and approved in found:
+        return approved
+    chosen = found & preferred
+    if len(chosen) == 1:
+        return chosen.pop()
+    raise ValueError(f"the image records {len(found)} digests for {wanted.repository} "
+                     f"and none is decided by the approved or preferred digest: "
+                     f"{', '.join(sorted(found))}")
