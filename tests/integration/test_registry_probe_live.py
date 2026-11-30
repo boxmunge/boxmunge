@@ -54,13 +54,25 @@ def _push(tmp_path: Path, repository: str, ref: str, version: str) -> str:
     d = tmp_path / version
     d.mkdir()
     (d / "Dockerfile").write_text(f"FROM {_ALPINE}\nRUN echo {version} > /version\n")
-    _docker("build", "-q", "-t", ref, str(d))
+    # No attestations: a build that adds them pushes an index, not one manifest.
+    _docker("build", "-q", "--provenance=false", "--sbom=false", "-t", ref, str(d))
     _docker("push", "-q", ref)
     digests = _docker("image", "inspect", "-f", "{{json .RepoDigests}}", ref)
     digest = repo_digest_for(repository, json.loads(digests))
     assert digest is not None, f"the push recorded no digest for {repository}: {digests}"
     _docker("image", "rm", ref)
     return digest
+
+
+_MANIFESTS = {"application/vnd.oci.image.manifest.v1+json",
+              "application/vnd.docker.distribution.manifest.v2+json"}
+
+
+def _raw(ref: str) -> tuple[bytes, dict]:
+    """The raw manifest or index the registry serves for `ref`, as bytes and parsed."""
+    raw = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw", ref],
+                         capture_output=True, check=True).stdout
+    return raw, json.loads(raw)
 
 
 def _local(ref: str) -> bool:
@@ -87,11 +99,14 @@ def test_probe_returns_the_index_digest_not_the_manifests_it_lists(registry, tmp
     first = _push(tmp_path, repository, f"{repository}:one", "v1")
     second = _push(tmp_path, repository, f"{repository}:two", "v2")
     # Two sources: an index on every engine (one source may only be re-tagged).
+    for tag, digest in (("one", first), ("two", second)):
+        media = _raw(f"{repository}:{tag}")[1]["mediaType"]
+        assert media in _MANIFESTS, (
+            f"{repository}:{tag} ({digest}) was pushed as {media}, not one image manifest: "
+            "the build added attestations despite --provenance=false --sbom=false")
     _docker("buildx", "imagetools", "create", "-t", f"{repository}:multi",
             f"{repository}@{first}", f"{repository}@{second}")
-    raw = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw",
-                          f"{repository}:multi"], capture_output=True, check=True).stdout
-    listed = json.loads(raw)
+    raw, listed = _raw(f"{repository}:multi")
     assert listed["mediaType"] in {"application/vnd.oci.image.index.v1+json",
                                    "application/vnd.docker.distribution.manifest.list.v2+json"}
     assert {m["digest"] for m in listed["manifests"]} == {first, second}
