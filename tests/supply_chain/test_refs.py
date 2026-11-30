@@ -6,6 +6,7 @@ import pytest
 
 from boxmunge.supply_chain.refs import (
     ImageName,
+    context_name,
     parse_image_ref,
     repo_digest_for,
     same_repository,
@@ -129,3 +130,21 @@ def test_repo_digest_for_still_refuses_a_malformed_entry() -> None:
 def test_repo_digest_for_takes_a_repository_not_a_reference() -> None:
     with pytest.raises(ValueError):
         repo_digest_for("postgres:16", [f"postgres@{D1}"])
+
+
+@pytest.mark.parametrize(("ref", "name"), [
+    ("python:3.13-alpine", "python:3.13-alpine"),
+    ("docker.io/library/python:3.13-alpine", "python:3.13-alpine"),
+    ("index.docker.io/library/python:3.13", "python:3.13"),
+    ("library/python:3.13", "python:3.13"),
+    ("python", "python"),
+    ("python:latest", "python"),
+    ("docker.io/bitnami/redis:7", "bitnami/redis:7"),
+    ("docker.io/library/a/b:1", "library/a/b:1"),
+    ("ghcr.io/org/app:1.2", "ghcr.io/org/app:1.2"),
+    ("ghcr.io/org/app:latest", "ghcr.io/org/app"),
+    ("localhost:5000/x/base:v9", "localhost:5000/x/base:v9"),
+    ("python:3.13@sha256:" + "a" * 64, "python:3.13@sha256:" + "a" * 64),
+])
+def test_context_name_is_buildkits_familiar_form(ref: str, name: str) -> None:
+    assert context_name(ref) == name
