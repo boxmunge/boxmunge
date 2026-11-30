@@ -28,6 +28,7 @@ IMAGES = frozenset({
     "alpine:3.19.0",
     "alpine:3.20",
     "busybox:1.36",
+    "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
     "caddy:2-alpine",
     "debian:bookworm-20240110-slim",
     "debian:trixie",

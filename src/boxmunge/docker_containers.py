@@ -25,11 +25,14 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from boxmunge.docker import COMPOSE_ONEOFF_LABEL as _ONEOFF_LABEL, compose_project_filter
+from boxmunge.docker import (
+    COMPOSE_ONEOFF_LABEL as _ONEOFF_LABEL, COMPOSE_PROJECT_LABEL, compose_project_filter,
+)
 from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.redeploy_hint import redeploy_either
 
@@ -165,7 +168,10 @@ def _container_docs(project_name: str) -> list[dict[str, Any]]:
          "--format", "{{.ID}}"],
         capture=True,
     )
-    ids = listed.stdout.split()
+    return _checked_docs(listed.stdout.split())
+
+
+def _checked_docs(ids: list[str]) -> list[dict[str, Any]]:
     docs = _inspect(["docker", "container", "inspect", *ids]) if ids else []
     for doc in docs:
         image_id = doc.get("Image")
@@ -227,6 +233,50 @@ def project_containers(project_name: str) -> list[ProjectContainer]:
     if gone:
         raise _image_gone(project_name, gone)
     return sorted((_container(d, images) for d in docs), key=lambda c: c.name)
+
+
+@dataclass(frozen=True)
+class FleetContainers:
+    """Every Compose project's containers, read at once (fleet_containers).
+    `gone`: the projects with a container whose image the local image store
+    no longer has, each with the error project_containers raises for it."""
+
+    by_project: Mapping[str, tuple[ProjectContainer, ...]]
+    gone: Mapping[str, DockerError]
+
+    def of(self, project_name: str) -> list[ProjectContainer]:
+        """What project_containers(project_name) returns, or raises."""
+        if project_name in self.gone:
+            raise self.gone[project_name]
+        return list(self.by_project.get(project_name, ()))
+
+
+def fleet_containers() -> FleetContainers:
+    """Every container any Compose project labels, running or stopped, in
+    three docker calls however many projects there are: one `docker ps`,
+    one container inspect and one image inspect. Raises DockerError when
+    Docker cannot be asked."""
+    listed = _run(["docker", "ps", "-a", "--no-trunc", "--filter", f"label={COMPOSE_PROJECT_LABEL}",
+                   "--format", "{{.ID}}"], capture=True)
+    docs = _checked_docs(listed.stdout.split())
+    images = _local_images(docs)
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for doc in docs:
+        project = ((doc.get("Config") or {}).get("Labels") or {}).get(COMPOSE_PROJECT_LABEL)
+        if not isinstance(project, str) or not project:
+            raise DockerError(f"container {_name(doc)} was listed by its "
+                              f"{COMPOSE_PROJECT_LABEL} label but carries none")
+        grouped.setdefault(project, []).append(doc)
+    by_project: dict[str, tuple[ProjectContainer, ...]] = {}
+    gone: dict[str, DockerError] = {}
+    for project, group in grouped.items():
+        missing = [d for d in group if d["Image"] not in images]
+        if missing:
+            gone[project] = _image_gone(project, missing)
+            continue
+        by_project[project] = tuple(sorted((_container(d, images) for d in group),
+                                           key=lambda c: c.name))
+    return FleetContainers(by_project, gone)
 
 
 def running_without_image(project_name: str) -> dict[str, list[str]]:

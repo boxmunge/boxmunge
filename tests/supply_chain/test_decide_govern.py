@@ -54,12 +54,6 @@ def gbox(paths, request, monkeypatch) -> Box:
     return b
 
 
-@pytest.fixture(autouse=True)
-def _drift_images(fake_containers, monkeypatch) -> None:
-    """drift asks the local image store through its own import."""
-    monkeypatch.setattr("boxmunge.supply_chain.drift.local_image", fake_containers.local_image)
-
-
 def _tier(paths, service: str = "db") -> Tier:
     entry = read_ledger(paths, NAME).services[service]
     return derive(service, entry, build=False, patched=False, hours=24, held=False,

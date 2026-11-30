@@ -363,6 +363,18 @@
    "refs": []
   },
   {
+   "id": "0.12.0-caddy-gate-and-live-drift",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Caddy waits out the cooldown, and the tiers show digest drift",
+   "change": "The nightly container-update moves Caddy like a project: a new digest of its tag waits out security.cooldown_hours (the host's), is pulled by digest, written to /opt/boxmunge/caddy/compose.override.yml, and Caddy is recreated from it and health-checked, with rollback_to_previous putting the previous approval back. Its first run after the upgrade records the image the release floor's approval runs.\n'status', 'security <project>' and the supply_chain views now check every container (a stopped one too) for digest drift: a service running another image than its approved digest shows untrusted, digest drift. A stopped container's drift is pushed and blocks its target like a running one's, because Docker can start it again from its own image. When Docker cannot be asked, the supply-chain column or block shows ERROR and nothing else changes.",
+   "verify": "After the next nightly run, state/container-updates/caddy.json has last_status no_change or succeeded, and the caddy service in state/supply-chain/ledger/caddy.json has an image_id.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
    "id": "0.12.0-quarantine-alert-names-skip-cooldown",
    "scope": "box",
    "when": "after",

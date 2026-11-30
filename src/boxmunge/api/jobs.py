@@ -28,7 +28,7 @@ from boxmunge.api.schema import (
 from boxmunge.api.timefmt import NULLABLE_TIMESTAMP, TIMESTAMP
 from boxmunge.api.worker_identity import PROC, WORKER_SCHEMA, WorkerIdentity, is_alive
 from boxmunge.fileutil import shared_lock
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_nofollow import open_dir_beneath, read_text_nofollow_or_none
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 
@@ -275,21 +275,32 @@ def read_record_text(paths: BoxPaths, job_id: str, path: Path) -> str | None:
 def _publish_cut_short(paths: BoxPaths, job_id: str, path: Path) -> bool:
     """Whether *path* is a regular file with two links, the other one of
     the job's own temps in jobs/: a publish that crashed before dropping
-    its temp (every writer's next step sweeps it)."""
+    its temp (every writer's next step sweeps it). jobs/ is listed through
+    a descriptor reached without following a link (root reads this too):
+    a jobs/ swapped for a link is no publish of this box's."""
     try:
         st = os.lstat(path)
     except OSError:
         return False
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 2:
         return False
-    for tmp in paths.jobs_dir.glob(f".{job_id}.*.tmp"):
-        try:
-            other = os.lstat(tmp)
-        except OSError:
-            continue
-        if (other.st_dev, other.st_ino) == (st.st_dev, st.st_ino):
-            return True
-    return False
+    try:
+        jobs = open_dir_beneath(paths.jobs_dir.parent, [paths.jobs_dir.name])
+    except OSError:
+        return False
+    try:
+        for name in os.listdir(jobs):
+            if not (name.startswith(f".{job_id}.") and name.endswith(".tmp")):
+                continue
+            try:
+                other = os.stat(name, dir_fd=jobs, follow_symlinks=False)
+            except OSError:
+                continue
+            if (other.st_dev, other.st_ino) == (st.st_dev, st.st_ino):
+                return True
+        return False
+    finally:
+        os.close(jobs)
 
 
 def is_mid_move(paths: BoxPaths, job_id: str) -> bool:
