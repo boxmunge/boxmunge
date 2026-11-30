@@ -2,6 +2,7 @@
 """The container-update gate's plan: probe, identify, cooldown, per service."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -349,3 +350,18 @@ def test_signature_warning_is_one_printable_line() -> None:
         raise VerifyError("bad \x1b[31mthing\nsecond line")
     _, steps = _plan(_ledger(db=_entry()), verified=check)
     assert steps[0].warning == "signature check failed: bad [31mthing"
+
+
+@pytest.mark.parametrize("ref", ["myreg:5000/app:1", "registry.hub.docker.com/library/app:1"])
+def test_a_port_registry_or_hub_alias_soaks_with_the_real_signature_check(paths, ref) -> None:
+    """SUPPLY-08: no publisher covers the repository, so the candidate soaks;
+    the target is not failed every night."""
+    from boxmunge.supply_chain.refs import parse_image_ref
+    from boxmunge.supply_chain.signatures import signature_check
+    entry = replace(_entry(), ref=ref, repository=parse_image_ref(ref).repository)
+    _, steps = plan_target(_ledger(db=entry), {"db": Running(ref, OLD_ID)}, now=T0,
+                           hours=24, held=lambda s: None,
+                           verified=signature_check(paths, "myapp", T0),
+                           probe=lambda r: D2, pull=None)
+    (step,) = steps
+    assert step.kind is StepKind.SOAKING and step.digest == D2 and step.warning is None

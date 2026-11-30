@@ -22,7 +22,9 @@ from dataclasses import dataclass
 from boxmunge.compose_images import is_platform_image
 
 DOCKER_HUB = "docker.io"
-_HUB_ALIASES = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io"})
+_HUB_ALIASES = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io",
+                          "registry.hub.docker.com"})
+NAME_MAX = 255   # Docker's longest name, as written
 FLOATING_TAGS = frozenset({"latest", "edge"})
 
 # Docker's reference grammar (distribution/reference). The repository path
@@ -82,6 +84,9 @@ def parse_image_ref(ref: str) -> ImageName:
         name, tag = name.rsplit(":", 1)
         if not _TAG.fullmatch(tag):
             raise ValueError(f"image reference {ref!r}: tag {tag!r} is not a Docker tag")
+    if len(name) > NAME_MAX:
+        raise ValueError(f"image reference {ref[:40]!r}...: the name is longer than "
+                         f"{NAME_MAX} characters")
     registry, path = _split_registry(name, ref)
     if registry in _HUB_ALIASES:
         registry = DOCKER_HUB

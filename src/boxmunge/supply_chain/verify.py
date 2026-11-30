@@ -59,9 +59,15 @@ _CHILD_PATH = "/usr/local/bin:/usr/bin:/bin"
 _PROXY_VARS = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# A registry host: localhost or a dotted lowercase name, optionally a port.
-_HOST = (r"(?:localhost|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
-         r"(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)(?::[0-9]{1,5})?")
+# A registry host as refs.parse_image_ref reads one (Docker's rule): localhost
+# or a dotted lowercase name, optionally a port, or one label with a port
+# (`myreg:5000`). Every repository it parses is one this module accepts.
+_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+_HOST = (rf"(?:(?:localhost|{_LABEL}(?:\.{_LABEL})+)(?::[0-9]+)?"
+         rf"|{_LABEL}:[0-9]+)")
+# The canonical form of Docker's longest name (refs.NAME_MAX, as written):
+# docker.io/library/ added to it.
+_REPOSITORY_MAX = 255 + len("docker.io/library/")
 _COMPONENT = r"[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*"
 _REPOSITORY = re.compile(rf"{_HOST}(?:/{_COMPONENT})+")
 _PREFIX = re.compile(rf"{_HOST}(?:/{_COMPONENT})+/")
@@ -76,7 +82,7 @@ class VerifyError(Exception):
 def _canonical_problem(value: str, *, prefix: bool) -> str | None:
     """Why `value` is not a canonical repository (or, with `prefix`, a
     canonical repository prefix ending in "/"); None when it is."""
-    if len(value) > 255 or not (_PREFIX if prefix else _REPOSITORY).fullmatch(value):
+    if len(value) > _REPOSITORY_MAX or not (_PREFIX if prefix else _REPOSITORY).fullmatch(value):
         shape = "<registry host>/<path>/" if prefix else "<registry host>/<path>"
         return f"not a canonical repository{' prefix' if prefix else ''} ({shape}, lowercase)"
     host, _, path = value.partition("/")

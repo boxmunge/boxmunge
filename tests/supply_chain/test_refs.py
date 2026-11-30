@@ -161,3 +161,26 @@ def test_context_name_is_buildkits_familiar_form(ref: str, name: str) -> None:
 def test_context_name_names_an_unexpanded_build_arg(ref: str) -> None:
     with pytest.raises(ValueError, match="unexpanded build ARG"):
         context_name(ref)
+
+
+@pytest.mark.parametrize("ref", [
+    "myreg:5000/app", "myreg:5000/team/app:1", "localhost/app", "localhost:5000/app",
+    "registry.example.com:443/a/b", "registry.hub.docker.com/library/postgres:16",
+    "registry.hub.docker.com/postgres", "registry-1.docker.io/x/y", "index.docker.io/x",
+    "MyReg.Example.com/app", "postgres", "a" * 230,
+])
+def test_every_parsed_repository_is_one_the_verifier_accepts(ref) -> None:
+    """SUPPLY-08: refs and the verifier agree, so a nightly signature check
+    never fails a target on a reference the box deploys."""
+    from boxmunge.supply_chain.verify import check_repository
+    check_repository(parse_image_ref(ref).repository, "verify")
+
+
+def test_registry_hub_is_docker_hub() -> None:
+    assert parse_image_ref("registry.hub.docker.com/postgres:16").repository == \
+        "docker.io/library/postgres"
+
+
+def test_a_name_longer_than_dockers_is_refused() -> None:
+    with pytest.raises(ValueError, match="longer than 255"):
+        parse_image_ref("a" * 256)
