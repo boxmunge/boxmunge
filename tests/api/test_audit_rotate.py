@@ -346,3 +346,55 @@ def test_the_warning_names_ten_look_alikes_and_counts_the_rest(sealed, attr, mon
     [body] = sent
     assert body.startswith(f"12 name(s) in {sealed.logs}")
     assert "look-alike 9" in body and "look-alike 10" not in body and "and 2 more" in body
+
+
+def _hook_on_first_clear(monkeypatch, sealed, act) -> None:
+    """Run *act* (deploy-level code, as the same uid) the first time rotation
+    clears the active log's attribute: the window ROOT-01 is about."""
+    real_set = audit_seal.set_append_only
+    done: list[int] = []
+
+    def hooked(fd, on, *, where):
+        real_set(fd, on, where=where)
+        if not on and not done:
+            done.append(1)
+            act()
+
+    monkeypatch.setattr(audit_rotate, "set_append_only", hooked)
+
+
+def test_truncating_the_log_in_the_clear_window_refuses_and_alerts(
+        sealed, attr, monkeypatch) -> None:
+    from boxmunge.commands import audit_cmd
+    monkeypatch.setattr(BoxPaths.__init__, "__defaults__", (sealed.root,))
+    monkeypatch.setattr(audit_cmd, "running_as_root", lambda: True)
+    sent: list[str] = []
+    monkeypatch.setattr(audit_cmd, "notify", lambda _p, title, body, **kw: sent.append(body) or True)
+    _hook_on_first_clear(monkeypatch, sealed, lambda: os.truncate(sealed.audit_log, 0))
+    with pytest.raises(SystemExit) as excinfo:
+        audit_cmd.cmd_audit_rotate([])
+    assert excinfo.value.code == 1
+    [body] = sent
+    assert "truncated or rewritten" in body
+    assert "sudo boxmunge-server _audit-seal" in body and "refused until then" in body
+    assert os.path.lexists(sealed.audit_rotating)
+
+
+def test_rewriting_the_log_in_the_clear_window_is_refused(sealed, attr, monkeypatch) -> None:
+    def rewrite():
+        with open(sealed.audit_log, "r+b") as f:
+            f.write(b'FORGED')
+    _hook_on_first_clear(monkeypatch, sealed, rewrite)
+    with pytest.raises(SealError, match="tampering"):
+        rotate(sealed, DAY)
+
+
+def test_a_line_appended_in_the_clear_window_is_not_tampering(sealed, attr, monkeypatch) -> None:
+    def append():
+        with open(sealed.audit_log, "a") as f:
+            f.write('{"outcome":"late"}\n')
+    _hook_on_first_clear(monkeypatch, sealed, append)
+    assert rotate(sealed, DAY).archive == "audit.jsonl.2026-12-01"
+    archive = sealed.logs / "audit.jsonl.2026-12-01"
+    assert archive.read_text() == '{"outcome":"accepted"}\n{"outcome":"late"}\n'
+    assert attr.append_only(archive)
