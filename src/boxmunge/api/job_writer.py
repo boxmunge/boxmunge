@@ -47,7 +47,7 @@ from boxmunge.api.timefmt import format_utc
 from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.crashpoint import crash_point
 from boxmunge.fileutil import durable_link, durable_unlink, exclusive_lock, fsync_dir
-from boxmunge.fs_nofollow import fchown_deploy, mkdir_p_deploy
+from boxmunge.fs_nofollow import fchown_deploy, mkdir_p_deploy, open_dir_beneath
 from boxmunge.log import log_error
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -253,9 +253,22 @@ def _move_to_done(paths: BoxPaths, job_id: str) -> None:
 
 def _sweep_temps(paths: BoxPaths, job_id: str) -> None:
     """Remove the job's temps. Called with its lock held, when no step of
-    this job is running, so every one is left over from a crash."""
-    for tmp in sorted(paths.jobs_dir.glob(f".{job_id}.*.tmp")):
-        durable_unlink(tmp)
+    this job is running, so every one is left over from a crash.
+
+    jobs/ is reached through a descriptor that refuses a link at jobs/
+    (root publishes too: `job run` as supervisor), and each temp is
+    unlinked relative to it, so nothing outside jobs/ is listed or removed.
+    A jobs/ that is a link raises OSError."""
+    jobs = open_dir_beneath(paths.jobs_dir.parent, [paths.jobs_dir.name])
+    try:
+        temps = sorted(n for n in os.listdir(jobs)
+                       if n.startswith(f".{job_id}.") and n.endswith(".tmp"))
+        for name in temps:
+            os.unlink(name, dir_fd=jobs)
+        if temps:
+            os.fsync(jobs)
+    finally:
+        os.close(jobs)
 
 
 def _replace(paths: BoxPaths, target: Path, record: dict[str, Any]) -> None:
