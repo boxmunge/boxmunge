@@ -72,7 +72,7 @@ from boxmunge.supply_chain.decide import Refused, error
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.release_txn import load_txn, start_refusal
 from boxmunge.supply_chain.decisions import (
-    Decision, read_decisions, update_decisions,
+    Decision, pinned_services, read_decisions, update_decisions,
 )
 from boxmunge.supply_chain.drift import DigestDrift, find_digest_drift
 from boxmunge.supply_chain.gate import (
@@ -83,8 +83,6 @@ from boxmunge.supply_chain.inflight import read_inflight
 from boxmunge.supply_chain.ledger import How, Ledger, approve, read_ledger, update_ledger
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import probe_digest
-from boxmunge.supply_chain.settings import UpdateStance
-from boxmunge.supply_chain.stance import MANUAL, PINNED, held
 from boxmunge.supply_chain.timestamps import to_z
 from boxmunge.ulid import generate_ulid
 from boxmunge.user_drift import guard_pull
@@ -168,7 +166,7 @@ def _drift(paths: BoxPaths, project: str, ledger: Ledger, quarantined: bool) -> 
 
 
 def _skip_plan(paths: BoxPaths, project: str, service: str | None, digest: str | None,
-               now: datetime, hours: int, stance: UpdateStance,
+               now: datetime, hours: int,
                quarantined: bool) -> dict[str, tuple[str, How]]:
     """{service: (digest, how)} to apply."""
     if digest is not None and service is None:
@@ -176,22 +174,18 @@ def _skip_plan(paths: BoxPaths, project: str, service: str | None, digest: str |
     if hours == 0:
         raise Refused(f"the cooldown is off for {project} (security.cooldown_hours: 0), "
                       f"so nothing waits in it")
-    holds = held(paths, project, stance)
+    held = pinned_services(paths, project)
     ledger = read_ledger(paths, project)
     if service is not None:
         decide.service_entry(paths, project, service)
-        if (why := holds.why(service)) == PINNED:
+        if service in held:
             raise Refused(f"{project}/{service} is pinned: a new digest waits for "
                           f"`boxmunge supply-chain approve {project} {service}` once it has "
                           f"soaked, or `boxmunge supply-chain unpin {project} {service}` "
                           f"releases it")
-        if why is not None:
-            raise Refused(f"{project}/{service} is held by the {why}: a new digest waits "
-                          f"for `boxmunge supply-chain approve {project} {service}` once it "
-                          f"has soaked")
         names = [service]
     else:
-        names = sorted(n for n, e in ledger.services.items() if n not in holds
+        names = sorted(n for n, e in ledger.services.items() if n not in held
                        and e.approved is not None and e.approved.how != "compose")
     plan: dict[str, tuple[str, How]] = {}
     for name in names:
@@ -210,9 +204,7 @@ def _skip_plan(paths: BoxPaths, project: str, service: str | None, digest: str |
                     "the ledger has seen no digest newer than the approved one"))
     if not plan:
         raise Refused(f"nothing of {project} is in cooldown" + (
-            f": the {MANUAL} holds every service" if holds.manual else
-            f" outside its pinned services ({', '.join(sorted(holds.pinned))})"
-            if holds.pinned else ""))
+            f" outside its pinned services ({', '.join(sorted(held))})" if held else ""))
     if digest is not None and plan[service][0] != digest:
         raise Refused(f"{project}/{service} would apply {plan[service][0]}, not {digest}: "
                       f"what the cooldown holds changed since it was shown; check "
@@ -270,7 +262,7 @@ def skip_cooldown_locked(paths: BoxPaths, project: str, service: str | None,
         target = _target(paths, project, "skip-cooldown")
         quarantined = _quarantined(paths, project, "skip-cooldown", quarantine_ok=True)
         plan = _skip_plan(paths, project, service, digest, now, target.cooldown_hours,
-                          target.update_stance, quarantined)
+                          quarantined)
         _record(paths, project, "skip_cooldown", read_ledger(paths, project),
                 {s: d for s, (d, _) in plan.items()}, reason, actor, now)
         if quarantined:

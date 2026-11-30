@@ -10,10 +10,9 @@ such digest and when its cooldown clears, or cleared. It
 reads the ledger, the decisions and the settings, so the alert formatter
 stays pure.
 
-A service is left out when skip-cooldown would refuse it: it is held (a
-pin, or the manual update stance), the compose file names its digest, it
-is not yet identified, or container updates or the cooldown are off for
-the project.
+A service is left out when skip-cooldown would refuse it: it is pinned,
+the compose file names its digest, it is not yet identified, or container
+updates or the cooldown are off for the project.
 """
 from __future__ import annotations
 
@@ -24,8 +23,8 @@ from typing import TYPE_CHECKING, Any
 from boxmunge.config import load_config
 from boxmunge.container_update_targets import build_project_target
 from boxmunge.supply_chain.cooldown import candidates, clears_at
+from boxmunge.supply_chain.decisions import pinned_services
 from boxmunge.supply_chain.ledger import read_ledger
-from boxmunge.supply_chain.stance import held
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -57,11 +56,11 @@ def cooldown_notes(paths: BoxPaths, project: str) -> tuple[CooldownNote, ...]:
     target = build_project_target(paths, _config(paths), paths.project_dir(project))
     if target is None or target.cooldown_hours == 0:
         return ()
-    holds = held(paths, project, target.update_stance)
+    held = pinned_services(paths, project)
     now = _now()
     notes = []
     for service, entry in sorted(read_ledger(paths, project).services.items()):
-        if service in holds or entry.approved is None or entry.approved.how == "compose":
+        if service in held or entry.approved is None or entry.approved.how == "compose":
             continue
         newest = max(candidates(entry), key=lambda s: s.first_seen, default=None)
         if newest is not None:

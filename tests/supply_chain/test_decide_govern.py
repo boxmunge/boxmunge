@@ -530,20 +530,19 @@ def test_the_quarantine_alert_carries_the_notes_or_says_they_failed(paths, monke
                                     "holds for myapp (bad ledger)")
 
 
-def test_manual_stance_holds_skip_cooldown_and_the_notes_name_nothing(
-        paths, gbox, capsys, monkeypatch) -> None:
-    """Under the manual update stance every service is held like a pin:
-    skip-cooldown refuses (naming approve) and the quarantine alert lists
-    nothing for it."""
+
+def test_skip_cooldown_still_applies_under_the_manual_stance(
+        paths, gbox, monkeypatch) -> None:
+    """manual holds unattended moves only: the operator's skip-cooldown is
+    itself an explicit approval, and the quarantine alert still names the
+    soaking digest it would apply."""
     gbox.manifest = {"project": NAME,
                      "security": {"update_stance": "manual", "cooldown_hours": 24}}
     _ledger(paths, db=_entry((SOAKING,)))
-    assert govern.skip_cooldown_locked(paths, NAME, "db", "now", "operator") == 1
-    err = capsys.readouterr().err
-    assert "held by the manual update stance" in err and "approve myapp db" in err
-    assert govern.skip_cooldown_locked(paths, NAME, None, "now", "operator") == 1
-    assert "manual update stance holds every service" in capsys.readouterr().err
-    assert gbox.applied == [] and read_decisions(paths, NAME) == ()
     monkeypatch.setattr("boxmunge.supply_chain.notes._config", lambda paths: gbox.config)
     monkeypatch.setattr("boxmunge.supply_chain.notes._now", lambda: NOW)
-    assert cooldown_notes(paths, NAME) == ()
+    assert [n.service for n in cooldown_notes(paths, NAME)] == ["db"]
+    assert govern.skip_cooldown_locked(paths, NAME, "db", "the fix", "operator") == 0
+    assert gbox.applied == [({"db": D_NEW}, "skip_cooldown")]
+    (decision,) = read_decisions(paths, NAME)
+    assert (decision.kind, decision.service, decision.digest) == ("skip_cooldown", "db", D_NEW)

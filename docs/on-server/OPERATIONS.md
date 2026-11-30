@@ -1141,6 +1141,8 @@ an empty value fail manifest validation.
   approve <project> [<service>]` applies the pending digests, through the same path as the
   nightly (pull by digest, backup, recreate, health check, rollback). A digest still in its
   cooldown is not pending, so approve does not skip the cooldown under `manual` either.
+  The operator's `supply-chain skip-cooldown` still works under `manual`: it is itself an
+  explicit approval, and the way to apply a soaking fix early (a quarantined project's, say).
 
 ```yaml
 security:
