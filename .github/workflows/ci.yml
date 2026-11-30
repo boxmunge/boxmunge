@@ -161,6 +161,11 @@ jobs:
       - name: Install age
         if: steps.scope.outputs.relevant == 'true'
         run: sudo apt-get update && sudo apt-get install -y age
+      - name: Install the boxes' cosign (bootstrap/cosign.sh)
+        # tests/integration/test_verify_live.py runs the box's pinned cosign
+        # at /usr/local/bin/cosign, installed as install.sh installs it.
+        if: steps.scope.outputs.relevant == 'true'
+        run: sudo bash -c 'set -euo pipefail; source bootstrap/cosign.sh; install_cosign "$(dpkg --print-architecture)"'
       - name: Install pinned dependencies
         if: steps.scope.outputs.relevant == 'true'
         run: |
