@@ -116,6 +116,7 @@ def _resume_patches(paths: BoxPaths):
         # The fake model reads compose.yml without the overlay that runs the
         # approved digest; the start check has its own tests.
         patch("boxmunge.compose_guard.digest_identity_problem", lambda *a, **k: None),
+        patch.object(resume_cmd, "local_image", lambda ref: object()),
     ]
 
 

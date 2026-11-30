@@ -17,6 +17,9 @@ NGINX = "docker.io/library/nginx@sha256:" + "1" * 64
 # approved digest; the start check has its own tests (test_digest_start_paths).
 ANY_RUNS_APPROVED = patch("boxmunge.compose_guard.digest_identity_problem",
                           lambda *a, **k: None)
+# Every approved image is on the box.
+IMAGES_HERE = patch("boxmunge.commands.resume_cmd.local_image",
+                    lambda ref: object())
 
 
 def _setup_paused(tmp_path: Path, *, with_image_service: bool = True,
@@ -104,6 +107,7 @@ class TestRunResume:
         assert not is_paused(name, paths)
 
     @ANY_RUNS_APPROVED
+    @IMAGES_HERE
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
     @patch("boxmunge.commands.resume_cmd.pull_by_digest")
@@ -133,6 +137,7 @@ class TestRunResume:
         mock_pull.assert_not_called()
 
     @ANY_RUNS_APPROVED
+    @IMAGES_HERE
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
     @patch("boxmunge.commands.resume_cmd.pull_by_digest")
@@ -153,6 +158,7 @@ class TestRunResume:
         mock_pull.assert_called_once_with("docker.io/library/redis@sha256:" + "2" * 64)
 
     @ANY_RUNS_APPROVED
+    @IMAGES_HERE
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
     @patch("boxmunge.commands.resume_cmd.pull_by_digest")
@@ -316,6 +322,7 @@ class TestResumeValidatesBeforeUp:
         assert is_paused(name, paths)
 
     @ANY_RUNS_APPROVED
+    @IMAGES_HERE
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
     @patch("boxmunge.commands.resume_cmd.pull_by_digest")

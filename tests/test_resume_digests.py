@@ -33,24 +33,29 @@ def _paused(tmp_path):
     return _setup_paused(tmp_path)
 
 
-def _resume(paths, name, argv: list[list[str]]):
+def _resume(paths, name, argv: list[list[str]], *, local: bool = True, skip: bool = False,
+            pull_fails: bool = False, ups: list | None = None):
     from boxmunge.commands.resume_cmd import run_resume
 
     def run(cmd, **_kw):
         argv.append(list(cmd))
-        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        return type("R", (), {"returncode": 1 if pull_fails else 0, "stdout": "",
+                              "stderr": "unauthorized" if pull_fails else ""})()
     # The fake model reads compose.yml without the overlay that runs the
     # approved digest; the start check has its own tests.
     with patch("boxmunge.commands.resume_cmd.prepare_compose_override"), \
             patch("boxmunge.compose_guard.digest_identity_problem", lambda *a, **k: None), \
             patch("boxmunge.commands.resume_cmd.prepare_caddy_config"), \
-            patch("boxmunge.compose_guard.compose_up"), \
+            patch("boxmunge.compose_guard.compose_up",
+                  lambda *a, **k: (ups if ups is not None else []).append(1)), \
+            patch("boxmunge.commands.resume_cmd.local_image",
+                  lambda ref: LocalImage("sha256:" + "9" * 64, (ref,)) if local else None), \
             patch("boxmunge.commands.resume_cmd.caddy_reload"), \
             patch("boxmunge.commands.resume_cmd.run_smoke", return_value=(True, "ok")), \
             patch("boxmunge.supply_chain.gate.docker_run.run", run), \
             patch("boxmunge.supply_chain.gate.docker_containers.local_image",
                   lambda ref: LocalImage("sha256:" + "9" * 64, (ref,))):
-        return run_resume(name, paths, yes=True)
+        return run_resume(name, paths, yes=True, skip_security_checks=skip)
 
 
 def test_resume_pulls_approved_digest_not_tag(tmp_path) -> None:
@@ -80,3 +85,44 @@ def test_resume_with_an_unreadable_ledger_starts_nothing(tmp_path, capsys) -> No
     assert _resume(paths, name, argv) == 1
     assert argv == [] and is_paused(name, paths)
     assert str(ledger) in capsys.readouterr().err
+
+
+def test_a_failed_pull_with_every_approved_image_here_offers_the_skip(tmp_path,
+                                                                     capsys) -> None:
+    paths, name = _paused(tmp_path)
+    approve(paths, name, "web", "nginx:1.25", NGINX)
+    ups: list = []
+    assert _resume(paths, name, [], pull_fails=True, ups=ups) == 1
+    err = capsys.readouterr().err
+    assert "unauthorized" in err and "--skip-security-checks resumes on them" in err
+    assert ups == []
+
+
+def test_a_failed_pull_of_an_image_not_here_says_the_registry_must_answer(tmp_path,
+                                                                         capsys) -> None:
+    paths, name = _paused(tmp_path)
+    approve(paths, name, "web", "nginx:1.25", NGINX)
+    assert _resume(paths, name, [], local=False, pull_fails=True) == 1
+    err = capsys.readouterr().err
+    assert ("web's approved image is not on the box; the registry must answer: run "
+            "`resume myapp` again then.") in err
+    assert "--skip-security-checks" not in err
+
+
+def test_the_skip_with_an_approved_image_not_here_starts_nothing(tmp_path, capsys) -> None:
+    paths, name = _paused(tmp_path)
+    approve(paths, name, "web", "nginx:1.25", NGINX)
+    argv: list[list[str]] = []
+    ups: list = []
+    assert _resume(paths, name, argv, local=False, skip=True, ups=ups) == 1
+    assert argv == [] and ups == []
+    assert "web's approved image is not on the box" in capsys.readouterr().err
+
+
+def test_the_skip_with_every_approved_image_here_starts_without_a_pull(tmp_path) -> None:
+    paths, name = _paused(tmp_path)
+    approve(paths, name, "web", "nginx:1.25", NGINX)
+    argv: list[list[str]] = []
+    ups: list = []
+    assert _resume(paths, name, argv, skip=True, ups=ups) == 0
+    assert argv == [] and ups == [1]

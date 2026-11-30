@@ -10,8 +10,8 @@ container-update, after the cooldown. A service not yet identified (no
 approved digest) is not pulled, and starts on its local image.
 
 --skip-security-checks starts without that pull (a registry outage): the
-start still runs the approved digests, from the local image store, and
-fails for one the store no longer has (no start pulls).
+start still runs the approved digests, from the local image store, so it
+is refused before the start when one is not on the box (no start pulls).
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from boxmunge.deployed_inventory import (
     InventoryError, load_deployed_inventory, pulled_services,
 )
 from boxmunge.docker import caddy_reload, DockerError
+from boxmunge.docker_containers import local_image
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.health_checks.smoke import run_smoke
 from boxmunge.cve.quarantine import is_quarantined
@@ -229,28 +230,8 @@ def resume_locked(
                     paths, project=project_name)
 
     # Pull the approved digests (unless overridden), never a tag.
-    try:
-        pull_image_services, unidentified = ({}, ()) if skip_security_checks else \
-            _services_to_pull(project_name, paths)
-    except (InventoryError, StateError) as e:
-        print(f"ERROR: cannot read the project's services: {e}", file=sys.stderr)
-        log_error("resume", f"Inventory failed: {e}", paths, project=project_name)
+    if not _pull_approved(project_name, paths, skip_security_checks):
         return 1, None
-    for svc in unidentified:
-        print(f"  {svc} is not yet identified (no approved digest): it starts on its local "
-              f"image, and the nightly container-update identifies it.")
-    if pull_image_services:
-        print("  Pulling the approved digests...")
-        try:
-            for ref in pull_image_services.values():
-                pull_by_digest(ref)
-        except PullError as e:
-            print(f"ERROR: Image pull failed: {e}", file=sys.stderr)
-            print("       Use --skip-security-checks to resume on the approved digests "
-                  "already in the local image store.", file=sys.stderr)
-            log_error("resume", f"Image pull failed: {e}", paths,
-                      project=project_name)
-            return 1, None
 
     # Start containers, then give back the restart policies the pause held:
     # until the start has run they stay held, so nothing a failed start
@@ -318,6 +299,44 @@ def resume_locked(
     suffix = f" — {smoke_msg}" if not smoke_ok else ""
     print(f"  Smoke: {'PASS' if smoke_ok else 'FAIL'}{suffix}")
     return 0, (None if smoke_ok else smoke_msg)
+
+
+def _pull_approved(project_name: str, paths: BoxPaths, skip_pull: bool) -> bool:
+    """Pull each approved digest the start runs (none with `skip_pull`, the
+    --skip-security-checks flag). False, having said why, when the start
+    must not go ahead: the services cannot be read, a pull failed, or with
+    `skip_pull` an approved image is not on the box (no start pulls)."""
+    try:
+        refs, unidentified = _services_to_pull(project_name, paths)
+        missing = [svc for svc, ref in refs.items() if local_image(ref) is None]
+    except (InventoryError, StateError, DockerError) as e:
+        print(f"ERROR: cannot read the project's services: {e}", file=sys.stderr)
+        log_error("resume", f"Inventory failed: {e}", paths, project=project_name)
+        return False
+    for svc in unidentified:
+        print(f"  {svc} is not yet identified (no approved digest): it starts on its local "
+              f"image, and the nightly container-update identifies it.")
+    absent = (f"{', '.join(missing)}'s approved image is not on the box; the registry must "
+              f"answer: run `resume {project_name}` again then.")
+    if skip_pull:
+        if missing:
+            print(f"ERROR: {absent}", file=sys.stderr)
+            log_error("resume", absent, paths, project=project_name)
+            return False
+        return True
+    if refs:
+        print("  Pulling the approved digests...")
+    try:
+        for ref in refs.values():
+            pull_by_digest(ref)
+    except PullError as e:
+        print(f"ERROR: Image pull failed: {e}", file=sys.stderr)
+        print(f"       {absent}" if missing else
+              "       Every approved image is on the box: --skip-security-checks resumes "
+              "on them without the pull.", file=sys.stderr)
+        log_error("resume", f"Image pull failed: {e}", paths, project=project_name)
+        return False
+    return True
 
 
 def _deploy_hint(project_name: str, paths: BoxPaths) -> str:

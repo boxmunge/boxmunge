@@ -2,29 +2,39 @@
 """Images across the store switch: one tar per image, every load verified.
 
 One image per tar matters: an unloadable image aborts the load of a whole
-tar, and the images after it in that tar are never loaded (E20). docker
-load restores an image's tags but never its digests, so an image a
-container runs by `name@sha256:...` (as IMAGES.md advises for a base) is
-pulled by that digest once loaded: its layers are already there, so only
-the manifest comes from the registry, and the digest proves the content.
-Nothing else is pulled during the downtime. A tar is written under a temporary name,
-synced, renamed into place and its directory synced before the journal
-says `saved`, so a resumed save never trusts a partial tar. Image IDs
-differ between the stores, so the journal maps old to new.
+tar, and the images after it in that tar are never loaded (E20). A tar is
+written under a temporary name, synced, renamed into place and its
+directory synced before the journal says `saved`, so a resumed save never
+trusts a partial tar. Image IDs differ between the stores, so the journal
+maps old to new.
 
-Every service a ledger approved (each project's, and Caddy's) runs
-`<repository>@<approved digest>`, so after the load each of those is
-pulled by that digest too (pull_approved), whether or not a container
-named it: the next start runs it, and digest drift needs it in the store.
-None is ever pulled by its tag. A ref the store resolves before its pull
-is still pulled: on the containerd store a loaded image can carry a local
-repo digest, which identifies nothing; only the pull by digest does.
+docker load restores an image's tags but never its digests. Two kinds of
+reference are pulled again by digest after the load, each once
+(journalled), and never by a tag:
+
+- the `name@sha256:...` a container runs an image by (as IMAGES.md advises
+  for a base): its layers are loaded, so only the manifest comes from the
+  registry, and the digest proves the content;
+- each `<repository>@<approved digest>` the ledgers approve for a service
+  the bring-up will start, and Caddy's (pull_approved): the start runs it
+  with no pull, and digest drift needs it in the store. A project the
+  bring-up leaves down (paused, quarantined, stopped by the health
+  monitor) is not pulled during the downtime: a paused one's `resume`
+  pulls its digests, and the others' are pulled after the bring-up
+  (pull_left_down), a failure reported for that project alone.
+
+On a graph-driver store a reference the store already resolves is not
+pulled (a load restores no digest, so it resolves only when it is really
+there: the rollback onto the kept old store runs offline). On the
+containerd store a loaded image can carry a local repo digest, which
+identifies nothing, so every reference is pulled.
 """
 from __future__ import annotations
 
 import os
 import shutil
 import stat
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -32,11 +42,14 @@ from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.fileutil import fsync_dir
 from boxmunge.state import StateError
 from boxmunge.supply_chain.caddy_digest import TARGET as CADDY_TARGET
-from boxmunge.supply_chain.ledger import overlay_images, read_ledger
-from boxmunge.userns.inventory import ImageEntry
+from boxmunge.supply_chain.ledger import read_ledger
+from boxmunge.supply_chain.refs import parse_image_ref
+from boxmunge.userns.inventory import CONTAINERD_STORE, ImageEntry
 from boxmunge.userns.journal import Journal
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from boxmunge.paths import BoxPaths
 
 IMAGES_DIR = Path("/var/lib/boxmunge-userns/images")
@@ -135,44 +148,100 @@ def load_all(images: list[ImageEntry], journal: Journal, directory: Path,
             journal.items[key] = "loaded"
             save()
         for ref in img.refs:
-            _pull_by_digest(ref, journal, save, prefix)
+            _pull_by_digest(ref, journal, save, prefix,
+                            missing="Its layers are loaded; once the registry answers")
 
 
-def approved_refs(paths: BoxPaths, projects: list[str]) -> list[str]:
-    """`<repository>@<approved digest>` of every approved registry service
-    in the ledgers of `projects` and Caddy's. Raises ImageError for a
-    ledger that cannot be read: the images it approves would go unpulled."""
+def approved_refs(paths: BoxPaths, starting: Mapping[str, Sequence[str] | None], *,
+                  caddy: bool = True) -> list[str]:
+    """`<repository>@<approved digest>` of each service of `starting`
+    (project -> the services the bring-up starts; None: every service) its
+    ledger approved, and Caddy's (`caddy`). Raises ImageError for a ledger
+    that cannot be read: the images it approves would go unpulled."""
     refs: set[str] = set()
-    for target in (*projects, CADDY_TARGET):
+    targets = [*starting.items(), *([(CADDY_TARGET, None)] if caddy else [])]
+    for target, services in targets:
         try:
-            refs.update(overlay_images(read_ledger(paths, target)).values())
+            ledger = read_ledger(paths, target)
         except StateError as e:
             raise ImageError(f"the approved digests to pull again are unknown: {e}. Fix or "
                              f"restore that file, then run the same command again") from e
+        refs.update(f"{e.repository}@{e.approved.digest}"
+                    for svc, e in ledger.services.items()
+                    if e.approved is not None and (services is None or svc in services))
     return sorted(refs)
 
 
-def pull_approved(paths: BoxPaths, projects: list[str], journal: Journal,
+def pull_approved(paths: BoxPaths, starting: Mapping[str, Sequence[str]], journal: Journal,
                   save: Callable[[], None], prefix: str = "image") -> None:
-    """After load_all: pull every approved digest of `projects` and Caddy
-    (approved_refs) by that digest, each once (journalled)."""
-    for ref in approved_refs(paths, projects):
-        _pull_by_digest(ref, journal, save, prefix)
+    """After load_all: pull each approved digest the bring-up will start
+    (approved_refs), by that digest, each once (journalled)."""
+    for ref in approved_refs(paths, starting):
+        _pull_by_digest(ref, journal, save, prefix,
+                        missing="The start runs it and pulls nothing; once the registry "
+                                "answers")
 
 
-def _pull_by_digest(ref: str, journal: Journal, save: Callable[[], None], prefix: str) -> None:
+def pull_left_down(paths: BoxPaths, left: Mapping[str, str], results: dict[str, str],
+                   journal: Journal, save: Callable[[], None], *, project_prefix: str,
+                   prefix: str = "image") -> dict[str, str]:
+    """After the bring-up: pull the approved digests of each project it left
+    down (`left`: project -> why) other than a paused one, whose `resume`
+    pulls them: `recover` and `security resume` start with no pull. A
+    failure is that project's alone: said loudly (stderr, its line in
+    `results` and in the journal, which the final report carries), never a
+    raise that would stop the box coming back. Returns `results`."""
+    for project, why in sorted(left.items()):
+        if why == "paused":
+            continue
+        try:
+            for ref in approved_refs(paths, {project: None}, caddy=False):
+                _pull_by_digest(ref, journal, save, prefix,
+                                missing="Nothing starts it until it is pulled; once the "
+                                        "registry answers")
+        except ImageError as e:
+            line = (f"{results.get(project, f'left {why}')}; its approved images are not "
+                    f"all in the store, so it cannot start until they are: {e}")
+            print(f"ERROR: {project}: {line}", file=sys.stderr)
+            results[project] = line
+            journal.items[f"{project_prefix}:{project}"] = line
+            save()
+    return results
+
+
+def _containerd(journal: Journal) -> bool:
+    try:
+        return journal.prior_store["driver_type"] == CONTAINERD_STORE
+    except KeyError as e:
+        raise ImageError(f"the journal records no store type (prior_store {journal.prior_store!r})"
+                         f": cannot tell whether a resolving digest identifies the image") from e
+
+
+def _pull_by_digest(ref: str, journal: Journal, save: Callable[[], None], prefix: str, *,
+                    missing: str) -> None:
     key = f"{prefix}-ref:{ref}"
     if journal.items.get(key) == "pulled":
         return
-    if "@sha256:" not in ref:
+    try:
+        digest = parse_image_ref(ref).digest
+    except ValueError as e:
+        raise ImageError(f"{ref} is not an image reference: {e}") from e
+    if digest is None:
         raise ImageError(f"{ref} is not a reference by digest; a pull by tag would run "
                          f"whatever the tag names now")
+    if not _containerd(journal) and _resolves(ref):
+        return
     try:
         _run(["docker", "pull", "-q", ref], capture=True, timeout=_TIMEOUT)
     except DockerError as e:
+        text = str(e)
+        if "429" in text or "toomanyrequests" in text.lower():
+            raise ImageError(f"{ref} must be pulled again by its digest (docker load keeps "
+                             f"no digests): rate limited by {parse_image_ref(ref).registry}; "
+                             f"wait and run the same command again ({text})") from e
         raise ImageError(f"{ref} must be pulled again by its digest (docker load keeps "
-                         f"no digests) and the pull failed: {e}. Its layers are loaded; "
-                         f"once the registry answers, run the same command again") from e
+                         f"no digests) and the pull failed: {text}. {missing}, run the "
+                         f"same command again") from e
     if not _resolves(ref):
         raise ImageError(f"{ref} was pulled but does not resolve")
     journal.items[key] = "pulled"

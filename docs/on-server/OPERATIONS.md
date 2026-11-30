@@ -1707,8 +1707,9 @@ boxmunge resume myapp --skip-security-checks
 ```
 
 This skips the pull. The start still runs the approved digests, from the local image store (no
-start pulls), so one the store no longer has fails the start: run `resume myapp` without the flag
-once the registry answers.
+start pulls), so when one of them is not on the box the resume is refused before it starts
+anything: run `resume myapp` without the flag once the registry answers. When a pull fails and
+every approved image is on the box, the error says the flag will resume on them.
 
 ### Caddy maintenance-dir mount
 
@@ -2314,7 +2315,15 @@ its image's root in a project whose users were never decided (add the `security:
 it prints, deploy, then migrate); too little free space for the image tarballs, their import and a
 rollback's tarballs; and a registry that does not answer for an image run by digest: `docker load`
 keeps no digests, so such images are pulled again by digest once their layers are loaded, during the
-downtime. `NOTE:` lines report the prior store and the estimated downtime.
+downtime. So is the approved digest (`<repository>@sha256:...`, never the tag) of every service the
+bring-up starts, and Caddy's, since every start runs it and none pulls. A paused project's are
+left to `resume`, which pulls them; a quarantined or monitor-stopped project's are pulled after the
+bring-up (`security resume` and `recover` pull nothing), and a failure there is reported for that
+project in the migration's final report without stopping the rest. On the classic (graph-driver) store a digest the store still resolves is not pulled, so
+a rollback onto the kept old store needs no registry; on the containerd store every one is pulled,
+since a loaded image there can carry a local digest that identifies nothing. A registry that rate
+limits the pull stops the step with `rate limited by <registry>; wait and run the same command
+again`. `NOTE:` lines report the prior store and the estimated downtime.
 
 `userns-migrate` takes every project lock, runs the checks again, saves every image to
 `/var/lib/boxmunge-userns/images/`, backs up every project (`premigrate`, the last two kept), syncs
