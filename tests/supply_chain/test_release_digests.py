@@ -315,3 +315,48 @@ def test_untracked_bases_are_recorded_and_a_local_base_keeps_its_entry(paths) ->
     ledger = read_ledger(paths, P)
     assert ledger.bases == {"web": {"python:3.13": kept}}
     assert ledger.untracked == {"web": (local, arg)}
+
+
+# --- the containerd image store (supply_chain.identity) ----------------------
+# Shaped as that store reports a built or loaded image: RepoDigests holds a
+# local index digest under the registry's name. Not run on a real containerd
+# daemon here; the release smoke test does that.
+
+@pytest.fixture
+def containerd(monkeypatch) -> None:
+    monkeypatch.setattr("boxmunge.supply_chain.identity.store_kind", lambda: "containerd")
+
+
+def test_containerd_repo_digest_confirmed_by_the_registry(tmp_path, monkeypatch,
+                                                          containerd) -> None:
+    _store(monkeypatch, {"postgres:16": LocalImage(_d(9), (f"{PG}@{_d(1)}",))})
+    probed: list[str] = []
+
+    def probe(ref: str) -> str:
+        probed.append(ref)
+        return _d(1)
+    got = _resolve(tmp_path, {"db": {"image": "postgres:16"}}, probe=probe)
+    assert got.images == {"db": (PG, _d(1))} and probed == [f"{PG}@{_d(1)}"]
+
+
+@pytest.mark.parametrize("answer", ["other", "fail"])
+def test_containerd_local_index_digest_is_the_no_registry_digest_refusal(
+        tmp_path, monkeypatch, containerd, answer) -> None:
+    _store(monkeypatch, {"postgres:16": LocalImage(_d(9), (f"{PG}@{_d(7)}",))})
+
+    def probe(ref: str) -> str:
+        if answer == "fail":
+            raise ProbeError(f"registry probe of {ref} failed (exit 1): not found")
+        return _d(1)
+    with pytest.raises(DeployRefused) as e:
+        _resolve(tmp_path, {"db": {"image": "postgres:16"}}, probe=probe)
+    (problem,) = e.value.problems
+    assert f"no registry digest for {PG}" in problem
+    assert "`docker pull postgres:16`" in problem and f"{PG}@{_d(7)}" in problem
+
+
+def test_containerd_compose_written_digest_needs_no_probe(tmp_path, monkeypatch,
+                                                          containerd) -> None:
+    ref = f"postgres:16@{_d(3)}"
+    _store(monkeypatch, {ref: LocalImage(_d(9), (f"{PG}@{_d(3)}",))})
+    assert _resolve(tmp_path, {"db": {"image": ref}}).images == {"db": (PG, _d(3))}

@@ -419,13 +419,17 @@ caddy/floor/compose.yml) for Caddy when nothing is approved for its tag, then
 write caddy/compose.override.yml with the approved digest (install.sh, as
 root, before it starts Caddy).""",
     "_supply-chain-grandfather": """\
-Usage: boxmunge _supply-chain-grandfather
+Usage: boxmunge _supply-chain-grandfather [--no-render]
 
-Internal: record the digest each running registry service (Caddy's and every
-project's) runs as approved, for each its ledger lacks (install.sh, as root,
-before the Caddy seed). Nothing is pulled, stopped or restarted. A service
-whose image has no registry digest stays not yet identified until that
-night's container-update.""",
+Internal: record what each running registry service (Caddy's and every
+project's) runs, for each its ledger lacks (install.sh, as root, before the
+Caddy seed). Nothing is pulled, stopped or restarted. A service the box
+cannot identify without the registry stays not yet identified until that
+night's container-update. Then render the overlay of each project whose
+ledger changed (nothing is started).
+
+Options:
+  --no-render   Do not render the overlays (the upgrade shim's apply does)""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

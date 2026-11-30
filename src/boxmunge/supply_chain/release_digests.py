@@ -10,7 +10,10 @@ records them in the ledger as approved (`how=deploy` or `promote`).
 - A registry service whose compose.yml writes a digest runs that digest
   (`how=compose`). Any other runs the digest its local image records for
   its repository after the release's pull (`--policy missing`: a redeploy
-  never fetches a moved tag). A local image with no digest for its
+  never fetches a moved tag); on the containerd image store, only once the
+  registry probe confirms it serves that digest (supply_chain.identity),
+  as that store records a local index digest for a loaded or built image
+  too. A local image with no digest for its
   repository (a `docker load`, a build tagged with a registry name) cannot
   be identified, so the release is refused, naming `docker pull`.
 - A build service's registry bases (supply_chain.build_bases) are resolved
@@ -42,7 +45,8 @@ from boxmunge.supply_chain.build_bases import dockerfile_bases
 from boxmunge.supply_chain.ledger import (
     Approval, Entry, How, Ledger, Untracked, approve, update_ledger,
 )
-from boxmunge.supply_chain.refs import ImageName, parse_image_ref, repo_digest_for
+from boxmunge.supply_chain.identity import Unconfirmed, registry_identified
+from boxmunge.supply_chain.refs import ImageName, parse_image_ref
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 
 if TYPE_CHECKING:
@@ -147,7 +151,7 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
             continue
         try:
             repository, digest, image_id = _image(
-                service, image, (decided or {}).get(service, image), ledger, rerun)
+                service, image, (decided or {}).get(service, image), ledger, rerun, probe)
         except DeployRefused as e:
             problems += e.problems
             continue
@@ -169,8 +173,10 @@ def _parsed(service: str, what: str, ref: str) -> ImageName:
 
 
 def _image(service: str, image: str, read_from: str, ledger: Ledger,
-           rerun: str) -> tuple[str, str, str]:
-    """(repository, digest, image ID) a registry service runs."""
+           rerun: str, probe: Probe) -> tuple[str, str, str]:
+    """(repository, digest, image ID) a registry service runs. On the
+    containerd image store the registry confirms the local repo digest
+    (supply_chain.identity): a local index digest is not an identity."""
     name = _parsed(service, "image", image)
     local = docker_containers.local_image(read_from)
     if local is None:
@@ -181,17 +187,21 @@ def _image(service: str, image: str, read_from: str, ledger: Ledger,
     entry = ledger.services.get(service)
     approved = (entry.approved.digest if entry is not None and entry.approved is not None
                 and entry.repository == name.repository else None)
+    unconfirmed = ""
     try:
-        digest = repo_digest_for(name.repository, local.repo_digests, approved=approved)
+        digest = registry_identified(name.repository, local.repo_digests, approved=approved,
+                                     probe=probe)
     except ValueError as e:
         raise DeployRefused([f"service {service}: {e}. Run `docker pull {image}`, then "
                              f"`{rerun}`"]) from e
+    except Unconfirmed as e:
+        digest, unconfirmed = None, f" ({e})"
     if digest is None:
         raise DeployRefused([
             f"service {service}: the local image {image} has no registry digest for "
             f"{name.repository} (it was loaded or built on this box under that name), so "
-            f"the box cannot say which image it would run. Run `docker pull {image}`, "
-            f"then `{rerun}`"])
+            f"the box cannot say which image it would run{unconfirmed}. Run `docker pull "
+            f"{image}`, then `{rerun}`"])
     return name.repository, digest, local.image_id
 
 

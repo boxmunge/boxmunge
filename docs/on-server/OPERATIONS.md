@@ -395,7 +395,11 @@ in staging and approves nothing; the `promote` that follows resolves and approve
   the nightly container update's job, under the cooldown.
 - An image with no registry digest for its repository (loaded with `docker load`, or built on
   the box under a registry name) cannot be identified, so the deploy is refused before anything
-  starts. Run `docker pull <image>`, then the deploy again.
+  starts. Run `docker pull <image>`, then the deploy again. On Docker's containerd image store
+  (`docker info` shows `io.containerd.snapshotter`), a loaded or built image records a local
+  digest under the registry's name too, so the deploy asks the registry whether it serves that
+  digest (one manifest read, no pull). If the registry serves another digest, or cannot be
+  reached, the deploy is refused in the same way.
 - Each registry base of a build service is recorded as resolved before the build. A `FROM` the
   box cannot pin is printed as a WARNING and is not recorded (`base not tracked`); the build
   resolves that base itself, with `--pull` in a pulling deploy. That is a `FROM` with a build
@@ -675,19 +679,40 @@ with an `ERROR:` naming the file, and the Caddy already running keeps running.
 
 Before the seed, every install and upgrade runs `boxmunge-server _supply-chain-grandfather` (as
 root). For each running registry service, Caddy's and every project's production, that its
-ledger has no entry for, it records the registry digest the running image carries as approved
-(`how: grandfather`; `how: compose` for a digest the compose file writes). Nothing is pulled,
-stopped or restarted, and an existing entry is never changed, so it is safe to run again. This is
-how an upgraded box keeps the Caddy digest it runs. Build services and autofix-patched images
-are not registry images and are skipped.
+ledger has no entry for, it records what the container runs. Nothing is pulled, probed, stopped
+or restarted, and it is safe to run again. Each service is recorded in one of these ways:
 
-A service whose image has no registry digest for its repository (loaded with `docker load`, or
-built on the box under a registry name) is recorded as not yet identified, and so is one with
-several digests and nothing to choose between them. That night's container-update identifies
-it. The command lists them. A target it cannot record (Docker cannot be asked, its ledger is
-corrupt, another operation holds the project's lock) is named in an `ERROR:` line, the others
-are still recorded, and the install notes the step as incomplete and carries on. To record it
-at once, fix the cause and run:
+- On Docker's classic image store, the registry digest the running image carries is recorded as
+  approved (`how: grandfather`). This is how an upgraded box keeps the Caddy digest it runs.
+- On the containerd image store, a locally built or loaded image carries a local digest under
+  the registry's name, and only a registry read could tell it apart. So every registry service
+  is recorded as not yet identified, Caddy included (the seed then approves the release floor
+  for Caddy).
+- An image with no registry digest for its repository (loaded with `docker load`, or built on
+  the box under a registry name) is recorded as not yet identified, and so is one with several
+  digests and nothing to choose between them. That night's container-update identifies each one
+  recorded as not yet identified.
+- A digest the compose file writes is recorded `how: compose`, as a deploy records it.
+- Build services and autofix-patched images are not registry images and are skipped.
+
+The command lists, each with its reason, every service it did not record (replicas running
+different images, a reference that does not parse, a build under Compose's default
+`<project>-<service>` name): a redeploy identifies them.
+
+An entry it wrote itself (`how: grandfather`) follows what runs if that changes, for example
+after a rollback and a second upgrade. Any other entry is never changed. One that disagrees with
+what runs is printed as a `WARNING:`, and the next start runs the approved digest.
+
+Run by hand, the command then renders the compose overlay of each project whose ledger it
+changed (under the project's lock; nothing is started), and Caddy's override. A project the
+upgrade would leave alone (an open install, a compose file or override this release refuses) is
+not rendered and is named: redeploy it. Under the upgrade shim, install.sh passes `--no-render`,
+because the shim's `upgrade --apply` regenerates every overlay after the slot swap.
+
+A target it cannot record (Docker cannot be asked, its ledger is corrupt, another operation
+holds the project's lock) is named in an `ERROR:` line, the others are still recorded, and the
+install notes the step as incomplete and carries on. To record it at once, fix the cause and
+run:
 
 ```
 sudo boxmunge-server _supply-chain-grandfather

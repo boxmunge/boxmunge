@@ -298,13 +298,15 @@ INSTALLER_WRITE = re.compile(r'^\s*BOXMUNGE_ROOT=\S+ bash "\$\{SCRIPT_DIR\}/boot
 @pytest.mark.parametrize(("from_shim", "slot"), [(0, "a"), (1, "b")])
 def test_caddy_is_seeded_by_this_release_then_started_from_both_files(
         tmp_path: Path, from_shim: int, slot: str) -> None:
-    """Under the shim env-active is still the previous release: the seed is
-    the standby slot's, this release's."""
+    """Under the shim env-active is still the previous release: the
+    grandfathering and the seed are the standby slot's, this release's. The
+    shim's `upgrade --apply` after the swap renders the overlays, so under
+    it the grandfathering does not."""
     proc = _policy(tmp_path, from_shim=from_shim, script_rc=0)
     assert proc.returncode == 0, proc.stderr
     root = tmp_path / "root"
     assert (tmp_path / "calls").read_text().splitlines() == [
-        f"env-{slot} _supply-chain-grandfather",
+        f"env-{slot} _supply-chain-grandfather" + (" --no-render" if from_shim else ""),
         f"env-{slot} _supply-chain-caddy-seed {tmp_path}/caddy/floor/compose.yml",
         f"docker compose -f {root}/caddy/compose.yml -f {root}/caddy/compose.override.yml up -d",
     ]
@@ -378,3 +380,13 @@ def test_a_failed_grandfathering_is_noted_and_caddy_still_starts(
         "_supply-chain-grandfather", "_supply-chain-caddy-seed"]
     assert calls[2].startswith("docker compose ")
     assert not _fingerprint_kept(tmp_path)
+
+
+def test_under_the_shim_the_overlays_are_regenerated_after_the_install() -> None:
+    """Why install.sh passes --no-render under the shim: the shim runs
+    install.sh (system_upgrade) before the swap and `upgrade --apply`, which
+    regenerates every overlay from the ledger, after it."""
+    shim = (REPO / "scripts" / "boxmunge-upgrade").read_text()
+    system = shim.index('system_upgrade "$tmp_download/boxmunge"')
+    swap = shim.index('swap_to "$standby"', system)
+    assert system < swap < shim.index("upgrade --apply", swap)

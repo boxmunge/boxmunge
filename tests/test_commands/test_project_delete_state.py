@@ -88,3 +88,10 @@ def test_supply_chain_state_goes_under_its_locks(paths, monkeypatch) -> None:
                       "lock myapp.ledger.lock", "rm ledger/myapp.json",
                       "rm inflight/myapp.json", "unlock myapp.ledger.lock",
                       "unlock myapp.lock"]
+
+
+def test_a_project_with_no_supply_chain_state_gets_no_lock_files(paths) -> None:
+    from boxmunge.supply_chain.forget import forget_supply_chain
+    forget_supply_chain(paths, "myapp")
+    assert not paths.supply_chain_ledger_lock("myapp").exists()
+    assert not paths.supply_chain_govern("myapp").exists()

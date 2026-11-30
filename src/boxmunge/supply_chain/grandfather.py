@@ -5,33 +5,41 @@ A box upgraded to 0.12 runs images no ledger records. install.sh runs
 `_supply-chain-grandfather` (as root, with this release's code) after the
 package install and before the Caddy seed and any restart: for each running
 container of a registry service (Caddy's stack, and every deployed or
-damaged project's production) with no ledger entry, it records the digest
-the running image carries for its repository (refs.repo_digest_for) as
-approved, `how=grandfather`. Nothing is pulled, probed or restarted, so
-nothing is frozen and nothing moves: the box keeps running what it ran,
-and the Caddy seed then finds Caddy's digest approved and keeps it.
+damaged project's production) it records what the container runs. Nothing
+is pulled, probed or restarted, and no network is used: the box keeps
+running what it ran, and the Caddy seed then finds Caddy's digest approved
+and keeps it.
 
+- A repo digest the running image carries for its repository is recorded
+  as approved, `how=grandfather`, on Docker's classic image store only
+  (supply_chain.identity): on the containerd store a locally built or
+  loaded image records a local index digest too, which only a registry
+  probe could tell apart. There, and for an image with no repo digest (or
+  several and nothing to choose between them), the entry is `approved:
+  null` with the running image ID, "not yet identified", until that
+  night's container-update identifies it.
 - A container created from a reference that writes a digest runs that
   digest by the compose file's choice: it is recorded `how=compose`, as a
   deploy records it. Caddy's compose.yml names a tag, so a Caddy created
   from a digest runs the override (the release floor, on a fresh install):
   the seed approves it, and grandfathering leaves Caddy alone.
-- A running image with no registry digest for its repository (a `docker
-  load`, a build tagged with a registry name), or with several and nothing
-  to choose between them, is recorded `approved: null` with its image ID:
-  "not yet identified", until that night's container-update identifies it.
-- Replicas of a service running different images are not recorded at all
-  (the ledger holds one image per service); they are reported, as is a
-  service whose container names a reference that cannot be parsed, or the
-  name Compose gives a build it was not told to name (`<project>-<service>`,
-  from before the platform named its builds): no registry serves that.
+- Not recorded, each reported with its reason (a redeploy identifies it):
+  replicas of a service running different images (the ledger holds one
+  image per service), a container reference that does not parse, and a
+  build running under the name Compose gives it by default
+  (`<project>-<service>`, from before the platform named its builds),
+  which no registry serves.
 - Build services and autofix-patched images run platform names
   (`boxmunge.invalid/...`), which no registry serves: they are not
   registry containers, and their bases are the release path's to record.
 
-It is idempotent: an existing entry is never touched (a deploy's approval,
-an earlier grandfathering), and a target with nothing to add is not
-written. A project's ledger is changed under its project lock (taken
+An entry grandfathering wrote (`how=grandfather`) is refreshed when the
+service runs another image since (a rollback to a release whose nightly
+moved it, then the upgrade again): it was never an operator's or a
+deploy's decision. Any other entry is never touched; one that disagrees
+with what runs is reported as a warning. A target with nothing to add or
+refresh is not written, and one with no running registry container takes
+no ledger lock. A project's ledger is changed under its project lock (taken
 without waiting) and then the ledger lock, the order every ledger writer
 keeps; Caddy has no project lock. A target that cannot be read or locked
 fails alone: the others are still recorded, and GrandfatherFailed names
@@ -39,37 +47,65 @@ each failure after all have run.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 from boxmunge import docker_containers
 from boxmunge.compose_images import is_platform_image
-from boxmunge.docker_run import DockerError, run as docker_run
+from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.paths import InvalidProjectName
 from boxmunge.project_inventory import project_dir_names
 from boxmunge.state import StateError
-from boxmunge.supply_chain.ledger import Entry, Ledger, approve, observe, update_ledger
-from boxmunge.supply_chain.refs import parse_image_ref, repo_digest_for
+from boxmunge.supply_chain.identity import registry_identified
+from boxmunge.supply_chain.ledger import Entry, How, Ledger, approve, observe, update_ledger
+from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.timestamps import utc_aware
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 CADDY = "caddy"
+REPLICAS = "its replicas run different images"
+UNPARSABLE = "its container names an image reference that does not parse"
+BUILD_NAME = "it runs a build under Compose's default name, which no registry serves"
+
+
+@dataclass
+class TargetResult:
+    """What grandfathering did for one target. `unidentified`: running
+    services the ledger records as not yet identified; `skipped`: service
+    -> why it was not recorded; `warnings`: entries that disagree with what
+    runs, left as they are."""
+    changed: bool = False
+    unidentified: list[str] = field(default_factory=list)
+    skipped: dict[str, str] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Grandfathered:
+    targets: dict[str, TargetResult] = field(default_factory=dict)
+
+    @property
+    def changed(self) -> list[str]:
+        """The targets whose ledger was written."""
+        return sorted(t for t, r in self.targets.items() if r.changed)
+
+    @property
+    def unidentified(self) -> dict[str, list[str]]:
+        return {t: r.unidentified for t, r in sorted(self.targets.items()) if r.unidentified}
 
 
 class GrandfatherFailed(Exception):
     """Some targets could not be grandfathered. `failures`: target -> why;
-    `unidentified`: what the others left not yet identified."""
+    `result`: what the others did."""
 
-    def __init__(self, failures: Mapping[str, str],
-                 unidentified: Mapping[str, list[str]]) -> None:
-        self.failures = dict(failures)
-        self.unidentified = dict(unidentified)
-        super().__init__("; ".join(f"{t}: {why}" for t, why in sorted(self.failures.items())))
+    def __init__(self, failures: dict[str, str], result: Grandfathered) -> None:
+        self.failures = failures
+        self.result = result
+        super().__init__("; ".join(f"{t}: {why}" for t, why in sorted(failures.items())))
 
 
 @dataclass(frozen=True)
@@ -81,49 +117,24 @@ class _Running:
     repo_digests: tuple[str, ...]
 
 
-def created_from(names: Iterable[str]) -> dict[str, str]:
-    """{container name: the image reference it was created from}. Raises
-    DockerError when Docker cannot be asked."""
-    names = sorted(names)
-    if not names:
-        return {}
-    out = docker_run(["docker", "container", "inspect", "--format",
-                      "{{.Name}}\t{{.Config.Image}}", *names], capture=True).stdout
-    refs: dict[str, str] = {}
-    for line in out.splitlines():
-        name, sep, ref = line.partition("\t")
-        if not sep or not ref:
-            raise DockerError(f"docker container inspect printed {line!r}, not "
-                              f"<name><TAB><image>")
-        refs[name.lstrip("/")] = ref
-    missing = [n for n in names if n not in refs]
-    if missing:
-        raise DockerError(f"docker container inspect did not describe {', '.join(missing)}")
-    return refs
-
-
-def grandfather(paths: BoxPaths, now: datetime) -> dict[str, list[str]]:
-    """Record what each target runs, for every service its ledger lacks.
-    Returns target -> the services left not yet identified (targets with
-    none are absent). Raises GrandfatherFailed, after every target has
-    run, naming each that failed."""
+def grandfather(paths: BoxPaths, now: datetime) -> Grandfathered:
+    """Record what each target runs, for every service its ledger lacks or
+    grandfathered differently. Raises GrandfatherFailed, after every target
+    has run, naming each that failed."""
     utc_aware(now, "now")
-    unidentified: dict[str, list[str]] = {}
+    result = Grandfathered()
     failures: dict[str, str] = {}
     for target in [CADDY, *project_dir_names(paths)]:
         try:
-            left = _target(paths, target, now)
+            result.targets[target] = _target(paths, target, now)
         except (DockerError, StateError, LockError, InvalidProjectName, OSError) as e:
             failures[target] = str(e)
-            continue
-        if left:
-            unidentified[target] = left
     if failures:
-        raise GrandfatherFailed(failures, unidentified)
-    return unidentified
+        raise GrandfatherFailed(failures, result)
+    return result
 
 
-def _target(paths: BoxPaths, target: str, now: datetime) -> list[str]:
+def _target(paths: BoxPaths, target: str, now: datetime) -> TargetResult:
     if target == CADDY:
         return _record(paths, target, now)
     with project_lock(target, paths):
@@ -131,81 +142,114 @@ def _target(paths: BoxPaths, target: str, now: datetime) -> list[str]:
 
 
 class _Unchanged(Exception):
-    """Nothing to add: the ledger is left as it is, unwritten."""
+    """Nothing to add or refresh: the ledger is left as it is, unwritten."""
 
 
-def _record(paths: BoxPaths, target: str, now: datetime) -> list[str]:
-    running, unrecorded = _running(target)
-    left = set(unrecorded)
+def _record(paths: BoxPaths, target: str, now: datetime) -> TargetResult:
+    running, skipped = _running(target)
+    result = TargetResult(skipped=skipped)
+    if not running:
+        return result
 
     def change(ledger: Ledger) -> Ledger:
-        added = {service: _entry(r, now) for service, r in sorted(running.items())
-                 if service not in ledger.services}
-        services = {**ledger.services, **added}
-        left.update(s for s in running if services[s].approved is None)
-        left.difference_update(s for s in unrecorded
-                               if s in services and services[s].approved is not None)
-        if not added:
+        services = dict(ledger.services)
+        result.warnings.clear()
+        for service, r in sorted(running.items()):
+            entry = _updated(target, service, ledger.services.get(service), r, now,
+                             result.warnings)
+            if entry is not None:
+                services[service] = entry
+        result.unidentified = sorted(s for s in running if services[s].approved is None)
+        if services == dict(ledger.services):
             raise _Unchanged
         return replace(ledger, services=services)
 
     try:
         update_ledger(paths, target, change)
+        result.changed = True
     except _Unchanged:
         pass
-    return sorted(left)
+    return result
 
 
-def _running(target: str) -> tuple[dict[str, _Running], list[str]]:
-    """({service: what its running containers run}, services that cannot be
-    recorded) for the target's registry services."""
+def _updated(target: str, service: str, entry: Entry | None, r: _Running, now: datetime,
+             warnings: list[str]) -> Entry | None:
+    """The entry to write for a running service, or None to leave it."""
+    digest, how = _identify(r)
+    if entry is None:
+        return _fresh(None, r, digest, how, now)
+    a = entry.approved
+    if a is not None and a.how == "grandfather":
+        same = a.digest == digest and entry.image_id == r.image_id and entry.ref == r.ref
+        return None if same else _fresh(entry, r, digest, how, now)
+    if a is not None and ((digest is not None and digest != a.digest)
+                          or (entry.image_id is not None and entry.image_id != r.image_id)):
+        warnings.append(f"{target}/{service} runs {digest or r.image_id}, but its ledger "
+                        f"approves {a.digest} (how={a.how}); left as it is: the next "
+                        f"start runs the approved digest")
+    return None
+
+
+def _identify(r: _Running) -> tuple[str | None, How]:
+    """(the registry digest the service runs, or None; how it is known)."""
+    name = parse_image_ref(r.ref)
+    if name.digest is not None:
+        return name.digest, "compose"
+    try:
+        return registry_identified(name.repository, r.repo_digests, probe=None), "grandfather"
+    except ValueError:  # several digests and nothing to choose: not guessed
+        return None, "grandfather"
+
+
+def _fresh(entry: Entry | None, r: _Running, digest: str | None, how: How,
+           now: datetime) -> Entry:
+    name = parse_image_ref(r.ref)
+    if entry is None or entry.ref != r.ref or entry.repository != name.repository:
+        entry = Entry(ref=r.ref, repository=name.repository, approved=None, image_id=None,
+                      seen=(), last_failed=None, verified=None)
+    if digest is None:
+        return replace(entry, approved=None, image_id=r.image_id)
+    return approve(observe(entry, digest, now), digest, how, now, r.image_id)
+
+
+def _running(target: str) -> tuple[dict[str, _Running], dict[str, str]]:
+    """({service: what its running containers run}, {service: why it is not
+    recorded}) for the target's registry services. A Docker-paused
+    container still runs its image, so it counts."""
     by_service: dict[str, list[docker_containers.ProjectContainer]] = {}
     for c in docker_containers.project_containers(target):
         if c.running and not c.oneoff:
+            if c.created_from is None:
+                raise DockerError(f"container {c.name}: Docker did not say which image "
+                                  f"reference it was created from")
             by_service.setdefault(c.service, []).append(c)
-    refs = created_from(c.name for cs in by_service.values() for c in cs)
     running: dict[str, _Running] = {}
-    unrecorded: list[str] = []
+    skipped: dict[str, str] = {}
     for service, containers in sorted(by_service.items()):
-        created = {refs[c.name] for c in containers}
+        created = {c.created_from for c in containers}
         if any(is_platform_image(ref) for ref in created):
             continue
-        ids = {c.image_id for c in containers}
-        if len(created) != 1 or len(ids) != 1:
-            unrecorded.append(service)
+        if len(created) != 1 or len({c.image_id for c in containers}) != 1:
+            skipped[service] = REPLICAS
             continue
         (ref,) = created
-        if not _registry_ref(target, service, ref):
-            unrecorded.append(service)
+        why = _not_registry(target, service, ref)
+        if why is not None:
+            skipped[service] = why
             continue
         if target == CADDY and parse_image_ref(ref).digest is not None:
             continue
         running[service] = _Running(ref, containers[0].image_id, containers[0].repo_digests)
-    return running, unrecorded
+    return running, skipped
 
 
-def _registry_ref(target: str, service: str, ref: str) -> bool:
-    """Whether `ref` can name a registry image: it parses, and it is not the
-    name Compose gives a build it was not told to name."""
+def _not_registry(target: str, service: str, ref: str) -> str | None:
+    """Why `ref` cannot name a registry image, or None."""
     try:
-        name = parse_image_ref(ref)
+        parse_image_ref(ref)
     except ValueError:
-        return False
+        return UNPARSABLE
     bare = ref.split("@", 1)[0].split(":", 1)[0]
-    return bool(name.repository) and bare not in (f"{target}-{service}", f"{target}_{service}")
-
-
-def _entry(r: _Running, now: datetime) -> Entry:
-    name = parse_image_ref(r.ref)
-    entry = Entry(ref=r.ref, repository=name.repository, approved=None, image_id=r.image_id,
-                  seen=(), last_failed=None, verified=None)
-    if name.digest is not None:
-        return approve(observe(entry, name.digest, now), name.digest, "compose", now,
-                       r.image_id)
-    try:
-        digest = repo_digest_for(name.repository, r.repo_digests)
-    except ValueError:
-        digest = None
-    if digest is None:
-        return entry
-    return approve(observe(entry, digest, now), digest, "grandfather", now, r.image_id)
+    if bare in (f"{target}-{service}", f"{target}_{service}"):
+        return BUILD_NAME
+    return None

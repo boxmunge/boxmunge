@@ -326,14 +326,19 @@ refresh_caddy() {
 # service (Caddy's and every project's) runs is recorded as approved, for
 # each its ledger lacks, with this release's code, before the Caddy seed:
 # so an upgraded box keeps the Caddy digest it runs instead of moving to the
-# release floor. Nothing is pulled, stopped or restarted. A failure is noted,
-# never fatal: the containers run on, and that night's container-update
-# identifies what was not recorded.
+# release floor. Nothing is pulled, stopped or restarted. Run by hand, it
+# then renders the overlay of each project whose ledger it changed; under
+# the upgrade shim it does not (--no-render): the shim's `upgrade --apply`,
+# after the swap, regenerates every overlay with this release's code. A
+# failure is noted, never fatal: the containers run on, and that night's
+# container-update identifies what was not recorded.
 GRANDFATHER="boxmunge-server _supply-chain-grandfather"
 grandfather_digests() {
-    local venv
+    local venv render=""
+    if [[ "${FROM_UPGRADE_SHIM}" -eq 1 ]]; then render="--no-render"; fi
+    # shellcheck disable=SC2086  # render is one flag or nothing
     if venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \
-        && "${venv}/bin/boxmunge-server" _supply-chain-grandfather; then
+        && "${venv}/bin/boxmunge-server" _supply-chain-grandfather ${render}; then
         return 0
     fi
     note_incomplete "the running digests were not all recorded as approved (see above);" \
