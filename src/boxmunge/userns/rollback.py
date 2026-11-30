@@ -27,7 +27,9 @@ from boxmunge.userns.bringup import bring_up, quiesce
 from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, daemon_answers
 from boxmunge.userns.durable import NotDurable, barrier
 from boxmunge.userns.engine import Save, project_locks, shift_journalled
-from boxmunge.userns.images import IMAGES_DIR, load_all, remove_tars, save_all
+from boxmunge.userns.images import (
+    IMAGES_DIR, load_all, pull_approved, remove_tars, save_all,
+)
 from boxmunge.userns.inventory import Inventory, outermost, take_containers, take_inventory
 from boxmunge.userns.marker import clear_marker, migration_in_progress, set_marker
 from boxmunge.userns.steps import report_back
@@ -248,6 +250,7 @@ def _reverse(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCo
     if not j.reached("rb-rebuilt"):
         _soak_volumes(j, rinv, old_root, new_root, save)
         load_all(rinv.images, j, rb_images, save, prefix="rb-image")
+        pull_approved(paths, rinv.projects, j, save, prefix="rb-image")
         remap_image_pins(paths, rinv.projects, {i.id: j.image_map[i.id] for i in rinv.images
                                                 if i.id in j.image_map})
         _leftovers(paths, j, save)

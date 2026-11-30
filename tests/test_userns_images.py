@@ -121,3 +121,72 @@ def test_an_untagged_unreferenced_image_is_not_carried(tmp_path, monkeypatch) ->
     loose = ImageEntry("sha256:" + "e" * 64, [], 1, False)
     im.save_all([loose], Journal(FORWARD, "started", S), tmp_path / "b" / "img", lambda: None)
     im.load_all([loose], Journal(FORWARD, "switched", S), tmp_path, lambda: None)
+
+
+# The ledgers' approved digests, pulled again by digest (Review Focus 3).
+
+def _approve(paths, target: str, service: str, ref: str, repository: str, digest: str) -> None:
+    from datetime import datetime, timezone
+
+    from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, update_ledger
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    entry = Entry(ref=ref, repository=repository, approved=Approval(digest, "deploy", at),
+                  image_id=None, seen=(), last_failed=None, verified=None)
+    update_ledger(paths, target, lambda old: Ledger(target, {**old.services, service: entry},
+                                                    {}))
+
+
+APPROVED = "sha256:" + "1" * 64
+CADDY_APPROVED = "sha256:" + "2" * 64
+
+
+def test_userns_reload_pulls_the_approved_digest_not_the_tag(paths, tmp_path,
+                                                             monkeypatch) -> None:
+    _approve(paths, "myapp", "db", "postgres:16", "docker.io/library/postgres", APPROVED)
+    _approve(paths, "myapp", "cache", "redis:7", "docker.io/library/redis",
+             "sha256:" + "3" * 64)
+    _approve(paths, "caddy", "caddy", "caddy:2-alpine", "docker.io/library/caddy",
+             CADDY_APPROVED)
+    calls = []
+
+    def run(cmd, capture=False, timeout=None):
+        calls.append(cmd)
+        out = "Loaded image ID: sha256:new\n" if cmd[:2] == ["docker", "load"] else ""
+        return type("R", (), {"stdout": out})()
+    monkeypatch.setattr(im, "_run", run)
+    # The containerd store resolves a loaded image's local repo digest:
+    # never taken as the approved digest, which is pulled regardless.
+    monkeypatch.setattr(im, "_resolves", lambda ref: True)
+    monkeypatch.setattr(im, "image_id", lambda tag: "sha256:new")
+    tagged = ImageEntry("sha256:" + "a" * 64, ["postgres:16"], 10, True)
+    j = Journal(FORWARD, "switched", S, items={f"image:{tagged.id}": "saved"})
+    im.load_all([tagged], j, tmp_path, lambda: None)
+    im.pull_approved(paths, ["myapp"], j, lambda: None)
+    pulls = [c[3] for c in calls if c[:2] == ["docker", "pull"]]
+    assert pulls == ["docker.io/library/caddy@" + CADDY_APPROVED,
+                     "docker.io/library/postgres@" + APPROVED,
+                     "docker.io/library/redis@sha256:" + "3" * 64]
+    assert all("@sha256:" in ref for ref in pulls)
+    assert j.items["image-ref:docker.io/library/postgres@" + APPROVED] == "pulled"
+    calls.clear()
+    im.pull_approved(paths, ["myapp"], j, lambda: None)
+    assert calls == []  # journalled: not pulled again on a resume
+
+
+def test_a_ledger_that_cannot_be_read_stops_the_reload(paths, monkeypatch) -> None:
+    monkeypatch.setattr(im, "_run", lambda *a, **kw: pytest.fail("pulled"))
+    ledger = paths.supply_chain_ledger("myapp")
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text("{not json")
+    with pytest.raises(im.ImageError, match="approved digests to pull again are unknown"):
+        im.pull_approved(paths, ["myapp"], Journal(FORWARD, "switched", S), lambda: None)
+
+
+def test_a_failed_approved_pull_says_what_to_do(paths, monkeypatch) -> None:
+    _approve(paths, "myapp", "db", "postgres:16", "docker.io/library/postgres", APPROVED)
+
+    def run(cmd, capture=False, timeout=None):
+        raise im.DockerError("registry unreachable")
+    monkeypatch.setattr(im, "_run", run)
+    with pytest.raises(im.ImageError, match="once the registry answers"):
+        im.pull_approved(paths, ["myapp"], Journal(FORWARD, "switched", S), lambda: None)

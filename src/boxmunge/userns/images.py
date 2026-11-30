@@ -11,6 +11,14 @@ Nothing else is pulled during the downtime. A tar is written under a temporary n
 synced, renamed into place and its directory synced before the journal
 says `saved`, so a resumed save never trusts a partial tar. Image IDs
 differ between the stores, so the journal maps old to new.
+
+Every service a ledger approved (each project's, and Caddy's) runs
+`<repository>@<approved digest>`, so after the load each of those is
+pulled by that digest too (pull_approved), whether or not a container
+named it: the next start runs it, and digest drift needs it in the store.
+None is ever pulled by its tag. A ref the store resolves before its pull
+is still pulled: on the containerd store a loaded image can carry a local
+repo digest, which identifies nothing; only the pull by digest does.
 """
 from __future__ import annotations
 
@@ -18,12 +26,18 @@ import os
 import shutil
 import stat
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.fileutil import fsync_dir
+from boxmunge.state import StateError
+from boxmunge.supply_chain.caddy_digest import TARGET as CADDY_TARGET
+from boxmunge.supply_chain.ledger import overlay_images, read_ledger
 from boxmunge.userns.inventory import ImageEntry
 from boxmunge.userns.journal import Journal
+
+if TYPE_CHECKING:
+    from boxmunge.paths import BoxPaths
 
 IMAGES_DIR = Path("/var/lib/boxmunge-userns/images")
 _TIMEOUT = 3600
@@ -121,18 +135,48 @@ def load_all(images: list[ImageEntry], journal: Journal, directory: Path,
             journal.items[key] = "loaded"
             save()
         for ref in img.refs:
-            if journal.items.get(f"{prefix}-ref:{ref}") == "pulled" or _resolves(ref):
-                continue
-            try:
-                _run(["docker", "pull", "-q", ref], capture=True, timeout=_TIMEOUT)
-            except DockerError as e:
-                raise ImageError(f"{ref} must be pulled again by its digest (docker load keeps "
-                                 f"no digests) and the pull failed: {e}. Its layers are loaded; "
-                                 f"once the registry answers, run the same command again") from e
-            if not _resolves(ref):
-                raise ImageError(f"{ref} was pulled but does not resolve")
-            journal.items[f"{prefix}-ref:{ref}"] = "pulled"
-            save()
+            _pull_by_digest(ref, journal, save, prefix)
+
+
+def approved_refs(paths: BoxPaths, projects: list[str]) -> list[str]:
+    """`<repository>@<approved digest>` of every approved registry service
+    in the ledgers of `projects` and Caddy's. Raises ImageError for a
+    ledger that cannot be read: the images it approves would go unpulled."""
+    refs: set[str] = set()
+    for target in (*projects, CADDY_TARGET):
+        try:
+            refs.update(overlay_images(read_ledger(paths, target)).values())
+        except StateError as e:
+            raise ImageError(f"the approved digests to pull again are unknown: {e}. Fix or "
+                             f"restore that file, then run the same command again") from e
+    return sorted(refs)
+
+
+def pull_approved(paths: BoxPaths, projects: list[str], journal: Journal,
+                  save: Callable[[], None], prefix: str = "image") -> None:
+    """After load_all: pull every approved digest of `projects` and Caddy
+    (approved_refs) by that digest, each once (journalled)."""
+    for ref in approved_refs(paths, projects):
+        _pull_by_digest(ref, journal, save, prefix)
+
+
+def _pull_by_digest(ref: str, journal: Journal, save: Callable[[], None], prefix: str) -> None:
+    key = f"{prefix}-ref:{ref}"
+    if journal.items.get(key) == "pulled":
+        return
+    if "@sha256:" not in ref:
+        raise ImageError(f"{ref} is not a reference by digest; a pull by tag would run "
+                         f"whatever the tag names now")
+    try:
+        _run(["docker", "pull", "-q", ref], capture=True, timeout=_TIMEOUT)
+    except DockerError as e:
+        raise ImageError(f"{ref} must be pulled again by its digest (docker load keeps "
+                         f"no digests) and the pull failed: {e}. Its layers are loaded; "
+                         f"once the registry answers, run the same command again") from e
+    if not _resolves(ref):
+        raise ImageError(f"{ref} was pulled but does not resolve")
+    journal.items[key] = "pulled"
+    save()
 
 
 def remove_tars(directory: Path) -> None:

@@ -35,7 +35,7 @@ from boxmunge.userns.bringup import bring_up, quiesce
 from boxmunge.userns.steps import _backups, _final, disk_before_downtime
 from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, daemon_answers
 from boxmunge.userns.durable import NotDurable, barrier
-from boxmunge.userns.images import IMAGES_DIR, load_all, save_all
+from boxmunge.userns.images import IMAGES_DIR, load_all, pull_approved, save_all
 from boxmunge.userns.inventory import PROXY_NETWORK, Inventory, take_inventory
 from boxmunge.userns.marker import clear_marker, set_marker
 from boxmunge.userns.journal import (
@@ -179,6 +179,7 @@ def _rebuild(paths: BoxPaths, j: Journal, inv: Inventory, images_dir: Path, save
         j.items["network"] = "created"
         save()
     load_all(inv.images, j, images_dir, save)
+    pull_approved(paths, inv.projects, j, save)
     # The pins name these images by ID; a resume finds them moved already.
     remap_image_pins(paths, inv.projects,
                      {i.id: j.image_map[i.id] for i in inv.images if i.id in j.image_map})
