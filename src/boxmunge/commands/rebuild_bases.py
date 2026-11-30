@@ -53,7 +53,9 @@ from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.release import ReleaseStateError, live_ref
-from boxmunge.release_txn import load_txn, open_install_reason
+from boxmunge.release_txn import (
+    load_txn, open_install_reason, stale_reason, start_refusal,
+)
 from boxmunge.state import StateError
 from boxmunge.supply_chain import rebuild
 from boxmunge.supply_chain.decisions import pinned_services
@@ -128,34 +130,33 @@ def _installed_sha(paths: BoxPaths, project: str) -> str:
 
 
 def _attempt(paths: BoxPaths, project: str, built_on: Mapping[str, str],
-             component: str) -> tuple[int, str]:
-    """One run of the deploy path on the installed release, built on
-    `built_on`: (exit code, what failed)."""
+             component: str, sha: str | None) -> tuple[int, str]:
+    """One run of the deploy path on the installed release (a git
+    project's commit `sha`), built on `built_on`: (exit code, what
+    failed)."""
     from boxmunge.commands.deploy import deploy_eligible, redeploy_installed
     tee = _Tee(sys.stderr)
     with rebuilding_on(built_on), not_needed(_NO_DNS), redirect_stderr(tee):
         if not deploy_eligible(project, paths):
             rc = 1
-        elif not _git(paths, project):
+        elif sha is None:
             rc = redeploy_installed(project, paths, None, False, False, component, pull=False)
         else:
             from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
-            try:
-                sha = _installed_sha(paths, project)
-            except ValueError as e:
-                print(f"ERROR: {e}", file=sys.stderr)
-                rc = 1
-            else:
-                rc = deploy_git_locked(project, paths, GitDeploy(
-                    sha=sha, source="git", component=component, pull=False))
+            rc = deploy_git_locked(project, paths, GitDeploy(
+                sha=sha, source="git", component=component, pull=False))
     return rc, ("" if rc == 0 else _what_failed(tee.kept.getvalue(), rc))
 
 
-def _close_install(paths: BoxPaths, project: str) -> str | None:
-    """After a git rebuild that stopped before its start: abandon its
-    install while no hook has run. None when nothing is left open, else
-    the way out (starts are refused while it is open)."""
-    if not _git(paths, project):
+def _close_install(paths: BoxPaths, project: str, sha: str | None) -> str | None:
+    """After a git rebuild of commit `sha` that stopped before its start:
+    abandon its install while no hook has run. Only the rebuild's own
+    install is touched: rebuild_installed_locked refuses to start while
+    any is open, so one open now that is a git install of `sha` replacing
+    `sha` is the one this rebuild opened. None when nothing is left open,
+    else the state and the ways out, first (starts are refused while it is
+    open)."""
+    if sha is None:
         return None
     try:
         txn = load_txn(paths, project)
@@ -164,14 +165,33 @@ def _close_install(paths: BoxPaths, project: str) -> str | None:
                 f"until it is resolved.")
     if txn is None:
         return None
-    if txn.data_may_have_changed():
-        return (f"An install of {project} is open; starts are refused. Its pre-deploy hook "
-                f"ran, so data may have changed: run `boxmunge rollback {project}`.")
-    from boxmunge.commands.install_abandon import abandon_locked
-    if abandon_locked(project, paths) == 0:
-        return None
-    return (f"An install of {project} is open; starts are refused. Run `boxmunge "
-            f"prod-deploy {project} --abandon`.")
+    refusal = start_refusal(paths, project, txn, stale_reason(paths, project, txn))
+    if (txn.source, txn.ref, txn.replaced_ref) != ("git", sha, sha):
+        return (f"An install of {project} is open that this rebuild did not open; it was "
+                f"left as it is, and starts are refused: {refusal}.")
+    if not txn.data_may_have_changed():
+        from boxmunge.commands.install_abandon import abandon_locked
+        if abandon_locked(project, paths) == 0:
+            return None
+    return (f"The rebuild's install of {project} is open, and starts are refused: "
+            f"{refusal}. Finishing it builds on each base's registry digest at that time "
+            f"(the failed one while its tag names it).")
+
+
+def _back_steps(project: str, before: Ledger, bases: Mapping[str, Mapping[str, str]]) -> str:
+    """How to run this release on the bases it ran before: no command
+    does it, so the exact edit and deploy."""
+    was = rebuild.answers(before, {})   # each tracked base's approved digest before
+    pins = "; ".join(
+        f"in service {service}'s Dockerfile change `FROM {ref}` to `FROM {ref}@{was[ref]}`"
+        for service, refs in sorted(bases.items()) for ref in sorted(refs))
+    return (f"boxmunge will not retry {rebuild.moved_text(bases)}. To run this release on the "
+            f"bases it ran before, pin them: {pins}, then deploy that release (a git project: "
+            f"commit it, then `boxmunge prod-deploy {project}`; a bundle: upload it, then "
+            f"`boxmunge prod-deploy {project}`). Not `prod-deploy --redeploy`: it builds on "
+            f"each tag's current digest, the failed one while the tag names it. Not "
+            f"`rollback {project}`: it returns to the release before this one and restores "
+            f"that release's older data snapshot.")
 
 
 def rebuild_installed_locked(paths: BoxPaths, project: str,
@@ -189,7 +209,11 @@ def rebuild_installed_locked(paths: BoxPaths, project: str,
     if {s: set(r) for s, r in bases.items()} != {s: set(r) for s, r in hows.items()}:
         raise ValueError("hows must name exactly the moved bases")
     moved = rebuild.moved_text(bases, hows)
+    install = open_install_reason(paths, project)
     try:
+        if install is not None:
+            raise ValueError(f"an install is open ({install})")
+        sha = _installed_sha(paths, project) if _git(paths, project) else None
         before = read_ledger(paths, project)
         built_on = rebuild.answers(before, bases)
     except (StateError, ValueError) as e:
@@ -198,13 +222,13 @@ def rebuild_installed_locked(paths: BoxPaths, project: str,
     print(f"Rebuilding {project} on {moved}...")
     log_operation(component, f"Rebuilding the installed release on {moved}", paths,
                   project=project)
-    rc, why = _attempt(paths, project, built_on, component)
+    rc, why = _attempt(paths, project, built_on, component, sha)
     if rc == 0:
         return _succeeded(paths, project, bases, hows, moved, component)
     after = read_ledger(paths, project)
     if not _started(after, bases):
-        return _not_started(paths, project, bases, moved, why, rc)
-    return _broken(paths, project, before, bases, moved, why, strategy, component)
+        return _not_started(paths, project, bases, moved, why, rc, sha)
+    return _broken(paths, project, before, bases, moved, why, strategy, component, sha)
 
 
 def _started(ledger: Ledger, bases: Mapping[str, Mapping[str, str]]) -> bool:
@@ -235,9 +259,9 @@ def _succeeded(paths: BoxPaths, project: str, bases: Mapping[str, Mapping[str, s
 
 
 def _not_started(paths: BoxPaths, project: str, bases: Mapping[str, Mapping[str, str]],
-                 moved: str, why: str, rc: int) -> int:
+                 moved: str, why: str, rc: int, sha: str | None) -> int:
     update_ledger(paths, project, lambda ledger: rebuild.record_failed(ledger, bases))
-    left_open = _close_install(paths, project)
+    left_open = _close_install(paths, project, sha)
     head = [left_open] if left_open else []
     body = "\n".join(head + [
         f"{project} was not rebuilt on {moved}; production runs as it did. That digest is "
@@ -250,31 +274,40 @@ def _not_started(paths: BoxPaths, project: str, bases: Mapping[str, Mapping[str,
 
 def _broken(paths: BoxPaths, project: str, before: Ledger,
             bases: Mapping[str, Mapping[str, str]], moved: str, why: str, strategy: str,
-            component: str) -> int:
+            component: str, sha: str | None) -> int:
     """The rebuild started and then failed (its smoke test, say): the new
     bases run. Under rollback_to_previous build once more on the bases it
     ran before and put their approvals back."""
     update_ledger(paths, project, lambda ledger: rebuild.record_failed(ledger, bases))
-    redeploy = redeploy_or_bare(paths, project)
     if strategy != ROLLBACK:
         return _push(paths, project, f"{project}: rebuilt release is failing", "\n".join([
-            f"{project} now runs on {moved}, which failed its checks after the start "
-            f"(container_updates.strategy: leave_broken keeps it). That digest is not tried "
-            f"again. To go back, run `boxmunge {redeploy}` (it builds on each base's "
-            f"current digest) or `boxmunge rollback {project}`.", why]), priority=1)
-    rc, again = _attempt(paths, project, rebuild.answers(before, {}), component)
+            f"{project} runs on {moved} now, and it failed its checks after the start "
+            f"(container_updates.strategy: leave_broken keeps it running).",
+            _back_steps(project, before, bases), why]), priority=1)
+    previous = rebuild.answers(before, {})
+    rc, again = _attempt(paths, project, previous, component, sha)
     if rc == 0:
         update_ledger(paths, project, lambda ledger: _restore(ledger, before, bases))
-        outcome = (f"It was rebuilt on the bases it ran before, and runs them again "
-                   f"(container_updates.strategy: rollback_to_previous).")
+        return _push(paths, project, f"{project}: rebuilt release failed its checks",
+                     "\n".join([
+                         f"{project} failed its checks after the start on {moved}; boxmunge "
+                         f"will not retry that digest. It was rebuilt on the bases it ran "
+                         f"before, and runs them again (container_updates.strategy: "
+                         f"rollback_to_previous).", why]), priority=1)
+    back = rebuild.moved_text({s: {r: previous[r] for r in refs} for s, refs in bases.items()})
+    if _started(read_ledger(paths, project), {s: {r: previous[r] for r in refs}
+                                              for s, refs in bases.items()}):
+        state = (f"Rebuilding it on the bases it ran before ({back}) started, but failed "
+                 f"its checks too: what fails is not the new base. It runs {back} now.")
+        head: list[str] = []
     else:
-        left_open = _close_install(paths, project)
-        outcome = "\n".join(([left_open] if left_open else []) + [
-            f"Rebuilding it on the bases it ran before failed too; run `boxmunge "
-            f"rollback {project}`.", again])
-    return _push(paths, project, f"{project}: rebuilt release failed its checks", "\n".join([
-        f"{project} failed its checks after the start on {moved}; that digest is not tried "
-        f"again.", outcome, why]), priority=1)
+        left_open = _close_install(paths, project, sha)
+        head = [left_open] if left_open else []
+        state = (f"Rebuilding it on the bases it ran before ({back}) failed before its "
+                 f"start, so it still runs {moved}. " + _back_steps(project, before, bases))
+    return _push(paths, project, f"{project}: rebuilt release failed its checks",
+                 "\n".join(head + [f"{project} failed its checks after the start on {moved}.",
+                                    state, again, why]), priority=1)
 
 
 def _restore(ledger: Ledger, before: Ledger, bases: Mapping[str, Mapping[str, str]]) -> Ledger:

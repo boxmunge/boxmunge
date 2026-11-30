@@ -353,7 +353,7 @@ def test_git_rebuild_past_its_hook_stays_open_and_says_so(box, tmp_path, monkeyp
     ((_, body, priority),) = box.notices
     assert priority == 1
     first = body.splitlines()[0]
-    assert "starts are refused" in first and f"boxmunge rollback {P}" in first
+    assert "starts are refused" in first and f"'rollback {P}'" in first
     with pytest.raises(Exception, match="install"):
         _start_allowed(box.paths)
 
@@ -382,7 +382,25 @@ def test_unhealthy_rebuild_under_leave_broken_says_the_bad_digest_runs(
     entry = box.base()
     assert (entry.approved.digest, entry.last_failed) == (D2, D2)
     ((_, body, priority),) = box.notices
-    assert priority == 1 and "now runs on" in body and "leave_broken" in body
+    assert priority == 1 and "leave_broken" in body and "will not retry" in body
+    assert f"`FROM {FROM}@{D1}`" in body and "Not `prod-deploy --redeploy`" in body
+
+
+def test_an_operators_open_install_refuses_a_direct_rebuild(
+        box, tmp_path, monkeypatch) -> None:
+    from boxmunge.commands import deploy_tree
+    from boxmunge.release_txn import load_txn
+    _git_box(box, tmp_path)
+    with monkeypatch.context() as m, staging_docker_off():
+        m.setattr(deploy_tree, "run_pre_deploy_hook", lambda *a: 1)
+        assert run_deploy(P, box.paths) == 1      # the operator's install, left open
+    theirs = load_txn(box.paths, P)
+    assert theirs is not None
+    assert box.rebuild() == 1
+    assert load_txn(box.paths, P) == theirs
+    assert box.base().last_failed is None
+    ((title, body, _),) = box.notices
+    assert "not run" in title and "an install is open" in body
 
 
 def test_an_open_install_rebuilds_nothing(box, monkeypatch) -> None:
@@ -467,3 +485,22 @@ def test_a_build_only_project_reaches_the_hook(paths, monkeypatch) -> None:
     result = container_update_cmd.update_project(
         paths, target, False, datetime.now(timezone.utc) + timedelta(hours=1))
     assert result["status"] == "no_change" and judged == [P]
+
+
+def test_a_failed_rollback_rebuild_says_what_runs_and_how_back(box, monkeypatch) -> None:
+    from boxmunge.commands import deploy
+    box.deploy()
+    prepare = box._prepare
+
+    def second_fails(*args, **kwargs):
+        if box.built_on and box.built_on[-1] == {FROM: (PY, D2)}:
+            box.build_error = DockerError("the build failed: registry gone")
+        return prepare(*args, **kwargs)
+    monkeypatch.setattr(di, "prepare_release_users", second_fails)
+    monkeypatch.setattr(deploy, "smoke_ok", lambda *a, **k: False)
+    assert box.rebuild(strategy="rollback_to_previous") == 1
+    entry = box.base()
+    assert (entry.approved.digest, entry.last_failed) == (D2, D2)
+    ((_, body, priority),) = box.notices
+    assert priority == 1 and "still runs" in body and f"`FROM {FROM}@{D1}`" in body
+    assert "registry gone" in body

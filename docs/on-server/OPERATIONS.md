@@ -988,24 +988,32 @@ from this box's local image store, as its release was built. An untracked base t
 not have, or one the box cannot check (an `ARG` with no value, a remote context), refuses the
 rebuild: run the redeploy command the push names. The rebuild skips the DNS preflight (it
 changes no host, so a resolver blip cannot fail a digest). No new rebuild starts once the
-nightly autofix window has closed; the next night picks it up. The switch drops the project's
+nightly autofix window has closed; the next night picks it up. Like any deploy, every rebuild
+takes the release's pre-deploy data snapshot (when the project has backups configured; a git
+rebuild takes it through its install, each time) and runs the release's `deploy.pre_deploy`
+hook, unattended, before its start. A rebuild is refused while any install of the project is
+open, an operator's included. The switch drops the project's
 autofix pins, as any release switch does; autofix patches the rebuilt image again after its
 next scan. On success the base is approved `how: cooldown` in the ledger, and the "Supply chain
 tonight" push lists the rebuild.
 
 On a failure the new digest is marked failed and not tried again (a newer digest of the tag
-will be, once it has soaked), and a push says what failed and names the redeploy command
-(`prod-deploy <project> --redeploy`, for git `prod-deploy <project> --ref <installed SHA>`),
-which builds on each base's current digest:
+will be, once it has soaked), and a push says what failed:
 - Before the start (the build, a known-exploited CVE the deploy guard refuses, a refused user
-  decision): production runs as it did. A git rebuild's install is abandoned at once while its
-  pre-deploy hook has not run. Past the hook it stays open, starts are refused, and an urgent
-  push says so first, naming `rollback <project>` (data may have changed), or
-  `prod-deploy <project> --abandon` when the abandon itself failed.
+  decision): production runs as it did; the push names the redeploy command
+  (`prod-deploy <project> --redeploy`, for git `prod-deploy <project> --ref <installed SHA>`),
+  which builds on each base's current registry digest. A git rebuild's own install is
+  abandoned at once while its pre-deploy hook has not run. Past the hook it stays open, starts
+  are refused, and an urgent push says so first, with that install's ways out (finish it, or
+  roll back to the release it replaced with the data snapshot it took).
 - After the start (the smoke test failed): under `container_updates.strategy:
   rollback_to_previous` the release is rebuilt once more on the bases it ran before and their
   approvals are put back; under `leave_broken` it keeps running on the new base. An urgent push
-  says which.
+  says which. While the release runs on the failed base, no single command puts the previous
+  one back: `prod-deploy --redeploy` builds on the tag's current digest (still the failed one
+  while the tag names it), and `rollback` returns to the release before this one with that
+  release's older data. The push gives the exact way instead: pin each base in its Dockerfile
+  (`FROM <ref>@<previous digest>`) and deploy that release.
 
 No start builds an image (`--pull never --no-build`): if a rebuilt image is later removed from
 the store, the next start of its service is refused and names the redeploy, which, as an
