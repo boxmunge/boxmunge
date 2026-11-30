@@ -21,11 +21,11 @@ class TestToolRegistration:
         from boxmunge.mcp_tools import _tool_prod_deploy
         with patch("boxmunge.commands.deploy.run_deploy") as mock:
             mock.return_value = 0
-            _tool_prod_deploy("myapp", ref="v1.2", no_snapshot=True, dry_run=True)
+            _tool_prod_deploy("myapp", ref="v1.2", dry_run=True)
         args, kwargs = mock.call_args
         assert args[0] == "myapp"
         assert kwargs["ref"] == "v1.2"
-        assert kwargs["no_snapshot"] is True
+        assert kwargs["no_snapshot"] is False
         assert kwargs["dry_run"] is True
 
     def test_stage_tool_calls_run_stage(self) -> None:

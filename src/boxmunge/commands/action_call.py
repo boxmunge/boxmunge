@@ -49,6 +49,18 @@ def fail(error: ActionError) -> NoReturn:
     sys.exit(error_exit_code(error))
 
 
+def agent_param_refusal(name: str, params: dict[str, Any]) -> str | None:
+    """Why the action API would refuse an MCP agent *params* for action *name*
+    at the tier they raise it to, or None. For the MCP tools that run the
+    action's core directly rather than through invoke: the same x-tier check."""
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.invoke import ALL_TIERS
+    from boxmunge.api.param_tiers import param_tier_refusal
+    from boxmunge.api.principal import Principal
+    return param_tier_refusal(build_registry().get(name), params,
+                              Principal.agent("mcp-serve"), ALL_TIERS)
+
+
 def mcp_result(name: str, params: dict[str, Any], paths: BoxPaths) -> dict[str, Any]:
     """An MCP tool's answer: the action's data, or its error as a message."""
     from boxmunge.api.principal import Principal

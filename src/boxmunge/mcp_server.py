@@ -62,7 +62,6 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "properties": {
                 "project": {"type": "string", "description": "Project name"},
                 "ref": {"type": "string", "description": "Git ref or bundle to deploy"},
-                "no_snapshot": {"type": "boolean", "description": "Skip pre-deploy snapshot"},
                 "dry_run": {"type": "boolean", "description": "Preview without applying"},
                 "no_pull": {"type": "boolean", "description": "Build from the base images in "
                             "this box's local image store instead of checking their "
@@ -76,6 +75,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "required": ["project"],
         },
         "handler": _tool_prod_deploy,
+        "action": "project.deploy",
     },
     {
         "name": "stage",
@@ -96,6 +96,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "required": ["project"],
         },
         "handler": _tool_stage,
+        "action": "project.stage",
     },
     {
         "name": "promote",
@@ -115,6 +116,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "required": ["project"],
         },
         "handler": _tool_promote,
+        "action": "project.promote",
     },
     {
         "name": "unstage",
@@ -141,6 +143,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "required": ["project", "confirm"],
         },
         "handler": _tool_rollback,
+        "action": "project.rollback",
     },
     {
         "name": "check",
@@ -180,6 +183,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "required": ["project", "confirm"],
         },
         "handler": _tool_restore,
+        "action": "project.restore",
     },
     {
         "name": "validate",
@@ -530,6 +534,12 @@ def call_tool(name: str, arguments: dict | None) -> dict:
         return {"success": False, "exit_code": 2, "data": {},
                 "messages": [f"ERROR: {name}: {problem}. Call it again with "
                              f"arguments that match its input schema."]}
+    if "action" in defn:
+        # The tool runs the action's core, not invoke: the API's x-tier check here.
+        from boxmunge.commands.action_call import agent_param_refusal
+        why = agent_param_refusal(defn["action"], arguments)
+        if why:
+            return {"success": False, "exit_code": 1, "data": {}, "messages": [f"ERROR: {why}"]}
     return _handler(name)(**arguments)
 
 
