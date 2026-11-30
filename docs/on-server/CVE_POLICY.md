@@ -2594,8 +2594,8 @@ meets the CVE policy:
   verifies against a trusted publisher (SECURITY.md, "Verified"). A build
   service's base gets it from the nightly rebuild, under the same rule
   ("Base images and the build cache"). Under `update_stance: manual`, or
-  for a pinned service, the soaked fix is pending for `supply-chain
-  approve`.
+  for a pinned service, the soaked fix is pending: `supply-chain approve`
+  takes a registry service's, and a redeploy takes a base's.
 - **A quarantined project gets no unattended change at all.** container-update
   leaves it alone (recreating it would lift the quarantine behind the
   scan's back), so a fixed image waits for the operator even after it has
@@ -2725,7 +2725,10 @@ boxmunge does not make, the redeploy checks the release as strictly as a
 new deploy, so such a release can be refused. After a rollback puts a base
 or a registry service on an older digest, the newer digests the box has seen
 become candidates again, and the nightly moves it forward once they have
-soaked (SECURITY.md, "Cooldown"): to hold the older version, pin it.
+soaked (SECURITY.md, "Cooldown"). To hold the older version of a registry
+service, pin it (`supply-chain pin`); a base is held only by
+`security.update_stance: manual` or by writing its digest in the Dockerfile
+(`FROM x@sha256:...`).
 
 ## Shipping a fix the upstream image does not have yet
 

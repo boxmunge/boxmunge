@@ -503,16 +503,19 @@ cooldown.
 **Turning it off or down.** Set `security: {cooldown_hours: <hours>}` in
 `boxmunge.yml` for the host (Caddy uses this one) or `security.cooldown_hours` in a
 project's manifest, which wins. `0` turns the cooldown off: the nightly applies the
-newest digest it sees the same night, and every service the cooldown would have
-protected shows the `untrusted` tier.
+newest digest it sees the same night, and every service that would have shown
+`cooldown` shows `untrusted` instead. A `verified` or `pinned` service keeps its
+tier.
 
 **Holding instead of waiting.** A pin (`supply-chain pin <project> <service> --reason ...`)
 holds one registry service at its approved digest. `security.update_stance: manual`
 holds every registry service of the project and every build service's bases. A held
-service's new digest still soaks, then shows as pending, and
-`supply-chain approve <project> [<service>]` applies it. A digest still in its
-cooldown is not pending, so pin-then-approve is no way round the cooldown, under
-either stance. Caddy is not a project and has no stance: it keeps updating after
+service's new digest still soaks (shown as soaking), then shows as pending. For a
+registry service, `supply-chain approve <project> [<service>]` applies it; approve
+takes registry services only, so a pending base under `manual` is taken by a
+redeploy (`prod-deploy <project> --redeploy`), which resolves each base afresh. A
+digest still in its cooldown is not pending, so pin-then-approve is no way round
+the cooldown, under either stance. Caddy is not a project and has no stance: it keeps updating after
 the cooldown.
 
 **A verified publisher skips it.** A new digest whose signature verifies against a
@@ -544,8 +547,11 @@ it is itself an explicit approval. A pinned service is refused (unpin it, or app
 it once soaked). On a quarantined project it also takes a digest that has already
 soaked (nothing else would apply it), records the approval and pulls the image,
 starting nothing; `security resume` then rescans and lifts the quarantine
-only if the new image clears it. The service shows `untrusted` ("the operator
-skipped the cooldown") until a later approval replaces this one. It is govern and
+only if the new image clears it. The service then shows `untrusted` ("the
+operator skipped the cooldown") until a later approval replaces this one, except
+for a digest whose publisher signature verified (approved `how: verified`, tier
+`verified`) and, on a quarantined project, a digest that had already soaked
+(approved `how: cooldown`, tier `cooldown`). It is govern and
 operator-only: the deploy shell refuses it, it is not an MCP tool, and an agent is
 refused.
 
@@ -570,7 +576,8 @@ this order, and the first that applies wins:
 5. **`pinned`**: the compose file names the digest (`image: x@sha256:...`, or
    `FROM x@sha256:...` for a base). Only a deploy moves it.
 6. **`pinned`**: the service is held, by a pin or by `update_stance: manual` (the
-   reason says which; a pin wins). A newer digest shows as pending.
+   reason says which; a pin wins). A newer digest shows as soaking, then as
+   pending once it has soaked.
 7. **`pinned`**: container updates are off for it (`container_updates.enabled:
    false` in `boxmunge.yml` or the manifest).
 8. **`verified`**: the approved digest passed the signature check of a publisher

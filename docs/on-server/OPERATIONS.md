@@ -816,7 +816,7 @@ tier too, in the `supply_chain.summary` action. The tier is derived from the dig
 | Tier | Meaning |
 |---|---|
 | `verified` | The approved digest passed the signature check of a publisher the box trusts for it (the shipped baseline, a host trust or the project's), named with the trust's decision id. |
-| `pinned` | The digest changes only by a decision: a pin, the project's manual update stance, a digest written in compose.yml, or `container_updates.enabled: false`. A newer digest shows as pending, and the why says which hold applies (`pinned` or `manual update stance`). `cooldown_hours: 0` does not change it. |
+| `pinned` | The digest changes only by a decision: a pin, the project's manual update stance, a digest written in compose.yml, or `container_updates.enabled: false`. A newer digest shows as soaking, then as pending once soaked, and the why says which hold applies (`pinned` or `manual update stance`). `cooldown_hours: 0` does not change it. |
 | `cooldown` | A new digest waits `security.cooldown_hours` after this box first sees it, then the nightly container-update applies it. |
 | `built` | The box builds the image (a `build:` service, or one autofix patched). Not a problem: each base shows its own tier, and the counts include the bases by tier. |
 | `untrusted` | Nothing protects the next change: the service is not yet identified (no approved digest recorded), its digest drifted, the operator skipped the cooldown or accepted a drift, or `cooldown_hours` is 0 for a service the cooldown would otherwise protect. |

@@ -19,9 +19,11 @@ TL;DR for agents:
 In the manifest's `security:` block, project level:
 
 - `cooldown_hours`: 0-72, default 24 (the host default is in `boxmunge.yml`).
-  `0` turns the cooldown off and makes every service it covered `untrusted`.
+  `0` turns the cooldown off: `cooldown`-tier services become `untrusted`;
+  `verified` and `pinned` ones keep their tier.
 - `update_stance`: `auto` (default) or `manual`. `manual` holds every registry
-  service and build base: a new digest waits for `supply-chain approve`.
+  service and build base: a registry service's soaked digest waits for
+  `supply-chain approve`, a base's for a redeploy.
 
 The other axes (hardening profile, CVE posture, autofix, quarantine opt-out,
 runtimes, writable paths) are in SECURITY.md, "The axes".
@@ -60,7 +62,7 @@ and soak state (`soaking`, `soaked`, `pending`).
 |---|---|---|
 | `supply-chain pin <p> <svc> --reason ...` | you | hold a service at its digest (tier `pinned`) |
 | `supply-chain unpin <p> <svc>` | you | back under the cooldown |
-| `supply-chain approve <p> [<svc>]` | you | apply a held service's soaked (or verified) pending digest |
+| `supply-chain approve <p> [<svc>]` | you | apply a held registry service's soaked (or verified) pending digest |
 | `supply-chain trust <p> ...` | you, with duties | trust one publisher identity for one project (`verified`) |
 | `supply-chain untrust <p> <id>` | you | take a project trust back |
 | `supply-chain skip-cooldown`, `accept-drift`, `trust --host` | operator only | set a control aside, or trust for the whole box |

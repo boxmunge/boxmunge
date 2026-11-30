@@ -144,9 +144,10 @@ services:
 
 Tiers: every registry service is `pinned` ("manual update stance"); a build
 service is `built` with its bases `pinned`. The nightly still records new
-digests and lists each soaked one as pending in its push; `supply-chain approve
-<project>` applies them (an agent may run it), and a digest still in its
-cooldown is never pending. `strict` alerts from Medium and quarantines an
+digests and lists each soaked one as pending in its push. `supply-chain approve
+<project>` applies a registry service's (an agent may run it); a pending base is
+taken by a redeploy (`prod-deploy <project> --redeploy`), since approve takes
+registry services only. A digest still in its cooldown is never pending. `strict` alerts from Medium and quarantines an
 available fix left undeployed for 7 days (CVE_POLICY.md, "Strict's fix
 deadline"). Autofix still patches OS packages under `manual`.
 
