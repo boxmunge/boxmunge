@@ -247,6 +247,24 @@ def test_skip_cooldown_honours_the_verification_hook(paths, gbox, monkeypatch) -
     assert gbox.applied == [({"cache": D_NEW}, "skip_cooldown"), ({"db": D_NEW}, "verified")]
 
 
+def test_a_failed_second_apply_names_what_the_first_applied(paths, gbox, monkeypatch,
+                                                            capsys) -> None:
+    _ledger(paths, db=_entry((SOAKING,)), cache=_entry((SOAKING,), ref=REDIS))
+    monkeypatch.setattr(govern, "no_publishers_trusted", lambda service, d: service == "db")
+    applied = []
+
+    def apply(paths, target, digests, how):
+        applied.append(how)
+        if how == "verified":
+            return {"status": "failed", "reason": "unhealthy: db", "applied": []}
+        return {"status": "succeeded", "reason": None, "applied": sorted(digests)}
+    monkeypatch.setattr(govern, "apply_digests", apply)
+    assert govern.skip_cooldown_locked(paths, NAME, None, "now", "operator") == 1
+    assert applied == ["skip_cooldown", "verified"]
+    assert (f"unhealthy: db; already applied by this run: cache {D_NEW} (skip_cooldown)"
+            in capsys.readouterr().err)
+
+
 def test_a_failed_render_puts_the_previous_approval_back(paths, gbox, quarantined, capsys,
                                                          monkeypatch) -> None:
     _ledger(paths, db=_entry((SOAKING,)))
@@ -377,14 +395,56 @@ def test_govern_actions_refuse_the_deploy_shell_operator(paths, name) -> None:
     assert excinfo.value.message == (
         f"{name} is supervisor-only: run it as the supervisor account: sudo boxmunge-server "
         f"job run {name} '{{\"project\": \"myapp\", \"reason\": \"now\"}}'")
-    # The supervisor account passes every refusal; the stub invoker serves no
-    # jobs, so it stops there, past the principal checks.
-    with pytest.raises(ActionError) as excinfo:
-        make_invoker(paths).invoke(name, params, Principal.operator("supervisor"))
-    assert excinfo.value.code is ErrorCode.UNAVAILABLE
     assert build_registry().get(name) in build_registry().available_to(
         Principal.operator("supervisor"))
     assert name not in {a.name for a in build_registry().available_to(Principal.operator())}
+
+
+@pytest.fixture
+def registered(paths, monkeypatch) -> list:
+    """myapp registered; the decision cores record their calls, and whether
+    the project lock was held around them."""
+    import boxmunge.api.actions.supply_chain_decisions as decisions
+    from boxmunge.fileutil import LockError, project_lock
+    from boxmunge.project_registry import add_project
+    add_project(NAME, paths)
+    paths.project_dir(NAME).mkdir(parents=True, exist_ok=True)
+    calls: list = []
+
+    def core(*args):
+        try:
+            with project_lock(NAME, paths):
+                held = False
+        except LockError:
+            held = True
+        calls.append((args, held))
+        return 0
+    for name in ("skip_cooldown_locked", "accept_drift_locked"):
+        monkeypatch.setattr(decisions, name, core)
+    return calls
+
+
+@pytest.mark.parametrize("name", GOVERN)
+def test_the_supervisor_runs_them_inline_under_the_project_lock(paths, registered,
+                                                                name) -> None:
+    """Never queued: invoke runs the core in the supervisor's own process,
+    holding the project lock the job would have taken."""
+    result = make_invoker(paths).invoke(name, {"project": NAME, "reason": "now"},
+                                        Principal.operator("supervisor"))
+    assert (result.job, result.data) == (False, {})
+    ((args, held),) = registered
+    assert held and args[:5] == (paths, NAME, None, "now", "operator:supervisor")
+    assert not list(paths.jobs_queue.glob("*.json")) if paths.jobs_queue.exists() else True
+
+
+def test_a_failed_inline_core_is_a_failed_call(paths, registered, monkeypatch) -> None:
+    import boxmunge.api.actions.supply_chain_decisions as decisions
+    monkeypatch.setattr(decisions, "skip_cooldown_locked", lambda *a: 1)
+    with pytest.raises(ActionError) as excinfo:
+        make_invoker(paths).invoke(GOVERN[0], {"project": NAME, "reason": "now"},
+                                   Principal.operator("supervisor"))
+    assert excinfo.value.code is ErrorCode.FAILED
+    assert "`supply-chain` exited 1" in excinfo.value.message
 
 
 def test_other_govern_actions_stay_open_to_the_deploy_shell_operator() -> None:

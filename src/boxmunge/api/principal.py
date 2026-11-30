@@ -161,10 +161,16 @@ def _within_grant(principal: Principal, tier: Tier) -> str | None:
 def supervisor_refusal(principal: Principal, action: str, params: object) -> str | None:
     """Why *principal* may not run the supervisor_only *action*, or None.
 
-    Only an operator on the supervisor route may: the supervisor account
-    running boxmunge-server as root, which the deploy user cannot become.
+    Only an operator on the supervisor route may: boxmunge-server run as
+    root (`sudo boxmunge-server ...`), where it runs inline, never queued.
     An operator over the deploy shell ("ssh"), the upgrade shim and every
-    other principal are refused, with the command the supervisor runs."""
+    other principal are refused, with the command the supervisor runs.
+
+    The boundary this draws: agents, the deploy shell and the API cannot
+    make these decisions. Code already running as the deploy user is
+    outside it: it holds deploy's authority, and the decision and ledger
+    files are deploy-owned (govern jobs run as deploy), so it could write
+    them directly. supervisor_only does not claim to stop that."""
     if principal.kind is PrincipalKind.OPERATOR and principal.name == SUPERVISOR_VIA:
         return None
     try:

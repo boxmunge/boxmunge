@@ -296,10 +296,14 @@ service's when omitted, only when the drift is exactly what container-update rep
 
 The two supply-chain ones are also supervisor-only. Only an operator on the supervisor route
 may run them: the supervisor account running `sudo boxmunge-server ...` as root
-(`operator:supervisor`). The deploy user's operator (`operator:ssh`, the deploy shell) is
-refused with `forbidden`, both when the call is made and again when the job worker runs it,
-and the message names the command the supervisor runs:
-`sudo boxmunge-server job run <action> '<params>'`.
+(`operator:supervisor`), and they then run inline in that process, under the project lock,
+never through the job queue. Anyone else, the deploy user's operator (`operator:ssh`, the deploy
+shell) included, is refused with `forbidden`, with a message that names the command the
+supervisor runs: `sudo boxmunge-server job run <action> '<params>'`. The job worker refuses a
+queued supervisor-only job outright, whatever principal its record names. This keeps the
+decisions from agents, the deploy shell and the API. Code already running as the deploy user
+has the deploy user's authority over the deploy-owned decision and ledger files, so it is outside
+this control.
 
 Each call will need the operator's fresh approval:
 

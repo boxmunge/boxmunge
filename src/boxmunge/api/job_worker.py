@@ -47,7 +47,7 @@ from boxmunge.api.job_recovery import advice_text, retry_command
 from boxmunge.api.job_failure import COMPONENT, fail_if_expired
 from boxmunge.api.job_writer import claim, finish, load_for_recovery
 from boxmunge.api.param_tiers import param_tier_refusal
-from boxmunge.api.principal import Principal, Tier, refusal, supervisor_refusal
+from boxmunge.api.principal import Principal, Tier, refusal
 from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import validate
@@ -188,6 +188,18 @@ class _Worker:
             return _failed(ErrorCode.NOT_FOUND,
                            f"{self._name} is no longer an action of this boxmunge (boxmunge "
                            f"changed between publish and run), so nothing was run.")
+        if action.supervisor_only:
+            # Never queued (invoke runs it inline for the supervisor): this
+            # worker runs as deploy and cannot tell who wrote the record, so
+            # the principal it names is not evidence.
+            log_error(COMPONENT, f"job {self._id}: refused {self._name}, a supervisor-only "
+                      f"action, from the job queue (the record names "
+                      f"{self._record.get('principal')!r})", self._paths)
+            return _failed(ErrorCode.FORBIDDEN,
+                           f"{self._name} is supervisor-only and never runs from the job "
+                           f"queue, whoever the record says queued it: the supervisor "
+                           f"account runs it inline with sudo boxmunge-server job run "
+                           f"{self._name} '<params as JSON>'. Nothing was run.")
         try:
             params = json.loads(self._record["params"])
         except ValueError as e:
@@ -211,9 +223,8 @@ class _Worker:
             principal = _principal(self._record["principal"])
         except StateError as e:
             return _failed(ErrorCode.FAILED, f"{e} Nothing was run.")
-        why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or (
-            supervisor_refusal(principal, self._name, params) if action.supervisor_only
-            else None) or param_tier_refusal(action, params, principal, frozenset(Tier))
+        why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or \
+            param_tier_refusal(action, params, principal, frozenset(Tier))
         if why is not None:
             return _failed(ErrorCode.FORBIDDEN,
                            f"{principal.id} may no longer make this {self._name} call "

@@ -9,9 +9,14 @@ neither weakens it. supply_chain.skip_cooldown and accept_drift
 (supply_chain.decide_govern) weaken it, so they are govern and not
 agent_allowed: never an MCP tool and refused to an agent. They are also
 supervisor_only: an operator through the deploy shell ("ssh") is refused
-too, by invoke and again by the job worker, and the deploy shell refuses
-their forms early (shell.operator_only_reason). The operator runs them as
-the supervisor account. The principal is the decision's actor.
+by invoke, the deploy shell refuses their forms early
+(shell.operator_only_reason), and they are never queued. The supervisor
+account runs them inline, as root, under the project lock
+(`sudo boxmunge-server job run ...`), and the job worker refuses any
+queued one outright. That keeps them from agents, the deploy shell and the
+API; code already running as deploy has deploy's authority over the
+deploy-owned decision and ledger files, and is outside this control. The
+principal is the decision's actor.
 """
 from __future__ import annotations
 

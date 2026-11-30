@@ -47,8 +47,10 @@ class Action:
     cli: str | None = None          # the CLI/shell command this backs
     mcp: bool = False               # expose as an MCP tool
     agent_allowed: bool = False     # a govern action an agent may run
-    # A govern action only the supervisor account may run (principal.
-    # supervisor_refusal): not an operator through the deploy shell.
+    # A govern action only the supervisor account may run, inline and never
+    # queued (principal.supervisor_refusal; invoke; the job worker refuses
+    # it outright). It stops agents, the deploy shell and the API, not code
+    # already running as deploy.
     supervisor_only: bool = False
     param_check: ParamCheck | None = None
 

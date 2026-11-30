@@ -280,7 +280,9 @@ def skip_cooldown_locked(paths: BoxPaths, project: str, service: str | None,
             print(f"approved {svc} {_short(d)}; run `boxmunge security resume "
                   f"{project}` to rescan and start it")
         return 0
-    # One apply per `how` (verified, or skip_cooldown): apply_digests takes one.
+    # One apply per `how` (skip_cooldown, or verified): apply_digests takes
+    # one. A failure names what an earlier apply of this run already moved.
+    done: list[str] = []
     for how in sorted({how for _, how in plan.values()}):
         digests = {s: d for s, (d, h) in plan.items() if h == how}
         result = apply_digests(paths, target, digests, how=how)
@@ -288,9 +290,12 @@ def skip_cooldown_locked(paths: BoxPaths, project: str, service: str | None,
                       project=project, detail={**detail, "how": how,
                                                "result": result.get("reason")})
         if result["status"] != "succeeded":
+            applied = (f"; already applied by this run: {', '.join(done)}" if done else
+                       "; nothing was applied")
             return error(f"skipping the cooldown of "
                          f"{', '.join(f'{s} {d}' for s, d in sorted(digests.items()))} for "
-                         f"{project} failed: {result.get('reason')}")
+                         f"{project} failed: {result.get('reason')}{applied}")
+        done.extend(f"{s} {d} ({how})" for s, d in sorted(digests.items()))
     for svc, (d, _) in sorted(plan.items()):
         print(f"Applied {project}/{svc} at {d}, skipping its cooldown.")
     return 0
