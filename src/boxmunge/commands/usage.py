@@ -368,11 +368,13 @@ Usage: boxmunge supply-chain [<project>] [--json]
                                            [--digest <sha256:...>]
        boxmunge supply-chain accept-drift <project> [<service>] --reason <text>
        boxmunge supply-chain trust <project> <name> --issuer <url>
-           --subject-regexp <^re$> --match-prefix <prefix> --reason <text>
+           --subject-regexp <^re$> --match-prefix <prefix>
+           [--source-repository <owner/name>] --reason <text>
            --attestation <what was checked, and where>
        boxmunge supply-chain untrust <project> <decision id>
        boxmunge supply-chain trust --host <name> --issuer <url>
-           --subject-regexp <^re$> --match-prefix <prefix> --reason <text>
+           --subject-regexp <^re$> --match-prefix <prefix>
+           [--source-repository <owner/name>] --reason <text>
        boxmunge supply-chain untrust --host <decision id>
 
 Without a verb: each registry service's protection tier, approved digest and
@@ -387,8 +389,10 @@ verifies: a new digest it signs skips the cooldown. --attestation (40-2000
 characters, one line, with an https:// URL) says what was checked and where
 (agent-help rules, "Trusting a publisher"). A project trust names one exact
 identity: --subject-regexp is the escaped literal identity, or a workflow
-identity up to @refs/tags/ then [^/@]+. untrust takes it back. Each runs as a job and is followed to
-the end, like `job run`.
+identity up to @refs/tags/ then [^/@]+. At the GitHub Actions issuer it also
+names --source-repository, the GitHub repository whose workflow signs (a
+reusable workflow's subject is shared by every caller). untrust takes it back.
+Each runs as a job and is followed to the end, like `job run`.
 Operator only (as root, refused by the deploy shell): skip-cooldown applies
 now the digest the cooldown holds (each soaking service's, or the one named;
 --digest: only if it is still that one); accept-drift approves the digest a

@@ -2,9 +2,10 @@
 """The supply-chain trust verbs' arguments: trust and untrust.
 
     supply-chain trust <project> <name> --issuer URL --subject-regexp RE
-        --match-prefix PREFIX --reason TEXT --attestation TEXT
+        --match-prefix PREFIX [--source-repository OWNER/NAME] --reason TEXT
+        --attestation TEXT
     supply-chain trust --host <name> --issuer URL --subject-regexp RE
-        --match-prefix PREFIX --reason TEXT
+        --match-prefix PREFIX [--source-repository OWNER/NAME] --reason TEXT
     supply-chain untrust <project> <decision id>
     supply-chain untrust --host <decision id>
 
@@ -25,7 +26,8 @@ HOST = "--host"
 IDENTITY_OPTIONS = {"--issuer": "issuer", "--subject-regexp": "subject_regexp",
                     "--match-prefix": "match_prefix"}
 # Every option of these verbs that takes a value.
-VALUE_OPTIONS = frozenset({*IDENTITY_OPTIONS, "--reason", "--attestation"})
+SOURCE = "--source-repository"
+VALUE_OPTIONS = frozenset({*IDENTITY_OPTIONS, SOURCE, "--reason", "--attestation"})
 
 
 def _required(parsed, option: str, verb: str, why: str) -> str:
@@ -47,6 +49,8 @@ def trust_params(verb: str, args: list[str]) -> dict[str, Any]:
     params["name"] = parsed.positional[-1]
     for option, key in IDENTITY_OPTIONS.items():
         params[key] = _required(parsed, option, verb, "the signing identity to trust")
+    if parsed.get(SOURCE) is not None:
+        params["source_repository"] = parsed.get(SOURCE)
     params["reason"] = _required(parsed, "--reason", verb, "it is recorded")
     if host:
         if parsed.get("--attestation") is not None:

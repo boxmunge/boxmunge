@@ -202,7 +202,8 @@ _LEDGER = {"version": 1, "target": P, "bases": {}, "untracked": {}, "services": 
     "ref": "postgres:16-alpine", "repository": "docker.io/library/postgres",
     "approved": {"digest": "sha256:" + "a" * 64, "how": "deploy", "at": "2026-12-01T03:10:00Z"},
     "image_id": "sha256:" + "b" * 64,
-    "seen": [{"digest": "sha256:" + "a" * 64, "first_seen": "2026-12-01T03:10:00Z"}],
+    "seen": [{"digest": "sha256:" + "a" * 64, "first_seen": "2026-12-01T03:10:00Z",
+              "last_seen": "2026-12-01T03:10:00Z"}],
     "last_failed": None, "verified": None}}}
 _SLOT_DIGESTS = {"version": 1, "pull": True, "digests": {
     "version": 1, "bases": {}, "written": [], "untracked": {}, "unpinned": [], "local": [],

@@ -18,7 +18,10 @@
 # shell and needs none), and a Match block keeps it off for deploy even if
 # an operator's own Match block opens it for supervisor. A Match block in an
 # included file ends with that file, so it cannot capture the main file's
-# settings. PermitTTY keeps its default: the interactive deploy shell needs
+# settings. ForceCommand runs the restricted shell for every deploy session,
+# a subsystem request included: sshd uses the first Subsystem it reads, so a
+# drop-in's `Subsystem sftp internal-sftp` would otherwise serve deploy SFTP
+# inside sshd. PermitTTY keeps its default: the interactive deploy shell needs
 # a terminal. Port, AllowUsers and the session limits stay in sshd.sh, the
 # SFTP Subsystem in install-ssh.sh.
 #
@@ -49,9 +52,12 @@ FORWARDING=(
 SESSION=(
     "PermitUserEnvironment no"
 )
+# ForceCommand: every deploy session, an SFTP subsystem request included,
+# runs the restricted shell, whatever Subsystem a drop-in sets.
 DEPLOY_ONLY=(
     "DisableForwarding yes"
     "PermitUserRC no"
+    "ForceCommand /opt/boxmunge/bin/boxmunge-shell"
 )
 # The client variables deploy's sessions may receive: exactly these.
 DEPLOY_ACCEPTENV="acceptenv COLORTERM

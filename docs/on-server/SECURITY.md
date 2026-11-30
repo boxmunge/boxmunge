@@ -19,7 +19,7 @@ service block.
 | Quarantine opt-out | `security.dangerously_disable_quarantine` (project) | `true`, `false` | `false` | Alert instead of quarantine; needs `read_only: true` written in compose.yml on every service not on `profile: off` (CVE_POLICY.md) |
 | Runtimes | `security.runtimes` (project) | a non-empty list of ecosystems (`python`, `node`, ...) | inferred from the images | Which language runtimes the CVE relevance gate counts as used (CVE_POLICY.md) |
 | Writable paths | `services.<svc>.writable` (manifest service block, schema_version 3) | `ephemeral`, `persistent`, `external` | none: the root filesystem is read-only | What a service may write (PROJECT_CONVENTIONS.md) |
-| Cooldown | `security.cooldown_hours` (project; host default in `boxmunge.yml`) | whole hours, `0` to `72`; `0` turns it off | `24` | How long a new image digest waits before an unattended change applies it ("Cooldown" below) |
+| Cooldown | `security.cooldown_hours` (host, in `boxmunge.yml`; a project may only lengthen it) | whole hours, `0` to `72`; `0` (host only) turns it off | `24` | How long a new image digest waits before an unattended change applies it ("Cooldown" below) |
 | Update stance | `security.update_stance` (project) | `auto`, `manual` | `auto` | Whether unattended changes apply digests at all, or every new digest waits for `supply-chain approve` ("Cooldown" below) |
 
 The **protection tier** of each service (`verified`, `pinned`, `cooldown`, `built`,
@@ -500,12 +500,14 @@ run that release. A redeploy still pulls only missing images (`--policy missing`
 so it never fetches a tag that moved; that stays the nightly's job, under the
 cooldown.
 
-**Turning it off or down.** Set `security: {cooldown_hours: <hours>}` in
-`boxmunge.yml` for the host (Caddy uses this one) or `security.cooldown_hours` in a
-project's manifest, which wins. `0` turns the cooldown off: the nightly applies the
-newest digest it sees the same night, and every service that would have shown
-`cooldown` shows `untrusted` instead. A `verified` or `pinned` service keeps its
-tier.
+**Turning it off or down.** This is the operator's: set
+`security: {cooldown_hours: <hours>}` in `boxmunge.yml` for the host (Caddy uses this
+one). A project's manifest may set `security.cooldown_hours` only to lengthen it: the
+longer of the two applies. A deploy refuses a manifest value below the host's, naming
+both, and one installed before 0.12 is ignored, with a WARNING in `status` and
+`supply-chain`. `0` turns the cooldown off: the nightly applies the newest digest it
+sees the same night, and every service that would have shown `cooldown` shows
+`untrusted` instead. A `verified` or `pinned` service keeps its tier.
 
 **Holding instead of waiting.** A pin (`supply-chain pin <project> <service> --reason ...`)
 holds one registry service at its approved digest. `security.update_stance: manual`
@@ -606,7 +608,7 @@ A publisher is a signing identity: the OIDC issuer of its signing certificates (
 
 - **The shipped baseline** (`publisher-baseline.yml` in the package): publishers whose identity was checked with a live `cosign verify` of their image against the identity on their own documentation. Today that is Distroless (`gcr.io/distroless/`) alone. Docker Official Images are not in it (see "What is verified today" below).
 - **Host trust**, the operator's decision for every project and Caddy (`sudo boxmunge-server supply-chain trust --host ...`).
-- **Project trust** for one project (`supply-chain trust <project> ...`). An agent may make it, with a written attestation of what it checked (AGENT_RULES.md, "Trusting a publisher"). It must name one exact signer: the literal identity, or a release workflow identity with any one tag (`...@refs/tags/[^/@]+$`); a pattern that would match other signers at the issuer is refused. The operator is told of each trust and untrust in the next nightly push, with the command that undoes it.
+- **Project trust** for one project (`supply-chain trust <project> ...`). An agent may make it, with a written attestation of what it checked (AGENT_RULES.md, "Trusting a publisher"). It must name one exact signer: the literal identity, or a release workflow identity with any one tag (`...@refs/tags/[^/@]+$`); a pattern that would match other signers at the issuer is refused. At the GitHub Actions issuer it also names the repository whose workflow signs (`--source-repository owner/name`, checked against the certificate), since a reusable workflow's subject is the same for every repository that calls it. The operator is told of each trust and untrust in the next nightly push, with the command that undoes it.
 
 A trust is refused unless the images it covers verify first. `untrust` removes it and every verification that rested on it.
 
@@ -614,7 +616,7 @@ Signatures are checked on the way past the cooldown, not on a deploy. A digest a
 
 **What is verified today.** Only images a trusted publisher signs with a keyless identity: out of the box, Distroless. Docker Official Images (`caddy`, `postgres`, `python`, `alpine`, `nginx` and the rest, Caddy's own image included) show `cooldown`, and that is the honest tier for them. Docker retired Docker Content Trust for the Official Images from 8 August 2025 (announced on Docker's blog on 29 July 2025), so `docker trust inspect` no longer works for them, and the full shutdown of Docker's Notary service is reported for 8 December 2026. Docker says a new signing scheme for the Official Images will come, but no keyless identity or key for them is published. Their BuildKit SBOM and provenance attestations record how an image was built; they are not a signature that says who published it, so the box does not treat them as one. When Docker publishes an identity, it can be added to the baseline (after a live `cosign verify`) or trusted by the operator.
 
-**How a signature is checked.** The box's pinned cosign (`/usr/local/bin/cosign`, hash-pinned by `bootstrap/cosign.sh`) runs `cosign verify` with the issuer and subject regexp against `<repository>@<digest>`, never a tag. boxmunge then reads cosign's output and checks again that every signature listed is for that repository and digest, from that issuer, with a subject the regexp matches in full. cosign runs with a fixed environment and `SIGSTORE_NO_CACHE=true`, in a fresh, empty home directory made for that one check and deleted after it. No sigstore trust state is kept on disk for anyone to rewrite: the trust anchor is the root embedded in the hash-pinned binary, and every check refreshes the trusted metadata from the sigstore TUF repository.
+**How a signature is checked.** The box's pinned cosign (`/usr/local/bin/cosign`, hash-pinned by `bootstrap/cosign.sh`) runs `cosign verify` with the issuer and subject regexp against `<repository>@<digest>`, never a tag. boxmunge then reads cosign's output and checks again that every signature listed is for that repository and digest, from that issuer, with a subject the regexp matches in full and, when the trust names one, from its GitHub source repository. A GitLab CI identity has no such pin here: a GitLab subject names the project's pipeline config (`ci_config_ref_uri`), and an included shared config is not told apart from the project's own, so trust such an identity only when the config it names is the publisher's own. cosign runs with a fixed environment and `SIGSTORE_NO_CACHE=true`, in a fresh, empty home directory made for that one check and deleted after it. No sigstore trust state is kept on disk for anyone to rewrite: the trust anchor is the root embedded in the hash-pinned binary, and every check refreshes the trusted metadata from the sigstore TUF repository.
 
 **Egress.** A check reaches three places, which the box's firewall or proxy must allow (the standard `HTTPS_PROXY`/`NO_PROXY` variables are passed to cosign):
 

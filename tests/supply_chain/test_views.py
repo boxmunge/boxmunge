@@ -31,7 +31,7 @@ A, B = ("sha256:" + c * 64 for c in "ab")
 def _entry(ref="postgres:16-alpine", how="deploy", approved=A, seen=(), last_failed=None):
     return Entry(ref=ref, repository="docker.io/library/postgres",
                  approved=Approval(approved, how, NOW - timedelta(days=1)) if approved else None,
-                 image_id=None, seen=(Seen(A, NOW - timedelta(days=1)), *seen),
+                 image_id=None, seen=(Seen(A, NOW - timedelta(days=1), NOW - timedelta(days=1)), *seen),
                  last_failed=last_failed, verified=None)
 
 
@@ -69,7 +69,7 @@ def test_a_corrupt_caddy_ledger_is_unreadable_like_a_project(box) -> None:
 
 
 def test_fleet_json_schema_stable(box) -> None:
-    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2)),))},
+    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),))},
             {"worker": {"python:3.13-alpine": replace(_entry(ref="python:3.13-alpine"))}})
     view = fleet_view(box, NOW)
     assert validate(SUMMARY, view) == []
@@ -120,6 +120,9 @@ def test_project_updates_off_and_cooldown_zero(box) -> None:
     manifest = yaml.safe_load(manifest_path.read_text())
     manifest["security"]["cooldown_hours"] = 0
     manifest_path.write_text(yaml.safe_dump(manifest))
+    # A project cannot lower the host's cooldown (SHELL-03): still cooldown.
+    assert project_view(box, "shop", NOW)["services"][0]["tier"] == "cooldown"
+    box.config_file.write_text(box.config_file.read_text() + "security: {cooldown_hours: 0}\n")
     assert project_view(box, "shop", NOW)["services"][0]["tier"] == "untrusted"
     manifest["container_updates"] = {"enabled": False}
     manifest_path.write_text(yaml.safe_dump(manifest))
@@ -160,7 +163,7 @@ def test_a_service_only_in_the_ledger_is_marked_and_not_counted(box) -> None:
 
 
 def test_last_failed_is_surfaced(box) -> None:
-    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2)),),
+    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),),
                                         last_failed=B)})
     web = project_view(box, "shop", NOW)["services"][0]
     assert web["last_failed"] == B
@@ -169,7 +172,7 @@ def test_last_failed_is_surfaced(box) -> None:
 
 
 def test_text_fits_80_columns(box) -> None:
-    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2)),))})
+    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),))})
     text = format_text(fleet_view(box, NOW)["targets"])
     lines = text.splitlines()
     assert lines[0].split() == ["TARGET/SERVICE", "TIER", "APPROVED"]

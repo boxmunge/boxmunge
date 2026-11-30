@@ -14,7 +14,8 @@ FORWARDING = {"X11Forwarding": "no", "AllowTcpForwarding": "no",
               "AllowStreamLocalForwarding": "no", "AllowAgentForwarding": "no",
               "PermitTunnel": "no", "GatewayPorts": "no"}
 SESSION = {"PermitUserEnvironment": "no"}
-DEPLOY_ONLY = {"DisableForwarding": "yes", "PermitUserRC": "no"}
+DEPLOY_ONLY = {"DisableForwarding": "yes", "PermitUserRC": "no",
+               "ForceCommand": "/opt/boxmunge/bin/boxmunge-shell"}
 ACCEPTENV = "AcceptEnv LANG LC_* COLORTERM NO_COLOR"
 
 
@@ -85,3 +86,50 @@ def test_every_install_and_upgrade_applies_it_before_recording_the_installer() -
 
 def test_install_sh_stays_within_its_budget() -> None:
     assert len((REPO / "install.sh").read_text().splitlines()) <= 600
+
+
+
+WRAPPER = "/opt/boxmunge/bin/boxmunge-shell"
+_INSTALL_SSH = (REPO / "bootstrap" / "install-ssh.sh").read_text()
+
+
+def _wrapper_text() -> str:
+    head = f'cat > "${{BOXMUNGE_ROOT}}/bin/boxmunge-shell" <<\'WRAPPER\'\n'
+    return _INSTALL_SSH.split(head, 1)[1].split("\nWRAPPER\n", 1)[0] + "\n"
+
+
+def test_deploys_sessions_are_forced_through_the_restricted_shell() -> None:
+    """SHELL-02: a drop-in's `Subsystem sftp internal-sftp` would otherwise
+    serve deploy SFTP inside sshd, never reaching the shell. ForceCommand
+    applies to subsystem requests too."""
+    assert DEPLOY_ONLY["ForceCommand"] == WRAPPER
+    assert f"[ \"$2\" = {WRAPPER} ]" in _wrapper_text()
+    # The wrapper is in place before the drop-in that forces it.
+    assert _INSTALL_SSH.index("<<'WRAPPER'") < _INSTALL_SSH.index("sshd-hardening.sh\"")
+
+
+def _run_wrapper(tmp_path, argv: list[str], env: dict[str, str]) -> str:
+    import subprocess
+    stub = tmp_path / "python"
+    stub.write_text('#!/bin/sh\nshift 2\nprintf "%s|" "$@"\n'
+                    'printf "ORIG=%s" "${SSH_ORIGINAL_COMMAND-unset}"\n')
+    stub.chmod(0o755)
+    wrapper = tmp_path / "boxmunge-shell"
+    wrapper.write_text(_wrapper_text().replace("/opt/boxmunge/env-active/bin/python", str(stub)))
+    wrapper.chmod(0o755)
+    return subprocess.run([str(wrapper), *argv], env={"PATH": "/usr/bin:/bin", **env},
+                          capture_output=True, text=True, check=True).stdout
+
+
+def test_the_wrapper_hands_the_shell_the_clients_command(tmp_path) -> None:
+    forced = ["-c", WRAPPER]
+    assert _run_wrapper(tmp_path, forced, {"SSH_ORIGINAL_COMMAND": "scp -t ."}) == \
+        "-c|scp -t .|ORIG=scp -t ."
+    assert _run_wrapper(tmp_path, forced, {"SSH_ORIGINAL_COMMAND": "internal-sftp"}) == \
+        "-c|internal-sftp|ORIG=internal-sftp"
+    assert _run_wrapper(tmp_path, forced, {"SSH_ORIGINAL_COMMAND": ""}) == "-c||ORIG="
+    # No command: the interactive shell.
+    assert _run_wrapper(tmp_path, forced, {}) == "|ORIG=unset"
+    # Without the forced command (no drop-in yet), as before.
+    assert _run_wrapper(tmp_path, ["-c", "status"], {}) == "-c|status|ORIG=unset"
+    assert _run_wrapper(tmp_path, ["-c", WRAPPER, "x"], {}) == f"-c|{WRAPPER}|x|ORIG=unset"

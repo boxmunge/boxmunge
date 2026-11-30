@@ -82,7 +82,8 @@ def test_moved_base_soaks_then_the_installed_release_is_rebuilt_on_it(
         base = read_ledger(paths, project).bases["app"][ref]
         assert base.approved.digest == d1 and base.seen[-1].digest == d2
 
-        _push_base(tmp_path, ref, "v3")      # newer, but first seen tomorrow
+        # A day on, the tag still names v2: it stayed published through its
+        # cooldown, so it applies (a tag that had moved on would apply nothing).
         tomorrow = datetime.now(timezone.utc) + timedelta(hours=24)
         monkeypatch.setattr(rb, "_now", lambda: tomorrow)
         lines = _night(paths, project)

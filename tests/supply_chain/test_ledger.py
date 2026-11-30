@@ -44,11 +44,11 @@ def _put(paths, target: str, ledger: Ledger) -> Ledger:
 
 def _full() -> Ledger:
     db = _entry(approved=Approval(_d(1), "deploy", T0), image_id=_d(9),
-                seen=(Seen(_d(1), T0), Seen(_d(2), T0 + timedelta(hours=1))),
+                seen=(Seen(_d(1), T0, T0), Seen(_d(2), T0 + timedelta(hours=1), T0 + timedelta(hours=1))),
                 last_failed=_d(3),
                 verified=Verification(_d(1), "postgres", T0, "project", TRUST_ID))
     base = _entry(ref="python:3.13-alpine", repository="docker.io/library/python",
-                  approved=Approval(_d(4), "cooldown", T0), seen=(Seen(_d(4), T0),))
+                  approved=Approval(_d(4), "cooldown", T0), seen=(Seen(_d(4), T0, T0),))
     return Ledger(target="myapp", services={"db": db}, bases={"web": {base.ref: base}},
                   untracked={"web": (Untracked("${BASE}", "the build ARG BASE has no value"),)})
 
@@ -61,7 +61,8 @@ def test_roundtrip_every_field(paths) -> None:
     assert doc["version"] == 1 and doc["target"] == "myapp"
     db = doc["services"]["db"]
     assert db["approved"] == {"digest": _d(1), "how": "deploy", "at": "2026-12-01T03:10:00Z"}
-    assert db["seen"][1] == {"digest": _d(2), "first_seen": "2026-12-01T04:10:00Z"}
+    assert db["seen"][1] == {"digest": _d(2), "first_seen": "2026-12-01T04:10:00Z",
+                             "last_seen": "2026-12-01T04:10:00Z"}
     assert db["verified"] == {"digest": _d(1), "publisher": "postgres",
                               "at": "2026-12-01T03:10:00Z", "source": "project",
                               "decision_id": TRUST_ID}
@@ -106,6 +107,8 @@ def test_missing_field_is_corrupt(paths) -> None:
     lambda d: d["untracked"]["web"][0].pop("why"),
     lambda d: d["untracked"]["web"][0].update(why=""),
     lambda d: d["untracked"].update(web={"from": "x", "why": "y"}),
+    lambda d: d["services"]["db"]["seen"][0].pop("last_seen"),     # a ledger from before
+    lambda d: d["services"]["db"]["seen"][1].update(last_seen="2026-12-01T03:00:00Z"),
 ])
 def test_a_record_not_in_shape_is_corrupt(paths, mutate) -> None:
     _put(paths, "myapp", _full())
@@ -124,8 +127,10 @@ def test_write_refuses_another_targets_ledger(paths) -> None:
 
 def test_observe_adds_once() -> None:
     entry = observe(_entry(), _d(1), T0)
-    assert entry.seen == (Seen(_d(1), T0),)
-    assert observe(entry, _d(1), T0 + timedelta(days=1)) == entry
+    assert entry.seen == (Seen(_d(1), T0, T0),)
+    again = observe(entry, _d(1), T0 + timedelta(days=1))
+    assert again.seen == (Seen(_d(1), T0, T0 + timedelta(days=1)),)
+    assert observe(again, _d(1), T0).seen == again.seen     # never moves back
 
 
 def test_prune_keeps_approved() -> None:
@@ -155,11 +160,11 @@ def test_approve_clears_last_failed_only_when_the_digest_changes() -> None:
 
 def test_entry_refuses_a_bad_digest_or_naive_time() -> None:
     with pytest.raises(ValueError):
-        Seen("sha256:short", T0)
+        Seen("sha256:short", T0, T0)
     with pytest.raises(ValueError):
-        Seen(_d(1), datetime(2026, 12, 1))
+        Seen(_d(1), datetime(2026, 12, 1), datetime(2026, 12, 1))
     with pytest.raises(ValueError):
-        _entry(seen=(Seen(_d(1), T0), Seen(_d(1), T0)))
+        _entry(seen=(Seen(_d(1), T0, T0), Seen(_d(1), T0, T0)))
 
 
 def test_overlay_images_skips_unidentified() -> None:
@@ -191,7 +196,7 @@ def test_a_pruned_digest_seen_again_starts_its_cooldown_over() -> None:
     assert _d(0) not in {s.digest for s in entry.seen}
     later = T0 + timedelta(days=30)
     again = observe(entry, _d(0), later)
-    assert Seen(_d(0), later) in again.seen
+    assert Seen(_d(0), later, later) in again.seen
 
 
 def test_ledger_keys_are_named() -> None:

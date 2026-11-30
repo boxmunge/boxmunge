@@ -209,8 +209,9 @@ def test_a_remote_context_is_reported_unresolved(tmp_path, monkeypatch) -> None:
     ("FROM --platform=$BUILDPLATFORM golang:1.23 AS build\nFROM build\n", {},
      [FromLine("golang:1.23", "golang:1.23")]),
     ("FROM scratch\nFROM boxmunge.invalid/myapp/base\n", {}, []),
-    # A stage named later in the file is a stage, never a base.
-    ("FROM app\nFROM alpine:3.20 AS app\n", {}, [FromLine("alpine:3.20", "alpine:3.20")]),
+    # A FROM names only an earlier stage: a name declared later is an image.
+    ("FROM app\nFROM alpine:3.20 AS app\nFROM app\n", {},
+     [FromLine("app", "app"), FromLine("alpine:3.20", "alpine:3.20")]),
     ("ARG V=3.20\nFROM alpine:${V:-x} AS a\nFROM alpine:$V\n", {"V": "3.21"},
      [FromLine("alpine:${V:-x}", "alpine:3.21"), FromLine("alpine:$V", "alpine:3.21")]),
     ("ARG V\nFROM alpine:${V:-3.19}\n", {}, [FromLine("alpine:${V:-3.19}", "alpine:3.19")]),
@@ -249,7 +250,7 @@ def test_record_release_starts_afresh_when_the_ref_changes(paths) -> None:
     later = T0 + timedelta(days=2)
     update_ledger(paths, P, lambda _l: Ledger(P, {"db": Entry(
         "postgres:16", PG, Approval(_d(1), "deploy", T0), _d(9),
-        (Seen(_d(3), T0),), _d(3), None)}, {}))
+        (Seen(_d(3), T0, T0),), _d(3), None)}, {}))
     rd.record_release(paths, P, rd.ReleaseDigests(
         {"db": (PG, _d(4))}, {}, {"db": "postgres:17"}, {"db": _d(8)}), "promote", later)
     assert read_ledger(paths, P).services["db"] == Entry(
@@ -304,7 +305,7 @@ def test_a_no_pull_digest_base_the_store_has_is_compose_without_a_context(
 
 def test_untracked_bases_are_recorded_and_a_local_base_keeps_its_entry(paths) -> None:
     from boxmunge.supply_chain.ledger import Untracked
-    seen = (Seen(_d(5), T0), Seen(_d(6), T0 + timedelta(hours=1)))
+    seen = (Seen(_d(5), T0, T0), Seen(_d(6), T0 + timedelta(hours=1), T0 + timedelta(hours=1)))
     kept = Entry("python:3.13", PY, Approval(_d(5), "deploy", T0), None, seen, None, None)
     update_ledger(paths, P, lambda _l: Ledger(P, {}, {"web": {"python:3.13": kept}}))
     local = Untracked("python:3.13", "the build takes it from this box's local image store")

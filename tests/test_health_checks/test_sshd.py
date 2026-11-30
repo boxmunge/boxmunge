@@ -39,7 +39,8 @@ def test_missing_or_changed_is_an_error_naming_the_fix(tmp_path: Path) -> None:
 
 
 _PINNED = ("acceptenv LANG\nacceptenv LC_*\nacceptenv COLORTERM\nacceptenv NO_COLOR\n"
-           "permituserenvironment no\nport 922\n")
+           "permituserenvironment no\nport 922\n"
+           "forcecommand /opt/boxmunge/bin/boxmunge-shell\nsubsystem sftp internal-sftp\n")
 
 
 def _sshd(stdout: str, returncode: int = 0):
@@ -67,6 +68,12 @@ def test_deploys_pinned_environment_is_ok(as_root) -> None:
     (_PINNED.replace("acceptenv NO_COLOR\n", ""), "not exactly"),
     (_PINNED.replace("permituserenvironment no", "permituserenvironment yes"),
      "PermitUserEnvironment"),
+    # SHELL-02: without the forced command, a drop-in's internal-sftp serves
+    # deploy SFTP inside sshd, past the restricted shell.
+    (_PINNED.replace("forcecommand /opt/boxmunge/bin/boxmunge-shell", "forcecommand none"),
+     "ForceCommand"),
+    (_PINNED.replace("forcecommand /opt/boxmunge/bin/boxmunge-shell",
+                     "forcecommand internal-sftp"), "ForceCommand"),
 ])
 def test_a_widened_environment_is_an_error(as_root, stdout, problem) -> None:
     result = check_sshd_deploy_env(_sshd(stdout)[0])

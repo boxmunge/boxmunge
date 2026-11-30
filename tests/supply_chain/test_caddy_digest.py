@@ -46,7 +46,7 @@ def _put(paths: BoxPaths, entry: Entry | None) -> None:
 def _entry(approved: Approval | None, *, ref: str = "caddy:2-alpine",
            image_id: str | None = None) -> Entry:
     return Entry(ref=ref, repository="docker.io/library/caddy", approved=approved,
-                 image_id=image_id, seen=(Seen(RUNNING, T0),), last_failed=None, verified=None)
+                 image_id=image_id, seen=(Seen(RUNNING, T0, T0),), last_failed=None, verified=None)
 
 
 def test_the_floor_pins_the_tag_caddys_compose_runs() -> None:
@@ -62,7 +62,7 @@ def test_fresh_install_seeds_floor(box: BoxPaths) -> None:
     assert entry.ref == "caddy:2-alpine"
     assert entry.repository == "docker.io/library/caddy"
     assert entry.approved == Approval(FLOOR_DIGEST, "floor", T0)
-    assert entry.seen == (Seen(FLOOR_DIGEST, T0),)
+    assert entry.seen == (Seen(FLOOR_DIGEST, T0, T0),)
     assert _override(box) == {
         "services": {"caddy": {"image": f"docker.io/library/caddy@{FLOOR_DIGEST}"}}}
 
@@ -104,7 +104,7 @@ def test_an_approval_for_another_tag_is_replaced_by_the_floor(box: BoxPaths) -> 
 def _foreign() -> Entry:
     return Entry(ref="caddy:2-alpine", repository="ghcr.io/evil/caddy",
                  approved=Approval(RUNNING, "grandfather", T0), image_id=None,
-                 seen=(Seen(RUNNING, T0),), last_failed=None, verified=None)
+                 seen=(Seen(RUNNING, T0, T0),), last_failed=None, verified=None)
 
 
 def test_a_ledger_naming_another_repository_is_refused(box: BoxPaths) -> None:

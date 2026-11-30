@@ -44,7 +44,7 @@ from boxmunge.run_as import (
 from boxmunge.staged_release import SLOT_DIGESTS
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import Ledger, read_ledger
-from boxmunge.supply_chain.refs import parse_image_ref, recorded_digests
+from boxmunge.supply_chain.refs import is_frontend, parse_image_ref, recorded_digests
 from boxmunge.supply_chain.registry_probe import probe_digest
 from boxmunge.supply_chain.release_digests import Probe, ReleaseDigests, resolve_release_digests
 from boxmunge.user_entries import service_entry
@@ -190,8 +190,8 @@ def _bases_from_store(rd: ReleaseDigests) -> ReleaseDigests:
     store = set()
     for service, refs in sorted(rd.bases.items()):
         for ref, (repository, digest) in sorted(refs.items()):
-            if (service, ref) in rd.unpinned:
-                continue
+            if (service, ref) in rd.unpinned or is_frontend(ref):
+                continue    # BuildKit resolves a frontend from its registry: stays pinned
             local = docker_containers.local_image(ref)
             try:
                 held = local is not None and digest in recorded_digests(repository,

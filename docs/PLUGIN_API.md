@@ -34,7 +34,10 @@ parameter schema, a result schema and a tier. Names are `<noun>.<verb>`.
 | `platform` | Changes the platform itself. Never available to plugins |
 
 **Principal.** Who is calling. A plugin's principal is `plugin:<name>`, fixed by the socket it
-connects through. Nothing you send can change it.
+connects through. Nothing you send can change it. An MCP session is `agent:mcp(<client>)`, and
+"not open to agents" below means not open to it. The agent/operator split exists on MCP only:
+over the deploy shell, the deploy key is the operator (`operator:ssh`), so an agent using that
+key has the operator's authority, short of the supervisor-only actions.
 
 **Grant.** The highest tier your plugin may use, set when the operator installs it: `observe` or
 `operate`. The catalog lists only what your grant allows.
@@ -295,12 +298,15 @@ without starting it, for `security resume`) and `supply_chain.accept_drift` (`pr
 service's when omitted, only when the drift is exactly what container-update reported, as
 `supply-chain accept-drift`). All four return nothing.
 
-`supply_chain.trust` (`project`, `name`, `issuer`, `subject_regexp`, `match_prefix`, `reason`,
-`attestation`; returns nothing; `supply-chain trust`) is a govern job that agents may run: it
+`supply_chain.trust` (`project`, `name`, `issuer`, `subject_regexp`, `match_prefix`, optional
+`source_repository`, `reason`, `attestation`; returns nothing; `supply-chain trust`) is a govern job that agents may run: it
 trusts a publisher's keyless signing identity for the project, so a new digest it signs skips the
 first-seen cooldown. It names one exact signer: `issuer` is one literal https URL, and
 `subject_regexp` is either `^<the identity, metacharacters escaped>$` or a workflow identity up to
-`@refs/tags/` followed by exactly `[^/@]+$`. `match_prefix` is a canonical repository prefix
+`@refs/tags/` followed by exactly `[^/@]+$`. At the issuer
+`https://token.actions.githubusercontent.com`, `source_repository` (`owner/name`, the GitHub
+repository whose workflow signs) is required; at any other issuer it is refused. `match_prefix` is
+a canonical repository prefix
 ending in `/` or one full repository, and `attestation` is 40 to 2000 characters (without
 surrounding space) on one line, with at least one `https://` URL, saying what was checked and
 where. `name`, `reason` and `attestation` refuse control characters. Anything else is
@@ -308,7 +314,8 @@ where. `name`, `reason` and `attestation` refuse control characters. Anything el
 project's images under the prefix and fails, recording nothing, when any does not verify or none
 matches. The `accepted` audit record carries every parameter, the attestation included.
 
-`supply_chain.trust_host` (`name`, `issuer`, `subject_regexp`, `match_prefix`, `reason`) and
+`supply_chain.trust_host` (`name`, `issuer`, `subject_regexp`, `match_prefix`, optional
+`source_repository`, `reason`) and
 `supply_chain.untrust_host` (`id`) are the host-wide forms (`supply-chain trust --host`,
 `untrust --host`): govern, not open to agents, and supervisor-only as below. They have no
 project, so they are not jobs: they run inline in the supervisor's process, which takes each

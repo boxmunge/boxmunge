@@ -77,7 +77,7 @@ def _approve(paths: BoxPaths, project: str, ref: str, digest: str | None) -> Non
         ref=ref, repository=parse_image_ref(ref).repository,
         approved=Approval(digest, "deploy", now),
         image_id=_image_id(f"{parse_image_ref(ref).repository}@{digest}"),
-        seen=(Seen(digest, now),), last_failed=None, verified=None)}
+        seen=(Seen(digest, now, now),), last_failed=None, verified=None)}
     update_ledger(paths, project, lambda _old: Ledger(project, services, {}))
 
 

@@ -61,3 +61,37 @@ def test_no_arguments_is_an_empty_object() -> None:
 def test_an_unknown_tool_is_refused() -> None:
     result = call_tool("nope", {})
     assert result["success"] is False and "Unknown tool: nope" in result["messages"][0]
+
+
+def test_domain_takes_a_domain_name_not_a_project_name() -> None:
+    """SHELL-05: `domain`'s `name` was checked as a project name, so the tool
+    could never succeed."""
+    with patch("boxmunge.mcp_server._handler") as handler:
+        handler.return_value = lambda **kw: {"success": True, "kw": kw}
+        assert call_tool("domain", {"name": "example.com"})["kw"] == {"name": "example.com"}
+
+
+@pytest.mark.parametrize("name", ["exa mple.com", "example.com/../x", "a" * 300, ""])
+def test_domain_refuses_what_is_not_a_domain_name(name: str) -> None:
+    with patch("boxmunge.mcp_server._handler", side_effect=AssertionError("ran")):
+        assert "is not a domain name" in _refused(call_tool("domain", {"name": name}))
+
+
+@pytest.mark.parametrize("tool", ["project_add", "project_delete"])
+@pytest.mark.parametrize("name", ["../x", "example.com", "Bad_Name"])
+def test_project_add_and_delete_still_check_the_project_name(tool: str, name: str) -> None:
+    with patch("boxmunge.mcp_server._handler", side_effect=AssertionError("ran")):
+        assert "Invalid project name" in _refused(call_tool(tool, {"name": name, "yes": True}
+                                                            if tool == "project_delete"
+                                                            else {"name": name}))
+
+
+def test_every_project_argument_is_checked_as_a_project_name() -> None:
+    """The check is keyed on the schema's format, so a project property
+    without it would go unchecked: none may."""
+    from boxmunge.mcp_server import _TOOL_DEFS
+    unmarked = [(d["name"], key) for d in _TOOL_DEFS
+                for key, spec in d["inputSchema"].get("properties", {}).items()
+                if (key == "project" or spec.get("description", "").startswith("Project name"))
+                and spec.get("format") != "project"]
+    assert unmarked == []

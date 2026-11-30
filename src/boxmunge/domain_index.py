@@ -39,6 +39,11 @@ STATES = (DEPLOYED, DAMAGED, UNREADABLE)
 EXACT, WILDCARD = "exact", "wildcard"
 
 
+# A domain name as a lookup takes one: letters, digits, _, - and dots, and *
+# for a wildcard; case and one trailing dot are ignored (normalise).
+DOMAIN_PATTERN = r"[A-Za-z0-9*_-][A-Za-z0-9*_.-]{0,252}"
+
+
 def normalise(name: str) -> str:
     """A domain as compared here: lowercase, one trailing dot removed."""
     lowered = name.strip().lower()

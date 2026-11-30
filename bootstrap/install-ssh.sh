@@ -9,8 +9,23 @@
 # SSH client got through: sh reads no startup file for a script (bash would
 # run $BASH_ENV) and python -I ignores PYTHON* variables. The shell then
 # drops the rest (shell.restrict_environment).
+#
+# sshd forces every deploy session through it (ForceCommand in
+# 00-boxmunge.conf), running `boxmunge-shell -c /opt/boxmunge/bin/boxmunge-shell`
+# with the client's command, if any, in SSH_ORIGINAL_COMMAND. The wrapper
+# hands the Python shell the form it has always had (-c <command>, or no
+# argument for an interactive session), so the slot that is live while an
+# upgrade installs the drop-in, or after a rollback, needs no change. It is
+# written before sshd-hardening.sh installs the drop-in.
 cat > "${BOXMUNGE_ROOT}/bin/boxmunge-shell" <<'WRAPPER'
 #!/bin/sh
+if [ "$#" -eq 2 ] && [ "$1" = "-c" ] && [ "$2" = /opt/boxmunge/bin/boxmunge-shell ]; then
+    if [ -n "${SSH_ORIGINAL_COMMAND+set}" ]; then
+        set -- -c "$SSH_ORIGINAL_COMMAND"
+    else
+        set --
+    fi
+fi
 exec /opt/boxmunge/env-active/bin/python -I /opt/boxmunge/env-active/bin/boxmunge-shell "$@"
 WRAPPER
 chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-shell"
@@ -29,7 +44,9 @@ chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-sftp"
 # everything deploy can read and write) and execs the real sftp-server for
 # everyone else. deploy uploads with legacy scp (`scp -O`), which the
 # restricted shell receives through `scp -t`. Idempotent; runs on every
-# install/upgrade so the wiring cannot drift.
+# install/upgrade so the wiring cannot drift. This line is not deploy's
+# boundary: a drop-in's Subsystem wins over the main file's, so the drop-in
+# forces every deploy session through the shell (ForceCommand, below).
 # ---------------------------------------------------------------------------
 SSHD_CONFIG="/etc/ssh/sshd_config"
 SFTP_SUBSYSTEM_LINE="Subsystem sftp ${BOXMUNGE_ROOT}/bin/boxmunge-sftp"

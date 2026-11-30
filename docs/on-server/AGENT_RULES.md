@@ -97,7 +97,7 @@ These operations are safe to run without human confirmation:
 | Each service's protection tier, approved digest and soak state | `supply-chain [<project>] [--json]` |
 | Hold a registry service at its digest / release it | `supply-chain pin <project> <service> --reason "..."` / `supply-chain unpin <project> <service>` |
 | Apply a pinned service's soaked pending digest | `supply-chain approve <project> [<service>]` |
-| Trust a publisher's signing identity for one project (only after the checks in "Trusting a publisher" below) / take it back | `supply-chain trust <project> <name> --issuer ... --subject-regexp ... --match-prefix ... --reason "..." --attestation "..."` / `supply-chain untrust <project> <decision id>` |
+| Trust a publisher's signing identity for one project (only after the checks in "Trusting a publisher" below) / take it back | `supply-chain trust <project> <name> --issuer ... --subject-regexp ... --match-prefix ... [--source-repository <owner/name>, required at the GitHub Actions issuer] --reason "..." --attestation "..."` / `supply-chain untrust <project> <decision id>` |
 | Audit overall platform health | `health` |
 | Show server boxmunge version | `version` |
 | See what is running in the background (jobs) | `jobs --running` (one job: `job show <id> --events`) |
@@ -193,6 +193,8 @@ The restricted shell does not allow:
 
 If a task requires any of the above, it requires the **supervisor** user. Note this in your response and let the human operator handle it.
 
+The agent tier exists on MCP only. There, the action API refuses an agent the govern actions and flags (`recover`, `prod-deploy --abandon`, `--no-snapshot`, `--allow-security-regression`, `--accept-stale-kev` and the like). Over the deploy shell, whoever holds the deploy key is the operator (`operator:ssh`), an agent included, so the shell runs those commands if you type them. That does not make them your decision: the rules in this document still say when to stop and hand it to the operator.
+
 ---
 
 ## Security settings: identify the archetype first
@@ -243,7 +245,9 @@ Before you run it, do all of these:
    the publisher's release workflow up to `@refs/tags/` followed by exactly `[^/@]+` (any one
    tag), as
    `^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/[^/@]+$`. Make
-   `--match-prefix` the publisher's own images only.
+   `--match-prefix` the publisher's own images only. At the GitHub Actions issuer also give
+   `--source-repository <owner/name>`, the publisher's repository whose workflow signs (required:
+   a reusable workflow's subject names the shared workflow, which any repository can call).
 4. **A passing verification.** The command verifies the project's images under the prefix
    itself and refuses if any fails or none matches. If it is refused, stop: do not widen the
    regexp or the prefix until it passes.

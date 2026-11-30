@@ -68,14 +68,13 @@ def _with_dns_pending(given: bool, run: Callable[[], int]) -> Callable[[], int]:
     return call
 
 
-def _tool_prod_deploy(project: str, ref: str | None = None,
-                      no_snapshot: bool = False, dry_run: bool = False,
+def _tool_prod_deploy(project: str, ref: str | None = None, dry_run: bool = False,
                       no_pull: bool = False, redeploy: bool = False,
                       dns_pending: bool = False) -> dict:
     from boxmunge.commands.deploy import run_deploy
     paths = _get_paths()
     return capture_tool_call(_with_dns_pending(dns_pending, lambda: run_deploy(
-        project, paths, ref=ref, no_snapshot=no_snapshot, dry_run=dry_run,
+        project, paths, ref=ref, no_snapshot=False, dry_run=dry_run,
         pull=not no_pull, redeploy=redeploy)))
 
 
@@ -305,10 +304,14 @@ def _tool_supply_chain_approve(project: str, service: str | None = None) -> dict
 
 
 def _tool_supply_chain_trust(project: str, publisher: str, issuer: str, subject_regexp: str,
-                             match_prefix: str, reason: str, attestation: str) -> dict:
-    return _decision("supply_chain.trust", {
-        "project": project, "name": publisher, "issuer": issuer, "subject_regexp": subject_regexp,
-        "match_prefix": match_prefix, "reason": reason, "attestation": attestation})
+                             match_prefix: str, reason: str, attestation: str,
+                             source_repository: str | None = None) -> dict:
+    params = {"project": project, "name": publisher, "issuer": issuer,
+              "subject_regexp": subject_regexp, "match_prefix": match_prefix,
+              "reason": reason, "attestation": attestation}
+    if source_repository is not None:
+        params["source_repository"] = source_repository
+    return _decision("supply_chain.trust", params)
 
 
 def _tool_supply_chain_untrust(project: str, id: str) -> dict:

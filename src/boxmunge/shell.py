@@ -331,7 +331,7 @@ def run_command(command: str, args: list[str]) -> int:
     # filesystem access, outside this allowlist (A-04). Uploads use legacy
     # scp (`scp -O`), received above through `scp -t`.
     cmd_base = os.path.basename(command) if "/" in command else command
-    if cmd_base in ("sftp-server", "boxmunge-sftp"):
+    if cmd_base in ("sftp-server", "boxmunge-sftp", "internal-sftp"):
         from boxmunge.sftp_receive import SFTP_REFUSAL
         print(SFTP_REFUSAL, file=sys.stderr)
         return 1

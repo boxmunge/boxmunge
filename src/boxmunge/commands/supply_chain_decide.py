@@ -155,6 +155,8 @@ def run_verb(verb: str, args: list[str]) -> NoReturn:
     from boxmunge.api.principal import Principal
     from boxmunge.paths import BoxPaths
     params = DECISION_VERBS[verb].params(verb, args)
+    # The deploy shell's caller is the operator, an agent using the deploy key
+    # included: the agent principal exists on MCP only (run_decision_as_agent).
     principal = Principal.operator("supervisor" if running_as_root() else "ssh")
     command = " ".join(shlex.quote(a) for a in [COMMAND, verb, *args])
     sys.exit(run_decision(action_of(verb, args), params, BoxPaths(), principal, command))

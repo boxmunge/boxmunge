@@ -76,8 +76,10 @@ def parse_baseline(text: str) -> tuple[Publisher, ...]:
 
 
 def same_signer(a: Identity, b: Identity) -> bool:
-    """Whether two identities name the same signer: issuer and subject regexp."""
-    return (a.issuer, a.subject_regexp) == (b.issuer, b.subject_regexp)
+    """Whether two identities name the same signer: issuer, subject regexp
+    and source repository (a reusable workflow signs for every caller)."""
+    return (a.issuer, a.subject_regexp, a.source_repository) == \
+        (b.issuer, b.subject_regexp, b.source_repository)
 
 
 def _load_baseline() -> tuple[Publisher, ...]:

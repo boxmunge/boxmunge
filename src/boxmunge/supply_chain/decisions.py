@@ -92,7 +92,7 @@ def attestation_problem(text: object) -> str | None:
 NAME_MAX = 100
 _FIELDS = ("id", "kind", "project", "service", "repository", "digest", "identity",
            "reason", "attestation", "actor", "created_at", "name")
-_IDENTITY_FIELDS = ("issuer", "subject_regexp", "match_prefix")
+_IDENTITY_FIELDS = ("issuer", "subject_regexp", "match_prefix", "source_repository")
 
 
 @dataclass(frozen=True)

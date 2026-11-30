@@ -18,9 +18,11 @@ TL;DR for agents:
 
 In the manifest's `security:` block, project level:
 
-- `cooldown_hours`: 0-72, default 24 (the host default is in `boxmunge.yml`).
-  `0` turns the cooldown off: `cooldown`-tier services become `untrusted`;
-  `verified` and `pinned` ones keep their tier.
+- `cooldown_hours`: 0-72, default the host's (24 unless `boxmunge.yml` says
+  otherwise). A project may only lengthen the host's cooldown: a value below it
+  is refused at deploy, naming both. Shortening it, or `0` (off: `cooldown`-tier
+  services become `untrusted`; `verified` and `pinned` ones keep their tier), is
+  the operator's, in `boxmunge.yml`.
 - `update_stance`: `auto` (default) or `manual`. `manual` holds every registry
   service and build base: a registry service's soaked digest waits for
   `supply-chain approve`, a base's for a redeploy.
@@ -56,7 +58,8 @@ Docker publishes no signing identity for them. That is expected.
 ## Decisions
 
 `supply-chain [<project>] [--json]` shows each service's tier, approved digest
-and soak state (`soaking`, `soaked`, `pending`).
+and soak state (`soaking`, `soaked`, `pending`, or `moved_on`: the tag moved on
+before a digest finished its cooldown, so nothing applies).
 
 | Command | Who | What |
 |---|---|---|

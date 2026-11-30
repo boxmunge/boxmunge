@@ -49,7 +49,7 @@ def test_decision_roundtrip_and_attestation_rule(paths) -> None:
     assert doc["version"] == 1
     assert doc["decisions"][1]["identity"] == {
         "issuer": IDENTITY.issuer, "subject_regexp": IDENTITY.subject_regexp,
-        "match_prefix": IDENTITY.match_prefix}
+        "match_prefix": IDENTITY.match_prefix, "source_repository": None}
     assert doc["decisions"][0]["created_at"] == "2026-12-01T03:10:00Z"
     assert paths.supply_chain_decisions(None).name == ".host.json"
     with pytest.raises(ValueError, match="attestation"):

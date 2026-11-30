@@ -934,9 +934,9 @@ cooldown. For each target it:
    reached, is rate-limited or answers anything but a digest, that target fails with
    `probe_failed: <the registry's error>`: nothing is pulled, recorded or recreated, the other
    targets carry on, and `last_status` in `state/container-updates/<target>.json` says `failed`.
-3. records each digest it sees with the time this box first saw it, in the target's ledger
-   (`state/supply-chain/ledger/<target>.json`). That time is the cooldown's clock: no publisher
-   timestamp is trusted.
+3. records each digest it sees with the times this box first and last saw the tag name it, in
+   the target's ledger (`state/supply-chain/ledger/<target>.json`). The first time is the
+   cooldown's clock: no publisher timestamp is trusted.
 4. identifies a service not yet identified (no approved digest) by pulling the digest its tag
    names and comparing image IDs with the running container: the same image is approved
    (`how: grandfather`) and the overlay is written again to run it by digest; another image only
@@ -946,7 +946,17 @@ cooldown. For each target it:
 5. applies a digest once `security.cooldown_hours` have passed since it was first seen (less one
    hour of slack, so the next nightly run applies it rather than the one after: with the nightly
    timer a new digest lands 24 to 48 hours after its publisher pushed it at the default of 24).
-   The newest digest that has soaked is applied, even when a newer one is still waiting. A new
+   The newest digest that has soaked is applied, even when a newer one is still waiting, but
+   only one that stayed published: the box saw its tag still name it at or after the end of its
+   cooldown (the tag still names it, or a later run saw it past the window). A digest the tag
+   stopped naming earlier (pointed there around one run and moved away, or served that way to
+   this box alone) is never applied. Nor is any digest of a tag that names a new digest every
+   night: none is seen through its cooldown. Either way the push line says "the tag moved on
+   before <digest> finished its cooldown; nothing applied", once per digest (the run after its
+   cooldown would have ended; never when the tag is back on the approved digest), and the
+   service's soak state is `moved_on` while no newer digest the tag names is soaking. To take such a tag's digests: trust the publisher's signature (a verified digest
+   applies the night it is seen), pin the service and `approve` a digest, or follow a less
+   volatile tag. A new
    digest whose publisher the box trusts for that image (see "Trusting a publisher" below) is
    checked with cosign first: when its signature verifies it is applied the same night
    (`how: verified`) and the service's tier is `verified`. When the check fails (an unsigned
@@ -999,17 +1009,30 @@ target's plan and pulls, records and recreates nothing (a service not yet identi
 pulled to identify it), also for a target the probe or drift blocks. A paused project gets the
 same plan in the log; it is not in the nightly push, which lists only what the real run saw.
 
-To change the cooldown, set `security: {cooldown_hours: <hours>}` in `boxmunge.yml` for the host,
-or `security.cooldown_hours` in a project's manifest, which wins. It is a whole number from 0 to
-72. `0` turns the cooldown off: the newest digest seen is applied the same night, and the tier of
-every service it would have protected shows `untrusted`. Above 72 is refused: past about three
+To change the cooldown, set `security: {cooldown_hours: <hours>}` in `boxmunge.yml` for the host.
+A project's manifest may set `security.cooldown_hours` only to lengthen it: the longer of the two
+applies. Shortening it, or turning it off, is the operator's, in `boxmunge.yml`. A deploy, stage
+or promote refuses a manifest value below the host's, naming both, and `validate` reports it. A
+release installed before 0.12 with a lower value keeps the host's cooldown, and `status` and
+`supply-chain` print a WARNING that the project's value is ignored. It is a whole number from 0 to
+72. `0` in `boxmunge.yml` turns the cooldown off for every project that does not set a longer one:
+the newest digest seen is applied the same night, and the tier of every service it would have
+protected shows `untrusted`. Above 72 is refused: past about three
 days, waiting costs more than it protects (SECURITY.md#cooldown). The cooldown holds only
 unattended changes: `prod-deploy`, `stage` and `promote` run the images they name at once.
 
 ### When a base image moves
 
-A build service's registry bases (each `FROM` a deploy pinned, recorded in the project's ledger
-under `bases`) are judged by the same nightly run, for every project it updated that ran to its
+A build service's registry bases (each registry image its build uses that a deploy pinned,
+recorded in the project's ledger under `bases`) are judged by the same nightly run. They are its
+`FROM` images, the images a `COPY --from=`, `ADD --from=` or `RUN --mount=...,from=` names (not a
+stage or the build's own context; pinned, like a `FROM`, by a BuildKit named context of that
+ref; the Dockerfile's own `ONBUILD` triggers included, though not those inside a pulled base
+image's config, which the box cannot see; a `--from` holding `$` is not tracked, as BuildKit does
+not expand it), and its BuildKit frontend (`# syntax=<ref>` at the top of the Dockerfile, or
+`build.args.BUILDKIT_SYNTAX`; pinned as `BUILDKIT_SYNTAX: <repository>@<digest>` in the overlay,
+and always resolved from its registry, never from the local image store, as BuildKit does). They
+are judged for every project it updated that ran to its
 end (a build-only project too), after the project's registry services and before its nightly
 autofix: each tracked base's tag is asked for its digest (no pull), a new digest is recorded
 with when this box first saw it, and it waits out `security.cooldown_hours` like a registry
@@ -1028,8 +1051,8 @@ its project directory, a git project's installed commit SHA (never its ref, whic
 newer commit). The rebuild pulls nothing by tag: each tracked base is built on the digest the
 cooldown passed, every other tracked base on its approved digest, and an untracked base only
 from this box's local image store, as its release was built. An untracked base the store does
-not have, or one the box cannot check (an `ARG` with no value, a remote context), refuses the
-rebuild: run the redeploy command the push names. The rebuild skips the DNS preflight (it
+not have, an untracked frontend, or one the box cannot check (an `ARG` with no value, a remote
+context), refuses the rebuild, naming it: run the redeploy command the push names. The rebuild skips the DNS preflight (it
 changes no host, so a resolver blip cannot fail a digest). No new rebuild starts once the
 nightly autofix window has closed; the next night picks it up. Like any deploy, every rebuild
 takes the release's pre-deploy data snapshot (when the project has backups configured; a git
@@ -1083,6 +1106,7 @@ supply-chain myapp --json            # the supply_chain.project result (no proje
 ```
 
 Each service line gives its tier (see "Protection tiers" above), approved digest, soak state
+(`moved_on` included, see above)
 (soaking with when its cooldown clears, soaked, or pending a decision), a digest that failed to
 apply, and why. A target whose records cannot be read is named in an `ERROR:` line and the view
 exits 1; the others are still shown.
@@ -1138,14 +1162,18 @@ service `untrusted` until a later approval replaces the one they made.
 cooldown, the same night; on a held service (a pin, or the manual update stance) it is pending
 for `approve` instead, as any digest is. A trust names the publisher, its keyless signing identity (the OIDC `--issuer`, a
 `--subject-regexp` anchored `^...$`, in RE2 syntax) and the images it may vouch for
-(`--match-prefix`: a repository prefix ending in `/`, or one full repository). The project form
+(`--match-prefix`: a repository prefix ending in `/`, or one full repository) and, at the GitHub
+Actions issuer, the repository whose workflow signs (`--source-repository owner/name`, checked by
+cosign against the certificate: a reusable workflow's subject is the shared workflow file, the
+same for every repository that calls it). The project form
 runs in the deploy shell and as the MCP tool `supply_chain_trust`; an agent may make it, with the
 written attestation agent-help rules ("Trusting a publisher") asks for:
 
 ```
 supply-chain trust myapp Example --issuer https://token.actions.githubusercontent.com \
     --subject-regexp '^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/[^/@]+$' \
-    --match-prefix ghcr.io/example/ --reason "the app's own images" \
+    --match-prefix ghcr.io/example/ --source-repository example/app \
+    --reason "the app's own images" \
     --attestation "what was checked, and where (URLs)"
 supply-chain untrust myapp <decision id>
 ```
@@ -1153,7 +1181,7 @@ supply-chain untrust myapp <decision id>
 A project trust names one exact signer: the issuer is one literal URL, and the subject regexp is
 either the literal identity with its metacharacters escaped, or a workflow identity up to
 `@refs/tags/` followed by exactly `[^/@]+`; anything broader (`^.*$`, `.+`, an alternation) is
-refused. The attestation is one line, 40 to 2000 characters, with at least one `https://` URL.
+refused, as is a trust at the GitHub Actions issuer without `--source-repository`. The attestation is one line, 40 to 2000 characters, with at least one `https://` URL.
 `trust` first verifies, with cosign, the digest of every service of the project whose image is
 under `--match-prefix`: its approved digest, or the newest one seen when it is not yet
 identified. It is refused when the identity covers none of the project's images, when any
@@ -1161,7 +1189,8 @@ verification fails (cosign's own words are shown), and when the project already 
 identity. Only then is the decision recorded, with the attestation; each approved digest it
 verified shows `verified` at once. It prints the decision id and the `untrust` command. The
 "Publisher trust changed" push tells you, once, of every project trust and untrust not yet told (a trust then
-untrust before the night shows both): who made it, the identity, the first 300 characters of
+untrust before the night shows both): who made it, the identity, the images it vouches for
+(`--match-prefix`), the first 300 characters of
 the attestation, and the command that undoes it. These wait in
 `state/supply-chain/notices/<project>.json` until a push carrying them is delivered. Every
 real `container-update` run sends them, with container updates on or off (not a dry run, and
@@ -1177,7 +1206,8 @@ cooldown again. Refused for an unknown id, it lists the project's trusts with th
 The host-wide forms are the operator's only (the deploy shell refuses any `--host`, and they are
 not MCP tools). `trust --host` verifies every approved image on the box the identity covers, and
 is refused when there is none; it takes no `--attestation`, as the decision is your own, and
-its subject regexp need only be anchored `^...$` (RE2).
+its subject regexp need only be anchored `^...$` (RE2), and `--source-repository` is optional
+(recorded and checked when given).
 
 ```
 sudo boxmunge-server supply-chain trust --host Example --issuer ... --subject-regexp ... \
@@ -2546,7 +2576,7 @@ unless `health` also ran past its budget before the upgrade.
 | `security-profiles` | a service runs with `profile: off` | review the reason in its manifest |
 | `service-users` | a deployed project's services have no recorded user yet (its next deploy decides them, and refuses an undeclared root registry image) | `doctor` lists the lines to add; see [Service Users After an Upgrade](#service-users-after-an-upgrade) |
 | `registry` | a registered project's directory is gone but its deploy, scan or health state is not (a removal that did not finish); a name never deployed is ok | the supervisor user runs `sudo boxmunge-server project-forget <project>` |
-| `sshd-hardening`, `sshd-deploy-env` | `00-boxmunge.conf` is missing or changed, or `sshd -T` shows a later setting widening what deploy accepts (error; `sshd-deploy-env` needs root); `sshd -T` itself fails or times out (warning) | the supervisor user re-runs the installer, or removes the widening setting; `sudo sshd -t` names a config error |
+| `sshd-hardening`, `sshd-deploy-env` | `00-boxmunge.conf` is missing or changed, or `sshd -T` shows a later setting widening what deploy accepts, or deploy's sessions not forced through the restricted shell (error; `sshd-deploy-env` needs root); `sshd -T` itself fails or times out (warning) | the supervisor user re-runs the installer, or removes the widening setting; `sudo sshd -t` names a config error |
 | `operational-log` | the active log file's first line is not a log entry, which stops all logging | move the file aside (see [Reading Logs](#reading-logs)) |
 | `audit-log` | `logs/audit.jsonl` is missing, a link or not a plain file, or has lost its append-only attribute on a host that supports it (error: every audited call is refused, or the log can be rewritten); on a host recorded as unable to set the attribute, a warning naming the reason; while the monthly rotation has the log moved aside, a warning (`rotation in progress`) | the supervisor user runs `sudo boxmunge-server _audit-seal`; see [The action audit log](#the-action-audit-log) |
 | `jobs-runner` | the job runner's path unit, `boxmunge-jobs.path`, is not active, so no queued job starts (error: install enables it). The detail gives its result; `unit-start-limit-hit` means the runner failed to start 20 times in 10 minutes and systemd stopped starting it. A warning when a job has been queued for more than 10 minutes without starting, or a record in `state/jobs/queue/` cannot be read | the supervisor user runs `sudo systemctl reset-failed boxmunge-jobs.path boxmunge-jobs.service && sudo systemctl start boxmunge-jobs.path`, then `journalctl -u boxmunge-jobs.service` says why the runner failed |

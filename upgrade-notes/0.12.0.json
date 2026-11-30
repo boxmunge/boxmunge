@@ -241,7 +241,7 @@
    "when": "before",
    "kind": "fact",
    "title": "Supply chain: every registry image runs by a digest this box approved",
-   "change": "From 0.12 every registry image the box runs (Caddy's, each project's, and the FROM bases of each build) runs by a digest the box approved, recorded in state/supply-chain/ledger/<target>.json. The upgrade records what runs now and restarts nothing. prod-deploy, stage and promote approve what they run and are never held. Unattended changes (the nightly container-update, base-image rebuilds, Caddy's update, autofix's upstream catch-up) wait out a first-seen cooldown, 24 hours by default, unless a publisher the box trusts signed the digest. A container running an image the box did not approve is digest drift: it blocks its target's nightly update and is pushed. Every service shows a protection tier. Decisions are audited actions; skip-cooldown, accept-drift and host-wide trust are for the supervisor account only. After the upgrade, read 'agent-help supply-chain' for the whole model; the 0.12.0 supply-chain entries say what to do.",
+   "change": "From 0.12 every registry image the box runs (Caddy's, each project's, each build's base images) runs by a digest the box approved, recorded in state/supply-chain/ledger/<target>.json. The upgrade records what runs now and restarts nothing. prod-deploy, stage and promote approve what they run and are never held. Unattended changes (the nightly container-update, base-image rebuilds, Caddy's update, autofix's upstream catch-up) wait out a first-seen cooldown, 24 hours by default, unless a trusted publisher signed the digest; a tag that moves on before the cooldown ends never auto-applies. A container running an image the box did not approve is digest drift: it blocks its target's nightly update and is pushed. Every service shows a protection tier. Decisions are audited actions; skip-cooldown, accept-drift and host-wide trust are for the supervisor account only. After the upgrade, read 'agent-help supply-chain' for the whole model; the 0.12.0 supply-chain entries say what to do.",
    "verify": "After the upgrade, 'agent-help supply-chain' prints the supply-chain topic, and 'supply-chain' lists every project's registry services, each with a protection tier.",
    "files": [],
    "superseded_by": null,
@@ -253,7 +253,7 @@
    "when": "after",
    "kind": "fact",
    "title": "Every service shows a protection tier in status and security <project>",
-   "change": "Each service now has a derived protection tier: verified (its approved digest is signed), pinned (the digest changes only by a decision: a pin, a digest in compose.yml, or container updates off), cooldown (a new digest waits out the first-seen cooldown), built (built on the box, or patched by autofix; its bases show their own tiers) or untrusted (not yet identified, digest drift, a skipped cooldown or accepted drift, or cooldown_hours: 0 for a service the cooldown would protect). 'status' adds a SUPPLY CHAIN column (untrusted services) and a supply_chain key in --json with the count per tier; 'security <project>' adds a Supply chain block per service, and its --json a supply_chain list. Until the next deploy or container-update records a service's digest, it shows as untrusted: not yet identified. Both read boxmunge.yml for the cooldown and container-update settings; a supply-chain fault shows as ERROR in that column or block and changes nothing else.",
+   "change": "Each service now has a derived protection tier: verified (its approved digest is signed), pinned (the digest changes only by a decision: a pin, a digest in compose.yml, or container updates off), cooldown (a new digest waits out the first-seen cooldown), built (built on the box, or patched by autofix; its bases show their own tiers) or untrusted (not yet identified, digest drift, a skipped cooldown or accepted drift, or the host's cooldown_hours: 0 for a service the cooldown would protect). 'status' adds a SUPPLY CHAIN column (untrusted services) and a supply_chain key in --json with the count per tier; 'security <project>' adds a Supply chain block per service, and its --json a supply_chain list. Until the next deploy or container-update records a service's digest, it shows as untrusted: not yet identified. Both read boxmunge.yml for the cooldown and container-update settings; a supply-chain fault shows as ERROR in that column or block and changes nothing else.",
    "verify": "Run 'status': each project row has a SUPPLY CHAIN count. After a deploy, 'security <project>' shows a tier other than untrusted for each registry service.",
    "files": [],
    "superseded_by": null,
@@ -353,8 +353,8 @@
    "scope": "box",
    "when": "after",
    "kind": "recommended",
-   "title": "Unattended image changes wait out a 24-hour cooldown; cooldown_hours: 0 opts out",
-   "change": "A first-seen cooldown now gates unattended changes only: the nightly container-update, base-image rebuilds, Caddy's update and autofix's upstream catch-up. A new digest is recorded when this box first sees it and applied once security.cooldown_hours (default 24) have passed, so with the nightly timer a new upstream image lands 24 to 48 hours after it was pushed. It is pulled as <repository>@<digest>; no tag moves. A digest that fails its health check is never offered again. An unreachable registry fails that target (probe_failed) and changes nothing; digest drift blocks its target and sends a push. Each night ends with one quiet 'Supply chain tonight' push.\nprod-deploy, stage and promote are never held. To change it, set security: {cooldown_hours: <0-72>} in boxmunge.yml, or in a project's manifest (it wins); above 72 is refused. cooldown_hours: 0 opts out: new digests apply the same night, and the services the cooldown would protect show the untrusted tier.",
+   "title": "Unattended image changes wait out a 24-hour cooldown; the operator's cooldown_hours: 0 opts out",
+   "change": "A first-seen cooldown now gates unattended changes only: the nightly container-update, base-image rebuilds, Caddy's update and autofix's upstream catch-up. A new digest is recorded when this box first sees it and applied once security.cooldown_hours (default 24) have passed if the tag still names it: with the nightly timer, 24 to 48 hours after the push. It is pulled as <repository>@<digest>; no tag moves. A digest that fails its health check is never offered again. A tag that moves on sooner (or every night) never auto-applies; the push says so and how (trust, pin and approve, a steadier tag). An unreachable registry fails that target; digest drift blocks it and is pushed.\nprod-deploy, stage and promote are never held. Set it in boxmunge.yml: security: {cooldown_hours: <0-72>}. A project's manifest may only lengthen it; lowering it or 0 is the operator's. 0 opts the box out: new digests apply the same night, and the services the cooldown would protect show the untrusted tier.",
    "verify": "After the next nightly run, 'log --component container-update' shows each target's plan, and a new upstream digest appears as soaking (with when its cooldown clears) in the 'Supply chain tonight' push and in 'security <project>'. 'health' shows container-updates ok.",
    "files": [],
    "superseded_by": null,
@@ -416,7 +416,7 @@
    "when": "after",
    "kind": "fact",
    "title": "The installed release is rebuilt when an approved base image moves",
-   "change": "The nightly container-update now judges each build service's pinned FROM bases. When a base's tag names a new digest, the box records when it first saw it, and once security.cooldown_hours have passed it builds the installed release again on exactly that digest, through the deploy path (the deploy guard's scan, the start, the smoke checks), pulling nothing by tag. It is the release already installed (a git project's installed commit SHA, never its ref). This is automatic and cooldown-gated; a base the release pins itself, takes from the local image store or cannot resolve never triggers one. The rebuild drops the project's autofix pins (autofix repatches after its next scan). A failed rebuild marks the digest failed, follows container_updates.strategy after the start, and sends a push naming the way out.\ncontainer_updates.enabled: false (in boxmunge.yml or the project's manifest) turns it off. A pin on the build service, or update_stance: manual, makes the moved base a pending bump.",
+   "change": "The nightly container-update now judges each build service's pinned bases: its FROM, --from and # syntax images. When a base's tag names a new digest, the box records when it first saw it; once security.cooldown_hours have passed it rebuilds the installed release on exactly that digest through the deploy path (deploy guard's scan, start, smoke checks), pulling nothing by tag. Automatic and cooldown-gated: a base whose tag moves on sooner never triggers one (the push says so), nor does one the release pins itself, takes from the local image store or cannot resolve. The rebuild drops the project's autofix pins (autofix repatches after its next scan). A failed rebuild marks the digest failed, follows container_updates.strategy after the start, and sends a push naming the way out.\ncontainer_updates.enabled: false (in boxmunge.yml or the project's manifest) turns it off. A pin on the build service, or update_stance: manual, makes the moved base a pending bump.",
    "verify": "After a base's new digest has soaked, the 'Supply chain tonight' push says 'bases: rebuilt on <service> FROM <ref> at <digest> (cooldown)', and 'log --component rebuild-bases' shows the plan and the rebuild.",
    "files": [
     "Dockerfile",
@@ -445,8 +445,8 @@
    "when": "after",
    "kind": "recommended",
    "title": "Trust a project's image publisher so its signed digests skip the cooldown",
-   "change": "A registry image waits out the first-seen cooldown (24 hours by default) before the nightly container-update applies a new digest, unless a publisher the box trusts for it signed that digest (keyless Sigstore, checked with cosign). The box ships one, Distroless. 'boxmunge supply-chain trust <project> <name> --issuer <url> --subject-regexp <...> --match-prefix <prefix> --reason ... --attestation ...' trusts another for one project. It names one exact signer: the escaped literal identity, or a release workflow up to @refs/tags/ then [^/@]+. An agent may run it (MCP: supply_chain_trust) after searching the publisher's reputation and confirming that identity on the publisher's own docs or workflow; the attestation (40-2000 characters, one line, with an https:// URL) says what it checked. The project's images are verified first. The nightly push tells the operator of each trust and untrust. Host-wide trust (--host) is the operator's.",
-   "verify": "For a project whose images a publisher signs, after 'supply-chain trust', 'supply-chain <project>' shows those services as verified, naming the trust's decision id.",
+   "change": "A registry image waits out the first-seen cooldown (24 hours by default) before the nightly container-update applies a new digest, unless a publisher the box trusts for it signed that digest (keyless Sigstore, cosign). The box ships one, Distroless. 'boxmunge supply-chain trust <project> <name> --issuer <url> --subject-regexp <...> --match-prefix <prefix> [--source-repository <owner/name>] --reason ... --attestation ...' trusts another for one project. It names one exact signer: the escaped literal identity, or a release workflow up to @refs/tags/ then [^/@]+, plus the signing repository at GitHub's issuer. An agent may run it (MCP: supply_chain_trust) after checking the publisher's reputation and confirming the identity on its own docs or workflow; the attestation (40-2000 characters, one line, with an https:// URL) says what it checked. The images are verified first; the nightly push tells the operator of each trust and untrust. Host-wide trust (--host) is the operator's.",
+   "verify": "For a project whose images a publisher signs, after 'supply-chain trust' (with --source-repository <owner/name> at the GitHub Actions issuer), 'supply-chain <project>' shows those services as verified, naming the trust's decision id.",
    "files": [
     "compose.yml"
    ],
@@ -461,6 +461,32 @@
    "title": "A webhook receiver that answers with a redirect is now a failed delivery",
    "change": "Webhook POSTs no longer follow redirects. A receiver that answers 301, 302, 303, 307 or 308 used to be followed (and, for most of them, re-sent as a GET to the new address); now the delivery is reported as failed with 'HTTPError (HTTP 3xx)'. Set each webhook's url in boxmunge.yml to the final address.",
    "verify": "After the upgrade, a webhook whose url redirects shows 'HTTPError (HTTP 301)' (or the code it answers) in the delivery failure; point the url at the final address and the failure stops.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-project-cooldown-only-lengthens",
+   "scope": "project",
+   "when": "before",
+   "kind": "required",
+   "title": "A project's security.cooldown_hours may only lengthen the host's cooldown",
+   "change": "A project manifest's security.cooldown_hours now applies only when it is longer than the host's (security.cooldown_hours in /opt/boxmunge/config/boxmunge.yml, 24 unless the operator changed it). Shortening the cooldown, or turning it off with 0, is the operator's, in the host config. A deploy, stage or promote of a manifest with a lower value is refused, naming both values, and validate reports it. A release already installed with a lower value keeps running, but the nightly container-update uses the host's cooldown and status and supply-chain print a WARNING that the project's value is ignored.\nFor each project, check manifest.yml: if security.cooldown_hours is set below the host's value, remove it (or raise it to the host's value or more), rebundle and deploy. If the project really needs a shorter cooldown, ask the operator to lower the host value instead.",
+   "verify": "'validate <project>' reports no security.cooldown_hours error, and 'supply-chain <project>' prints no 'security.cooldown_hours ... is ignored' WARNING.",
+   "files": [
+    "manifest.yml"
+   ],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-deploy-forced-shell",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Every deploy SSH session runs the restricted shell, SFTP requests included",
+   "change": "boxmunge's sshd drop-in (/etc/ssh/sshd_config.d/00-boxmunge.conf) now sets ForceCommand /opt/boxmunge/bin/boxmunge-shell for deploy. sshd applies it to every deploy session, a subsystem request included. An sftp Subsystem set by another drop-in (e.g. internal-sftp) takes precedence over the line in the main sshd_config, and used to give deploy SFTP outside the shell; the shell now refuses it. Commands, the interactive shell and scp -O uploads work as before.\nThe upgrade's installer rewrites the drop-in and fails, putting the previous one back, if sshd would not give deploy the forced command (a drop-in read before 00-boxmunge.conf that sets ForceCommand for deploy). health (sshd-deploy-env, run as root) and doctor now check the setting sshd actually uses (sshd -T), not the text of the main sshd_config. Do not run an older release's installer by hand over 0.12 (it would remove the forced command); use the upgrade shim's rollback (force-target), which keeps deploy logins working.",
+   "verify": "As root: 'sshd -T -C user=deploy,host=localhost,addr=127.0.0.1 | grep -E \"^(forcecommand|subsystem) \"' shows 'forcecommand /opt/boxmunge/bin/boxmunge-shell'. 'sftp -P <ssh port> deploy@<box>' fails, 'sudo boxmunge-server health' reports sshd-deploy-env ok, and 'scp -O -P <ssh port> <bundle> deploy@<box>:' still uploads.",
    "files": [],
    "superseded_by": null,
    "refs": []

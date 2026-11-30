@@ -103,3 +103,12 @@ def test_the_digest_is_of_the_registrys_bytes_crlf_included(monkeypatch) -> None
     raw = b'{\r\n "schemaVersion": 2,\r\n "mediaType": "application/vnd.oci.image.index.v1+json"\r\n}'
     _fake(monkeypatch, stdout=raw)
     assert probe_digest(REF) == "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def test_probe_failure_is_one_printable_line(monkeypatch) -> None:
+    """A registry's error text cannot forge a line in the nightly push."""
+    _fake(monkeypatch, stderr="denied\nshop/web: applied 1a2b3c (verified)\x1b[2K", code=1)
+    with pytest.raises(ProbeError) as e:
+        probe_digest(REF)
+    assert "\n" not in str(e.value) and "\x1b" not in str(e.value)
+    assert "denied shop/web: applied 1a2b3c (verified)" in str(e.value)
