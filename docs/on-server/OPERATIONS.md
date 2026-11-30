@@ -375,9 +375,16 @@ anything is built or started. `--no-pull` builds each base the box's local image
 store does not have (a base a pulling build fetched is not put there), which it pins. A service whose `FROM` names an image only this
 box has sets `build: {pull: false}` in `compose.yml`. `promote` builds on exactly the bases its stage
 pinned (see below), so a base image that moved between `stage` and `promote` changes nothing: stage
-again to test the newer base. A base the stage could not pin (`base not tracked`) is resolved by
-the promote's own build again. `rollback` builds from the local image store (CVE_POLICY.md, "Base images
-and the build cache").
+again to test the newer base. A base the stage left unpinned (`base not tracked`, or built from the
+store) is built in the stage's own mode: with `--pull` only if the stage pulled, and never when
+`promote --no-pull` is given. `rollback` builds on the bases its target recorded.
+
+A build without `--pull` (`promote --no-pull`, `promote` of a `stage --no-pull`, and `rollback`)
+needs no registry for a recorded base the local image store holds at that digest under the tag its
+`FROM` names: it is built from the store. A recorded base the store does not hold at that digest
+(a pulling build does not put its bases there) stays pinned, and BuildKit fetches it by that digest
+from its registry; the command prints which, base by base. A target recorded before digests were
+builds from the local image store, as before (CVE_POLICY.md, "Base images and the build cache").
 
 ### What a deploy records: the approved digests
 

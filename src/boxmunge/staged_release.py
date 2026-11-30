@@ -43,6 +43,7 @@ PROMOTED = "staged.promoted"
 STAGING_BASE = "compose.staging-base.yml"
 STAGING_OVERLAY = "compose.boxmunge-staging.yml"
 SLOT_DIGESTS = "image-digests.json"
+SLOT_DIGESTS_VERSION = 1
 META_VERSION = 1
 KINDS = ("bundle", "git")
 STATES = ("starting", "ready", "retired")
@@ -141,21 +142,41 @@ def load_slot(paths: BoxPaths, project: str) -> StagedRelease | None:
     return meta
 
 
-def write_slot_digests(slot: Path, rd: ReleaseDigests) -> None:
-    """Record the digests staging runs, beside ``meta.json``."""
+@dataclass(frozen=True)
+class SlotDigests:
+    """What staging ran: its digests, and whether its build pulled (the
+    mode promote builds what the stage left unpinned in)."""
+    digests: ReleaseDigests
+    pull: bool
+
+
+def write_slot_digests(slot: Path, staged: SlotDigests) -> None:
+    """Record what staging runs beside ``meta.json``, then read it back:
+    StateError unless the file holds exactly `staged`."""
     # Imported here: release_digests reads release targets, which import this module.
     from boxmunge.supply_chain.release_record import digests_doc
-    atomic_write_text(slot / SLOT_DIGESTS, json.dumps(digests_doc(rd), indent=1) + "\n",
-                      mode=0o644)
+    doc = {"version": SLOT_DIGESTS_VERSION, "pull": staged.pull,
+           "digests": digests_doc(staged.digests)}
+    atomic_write_text(slot / SLOT_DIGESTS, json.dumps(doc, indent=1) + "\n", mode=0o644)
+    if load_slot_digests(slot) != staged:
+        raise StateError(f"{slot / SLOT_DIGESTS} does not hold the digests staging runs "
+                         f"after it was written")
 
 
-def load_slot_digests(slot: Path) -> ReleaseDigests:
-    """The digests staging ran. A slot staged by this boxmunge always has
-    them, so a missing or unreadable record is StateError naming it."""
+def load_slot_digests(slot: Path) -> SlotDigests:
+    """What staging ran. A slot staged by this boxmunge always records it,
+    so a missing or unreadable record is StateError naming it."""
     from boxmunge.supply_chain.release_record import parse_digests
     path = slot / SLOT_DIGESTS
     try:
-        return parse_digests(json.loads(read_text_nofollow(path)))
+        doc = json.loads(read_text_nofollow(path))
+        if not isinstance(doc, dict) or set(doc) != {"version", "pull", "digests"}:
+            raise ValueError(f"expected exactly version, pull and digests, got {doc!r}")
+        if type(doc["version"]) is not int or doc["version"] != SLOT_DIGESTS_VERSION:
+            raise ValueError(f"version {doc['version']!r}, expected {SLOT_DIGESTS_VERSION}")
+        if type(doc["pull"]) is not bool:
+            raise ValueError(f"pull {doc['pull']!r} is not true or false")
+        return SlotDigests(parse_digests(doc["digests"]), doc["pull"])
     except FileNotFoundError as e:
         raise StateError(f"{path} is missing: the slot does not record the image "
                          f"digests staging ran") from e

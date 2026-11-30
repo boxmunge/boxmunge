@@ -72,9 +72,16 @@ def held_back(paths: BoxPaths, project: str) -> frozenset[str]:
     return frozenset(services)
 
 
-def clear(paths: BoxPaths, project: str) -> None:
+def clear(paths: BoxPaths, project: str, services: frozenset[str]) -> None:
+    """The held-back `services` were decided: only the rest stay held back
+    (a release run from its recorded digests decides none of them)."""
     path = paths.project_user_drift(project)
-    if os.path.lexists(path):
+    if not os.path.lexists(path):
+        return
+    left = held_back(paths, project) - services
+    if left:
+        atomic_write_text(path, json.dumps({"services": sorted(left)}) + "\n")
+    else:
         path.unlink()
 
 

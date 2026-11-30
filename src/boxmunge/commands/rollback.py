@@ -51,15 +51,17 @@ from boxmunge.release import (
 )
 from boxmunge.release_keep import ensure_kept_pairing
 from boxmunge.release_target import DeployRefused
+from boxmunge.run_as import RunAsError
 from boxmunge.release_txn import (
     InstallTxn, advance, close_txn, load_txn, open_txn, stale_reason, start_refusal,
     supersede_txn,
 )
 from boxmunge.staged_release import sweep_debris
 from boxmunge.staging_isolation import StagingIsolationError, check_install_isolation
-from boxmunge.state import read_state
+from boxmunge.state import StateError, read_state
+from boxmunge.supply_chain.ledger import read_ledger
 from boxmunge.supply_chain.release_digests import ReleaseDigests
-from boxmunge.supply_chain.release_record import history_digests
+from boxmunge.supply_chain.release_record import as_running, history_digests
 
 
 class RollbackUnavailable(Exception):
@@ -113,7 +115,14 @@ def recorded_digests(paths: BoxPaths, project_name: str, ref: str) -> ReleaseDig
     record that cannot be read."""
     path = paths.project_deploy_state(project_name)
     try:
-        return history_digests(read_state(path), ref)
+        state = read_state(path)
+        recorded = history_digests(state, ref)
+        if recorded is not None and state.get("current_ref") == ref:
+            # The live release an open install replaces: what it runs now.
+            recorded = as_running(recorded, read_ledger(paths, project_name))
+        return recorded
+    except StateError as e:
+        raise RollbackUnavailable(str(e)) from e
     except ValueError as e:
         raise RollbackUnavailable(f"the image digests {path} records for {ref} cannot be "
                                   f"read: {e}") from e
@@ -403,7 +412,7 @@ def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
     except SecurityRegressionRefused as e:
         _guard_refused(project_name, paths, e)
         return None
-    except (ComposeRefused, DeployRefused, DockerError, OSError, ValueError) as e:
+    except (ComposeRefused, DeployRefused, DockerError, OSError, RunAsError, ValueError) as e:
         print(f"ERROR: {e}. Rerun 'rollback {project_name}' once the cause is fixed.",
               file=sys.stderr)
         return None

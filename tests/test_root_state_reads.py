@@ -201,10 +201,11 @@ _LEDGER = {"version": 1, "target": P, "bases": {}, "untracked": {}, "services": 
     "image_id": "sha256:" + "b" * 64,
     "seen": [{"digest": "sha256:" + "a" * 64, "first_seen": "2026-12-01T03:10:00Z"}],
     "last_failed": None, "verified": None}}}
-_SLOT_DIGESTS = {"version": 1, "bases": {}, "written": [], "untracked": {}, "unpinned": [],
-                 "local": [], "images": {"db": {
-                     "ref": "postgres:16-alpine", "repository": "docker.io/library/postgres",
-                     "digest": "sha256:" + "a" * 64, "image_id": "sha256:" + "b" * 64}}}
+_SLOT_DIGESTS = {"version": 1, "pull": True, "digests": {
+    "version": 1, "bases": {}, "written": [], "untracked": {}, "unpinned": [], "local": [],
+    "images": {"db": {
+        "ref": "postgres:16-alpine", "repository": "docker.io/library/postgres",
+        "digest": "sha256:" + "a" * 64, "image_id": "sha256:" + "b" * 64}}}}
 _DECISIONS = {"version": 1, "decisions": [{
     "id": JOB_ID, "kind": "pin", "project": P, "service": "db",
     "repository": "docker.io/library/postgres", "digest": "sha256:" + "a" * 64,

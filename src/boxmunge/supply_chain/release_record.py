@@ -5,9 +5,11 @@ Stage writes the digests staging ran into the slot (staged_release
 `image-digests.json`), and promote runs and approves exactly those: it
 never resolves again, so a tag that moved between the stage and the
 promote changes nothing. Every switch records its release's digests in
-the deploy state (`digests`), and the entry the next switch pushes to the
-history keeps them, so a rollback restores the digests its target ran,
-not what a shared tag names now.
+the deploy state (`digests`). The entry the next switch pushes to the
+history holds what the replaced release was running when it was
+replaced (as_running: the ledger's approvals then, the nightly gate's
+included), so a rollback restores the digests its target ran, not what
+a shared tag names now.
 
 The document is ReleaseDigests field for field. Every field is required;
 a document missing one, or with one out of shape, is corrupt (ValueError,
@@ -18,7 +20,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from boxmunge.supply_chain.ledger import Untracked
+from dataclasses import replace
+
+from boxmunge.supply_chain.ledger import Ledger, Untracked
 from boxmunge.supply_chain.refs import DIGEST_RE
 from boxmunge.supply_chain.release_digests import ReleaseDigests
 
@@ -94,6 +98,34 @@ def history_digests(state: Mapping[str, Any], ref: str) -> ReleaseDigests | None
         if isinstance(entry, Mapping) and entry.get("ref") == ref:
             return _recorded(entry.get("digests"))
     return None
+
+
+def as_running(rd: ReleaseDigests, ledger: Ledger) -> ReleaseDigests:
+    """`rd`, the digests a release was switched to, with what it runs now:
+    the `ledger`'s approval of each of its services and bases (an
+    unattended change since the switch moves them). ValueError when the
+    ledger does not approve one of them under the same repository: the
+    ledger is not this release's."""
+    images, ids = {}, {}
+    for service, (repository, _digest) in rd.images.items():
+        entry = ledger.services.get(service)
+        if entry is None or entry.approved is None or entry.repository != repository:
+            raise ValueError(f"the supply-chain ledger of {ledger.target} approves no "
+                             f"{repository} digest for service {service}, which the running "
+                             f"release runs")
+        images[service] = (repository, entry.approved.digest)
+        ids[service] = entry.image_id or rd.image_ids[service]
+    bases: dict[str, dict[str, tuple[str, str]]] = {}
+    for service, refs in rd.bases.items():
+        bases[service] = {}
+        for ref, (repository, _digest) in refs.items():
+            entry = ledger.bases.get(service, {}).get(ref)
+            if entry is None or entry.approved is None or entry.repository != repository:
+                raise ValueError(f"the supply-chain ledger of {ledger.target} approves no "
+                                 f"{repository} digest for base {ref} of service {service}, "
+                                 f"which the running release builds on")
+            bases[service][ref] = (repository, entry.approved.digest)
+    return replace(rd, images=images, bases=bases, image_ids=ids)
 
 
 def _recorded(doc: object) -> ReleaseDigests | None:

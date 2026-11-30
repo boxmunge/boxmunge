@@ -38,11 +38,10 @@ from boxmunge.release_txn import (
 )
 from boxmunge.release import live_ref
 from boxmunge.staged_release import (
-    SlotError, StagedRelease, has_slot, load_slot, load_slot_digests, promoted_debris,
-    release_dir, slot_dir, sweep_debris, update_meta,
+    SlotDigests, SlotError, StagedRelease, has_slot, load_slot, load_slot_digests,
+    promoted_debris, release_dir, slot_dir, sweep_debris, update_meta,
 )
 from boxmunge.state import StateError
-from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -81,10 +80,10 @@ def run_promote(project: str, paths: BoxPaths, dry_run: bool = False,
 def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
                    pull: bool = True) -> int:
     """The promote core. Caller holds the project lock; never takes it.
-    `pull`: build with --pull. A pulled base does not move the box's local
-    tag, so without it the build would use the base the box had before the
-    stage, not the one the stage pulled; with it, an unchanged base is a
-    cached build of what the stage tested."""
+    `pull`: False (--no-pull) builds without --pull even if the stage
+    pulled. The bases the stage pinned are its own either way (the slot's
+    record); only a base it left unpinned is built in the stage's pull
+    mode (_deploy)."""
     found = _eligibility(project, paths, dry_run)
     if isinstance(found, int):
         return found
@@ -194,7 +193,7 @@ def _finish_retired(project: str, paths: BoxPaths, found: _Promotion) -> int:
 
 
 def _verify_slot(project: str, paths: BoxPaths, found: _Promotion,
-                 ) -> tuple[dict[str, Any], ReleaseDigests] | int:
+                 ) -> tuple[dict[str, Any], SlotDigests] | int:
     """Step 2: the slot's release must pass this boxmunge's checks (upgrades
     do not migrate the slot), and the slot must record the digests staging
     ran. A resume skips check_installable: the
@@ -205,9 +204,12 @@ def _verify_slot(project: str, paths: BoxPaths, found: _Promotion,
     try:
         staged = load_slot_digests(slot_dir(paths, project))
     except StateError as e:
+        way_out = (f"stage the release again (`stage {project}`), then promote" if not
+                   found.resuming else f"the promote of {found.txn.ref} is open (phase "
+                   f"{found.txn.phase}) and cannot resume without it: "
+                   f"{options_text(project, found.txn, rerun=False)}")
         print(f"ERROR: Cannot promote '{project}': {e}. Promote runs exactly the images "
-              f"staging ran, so it needs that record: stage the release again "
-              f"(`stage {project}`), then promote.", file=sys.stderr)
+              f"staging ran, so it needs that record: {way_out}.", file=sys.stderr)
         log_error(COMPONENT, f"Promote refused: {e}", paths, project=project)
         return 1
     try:
@@ -239,10 +241,13 @@ def _require_commit(paths: BoxPaths, project: str, sha: str) -> None:
 
 
 def _deploy(project: str, paths: BoxPaths, meta: StagedRelease,
-            manifest: dict[str, Any], staged: ReleaseDigests, pull: bool) -> int:
+            manifest: dict[str, Any], staged: SlotDigests, pull: bool) -> int:
     """Step 3: the same install core as a deploy of that kind, over the
     slot's release (a git slot: its SHA, proved apart from staging with
-    the slot's own clone), running the `staged` digests."""
+    the slot's own clone), running the `staged` digests. A base the stage
+    left unpinned is built as the stage built it: with --pull only if the
+    stage pulled (and `pull`: the promote's --no-pull is kept)."""
+    pull = pull and staged.pull
     print(f"Promoting {project} ({meta.ref}) from staging to production...")
     release = release_dir(slot_dir(paths, project))
 
@@ -256,11 +261,11 @@ def _deploy(project: str, paths: BoxPaths, meta: StagedRelease,
         return deploy_git_locked(project, paths, GitDeploy(
             sha=meta.ref, source="staged", staged_id=meta.id, component=COMPONENT,
             pull=pull, candidate=release, on_installed=installed, on_switched=switched,
-            recorded=staged))
+            recorded=staged.digests))
     return deploy_tree_locked(project, paths, TreeDeploy(
         tree=release, ref=meta.ref, source="staged", staged_id=meta.id, manifest=manifest,
         component=COMPONENT, pull=pull, on_installed=installed, on_switched=switched,
-        recorded=staged))
+        recorded=staged.digests))
 
 
 def _retire(project: str, paths: BoxPaths, rc: int) -> None:

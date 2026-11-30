@@ -15,9 +15,10 @@ from boxmunge.pause import is_paused
 from boxmunge.paths import BoxPaths
 from boxmunge.probation import clear_probation_if_active
 from boxmunge.pending_snapshot import KEY as PENDING_SNAPSHOT, age, pending_for_live
-from boxmunge.state import read_state, write_state
+from boxmunge.state import StateError, read_state, write_state
+from boxmunge.supply_chain.ledger import read_ledger
 from boxmunge.supply_chain.release_digests import ReleaseDigests, record_release
-from boxmunge.supply_chain.release_record import digests_doc
+from boxmunge.supply_chain.release_record import as_running, digests_doc, parse_digests
 
 
 def record_deploy_state(
@@ -48,10 +49,15 @@ def record_deploy_state(
     with ``snapshot``, so history[0] names it.
 
     ``digests`` (the state's) records the digests this release runs
-    (supply_chain.release_record), and the history entry the next switch
-    pushes keeps them, so a rollback restores the digests its target ran,
-    not what a shared tag names by then. An entry whose replaced release is
-    not the recorded current one has none (null): what it ran is not known.
+    (supply_chain.release_record). The history entry the next switch
+    pushes holds what that release was running when it was replaced: those
+    digests as the ledger approves them then (release_record.as_running:
+    the nightly gate may have moved them since its switch). So a rollback
+    restores the digests its target ran, not what a shared tag names by
+    then. An entry whose replaced release is not the recorded current one,
+    or was switched before digests were recorded, has none (null).
+    StateError, before anything is written, for a ledger that cannot be
+    read or does not approve the running release's digests.
 
     Then the image pins of the release before are cleared
     (clear_release_overrides), in the same step as the approval: from here
@@ -76,8 +82,8 @@ def record_deploy_state(
             "ref": replaced,
             "deployed_at": current.get("deployed_at", "") if was_current else "",
             "snapshot": current.get("pre_deploy_snapshot", ""),
-            # A state written before digests were recorded has none: null.
-            "digests": current.get("digests") if was_current else None,
+            "digests": _was_running(paths, project_name, state_path,
+                                    current.get("digests")) if was_current else None,
         })
         history = history[:10]
 
@@ -103,6 +109,19 @@ def record_deploy_state(
     clear_release_overrides(paths, project_name)
     record_release(paths, project_name, digests, "promote" if component == "promote"
                    else "deploy", datetime.now(timezone.utc))
+
+
+def _was_running(paths: BoxPaths, project_name: str, state_path: Path,
+                 doc: object) -> dict | None:
+    """The replaced release's recorded digests as the ledger approves them
+    now; None for a release switched before digests were recorded."""
+    if doc is None:
+        return None
+    try:
+        return digests_doc(as_running(parse_digests(doc), read_ledger(paths, project_name)))
+    except ValueError as e:
+        raise StateError(f"{state_path}: the digests recorded for the running release cannot "
+                         f"be used: {e}") from e
 
 
 def clear_release_overrides(paths: BoxPaths, project_name: str) -> None:
