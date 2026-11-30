@@ -20,6 +20,7 @@ from boxmunge.security_overlay import (
     resolve_security,
     services_with_off_profile,
 )
+from boxmunge.supply_chain.views_text import target_lines
 from boxmunge.writable import describe_state, writable_json
 
 
@@ -138,6 +139,8 @@ def format_project_text(
     users: dict[str, Any],
     patches: tuple[PatchRecord, ...],
     autofixing: AutofixingMarker | None,
+    supply_chain: dict[str, Any] | None,
+    supply_chain_error: str | None,
 ) -> str:
     """Render the per-project text view.
 
@@ -183,6 +186,13 @@ def format_project_text(
         lines.append("")
 
     lines += user_lines(manifest, users)
+
+    lines.append("Supply chain (protection tier, approved digest):")
+    if supply_chain is None:
+        lines.append(f"  ERROR: {supply_chain_error}")
+    else:
+        lines += target_lines(supply_chain)
+    lines.append("")
 
     # CVE section ---------------------------------------------------------
     lines.append("CVE state:")
@@ -255,6 +265,8 @@ def format_project_json(
     users: dict[str, Any],
     patches: tuple[PatchRecord, ...],
     autofixing: AutofixingMarker | None,
+    supply_chain: dict[str, Any] | None,
+    supply_chain_error: str | None,
 ) -> str:
     """Render the per-project JSON view.
 
@@ -283,6 +295,9 @@ def format_project_json(
 
     payload["users"] = {svc: {"user": u.user, "source": u.source, "image_user": u.image_user}
                         for svc, u in sorted(users.items())} or None
+
+    payload["supply_chain"] = None if supply_chain is None else supply_chain["services"]
+    payload["supply_chain_error"] = supply_chain_error
 
     findings_payload: list[dict[str, Any]] = []
     if scan_state is not None:

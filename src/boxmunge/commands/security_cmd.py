@@ -52,6 +52,7 @@ from boxmunge.run_as import RunAsError, read_users
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import read_registry
 from boxmunge.state import StateError
+from boxmunge.supply_chain.views import project_view
 
 
 USAGE = """\
@@ -108,6 +109,8 @@ class ProjectSecurity:
     users: dict
     patches: tuple[PatchRecord, ...]
     autofixing: AutofixingMarker | None
+    supply_chain: dict | None
+    supply_chain_error: str | None
 
 
 def load_project_security(project: str, paths: BoxPaths) -> ProjectSecurity:
@@ -138,6 +141,13 @@ def load_project_security(project: str, paths: BoxPaths) -> ProjectSecurity:
         users = read_users(paths, project)
     except RunAsError as e:
         raise SecurityViewError(str(e)) from e
+    # A supply-chain fault is reported in its own block; the rest of the
+    # view stands.
+    supply_chain, supply_chain_error = None, None
+    try:
+        supply_chain = project_view(paths, project, datetime.now(timezone.utc))
+    except PROJECT_INPUT_ERRORS as e:
+        supply_chain_error = str(e)
     today = datetime.now(timezone.utc).date()
     return ProjectSecurity(
         manifest=manifest,
@@ -151,6 +161,8 @@ def load_project_security(project: str, paths: BoxPaths) -> ProjectSecurity:
         users=users,
         patches=patches,
         autofixing=autofixing,
+        supply_chain=supply_chain,
+        supply_chain_error=supply_chain_error,
     )
 
 
@@ -172,7 +184,12 @@ def _per_project_view(project: str, as_json: bool, paths: BoxPaths) -> int:
         users=view.users,
         patches=view.patches,
         autofixing=view.autofixing,
+        supply_chain=view.supply_chain,
+        supply_chain_error=view.supply_chain_error,
     ))
+    if view.supply_chain_error:
+        print(f"ERROR: {project}: supply chain: {view.supply_chain_error}", file=sys.stderr)
+        return 1
     return 0
 
 

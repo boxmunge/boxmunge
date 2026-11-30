@@ -585,6 +585,34 @@ delete the line as root.
 
 An alert counts as sent only when Pushover accepts it. If it is not delivered, the health check logs why (an `error` entry when the config cannot be read or the Pushover request fails, a `warn` entry when Pushover is not configured) and tries again on the next 5-minute tick until it gets through. Without Pushover keys the `warn` entry is written at most once a day, because the retry would otherwise repeat it every tick; `health` reports the missing keys as the `alerts` warning for as long as they are missing. The same applies to the critical alert for a stopped project and to the RECOVERED notice. Find these entries with `log --component health`.
 
+### Protection tiers
+
+`status` shows, per project, how many services are untrusted (the `SUPPLY CHAIN` column, `N/M
+untrusted` or `M protected`; the count per tier is `supply_chain` in `--json`). `security
+<project>` shows each service's tier, its approved digest, whether a newer digest is soaking (and
+when it clears), soaked (the next container-update applies it) or pending approval, a digest that
+failed to apply, and why it has that tier (`supply_chain` in `--json`). A compose-only service
+is counted like any other; one that only the ledger still names (neither the manifest nor the
+compose files declare it any more) is marked "no longer declared" and not counted. Caddy has a
+tier too, in the `supply_chain.summary` action. The tier is derived from the digest ledger and the supply-chain decisions; nobody sets it:
+
+| Tier | Meaning |
+|---|---|
+| `verified` | The approved digest passed its publisher's signature check. |
+| `pinned` | The digest changes only by a decision: a pin, a digest written in compose.yml, or `container_updates.enabled: false`. A newer digest shows as pending. `cooldown_hours: 0` does not change it. |
+| `cooldown` | A new digest waits `security.cooldown_hours` after this box first sees it, then the nightly container-update applies it. |
+| `built` | The box builds the image (a `build:` service, or one autofix patched). Not a problem: each base shows its own tier, and the counts include the bases by tier. |
+| `untrusted` | Nothing protects the next change: the service is not yet identified (no approved digest recorded), its digest drifted, the operator skipped the cooldown or accepted a drift, or `cooldown_hours` is 0 for a service the cooldown would otherwise protect. |
+
+A floating tag (`:latest`, `:edge`, no tag) is flagged next to the tier; it does not change it.
+Both views read `boxmunge.yml` for the host's cooldown and container-update settings. A
+supply-chain fault (that file, or a project's ledger or decisions file, cannot be read) never
+hides anything else: `status` keeps the row's state and quarantine details, shows `ERROR` in
+the `SUPPLY CHAIN` column, names the file below the table and in an `ERROR:` line on stderr
+(`supply_chain_error` in `--json`, and in `status.get`), and exits 1;
+`security <project>` shows the `ERROR:` line in its Supply chain block, the rest of the view
+unchanged, and exits 1.
+
 ---
 
 ## Reading Logs

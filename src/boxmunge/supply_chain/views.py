@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The supply-chain views: each target's services with their protection
+tier (supply_chain.tiers), approved digest and soak state.
+
+A target is a deployed project, or `caddy`. A project's declared services
+are its manifest's and its compose files' (a compose-only service is
+supported and runs like any other); Caddy's is `caddy`. Each declared
+service is shown, and one the ledger has no record of is "not yet
+identified", never left out. A service only the ledger or autofix records
+name is shown with `declared: false` ("no longer declared") and left out
+of the counts.
+
+The JSON objects here are the action results (api.actions.
+supply_chain_views) and the `--json` output alike, so the two cannot
+differ. Times are ISO 8601 UTC with a Z. Text rendering is in
+supply_chain.views_text.
+
+A supply-chain fault (an unreadable ledger, decisions file or host config)
+never hides anything else: the fleet view lists the target under
+`unreadable`, and the callers that show other state (status, security)
+report it beside that state.
+
+Digest drift is not recorded yet: every service is derived with
+`drift=False` until the drift record exists (S3 Task 12 wires it here).
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from boxmunge.compose_references import compose_sources
+from boxmunge.config import ConfigError, load_config
+from boxmunge.cve.autofix_record import PatchRecord, read_records
+from boxmunge.fleet import PROJECT_INPUT_ERRORS
+from boxmunge.manifest import ManifestError, load_manifest
+from boxmunge.project_registry import read_registry
+from boxmunge.state import StateError
+from boxmunge.supply_chain.decisions import pinned_services
+from boxmunge.supply_chain.ledger import Entry, Ledger, read_ledger
+from boxmunge.supply_chain.settings import cooldown_hours, cooldown_problem
+from boxmunge.supply_chain.tiers import ServiceTier, Tier, derive
+from boxmunge.supply_chain.timestamps import to_z
+
+if TYPE_CHECKING:
+    from boxmunge.paths import BoxPaths
+
+CADDY = "caddy"
+TIERS: tuple[str, ...] = tuple(t.value for t in Tier)
+_CONFIG_READS = ("security.cooldown_hours", "container_updates")
+
+
+@dataclass(frozen=True)
+class Row:
+    """One service of one target."""
+
+    target: str
+    entry: Entry | None
+    tier: ServiceTier
+    declared: bool
+
+
+def load_supply_chain_config(paths: BoxPaths) -> dict[str, Any]:
+    """The host config, refusing a wrong cooldown or container-update
+    setting (ConfigError naming boxmunge.yml)."""
+    return load_config(paths, reads=_CONFIG_READS)
+
+
+def _host_updates(config: dict[str, Any]) -> bool:
+    return config["container_updates"].get("enabled", True) is not False
+
+
+@dataclass(frozen=True)
+class _Settings:
+    hours: int
+    held: frozenset[str]
+    updates_enabled: bool
+
+
+def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
+          patched: Mapping[str, PatchRecord], settings: _Settings,
+          now: datetime) -> tuple[Row, ...]:
+    declared = set(declared)
+    rows = []
+    for service in sorted(declared | set(ledger.services) | set(ledger.bases) | set(patched)):
+        entry = ledger.services.get(service)
+        if service in patched:
+            bases: Mapping[str, Entry | None] = (
+                {entry.ref: entry} if entry is not None else {patched[service].base_ref: None})
+        else:
+            bases = ledger.bases.get(service, {})
+        try:
+            tier = derive(service, entry, build=service in ledger.bases,
+                          patched=service in patched, hours=settings.hours,
+                          held=service in settings.held,
+                          updates_enabled=settings.updates_enabled, drift=False, now=now,
+                          bases=bases)
+        except ValueError as e:
+            raise StateError(f"{paths.supply_chain_ledger(ledger.target)}: {service}: "
+                             f"{e}") from e
+        rows.append(Row(ledger.target, entry, tier, service in declared))
+    return tuple(rows)
+
+
+def _hours(paths: BoxPaths, project: str, manifest: dict[str, Any],
+           config: dict[str, Any]) -> int:
+    """The cooldown in force, any fault named by the file it comes from."""
+    hours = cooldown_hours(manifest, config)
+    problem = cooldown_problem(hours)
+    if problem is None:
+        return hours
+    if (manifest.get("security") or {}).get("cooldown_hours") is not None:
+        raise ManifestError(f"{paths.project_manifest(project)}: {problem}")
+    raise ConfigError(f"{paths.config_file}: {problem}")
+
+
+def _compose_services(paths: BoxPaths, project: str) -> set[str]:
+    """The services the project's compose files declare (the top file and
+    its includes, as written). Raises StateError naming the file when they
+    cannot be read."""
+    compose = paths.project_compose(project)
+    try:
+        sources = compose_sources(compose, (paths.project_dir(project),))
+    except ValueError as e:
+        raise StateError(f"cannot list the compose services: {e}") from e
+    names: set[str] = set()
+    for path in sources.project_files:
+        for name in sources.services(path):
+            if not isinstance(name, str):
+                raise StateError(f"{path}: service name {name!r} is not text; quote it")
+            names.add(name)
+    return names
+
+
+def project_rows(paths: BoxPaths, project: str, now: datetime, config: dict[str, Any],
+                 records: Sequence[PatchRecord]) -> tuple[Row, ...]:
+    """A deployed project's rows, given the host `config`
+    (load_supply_chain_config) and the project's autofix `records`.
+    Raises ManifestError or StateError (naming the file) when one of its
+    records is unusable."""
+    manifest = load_manifest(paths.project_manifest(project))
+    own_updates = (manifest.get("container_updates") or {}).get("enabled") is not False
+    settings = _Settings(_hours(paths, project, manifest, config),
+                         pinned_services(paths, project), _host_updates(config) and own_updates)
+    declared = set(manifest.get("services") or {}) | _compose_services(paths, project)
+    return _rows(paths, read_ledger(paths, project), declared,
+                 {r.service: r for r in records}, settings, now)
+
+
+def caddy_rows(paths: BoxPaths, now: datetime, config: dict[str, Any]) -> tuple[Row, ...]:
+    """Caddy's rows: the platform's own stack, updated with the host's settings."""
+    hours = config["security"]["cooldown_hours"]
+    if cooldown_problem(hours) is not None:
+        raise ConfigError(f"{paths.config_file}: {cooldown_problem(hours)}")
+    return _rows(paths, read_ledger(paths, CADDY), [CADDY], {},
+                 _Settings(hours, frozenset(), _host_updates(config)), now)
+
+
+def service_json(row: Row) -> dict[str, Any]:
+    t, e = row.tier, row.entry
+    approved = e.approved if e is not None else None
+    return {
+        "service": t.service,
+        "declared": row.declared,
+        "ref": e.ref if e is not None else None,
+        "tier": t.tier.value,
+        "why": t.why,
+        "soak": t.soak,
+        "clears_at": to_z(t.clears_at) if t.clears_at is not None else None,
+        "floating_tag": t.floating_tag,
+        "approved_digest": approved.digest if approved is not None else None,
+        "approved_how": approved.how if approved is not None else None,
+        "last_failed": e.last_failed if e is not None else None,
+        "base_tiers": [{"ref": ref, "tier": tier.value} for ref, tier in t.base_tiers.items()],
+    }
+
+
+def target_json(target: str, rows: Iterable[Row]) -> dict[str, Any]:
+    return {"target": target, "services": [service_json(r) for r in rows]}
+
+
+def tier_counts(targets: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Services per tier, and the bases of built services per tier under
+    `bases`. A service no longer declared is not counted."""
+    counts: dict[str, Any] = dict.fromkeys(TIERS, 0)
+    bases = dict.fromkeys(TIERS, 0)
+    for target in targets:
+        for service in target["services"]:
+            if not service["declared"]:
+                continue
+            counts[service["tier"]] += 1
+            for base in service["base_tiers"]:
+                bases[base["tier"]] += 1
+    counts["bases"] = bases
+    return counts
+
+
+def project_view(paths: BoxPaths, project: str, now: datetime) -> dict[str, Any]:
+    """One project's target object. Raises ConfigError, ManifestError or
+    StateError naming the file that cannot be used."""
+    return target_json(project, project_rows(paths, project, now,
+                                             load_supply_chain_config(paths),
+                                             read_records(paths, project)))
+
+
+def fleet_view(paths: BoxPaths, now: datetime) -> dict[str, Any]:
+    """Caddy and every deployed project. A target whose records cannot be
+    read is listed under `unreadable` with the reason, never left out. A
+    host config that cannot be used leaves no target to show: `counts` is
+    null and the config's fault is the one `unreadable` entry (target
+    null)."""
+    try:
+        config = load_supply_chain_config(paths)
+    except ConfigError as e:
+        return {"targets": [], "counts": None, "unreadable": [{"target": None, "error": str(e)}]}
+    registry = read_registry(paths)
+    targets: list[dict[str, Any]] = []
+    unreadable: list[dict[str, Any]] = [{"target": None, "error": p} for p in registry.problems]
+    try:
+        targets.append(target_json(CADDY, caddy_rows(paths, now, config)))
+    except PROJECT_INPUT_ERRORS as e:
+        unreadable.append({"target": CADDY, "error": str(e)})
+    for name in sorted(registry.names):
+        try:
+            if not paths.project_manifest(name).exists():
+                continue
+            targets.append(target_json(name, project_rows(
+                paths, name, now, config, read_records(paths, name))))
+        except PROJECT_INPUT_ERRORS as e:
+            unreadable.append({"target": name, "error": str(e)})
+    return {"targets": targets, "counts": tier_counts(targets), "unreadable": unreadable}

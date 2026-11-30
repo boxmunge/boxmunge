@@ -17,6 +17,7 @@ from boxmunge.commands.security_cmd import (
 )
 from boxmunge.commands.security_views import project_cve_status
 from boxmunge.commands.status import collect_status, display_rows, run_status
+from tests.host_config_helpers import write_compose, write_host_config
 
 
 def _deploy(paths, name: str, **manifest) -> None:
@@ -25,6 +26,8 @@ def _deploy(paths, name: str, **manifest) -> None:
     doc = {"schema_version": 3, "project": name, "services": {"web": {"port": 8080}}}
     doc.update(manifest)
     (project_dir / "manifest.yml").write_text(yaml.safe_dump(doc))
+    write_host_config(paths)
+    write_compose(project_dir, doc["services"])
 
 
 def test_collect_status_reports_failures_without_printing(paths, capsys) -> None:

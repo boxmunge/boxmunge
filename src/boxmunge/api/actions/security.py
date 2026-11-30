@@ -3,6 +3,7 @@
 security.project (one project's findings and dispositions)."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from boxmunge.api.actions._common import (
@@ -10,6 +11,7 @@ from boxmunge.api.actions._common import (
     SEVERITY, autofix_view, deployed_project, machine_enum, machine_value,
     quarantine_view, severity_value,
 )
+from boxmunge.api.actions.supply_chain_views import SERVICE_TIER, TIER_COUNTS
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
@@ -31,6 +33,7 @@ from boxmunge.cve.scanner import AttackVector, PkgClass, VulnStatus
 from boxmunge.paths import BoxPaths
 from boxmunge.security_overlay import services_with_off_profile
 from boxmunge.state import StateError
+from boxmunge.supply_chain.views import fleet_view
 
 POSTURES = ("relaxed", "balanced", "strict", "paranoid")
 
@@ -55,9 +58,13 @@ SUMMARY = obj({
         "source": NULLABLE_STRING, "released_at": NULLABLE_TIMESTAMP,
         "fetched_at": NULLABLE_TIMESTAMP, "entries": INTEGER, "stale_reason": NULLABLE_STRING,
     }),
-    # Projects left out of the counts because a file could not be read; a
+    # Services of Caddy and every project, by protection tier (supply_chain.summary);
+    # null when the host config cannot be used, which is then in unreadable.
+    "tier_counts": nullable(TIER_COUNTS),
+    # Projects left out of the counts because a file could not be read
+    # ("caddy" when Caddy's supply-chain ledger cannot be read); a
     # null project is a box-wide file (host suppressions, the project
-    # registry), which the error names.
+    # registry, the host config), which the error names.
     "unreadable": arr(obj({"project": NULLABLE_STRING, "error": STRING})),
 })
 
@@ -98,6 +105,10 @@ PROJECT_SECURITY = obj({
     "off_services": arr(obj({"service": STRING, "reason": STRING})),
     "patches": arr(PATCH_RECORD_SCHEMA),
     "autofixing": nullable(AUTOFIXING_SCHEMA),
+    # Each service's protection tier (as supply_chain.project); null, with
+    # supply_chain_error naming the file, when its records cannot be read.
+    "supply_chain": nullable(arr(SERVICE_TIER)),
+    "supply_chain_error": NULLABLE_STRING,
 })
 
 
@@ -105,6 +116,15 @@ def _security_summary(params: dict[str, Any], ctx: ActionContext) -> dict[str, A
     summary = fleet_summary(ctx.paths)
     summary.setdefault("unreadable", [])  # the CLI omits it when empty; the API always has it
     summary["held_by_breaker"] = _held(ctx.paths)
+    tiers = fleet_view(ctx.paths, datetime.now(timezone.utc))
+    summary["tier_counts"] = tiers["counts"]
+    # A target whose supply-chain records (or the host config, a null
+    # target) cannot be read is unreadable too; registry problems are
+    # already listed. The CVE summary stands either way.
+    for item in tiers["unreadable"]:
+        entry = {"project": item["target"], "error": item["error"]}
+        if entry not in summary["unreadable"]:
+            summary["unreadable"].append(entry)
     for entry in summary["quarantined"]:
         entry["severity"] = severity_value(entry["severity"])
         entry["since"] = utc_timestamp(
@@ -168,6 +188,8 @@ def _security_project(params: dict[str, Any], ctx: ActionContext) -> dict[str, A
         "off_services": [{"service": service, "reason": reason}
                          for service, reason in services_with_off_profile(view.manifest)],
         **autofix_view(ctx.paths, name, view.patches, view.autofixing),
+        "supply_chain": None if view.supply_chain is None else view.supply_chain["services"],
+        "supply_chain_error": view.supply_chain_error,
     }
 
 

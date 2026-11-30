@@ -52,7 +52,9 @@ def test_status_get_returns_machine_values_not_display_labels(fixture_paths) -> 
     assert rows["newapp"] == {"project": "newapp", "status": "pre_registered",
                               "last_check": None, "deployed_at": None,
                               "quarantine": None, "error": None,
-                              "patched": None, "autofixing": None}
+                              "patched": None, "autofixing": None,
+                              "supply_chain": None, "supply_chain_error": None}
+    assert rows["shop"]["supply_chain"]["untrusted"] == 2
     assert rows["billing"]["quarantine"]["cve_id"] == "CVE-2026-32003"
     assert TIMESTAMP_RE.fullmatch(rows["billing"]["quarantine"]["quarantined_at"])
     for row in rows.values():
@@ -79,7 +81,20 @@ def test_a_stored_timestamp_that_is_not_one_is_an_error_row(fixture_paths) -> No
     assert rows["blog"]["status"] == "paused"
 
 
+def test_a_supply_chain_fault_leaves_the_rest_of_the_row(fixture_paths) -> None:
+    path = fixture_paths.supply_chain_ledger("billing")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{")
+    rows = {r["project"]: r for r in _call(fixture_paths, "status.get")["projects"]}
+    billing = rows["billing"]
+    assert billing["status"] == "quarantined" and billing["quarantine"]["cve_id"]
+    assert billing["supply_chain"] is None and str(path) in billing["supply_chain_error"]
+    assert rows["shop"]["supply_chain_error"] is None
+
+
 def test_status_get_keeps_serving_with_one_corrupt_project(paths) -> None:
+    from tests.host_config_helpers import write_host_config
+    write_host_config(paths)
     for name in ("good", "bad"):
         (paths.projects / name).mkdir()
         (paths.projects / name / "manifest.yml").write_text(

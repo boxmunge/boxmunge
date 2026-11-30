@@ -54,6 +54,8 @@ def box(paths, fake_containers, monkeypatch):
     prod_and_stage(paths, prod_files=PROD, staged_files=POISON)
     paths.backup_key.parent.mkdir(parents=True, exist_ok=True)
     paths.backup_key.write_text("key")
+    from tests.host_config_helpers import write_host_config
+    write_host_config(paths)
     the_box.ran.clear()
     return the_box
 

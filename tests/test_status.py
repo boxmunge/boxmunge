@@ -7,6 +7,7 @@ import yaml
 from boxmunge.commands.status import run_status
 from boxmunge.pause import write_paused_state
 from boxmunge.paths import BoxPaths
+from tests.host_config_helpers import write_compose, write_host_config
 
 
 def _setup(tmp_path: Path) -> BoxPaths:
@@ -18,6 +19,8 @@ def _setup(tmp_path: Path) -> BoxPaths:
         "source": "bundle", "hosts": ["myapp.test"],
         "services": {"web": {"port": 8080, "routes": [{"path": "/"}]}},
     }))
+    write_host_config(paths)
+    write_compose(paths.project_dir("myapp"), ["web"])
     return paths
 
 
@@ -155,3 +158,38 @@ class TestStatusAutofix:
         assert run_status(paths, as_json=True) == 1
         [row] = json.loads(capsys.readouterr().out)
         assert row["raw_status"] == "error" and str(record) in row["error"]
+
+
+class TestStatusSupplyChainIsolation:
+    """A supply-chain fault shows in its own column, never in place of the row."""
+
+    def test_a_broken_config_keeps_the_quarantine_and_exits_1(self, tmp_path, capsys):
+        paths = _setup(tmp_path)
+        _write_quarantine(paths, "myapp")
+        paths.config_file.unlink()
+        assert run_status(paths) == 1
+        captured = capsys.readouterr()
+        out = captured.out
+        assert "ERROR: status: myapp: supply chain: Config file not found" in captured.err
+        row = next(line for line in out.splitlines() if line.startswith("myapp"))
+        assert "QUARANTINED" in row and row.rstrip().endswith("ERROR")
+        assert "CVE-2026-42496" in out
+        assert "myapp: ERROR: Config file not found" in out
+
+    def test_a_corrupt_ledger_is_named_in_json(self, tmp_path, capsys):
+        paths = _setup(tmp_path)
+        write_paused_state("myapp", paths)
+        ledger = paths.supply_chain_ledger("myapp")
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text("{")
+        assert run_status(paths, as_json=True) == 1
+        [row] = json.loads(capsys.readouterr().out)
+        assert row["raw_status"] in ("paused", "pause_incomplete")
+        assert row["supply_chain"] is None and str(ledger) in row["supply_chain_error"]
+
+    def test_the_column_counts_untrusted_services(self, tmp_path, capsys):
+        paths = _setup(tmp_path)
+        assert run_status(paths) == 0
+        row = next(line for line in capsys.readouterr().out.splitlines()
+                   if line.startswith("myapp"))
+        assert row.rstrip().endswith("1/1 untrusted")

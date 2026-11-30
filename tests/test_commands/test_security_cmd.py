@@ -13,6 +13,7 @@ from boxmunge.cve.alerting import Transitions
 from boxmunge.commands.security_suppress_targets import utc_today
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION
 from tests.deploy_helpers import mark_deployed
+from tests.host_config_helpers import write_compose, write_host_config
 
 # Suppressions created through the CLI are capped at 90 days (B-15),
 # counted from the UTC date the command uses.
@@ -39,8 +40,10 @@ def project_with_default(tmp_path, monkeypatch):
         },
     }
     (proj / "manifest.yml").write_text(yaml.safe_dump(manifest))
+    write_compose(proj, manifest.get("services") or {})
     # Register the project so the fleet path knows about it.
     (paths.state / "projects.txt").write_text("demo\n")
+    write_host_config(paths)
     monkeypatch.setattr("boxmunge.commands.security_cmd._paths", lambda: paths)
     return paths
 
@@ -104,6 +107,7 @@ def test_security_text_with_writable_block_shows_managed(
         },
     }
     (proj / "manifest.yml").write_text(yaml.safe_dump(manifest))
+    write_compose(proj, manifest.get("services") or {})
     monkeypatch.setattr("boxmunge.commands.security_cmd._paths", lambda: paths)
 
     buf = io.StringIO()
@@ -134,6 +138,7 @@ def test_security_json_with_writable_external(monkeypatch, tmp_path) -> None:
         },
     }
     (proj / "manifest.yml").write_text(yaml.safe_dump(manifest))
+    write_compose(proj, manifest.get("services") or {})
     monkeypatch.setattr("boxmunge.commands.security_cmd._paths", lambda: paths)
 
     buf = io.StringIO()
@@ -161,6 +166,7 @@ def _make_paths(tmp_path):
     paths.projects.mkdir(parents=True, exist_ok=True)
     paths.state.mkdir(parents=True, exist_ok=True)
     paths.deploy_state.mkdir(parents=True, exist_ok=True)
+    write_host_config(paths)
     return paths
 
 
@@ -179,6 +185,7 @@ def _unversioned(tmp_path, monkeypatch):
             "web": {"port": 3000, "routes": [{"path": "/"}], "smoke": "x.sh"},
         },
     }))
+    write_compose(proj, ["web"])
     monkeypatch.setattr("boxmunge.commands.security_cmd._paths", lambda: paths)
 
 
@@ -217,6 +224,7 @@ def test_security_json_off_services(monkeypatch, tmp_path) -> None:
         },
     }
     (proj / "manifest.yml").write_text(yaml.safe_dump(manifest))
+    write_compose(proj, manifest.get("services") or {})
     monkeypatch.setattr("boxmunge.commands.security_cmd._paths", lambda: paths)
 
     buf = io.StringIO()
@@ -293,6 +301,7 @@ def test_fleet_summary_json_aggregates(monkeypatch, tmp_path) -> None:
             },
         }
         (proj / "manifest.yml").write_text(yaml.safe_dump(manifest))
+        write_compose(proj, manifest.get("services") or {})
     (paths.state / "projects.txt").write_text("alpha\nbeta\ngamma\n")
     monkeypatch.setattr("boxmunge.commands.security_cmd._paths", lambda: paths)
     buf = io.StringIO()
@@ -403,6 +412,7 @@ def test_fleet_summary_quarantined_listed(monkeypatch, tmp_path) -> None:
         "services": {"web": {"port": 3000, "routes": [{"path": "/"}], "smoke": "x.sh"}},
     }
     (proj / "manifest.yml").write_text(yaml.safe_dump(manifest))
+    write_compose(proj, manifest.get("services") or {})
     (paths.state / "projects.txt").write_text("demo\n")
     qfile = paths.project_quarantine_state("demo")
     qfile.parent.mkdir(parents=True, exist_ok=True)
@@ -605,6 +615,7 @@ def _suppress_paths(tmp_path):
         },
     }
     (proj / "manifest.yml").write_text(yaml.safe_dump(manifest))
+    write_compose(proj, manifest.get("services") or {})
     (paths.state / "projects.txt").write_text("demo\n")
     return paths
 
@@ -2946,3 +2957,22 @@ def test_fleet_summary_excludes_expired_host_suppressions(
     payload = json.loads(buf.getvalue())
     assert payload["active_suppressions_host"] == 0
     assert payload["active_suppressions_count"] == 0
+
+
+def test_per_project_supply_chain_fault_keeps_the_view_and_exits_1(project_with_default,
+                                                                    capsys) -> None:
+    ledger = project_with_default.supply_chain_ledger("demo")
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text("{")
+    with pytest.raises(SystemExit) as excinfo:
+        cmd_security(["demo"])
+    assert excinfo.value.code == 1
+    captured = capsys.readouterr()
+    assert "CVE state:" in captured.out
+    assert f"  ERROR: {ledger}" in captured.out
+    assert "supply chain" in captured.err
+    with pytest.raises(SystemExit):
+        cmd_security(["demo", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["supply_chain"] is None and str(ledger) in payload["supply_chain_error"]
+    assert payload["cve"]["status"] == "NORMAL"
