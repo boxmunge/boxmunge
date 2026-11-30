@@ -26,6 +26,8 @@ Entry = tuple[Suppression, Sequence[ProjectImpact]]
 _MAX_NAMED = 10
 
 # Impact → (one project, several projects) for the warning and the expiry.
+# The two read alike, phrase for phrase: the expiry says, in the warning's
+# words, what did happen.
 _WILL = {
     Impact.QUARANTINED: ("will be quarantined (stopped)", "will be quarantined (stopped)"),
     Impact.HELD: ("will be held by the circuit breaker", "will be held by the circuit breaker"),
@@ -43,12 +45,12 @@ _WILL = {
 }
 _DID = {
     Impact.QUARANTINED: ("is quarantined (stopped)", "are quarantined (stopped)"),
-    Impact.HELD: ("is held by the circuit breaker, still running",
-                  "are held by the circuit breaker, still running"),
-    Impact.AT_RISK: ("is at quarantine level but still running",
-                     "are at quarantine level but still running"),
-    Impact.SCAN_FAILED: ("was not judged: its scan failed or was skipped",
-                         "were not judged: their scans failed or were skipped"),
+    Impact.HELD: ("is held by the circuit breaker (still running)",
+                  "are held by the circuit breaker (still running)"),
+    Impact.AT_RISK: ("keeps running at quarantine level (quarantine disabled by config)",
+                     "keep running at quarantine level (quarantine disabled by config)"),
+    Impact.SCAN_FAILED: ("was not judged (its scan failed or was skipped)",
+                         "were not judged (their scans failed or were skipped)"),
     Impact.ALERT: ("alerts only and keeps running", "alert only and keep running"),
     Impact.ALREADY_QUARANTINED: ("is already quarantined for another finding",
                                  "are already quarantined for another finding"),
@@ -168,6 +170,11 @@ def _actions(entries: Sequence[Entry], project: str | None, *, foreseen: bool) -
     return lines
 
 
+def _provenance(entries: Sequence[Entry]) -> list[str]:
+    return [f"{s.cve_id} was added {s.added.isoformat()} by {s.reviewed_by}: {s.reason}"
+            for s, _ in entries]
+
+
 def _sorted(entries: Sequence[Entry]) -> list[Entry]:
     return sorted(entries, key=lambda e: (e[0].until, e[0].cve_id))
 
@@ -196,8 +203,7 @@ def format_suppression_expiring_alert(
             *_impact_lines(impacts, foreseen=True, host=host),
         ]
     lines += _actions(entries, project, foreseen=True)
-    lines += ["", *(f"{s.cve_id} was added {s.added.isoformat()} by {s.reviewed_by}: "
-                    f"{s.reason}" for s, _ in entries),
+    lines += ["", *_provenance(entries),
               "Predicted from this scan's findings and each project's posture; the "
               "circuit breaker or an urgent autofix can still keep a site up."]
     return Alert(kind="suppression_expiring", title=title, body="\n".join(lines),
@@ -228,8 +234,8 @@ def format_suppression_expired_alert(
     lines = [] if host else [f"Project: {project}"]
     for sup, impacts in entries:
         lines += [
-            f"{sup.cve_id}: the {scope} suppression added {sup.added.isoformat()} "
-            f"expired {sup.until.isoformat()} and no longer applies. This scan:",
+            f"{sup.cve_id}: the {scope} suppression stopped applying "
+            f"{sup.until.isoformat()} 00:00 UTC. Now:",
             *_impact_lines(impacts, foreseen=False, host=host),
         ]
     if partial:
@@ -241,6 +247,8 @@ def format_suppression_expired_alert(
                          f"({no_full_run_since.isoformat(timespec='minutes')}): check "
                          f"boxmunge-maintenance.timer and the cve-scan log.")
     lines += _actions(entries, project, foreseen=False)
+    lines += ["", *_provenance(entries),
+              "What this scan did, from its findings and each project's posture."]
     return Alert(kind="suppression_expired", title=title, body="\n".join(lines),
                  priority=1 if partial else _priority(entries))
 
