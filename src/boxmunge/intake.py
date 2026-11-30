@@ -91,12 +91,14 @@ def extract_candidate(bundle_path: Path, workspace: Path) -> Path:
 
 def validate_release_tree(
     tree: Path, project_name: str, paths: BoxPaths, component: str,
-    *, lenient_values: bool = False,
+    *, lenient_values: bool = False, tolerated: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run every pre-install check on a release tree; return its manifest.
 
     `lenient_values` (see validate_manifest) is for re-checking a release that
     is already installed, as a start of its containers or a rollback does.
+    What it tolerates then, refused only since 0.12, is appended to
+    `tolerated` (compose_validate.validate_user_compose).
 
     Raises IntakeError (exit 1, or 3 for a compose hardening rejection).
     Warnings are printed; nothing on disk is changed.
@@ -137,7 +139,7 @@ def validate_release_tree(
         raise IntakeError("\n".join(problems))
     try:
         check_release_compose(tree, project_name, paths, manifest,
-                              lenient_values=lenient_values)
+                              lenient_values=lenient_values, tolerated=tolerated)
     except ComposeSecurityError as e:
         log_error(component, f"Compose validation rejected: {e}",
                   paths, project=project_name)
@@ -146,7 +148,8 @@ def validate_release_tree(
 
 
 def check_release_compose(tree: Path, project_name: str, paths: BoxPaths,
-                          manifest: dict[str, Any], *, lenient_values: bool = False) -> None:
+                          manifest: dict[str, Any], *, lenient_values: bool = False,
+                          tolerated: list[str] | None = None) -> None:
     """The release's compose.yml against the hardening, isolation and
     posture rules (compose_validate.validate_user_compose), with the
     manifest (at the current schema) it would deploy with. Deploy and
@@ -164,6 +167,7 @@ def check_release_compose(tree: Path, project_name: str, paths: BoxPaths,
         user_entries=manifest.get(USER_ENTRIES),
         lenient_values=lenient_values,
         pre_deploy=pre_deploy_command(manifest),
+        tolerated=tolerated,
     )
 
 

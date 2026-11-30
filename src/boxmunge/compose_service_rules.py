@@ -32,6 +32,9 @@ class Finding(NamedTuple):
     value: str
     advice: str = HARDENING_ADVICE
     relaxable: bool = True  # False: refused under `profile: off` too
+    # True: refused since 0.12 only; an installed release keeps starting with
+    # it, alerted (compose_validate's lenient_values), until its next deploy.
+    tolerated: bool = False
 
 
 # Keys that Docker reads as booleans. A non-boolean value (for example the
@@ -206,29 +209,29 @@ def _split_security_opt(entry: str) -> tuple[str, str | None]:
     return lowered[:cut].strip(), lowered[cut + 1:].strip()
 
 
-def _security_opt_problem(entry: str) -> str | None:
-    """Return advice for a security_opt entry, or None for one on the
-    allowlist (no-new-privileges on, Docker's default seccomp and AppArmor
-    profiles). Unknown keys are refused."""
+def _security_opt_problem(entry: str) -> tuple[str, bool] | None:
+    """(advice, refused only since 0.12) for a security_opt entry, or None
+    for one on the allowlist (no-new-privileges on, Docker's default seccomp
+    and AppArmor profiles). Unknown keys are refused."""
     lowered = entry.lower()
     key, value = _split_security_opt(entry)
     if "unconfined" in lowered:
-        return HARDENING_ADVICE
+        return HARDENING_ADVICE, False
     if key == "label" and value == "disable":
-        return HARDENING_ADVICE
+        return HARDENING_ADVICE, False
     if key == "label":
         # type:spc_t runs unconfined; user/role/level change the identity
         # the policy confines, which boxmunge cannot verify.
         return ("sets the container's SELinux label, which can run it unconfined "
                 "or under another identity; remove it or set security.profile: off "
-                "with reason")
+                "with reason"), False
     if key == "no-new-privileges":
-        return None if value in _NNP_ON else HARDENING_ADVICE
+        if value == "false":
+            return HARDENING_ADVICE, False
+        return None if value in _NNP_ON else (HARDENING_ADVICE, True)
     if key == "seccomp" and value not in _SECCOMP_DEFAULTS:
-        return (
-            "replaces Docker's default seccomp profile with a custom one, "
-            "which boxmunge cannot verify; remove it"
-        )
+        return ("replaces Docker's default seccomp profile with a custom one, "
+                "which boxmunge cannot verify; remove it"), False
     if key == "seccomp":
         return None
     if key == "apparmor":
@@ -237,12 +240,12 @@ def _security_opt_problem(entry: str) -> str | None:
         return ("names an AppArmor profile other than docker-default, which may run "
                 "the container unconfined (AppArmor ships flags=(unconfined) "
                 "application profiles); remove it, or set security.profile: off "
-                "with reason")
+                "with reason"), True
     # writable-cgroups=true and any option boxmunge does not know: only the
     # ones above are understood, so anything else is refused, not trusted.
     return ("is not a security_opt boxmunge allows (only no-new-privileges, "
             "seccomp=runtime/default and apparmor=docker-default); remove it, or "
-            "set security.profile: off with reason")
+            "set security.profile: off with reason"), True
 
 
 def _check_security_opt(svc: dict[str, Any]) -> list[Finding]:
@@ -253,9 +256,10 @@ def _check_security_opt(svc: dict[str, Any]) -> list[Finding]:
     for entry in sec_opt:
         if not isinstance(entry, str):
             continue
-        advice = _security_opt_problem(entry)
-        if advice is not None:
-            hits.append(Finding("security_opt", entry, advice))
+        problem = _security_opt_problem(entry)
+        if problem is not None:
+            advice, since_0_12 = problem
+            hits.append(Finding("security_opt", entry, advice, tolerated=since_0_12))
     return hits
 
 

@@ -35,11 +35,11 @@ from typing import TYPE_CHECKING
 
 from boxmunge import bind_sources, chown_hold, checked_start, compose_references
 from boxmunge import compose_resolve
-from boxmunge import docker_containers, host_config_alert, start_alerts
+from boxmunge import docker_containers, host_config_alert, installed_config_alert, start_alerts
 from boxmunge import compose_up_steps as up_steps
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.checked_start import CheckedStart
-from boxmunge.compose_own_files import container_bind_problems
+from boxmunge.compose_own_files import BindProblems, container_bind_problems
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.docker import compose_up, start_containers
 from boxmunge.docker_run import DockerError
@@ -230,20 +230,21 @@ def check_start(
         # refusal of anything changed.
         earlier = checked_start.of_start(earlier, project_name, compose_files)
         held = [] if deploying else _container_problems(
-            project_name, project_dir, list(earlier.walked))
+            project_name, project_dir, list(earlier.walked)).refused
         if checked_start.unchanged(earlier, project_name, project_dir, compose_files):
             if held:
                 raise _refused(paths, project_name, component, held[0] + _REDEPLOY)
             return earlier
+    tolerated: list[str] = []
     try:
         validate_release_tree(project_dir, project_name, paths, component,
-                              lenient_values=True)
+                              lenient_values=True, tolerated=tolerated)
         _, walked = compose_references.walk_references(
             project_dir / compose_files[0], (project_dir,))
         if not deploying:
             problems = _container_problems(project_name, project_dir, walked)
-            if problems:
-                raise BindSourceError(problems[0] + _REDEPLOY)
+            if problems.refused:
+                raise BindSourceError(problems.refused[0] + _REDEPLOY)
         model = compose_resolve.resolve_deployed_config(
             project_dir, compose_files, project_name, all_profiles=True)
         read_files = [*walked, *compose_resolve.model_env_files(model, project_dir)]
@@ -262,6 +263,8 @@ def check_start(
                                                  redo=redeploy_command(paths, project_name))
     except (IntakeError, compose_resolve.ComposeResolveError, BindSourceError, OSError) as e:
         raise _refused(paths, project_name, component, str(e)) from e
+    # The model's problems name every mount the containers would hold.
+    installed_config_alert.report(paths, project_name, component, tolerated)
     return checked_start.issue(project_name, compose_files, model, sources, kinds, read_files,
                                control, walked=walked)
 
@@ -301,7 +304,7 @@ _REDEPLOY = " The project's containers hold this mount; redeploy to replace it."
 
 
 def _container_problems(project_name: str, project_dir: Path,
-                        read_files: list[Path]) -> list[str]:
+                        read_files: list[Path]) -> BindProblems:
     existing = docker_containers.container_bind_sources(project_name)
     return container_bind_problems(existing, project_dir, read_files)
 
@@ -320,7 +323,7 @@ def stale_containers(paths: BoxPaths, project_name: str, *, component: str,
             project_dir / compose_files[0], (project_dir,))
     except (compose_resolve.ComposeResolveError, OSError) as e:
         raise _refused(paths, project_name, component, str(e)) from e
-    problems = _container_problems(project_name, project_dir, read_files)
+    problems = _container_problems(project_name, project_dir, read_files).refused
     return problems[0] if problems else None
 
 
@@ -425,8 +428,13 @@ def check_containers_start(paths: BoxPaths, project_name: str, names: list[str],
     try:
         existing = docker_containers.container_bind_sources(project_name)
         problems = container_bind_problems(existing, project_dir, [])
-        if problems:
-            raise BindSourceError(problems[0] + _REDEPLOY)
+        if problems.refused:
+            raise BindSourceError(problems.refused[0] + _REDEPLOY)
+        # Logged, not alerted: the start check that made these containers
+        # alerted the episode, naming the compose file's every problem.
+        for problem in problems.tolerated:
+            log_error(component, f"{project_name} starts containers 0.12 refuses at the "
+                      f"next deploy: {problem}", paths, project=project_name)
         sources = {bind_sources.project_rel(src, project_dir) for src, _rw in existing}
         rec = bind_sources.read_record(paths.project_bind_record(project_name),
                                        redo=redeploy_command(paths, project_name))

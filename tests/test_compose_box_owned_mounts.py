@@ -109,3 +109,15 @@ def test_every_box_owned_entry_but_data_is_refused(paths: BoxPaths, entry: str) 
     """A new box-owned entry must be added to CONTROL_ENTRIES too."""
     with pytest.raises(ComposeSecurityError, match="read-write"):
         _validate(paths, [f"./{entry}:/x"])
+
+
+def test_existing_containers_holding_backups_rw_are_tolerated(paths: BoxPaths) -> None:
+    """A container made before 0.12 keeps its mount until the next deploy."""
+    from boxmunge.compose_own_files import container_bind_problems
+    project_dir = paths.project_dir("myapp")
+    problems = container_bind_problems(
+        [(str(project_dir / "backups"), True), (str(project_dir / "compose.yml"), True)],
+        project_dir, [])
+    assert [p for p in problems.tolerated if "backups" in p]
+    assert [p for p in problems.refused if "compose.yml" in p]
+    assert not [p for p in problems.refused if "rewrite backups" in p]

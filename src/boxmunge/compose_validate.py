@@ -298,6 +298,7 @@ def validate_user_compose(
     project_directory: Path | None = None,
     lenient_values: bool = False,
     pre_deploy: str | None = None,
+    tolerated: list[str] | None = None,
 ) -> None:
     """Parse compose.yml and reject hostile keys.
 
@@ -335,6 +336,12 @@ def validate_user_compose(
 
     `pre_deploy`: the manifest's deploy.pre_deploy command. The project
     files it runs may not be mounted read-write (compose_own_files).
+
+    With `lenient_values`, what is refused only since 0.12 (a read-write
+    mount of backups/ or the pre_deploy script, a security_opt off the
+    allowlist) does not refuse an installed release: each is printed as a
+    WARN and appended to `tolerated`, for the start to log and alert
+    (compose_guard). A deploy, stage or validate refuses it.
 
     Raises ComposeSecurityError on the first hostile key in a non-off
     service, or if the file cannot be read, parsed, or resolved.
@@ -396,9 +403,11 @@ def validate_user_compose(
     except ValueError as e:
         raise ComposeSecurityError(f"deploy.pre_deploy {pre_deploy!r} cannot be split "
                                    f"into words: {e}") from e
-    isolation += own_file_problems(doc, base_dir, paths.project_dir(project_name), read_files,
-                                   in_place=project_directory is not None,
-                                   run_files=run_files)
+    own = own_file_problems(doc, base_dir, paths.project_dir(project_name), read_files,
+                            in_place=project_directory is not None, run_files=run_files,
+                            installed=lenient_values)
+    isolation += own.refused
+    kept: list[str] = list(own.tolerated)
     if isolation:
         raise ComposeSecurityError(isolation[0] + _profile_note(services, isolation[0]))
     remapped = _remapped(paths)
@@ -459,7 +468,11 @@ def validate_user_compose(
                 )
             continue
 
-        first = findings[0]
+        strict = [f for f in findings if not (lenient_values and f.tolerated)]
+        if not strict:
+            kept += [f"service {svc_name}: {f.key} = {f.value} {f.advice}" for f in findings]
+            continue
+        first = strict[0]
         message = f"service {svc_name}: {first.key} = {first.value} {first.advice}"
         raise ComposeSecurityError(message + _profile_note(services, message))
 
@@ -499,3 +512,10 @@ def validate_user_compose(
     # pass it post-v0.9.
     if manifest_services is not None and isinstance(manifest_services, dict):
         _check_writable_conflict(services, manifest_services)
+
+    # Only an installed release (lenient_values) gets here with any: every
+    # other check passed, so it starts, and its starter alerts.
+    for problem in kept:
+        print(f"  WARN: {problem} (refused from 0.12 at the next deploy)")
+    if tolerated is not None:
+        tolerated += kept

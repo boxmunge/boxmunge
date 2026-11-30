@@ -444,11 +444,11 @@
   {
    "id": "0.12.0-compose-mount-and-security-opt-refusals",
    "scope": "project",
-   "when": "before",
+   "when": "after",
    "kind": "recommended",
-   "title": "Read-write mounts of backups/ or the pre_deploy script, and unknown security_opt, are refused",
-   "change": "The compose validator now refuses, at deploy, stage, upgrade and every start: a read-write bind mount of backups/ (or inside it), of repo/boxmunge-scripts/, or of the script deploy.pre_deploy runs (a relative program such as ./tools/migrate.sh, or a project file argument such as tools/migrate.py in 'python3 tools/migrate.py'); and any security_opt but no-new-privileges, seccomp=runtime/default and apparmor=docker-default (so another AppArmor profile, writable-cgroups=true, any unknown option). ':ro' mounts stay allowed; profile: off only warns on security_opt.\nA project with one is refused on its next deploy or start, naming the mount or value. Before upgrading, search each compose.yml (and its includes) for './backups', 'repo/boxmunge-scripts', its pre_deploy script's directory and 'security_opt'. Mount them read-only or move what the app writes under ./data; remove the option. Deploy the fix.",
-   "verify": "'validate <project>' passes for each project, and 'health' shows every project running after the upgrade.",
+   "title": "Read-write mounts of backups/ or the pre_deploy script, and unknown security_opt, refused at deploy",
+   "change": "Deploy, stage, promote and validate now refuse: a read-write bind mount of backups/ (or inside it), of repo/boxmunge-scripts/, or of the script deploy.pre_deploy runs (a relative program such as ./tools/migrate.sh, or a project file argument such as tools/migrate.py in 'python3 tools/migrate.py'); and any security_opt but no-new-privileges, seccomp=runtime/default and apparmor=docker-default (another AppArmor profile, writable-cgroups=true, any unknown option). ':ro' mounts stay allowed; profile: off only warns on security_opt.\nA project already deployed with one keeps running: each start logs an ERROR, and one alert per episode names the mount or value. Its next deploy is refused until compose.yml is fixed: mount the directory read-only or move what the app writes under ./data, or remove the security_opt entry; then redeploy.",
+   "verify": "'validate <project>' passes for each project, and no '<project>: compose.yml must be fixed before its next deploy' alert arrives after the upgrade (or, once one does, after the fixed release is deployed).",
    "files": [
     "compose.yml",
     "manifest.yml"
