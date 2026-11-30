@@ -43,7 +43,7 @@ def _container(service: str, image_id: str, n: int = 1, *, running: bool = True,
 def store(monkeypatch: pytest.MonkeyPatch) -> dict[str, LocalImage]:
     """The local image store: ref -> image. A ref absent from it is absent."""
     images: dict[str, LocalImage] = {}
-    monkeypatch.setattr(drift, "local_image", lambda ref: images.get(ref))
+    monkeypatch.setattr(drift.docker_containers, "local_image", lambda ref: images.get(ref))
     return images
 
 
@@ -97,7 +97,7 @@ def test_missing_approved_image_is_drift(store) -> None:
 def test_docker_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(ref: str) -> LocalImage | None:
         raise DockerError("docker image inspect failed: daemon down")
-    monkeypatch.setattr(drift, "local_image", boom)
+    monkeypatch.setattr(drift.docker_containers, "local_image", boom)
     ledger = _ledger(db=_entry(_d(1), _d(10)))
     with pytest.raises(DockerError):
         find_digest_drift(ledger, [_container("db", _d(10))], pins=())

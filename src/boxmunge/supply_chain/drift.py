@@ -11,8 +11,11 @@ approved image the local store no longer has is drift too: the box cannot
 show the container runs it (`approved_image_id=None`).
 
 Every container counts, each judged by its own service: every replica,
-and a stopped container too (the next start would run its image). A
-`docker compose run` one-off is not the service's and is left out.
+and a stopped container too. A stopped container's drift is alerted and
+blocks its target like a running one's: the daemon starts it again from
+its own image, without Compose and so without the overlay, when its
+restart policy says so (a daemon restart, a reboot). A `docker compose
+run` one-off is not the service's and is left out.
 
 A service absent from the ledger, or with `approved: null`, is not
 reported here, but it is not "OK": it is "not yet identified", and the
@@ -27,7 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from boxmunge.docker_containers import local_image
+from boxmunge import docker_containers
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -69,7 +72,7 @@ def find_digest_drift(ledger: Ledger, containers: Iterable[ProjectContainer], *,
             continue
         digest = entry.approved.digest
         if service not in approved_ids:
-            image = local_image(f"{entry.repository}@{digest}")
+            image = docker_containers.local_image(f"{entry.repository}@{digest}")
             approved_ids[service] = None if image is None else image.image_id
         approved_id = approved_ids[service]
         if container.image_id != approved_id:

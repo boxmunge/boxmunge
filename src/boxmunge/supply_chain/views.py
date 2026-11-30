@@ -20,8 +20,10 @@ never hides anything else: the fleet view lists the target under
 `unreadable`, and the callers that show other state (status, security)
 report it beside that state.
 
-Digest drift is not recorded yet: every service is derived with
-`drift=False` until the drift record exists (S3 Task 12 wires it here).
+Digest drift is read live (supply_chain.drift, every container of the
+target, a stopped one too): a drifted service is untrusted. Docker that
+cannot be asked is a supply-chain fault like an unreadable ledger
+(StateError naming the target), never "no drift".
 """
 from __future__ import annotations
 
@@ -30,14 +32,18 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from boxmunge import docker_containers
 from boxmunge.compose_references import compose_sources
 from boxmunge.config import ConfigError, load_config
 from boxmunge.cve.autofix_record import PatchRecord, read_records
+from boxmunge.docker_run import DockerError
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
+from boxmunge.image_pins import ImagePin, read_pins
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_registry import read_registry
 from boxmunge.state import StateError
 from boxmunge.supply_chain.decisions import pinned_services
+from boxmunge.supply_chain.drift import find_digest_drift
 from boxmunge.supply_chain.ledger import Entry, Ledger, Untracked, read_ledger
 from boxmunge.supply_chain.settings import cooldown_hours, cooldown_problem
 from boxmunge.supply_chain.tiers import ServiceTier, Tier, derive
@@ -78,6 +84,18 @@ class _Settings:
     hours: int
     held: frozenset[str]
     updates_enabled: bool
+    drifted: frozenset[str]
+
+
+def drifted_services(ledger: Ledger, pins: Iterable[ImagePin]) -> frozenset[str]:
+    """The target's services with digest drift. Raises StateError naming
+    the target when Docker cannot be asked."""
+    try:
+        found = find_digest_drift(
+            ledger, docker_containers.project_containers(ledger.target), pins=pins)
+    except DockerError as e:
+        raise StateError(f"cannot check {ledger.target} for digest drift: {e}") from e
+    return frozenset(d.service for d in found)
 
 
 def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
@@ -98,7 +116,8 @@ def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
                           build=service in ledger.bases or service in ledger.untracked,
                           patched=service in patched, hours=settings.hours,
                           held=service in settings.held,
-                          updates_enabled=settings.updates_enabled, drift=False, now=now,
+                          updates_enabled=settings.updates_enabled,
+                          drift=service in settings.drifted, now=now,
                           bases=bases)
         except ValueError as e:
             raise StateError(f"{paths.supply_chain_ledger(ledger.target)}: {service}: "
@@ -146,11 +165,12 @@ def project_rows(paths: BoxPaths, project: str, now: datetime, config: dict[str,
     records is unusable."""
     manifest = load_manifest(paths.project_manifest(project))
     own_updates = (manifest.get("container_updates") or {}).get("enabled") is not False
+    ledger = read_ledger(paths, project)
     settings = _Settings(_hours(paths, project, manifest, config),
-                         pinned_services(paths, project), _host_updates(config) and own_updates)
+                         pinned_services(paths, project), _host_updates(config) and own_updates,
+                         drifted_services(ledger, read_pins(paths, project)))
     declared = set(manifest.get("services") or {}) | _compose_services(paths, project)
-    return _rows(paths, read_ledger(paths, project), declared,
-                 {r.service: r for r in records}, settings, now)
+    return _rows(paths, ledger, declared, {r.service: r for r in records}, settings, now)
 
 
 def caddy_rows(paths: BoxPaths, now: datetime, config: dict[str, Any]) -> tuple[Row, ...]:
@@ -158,8 +178,10 @@ def caddy_rows(paths: BoxPaths, now: datetime, config: dict[str, Any]) -> tuple[
     hours = config["security"]["cooldown_hours"]
     if cooldown_problem(hours) is not None:
         raise ConfigError(f"{paths.config_file}: {cooldown_problem(hours)}")
-    return _rows(paths, read_ledger(paths, CADDY), [CADDY], {},
-                 _Settings(hours, frozenset(), _host_updates(config)), now)
+    ledger = read_ledger(paths, CADDY)
+    return _rows(paths, ledger, [CADDY], {},
+                 _Settings(hours, frozenset(), _host_updates(config),
+                           drifted_services(ledger, ())), now)
 
 
 def service_json(row: Row) -> dict[str, Any]:

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import subprocess
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,8 @@ from boxmunge.docker import compose_up
 from boxmunge.docker_containers import local_image, project_containers
 from boxmunge.docker_run import DockerError
 from boxmunge.paths import BoxPaths
+from boxmunge.supply_chain.drift import find_digest_drift
+from boxmunge.supply_chain.ledger import Approval, Entry, Ledger
 from tests.deploy_helpers import mark_deployed
 from tests.integration import nonroot_cases as nc
 
@@ -277,10 +280,44 @@ def case_a_start_runs_the_pinned_image(paths: BoxPaths, project: str, capsys) ->
     assert _web(project)["Image"] == patched
 
 
+# busybox:1.36's index digest (a multi-platform image), as the dind job pins it.
+BUSYBOX_INDEX = "sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+
+
+def case_a_container_on_its_approved_index_digest_is_no_drift(
+        paths: BoxPaths, project: str, capsys) -> None:
+    """A service approved at an index digest, run as `<repository>@<digest>`,
+    is not digest drift on either image store: the classic store's image ID
+    is the platform's config digest and the containerd store's the index,
+    and the container's image is the one `<repository>@<digest>` names on
+    both. A service on another image approved at the same digest drifts."""
+    repo = "docker.io/library/busybox"
+    ref = f"{repo}@{BUSYBOX_INDEX}"
+    _docker("pull", "-q", ref)
+    side = f"{project}-side"
+    build = paths.project_dir(project) / "side"
+    build.mkdir(parents=True)
+    (build / "Dockerfile").write_text(f"FROM {ref}\nRUN echo side > /side\n")
+    _docker("build", "-q", "-t", side, str(build))
+    (paths.project_dir(project) / "compose.yml").write_text(yaml.safe_dump({"services": {
+        "web": {"image": ref, "command": nc.SLEEP},
+        "side": {"image": side, "command": nc.SLEEP}}}))
+    subprocess.run(["docker", "compose", "-p", project, "up", "-d"], check=True,
+                   cwd=paths.project_dir(project), capture_output=True, timeout=300)
+    now = datetime.now(timezone.utc)
+    entry = Entry(ref="busybox:1.36", repository=repo,
+                  approved=Approval(BUSYBOX_INDEX, "deploy", now), image_id=None, seen=(),
+                  last_failed=None, verified=None)
+    ledger = Ledger(project, {"web": entry, "side": entry}, {})
+    found = find_digest_drift(ledger, project_containers(project), pins=())
+    assert [(d.service, d.approved_digest) for d in found] == [("side", BUSYBOX_INDEX)]
+
+
 def teardown(paths: BoxPaths, project: str) -> None:
     nc.teardown(paths, project)
     if (paths.project_dir(project) / "compose.yml").exists():
         subprocess.run(["docker", "compose", "-p", project, "down", "-t", "0"],
                        cwd=paths.project_dir(project), capture_output=True)
     subprocess.run(["docker", "image", "rm", f"{project}-web", f"{project}-custom",
+                    f"{project}-side",
                     f"boxmunge.invalid/{project}/cache:1"], capture_output=True)
