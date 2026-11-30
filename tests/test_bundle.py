@@ -123,3 +123,9 @@ def test_caddy_maintenance_page_bundled(bundle_path: Path):
     )
 
 
+
+
+def test_caddy_release_floor_bundled(bundle_path: Path):
+    """install.sh seeds Caddy's approved digest from it; without it every
+    install fails before Caddy starts."""
+    assert "boxmunge/caddy/floor/compose.yml" in _tarball_members(bundle_path)

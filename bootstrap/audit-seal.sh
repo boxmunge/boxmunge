@@ -5,10 +5,8 @@
 # install.sh once this release's venv is installed, before the units (the
 # monthly rotation timer and the API's writers expect a sealed log).
 #
-# Run by hand, this release is in env-active. Run by the upgrade shim
-# (FROM_UPGRADE_SHIM=1), env-active is still the previous release, which has
-# no _audit-seal: this release is in the shim's standby slot, the one
-# env-active does not name. env-active is root's, in root's directory.
+# This release's code seals it: env-active run by hand, the shim's standby
+# slot under the upgrade shim (bootstrap/release-venv.sh).
 #
 # A host that cannot set the attribute (a filesystem without it, a container
 # without CAP_LINUX_IMMUTABLE) installs anyway: _audit-seal records why in
@@ -17,17 +15,12 @@
 set -euo pipefail
 
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
-venv="${BOXMUNGE_ROOT}/env-active"
-if [[ "${FROM_UPGRADE_SHIM:-0}" == 1 ]]; then
-    live="$(readlink "${BOXMUNGE_ROOT}/env-active")"
-    case "${live##*/}" in
-        env-a) venv="${BOXMUNGE_ROOT}/env-b" ;;
-        env-b) venv="${BOXMUNGE_ROOT}/env-a" ;;
-        *) echo "ERROR: ${BOXMUNGE_ROOT}/env-active points at '${live}', not env-a or env-b," \
-                "so the slot holding this release is unknown and the audit log was not sealed." \
-                "Point it back at the live slot, then run the upgrade again." >&2
-           exit 1 ;;
-    esac
+# shellcheck source=bootstrap/release-venv.sh
+source "$(dirname "$0")/release-venv.sh"
+if ! venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM:-0}")"; then
+    echo "ERROR: the audit log was not sealed. Point ${BOXMUNGE_ROOT}/env-active back at" \
+         "the live slot, then run the upgrade again." >&2
+    exit 1
 fi
 
 echo ""

@@ -17,6 +17,7 @@ from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_inventory import Inventory, classify, damaged_detail
 from boxmunge.fs_nofollow import read_text_nofollow
+from boxmunge.supply_chain.caddy_digest import COMPOSE_FILES as CADDY_COMPOSE_FILES
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -45,7 +46,7 @@ def _build_caddy_target(paths: "BoxPaths", box_cu: dict[str, Any]) -> UpdateTarg
     return UpdateTarget(
         name="caddy",
         project_dir=paths.caddy,
-        compose_files=["compose.yml"],
+        compose_files=list(CADDY_COMPOSE_FILES),
         strategy=resolve_strategy(box_cu, project=None),
         has_backup=False,
         is_caddy=True,

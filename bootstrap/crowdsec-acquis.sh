@@ -20,7 +20,8 @@
 set -euo pipefail
 
 CADDY_CONTAINER=boxmunge-caddy
-CADDY_COMPOSE="${BOXMUNGE_ROOT:-/opt/boxmunge}/caddy/compose.yml"
+CADDY_DIR="${BOXMUNGE_ROOT:-/opt/boxmunge}/caddy"
+CADDY_UP="docker compose -f ${CADDY_DIR}/compose.yml -f ${CADDY_DIR}/compose.override.yml up -d"
 ACQUIS=/etc/crowdsec/acquis.d/boxmunge-caddy.yaml
 PARSER=/etc/crowdsec/parsers/s01-parse/boxmunge-caddy-logs.yaml
 DROPIN=/etc/systemd/system/crowdsec.service.d/boxmunge-limits.conf
@@ -100,11 +101,11 @@ require_system_caddy() {
     project="$(docker inspect --format \
         '{{index .Config.Labels "com.docker.compose.project"}}' "${CADDY_CONTAINER}")" \
         || fail "there is no ${CADDY_CONTAINER} container; start it with
-       docker compose -f ${CADDY_COMPOSE} up -d"
+       ${CADDY_UP}"
     [[ "${project}" == caddy ]] \
         || fail "${CADDY_CONTAINER} belongs to compose project '${project}', not the
-       platform's caddy (${CADDY_COMPOSE}). Remove it and run:
-       docker compose -f ${CADDY_COMPOSE} up -d"
+       platform's caddy (${CADDY_DIR}/compose.yml). Remove it and run:
+       ${CADDY_UP}"
 }
 
 # The HTTP enricher and scenarios come with crowdsecurity/caddy. An install

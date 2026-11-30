@@ -3,7 +3,7 @@
 
 Unlike migration_box (one plain-compose project, the platform stood in for),
 this box runs the platform itself: the system container built from
-system/compose.yml and Caddy from caddy/compose.yml, each started as the
+system/compose.yml and Caddy from caddy/compose.yml and its override, each started as the
 upgrade starts them; projects go through run_deploy from inbox bundles; the
 backups are real (pg_dump, age in the system container, rclone to a local
 remote). Only the migration's closing report (cve-scan, check-all,
@@ -27,6 +27,7 @@ from boxmunge.compose_guard import compose_up_platform
 from boxmunge.docker_run import docker_env
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import add_project, is_registered
+from boxmunge.supply_chain.caddy_digest import COMPOSE_FILES as CADDY_COMPOSE_FILES
 from tests.bundle_helpers import place_bundle
 from tests.integration.userns.dockerd import BUSYBOX
 
@@ -65,6 +66,9 @@ def make_box(root: Path) -> BoxPaths:
         f"BOXMUNGE_UID=0\nBOXMUNGE_GID=0\nBOXMUNGE_CONFIG={paths.config}\n"
         f"BOXMUNGE_PROJECTS={paths.projects}\n")
     shutil.copy(REPO / "caddy" / "compose.yml", paths.caddy / "compose.yml")
+    # As the bootstrap leaves it: the release floor is the override until a
+    # seed writes the approved digest's (supply_chain.caddy_digest).
+    shutil.copy(REPO / "caddy" / "floor" / "compose.yml", paths.caddy / "compose.override.yml")
     shutil.copytree(REPO / "caddy" / "maintenance", paths.caddy / "maintenance",
                     dirs_exist_ok=True)
     paths.caddyfile.write_text("{\n    email ops@example.com\n}\n\n"
@@ -72,7 +76,7 @@ def make_box(root: Path) -> BoxPaths:
     os.chmod(paths.caddyfile, 0o640)  # install.sh's mode: the migration makes it 0644
     sh("docker", "network", "create", "boxmunge-proxy")
     compose_up_platform(paths.system, ["compose.yml"], "system", build=True)
-    compose_up_platform(paths.caddy, ["compose.yml"], "caddy", build=False)
+    compose_up_platform(paths.caddy, list(CADDY_COMPOSE_FILES), "caddy", build=False)
     return paths
 
 

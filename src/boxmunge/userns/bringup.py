@@ -34,6 +34,7 @@ from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import BoxPaths
 from boxmunge.pause import render_maintenance_caddy_config
 from boxmunge.state import StateError
+from boxmunge.supply_chain.caddy_digest import COMPOSE_FILES
 from boxmunge.system_container import CONTAINER_NAME, SystemContainerError, connect
 from boxmunge.userns.inventory import Inventory
 from boxmunge.userns.journal import Journal
@@ -150,7 +151,7 @@ def _platform(paths: BoxPaths, behind_page: list[str], journal: Journal, prefix:
     for p in behind_page:
         if journal.items.get(f"{prefix}:{p}") != "up":
             _maintenance(paths, p)
-    compose_up_platform(paths.caddy, ["compose.yml"], "caddy", build=False)
+    compose_up_platform(paths.caddy, list(COMPOSE_FILES), "caddy", build=False)
     caddy_reload(paths.caddy, paths.state)
 
 

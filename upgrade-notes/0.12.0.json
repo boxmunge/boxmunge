@@ -246,6 +246,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-caddy-by-digest",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Caddy runs the digest this box approved, from caddy/compose.override.yml",
+   "change": "Caddy no longer runs whatever its tag (caddy:2-alpine) names: the upgrade writes /opt/boxmunge/caddy/compose.override.yml (root:deploy, 0640, generated: do not edit) naming docker.io/library/caddy@<digest>, and starts Caddy with both compose files. An upgraded box keeps the digest its Caddy ran; a fresh install starts on the release floor, the digest the release ships and records in its SBOM. A command run in /opt/boxmunge/caddy that names no file gets the override from Compose; one that names files must name both: sudo docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml up -d.",
+   "verify": "'sudo docker inspect --format {{.Config.Image}} boxmunge-caddy' prints docker.io/library/caddy@sha256:..., and 'health' reports caddy ok.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }
