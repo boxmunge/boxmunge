@@ -333,3 +333,23 @@ def test_approve_refuses_digest_drift(paths, box, monkeypatch, capsys) -> None:
     assert decide.approve_locked(paths, NAME, None, "operator") == 1
     assert "digest drift" in capsys.readouterr().err
     assert box.applied == []
+
+
+def test_approve_takes_a_verified_digest_the_gate_would_apply(paths, box, capsys,
+                                                              monkeypatch) -> None:
+    """approve judges by the gate's verified pick too: a digest whose
+    publisher signature checks is pending, not "still soaking", and its
+    Verification is recorded."""
+    from boxmunge.supply_chain.ledger import Verification
+    trust = "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"
+
+    def factory(paths, target, now):
+        return lambda entry, digest: Verification(digest, "Example", now, "project", trust)
+    monkeypatch.setattr(decide, "signature_check", factory)
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),)))
+    box.tags = {PG: D_NEW}
+    _pinned(paths, "db")
+    capsys.readouterr()
+    assert decide.approve_locked(paths, NAME, "db", "agent:claude") == 0
+    assert box.applied == [({"db": D_NEW}, "approve")]
+    assert read_ledger(paths, NAME).services["db"].verified.digest == D_NEW

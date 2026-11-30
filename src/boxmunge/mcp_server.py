@@ -36,7 +36,9 @@ from boxmunge.mcp_tools import (
     _tool_supply_chain,
     _tool_supply_chain_approve,
     _tool_supply_chain_pin,
+    _tool_supply_chain_trust,
     _tool_supply_chain_unpin,
+    _tool_supply_chain_untrust,
     _tool_tls_log,
     _tool_unstage,
     _tool_upgrade,
@@ -392,6 +394,41 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "service": {"type": "string", "description": "Only this held service"}},
             "required": ["project"]},
         "handler": _tool_supply_chain_approve,
+    },
+    {
+        "name": "supply_chain_trust",
+        "description": "Trust a publisher's keyless signing identity for one project: its "
+                       "signed digests skip the cooldown. First follow agent-help rules, "
+                       "'Trusting a publisher': search the publisher's reputation, confirm "
+                       "the identity on its own docs or release workflow, and write what you "
+                       "checked and where as the attestation. The project's covered images "
+                       "must verify. Runs as a job; waits for it.",
+        "inputSchema": {"type": "object", "properties": {
+            "project": {"type": "string", "description": "Project name"},
+            "publisher": {"type": "string", "description": "The publisher's name"},
+            "issuer": {"type": "string", "description": "OIDC issuer URL, exactly"},
+            "subject_regexp": {"type": "string",
+                               "description": "Certificate subject, RE2, anchored ^...$"},
+            "match_prefix": {"type": "string",
+                             "description": "Repository prefix ending in / (ghcr.io/x/), or "
+                                            "one full repository"},
+            "reason": {"type": "string", "description": "Why; recorded"},
+            "attestation": {"type": "string",
+                            "description": "40-2000 characters: what you checked and where "
+                                           "(URLs); recorded, audited, sent to the operator"}},
+            "required": ["project", "publisher", "issuer", "subject_regexp", "match_prefix",
+                         "reason", "attestation"]},
+        "handler": _tool_supply_chain_trust,
+    },
+    {
+        "name": "supply_chain_untrust",
+        "description": "Take back a project's publisher trust: its signed digests wait out "
+                       "the cooldown again. Runs as a job; waits for it.",
+        "inputSchema": {"type": "object", "properties": {
+            "project": {"type": "string", "description": "Project name"},
+            "id": {"type": "string", "description": "The trust's decision id"}},
+            "required": ["project", "id"]},
+        "handler": _tool_supply_chain_untrust,
     },
     {
         "name": "status",

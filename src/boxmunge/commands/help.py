@@ -96,6 +96,11 @@ Supply chain (image digests, the cooldown and decisions):
   supply-chain pin <p> <svc>  Hold a service at its approved digest (--reason)
   supply-chain unpin <p> <svc>  Release a pin: back under the cooldown
   supply-chain approve <p> [svc]  Apply a held service's soaked digest
+  supply-chain trust <p> <name>  Trust a publisher's signing identity: its
+                          signed digests skip the cooldown (--issuer,
+                          --subject-regexp, --match-prefix, --reason,
+                          --attestation; agent-help rules first)
+  supply-chain untrust <p> <id>  Take a publisher trust back
 
 Platform updates:
   upgrade                 Upgrade boxmunge platform from latest release
@@ -122,6 +127,10 @@ Operator only (as root, not in the deploy shell):
                           --digest)
   supply-chain accept-drift <p> [svc]
                           Approve the digest a drifted service runs (--reason)
+  supply-chain trust --host <name>
+                          Trust a publisher for every project and Caddy
+  supply-chain untrust --host <id>
+                          Take a host-wide publisher trust back
   project-forget <p>      Drop a registry entry whose project directory is gone
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)

@@ -28,6 +28,16 @@ def _entry(**kw) -> Entry:
     return Entry(**{**base, **kw})
 
 
+TRUST_ID = "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"
+
+
+@pytest.mark.parametrize("source, decision_id", [
+    ("baseline", TRUST_ID), ("project", None), ("host", "not-a-ulid"), ("elsewhere", None)])
+def test_verification_source_and_decision_id_agree(source, decision_id) -> None:
+    with pytest.raises(ValueError):
+        Verification(_d(1), "p", T0, source, decision_id)
+
+
 def _put(paths, target: str, ledger: Ledger) -> Ledger:
     return update_ledger(paths, target, lambda _old: ledger)
 
@@ -35,7 +45,8 @@ def _put(paths, target: str, ledger: Ledger) -> Ledger:
 def _full() -> Ledger:
     db = _entry(approved=Approval(_d(1), "deploy", T0), image_id=_d(9),
                 seen=(Seen(_d(1), T0), Seen(_d(2), T0 + timedelta(hours=1))),
-                last_failed=_d(3), verified=Verification(_d(1), "postgres", T0))
+                last_failed=_d(3),
+                verified=Verification(_d(1), "postgres", T0, "project", TRUST_ID))
     base = _entry(ref="python:3.13-alpine", repository="docker.io/library/python",
                   approved=Approval(_d(4), "cooldown", T0), seen=(Seen(_d(4), T0),))
     return Ledger(target="myapp", services={"db": db}, bases={"web": {base.ref: base}},
@@ -52,7 +63,8 @@ def test_roundtrip_every_field(paths) -> None:
     assert db["approved"] == {"digest": _d(1), "how": "deploy", "at": "2026-12-01T03:10:00Z"}
     assert db["seen"][1] == {"digest": _d(2), "first_seen": "2026-12-01T04:10:00Z"}
     assert db["verified"] == {"digest": _d(1), "publisher": "postgres",
-                              "at": "2026-12-01T03:10:00Z"}
+                              "at": "2026-12-01T03:10:00Z", "source": "project",
+                              "decision_id": TRUST_ID}
     base = doc["bases"]["web"]["python:3.13-alpine"]
     assert set(base) == {"repository", "approved", "seen", "last_failed", "verified"}
     assert doc["untracked"] == {"web": [{"from": "${BASE}",

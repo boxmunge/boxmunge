@@ -58,13 +58,23 @@ def test_unknown_verb_exit_2(views, decisions, argv, capsys) -> None:
     assert _exit_code(lambda: supply_chain_cmd.cmd_supply_chain(argv)) == 2
     err = capsys.readouterr().err
     assert f"unknown supply-chain verb {argv[0]!r}" in err
-    assert "approve, pin, unpin, skip-cooldown, accept-drift" in err
+    assert "approve, pin, unpin, skip-cooldown, accept-drift, trust, untrust" in err
     assert views == [] and decisions == []
+
+
+TRUST_ID = "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"
+ATTESTATION = "Checked the publisher's release workflow and its signing docs."
+IDENTITY_ARGV = ["--issuer", "https://token.actions.githubusercontent.com",
+                 "--subject-regexp", "^https://github\\.com/example/.+$",
+                 "--match-prefix", "ghcr.io/example/"]
+IDENTITY_PARAMS = {"issuer": IDENTITY_ARGV[1], "subject_regexp": IDENTITY_ARGV[3],
+                   "match_prefix": IDENTITY_ARGV[5]}
 
 
 def test_every_verb_has_usage() -> None:
     usage = USAGE["supply-chain"]
-    assert set(DECISION_VERBS) == {"approve", "pin", "unpin", "skip-cooldown", "accept-drift"}
+    assert set(DECISION_VERBS) == {"approve", "pin", "unpin", "skip-cooldown", "accept-drift",
+                                   "trust", "untrust"}
     for verb in DECISION_VERBS:
         assert f"boxmunge supply-chain {verb}" in usage, verb
         assert f"supply-chain {verb}" in HELP_TEXT, verb
@@ -84,6 +94,15 @@ def test_every_verb_has_usage() -> None:
      {"project": "myapp", "service": "db", "reason": "fix", "digest": DIGEST}),
     (["accept-drift", "myapp", "web", "--reason", "hotfix"], "supply_chain.accept_drift",
      {"project": "myapp", "service": "web", "reason": "hotfix"}),
+    (["trust", "myapp", "Example", *IDENTITY_ARGV, "--reason", "ours",
+      "--attestation", ATTESTATION], "supply_chain.trust",
+     {"project": "myapp", "name": "Example", **IDENTITY_PARAMS, "reason": "ours",
+      "attestation": ATTESTATION}),
+    (["trust", "--host", "Example", *IDENTITY_ARGV, "--reason", "ours"],
+     "supply_chain.trust_host", {"name": "Example", **IDENTITY_PARAMS, "reason": "ours"}),
+    (["untrust", "myapp", TRUST_ID], "supply_chain.untrust",
+     {"project": "myapp", "id": TRUST_ID}),
+    (["untrust", TRUST_ID, "--host"], "supply_chain.untrust_host", {"id": TRUST_ID}),
 ])
 def test_each_verb_runs_its_action(decisions, argv, action, params) -> None:
     assert _exit_code(lambda: supply_chain_cmd.cmd_supply_chain(argv)) == 0
@@ -98,6 +117,16 @@ def test_each_verb_runs_its_action(decisions, argv, action, params) -> None:
     (["unpin", "myapp", "db", "--reason", "x"], "unknown argument: --reason"),
     (["pin", "myapp", "db", "--reason", "x", "--json"], "unknown argument: --json"),
     (["approve", "Bad_Name"], "Bad_Name"),
+    (["trust", "myapp", "Example", *IDENTITY_ARGV, "--reason", "x"], "--attestation"),
+    (["trust", "--host", "Example", *IDENTITY_ARGV, "--reason", "x", "--attestation",
+      ATTESTATION], "--attestation is for a project trust"),
+    (["trust", "myapp", "Example", "--reason", "x", "--attestation", ATTESTATION],
+     "--issuer"),
+    (["trust", "--host", "myapp", "Example", *IDENTITY_ARGV, "--reason", "x"],
+     "trust takes --host <name>, or <project> <name>"),
+    (["untrust", "myapp"], "untrust takes --host <decision id>, or <project> <decision id>"),
+    (["skip-cooldown", "myapp", "--reason", "x", "--issuer", "https://a.example"],
+     "unknown argument: --issuer"),
 ])
 def test_verb_usage_errors_exit_2(decisions, argv, says, capsys) -> None:
     assert _exit_code(lambda: supply_chain_cmd.cmd_supply_chain(argv)) == 2

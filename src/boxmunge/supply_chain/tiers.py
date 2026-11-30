@@ -121,7 +121,10 @@ def _tier(entry: Entry | None, *, hours: int, held: bool, updates_enabled: bool,
         return Tier.PINNED, "container updates are off for it (container_updates.enabled)"
     verified = entry.verified
     if verified is not None and verified.digest == entry.approved.digest:
-        return Tier.VERIFIED, f"the approved digest is signed by {verified.publisher}"
+        trust = ("the shipped baseline" if verified.decision_id is None else
+                 f"{verified.source} trust {verified.decision_id}")
+        return Tier.VERIFIED, (f"the approved digest is signed by {verified.publisher} "
+                               f"({trust})")
     if hours == 0:
         return Tier.UNTRUSTED, "the cooldown is off (security.cooldown_hours: 0)"
     return Tier.COOLDOWN, f"a new digest waits {hours}h after this box first sees it"

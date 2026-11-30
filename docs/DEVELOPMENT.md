@@ -170,6 +170,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `cve/autofix_record.py` | `_read_doc` | `autofix/<p>.json` (the patches autofix applied: `read_records`), `autofix/<p>.active` (the marker of a patch in progress: `read_autofixing`) `autofix/queue/<p>.json` (an urgent patch waiting for the autofix unit: `read_queue_entry`) `autofix/<p>.journal` (what a killed autofix run must undo: `read_journal`) and `autofix/<p>.failed` (the last failed patch of each trigger: `read_failed`) | `state/` |
 | `supply_chain/ledger.py` | `read_ledger` | `supply-chain/ledger/<target>.json`, a project's (or `caddy`'s) approved and seen digests | `state/` |
 | `supply_chain/decisions.py` | `read_decisions` | `supply-chain/decisions/<p>.json` and `.host.json`, the operator's pins, trusted publishers and one-shot decisions | `state/` |
+| `supply_chain/nightly_notice.py` | `_last_sent` | `supply-chain/trust-notices.json`, when the nightly run last told of new project trusts (and, through `read_decisions`, each project's decisions) | `state/` |
 | `supply_chain/inflight.py` | `read_inflight` | `supply-chain/inflight/<target>.json`, the previous approvals of a container update in progress (left by one that was interrupted) | `state/` |
 | `cve/quarantine.py` | `read_quarantine_state` | `deploy/<p>.quarantined.json` | `state/` |
 | `cve/scan_state.py` | `scan_problem` | `scans/<p>.json` | `state/` |
@@ -273,7 +274,7 @@ added again under the same name reuses them. Create a new lock under `state/` wi
 | `state/.legacy-stages.lock` | nothing since 0.11.7: `legacy-stage` took it, up to 0.11.6 | (the legacy-stage records) | left on a box where an older release made it |
 | `state/container-updates/.lock` | `commands/container_update_cmd.py` (doesn't wait) | one container-update run at a time | kept for good |
 | `state/supply-chain/locks/<project>.lock` | `supply_chain.decisions.update_decisions` (and its wrappers `add_decision`, `remove_decision`) through `supply_chain.locks.write_lock`, exclusive (blocks; one small file's update; taking it again in the same thread raises), inside the project lock and outside any ledger lock | read, change and save of `decisions/<project>.json` | kept for good, after `project-delete` and `project-forget` too |
-| `state/supply-chain/locks/.host.lock` | the same, for the host's decisions | read, change and save of `decisions/.host.json` | kept for good |
+| `state/supply-chain/locks/.host.lock` | the same, for the host's decisions: `supply_chain.trust.trust_host` and `untrust_host` (supervisor-only, inline as root) hold it for the decision only, never with a project or ledger lock held inside it | read, change and save of `decisions/.host.json` | kept for good |
 | `state/supply-chain/locks/<target>.ledger.lock` | `supply_chain.ledger.update_ledger` through `supply_chain.locks.write_lock`, exclusive (blocks; re-entry raises), innermost: nothing else is taken while it is held | read, change and save of `ledger/<target>.json` (a project, or `caddy`) | kept for good, as for the project lock |
 | `logs/.<log name>.lock` | `log_rotation` (doesn't wait) | rotating that log | kept for good |
 | `upgrade-root/upgrade.lock` | the upgrade shim, `upgrade_state.upgrade_lock` (doesn't wait: `UpgradeInProgress`) | one platform upgrade at a time | kept for good |

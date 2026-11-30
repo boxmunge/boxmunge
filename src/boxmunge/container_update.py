@@ -51,12 +51,13 @@ from boxmunge.state import StateError
 from boxmunge.supply_chain.decisions import pinned_services
 from boxmunge.supply_chain.drift import find_digest_drift
 from boxmunge.supply_chain.gate import (
-    PullError, Running, Step, StepKind, blocking, no_publishers_trusted, plan_target,
+    PullError, Running, Step, StepKind, blocking, plan_target,
     pull_by_digest, to_apply,
 )
 from boxmunge.supply_chain.inflight import clear_inflight, read_inflight
 from boxmunge.supply_chain.ledger import How, Ledger, read_ledger, update_ledger
 from boxmunge.supply_chain.nightly_notice import drift_message
+from boxmunge.supply_chain.signatures import signature_check
 from boxmunge.supply_chain.timestamps import to_z
 
 if TYPE_CHECKING:
@@ -144,9 +145,10 @@ def plan(paths: BoxPaths, target: UpdateTarget, ctx: UpdateContext, *, dry_run: 
     held = frozenset() if target.is_caddy else pinned_services(paths, target.name)
     running = {svc: Running(str(ctx.services[svc].image), c.image_id)
                for svc, c in ctx.running.items()}
-    return plan_target(ctx.ledger, running, now=_now(),
+    now = _now()
+    return plan_target(ctx.ledger, running, now=now,
                        hours=target.cooldown_hours, held=lambda s: s in held,
-                       verified=no_publishers_trusted,
+                       verified=signature_check(paths, target.name, now),
                        pull=None if dry_run else pull_by_digest, drift=drift)
 
 

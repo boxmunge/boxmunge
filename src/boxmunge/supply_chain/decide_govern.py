@@ -9,9 +9,10 @@ quarantine alert, the supply-chain view). Without a service it takes every
 soaking service that is not pinned. A pinned service is refused: its
 digests wait for `approve` once soaked, or for an unpin. The digest goes
 through container_update.apply_digests (`how=skip_cooldown`): pull by
-digest, backup, recreate, health check and rollback. A digest the
-publisher-verification hook accepts (gate.no_publishers_trusted, which
-accepts none until Task 20) is approved `how=verified` instead. With
+digest, backup, recreate, health check and rollback. A digest whose
+publisher signature checks (gate.verify_candidate, as the gate checks it;
+the Verification is recorded) is approved `how=verified` instead; a failed
+check is printed and the digest is skipped past the cooldown as asked. With
 `digest` (one service only) it is a compare-and-set: the digest it would
 apply must be that one.
 
@@ -76,13 +77,16 @@ from boxmunge.supply_chain.decisions import (
 )
 from boxmunge.supply_chain.drift import DigestDrift, find_digest_drift
 from boxmunge.supply_chain.gate import (
-    PullError, drift_step, no_publishers_trusted, pull_by_digest,
+    PullError, drift_step, pull_by_digest, verify_candidate,
 )
 from boxmunge.supply_chain.identity import Unconfirmed, registry_identified
 from boxmunge.supply_chain.inflight import read_inflight
-from boxmunge.supply_chain.ledger import How, Ledger, approve, read_ledger, update_ledger
+from boxmunge.supply_chain.ledger import (
+    Entry, How, Ledger, approve, read_ledger, update_ledger,
+)
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import probe_digest
+from boxmunge.supply_chain.signatures import signature_check
 from boxmunge.supply_chain.timestamps import to_z
 from boxmunge.ulid import generate_ulid
 from boxmunge.user_drift import guard_pull
@@ -188,11 +192,18 @@ def _skip_plan(paths: BoxPaths, project: str, service: str | None, digest: str |
         names = sorted(n for n, e in ledger.services.items() if n not in held
                        and e.approved is not None and e.approved.how != "compose")
     plan: dict[str, tuple[str, How]] = {}
+    signed: dict[str, Entry] = {}
+    check = signature_check(paths, project, now)
     for name in names:
         entry = ledger.services[name]
         if (waiting := soaking(entry, now, hours)) is not None:
-            plan[name] = (waiting.digest, "verified" if no_publishers_trusted(
-                name, waiting.digest) else "skip_cooldown")
+            checked, verification, warning = verify_candidate(
+                entry, waiting.digest, hours=hours, check=check)
+            if warning is not None:
+                print(f"{name}: {warning}; skipping its cooldown as asked")
+            if verification is not None:
+                signed[name] = checked
+            plan[name] = (waiting.digest, "verified" if verification else "skip_cooldown")
         elif quarantined and (done := newest_soaked(entry, now, hours)) is not None:
             plan[name] = (done.digest, "cooldown")
         elif service is not None:
@@ -213,6 +224,10 @@ def _skip_plan(paths: BoxPaths, project: str, service: str | None, digest: str |
     if drift:
         raise Refused(f"{project} has digest drift, so the cooldown is not skipped: "
                       f"{'; '.join(drift)}. `boxmunge supply-chain {project}` shows it")
+    if signed:   # what passed the signature check is recorded, as the gate records it
+        update_ledger(paths, project, lambda current: replace(current, services={
+            **current.services, **{n: replace(current.services[n], verified=e.verified)
+                                   for n, e in signed.items()}}))
     return plan
 
 

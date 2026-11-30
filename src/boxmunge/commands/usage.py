@@ -366,6 +366,13 @@ Usage: boxmunge supply-chain [<project>] [--json]
        boxmunge supply-chain skip-cooldown <project> [<service>] --reason <text>
                                            [--digest <sha256:...>]
        boxmunge supply-chain accept-drift <project> [<service>] --reason <text>
+       boxmunge supply-chain trust <project> <name> --issuer <url>
+           --subject-regexp <^re$> --match-prefix <prefix> --reason <text>
+           --attestation <what was checked, and where>
+       boxmunge supply-chain untrust <project> <decision id>
+       boxmunge supply-chain trust --host <name> --issuer <url>
+           --subject-regexp <^re$> --match-prefix <prefix> --reason <text>
+       boxmunge supply-chain untrust --host <decision id>
 
 Without a verb: each registry service's protection tier, approved digest and
 soak state, for Caddy and every project or for one project (read-only;
@@ -373,12 +380,18 @@ soak state, for Caddy and every project or for one project (read-only;
 pin holds a service at its approved digest: a newer one waits, as pending,
 for approve, which applies it (with backup, health check and rollback) once
 it has soaked; without <service>, every held service's. unpin puts the
-service back under the cooldown. Each runs as a job and is followed to the
-end, like `job run`.
+service back under the cooldown. trust trusts a publisher's keyless signing
+identity for the project, once each of its images under --match-prefix
+verifies: a new digest it signs skips the cooldown. --attestation (40-2000
+characters) says what was checked and where (agent-help rules, "Trusting a
+publisher"). untrust takes it back. Each runs as a job and is followed to
+the end, like `job run`.
 Operator only (as root, refused by the deploy shell): skip-cooldown applies
 now the digest the cooldown holds (each soaking service's, or the one named;
 --digest: only if it is still that one); accept-drift approves the digest a
-drifted service runs. Both run inline and are recorded with the reason.""",
+drifted service runs; trust --host and untrust --host trust a publisher for
+every project and Caddy, or take that back. They run inline and are
+recorded with the reason.""",
     "bundle": """\
 Usage: boxmunge bundle <project-dir> [--output PATH] [--validate]
 

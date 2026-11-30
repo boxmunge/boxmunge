@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The supply-chain decision verbs: approve, pin, unpin, skip-cooldown and
-accept-drift.
+"""The supply-chain decision verbs: approve, pin, unpin, skip-cooldown,
+accept-drift, trust and untrust (their arguments: supply_chain_trust).
 
 Each verb parses its argv into its action's params and invokes the action
 through the Invoker, as `job run` does, so the call is checked and audited
-like any other: an operate decision is queued as a job and followed until it
-ends; a supervisor_only one (skip-cooldown, accept-drift) runs inline, as
-the supervisor account only. The deploy shell refuses those two forms
-itself (shell.operator_only_reason, which reads the verb with verb_of).
+like any other: a job decision is queued and followed until it ends; a
+supervisor_only one (skip-cooldown, accept-drift, and the `--host` forms of
+trust and untrust) runs inline, as the supervisor account only. The deploy
+shell refuses those forms itself (shell.operator_only_reason, which reads
+the verb with verb_of and refuses any --host).
 
 Heavy imports stay inside the functions: the deploy shell imports this
 module to read a verb.
@@ -19,6 +20,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, NoReturn
 
+from boxmunge.commands import supply_chain_trust as trust_args
 from boxmunge.commands.argv import parse_args, require_project_name, usage_error
 from boxmunge.fs_nofollow import running_as_root
 
@@ -28,13 +30,22 @@ if TYPE_CHECKING:
 
 COMMAND = "supply-chain"
 # The options that take a value: a value is never read as the verb.
-VALUE_OPTIONS = frozenset({"--reason", "--digest"})
+VALUE_OPTIONS = frozenset({"--reason", "--digest"}) | trust_args.VALUE_OPTIONS
 
 
 @dataclass(frozen=True)
 class Verb:
     action: str
     params: Callable[[str, list[str]], dict[str, Any]]   # (verb, argv) -> params
+    host_action: str | None = None    # the action of its --host form
+
+
+def action_of(verb: str, args: list[str]) -> str:
+    """The action a verb's argv names: its --host form's when given."""
+    spec = DECISION_VERBS[verb]
+    if spec.host_action is not None and trust_args.HOST in options(args):
+        return spec.host_action
+    return spec.action
 
 
 def _split(args: list[str]) -> tuple[list[int], list[str]]:
@@ -100,8 +111,8 @@ def _approve(verb: str, args: list[str]) -> dict[str, Any]:
 
 
 def _skip_cooldown(verb: str, args: list[str]) -> dict[str, Any]:
-    return _service_params(verb, args, service_required=False, options=VALUE_OPTIONS,
-                           reason=True)
+    return _service_params(verb, args, service_required=False,
+                           options=frozenset({"--reason", "--digest"}), reason=True)
 
 
 def _accept_drift(verb: str, args: list[str]) -> dict[str, Any]:
@@ -116,6 +127,9 @@ DECISION_VERBS: dict[str, Verb] = {
     "unpin": Verb("supply_chain.unpin", _unpin),
     "skip-cooldown": Verb("supply_chain.skip_cooldown", _skip_cooldown),
     "accept-drift": Verb("supply_chain.accept_drift", _accept_drift),
+    "trust": Verb("supply_chain.trust", trust_args.trust_params, "supply_chain.trust_host"),
+    "untrust": Verb("supply_chain.untrust", trust_args.untrust_params,
+                    "supply_chain.untrust_host"),
 }
 
 
@@ -140,8 +154,7 @@ def run_verb(verb: str, args: list[str]) -> NoReturn:
     """`supply-chain <verb> <args>` from the CLI, as the operator."""
     from boxmunge.api.principal import Principal
     from boxmunge.paths import BoxPaths
-    spec = DECISION_VERBS[verb]
-    params = spec.params(verb, args)
+    params = DECISION_VERBS[verb].params(verb, args)
     principal = Principal.operator("supervisor" if running_as_root() else "ssh")
     command = " ".join(shlex.quote(a) for a in [COMMAND, verb, *args])
-    sys.exit(run_decision(spec.action, params, BoxPaths(), principal, command))
+    sys.exit(run_decision(action_of(verb, args), params, BoxPaths(), principal, command))

@@ -19,7 +19,8 @@ decisions again raises RuntimeError rather than hang.
 
 Fields by kind: `pin`, `skip_cooldown` and `accept_drift` are a project's,
 name its `service` and `digest`, and have no identity or attestation. A
-`trust` has an `identity` and no service or digest; a project trust (an
+`trust` has an `identity` and the publisher's `name`, and no service or
+digest; a project trust (an
 agent may make one) carries the `attestation` of what was checked, a host
 trust (project null, operator-only) none. Only a trust may be the
 host's. A trust's identity is verify.Identity, so a record whose identity
@@ -56,8 +57,9 @@ Kind = Literal["pin", "trust", "skip_cooldown", "accept_drift"]
 KINDS: tuple[str, ...] = get_args(Kind)
 
 _ULID_RE = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+NAME_MAX = 100
 _FIELDS = ("id", "kind", "project", "service", "repository", "digest", "identity",
-           "reason", "attestation", "actor", "created_at")
+           "reason", "attestation", "actor", "created_at", "name")
 _IDENTITY_FIELDS = ("issuer", "subject_regexp", "match_prefix")
 
 
@@ -74,6 +76,8 @@ class Decision:
     attestation: str | None
     actor: str
     created_at: datetime
+    # A trust's publisher name (1-NAME_MAX characters); None for every other kind.
+    name: str | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -106,12 +110,18 @@ class Decision:
             raise ValueError(f"a {self.kind} decision has no identity: only a trust does")
         if self.attestation is not None:
             raise ValueError("only a project trust carries an attestation")
+        if self.name is not None:
+            raise ValueError(f"a {self.kind} decision has no name: only a trust does")
 
     def _check_trust(self) -> None:
         if not isinstance(self.identity, Identity):
             raise ValueError("a trust decision needs an identity")
         if self.service is not None or self.digest is not None:
             raise ValueError("a trust decision names no service or digest")
+        if not isinstance(self.name, str) or not self.name.strip() \
+                or len(self.name) > NAME_MAX or self.name != self.name.strip():
+            raise ValueError(f"a trust decision needs its publisher's name: 1-{NAME_MAX} "
+                             f"characters, no leading or trailing space")
         if self.project is None:
             if self.attestation is not None:
                 raise ValueError("only a project trust carries an attestation")

@@ -34,7 +34,8 @@ def _pin(n: int = 1, service: str = "db") -> Decision:
 def _trust(project: str | None = "myapp", attestation: str | None = ATTESTATION) -> Decision:
     return Decision(id=_ulid(2), kind="trust", project=project, service=None, repository=None,
                     digest=None, identity=IDENTITY, reason="our own images",
-                    attestation=attestation, actor="agent:claude", created_at=T0)
+                    attestation=attestation, actor="agent:claude", created_at=T0,
+                    name="Example")
 
 
 def test_decision_roundtrip_and_attestation_rule(paths) -> None:

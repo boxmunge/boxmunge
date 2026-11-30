@@ -96,7 +96,7 @@ def test_operator_section_is_exactly_what_the_deploy_shell_refuses() -> None:
     assert operator == expected
     for cmd, entry in entries:
         if cmd in shell.ALLOWED_COMMANDS:
-            form = [w for w in entry[0].split()[1:] if re.fullmatch(r"[a-z][a-z-]*", w)][:1]
+            form = [w for w in entry[0].split()[1:] if re.fullmatch(r"(--)?[a-z][a-z-]*", w)]
             assert form and shell.operator_only_reason(cmd, form), entry[0]
 
 

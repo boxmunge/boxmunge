@@ -16,10 +16,16 @@ Per service, in order:
    running container: the same image is IDENTIFIED (approved,
    `how=grandfather`); another is only seen, and waits like any new digest.
 5. The probed digest is observed (its first-seen time is the cooldown's
-   clock), then the service is APPLY when the cooldown is off (`hours ==
-   0`, the newest digest seen), the digest is verified, or a digest has
-   soaked (cooldown.newest_soaked); else SOAKING until its clears_at, or
-   UNCHANGED. A held service (pinned) gets PENDING instead of APPLY.
+   clock). When it is a candidate (newer than the approved digest) and the
+   cooldown is on, its publisher signature is checked (`verified`, a
+   signatures.SignatureCheck): a pass records the Verification on the
+   entry. Then the service is APPLY when the cooldown is off (`hours ==
+   0`, the newest digest seen), the digest verified tonight
+   (`how=verified`), or a digest has soaked (cooldown.newest_soaked); else
+   SOAKING until its clears_at, or UNCHANGED. A held service (pinned) gets
+   PENDING instead of APPLY. A failed signature check is not a refusal:
+   the digest soaks like any other, and its step carries "signature check
+   failed: <first line>" (Step.warning), which the nightly notice shows.
 
 An approved service whose ledger records no image ID (Caddy as install's
 seed leaves it: the release floor, `how=floor`) is identified on its first
@@ -40,10 +46,16 @@ from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
 from boxmunge.supply_chain.cooldown import clears_at, is_candidate, newest_soaked, soaking
 from boxmunge.supply_chain.drift import DigestDrift
-from boxmunge.supply_chain.ledger import Entry, How, Ledger, approve, observe
+from boxmunge.supply_chain.ledger import Entry, How, Ledger, Verification, approve, observe
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 from boxmunge.supply_chain.timestamps import to_z
+from boxmunge.supply_chain.verify import VerifyError
+
+# A publisher-signature check (supply_chain.signatures.signature_check):
+# the Verification of a digest of the entry's repository, None when no
+# trusted publisher covers it; raises VerifyError when the check failed.
+SignatureCheck = Callable[[Entry, str], "Verification | None"]
 
 PULL_TIMEOUT_SECONDS = 600
 _STDERR_KEPT = 500
@@ -70,6 +82,8 @@ class Step:
     how: How | None
     clears_at: datetime | None
     detail: str
+    # "signature check failed: <first line>" when tonight's check failed.
+    warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -83,12 +97,6 @@ class Running:
 
 class PullError(Exception):
     """`docker pull <repository>@<digest>` did not leave that image here."""
-
-
-def no_publishers_trusted(service: str, digest: str) -> bool:
-    """No digest is verified yet: publisher verification arrives with S7
-    Task 20, which replaces this. Every digest waits out the cooldown."""
-    return False
 
 
 def pull_by_digest(ref: str) -> str:
@@ -125,7 +133,7 @@ def _local_image_id(ref: str) -> str | None:
 
 def plan_target(
     ledger: Ledger, running: Mapping[str, Running], *, now: datetime, hours: int,
-    held: Callable[[str], bool], verified: Callable[[str, str], bool],
+    held: Callable[[str], bool], verified: SignatureCheck,
     probe: Callable[[str], str] = probe_digest,
     pull: Callable[[str], str] | None = pull_by_digest,
     drift: Iterable[DigestDrift] = (),
@@ -176,9 +184,13 @@ def plan_target(
                 steps[service] = Step(service, StepKind.IDENTIFIED, digest, "grandfather",
                                       None, f"runs {entry.ref} at {digest}")
                 continue
-        entries[service] = observe(entry, digest, now)
-        steps[service] = _judge(ledger.target, service, entries[service], digest, now=now,
-                                hours=hours, held=held, verified=verified)
+        entry, signed, warning = verify_candidate(observe(entry, digest, now), digest,
+                                                  hours=hours, check=verified)
+        entries[service] = entry
+        steps[service] = replace(
+            _judge(ledger.target, service, entry, digest, now=now, hours=hours, held=held,
+                   verified=lambda d, v=signed: v is not None and v.digest == d),
+            warning=warning)
     out = replace(ledger, services={**ledger.services, **entries})
     return out, tuple(steps[s] for s in sorted(steps))
 
@@ -213,12 +225,32 @@ def _fresh(run: Running, repository: str) -> Entry:
                  seen=(), last_failed=None, verified=None)
 
 
+def verify_candidate(entry: Entry, probed: str, *, hours: int, check: SignatureCheck,
+                     ) -> tuple[Entry, Verification | None, str | None]:
+    """Check the publisher signature of `probed` (already observed in
+    `entry`) when it is a candidate and the cooldown is on. Returns the
+    entry (with the Verification recorded when it passed), that
+    Verification (None: no publisher covers it, or not checked), and the
+    warning to show when the check failed."""
+    if hours == 0 or not is_candidate(entry, probed):
+        return entry, None, None
+    try:
+        signed = check(entry, probed)
+    except VerifyError as e:
+        text = str(e).strip().splitlines()
+        return entry, None, f"signature check failed: {text[0] if text else '(no detail)'}"
+    if signed is None:
+        return entry, None, None
+    return replace(entry, verified=signed), signed, None
+
+
 def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
                 verified: Callable[[str], bool]) -> tuple[str, How, str] | None:
     """The digest an unheld service moves to, why it may (`how`) and a
     note; None when none may. `probed` is the digest its tag names now,
     already observed in `entry`. The gate and `supply-chain approve` (a
-    held service's pending digest) both judge by this."""
+    held service's pending digest) both judge by this; `verified` says
+    whether a digest passed tonight's signature check (verify_candidate)."""
     if is_candidate(entry, probed):
         if hours == 0:
             return probed, "cooldown", "the cooldown is off (cooldown_hours: 0)"
@@ -231,14 +263,13 @@ def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
 
 def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
            hours: int, held: Callable[[str], bool],
-           verified: Callable[[str, str], bool]) -> Step:
+           verified: Callable[[str], bool]) -> Step:
     approved = entry.approved.digest if entry.approved else None
     note = "" if entry.approved else "not yet identified: "
     if digest == approved:
         return Step(service, StepKind.UNCHANGED, digest, None, None,
                     f"{entry.ref} still names the approved digest")
-    pick = pick_digest(entry, digest, now=now, hours=hours,
-                       verified=lambda d: verified(service, d))
+    pick = pick_digest(entry, digest, now=now, hours=hours, verified=verified)
     if pick is not None:
         if held(service):
             return Step(service, StepKind.PENDING, pick[0], None, None,

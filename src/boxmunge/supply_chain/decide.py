@@ -11,8 +11,11 @@ approve applies, now, the pending digest of each held service (or of the
 one named): the digest the gate would have applied were the service not
 held. approve probes each held service's tag (no pull), records what it
 saw in the ledger as the gate does, and judges by the gate's own
-gate.pick_digest: the newest digest that has soaked or, with the cooldown
-off, the digest the tag names now. A digest still soaking is not pending,
+gate.verify_candidate and gate.pick_digest: the digest the tag names now
+when its publisher's signature checks (recorded, as the gate records it),
+else the newest digest that has soaked or, with the cooldown off, the
+digest the tag names now. A failed signature check is printed and the
+digest waits out the cooldown, as in the gate. A digest still soaking is not pending,
 so pin then approve is no way around the cooldown, and approve refuses a
 service that is not held: container-update applies its digests itself, and
 skipping its cooldown is the operator's `skip-cooldown`. The apply goes
@@ -53,10 +56,11 @@ from boxmunge.state import StateError
 from boxmunge.supply_chain.cooldown import clears_at, newest_soaked, soaking
 from boxmunge.supply_chain.decisions import Decision, pinned_services, update_decisions
 from boxmunge.supply_chain.drift import find_digest_drift
-from boxmunge.supply_chain.gate import no_publishers_trusted, pick_digest
+from boxmunge.supply_chain.gate import pick_digest, verify_candidate
 from boxmunge.supply_chain.inflight import read_inflight
 from boxmunge.supply_chain.ledger import Entry, Ledger, observe, read_ledger, update_ledger
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
+from boxmunge.supply_chain.signatures import signature_check
 from boxmunge.supply_chain.timestamps import to_z
 from boxmunge.ulid import generate_ulid
 
@@ -285,14 +289,26 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
                        f"`boxmunge container-update {project}` puts its previous approvals "
                        f"back; approve after that")
     ledger, probed = _observed(paths, project, names, now)
-    entries = [(name, ledger.services[name]) for name in names]
-    pending = {}
-    for name, entry in entries:
+    check = signature_check(paths, project, now)
+    pending, signed, notes = {}, {}, []
+    for name in names:
+        entry, verification, warning = verify_candidate(
+            ledger.services[name], probed[name], hours=hours, check=check)
+        if verification is not None:
+            signed[name] = entry
+        if warning is not None:
+            notes.append(f"{name}: {warning}")
         pick = pick_digest(entry, probed[name], now=now, hours=hours,
-                           verified=lambda d, n=name: no_publishers_trusted(n, d))
+                           verified=lambda d, v=verification: v is not None and v.digest == d)
         if pick is not None:
             pending[name] = pick[0]
-    notes = _soaking_notes(((n, e) for n, e in entries if n not in pending), now, hours)
+    if signed:
+        ledger = update_ledger(paths, project, lambda current: replace(
+            current, services={**current.services, **{
+                n: replace(current.services[n], verified=e.verified)
+                for n, e in signed.items()}}))
+    entries = [(name, ledger.services[name]) for name in names]
+    notes += _soaking_notes(((n, e) for n, e in entries if n not in pending), now, hours)
     if not pending:
         why = ("the cooldown is off, and no held service's tag names a digest newer than "
                "its approved one" if hours == 0 else

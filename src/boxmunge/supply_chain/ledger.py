@@ -6,7 +6,8 @@ holds, for each registry service, the digest the box approved to run and
 why (`approved`), the image ID it ran as (`image_id`), every digest a
 probe has seen for its tag with when this box first saw it (`seen`, the
 cooldown's clock), the digest whose apply last failed (`last_failed`, not
-offered again) and the publisher verification (`verified`). Each build
+offered again) and the last publisher verification (`verified`: the
+digest, the publisher, and the trust it rests on). Each build
 service's `FROM` bases have the same record, keyed by the ref the
 Dockerfile names, with no `image_id`. `untracked` lists, per build service,
 each base its last release could not pin (`{"from", "why"}`): it is shown
@@ -34,6 +35,7 @@ file through fs_nofollow: deploy owns it.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -59,6 +61,7 @@ HOWS: tuple[str, ...] = get_args(How)
 _SERVICE_FIELDS = {"ref", "repository", "approved", "image_id", "seen", "last_failed",
                    "verified"}
 _BASE_FIELDS = _SERVICE_FIELDS - {"ref", "image_id"}
+_VERIFIED_FIELDS = {"digest", "publisher", "at", "source", "decision_id"}
 
 
 def _digest(value: object, what: str) -> None:
@@ -89,17 +92,38 @@ class Seen:
         utc_aware(self.first_seen, "first_seen")
 
 
+VerifiedBy = Literal["baseline", "host", "project"]
+VERIFIED_BY: tuple[str, ...] = get_args(VerifiedBy)
+_ULID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+
+
 @dataclass(frozen=True)
 class Verification:
+    """A publisher's signature on `digest` checked at `at`: which publisher
+    (`publisher`, its name), where the box's trust in it comes from
+    (`source`: the shipped baseline, a host trust or the project's own)
+    and, for a trust, its decision id, so an untrust finds what rested on
+    it."""
+
     digest: str
     publisher: str
     at: datetime
+    source: VerifiedBy
+    decision_id: str | None
 
     def __post_init__(self) -> None:
         _digest(self.digest, "verified digest")
         if not isinstance(self.publisher, str) or not self.publisher:
             raise ValueError(f"verified publisher {self.publisher!r} is not a name")
         utc_aware(self.at, "verified at")
+        if self.source not in VERIFIED_BY:
+            raise ValueError(f"verified source {self.source!r} is not one of {VERIFIED_BY}")
+        if self.source == "baseline":
+            if self.decision_id is not None:
+                raise ValueError("a baseline publisher's verification has no decision id")
+        elif not isinstance(self.decision_id, str) or not _ULID.fullmatch(self.decision_id):
+            raise ValueError(f"a {self.source} trust's verification needs its decision id, "
+                             f"got {self.decision_id!r}")
 
 
 @dataclass(frozen=True)
@@ -283,7 +307,8 @@ def _entry_doc(entry: Entry, *, base: bool) -> dict[str, Any]:
         "seen": [{"digest": s.digest, "first_seen": to_z(s.first_seen)} for s in entry.seen],
         "last_failed": entry.last_failed,
         "verified": None if v is None else {"digest": v.digest, "publisher": v.publisher,
-                                            "at": to_z(v.at)},
+                                            "at": to_z(v.at), "source": v.source,
+                                            "decision_id": v.decision_id},
     }
     if base:
         if entry.image_id is not None:
@@ -344,8 +369,7 @@ def _parse_entry(doc: object, base_ref: str | None, where: str) -> Entry:
                                  "first_seen", where)) for s in doc["seen"]),
         last_failed=doc["last_failed"],
         verified=None if v is None else Verification(
-            **_times(_exact(v, {"digest", "publisher", "at"}, f"{where}.verified"), "at",
-                     where)))
+            **_times(_exact(v, _VERIFIED_FIELDS, f"{where}.verified"), "at", where)))
 
 
 def _times(doc: dict[str, Any], field: str, where: str) -> dict[str, Any]:

@@ -405,6 +405,30 @@ See [CVE_POLICY.md](CVE_POLICY.md) for posture tiers, the suppression workflow, 
 
 The action audit log (`/opt/boxmunge/logs/audit.jsonl`) carries the filesystem's append-only attribute, which only root can set or clear. `deploy` writes it (the API daemon, the CLI and MCP all run as `deploy`), but cannot truncate, rewrite, rename or delete it. Someone who takes over `deploy` therefore cannot erase the record of what was done, and rotation runs as root. The attribute protects against erasure, not against false entries: whoever controls `deploy` can still append lines that never happened. Read the log as a complete record of what was appended, not as proof that each line is true. The monthly rotation clears the attribute for a moment while it moves the log aside, as root. On a host that cannot set the attribute (some filesystems and containers), install records this and `health` warns that `deploy` can rewrite the log there. See OPERATIONS.md, "The action audit log".
 
+## Verified
+
+A registry image's tier is `verified` when its approved digest carries a keyless (Sigstore) signature from a publisher the box trusts for that image. A trusted publisher's newly signed digest skips the first-seen cooldown: the nightly container-update applies it the same night (`how: verified`). Everything else waits out the cooldown.
+
+A publisher is a signing identity: the OIDC issuer of its signing certificates (exact), the certificate subject (a regexp anchored `^...$` as a whole, RE2 syntax only), and the images it may vouch for (`match_prefix`: a repository prefix ending in `/`, or one full repository). The box trusts three sets, in this order:
+
+- **The shipped baseline** (`publisher-baseline.yml` in the package): publishers whose identity was checked with a live `cosign verify` of their image against the identity on their own documentation. Today that is Distroless (`gcr.io/distroless/`). Docker Official Images are not in it: Docker publishes no keyless identity for them.
+- **Host trust**, the operator's decision for every project and Caddy (`sudo boxmunge-server supply-chain trust --host ...`).
+- **Project trust** for one project (`supply-chain trust <project> ...`). An agent may make it, with a written attestation of what it checked (AGENT_RULES.md, "Trusting a publisher"). The operator is told of each one in the next nightly push, with the command that undoes it.
+
+A trust is refused unless the images it covers verify first. `untrust` removes it and every verification that rested on it.
+
+**How a signature is checked.** The box's pinned cosign (`/usr/local/bin/cosign`, hash-pinned by `bootstrap/cosign.sh`) runs `cosign verify` with the issuer and subject regexp against `<repository>@<digest>`, never a tag. boxmunge then reads cosign's output and checks again that every signature listed is for that repository and digest, from that issuer, with a subject the regexp matches in full. cosign runs with a fixed environment and `SIGSTORE_NO_CACHE=true`, in a fresh, empty home directory made for that one check and deleted after it. No sigstore trust state is kept on disk for anyone to rewrite: the trust anchor is the root embedded in the hash-pinned binary, and every check refreshes the trusted metadata from the sigstore TUF repository.
+
+**Egress.** A check reaches three places, which the box's firewall or proxy must allow (the standard `HTTPS_PROXY`/`NO_PROXY` variables are passed to cosign):
+
+| Host | Why |
+|---|---|
+| the image's registry (`ghcr.io`, `gcr.io`, ...) | the signature is stored beside the image |
+| `rekor.sigstore.dev` | the transparency log entry of the signature |
+| `tuf-repo-cdn.sigstore.dev` | the sigstore trust root and keys (TUF) |
+
+**When a check fails, nothing is trusted.** An unsigned image, another signer, or an unreachable host (cosign fails closed; an unreachable `tuf-repo-cdn.sigstore.dev` is reported by name) means the digest is not verified: in the nightly run it waits out the cooldown like any other, with "signature check failed: <first line>" in the push and a warning in the log, and `trust` is refused with cosign's words.
+
 ## Supply-chain protection (release signing)
 
 Every boxmunge release tarball's `SHA256SUMS` is keyless-signed by the GitHub Actions release workflow using Sigstore (Fulcio + Rekor). The upgrade shim verifies that signature against a pinned certificate identity (the release workflow of this exact repo, issued by GitHub's OIDC, on the tag of the very release being installed: `vX.Y.Z`, or `vX.Y.Z-rc.N` for a release candidate, so another release's signature never passes for it) BEFORE running `sha256sum -c`. cosign is hard-required: if it's missing, the upgrade aborts noisily rather than degrading to checksum-only. This breaks the circularity of "verify the tarball with a hash file pulled from the same release" — an attacker who replaces both files in lockstep can no longer pass verification without also forging a Fulcio certificate tying the signature to this repo's release workflow. An unsigned release (e.g. one where the cosign install step in CI failed) will be refused by the shim, not silently installed.

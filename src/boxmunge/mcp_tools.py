@@ -304,6 +304,17 @@ def _tool_supply_chain_approve(project: str, service: str | None = None) -> dict
     return _decision("supply_chain.approve", {"project": project, "service": service})
 
 
+def _tool_supply_chain_trust(project: str, publisher: str, issuer: str, subject_regexp: str,
+                             match_prefix: str, reason: str, attestation: str) -> dict:
+    return _decision("supply_chain.trust", {
+        "project": project, "name": publisher, "issuer": issuer, "subject_regexp": subject_regexp,
+        "match_prefix": match_prefix, "reason": reason, "attestation": attestation})
+
+
+def _tool_supply_chain_untrust(project: str, id: str) -> dict:
+    return _decision("supply_chain.untrust", {"project": project, "id": id})
+
+
 # --- cmd_* wrappers (catch SystemExit) ---
 
 def _tool_status() -> dict:

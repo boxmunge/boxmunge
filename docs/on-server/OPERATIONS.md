@@ -815,7 +815,7 @@ tier too, in the `supply_chain.summary` action. The tier is derived from the dig
 
 | Tier | Meaning |
 |---|---|
-| `verified` | The approved digest passed its publisher's signature check. |
+| `verified` | The approved digest passed the signature check of a publisher the box trusts for it (the shipped baseline, a host trust or the project's), named with the trust's decision id. |
 | `pinned` | The digest changes only by a decision: a pin, a digest written in compose.yml, or `container_updates.enabled: false`. A newer digest shows as pending. `cooldown_hours: 0` does not change it. |
 | `cooldown` | A new digest waits `security.cooldown_hours` after this box first sees it, then the nightly container-update applies it. |
 | `built` | The box builds the image (a `build:` service, or one autofix patched). Not a problem: each base shows its own tier, and the counts include the bases by tier. |
@@ -946,7 +946,13 @@ cooldown. For each target it:
 5. applies a digest once `security.cooldown_hours` have passed since it was first seen (less one
    hour of slack, so the next nightly run applies it rather than the one after: with the nightly
    timer a new digest lands 24 to 48 hours after its publisher pushed it at the default of 24).
-   The newest digest that has soaked is applied, even when a newer one is still waiting.
+   The newest digest that has soaked is applied, even when a newer one is still waiting. A new
+   digest whose publisher the box trusts for that image (see "Trusting a publisher" below) is
+   checked with cosign first: when its signature verifies it is applied the same night
+   (`how: verified`) and the service's tier is `verified`. When the check fails (an unsigned
+   image, another signer, the sigstore TUF repository unreachable) the digest waits out the
+   cooldown like any other, and the push shows "signature check failed: <cosign's first line>"
+   on its line.
 
 Applying pulls `<repository>@<digest>`, so no tag ever moves, then runs the image-user check, the
 pre-update backup (when the project has one), approves the digest in the ledger
@@ -985,8 +991,9 @@ puts a service on an older digest, the newer digests the box has seen become can
 and the nightly run moves it forward once they have soaked. To hold a version, pin it.
 
 The run ends with one quiet "Supply chain tonight" push listing what was applied, what is
-soaking and when its cooldown clears, what is pending, what was identified, and which probes
-failed. A night with none of those sends nothing. `container-update --dry-run` prints each
+soaking and when its cooldown clears, what is pending, what was identified, which probes
+failed, which signature checks failed, and each project publisher trust made since the last
+push. A night with none of those sends nothing. `container-update --dry-run` prints each
 target's plan and pulls, records and recreates nothing (a service not yet identified is not
 pulled to identify it), also for a target the probe or drift blocks. A paused project gets the
 same plan in the log; it is not in the nightly push, which lists only what the real run saw.
@@ -1061,6 +1068,50 @@ when the drift is exactly what the nightly push reported; a named service is ref
 another one drifts too. Both run inline in your session (never queued) under the project's
 lock, print `... done (ran inline as the supervisor account; never queued)`, and leave the
 service `untrusted` until a later approval replaces the one they made.
+
+**Trusting a publisher: trust, untrust.** A trusted publisher's signed digests skip the
+cooldown. A trust names the publisher, its keyless signing identity (the OIDC `--issuer`, a
+`--subject-regexp` anchored `^...$`, in RE2 syntax) and the images it may vouch for
+(`--match-prefix`: a repository prefix ending in `/`, or one full repository). The project form
+runs in the deploy shell and as the MCP tool `supply_chain_trust`; an agent may make it, with the
+written attestation agent-help rules ("Trusting a publisher") asks for:
+
+```
+supply-chain trust myapp Example --issuer https://token.actions.githubusercontent.com \
+    --subject-regexp '^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/v.+$' \
+    --match-prefix ghcr.io/example/ --reason "the app's own images" \
+    --attestation "what was checked, and where (URLs)"
+supply-chain untrust myapp <decision id>
+```
+
+`trust` first verifies, with cosign, the digest of every service of the project whose image is
+under `--match-prefix`: its approved digest, or the newest one seen when it is not yet
+identified. It is refused when the identity covers none of the project's images, when any
+verification fails (cosign's own words are shown), and when the project already trusts that
+identity. Only then is the decision recorded, with the attestation; each approved digest it
+verified shows `verified` at once. It prints the decision id and the `untrust` command. The
+nightly push tells you, once, of every project trust made since the last one: who made it, the
+identity, the first 300 characters of the attestation, and the command that undoes it. The
+audit log keeps the full call, attestation included.
+
+`untrust` removes the trust and every verification that rested on it, and says which approved
+digests it had let past the cooldown: they keep running, and their next change waits out the
+cooldown again. Refused for an unknown id, it lists the project's trusts with their ids (the
+`verified` tier's reason names the trust too). Both run as jobs, like `pin`.
+
+The host-wide forms are the operator's only (the deploy shell refuses any `--host`, and they are
+not MCP tools). `trust --host` verifies every approved image on the box the identity covers, and
+is refused when there is none; it takes no `--attestation`, as the decision is your own.
+
+```
+sudo boxmunge-server supply-chain trust --host Example --issuer ... --subject-regexp ... \
+    --match-prefix ghcr.io/example/ --reason "..."
+sudo boxmunge-server supply-chain untrust --host <decision id>
+```
+
+They run inline and wait for each project's lock to update its ledger. If `untrust --host` stops
+part-way (a lock held past ten minutes), run it again: it clears what is left. Verification needs
+egress to the image's registry, Rekor and `tuf-repo-cdn.sigstore.dev` (SECURITY.md#verified).
 
 ---
 
@@ -3224,9 +3275,10 @@ The agent discovers the tools automatically: `prod_deploy`, `stage`, `promote`, 
 `rollback`, `check`, `backup`, `restore`, `validate`, `secrets`, `upgrade`, `self_test`, `health`,
 `log`, `status`, `inbox`, `agent_help`, `project_add`, `project_delete`, `project_list`,
 `handshake`, `domains`, `domain`, `tls_log`, `certs` (`certs retry`), `supply_chain` (the
-view), `supply_chain_pin`, `supply_chain_unpin` and `supply_chain_approve`. The deploy shell's
-other commands (`prod-deploy --abandon`, `data`, `pause`, `resume`, `recover`, `security`,
-`logs`, ...) are not MCP tools, nor are `supply-chain skip-cooldown` and `accept-drift`.
+view), `supply_chain_pin`, `supply_chain_unpin`, `supply_chain_approve`, `supply_chain_trust`
+and `supply_chain_untrust`. The deploy shell's other commands (`prod-deploy --abandon`, `data`,
+`pause`, `resume`, `recover`, `security`, `logs`, ...) are not MCP tools, nor are `supply-chain
+skip-cooldown`, `accept-drift` and the `--host` forms of `trust` and `untrust`.
 
 `restore` and `rollback` replace a project's running state, so they only run when called with
 `confirm: true`. `upgrade` goes through the same root upgrade shim as the shell's `upgrade`

@@ -132,7 +132,7 @@ class TestToolDefinitions:
 
     def test_tool_count(self) -> None:
         from boxmunge.mcp_server import _TOOL_DEFS
-        assert len(_TOOL_DEFS) == 31
+        assert len(_TOOL_DEFS) == 33
 
     def test_unique_tool_names(self) -> None:
         from boxmunge.mcp_server import _TOOL_DEFS
@@ -192,23 +192,33 @@ class TestNewToolsRegistered:
         assert "bundle" in ref.lower() and "git" not in ref.lower()
 
 
+TRUST_ARGS = {"project": "myapp", "publisher": "Example", "issuer": "https://accounts.google.com",
+              "subject_regexp": "^ci@example\\.com$", "match_prefix": "ghcr.io/example/",
+              "reason": "our own images", "attestation": "x" * 40}
+
+
 class TestSupplyChainTools:
-    """Agents get the views, pin, unpin and approve; never the govern verbs
-    (spec decision 7: skip-cooldown and accept-drift are operator-only)."""
+    """Agents get the views, pin, unpin, approve, and project trust and
+    untrust; never the operator-only verbs (spec decision 7: skip-cooldown,
+    accept-drift and host-wide trust)."""
 
     def test_mcp_has_no_govern_supply_chain_tools(self) -> None:
         from boxmunge.api.actions import build_registry
         from boxmunge.mcp_server import _TOOL_DEFS
         names = {d["name"] for d in _TOOL_DEFS}
         assert {n for n in names if n.startswith("supply_chain")} == {
-            "supply_chain", "supply_chain_pin", "supply_chain_unpin", "supply_chain_approve"}
+            "supply_chain", "supply_chain_pin", "supply_chain_unpin", "supply_chain_approve",
+            "supply_chain_trust", "supply_chain_untrust"}
         assert not {n for n in names if "cooldown" in n or "drift" in n}
         registry = build_registry()
         exposed = {a.name for a in registry.actions()
                    if a.name.startswith("supply_chain.") and a.mcp}
         assert exposed == {"supply_chain.summary", "supply_chain.project",
-                           "supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"}
-        for name in ("supply_chain.skip_cooldown", "supply_chain.accept_drift"):
+                           "supply_chain.pin", "supply_chain.unpin", "supply_chain.approve",
+                           "supply_chain.trust", "supply_chain.untrust"}
+        assert registry.get("supply_chain.trust").agent_allowed
+        for name in ("supply_chain.skip_cooldown", "supply_chain.accept_drift",
+                     "supply_chain.trust_host", "supply_chain.untrust_host"):
             action = registry.get(name)
             assert not action.mcp and not action.agent_allowed and action.supervisor_only
 
@@ -221,6 +231,10 @@ class TestSupplyChainTools:
          "supply_chain.approve", {"project": "myapp"}),
         ("supply_chain_approve", {"project": "myapp", "service": "db"},
          "supply_chain.approve", {"project": "myapp", "service": "db"}),
+        ("supply_chain_trust", TRUST_ARGS, "supply_chain.trust",
+         {**{k: v for k, v in TRUST_ARGS.items() if k != "publisher"}, "name": "Example"}),
+        ("supply_chain_untrust", {"project": "myapp", "id": "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"},
+         "supply_chain.untrust", {"project": "myapp", "id": "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"}),
     ])
     def test_decision_tools_run_their_action_as_the_agent(
             self, tool, arguments, action, params) -> None:
