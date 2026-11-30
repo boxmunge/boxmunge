@@ -72,7 +72,7 @@ def run_domain(paths: BoxPaths, domain: str, *, as_json: bool) -> int:
 
 
 def check_domain_argument(command: str, domain: str) -> str:
-    from boxmunge.api.actions.domains import DOMAIN_PATTERN
+    from boxmunge.domain_index import DOMAIN_PATTERN
     if not re.fullmatch(DOMAIN_PATTERN, domain):
         usage_error(command, f"{domain!r} is not a domain name")
     return domain

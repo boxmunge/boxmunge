@@ -60,7 +60,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
                 "ref": {"type": "string", "description": "Git ref or bundle to deploy"},
                 "dry_run": {"type": "boolean", "description": "Preview without applying"},
                 "no_pull": {"type": "boolean", "description": "Build from the base images in "
@@ -83,7 +83,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
                 "ref": {"type": "string", "description": "Bundle to stage"},
                 "dry_run": {"type": "boolean", "description": "Preview without applying"},
                 "no_pull": {"type": "boolean", "description": "Build from the base images in "
@@ -104,7 +104,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
                 "dry_run": {"type": "boolean", "description": "Preview without applying"},
                 "no_pull": {"type": "boolean", "description": "Build from the base images in "
                             "this box's local image store instead of checking their "
@@ -124,7 +124,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
                 "dry_run": {"type": "boolean", "description": "Preview without applying"},
             },
             "required": ["project"],
@@ -137,7 +137,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
                 "confirm": {"type": "boolean", "description": "Must be true; rollback replaces the running deployment"},
             },
             "required": ["project", "confirm"],
@@ -151,7 +151,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
                 "verbose": {"type": "boolean", "description": "Show detailed output"},
             },
             "required": ["project"],
@@ -164,7 +164,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
             },
             "required": ["project"],
         },
@@ -176,7 +176,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
                 "snapshot": {"type": "string", "description": "Snapshot filename to restore"},
                 "confirm": {"type": "boolean", "description": "Must be true; restore overwrites the project's data"},
             },
@@ -191,7 +191,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
             },
             "required": ["project"],
         },
@@ -292,7 +292,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Filter by project name"},
+                "project": {"type": "string", "format": "project", "description": "Filter by project name"},
                 "component": {"type": "string", "description": "Filter by component"},
                 "level": {"type": "string", "description": "Filter by log level (info, warn, error)"},
                 "since": {"type": "string", "description": "Duration filter, e.g. '1h', '7d', '30m'"},
@@ -308,7 +308,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Only this project's domains"},
+                "project": {"type": "string", "format": "project", "description": "Only this project's domains"},
             },
         },
         "handler": _tool_domains,
@@ -319,7 +319,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "The domain name"},
+                "name": {"type": "string", "format": "domain", "description": "The domain name"},
             },
             "required": ["name"],
         },
@@ -332,7 +332,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
                 "domain": {"type": "string",
                            "description": "Only entries about this one of its domains"},
                 "since": {"type": "string",
@@ -352,7 +352,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name"},
+                "project": {"type": "string", "format": "project", "description": "Project name"},
                 "dns_pending": {"type": "boolean", "description": "Retry although the "
                                 "hosts do not all point at this box yet"},
             },
@@ -365,7 +365,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "description": "Each registry service's protection tier, approved digest and soak "
                        "state: Caddy and every project, or one project.",
         "inputSchema": {"type": "object", "properties": {
-            "project": {"type": "string", "description": "Only this project"}}},
+            "project": {"type": "string", "format": "project", "description": "Only this project"}}},
         "handler": _tool_supply_chain,
     },
     {
@@ -373,7 +373,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "description": "Hold a registry service at its approved digest: a newer digest "
                        "waits for supply_chain_approve. Runs as a job; waits for it.",
         "inputSchema": {"type": "object", "properties": {
-            "project": {"type": "string", "description": "Project name"},
+            "project": {"type": "string", "format": "project", "description": "Project name"},
             "service": {"type": "string", "description": "A registry service"},
             "reason": {"type": "string", "description": "Why it is held; recorded"}},
             "required": ["project", "service", "reason"]},
@@ -383,7 +383,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "name": "supply_chain_unpin",
         "description": "Release a pin: the service is back under the first-seen cooldown.",
         "inputSchema": {"type": "object", "properties": {
-            "project": {"type": "string", "description": "Project name"},
+            "project": {"type": "string", "format": "project", "description": "Project name"},
             "service": {"type": "string", "description": "The pinned service"}},
             "required": ["project", "service"]},
         "handler": _tool_supply_chain_unpin,
@@ -394,7 +394,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                        "or the one named), with backup, health check and rollback. Runs as "
                        "a job; waits for it.",
         "inputSchema": {"type": "object", "properties": {
-            "project": {"type": "string", "description": "Project name"},
+            "project": {"type": "string", "format": "project", "description": "Project name"},
             "service": {"type": "string", "description": "Only this held service"}},
             "required": ["project"]},
         "handler": _tool_supply_chain_approve,
@@ -409,7 +409,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                        "the URLs, as the attestation. The project's covered images must "
                        "verify. Runs as a job; waits for it.",
         "inputSchema": {"type": "object", "properties": {
-            "project": {"type": "string", "description": "Project name"},
+            "project": {"type": "string", "format": "project", "description": "Project name"},
             "publisher": {"type": "string", "description": "The publisher's name"},
             "issuer": {"type": "string", "description": "OIDC issuer URL, exactly"},
             "subject_regexp": {"type": "string",
@@ -433,7 +433,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "description": "Take back a project's publisher trust: its signed digests wait out "
                        "the cooldown again. Runs as a job; waits for it.",
         "inputSchema": {"type": "object", "properties": {
-            "project": {"type": "string", "description": "Project name"},
+            "project": {"type": "string", "format": "project", "description": "Project name"},
             "id": {"type": "string", "description": "The trust's decision id"}},
             "required": ["project", "id"]},
         "handler": _tool_supply_chain_untrust,
@@ -454,7 +454,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Filter by project name"},
+                "project": {"type": "string", "format": "project", "description": "Filter by project name"},
             },
         },
         "handler": _tool_inbox,
@@ -476,7 +476,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Project name to register"},
+                "name": {"type": "string", "format": "project", "description": "Project name to register"},
             },
             "required": ["name"],
         },
@@ -488,7 +488,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Project name to delete"},
+                "name": {"type": "string", "format": "project", "description": "Project name to delete"},
                 "yes": {"type": "boolean", "description": "Skip interactive confirmation"},
             },
             "required": ["name"],

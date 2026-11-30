@@ -16,12 +16,11 @@ from boxmunge.api.schema import (
 from boxmunge.api.timefmt import TIMESTAMP
 from boxmunge.docker import DockerError
 from boxmunge.domain_index import (
-    ENVIRONMENTS, EXACT, STATES, WILDCARD, ProjectDomains, collect, lookup, normalise,
-    project_entry, serves, unreadable_projects, wildcard_trusted,
+    DOMAIN_PATTERN, ENVIRONMENTS, EXACT, STATES, WILDCARD, ProjectDomains, collect, lookup,
+    normalise, project_entry, serves, unreadable_projects, wildcard_trusted,
 )
 from boxmunge.tls_log import ENTRIES_MAX, project_tls_log
 
-DOMAIN_PATTERN = r"[A-Za-z0-9*_-][A-Za-z0-9*_.-]{0,252}"
 DOMAIN_PARAM: dict[str, Any] = {
     "type": "string", "pattern": DOMAIN_PATTERN,
     "description": "A domain name; case and one trailing dot are ignored.",
