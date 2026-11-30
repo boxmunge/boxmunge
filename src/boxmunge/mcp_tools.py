@@ -285,11 +285,10 @@ def _tool_supply_chain(project: str | None = None) -> dict:
 
 def _decision(action: str, params: dict[str, Any]) -> dict:
     """Queue the decision's job as the agent and follow it to the end."""
-    from boxmunge.api.principal import Principal
     from boxmunge.commands import supply_chain_decide
     given = {k: v for k, v in params.items() if v is not None}
-    return capture_tool_call(lambda: supply_chain_decide.run_decision(
-        action, given, _get_paths(), Principal.agent("mcp-serve")))
+    return capture_tool_call(lambda: supply_chain_decide.run_decision_as_agent(
+        action, given, _get_paths(), "mcp-serve"))
 
 
 def _tool_supply_chain_pin(project: str, service: str, reason: str) -> dict:

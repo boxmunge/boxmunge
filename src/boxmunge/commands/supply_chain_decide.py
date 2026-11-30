@@ -128,6 +128,14 @@ def run_decision(name: str, params: dict[str, Any], paths: BoxPaths,
     return invoke_and_follow(name, params, paths, principal, command=command)
 
 
+def run_decision_as_agent(name: str, params: dict[str, Any], paths: BoxPaths,
+                          agent: str) -> int:
+    """run_decision as the agent *agent* (the MCP tools' route, which keeps
+    mcp_tools out of boxmunge.api)."""
+    from boxmunge.api.principal import Principal
+    return run_decision(name, params, paths, Principal.agent(agent))
+
+
 def run_verb(verb: str, args: list[str]) -> NoReturn:
     """`supply-chain <verb> <args>` from the CLI, as the operator."""
     from boxmunge.api.principal import Principal
