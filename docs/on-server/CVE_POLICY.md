@@ -87,6 +87,11 @@ Set it in the manifest under `security.posture` (see "Configuring posture").
   gate (High for `balanced`, Medium for `strict`) with no fix is
   `AWAITING_FIX`: one alert says nothing needs doing now; the next comes
   when a fix lands (rebuild and redeploy) or if it is listed as exploited.
+- **The supply-chain cooldown never defers a quarantine** and is never
+  bypassed for one: a fixed upstream image waits out the cooldown, autofix
+  and an explicit deploy do not wait, and a quarantined project's held
+  fixes wait for the operator's `skip-cooldown` (see "The cooldown and a
+  CVE fix").
 - **Suppress with operator review:**
   `boxmunge security suppress <CVE> --project <name> --until <YYYY-MM-DD> --reason <text>`.
 - **Inspect state:** `boxmunge security` (fleet) or `boxmunge security <project>`
@@ -507,9 +512,9 @@ the file; removing it as root restarts the project's deadlines.
 
 To act on a deadline alert: rebuild or bump the image so the fixed version
 runs (a `build:` service is rebuilt on its base image's current digest by
-its next `stage` and `promote`, or `prod-deploy <project> --redeploy`; an
-`image:` service needs the fixed tag or digest), then deploy it before the
-date. A base image whose publisher ships the fix under the same tag needs
+its next `stage`, which the `promote` after it runs as staged, or by
+`prod-deploy <project> --redeploy`; an `image:` service needs the fixed tag
+or digest), then deploy it before the date. A base image whose publisher ships the fix under the same tag needs
 no deploy: the nightly run rebuilds the installed release on it once its
 new digest has waited out the cooldown (OPERATIONS.md, "When a base image
 moves").
@@ -2567,42 +2572,125 @@ release's own policy. Nothing else restarts a quarantined project.
 is lifted from a project that is still paused, the pause record takes over
 the saved policies and `boxmunge resume` restores them.
 
+## The cooldown and a CVE fix
+
+A new registry digest waits out the supply-chain cooldown before an
+unattended change applies it (SECURITY.md, "Cooldown"). Here is how that
+meets the CVE policy:
+
+- **The quarantine is the floor.** A project quarantines for what its
+  posture accepts downtime for (`balanced`: a full-KEV CVE; `strict` and
+  `paranoid`: more), whatever newer images exist and however long they
+  have soaked. The cooldown never defers or shortens a quarantine.
+- **Autofix is not held by the cooldown.** A fixable OS-package CVE is
+  patched on the box from the image's own distro repositories, within the
+  autofix window ("Autofix"). That rebuilds the image the service already
+  runs and moves no digest, so it is the fast path for most fixes, under
+  either update stance.
+- **A fixed upstream image waits for the cooldown.** When the publisher
+  ships the fix as a new digest under the same tag, a running project gets
+  it from the nightly container-update once it has soaked (24 to 48 hours
+  at the default), or the same night when its publisher's signature
+  verifies against a trusted publisher (SECURITY.md, "Verified"). A build
+  service's base gets it from the nightly rebuild, under the same rule
+  ("Base images and the build cache"). Under `update_stance: manual`, or
+  for a pinned service, the soaked fix is pending: `supply-chain approve`
+  takes a registry service's, and a redeploy takes a base's.
+- **A quarantined project gets no unattended change at all.** container-update
+  leaves it alone (recreating it would lift the quarantine behind the
+  scan's back), so a fixed image waits for the operator even after it has
+  soaked. There is no automatic bypass of the cooldown for a quarantined
+  project's fix: the moment a fix is urgent is the moment an attacker most
+  wants a malicious image taken on trust, and a quarantined project is
+  already stopped, so the wait costs uptime, not exposure. The quarantine
+  alert lists each newer image the cooldown holds, with when its cooldown
+  clears or cleared, and the one way to take them, as the operator:
+
+  ```
+  sudo boxmunge-server supply-chain skip-cooldown <project> --reason '...'
+  boxmunge security resume <project>
+  ```
+
+  `skip-cooldown` (operator only; an agent reports it and waits) records
+  the approval and pulls the images, starting nothing. `security resume`
+  then rescans what the project would start and lifts the quarantine only
+  if the new images clear it. A pinned service is left out of the alert and
+  of `skip-cooldown`.
+- **An explicit deploy is never held.** A release whose images carry the fix
+  (a new tag, a digest written in compose.yml, a rebuilt base) deploys at
+  once, and the deploy guard checks it first. An agent fixing a quarantine
+  does it this way.
+
 ## Base images and the build cache
 
-A fix in a `build:` service's base image reaches it at the next build.
-`stage`, `prod-deploy` and `promote` build with `--pull`: for every base
-image (`FROM`) the build asks the registry for the tag's current digest.
+A fix in a `build:` service's base image reaches it at the next build on a
+newer base digest. Every registry base (`FROM`) a build uses is identified
+by a digest, as registry services are, and recorded in the project's
+supply-chain ledger under `bases`. The generated overlay gives the build a
+BuildKit named context per base, `<repository>@<digest>`, so the build runs
+on exactly that base however the tag has moved.
 
-- If the digest moved, the new base is downloaded and the build runs on it.
-  Every Dockerfile step after `FROM` runs again.
-- If the digest did not move, nothing is downloaded and the build cache
-  still holds, so the rebuild is quick. The check is one registry request
-  per base image.
+- **`prod-deploy` and `stage` resolve each base afresh.** They ask the
+  registry which digest the `FROM` tag names now (`docker buildx imagetools
+  inspect`, nothing pulled) and build on it: an explicit deploy is never held
+  by the cooldown. If the digest moved, the new base is fetched and every
+  Dockerfile step after `FROM` runs again. If not, the build cache still
+  holds and the rebuild is quick.
+- **`promote` resolves nothing.** It builds on exactly the base digests the
+  stage resolved and recorded in the slot (`image-digests.json`), so
+  production runs the base staging tested, even when the tag moved in
+  between. To take a newer base, stage again.
+- **`rollback` builds on the digests its target release ran** (the deploy
+  history records them), without asking the registry what the tag names
+  now. A target deployed before boxmunge recorded digests has none and
+  builds from the box's local image store, as before.
+- **The nightly rebuild under the cooldown.** When a tracked base's tag
+  names a new digest, the nightly container-update records when this box
+  first saw it, and once it has waited out `security.cooldown_hours` (or its
+  publisher's signature verifies) it rebuilds the installed release on it,
+  through the full deploy path: build, the deploy guard's scan, start and
+  smoke checks (a failed smoke test is rolled back under `container_updates.
+  strategy: rollback_to_previous`). It is the release already installed,
+  never a newer commit. Under `security.update_stance: manual` the moved
+  base is listed as pending and nothing is rebuilt; a redeploy (an explicit
+  deploy) takes it. See OPERATIONS.md, "When a base
+  image moves". This is how a publisher's fix under the same tag (a new
+  `python:3.13-slim` with a patched OpenSSL) reaches a deployed project
+  without anyone uploading a release.
 - A `FROM` pinned by digest (`FROM nginx:1.27@sha256:...`) names one exact
-  image and never changes. Bump the digest to take a fix.
+  image and never changes, nightly or on deploy. Bump the digest to take a
+  fix.
 - A package your Dockerfile installs (`RUN apt-get install ...`) is kept by
   the build cache while the base is unchanged. Set compose
   `build: {no_cache: true}`, or change that step, to install it again.
 
-To take a base-image fix for a bundle release that is already deployed,
-without uploading it again, run `prod-deploy <project> --redeploy`. A git
-project's `prod-deploy <project>` rebuilds the commit its ref names. A
-redeploy checks the release as strictly as a new deploy, so an old release
-that this boxmunge's rules refuse must be fixed and uploaded again.
+To take a base-image fix at once for a bundle release that is already
+deployed, without uploading it again, run `prod-deploy <project>
+--redeploy`. A git project's `prod-deploy <project>` rebuilds the commit its
+ref names. A redeploy checks the release as strictly as a new deploy, so an
+old release that this boxmunge's rules refuse must be fixed and uploaded
+again.
 
-A base image that cannot be read from its registry (unreachable,
-rate-limited, credentials refused, or no such image) fails the build before
-anything starts. The error says why and names `--no-pull`. `stage`,
-`prod-deploy` and `promote` accept `--no-pull`. It builds from the base
-images in the box's local image store (`docker image ls`), which may miss
-fixes the registry has. A build never falls back to them on its own.
+A base the registry cannot tell the deploy about (unreachable,
+rate-limited, credentials refused, or no such image) fails the deploy
+before anything starts. The error says why and names `--no-pull`. `stage`,
+`prod-deploy` and `promote` accept `--no-pull`: a base the box's local
+image store (`docker image ls`) holds under the tag its `FROM` names is
+built from the store and not tracked, which may miss fixes the registry
+has. A base the store does not hold is still asked of the registry. A build
+never falls back to the store on its own.
 
-A pulling build does not put the base it fetched in that store. Docker
-keeps it in the builder's cache only, and the store's tag for that base
-stays where it was, or stays absent. A build without `--pull` asks the
-registry for any base the store does not have, so `--no-pull` (and
-`rollback`) work without the registry only for bases the store already
-holds. To keep one there, `docker pull` it on the box.
+**`--no-pull` is not offline for a base pinned by digest.** `promote
+--no-pull` (and a `rollback`) build on the recorded base digests. A
+recorded base the local image store holds at that digest, under the tag its
+`FROM` names, is built from the store. Any other recorded base stays
+pinned, and BuildKit fetches it by its digest from its registry: a pulling
+build keeps the bases it fetched in the builder's cache, not in the image
+store, so after an ordinary `stage` the store usually does not hold them.
+The command prints, base by base, which it does. To promote or roll back
+with the registry unreachable, the base must be in the store at that
+digest: `docker pull <repository>@<digest>` it on the box beforehand, as the
+operator.
 
 A `FROM` that names an image only this box has (one from `docker load` or a
 hand build) cannot be pulled, so a pulling build fails on it. Set
@@ -2627,25 +2715,20 @@ services:
         base: service:base   # FROM base in web/Dockerfile
 ```
 
-`promote` checks the registry again. It does not reuse the base the stage
-pulled. Docker keeps a pulled base in the builder's cache and does not move
-the box's local tag, so a promote without `--pull` would build on the older
-base the box had before the stage. Normally the digest has not moved since
-the stage, so the promote's build is fully cached and production runs the
-base the stage tested. If the base image's tag moved between `stage` and
-`promote`, production gets the newer base, which staging never ran. To
-test it first, stage again before promoting.
-
-`rollback` does not pull, so that it works in an incident even when the
-registry cannot be reached, as long as each base image is in the box's
-local image store. It rebuilds the previous release on that local base,
-which can be older than the base the release ran on. To rebuild the
-rolled-back release on current base images, follow the rollback with
-`prod-deploy <project> --redeploy`. For a git project,
-`prod-deploy <project> --ref <commit>` does the same. Unlike the rollback,
-which keeps the recorded decisions a release from an older boxmunge does not
-make, the redeploy checks the release as strictly as a new deploy, so such a
-release can be refused.
+`rollback` runs in an incident even when the registry cannot be reached,
+as long as each recorded base is in the box's local image store at its
+digest (above). To rebuild the rolled-back release on current base images,
+follow the rollback with `prod-deploy <project> --redeploy`. For a git
+project, `prod-deploy <project> --ref <commit>` does the same. Unlike the
+rollback, which keeps the recorded decisions a release from an older
+boxmunge does not make, the redeploy checks the release as strictly as a
+new deploy, so such a release can be refused. After a rollback puts a base
+or a registry service on an older digest, the newer digests the box has seen
+become candidates again, and the nightly moves it forward once they have
+soaked (SECURITY.md, "Cooldown"). To hold the older version of a registry
+service, pin it (`supply-chain pin`); a base is held only by
+`security.update_stance: manual` or by writing its digest in the Dockerfile
+(`FROM x@sha256:...`).
 
 ## Shipping a fix the upstream image does not have yet
 

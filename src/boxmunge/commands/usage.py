@@ -17,7 +17,8 @@ command.""",
 Usage: boxmunge agent-help [topic]
 
 AI agent orientation. Topics: architecture, operations, conventions, rules,
-security, cve, cve-incident, writable, images, upgrade.""",
+security, supply-chain, archetypes, cve, cve-incident, writable, images,
+upgrade.""",
     "init-host": """\
 Usage: boxmunge init-host
 
