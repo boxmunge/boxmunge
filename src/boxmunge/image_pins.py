@@ -224,10 +224,17 @@ def remap_image_pins(paths: BoxPaths, projects: Iterable[str],
 
 
 def _overlay_images(overlay: Path) -> dict[str, object]:
+    """service -> its `image:` in the overlay (None: it sets none). Raises
+    OSError, UnicodeDecodeError or yaml.YAMLError for an overlay it cannot
+    read, ValueError for one not in the shape boxmunge generates."""
     doc = yaml.safe_load(read_text_nofollow(overlay))
     services = doc.get("services") if isinstance(doc, dict) else None
-    return {svc: spec.get("image") for svc, spec in (services or {}).items()
-            if isinstance(spec, dict)}
+    if not isinstance(services, dict):
+        raise ValueError(f"{overlay} has no services mapping")
+    bad = sorted(str(svc) for svc, spec in services.items() if not isinstance(spec, dict))
+    if bad:
+        raise ValueError(f"{overlay}: service {bad[0]} is not a mapping")
+    return {svc: spec.get("image") for svc, spec in services.items()}
 
 
 def pinned_image_problem(paths: BoxPaths, project: str, overlay: Path | None,
@@ -253,7 +260,7 @@ def pinned_image_problem(paths: BoxPaths, project: str, overlay: Path | None,
                 f"the release's own images (autofix patches again on the next scan)")
     try:
         runs = _overlay_images(overlay)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValueError) as e:
         return f"cannot read {overlay} to check its image pins: {e}"
     for pin in pins:
         if runs.get(pin.service) != pin.ref:
