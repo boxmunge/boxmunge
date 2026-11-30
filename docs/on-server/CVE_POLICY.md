@@ -509,7 +509,10 @@ To act on a deadline alert: rebuild or bump the image so the fixed version
 runs (a `build:` service is rebuilt on its base image's current digest by
 its next `stage` and `promote`, or `prod-deploy <project> --redeploy`; an
 `image:` service needs the fixed tag or digest), then deploy it before the
-date.
+date. A base image whose publisher ships the fix under the same tag needs
+no deploy: the nightly run rebuilds the installed release on it once its
+new digest has waited out the cooldown (OPERATIONS.md, "When a base image
+moves").
 
 ## Autofix
 

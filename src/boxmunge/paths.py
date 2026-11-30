@@ -181,6 +181,8 @@ class BoxPaths:
         # When auto-update's discovery last got a usable answer from the
         # version-check service, and since when it has been failing.
         self.update_discovery_state = self.state / "update-discovery.json"
+        # The pre-release auto-update last alerted about (prerelease_notice).
+        self.prerelease_alert_state = self.state / "prerelease-alert.json"
         # Last OS-update check by auto-update, and the alert sent for it.
         self.os_update_state = self.state / "os-updates.json"
         # Backup evidence (backup_evidence): each project's newest good

@@ -15,11 +15,16 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
+from typing import TYPE_CHECKING
 
 from boxmunge.compose_images import describe_image
 from boxmunge.cve._alerting_types import Alert, Hit
 from boxmunge.cve.policy import Disposition, FindingDisposition
 from boxmunge.cve.policy_types import BALANCED_KEV_ONLY_SINCE, STRICT_ALERTS_ONLY_SINCE, Posture
+from boxmunge.supply_chain.timestamps import to_z
+
+if TYPE_CHECKING:
+    from boxmunge.supply_chain.notes import CooldownNote
 
 # Lines listed in an aggregated alert body before "... and N more".
 _MAX_LISTED = 10
@@ -68,8 +73,27 @@ def _cve_count(hits: Sequence[Hit]) -> int:
     return len({h.disposition.finding.cve_id for h in hits})
 
 
-def format_quarantine_alert(project: str, hits: Sequence[Hit]) -> Alert:
-    """The project was quarantined. Priority 1. Names the worst finding."""
+def _cooldown_lines(project: str, cooldown: Sequence[CooldownNote]) -> list[str]:
+    """Each newer image the cooldown holds, then the one two-step way to
+    start them all (skip-cooldown without a service takes every one)."""
+    def when(note: CooldownNote) -> str:
+        verb = "cleared its cooldown at" if note.cleared else "in cooldown until"
+        return f"- {note.service}: {note.digest[:19]}, {verb} {to_z(note.clears_at)}"
+    return [
+        "Newer images the cooldown holds (container-update applies nothing to a "
+        "quarantined project, so they wait for the operator either way):",
+        *(when(note) for note in cooldown),
+        "To start them now (operator, as the supervisor account): sudo boxmunge-server "
+        f"supply-chain skip-cooldown {project} --reason '...', then boxmunge security "
+        f"resume {project} (it rescans, and lifts the quarantine only if the new images "
+        f"clear it).",
+    ]
+
+
+def format_quarantine_alert(project: str, hits: Sequence[Hit],
+                            cooldown: Sequence[CooldownNote] = ()) -> Alert:
+    """The project was quarantined. Priority 1. Names the worst finding,
+    and each newer image the cooldown holds (supply_chain.notes)."""
     hits = _ordered(hits)
     head = hits[0].disposition
     cve = head.finding.cve_id
@@ -93,6 +117,7 @@ def format_quarantine_alert(project: str, hits: Sequence[Hit]) -> Alert:
         "To recover: deploy a fixed release (its images are scanned first; the",
         "quarantine lifts once it is live), or once the CVE is fixed upstream or",
         f"suppressed: boxmunge security resume {project}",
+        *(["", *_cooldown_lines(project, cooldown)] if cooldown else []),
     ])
     return Alert(kind="quarantine", title=title, body=body, priority=1)
 

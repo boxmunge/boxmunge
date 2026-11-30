@@ -161,6 +161,45 @@ def test_quarantine_alert_includes_explanation() -> None:
     assert kev_expl in alert.body
 
 
+def _quarantine_hit():
+    from boxmunge.cve._alerting_types import Hit
+    from boxmunge.cve.policy import Disposition
+    return Hit(_make_fd(cve_id="CVE-2026-9999", disposition=Disposition.QUARANTINE,
+                        explanation="why"), "myapp:1.0")
+
+
+def test_quarantine_alert_names_skip_cooldown_and_clear_time() -> None:
+    """Spec decision 5: no automatic bypass, but the alert names each newer
+    image with when its cooldown clears (or cleared), and the one command
+    that takes them all, then the resume."""
+    from boxmunge.cve._alerting_formatters import format_quarantine_alert
+    from boxmunge.supply_chain.notes import CooldownNote
+
+    at = datetime(2026, 12, 4, 0, 10, tzinfo=timezone.utc)
+    notes = (CooldownNote("cache", "sha256:" + "c" * 64, at, True),
+             CooldownNote("db", "sha256:" + "b" * 64, at, False))
+    alert = format_quarantine_alert("demo", [_quarantine_hit()], notes)
+    assert alert.body.endswith(
+        "Newer images the cooldown holds (container-update applies nothing to a quarantined "
+        "project, so they wait for the operator either way):\n"
+        "- cache: sha256:cccccccccccc, cleared its cooldown at 2026-12-04T00:10:00Z\n"
+        "- db: sha256:bbbbbbbbbbbb, in cooldown until 2026-12-04T00:10:00Z\n"
+        "To start them now (operator, as the supervisor account): sudo boxmunge-server "
+        "supply-chain skip-cooldown demo --reason '...', then boxmunge security resume demo "
+        "(it rescans, and lifts the quarantine only if the new images clear it).")
+    assert alert.body.count("skip-cooldown") == 1
+
+
+def test_quarantine_alert_unchanged_without_notes() -> None:
+    from boxmunge.cve._alerting_formatters import format_quarantine_alert
+
+    hit = _quarantine_hit()
+    alert = format_quarantine_alert("demo", [hit])
+    assert alert == format_quarantine_alert("demo", [hit], ())
+    assert "skip-cooldown" not in alert.body and "cooldown" not in alert.body
+    assert alert.body.endswith("suppressed: boxmunge security resume demo")
+
+
 def test_quarantine_alert_kev_unknown_severity_reads_sensibly() -> None:
     """A KEV-override quarantine with UNKNOWN severity still produces a
     readable alert body because the KEV explanation (naming 'Known Exploited

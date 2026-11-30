@@ -44,7 +44,7 @@ from boxmunge.run_as import (
 from boxmunge.staged_release import SLOT_DIGESTS
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import Ledger, read_ledger
-from boxmunge.supply_chain.refs import parse_image_ref
+from boxmunge.supply_chain.refs import parse_image_ref, recorded_digests
 from boxmunge.supply_chain.registry_probe import probe_digest
 from boxmunge.supply_chain.release_digests import Probe, ReleaseDigests, resolve_release_digests
 from boxmunge.user_entries import service_entry
@@ -107,9 +107,11 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
     """Pull what is missing and `refetch` again under candidate names,
     resolve the release's digests and bases (`pull`: bases probed), have
     `render` write them into the overlay `target` builds from, then build.
-    Returns ({service: ref to decide its user from}, the digests).
+    Returns ({service: ref to decide its user from: a candidate, the
+    approved image a kept service runs, or a recorded image}, the digests).
     `ledger`, `rerun`: as resolve_release_digests. `recorded`: the digests
-    the release recorded, run instead of resolved (_run_recorded)."""
+    the release recorded, run instead of resolved (_run_recorded), which
+    never take the keep-approved rule."""
     builds = sorted(n for n, s in services.items() if s.get("build") is not None)
     pulls = sorted(n for n, s in services.items() if s.get("build") is None
                    and isinstance(s.get("image"), str) and not is_platform_image(s["image"]))
@@ -128,7 +130,7 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
     render(digests)
     if builds:
         build_services(target, builds, pull=pull, unpinned=digests.unpinned_builds)
-    return decided, digests
+    return {**decided, **digests.kept_refs}, digests
 
 
 def _run_recorded(target: ReleaseTarget, services: dict[str, dict], recorded: Recorded,
@@ -179,14 +181,6 @@ def _record_problems(services: dict[str, dict], recorded: Recorded, builds: list
     return problems
 
 
-def _store_digests(repository: str, repo_digests: tuple[str, ...]) -> set[str]:
-    """The digests the local image records for `repository` (ValueError for
-    a malformed entry, as refs.repo_digest_for)."""
-    return {n.digest for n in (parse_image_ref(e) for e in repo_digests
-                               if not is_platform_image(e))
-            if n.repository == repository}
-
-
 def _bases_from_store(rd: ReleaseDigests) -> ReleaseDigests:
     """For a build without --pull: each recorded base the local image store
     already holds under the ref its FROM names, at the recorded digest, is
@@ -200,7 +194,7 @@ def _bases_from_store(rd: ReleaseDigests) -> ReleaseDigests:
                 continue
             local = docker_containers.local_image(ref)
             try:
-                held = local is not None and digest in _store_digests(repository,
+                held = local is not None and digest in recorded_digests(repository,
                                                                      local.repo_digests)
             except ValueError as e:
                 raise DeployRefused([f"service {service}: the local image {ref}: {e}"]) from e
@@ -265,6 +259,19 @@ def _rerun(paths: BoxPaths, target: ReleaseTarget, component: str) -> str:
     return redeploy_or_bare(paths, target.project)
 
 
+def _report_resolution(paths: BoxPaths, target: ReleaseTarget, digests: ReleaseDigests,
+                       component: str) -> None:
+    """Say, per registry service, whether it keeps its approved digest or
+    runs what its tag names; an approved digest it could not keep warns."""
+    for note in digests.notes:
+        line = f"service {note.service}: {note.text}"
+        if note.warning:
+            print(f"  WARNING: {line}")
+            log_warning(component, line, paths, project=target.project)
+        else:
+            print(f"  {line}")
+
+
 def _recorded(paths: BoxPaths, target: ReleaseTarget, component: str,
               digests: ReleaseDigests | None) -> Recorded | None:
     """Where `digests` were recorded, and the way out when they do not fit:
@@ -317,6 +324,7 @@ def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict
                                           render=render,
                                           recorded=_recorded(paths, target, component,
                                                              recorded))
+    _report_resolution(paths, target, digests, component)
     _warn_unresolved(paths, target, digests, component)
     if carried == {}:
         # A rollback of a project whose users no deploy has decided: it

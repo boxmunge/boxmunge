@@ -76,18 +76,18 @@ def _project(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
         raise ActionError(ErrorCode.FAILED, str(e)) from e
 
 
-# cli and mcp are set when the supply-chain command is registered (S6 Task 17).
 ACTIONS = (
     Action(
         name="supply_chain.summary", tier=Tier.OBSERVE,
         summary="Each service of Caddy and every project with its protection tier, approved "
                 "digest and soak state; tier counts.",
-        params=NO_PARAMS, result=SUMMARY, handler=_summary,
+        params=NO_PARAMS, result=SUMMARY, handler=_summary, cli="supply-chain", mcp=True,
     ),
     Action(
         name="supply_chain.project", tier=Tier.OBSERVE,
         summary="One project's services with their protection tier, approved digest and "
                 "soak state.",
         params=obj({"project": PROJECT_PARAM}), result=TARGET, handler=_project,
+        cli="supply-chain", mcp=True,
     ),
 )

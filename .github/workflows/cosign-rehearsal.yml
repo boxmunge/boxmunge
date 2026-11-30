@@ -11,7 +11,7 @@ name: cosign rehearsal
 # - with the boxes' cosign (COSIGN_VERSION), as every shim in the field does:
 #   the detached pair, with the shims' exact flags;
 # - with COSIGN_SIGN_VERSION: the detached pair and the bundle;
-# - through the shim's own verify_release_signature;
+# - through the shim's own cosign check (cosign_verify_identity);
 # - and as negative controls: a changed SHA256SUMS, and the release identity
 #   (a rehearsal signature must never pass for a release).
 # Both cosign builds are installed through bootstrap/cosign.sh, by version
@@ -166,15 +166,17 @@ jobs:
           "$COSIGN_SIGN" verify-blob --bundle SHA256SUMS.sigstore.json \
             --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" SHA256SUMS
 
-      - name: 4. The shim's own verify_release_signature passes it, with either cosign
+      - name: 4. The shim's own cosign check passes it, with either cosign
         run: |
+          # cosign_verify_identity is what verify_release_signature runs, with
+          # the exact identity of the requested release's tag; here, this
+          # workflow's own identity.
           for cosign in "$COSIGN_BOX" "$COSIGN_SIGN"; do
             PATH="$(dirname "$cosign"):$PATH" bash -c '
               set -euo pipefail
               log() { echo "$*" >&2; }
               source scripts/boxmunge-upgrade.d/release.sh
-              COSIGN_CERT_IDENTITY_REGEXP="$IDENTITY_RE"
-              verify_release_signature rehearsal || { echo "refused: $COSIGN_REASON" >&2; exit 1; }'
+              cosign_verify_identity rehearsal "$IDENTITY" || { echo "refused: $COSIGN_REASON" >&2; exit 1; }'
           done
 
       - name: 5. Negative controls must fail
@@ -203,7 +205,7 @@ jobs:
             env PATH="$(dirname "$COSIGN_BOX"):$PATH" bash -c '
               log() { :; }
               source scripts/boxmunge-upgrade.d/release.sh
-              verify_release_signature rehearsal'
+              verify_release_signature rehearsal 0.0.1'
 
       - name: 6. The boxes' cosign on the bundle (informational)
         working-directory: rehearsal

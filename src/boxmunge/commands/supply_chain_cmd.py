@@ -4,10 +4,10 @@ and soak state.
 
     boxmunge supply-chain [--json]              Caddy and every project
     boxmunge supply-chain <project> [--json]    One project
+    boxmunge supply-chain <verb> ...            A decision (supply_chain_decide)
 
 `--json` prints the supply_chain.summary / supply_chain.project action
-result. The decision verbs (approve, pin, ...) join this dispatcher with
-commands.supply_chain_decide.
+result. Usage is USAGE["supply-chain"] in commands.usage.
 """
 from __future__ import annotations
 
@@ -15,18 +15,12 @@ import json
 import sys
 from datetime import datetime, timezone
 
-from boxmunge.commands.argv import parse_args
+from boxmunge.commands.argv import parse_args, usage_error
+from boxmunge.commands.supply_chain_decide import DECISION_VERBS, positionals, run_verb
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.paths import BoxPaths, validate_project_name
 from boxmunge.supply_chain.views import fleet_view, project_view
 from boxmunge.supply_chain.views_text import format_text, tier_line
-
-USAGE = """\
-Usage:
-  boxmunge supply-chain [--json]              Every service's protection tier (Caddy and
-                                              every project)
-  boxmunge supply-chain <project> [--json]    One project's services
-"""
 
 
 def _print(view: dict, targets: list[dict], as_json: bool) -> None:
@@ -63,9 +57,13 @@ def run_view(paths: BoxPaths, project: str | None, as_json: bool) -> int:
 
 
 def cmd_supply_chain(args: list[str]) -> None:
-    if args and args[0] in ("-h", "--help"):
-        print(USAGE)
-        sys.exit(0)
+    named = positionals(args)
+    first = args[named[0]] if named else None
+    if first in DECISION_VERBS:
+        run_verb(first, args[:named[0]] + args[named[0] + 1:])
+    if len(named) > 1:
+        usage_error("supply-chain", f"unknown supply-chain verb {first!r}: the verbs are "
+                                    f"{', '.join(DECISION_VERBS)}")
     parsed = parse_args("supply-chain", args, flags={"--json"}, max_positional=1)
     project = parsed.positional[0] if parsed.positional else None
     sys.exit(run_view(BoxPaths(), project, parsed.has("--json")))

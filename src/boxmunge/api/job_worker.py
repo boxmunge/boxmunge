@@ -188,6 +188,18 @@ class _Worker:
             return _failed(ErrorCode.NOT_FOUND,
                            f"{self._name} is no longer an action of this boxmunge (boxmunge "
                            f"changed between publish and run), so nothing was run.")
+        if action.supervisor_only:
+            # Never queued (invoke runs it inline for the supervisor): this
+            # worker runs as deploy and cannot tell who wrote the record, so
+            # the principal it names is not evidence.
+            log_error(COMPONENT, f"job {self._id}: refused {self._name}, a supervisor-only "
+                      f"action, from the job queue (the record names "
+                      f"{self._record.get('principal')!r})", self._paths)
+            return _failed(ErrorCode.FORBIDDEN,
+                           f"{self._name} is supervisor-only and never runs from the job "
+                           f"queue, whoever the record says queued it: the supervisor "
+                           f"account runs it inline with sudo boxmunge-server job run "
+                           f"{self._name} '<params as JSON>'. Nothing was run.")
         try:
             params = json.loads(self._record["params"])
         except ValueError as e:

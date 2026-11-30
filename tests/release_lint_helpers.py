@@ -55,5 +55,6 @@ def write_tree(tmp_path: Path, version: str, releases: list[tuple]) -> dict:
     oldest = min([version, *(r[0] for r in releases)], key=_key)
     floor = tmp_path / "upgrade_floor.py"
     floor.write_text(f'UPGRADE_FLOOR = "{oldest}"\nBRIDGE_RELEASE = "{oldest}"\n')
+    # No pending release unless a test writes one.
     return {"releases": releases_json, "pyproject": pyproject, "notes": notes,
-            "floor": floor}
+            "floor": floor, "pending": tmp_path / "pending-release.json"}

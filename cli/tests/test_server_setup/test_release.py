@@ -88,7 +88,8 @@ def test_sums_must_list_installer_exactly_once(tmp_path: Path, fake_remote, sums
         fetch_verified_installer(TAG, tmp_path, fetch=_fetcher(_assets(sums)))
 
 
-@pytest.mark.parametrize("tag", ["v1.2", "latest", "v1.2.3; rm -rf /", "1.2.3", "v1.2.3rc1"])
+@pytest.mark.parametrize("tag", ["v1.2", "latest", "v1.2.3; rm -rf /", "1.2.3", "v1.2.3rc1",
+                                 "v1.2.3-rc.1"])
 def test_bad_tags_are_refused(tmp_path: Path, fake_remote, tag: str) -> None:
     with pytest.raises(ReleaseError, match="Invalid release tag"):
         fetch_verified_installer(tag, tmp_path, fetch=_fetcher(_assets()))

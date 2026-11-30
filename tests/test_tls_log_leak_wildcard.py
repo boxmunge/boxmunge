@@ -55,7 +55,7 @@ def _error(paths, params) -> ActionError:
 
 def _damage(paths: BoxPaths, name: str) -> None:
     (paths.projects / name / "manifest.yml").unlink()
-    paths.project_deploy_state(name).write_text("{}")
+    paths.project_deploy_state(name).write_text('{"current_ref": "v1"}')
 
 
 @pytest.fixture

@@ -22,6 +22,10 @@ Per service, in order:
    UNCHANGED. A held service (supply_chain.stance: pinned, or the
    manual update stance) gets PENDING instead of APPLY.
 
+plan_bases applies rules 3 and 5 to each build service's tracked `FROM`
+bases (ledger `bases`): what moves there is rebuilt into the installed
+release (supply_chain.rebuild).
+
 An approved service whose ledger records no image ID (Caddy as install's
 seed leaves it: the release floor, `how=floor`) is identified on its first
 run: when its container runs the approved digest's local image, that image
@@ -41,7 +45,7 @@ from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
 from boxmunge.supply_chain.cooldown import clears_at, is_candidate, newest_soaked, soaking
 from boxmunge.supply_chain.drift import DigestDrift
-from boxmunge.supply_chain.ledger import Entry, How, Ledger, approve, observe
+from boxmunge.supply_chain.ledger import Entry, How, Ledger, approve, observe, tracked_base
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 from boxmunge.supply_chain.timestamps import to_z
@@ -63,7 +67,8 @@ class StepKind(Enum):
 
 @dataclass(frozen=True)
 class Step:
-    """What the gate decided for one service tonight. `held` is why a
+    """What the gate decided for one service tonight, or (`base` set) for
+    one `FROM` base of a build service (plan_bases). `held` is why a
     PENDING step waits for an approval (stance.Held.why)."""
 
     service: str
@@ -73,6 +78,7 @@ class Step:
     clears_at: datetime | None
     detail: str
     held: str | None = None
+    base: str | None = None
 
 
 @dataclass(frozen=True)
@@ -153,7 +159,7 @@ def plan_target(
     for service in sorted(running):
         entry = _entry(ledger.services.get(service), running[service])
         if service in drifted:
-            steps[service] = _drift_step(service, drifted[service])
+            steps[service] = drift_step(service, drifted[service])
         elif entry is None or (entry.approved is not None and entry.approved.how == "compose"):
             digest = entry.approved.digest if entry and entry.approved else \
                 parse_image_ref(running[service].ref).digest
@@ -186,6 +192,44 @@ def plan_target(
                                 hours=hours, held=held, verified=verified)
     out = replace(ledger, services={**ledger.services, **entries})
     return out, tuple(steps[s] for s in sorted(steps))
+
+
+def plan_bases(
+    ledger: Ledger, *, now: datetime, hours: int, held: Callable[[str], bool],
+    verified: Callable[[str, str], bool], probe: Callable[[str], str] = probe_digest,
+) -> tuple[Ledger, tuple[Step, ...]]:
+    """The ledger with tonight's sightings of each tracked base
+    (tracked_base) recorded, and one Step per tracked base (`base` set), by
+    service and ref, judged as plan_target judges a service: APPLY once a
+    digest soaked (or is verified, or the cooldown is off), PENDING for a
+    held (pinned) build service, SOAKING, UNCHANGED. Each ref is probed
+    once. When a probe fails the ledger is returned unchanged: every base
+    of the target is PROBE_FAILED or not judged. A base never tracked (an
+    ARG with no value, a remote context) is not probed and never moves."""
+    tracked = {(service, ref): entry for service, refs in sorted(ledger.bases.items())
+               for ref, entry in sorted(refs.items()) if tracked_base(ledger, service, ref)}
+    probed: dict[str, str] = {}
+    failed: dict[str, str] = {}
+    for ref in sorted({ref for _, ref in tracked}):
+        try:
+            probed[ref] = probe(ref)
+        except (ProbeError, ValueError) as e:
+            failed[ref] = str(e)
+    if failed:
+        return ledger, tuple(
+            Step(service, StepKind.PROBE_FAILED, None, None, None, failed[ref], base=ref)
+            if ref in failed else
+            Step(service, StepKind.UNCHANGED, None, None, None, "not judged: a probe of "
+                 "this target failed, so it changes nothing tonight", base=ref)
+            for service, ref in tracked)
+    bases = {service: dict(refs) for service, refs in ledger.bases.items()}
+    steps: list[Step] = []
+    for (service, ref), entry in tracked.items():
+        bases[service][ref] = observe(entry, probed[ref], now)
+        step = _judge(ledger.target, service, bases[service][ref], probed[ref], now=now,
+                      hours=hours, held=held, verified=verified)
+        steps.append(replace(step, base=ref))
+    return replace(ledger, bases=bases), tuple(steps)
 
 
 def _image_known(entry: Entry, run: Running, local: Callable[[str], str | None]) -> Entry:
@@ -268,7 +312,9 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
                 f"{note}{entry.ref} names {digest}, not applied: {why}")
 
 
-def _drift_step(service: str, drifts: list[DigestDrift]) -> Step:
+def drift_step(service: str, drifts: list[DigestDrift]) -> Step:
+    """The DRIFT step of `service` (its drifted containers). Its detail is
+    the line the drift push shows and the target state records."""
     d = drifts[0]
     store = d.approved_image_id or "not in the local image store"
     text = "; ".join(f"container {x.container} runs {x.running_image_id}" for x in drifts)

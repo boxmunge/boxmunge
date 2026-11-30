@@ -188,10 +188,10 @@ The catalog is the authority on parameters and result fields; this table is the 
 | Action | Parameters | Returns |
 |---|---|---|
 | `platform.info` | none | `api_version`, `server_version`, `build`, `min_client_version`, `schema_version`, `hostname` |
-| `status.get` | none | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
+| `status.get` | none | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
-| `project.get` | `project` | `lifecycle` (running, paused, quarantined, monitor_stopped, pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
+| `project.get` | `project` | `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `exit_code`, `status`, `smoke` |
 | `project.logs` | `project`, `service`?, `tail`? (1-1000, default 100) | `lines` of container log output |
 | `oplog.query` | `project`?, `component`?, `level`?, `since`? (`30m`, `6h`, `7d`), `tail`? (1-1000, default 50) | The newest `tail` matching `entries` of the operational log, oldest first, read across its daily archives; `detail` is compact JSON text or null |
@@ -282,10 +282,28 @@ writes no snapshot (its backup type is `none`, the project is quarantined, or an
 leaves unclear what to dump) fails, saying which. A blank `reason` on `project.pause` is
 `invalid_params`.
 
-Two govern actions run as jobs the same way, and are not open to agents: `project.recover`
-(`project`; restarts the build the health monitor stopped, as `recover`) and
+Four govern actions run as jobs the same way, and are not open to agents: `project.recover`
+(`project`; restarts the build the health monitor stopped, as `recover`),
 `project.abandon_install` (`project`; undoes an open install before its hook ran, as
-`prod-deploy --abandon`). Both return nothing.
+`prod-deploy --abandon`), `supply_chain.skip_cooldown` (`project`, `service`?, `reason`,
+`digest`? (apply only if the digest the cooldown holds for `service` is this one); applies now
+the digest the first-seen cooldown holds for the service, or for every soaking service when
+omitted, as `supply-chain skip-cooldown`; on a CVE-quarantined project it approves the digest
+without starting it, for `security resume`) and `supply_chain.accept_drift` (`project`,
+`service`?, `reason`; approves the digest a drifted service runs now, or every drifted
+service's when omitted, only when the drift is exactly what container-update reported, as
+`supply-chain accept-drift`). All four return nothing.
+
+The two supply-chain ones are also supervisor-only. Only an operator on the supervisor route
+may run them: the supervisor account running `sudo boxmunge-server ...` as root
+(`operator:supervisor`), and they then run inline in that process, under the project lock,
+never through the job queue. Anyone else, the deploy user's operator (`operator:ssh`, the deploy
+shell) included, is refused with `forbidden`, with a message that names the command the
+supervisor runs: `sudo boxmunge-server job run <action> '<params>'`. The job worker refuses a
+queued supervisor-only job outright, whatever principal its record names. This keeps the
+decisions from agents, the deploy shell and the API. Code already running as the deploy user
+has the deploy user's authority over the deploy-owned decision and ledger files, so it is outside
+this control.
 
 Each call will need the operator's fresh approval:
 
