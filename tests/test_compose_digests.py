@@ -16,6 +16,7 @@ from boxmunge.image_pins import ImagePin, pin_ref
 from boxmunge.supply_chain.ledger import (
     Approval, Entry, Ledger, overlay_bases, update_ledger,
 )
+from boxmunge.compose_errors import LedgerMismatch
 
 NAME = "myapp"
 T0 = datetime(2026, 12, 1, 3, 10, tzinfo=timezone.utc)
@@ -25,14 +26,14 @@ MANIFEST = {
     "source": "bundle", "hosts": [f"{NAME}.example.com"],
     "services": {"web": {"port": 8080, "routes": [{"path": "/"}]}},
 }
-COMPOSE = {"services": {"web": {"build": "./web"}, "db": {"image": "postgres:16"},
-                        "cache": {"image": "redis:7"}}}
+COMPOSE = {"services": {"web": {"build": {"context": "./web"}},
+                        "db": {"image": "postgres:16"}, "cache": {"image": "redis:7"}}}
 POSTGRES = "docker.io/library/postgres"
 
 
-def _services(digests=None, bases=None, pins=()) -> dict:
+def _services(digests=None, bases=None, pins=(), compose=COMPOSE) -> dict:
     return yaml.safe_load(generate_compose_override(
-        MANIFEST, user_compose=COMPOSE, users={}, pins=pins,
+        MANIFEST, user_compose=compose, users={}, pins=pins,
         digests=digests or {}, bases=bases or {}))["services"]
 
 
@@ -83,7 +84,7 @@ def test_unidentified_service_keeps_its_tag(paths) -> None:
 
 
 def test_digest_for_unknown_service_raises() -> None:
-    with pytest.raises(ComposeError, match="'gone'.*compose.yml has no such service"):
+    with pytest.raises(LedgerMismatch, match="'gone'.*compose.yml has no such service"):
         _services(digests={"gone": f"{POSTGRES}@{D1}"})
     with pytest.raises(ComposeError, match="'gone'.*compose.yml has no such service"):
         _services(bases={"gone": {"python:3.13": f"docker.io/library/python@{D1}"}})
@@ -137,3 +138,36 @@ def test_overlay_bases_lists_approved_bases_only() -> None:
     ledger = Ledger(NAME, {}, {"web": {approved.ref: approved, pending.ref: pending},
                                "worker": {pending.ref: pending}})
     assert overlay_bases(ledger) == {"web": {"python:3.13": f"docker.io/library/python@{D1}"}}
+
+
+def test_digest_of_another_repository_raises() -> None:
+    with pytest.raises(LedgerMismatch, match="'cache'.*runs redis:7, another repository"):
+        _services(digests={"cache": f"{POSTGRES}@{D1}"})
+
+
+def test_digest_other_than_the_one_compose_pins_raises() -> None:
+    compose = {"services": {**COMPOSE["services"], "db": {"image": f"postgres:16@{D2}"}}}
+    with pytest.raises(LedgerMismatch, match=f"'db'.*pins postgres:16@{D2}, another digest"):
+        _services(digests={"db": f"{POSTGRES}@{D1}"}, compose=compose)
+    assert _services(digests={"db": f"{POSTGRES}@{D2}"}, compose=compose)["db"]["image"] \
+        == f"{POSTGRES}@{D2}"
+
+
+def test_a_ledger_mismatch_names_the_redeploy(paths) -> None:
+    _record(paths, Ledger(NAME, {"cache": _entry("postgres:16", POSTGRES, D1)}, {}))
+    with pytest.raises(LedgerMismatch, match=f"Run `prod-deploy {NAME}.*`"):
+        render_compose_override(paths, MANIFEST, COMPOSE, users={})
+
+
+@pytest.mark.parametrize("own", [{"python:3.13": "./vendor"}, ["python:3.13=./vendor"]])
+def test_a_base_context_compose_names_itself_is_refused(own) -> None:
+    compose = {"services": {**COMPOSE["services"],
+                            "web": {"build": {"context": "./web", "additional_contexts": own}}}}
+    with pytest.raises(ComposeError, match="already names 'python:3.13'"):
+        _services(bases={"web": {"python:3.13": f"docker.io/library/python@{D1}"}},
+                  compose=compose)
+
+
+def test_an_unexpanded_build_arg_base_is_named_as_such() -> None:
+    with pytest.raises(ComposeError, match="unexpanded build ARG"):
+        _services(bases={"web": {"${BASE}": f"docker.io/library/python@{D1}"}})

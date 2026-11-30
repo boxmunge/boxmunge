@@ -111,22 +111,39 @@ def context_name(ref: str) -> str:
     """The BuildKit named-context name that replaces `FROM ref`.
 
     BuildKit looks a `FROM` up among the named contexts by the reference's
-    familiar form (Docker Hub's host and `library/` dropped), with a
-    trailing `:latest` trimmed. Compose passes `additional_contexts` keys
-    through as written, so a key spelled any other way is silently ignored
-    and the build runs on the moving tag. Raises ValueError as
+    familiar form (distribution/reference: ParseNormalizedNamed, then
+    FamiliarString), with a trailing `:latest` trimmed when there is no
+    digest. Compose passes `additional_contexts` keys through as written,
+    so a key spelled any other way is silently ignored and the build runs
+    on the moving tag. The form is computed from `ref` as written: only a
+    lowercase `docker.io` or `index.docker.io` host is Docker Hub's and is
+    dropped (with `library/` before a one-component path); any other host,
+    `registry-1.docker.io` and a host in capitals included, is kept as it
+    is spelled. Raises ValueError for an unexpanded build ARG and as
     parse_image_ref does."""
-    name = parse_image_ref(ref)
-    familiar = name.repository
-    if name.registry == DOCKER_HUB:
-        familiar = familiar.removeprefix(f"{DOCKER_HUB}/")
-        official = familiar.removeprefix("library/")
-        if "/" not in official:
-            familiar = official
-    if name.tag is not None:
-        familiar += f":{name.tag}"
-    if name.digest is not None:
-        return f"{familiar}@{name.digest}"
+    if "$" in ref:
+        raise ValueError(f"FROM {ref!r} names an unexpanded build ARG: a base is pinned "
+                         f"by the ref it resolves to, so write that ref in the Dockerfile")
+    parse_image_ref(ref)  # the grammar; the familiar form is the literal's
+    name, at, digest = ref.partition("@")
+    tag = ""
+    if ":" in name.rsplit("/", 1)[-1]:
+        name, tag = name.rsplit(":", 1)
+    first, sep, rest = name.partition("/")
+    if sep and ("." in first or ":" in first or first == "localhost"
+                or first.lower() != first):
+        domain, path = first, rest
+    else:
+        domain, path = DOCKER_HUB, name
+    if domain in (DOCKER_HUB, "index.docker.io"):
+        official = path.removeprefix("library/")
+        familiar = official if "/" not in official else path
+    else:
+        familiar = f"{domain}/{path}"
+    if tag:
+        familiar += f":{tag}"
+    if at:
+        return f"{familiar}@{digest}"
     return familiar.removesuffix(":latest")
 
 

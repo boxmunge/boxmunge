@@ -10,6 +10,8 @@ import yaml
 
 from boxmunge import built_images, compose_resolve
 from boxmunge.bind_sources import OVERLAY, refresh_control_hash
+from boxmunge.compose_approved import apply_approved
+from boxmunge.compose_errors import ComposeError, LedgerMismatch
 from boxmunge.compose_images import built_image_name, describe_image
 from boxmunge.compose_mounts import SMOKE_SOURCE
 from boxmunge.fileutil import atomic_write_text
@@ -17,6 +19,7 @@ from boxmunge.image_pins import ImagePin, read_pins
 from boxmunge.log import log_operation
 from boxmunge.paths import BoxPaths
 from boxmunge.published_ports import overlay_ports
+from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.compose_hardening import apply_run_user, hardening_fragment
 from boxmunge.run_as import RunAsError, read_users
 from boxmunge.security_warn import (
@@ -24,15 +27,10 @@ from boxmunge.security_warn import (
 )
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import overlay_bases, overlay_images, read_ledger
-from boxmunge.supply_chain.refs import context_name, parse_image_ref
 from boxmunge.writable import WritableState, classify_state
 
 if TYPE_CHECKING:
     from boxmunge.run_as import ServiceUser
-
-
-class ComposeError(ValueError):
-    """Raised when a compose document is structurally invalid for boxmunge use."""
 
 
 _NONE: Mapping[str, Any] = MappingProxyType({})
@@ -292,7 +290,7 @@ def _render_override(
         users=users,
     )
     declared = _user_services(user_compose)
-    _apply_approved(services, declared, digests, bases)
+    apply_approved(services, declared, digests, bases)
     for pin in pins:
         if pin.service not in declared:
             raise ComposeError(
@@ -307,68 +305,6 @@ def _render_override(
     if top_level_volumes:
         override["volumes"] = top_level_volumes
     return yaml.dump(override, default_flow_style=False, sort_keys=False)
-
-
-def _builds(user_svc: Any) -> bool:
-    return isinstance(user_svc, dict) and user_svc.get("build") is not None
-
-
-def _by_digest(ref: str, what: str) -> str:
-    """`ref`, which must be `repository@digest` and nothing else."""
-    try:
-        name = parse_image_ref(ref)
-    except ValueError as e:
-        raise ComposeError(f"{what}: {e}") from e
-    if name.digest is None or name.tag is not None or ref != name.by_digest(name.digest):
-        raise ComposeError(f"{what}: {ref!r} is not <repository>@sha256:<digest>")
-    return ref
-
-
-def _apply_approved(services: dict[str, Any], declared: dict[str, Any],
-                    digests: Mapping[str, str],
-                    bases: Mapping[str, Mapping[str, str]]) -> None:
-    """Run each registry service in `digests` at its approved digest, and
-    build each build service in `bases` on its approved bases: a BuildKit
-    named context per FROM, keyed by the name BuildKit looks that FROM up
-    by (refs.context_name). A service compose.yml lacks, or one of the
-    other kind, raises ComposeError: the record is another release's."""
-    for service, ref in digests.items():
-        what = f"the approved digest of service {service!r} ({ref})"
-        _check_declared(declared, service, what)
-        if _builds(declared[service]):
-            raise ComposeError(f"{what}: the service is built on this server, so it has "
-                               f"approved bases, not a digest. {_ANOTHER_RELEASE}")
-        services.setdefault(service, {})["image"] = _by_digest(ref, what)
-    for service, refs in bases.items():
-        what = f"the approved bases of service {service!r}"
-        _check_declared(declared, service, what)
-        if not _builds(declared[service]):
-            raise ComposeError(f"{what}: the service builds nothing, so it has an approved "
-                               f"digest, not bases. {_ANOTHER_RELEASE}")
-        contexts: dict[str, str] = {}
-        for from_ref, ref in refs.items():
-            base = f"{what}, FROM {from_ref}"
-            try:
-                name = context_name(from_ref)
-            except ValueError as e:
-                raise ComposeError(f"{base}: {e}") from e
-            value = f"docker-image://{_by_digest(ref, base)}"
-            if contexts.setdefault(name, value) != value:
-                raise ComposeError(f"{base}: another spelling of the same base is approved "
-                                   f"at another digest ({contexts[name]}); one build cannot "
-                                   f"run both")
-        if contexts:
-            services.setdefault(service, {}).setdefault("build", {})[
-                "additional_contexts"] = contexts
-
-
-_ANOTHER_RELEASE = ("The supply-chain ledger belongs to the release that recorded it: "
-                    "deploy this release to record its own.")
-
-
-def _check_declared(declared: dict[str, Any], service: str, what: str) -> None:
-    if service not in declared:
-        raise ComposeError(f"{what}: compose.yml has no such service. {_ANOTHER_RELEASE}")
 
 
 def load_user_compose(compose_path: Path, project_name: str) -> dict[str, Any]:
@@ -455,13 +391,19 @@ def render_compose_override(paths: BoxPaths, manifest: dict[str, Any],
                          "any other render runs the ledger's")
     else:
         digests, bases = recorded_digests(paths, project_name)
-    return generate_compose_override(
-        manifest, env_files=production_env_files(paths, project_name) or None,
-        user_compose=user_compose,
-        users=users if users is not None else recorded_users(paths, project_name),
-        pins=() if installing else recorded_pins(paths, project_name),
-        digests=digests, bases=bases,
-    )
+    try:
+        return generate_compose_override(
+            manifest, env_files=production_env_files(paths, project_name) or None,
+            user_compose=user_compose,
+            users=users if users is not None else recorded_users(paths, project_name),
+            pins=() if installing else recorded_pins(paths, project_name),
+            digests=digests, bases=bases,
+        )
+    except LedgerMismatch as e:
+        if installing:
+            raise
+        raise LedgerMismatch(f"{e} Run `{redeploy_or_bare(paths, project_name)}`, which "
+                             f"approves what the release runs") from e
 
 
 def prepare_compose_override(

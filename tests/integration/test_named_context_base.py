@@ -25,6 +25,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from boxmunge.compose import (
+    generate_compose_override, generate_staging_compose_override, load_user_compose,
+)
 from boxmunge.supply_chain.refs import context_name
 from boxmunge.supply_chain.registry_probe import probe_digest
 from tests.integration.conftest import _random_port, skip_no_docker
@@ -139,3 +142,48 @@ def test_named_context_pins_the_base_through_pull_and_a_moved_tag(
     finally:
         subprocess.run(["docker", "image", "rm", "-f", pinned, control, ref,
                         f"{repository}@{approved}"], capture_output=True)
+
+
+def _config(root: Path, *files: str) -> dict:
+    args = [a for f in files for a in ("-f", f)]
+    return yaml.safe_load(_docker("compose", "-p", root.name, *args, "config", cwd=root))
+
+
+def test_the_generated_overlay_runs_the_approved_digest_and_base(registry, tmp_path) -> None:
+    """The real overlay, merged onto a short-form `build: ./web` by Compose:
+    the registry service runs repository@digest, the build runs on the
+    approved base after its tag moved, and staging's overlay does the same."""
+    repository = f"{registry}/boxmunge-ctx/ovl{uuid.uuid4().hex[:8]}"
+    ref = f"{repository}:latest"
+    approved = _push_base(tmp_path, ref, "v1")
+    _push_base(tmp_path, ref, "v2")
+    name = f"bmovl{uuid.uuid4().hex[:10]}"
+    root = tmp_path / name
+    (root / "web").mkdir(parents=True)
+    (root / "web" / "Dockerfile").write_text(f"FROM {ref}\nRUN cat /base-version > /seen\n")
+    (root / "compose.yml").write_text(yaml.safe_dump(
+        {"services": {"web": {"build": "./web"}, "db": {"image": ref}}}))
+    manifest = {"project": name, "services": {}}
+    user_compose = load_user_compose(root / "compose.yml", name)
+    pinned = f"{repository}@{approved}"
+    approvals = {"digests": {"db": pinned}, "bases": {"web": {ref: pinned}}}
+    (root / "compose.boxmunge.yml").write_text(generate_compose_override(
+        manifest, user_compose=user_compose, users={}, **approvals))
+    (root / "compose.boxmunge-staging.yml").write_text(generate_staging_compose_override(
+        manifest, user_compose=user_compose, users={}, **approvals))
+    contexts = {context_name(ref): f"docker-image://{pinned}"}
+    for overlay in ("compose.boxmunge.yml", "compose.boxmunge-staging.yml"):
+        merged = _config(root, "compose.yml", overlay)["services"]
+        assert merged["db"]["image"] == pinned, overlay
+        assert merged["web"]["build"]["additional_contexts"] == contexts, overlay
+        assert merged["web"]["build"]["context"] == str(root / "web"), overlay
+    built = _config(root, "compose.yml", "compose.boxmunge.yml")["services"]["web"]["image"]
+    try:
+        _docker("compose", "-p", name, "-f", "compose.yml", "-f", "compose.boxmunge.yml",
+                "build", "--pull", "web", cwd=root)
+        assert _read(built, "/seen") == "v1"
+        _docker("pull", "-q", pinned)
+        base_layers = _layers(pinned)
+        assert _layers(built)[:len(base_layers)] == base_layers
+    finally:
+        subprocess.run(["docker", "image", "rm", "-f", built, ref, pinned], capture_output=True)
