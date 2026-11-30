@@ -304,7 +304,10 @@ def identify_startup_images(
     re-scan checks exactly what the resume will run. A stop marker does not
     prove nothing runs (a stop can fail after the marker is written; `stop`
     leaves one-off containers), so every existing container is scanned too:
-    the scan never covers less than what is running.
+    the scan never covers less than what is running. The one exception is a
+    stopped container of a service `up` starts whose image is not the one
+    `up` starts (a skip-cooldown approved a new digest on a quarantined
+    project, say): `up` replaces it, so its image is not what comes back.
     """
     inventory = ImageInventory(BASIS_STARTUP_IMAGES, reason)
     for service in _manifest_first(manifest, deployed):
@@ -315,7 +318,8 @@ def identify_startup_images(
                 "no image would be started for it"
             )
             continue
-        refs = dict.fromkeys(c.image_ref for c in deployed_svc.containers)
+        containers = deployed_svc.containers
+        refs = dict.fromkeys(c.image_ref for c in containers)
         if deployed_svc.expected:
             ref = startup_image_ref(deployed.project, deployed_svc)
             image = docker_containers.local_image(ref)
@@ -325,6 +329,8 @@ def identify_startup_images(
                     f"local image store; pull or build it, then scan again"
                 )
             else:
+                refs = dict.fromkeys(c.image_ref for c in containers
+                                     if c.running or c.oneoff or c.image_id == image.image_id)
                 refs[image.image_ref] = None
         elif not refs:
             inventory.not_started.append(service)

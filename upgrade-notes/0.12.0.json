@@ -361,6 +361,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-quarantine-alert-names-skip-cooldown",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "The quarantine alert names a newer image the cooldown holds, and how to start it",
+   "change": "container-update applies nothing to a quarantined project, so a newer image of one of its registry services (possibly the fix) waits for the operator. The QUARANTINED alert now adds one line per such image: its digest, when its cooldown clears, and the two steps that start it now, run as the supervisor account: 'boxmunge supply-chain skip-cooldown <project> <service> --reason ...' approves the digest without starting anything, then 'boxmunge security resume <project>' rescans what the overlay starts and lifts the quarantine only if that image clears it. A pinned service is not listed. If the cooldown cannot be read, the alert still goes out, with a line saying so.\nThe scan of a project the platform stopped (paused, quarantined, stopped by the health monitor) no longer scans a stopped container whose image is not the one 'compose up' starts, because the lift or resume replaces it. Running containers and one-off containers are still scanned.",
+   "verify": "In a quarantined project's QUARANTINED alert, a service with a newer digest in its ledger gets a line naming 'supply-chain skip-cooldown' and 'security resume'.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

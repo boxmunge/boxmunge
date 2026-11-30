@@ -1,21 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The operate supply-chain decisions: supply_chain.pin, supply_chain.unpin
-and supply_chain.approve, each a job over its core in supply_chain.decide
-(the job worker holds the project lock).
+"""The supply-chain decisions on a project's registry services, each a job
+over its core (the job worker holds the project lock).
 
-An agent may run all three (spec decision 7): a pin only holds a service,
-and approve applies only a digest that already cleared the cooldown, so
-neither weakens it. Skipping the cooldown is the operator's govern
-`skip-cooldown`. The principal is the decision's actor.
+supply_chain.pin, unpin and approve (supply_chain.decide) are operate, and
+an agent may run them (spec decision 7): a pin only holds a service, and
+approve applies only a digest that already cleared the cooldown, so
+neither weakens it. supply_chain.skip_cooldown and accept_drift
+(supply_chain.decide_govern) weaken it, so they are govern and not
+agent_allowed: never an MCP tool, refused to an agent, and refused in the
+deploy shell (shell.operator_only_reason), so the operator runs them as
+the supervisor account. The principal is the decision's actor.
 """
 from __future__ import annotations
 
 from typing import Any
 
-from boxmunge.api.actions._operate import non_blank, operate_job, run_core
+from boxmunge.api.actions._operate import PROJECT, non_blank, operate_job, run_core
 from boxmunge.api.context import ActionContext
+from boxmunge.api.principal import Tier
+from boxmunge.api.registry import Action, Handler
 from boxmunge.api.schema import obj
 from boxmunge.supply_chain.decide import approve_locked, pin_locked, unpin_locked
+from boxmunge.supply_chain.decide_govern import accept_drift_locked, skip_cooldown_locked
 from boxmunge.supply_chain.decisions import REASON_MAX
 
 NO_RESULT = obj({})
@@ -59,6 +65,35 @@ def _approve(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     return {}
 
 
+def _reason_check(params: dict[str, Any]) -> str | None:
+    return _required("reason")(params) or non_blank("reason")(params)
+
+
+def _skip_cooldown(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
+    run_core("supply-chain", lambda: skip_cooldown_locked(
+        ctx.paths, params["project"], params.get("service"), params["reason"],
+        ctx.principal.id))
+    return {}
+
+
+def _accept_drift(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
+    run_core("supply-chain", lambda: accept_drift_locked(
+        ctx.paths, params["project"], params.get("service"), params["reason"],
+        ctx.principal.id))
+    return {}
+
+
+def _govern_job(name: str, summary: str, service: str, reason: str,
+                handler: Handler) -> Action:
+    """A govern decision run as a job under the project lock, closed to agents."""
+    params = {"service": {**SERVICE, "description": service},
+              "reason": {**REASON, "description": reason}}
+    return Action(name=name, tier=Tier.GOVERN, summary=summary,
+                  params=obj({"project": PROJECT, **params}, optional=tuple(params)),
+                  result=NO_RESULT, handler=handler, locks=("project",), job=True,
+                  cli="supply-chain", param_check=_reason_check)
+
+
 ACTIONS = (
     operate_job(
         "supply_chain.pin",
@@ -81,4 +116,17 @@ ACTIONS = (
         params={"service": {**SERVICE, "description": "Approve only this held service."}},
         result=NO_RESULT, handler=_approve, cli="supply-chain",
     ),
+    _govern_job(
+        "supply_chain.skip_cooldown",
+        "Apply now the digest the cooldown holds for a service, or for every soaking one; "
+        "on a quarantined project approve it unstarted for security resume "
+        "(supply-chain skip-cooldown, operator-only).",
+        "Skip only this service's cooldown.", "Why the cooldown is skipped; recorded.",
+        _skip_cooldown),
+    _govern_job(
+        "supply_chain.accept_drift",
+        "Approve the digest a drifted service runs now, or every drifted service's, as "
+        "container-update reported it (supply-chain accept-drift, operator-only).",
+        "Accept only this service; refused while another service drifts too.",
+        "Why the drift is accepted; recorded.", _accept_drift),
 )

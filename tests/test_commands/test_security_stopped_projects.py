@@ -93,6 +93,28 @@ def test_stopped_basis_never_covers_less_than_the_containers(box, fake_container
     assert box.scanned == [_RUNNING, _PULLED, _BUILT, _BUILT]
 
 
+def test_quarantined_project_scans_the_approved_image_not_its_stopped_container(
+    box, fake_containers,
+):
+    """skip-cooldown on a quarantined project approves a new digest without
+    starting it: the overlay now names it, and the containers `compose
+    stop` left are on the old image. The lift's `up` replaces a stopped
+    container whose image is not the one it starts, so the old image is not
+    what the lift runs and is not scanned; a running one still would be."""
+    seed_quarantine(box)
+    fake_containers.remove("demo")
+    fake_containers.run("demo", "web", _RUNNING, running=False)
+    fake_containers.run("demo", "worker", _BUILT, running=False)
+    fake_containers.images["demo-web:1"] = LocalImage(_PULLED, ())
+    scan = _scan(box)
+    assert box.scanned == [_PULLED, _BUILT] and scan.complete
+    # A stopped one-off is not replaced by `up`; it is still scanned.
+    box.scanned.clear()
+    fake_containers.run("demo", "web", _RUNNING, running=False, oneoff=True)
+    _scan(box)
+    assert box.scanned == [_RUNNING, _PULLED, _BUILT]
+
+
 def test_monitor_stopped_project_scans_what_recover_would_start(box, fake_containers):
     write_state(box.project_health_state("demo"), {
         "status": "critical_stopped", "stopped_at": "2026-10-01T03:00:00+00:00",

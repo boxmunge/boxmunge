@@ -101,6 +101,13 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
             "the KEV watch is run by its systemd timer as root and is "
             "operator-only"
         )
+    if command == "supply-chain" and args[:1] in (["skip-cooldown"], ["accept-drift"]):
+        # Govern decisions that weaken the cooldown or the drift check
+        # (spec decision 7); their actions are not open to agents either.
+        return (
+            f"`supply-chain {args[0]}` sets aside a supply-chain control and is "
+            f"operator-only"
+        )
     if command == "security" and args[:1] == ["autofix-queue"]:
         # Deliberately refused: it patches and restarts any project as root.
         # The scans start its unit; a deploy-shell `security scan <project>`

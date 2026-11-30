@@ -53,7 +53,7 @@ def box(paths, monkeypatch) -> Box:
     monkeypatch.setattr(decide, "_config", lambda paths: b.config)
     monkeypatch.setattr("boxmunge.container_update_targets.load_manifest",
                         lambda path: b.manifest)
-    monkeypatch.setattr(decide, "_drift", lambda paths, project, ledger: ())
+    monkeypatch.setattr(decide, "drift_texts", lambda paths, project, ledger: ())
     monkeypatch.setattr(decide, "_now", lambda: NOW)
 
     def probe(ref: str) -> str:
@@ -328,7 +328,7 @@ def test_approve_reports_a_failed_apply(paths, box, monkeypatch, capsys) -> None
 
 def test_approve_refuses_digest_drift(paths, box, monkeypatch, capsys) -> None:
     _soaked_and_pinned(paths, box)
-    monkeypatch.setattr(decide, "_drift", lambda paths, project, ledger: (
+    monkeypatch.setattr(decide, "drift_texts", lambda paths, project, ledger: (
         "db: container myapp-db-1 runs sha256:x",))
     assert decide.approve_locked(paths, NAME, None, "operator") == 1
     assert "digest drift" in capsys.readouterr().err

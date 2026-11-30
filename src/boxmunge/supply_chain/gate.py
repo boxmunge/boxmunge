@@ -134,7 +134,7 @@ def plan_target(
     for service in sorted(running):
         entry = _entry(ledger.services.get(service), running[service])
         if service in drifted:
-            steps[service] = _drift_step(service, drifted[service])
+            steps[service] = drift_step(service, drifted[service])
         elif entry is None or (entry.approved is not None and entry.approved.how == "compose"):
             digest = entry.approved.digest if entry and entry.approved else \
                 parse_image_ref(running[service].ref).digest
@@ -231,7 +231,9 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
                 f"{note}{entry.ref} names {digest}, not applied: {why}")
 
 
-def _drift_step(service: str, drifts: list[DigestDrift]) -> Step:
+def drift_step(service: str, drifts: list[DigestDrift]) -> Step:
+    """The DRIFT step of `service` (its drifted containers). Its detail is
+    the line the drift push shows and the target state records."""
     d = drifts[0]
     store = d.approved_image_id or "not in the local image store"
     text = "; ".join(f"container {x.container} runs {x.running_image_id}" for x in drifts)

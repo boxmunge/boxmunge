@@ -161,6 +161,41 @@ def test_quarantine_alert_includes_explanation() -> None:
     assert kev_expl in alert.body
 
 
+def _quarantine_hit():
+    from boxmunge.cve._alerting_types import Hit
+    from boxmunge.cve.policy import Disposition
+    return Hit(_make_fd(cve_id="CVE-2026-9999", disposition=Disposition.QUARANTINE,
+                        explanation="why"), "myapp:1.0")
+
+
+def test_quarantine_alert_names_skip_cooldown_and_clear_time() -> None:
+    """Spec decision 5: no automatic bypass, but the alert names the
+    one-command skip, the resume after it, and when the cooldown clears."""
+    from boxmunge.cve._alerting_formatters import format_quarantine_alert
+    from boxmunge.supply_chain.notes import CooldownNote
+
+    digest = "sha256:" + "b" * 64
+    note = CooldownNote("db", digest, datetime(2026, 12, 4, 0, 10, tzinfo=timezone.utc))
+    alert = format_quarantine_alert("demo", [_quarantine_hit()], (note,))
+    assert ("A newer db image (sha256:bbbbbbbbbbbb) is in cooldown until "
+            "2026-12-04T00:10:00Z; container-update applies nothing to a quarantined "
+            "project, so it waits for the operator either way. To start it now (operator, "
+            "as the supervisor account): boxmunge supply-chain skip-cooldown demo db "
+            "--reason '...', then boxmunge security resume demo (it rescans, and lifts the "
+            "quarantine only if the new image clears it).") in alert.body
+    assert alert.body.endswith("clears it).")
+
+
+def test_quarantine_alert_unchanged_without_notes() -> None:
+    from boxmunge.cve._alerting_formatters import format_quarantine_alert
+
+    hit = _quarantine_hit()
+    alert = format_quarantine_alert("demo", [hit])
+    assert alert == format_quarantine_alert("demo", [hit], ())
+    assert "skip-cooldown" not in alert.body and "cooldown" not in alert.body
+    assert alert.body.endswith("suppressed: boxmunge security resume demo")
+
+
 def test_quarantine_alert_kev_unknown_severity_reads_sensibly() -> None:
     """A KEV-override quarantine with UNKNOWN severity still produces a
     readable alert body because the KEV explanation (naming 'Known Exploited
