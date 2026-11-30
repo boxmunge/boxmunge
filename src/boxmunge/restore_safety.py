@@ -18,6 +18,7 @@ from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.backup import BackupError, BackupKind, backup_filename, encrypt_file
 from boxmunge.backup_dump import execute_dump
 from boxmunge.paths import BoxPaths
+from boxmunge.tar_bounds import BoundedTarInfo, bounded_members
 
 _READ_CHUNK = 1 << 20
 
@@ -30,7 +31,8 @@ def verify_plaintext(path: Path) -> None:
     """Raise RestoreError unless the decrypted snapshot looks restorable.
 
     It must be non-empty. A gzip stream must decompress to the end (catches
-    truncation and corruption) and a tar archive must list. Other formats
+    truncation and corruption) and a tar archive must read to its end, within
+    tar_bounds' limits (too many entries is refused, not held). Other formats
     (a plain SQL dump, say) can only be checked for size; the project's
     restore_command is the final judge of their contents.
     """
@@ -50,8 +52,11 @@ def verify_plaintext(path: Path) -> None:
                         pass
             elif tarfile.is_tarfile(f):
                 f.seek(0)
-                with tarfile.open(fileobj=f) as t:
-                    t.getmembers()
+                # The dump is the backup service's output: walk it bounded,
+                # keeping no entry (tar_bounds), reading every one's data.
+                with tarfile.open(fileobj=f, mode="r|*", tarinfo=BoundedTarInfo) as t:
+                    for _ in bounded_members(t):
+                        pass
         except (OSError, EOFError, zlib.error, tarfile.TarError) as e:
             raise RestoreError(f"decrypted snapshot does not unpack: {e}") from e
 
