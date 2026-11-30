@@ -112,3 +112,49 @@ class TestDoctorMcp:
     def test_installed_mcp_passes(self, paths: BoxPaths, monkeypatch, capsys) -> None:
         monkeypatch.setattr("boxmunge.commands.mcp_serve_cmd.mcp_import_error", lambda: None)
         assert self._mcp_line(paths, capsys)["status"] == "PASS"
+
+
+class TestDoctorDeploySessions:
+    """SHELL-02: doctor read `Subsystem sftp` from the main sshd_config, so a
+    drop-in's internal-sftp (which sshd uses: the first value wins) passed.
+    It now asks sshd for deploy's effective settings, as health does."""
+
+    _OK = ("acceptenv LANG\nacceptenv LC_*\nacceptenv COLORTERM\nacceptenv NO_COLOR\n"
+           "permituserenvironment no\nforcecommand /opt/boxmunge/bin/boxmunge-shell\n"
+           "subsystem sftp internal-sftp\n")
+
+    def _line(self, paths: BoxPaths, monkeypatch, capsys, stdout: str) -> dict:
+        import subprocess
+        from boxmunge.commands.doctor import run_doctor
+        from boxmunge.health_checks import sshd
+
+        def fake_run(cmd, *args, **kwargs):
+            assert cmd == ["/usr/sbin/sshd", "-T", "-C",
+                           "user=deploy,host=localhost,addr=127.0.0.1"]
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+        monkeypatch.setattr("boxmunge.health_checks.sshd.os.geteuid", lambda: 0)
+        monkeypatch.setattr(sshd.check_sshd_deploy_env, "__defaults__", (fake_run,))
+        run_doctor(paths, as_json=True)
+        results = {r["name"]: r for r in json.loads(capsys.readouterr().out)}
+        assert "SFTP subsystem wired" not in results
+        return results["deploy sessions confined to the restricted shell"]
+
+    def test_forced_through_the_shell_passes_whatever_the_subsystem(
+            self, paths: BoxPaths, monkeypatch, capsys) -> None:
+        assert self._line(paths, monkeypatch, capsys, self._OK)["status"] == "PASS"
+
+    def test_an_sftp_subsystem_reaching_deploy_fails(
+            self, paths: BoxPaths, monkeypatch, capsys) -> None:
+        stdout = self._OK.replace("forcecommand /opt/boxmunge/bin/boxmunge-shell",
+                                  "forcecommand none")
+        line = self._line(paths, monkeypatch, capsys, stdout)
+        assert line["status"] == "FAIL" and "ForceCommand" in line["detail"]
+
+    def test_without_root_it_warns(self, paths: BoxPaths, monkeypatch, capsys) -> None:
+        from boxmunge.commands.doctor import run_doctor
+        monkeypatch.setattr("boxmunge.health_checks.sshd.os.geteuid", lambda: 1000)
+        run_doctor(paths, as_json=True)
+        results = {r["name"]: r for r in json.loads(capsys.readouterr().out)}
+        line = results["deploy sessions confined to the restricted shell"]
+        assert line["status"] == "WARN" and "needs root" in line["detail"]

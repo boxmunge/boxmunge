@@ -56,6 +56,9 @@ def probe() -> dict[str, str]:
         elif tag == "SERVER":
             phase, _, output = rest.partition(" ")
             lines[f"SERVER {phase}"] = output
+        elif tag == "SFTPCONF":
+            phase, _, settings = rest.partition(" ")
+            lines[f"SFTPCONF {phase}"] = settings
         elif tag in ("COMMAND", "TTY", "REFUSED", "INBOX"):
             lines[tag] = rest
     return lines
@@ -112,9 +115,11 @@ def test_an_operator_may_open_forwarding_for_supervisor_alone(probe: dict[str, s
 
 def test_a_client_bash_env_runs_code_only_before_the_fix(probe: dict[str, str]) -> None:
     assert probe["env-before deploy bash-env"] == "allowed"
-    # sshd pins deploy's AcceptEnv: the variable never arrives.
+    # sshd pins deploy's AcceptEnv: the variable never arrives. (The earlier
+    # wrapper does not know the forced command, so the shell refuses it as a
+    # command; install-ssh.sh always writes the current wrapper first.)
     assert probe["env-after-sshd deploy bash-env"] == "refused"
-    assert "BASH_ENV=unset" in probe["SERVER env-after-sshd"]
+    assert "Unknown command '/opt/boxmunge/bin/boxmunge-shell'" in probe["SERVER env-after-sshd"]
     # Widened again by a later Match block: sh and the shell drop it.
     assert probe["env-after-wrapper deploy bash-env"] == "refused"
     assert probe["SERVER env-after-wrapper"] == "boxmunge-server ran: status BASH_ENV=unset"
@@ -125,6 +130,18 @@ def test_deploy_commands_tty_and_scp_uploads_still_work(probe: dict[str, str]) -
     assert probe["REFUSED"].startswith("ERROR: Unknown command 'cat'")
     assert int(probe["TTY"]) >= 1
     assert probe["INBOX"].startswith("demo-") and probe["INBOX"].endswith(".tar.gz")
+
+
+def test_an_sftp_drop_in_reaches_deploy_only_without_the_forced_shell(
+        probe: dict[str, str]) -> None:
+    """SHELL-02: sshd keeps a drop-in's `Subsystem sftp internal-sftp` over
+    the main file's wrapper; only ForceCommand keeps deploy in the shell."""
+    assert probe["sftp-before deploy sftp"] == "allowed"
+    assert "subsystem sftp internal-sftp" in probe["SFTPCONF sftp-before"]
+    assert probe["sftp-after deploy sftp"] == "refused"
+    after = probe["SFTPCONF sftp-after"]
+    assert "forcecommand /opt/boxmunge/bin/boxmunge-shell" in after
+    assert "subsystem sftp internal-sftp" in after
 
 
 _STUB_LOGGING_SYSTEMCTL = (

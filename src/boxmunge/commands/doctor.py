@@ -39,36 +39,17 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
         check("Config file loads", False, str(e))
         config = None
 
-    # SFTP subsystem wired to the boxmunge wrapper, which refuses SFTP for
-    # deploy (uploads use `scp -O`). If sshd points elsewhere, in particular at
-    # internal-sftp, which never passes through the restricted shell, deploy
-    # gets unconfined filesystem access. install.sh keeps this in sync, but
-    # config drift (manual edits, package upgrades, old bootstrap) can break
-    # it silently, so we check it explicitly.
-    sshd_config = Path("/etc/ssh/sshd_config")
-    expected_sftp = "/opt/boxmunge/bin/boxmunge-sftp"
-    if sshd_config.exists():
-        try:
-            actual = None
-            for raw in sshd_config.read_text().splitlines():
-                stripped = raw.strip()
-                if not stripped or stripped.startswith("#"):
-                    continue
-                parts = stripped.split()
-                if len(parts) >= 3 and parts[0] == "Subsystem" and parts[1] == "sftp":
-                    actual = parts[2]
-                    break
-            if actual is None:
-                check("SFTP subsystem wired", False,
-                      "no 'Subsystem sftp' line in sshd_config")
-            elif actual == expected_sftp:
-                check("SFTP subsystem wired", True, f"-> {actual}")
-            else:
-                check("SFTP subsystem wired", False,
-                      f"sshd routes SFTP to {actual!r}, expected {expected_sftp!r} "
-                      "— deploy may get unconfined SFTP")
-        except OSError as e:
-            warn("SFTP subsystem wired", f"could not read {sshd_config}: {e}")
+    # deploy's sessions, an SFTP subsystem request included, all run the
+    # restricted shell (ForceCommand in 00-boxmunge.conf). Asked of sshd
+    # (`sshd -T`, root only), as health does: the main sshd_config's text
+    # says nothing of what a drop-in read first sets.
+    from boxmunge.health_checks.sshd import check_sshd_deploy_env
+    confined = check_sshd_deploy_env()
+    name = "deploy sessions confined to the restricted shell"
+    if confined.status in ("ok", "error"):
+        check(name, confined.status == "ok", confined.detail)
+    else:
+        warn(name, confined.detail)
 
     # MCP is part of every install; without it agents cannot operate the box.
     from boxmunge.commands.mcp_serve_cmd import MCP_REPAIR, mcp_import_error

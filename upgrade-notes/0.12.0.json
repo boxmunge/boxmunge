@@ -440,6 +440,18 @@
    ],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-deploy-forced-shell",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Every deploy SSH session runs the restricted shell, SFTP requests included",
+   "change": "boxmunge's sshd drop-in (/etc/ssh/sshd_config.d/00-boxmunge.conf) now sets ForceCommand /opt/boxmunge/bin/boxmunge-shell for deploy. sshd applies it to every deploy session, a subsystem request included. An sftp Subsystem set by another drop-in (internal-sftp, common on hardened images) takes precedence over the line in the main sshd_config, and used to give deploy SFTP outside the shell; the shell now refuses it. Commands, the interactive shell and scp -O uploads work as before.\nThe upgrade's installer rewrites the drop-in and fails, putting the previous one back, if sshd would not give deploy the forced command (a drop-in read before 00-boxmunge.conf that sets ForceCommand for deploy). health (sshd-deploy-env, run as root) and doctor now check the setting sshd actually uses (sshd -T), not the text of the main sshd_config.",
+   "verify": "As root: 'sshd -T -C user=deploy,host=localhost,addr=127.0.0.1 | grep -E \"^(forcecommand|subsystem) \"' shows 'forcecommand /opt/boxmunge/bin/boxmunge-shell'. 'sftp -P <ssh port> deploy@<box>' fails, 'sudo boxmunge-server health' reports sshd-deploy-env ok, and 'scp -O -P <ssh port> <bundle> deploy@<box>:' still uploads.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }
