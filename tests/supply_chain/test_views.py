@@ -364,7 +364,7 @@ def test_compose_build_never_hides_a_recorded_registry_service(box) -> None:
     show it built (and drop its cooldown and drift) before a deploy."""
     _compose(box, {"web": {"image": "postgres:16-alpine", "build": "."},
                    "worker": {"build": "."}})
-    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2)),))})
+    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2), NOW - timedelta(hours=2)),))})
     web, worker = project_view(box, "shop", NOW)["services"]
     assert (web["service"], web["tier"], web["soak"]) == ("web", "cooldown", "soaking")
     assert (worker["service"], worker["tier"]) == ("worker", "built")
