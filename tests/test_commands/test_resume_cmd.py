@@ -289,7 +289,7 @@ class TestSkipSecurityChecks:
 
 
 class TestResumeValidatesBeforeUp:
-    """A-NEW-1: resume must validate user compose.yml BEFORE compose_pull
+    """A-NEW-1: resume must validate user compose.yml BEFORE the image pull
     and BEFORE compose_up. A hostile compose.yml introduced while paused
     must not start the privileged container before the validator rejects.
     """
@@ -314,7 +314,7 @@ class TestResumeValidatesBeforeUp:
         rc = run_resume(name, paths, yes=True)
         # Audit H-N2: hardening rejection is exit code 3, not generic 1.
         assert rc == 3
-        # Critical: neither compose_pull nor compose_up may run on a hostile
+        # Critical: neither the pull nor compose_up may run on a hostile
         # compose.yml. Resume must reject before any container action.
         mock_pull.assert_not_called()
         mock_up.assert_not_called()

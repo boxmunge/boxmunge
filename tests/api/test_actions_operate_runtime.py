@@ -68,7 +68,7 @@ def _run(paths, name: str, released: list | None = None, **params) -> dict:
 
 
 def _resume_patches(stack: ExitStack, smoke=(True, "")) -> None:
-    for target in ("compose_pull", "caddy_reload", "prepare_caddy_config",
+    for target in ("pull_by_digest", "local_image", "caddy_reload", "prepare_caddy_config",
                    "prepare_compose_override", "release_restart_policies"):
         stack.enter_context(patch.object(resume_cmd, target))
     stack.enter_context(patch("boxmunge.compose_guard.compose_up"))
