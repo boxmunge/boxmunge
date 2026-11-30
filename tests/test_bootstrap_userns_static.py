@@ -35,7 +35,7 @@ def test_daemon_json_is_written_after_the_identity() -> None:
 def test_caddy_bind_sources_exist_before_caddy_first_starts() -> None:
     """dockerd would create a missing one owned by the remapped root."""
     text = _init_host()
-    up = text.index('docker compose -f "${BOXMUNGE_ROOT}/caddy/compose.yml" up -d')
+    up = text.index('docker compose -f "${BOXMUNGE_ROOT}/caddy/compose.yml" -f "${BOXMUNGE_ROOT}/caddy/compose.override.yml" up -d')
     assert text.index('"${BOXMUNGE_ROOT}/caddy/maintenance"') < up
 
 

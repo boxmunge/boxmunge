@@ -268,7 +268,7 @@ def test_floor_file_is_digest_pinned() -> None:
 
 def test_canary_postgres_digest_pinned() -> None:
     text = (REPO / "canary" / "compose.yml").read_text()
-    assert "image: postgres:16-alpine@sha256:" in text and _DIGEST_IMAGE.search(text)
+    assert "image: postgres:18-alpine@sha256:" in text and _DIGEST_IMAGE.search(text)
 
 
 def test_dependabot_watches_the_digest_pinned_compose_files() -> None:

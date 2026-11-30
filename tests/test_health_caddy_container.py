@@ -34,7 +34,8 @@ def test_a_squatting_container_is_an_error(monkeypatch, project) -> None:
     check = health_cmd.check_caddy_container()
     assert check.status == "error"
     assert f"compose project {project!r}" in check.detail
-    assert "docker compose -f /opt/boxmunge/caddy/compose.yml up -d" in check.detail
+    assert ("docker compose -f /opt/boxmunge/caddy/compose.yml "
+            "-f /opt/boxmunge/caddy/compose.override.yml up -d") in check.detail
 
 
 def test_missing_container_is_an_error(monkeypatch) -> None:

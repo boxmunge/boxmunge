@@ -472,12 +472,15 @@ fi
 chmod 644 "${BOXMUNGE_ROOT}/caddy/Caddyfile"
 chown root:"${DEPLOY_USER}" "${BOXMUNGE_ROOT}/caddy/Caddyfile"
 
-# The bundle's caddy/compose.yml, which install.sh keeps current on upgrades.
+# The bundle's caddy/compose.yml, which install.sh keeps current on upgrades, and
+# the release floor as its override until install.sh's seed writes the approved one.
 install -m 640 -o root -g "${DEPLOY_USER}" "$(dirname "$0")/../caddy/compose.yml" \
     "${BOXMUNGE_ROOT}/caddy/compose.yml"
+install -m 640 -o root -g "${DEPLOY_USER}" "$(dirname "$0")/../caddy/floor/compose.yml" \
+    "${BOXMUNGE_ROOT}/caddy/compose.override.yml"
 
 # Start Caddy
-docker compose -f "${BOXMUNGE_ROOT}/caddy/compose.yml" up -d
+docker compose -f "${BOXMUNGE_ROOT}/caddy/compose.yml" -f "${BOXMUNGE_ROOT}/caddy/compose.override.yml" up -d
 # shellcheck disable=SC2034  # read by summary.sh
 CADDY_STATUS="$(docker inspect --format='{{.State.Status}}' boxmunge-caddy 2>/dev/null || echo 'unknown')"
 

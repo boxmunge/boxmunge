@@ -208,7 +208,7 @@ system_upgrade() {
         preflight_fail "$version" "$from_version" "system_upgrade_failed: install_sh_syntax" \
             "ERROR: bundled install.sh has syntax errors; refusing to run system upgrade" system_upgrade
     fi
-    new_hash="$( (cd "$bundle" && find . \( -path ./install.sh -o -path './bootstrap/*' -o -path './src/boxmunge/sshd/*' -o -path './system/*' -o -path './systemd/*' -o -path ./caddy/compose.yml -o -path './caddy/maintenance/*' \) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | awk '{print $1}')"
+    new_hash="$( (cd "$bundle" && find . \( -path ./install.sh -o -path './bootstrap/*' -o -path './src/boxmunge/sshd/*' -o -path './system/*' -o -path './systemd/*' -o -path ./caddy/compose.yml -o -path './caddy/floor/*' -o -path './caddy/maintenance/*' \) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | awk '{print $1}')"
     current_hash="$(installer_fingerprint)" || exit 1
     if [[ "$new_hash" == "$current_hash" ]]; then
         log "install.sh unchanged (${new_hash:0:8}); skipping system upgrade"
