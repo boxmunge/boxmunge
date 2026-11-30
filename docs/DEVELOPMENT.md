@@ -181,6 +181,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `release_keep.py` | `_reads_as` | `.releases/previous.json`, compared before it is rewritten | `projects/<p>/` |
 | `release_txn.py` | `load_txn`, `_sha` | `.releases/install.json` | `projects/<p>/` |
 | `staged_release.py` | `load_slot` | the staging slot's `meta.json` | `projects/<p>/` |
+| `staged_release.py` | `load_slot_digests` | the staging slot's `image-digests.json`, the digests staging ran, which promote runs and approves | `projects/<p>/` |
 | `data_dirs.py` | `_load_record` | `.releases/data-dirs.json` | `projects/<p>/` |
 | `compose_up_steps.py` | `restore_build_names` | the generated compose overlay | `projects/<p>/` |
 | `overlay_users.py` | `_overlay_users` | the generated compose overlay | `projects/<p>/` |

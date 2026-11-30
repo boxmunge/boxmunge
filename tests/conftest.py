@@ -411,8 +411,9 @@ def _users_decided_without_images(request, monkeypatch):
     from boxmunge.supply_chain.release_digests import ReleaseDigests
     monkeypatch.setattr("boxmunge.commands.deploy_images.prepare_release_users",
                         lambda paths, target, manifest, *, component, pull, render,
-                        rollback=False, refetch=frozenset():
-                        ReleasePrep({}, ReleaseDigests({}, {})))
+                        rollback=False, refetch=frozenset(), recorded=None:
+                        ReleasePrep({}, ReleaseDigests({}, {}) if recorded is None
+                                    else recorded))
 
 
 @pytest.fixture(autouse=True, scope="session")

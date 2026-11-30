@@ -42,9 +42,10 @@ from boxmunge.release_txn import refuse_if_install_open
 from boxmunge.source import SourceError, bundle_ref, consume_bundle, resolve_bundle_source
 from boxmunge.stage_slot import build_slot, retire_previous_staging
 from boxmunge.staged_release import (
-    SlotError, StagedRelease, building_dir, load_slot, new_meta, release_dir, swap_in,
-    sweep_debris, update_meta,
+    SlotError, StagedRelease, building_dir, load_slot, load_slot_digests, new_meta,
+    release_dir, slot_dir, swap_in, sweep_debris, update_meta,
 )
+from boxmunge.state import StateError
 from boxmunge.staging_bringup import STORAGE_ERRORS, bring_up_staging
 from boxmunge.staging_copies import slot_made
 from boxmunge.staging_prepare import precheck_candidate
@@ -279,14 +280,16 @@ def _swap(project: str, paths: BoxPaths) -> bool:
 
 
 def _mark_ready(project: str, paths: BoxPaths) -> StagedRelease | None:
-    """Step 7: the stage completed; only now can promote deploy it. Returns
-    the record as written, or None."""
+    """Step 7: the stage completed; only now can promote deploy it, and
+    only with the digests staging ran recorded in the slot (promote runs
+    exactly those). Returns the record as written, or None."""
     try:
         meta = load_slot(paths, project)
         if meta is None:
             raise SlotError(f"the staged slot of '{project}' is gone")
+        load_slot_digests(slot_dir(paths, project))
         return update_meta(paths, project, meta, state="ready")
-    except (OSError, SlotError) as e:
+    except (OSError, SlotError, StateError) as e:
         print(f"ERROR: Recording the stage as ready failed: {e}", file=sys.stderr)
         log_error("stage", f"Recording the stage as ready failed: {e}", paths,
                   project=project)

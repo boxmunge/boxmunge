@@ -4,7 +4,9 @@
 Promote is an ordinary install (deploy_tree_locked, source "staged") whose
 tree is the slot's release, never a newer inbox bundle; a git slot runs
 the git deploy (git_deploy.deploy_git_locked) of exactly its SHA, never
-the branch's tip. Once
+the branch's tip. It runs and approves exactly the image digests staging
+ran (the slot's `image-digests.json`), never resolving them again, so a
+tag that moved since the stage changes nothing. Once
 replace_release returns the slot is marked retired, so it is never
 promoted twice; on success staging is torn down. A killed promote is
 finished by running promote again.
@@ -36,9 +38,11 @@ from boxmunge.release_txn import (
 )
 from boxmunge.release import live_ref
 from boxmunge.staged_release import (
-    SlotError, StagedRelease, has_slot, load_slot, promoted_debris, release_dir, slot_dir,
-    sweep_debris, update_meta,
+    SlotError, StagedRelease, has_slot, load_slot, load_slot_digests, promoted_debris,
+    release_dir, slot_dir, sweep_debris, update_meta,
 )
+from boxmunge.state import StateError
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -91,11 +95,12 @@ def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
         return 0
     if found.meta.state == "retired":
         return _finish_retired(project, paths, found)
-    manifest = _verify_slot(project, paths, found)
-    if isinstance(manifest, int):
-        return manifest
+    verified = _verify_slot(project, paths, found)
+    if isinstance(verified, int):
+        return verified
+    manifest, staged = verified
     try:
-        rc = _deploy(project, paths, found.meta, manifest, pull)
+        rc = _deploy(project, paths, found.meta, manifest, staged, pull)
     except _RetireFailed as e:
         return _report_retire_failed(project, paths, found.meta.ref, e)
     if rc != 0:
@@ -188,12 +193,23 @@ def _finish_retired(project: str, paths: BoxPaths, found: _Promotion) -> int:
     return 1
 
 
-def _verify_slot(project: str, paths: BoxPaths, found: _Promotion) -> dict[str, Any] | int:
+def _verify_slot(project: str, paths: BoxPaths, found: _Promotion,
+                 ) -> tuple[dict[str, Any], ReleaseDigests] | int:
     """Step 2: the slot's release must pass this boxmunge's checks (upgrades
-    do not migrate the slot). A resume skips check_installable: the
+    do not migrate the slot), and the slot must record the digests staging
+    ran. A resume skips check_installable: the
     release is already partly in the project dir. A git slot's SHA must be
-    a commit production's repository still has: its checkout happens there."""
+    a commit production's repository still has: its checkout happens there.
+    Returns the release's manifest and its staged digests."""
     release = release_dir(slot_dir(paths, project))
+    try:
+        staged = load_slot_digests(slot_dir(paths, project))
+    except StateError as e:
+        print(f"ERROR: Cannot promote '{project}': {e}. Promote runs exactly the images "
+              f"staging ran, so it needs that record: stage the release again "
+              f"(`stage {project}`), then promote.", file=sys.stderr)
+        log_error(COMPONENT, f"Promote refused: {e}", paths, project=project)
+        return 1
     try:
         manifest = validate_release_tree(release, project, paths, COMPONENT)
         if found.meta.kind == "git":
@@ -204,7 +220,7 @@ def _verify_slot(project: str, paths: BoxPaths, found: _Promotion) -> dict[str, 
         print("  The staged release no longer passes this boxmunge's checks; stage it "
               "again.", file=sys.stderr)
         return report_refusal(e)
-    return manifest
+    return manifest, staged
 
 
 def _require_commit(paths: BoxPaths, project: str, sha: str) -> None:
@@ -223,10 +239,10 @@ def _require_commit(paths: BoxPaths, project: str, sha: str) -> None:
 
 
 def _deploy(project: str, paths: BoxPaths, meta: StagedRelease,
-            manifest: dict[str, Any], pull: bool) -> int:
+            manifest: dict[str, Any], staged: ReleaseDigests, pull: bool) -> int:
     """Step 3: the same install core as a deploy of that kind, over the
     slot's release (a git slot: its SHA, proved apart from staging with
-    the slot's own clone)."""
+    the slot's own clone), running the `staged` digests."""
     print(f"Promoting {project} ({meta.ref}) from staging to production...")
     release = release_dir(slot_dir(paths, project))
 
@@ -239,10 +255,12 @@ def _deploy(project: str, paths: BoxPaths, meta: StagedRelease,
     if meta.kind == "git":
         return deploy_git_locked(project, paths, GitDeploy(
             sha=meta.ref, source="staged", staged_id=meta.id, component=COMPONENT,
-            pull=pull, candidate=release, on_installed=installed, on_switched=switched))
+            pull=pull, candidate=release, on_installed=installed, on_switched=switched,
+            recorded=staged))
     return deploy_tree_locked(project, paths, TreeDeploy(
         tree=release, ref=meta.ref, source="staged", staged_id=meta.id, manifest=manifest,
-        component=COMPONENT, pull=pull, on_installed=installed, on_switched=switched))
+        component=COMPONENT, pull=pull, on_installed=installed, on_switched=switched,
+        recorded=staged))
 
 
 def _retire(project: str, paths: BoxPaths, rc: int) -> None:

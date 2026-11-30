@@ -17,6 +17,7 @@ from boxmunge.probation import clear_probation_if_active
 from boxmunge.pending_snapshot import KEY as PENDING_SNAPSHOT, age, pending_for_live
 from boxmunge.state import read_state, write_state
 from boxmunge.supply_chain.release_digests import ReleaseDigests, record_release
+from boxmunge.supply_chain.release_record import digests_doc
 
 
 def record_deploy_state(
@@ -46,6 +47,12 @@ def record_deploy_state(
     over an attempt that switched): that is the rollback target, paired
     with ``snapshot``, so history[0] names it.
 
+    ``digests`` (the state's) records the digests this release runs
+    (supply_chain.release_record), and the history entry the next switch
+    pushes keeps them, so a rollback restores the digests its target ran,
+    not what a shared tag names by then. An entry whose replaced release is
+    not the recorded current one has none (null): what it ran is not known.
+
     Then the image pins of the release before are cleared
     (clear_release_overrides), in the same step as the approval: from here
     on a start runs the approved digests, not a pin.
@@ -64,11 +71,13 @@ def record_deploy_state(
         snapshot = current.get("pre_deploy_snapshot", "")
     elif "current_ref" in current:
         replaced = replaced_ref or current["current_ref"]
+        was_current = replaced == current["current_ref"]
         history.insert(0, {
             "ref": replaced,
-            "deployed_at": (current.get("deployed_at", "")
-                            if replaced == current["current_ref"] else ""),
+            "deployed_at": current.get("deployed_at", "") if was_current else "",
             "snapshot": current.get("pre_deploy_snapshot", ""),
+            # A state written before digests were recorded has none: null.
+            "digests": current.get("digests") if was_current else None,
         })
         history = history[:10]
 
@@ -84,6 +93,7 @@ def record_deploy_state(
         "last_started_at": now_iso,
         "pre_deploy_snapshot": snapshot or "",
         "history": history,
+        "digests": digests_doc(digests),
     }
     # This deploy paired (or chose not to pair) its rollback target with a
     # snapshot; one data chown took for it is spent either way.

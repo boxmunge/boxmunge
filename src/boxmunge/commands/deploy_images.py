@@ -13,6 +13,11 @@ are included: `up <service>` (restore) starts them from the same record.
 
 Bases are probed in a pulling build: unless the operator passed --no-pull
 or the command is a rollback (deploy_build).
+
+A release that recorded the digests it ran (a staged slot's, for its
+promote; a rollback target's, from the deploy history) runs exactly
+those: they are rendered before the pull, so a missing image is fetched
+by its digest, and nothing is resolved again (supply_chain.release_record).
 """
 from __future__ import annotations
 
@@ -87,15 +92,20 @@ def _pull_again(target: ReleaseTarget, services: dict[str, dict],
 def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
                    refetch: frozenset[str] = frozenset(), *, pull: bool, ledger: Ledger,
                    rerun: str, render: Render, probe: Probe = probe_digest,
+                   recorded: ReleaseDigests | None = None,
                    ) -> tuple[dict[str, str], ReleaseDigests]:
     """Pull what is missing and `refetch` again under candidate names,
     resolve the release's digests and bases (`pull`: bases probed), have
     `render` write them into the overlay `target` builds from, then build.
     Returns ({service: ref to decide its user from}, the digests).
-    `ledger`, `rerun`: as resolve_release_digests."""
+    `ledger`, `rerun`: as resolve_release_digests. `recorded`: the digests
+    the release recorded, run instead of resolved (_run_recorded)."""
     builds = sorted(n for n, s in services.items() if s.get("build") is not None)
     pulls = sorted(n for n, s in services.items() if s.get("build") is None
                    and isinstance(s.get("image"), str) and not is_platform_image(s["image"]))
+    if recorded is not None:
+        return _run_recorded(target, recorded, builds, pulls, pull=pull, rerun=rerun,
+                             render=render)
     again = sorted(n for n in pulls if n in refetch)
     decided = _pull_again(target, services, again) if again else {}
     rest = [n for n in pulls if n not in refetch]
@@ -109,6 +119,30 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
     if builds:
         build_services(target, builds, pull=pull, unpinned=digests.unpinned_builds)
     return decided, digests
+
+
+def _run_recorded(target: ReleaseTarget, recorded: ReleaseDigests, builds: list[str],
+                  pulls: list[str], *, pull: bool, rerun: str, render: Render,
+                  ) -> tuple[dict[str, str], ReleaseDigests]:
+    """Render the `recorded` digests, pull what is missing (by digest), and
+    build on the recorded bases. Each registry service's user is decided
+    from its recorded image, never from what its tag names now, and no
+    image is pulled again under a candidate name: a held-back USER change
+    belongs to an image this release does not run. DeployRefused when the
+    record does not name exactly the release's services."""
+    named = (sorted(recorded.images), sorted(recorded.bases))
+    if named != (pulls, builds):
+        raise DeployRefused([
+            f"the image digests recorded for this release name registry services "
+            f"{named[0]} and build services {named[1]}, but the release has {pulls} and "
+            f"{builds}: the record is not this release's. Run `{rerun}`"])
+    render(recorded)
+    if pulls:
+        _run([*target.command(), "pull", "--ignore-buildable", "--policy", "missing", *pulls],
+             cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
+    if builds:
+        build_services(target, builds, pull=pull, unpinned=recorded.unpinned_builds)
+    return {s: f"{r}@{d}" for s, (r, d) in recorded.images.items()}, recorded
 
 
 def decide_users(services: dict[str, dict], facts: dict[str, ImageFacts],
@@ -154,7 +188,7 @@ def _log_opt_outs(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, An
 
 
 def _rerun(paths: BoxPaths, target: ReleaseTarget, component: str) -> str:
-    if target.staging:
+    if target.staging or component == "promote":
         return f"stage {target.project}"
     if component == "rollback":
         return f"rollback {target.project}"
@@ -172,7 +206,8 @@ def _warn_unresolved(paths: BoxPaths, target: ReleaseTarget, digests: ReleaseDig
 
 def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, Any], *,
                           component: str, pull: bool, render: Render, rollback: bool = False,
-                          refetch: frozenset[str] = frozenset()) -> ReleasePrep:
+                          refetch: frozenset[str] = frozenset(),
+                          recorded: ReleaseDigests | None = None) -> ReleasePrep:
     """Pull, resolve the digests (`render` writes them into the overlay
     `target` reads), build, inspect, decide and check every service's user;
     nothing is recorded (record_release_users does, once the release's
@@ -181,8 +216,9 @@ def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict
     (build_and_pull). A rollback keeps what the record decided; one with
     no record only builds, and decides no users. `refetch`: services whose
     registry image is pulled again (a USER change container-update held
-    back). Raises DeployRefused, DockerError or RunAsError (the record
-    cannot be read)."""
+    back). `recorded`: the digests the release recorded, which it runs
+    and nothing resolves (build_and_pull). Raises DeployRefused,
+    DockerError or RunAsError (the record cannot be read)."""
     carried = read_users(paths, target.project, staging=target.staging) if rollback else None
     try:
         ledger = read_ledger(paths, target.project)
@@ -191,7 +227,7 @@ def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict
     model, services = resolved_services(target)
     decide_from, digests = build_and_pull(target, services, refetch, pull=pull, ledger=ledger,
                                           rerun=_rerun(paths, target, component),
-                                          render=render)
+                                          render=render, recorded=recorded)
     _warn_unresolved(paths, target, digests, component)
     if carried == {}:
         # A rollback of a project whose users no deploy has decided: it

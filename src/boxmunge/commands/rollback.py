@@ -4,7 +4,10 @@ A bundle project puts back the release the last deploy replaced (kept in
 ``.releases/previous/``) together with the data snapshot taken just before
 that deploy. A git project checks out the commit the last deploy (or an
 open install) replaced and restores that snapshot (commands/rollback_git).
-Both run in a `rollback` install transaction. Whenever either half is
+Both run in a `rollback` install transaction, on the image digests the
+target ran (recorded in the deploy history at its switch), never what a
+tag names now; a target recorded before digests were resolves them from
+the local image store, and says so. Whenever either half is
 missing, rollback refuses and says why; it never reports success for a
 half-done rollback (audit C-02).
 """
@@ -54,7 +57,9 @@ from boxmunge.release_txn import (
 )
 from boxmunge.staged_release import sweep_debris
 from boxmunge.staging_isolation import StagingIsolationError, check_install_isolation
+from boxmunge.state import read_state
 from boxmunge.supply_chain.release_digests import ReleaseDigests
+from boxmunge.supply_chain.release_record import history_digests
 
 
 class RollbackUnavailable(Exception):
@@ -66,6 +71,9 @@ class RollbackTarget:
     ref: str
     snapshot: str            # data snapshot to restore; "" when there is no data
     tree: Path | None        # previous release tree (bundle projects)
+    # The digests it ran, from the deploy history; None when none were
+    # recorded (deployed before boxmunge recorded them).
+    digests: ReleaseDigests | None = None
     # When/what replaced it, for the plan. Not compared: repairing an open
     # install's pairing rewrites it under the lock (ensure_kept_pairing).
     note: str = field(default="", compare=False)
@@ -97,6 +105,18 @@ def required_snapshot(snapshot: str, backup_type: str, paths: BoxPaths,
             f"the pre-deploy data snapshot {snapshot} is no longer in backups/"
         )
     return snapshot
+
+
+def recorded_digests(paths: BoxPaths, project_name: str, ref: str) -> ReleaseDigests | None:
+    """The digests the deploy state records for release `ref`
+    (release_record.history_digests). Raises RollbackUnavailable for a
+    record that cannot be read."""
+    path = paths.project_deploy_state(project_name)
+    try:
+        return history_digests(read_state(path), ref)
+    except ValueError as e:
+        raise RollbackUnavailable(f"the image digests {path} records for {ref} cannot be "
+                                  f"read: {e}") from e
 
 
 def find_rollback_target(paths: BoxPaths, project_name: str,
@@ -132,6 +152,7 @@ def find_rollback_target(paths: BoxPaths, project_name: str,
         paired, _backup_type(previous.tree / "manifest.yml"), paths, project_name)
     return RollbackTarget(
         ref=previous.ref, snapshot=snapshot, tree=previous.tree,
+        digests=recorded_digests(paths, project_name, previous.ref),
         note=f"replaced {previous.replaced_at} by {previous.replaced_by}",
     )
 
@@ -159,6 +180,11 @@ def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
         print(f"  Data: restore snapshot {target.snapshot}")
     else:
         print("  Data: nothing to restore (backup.type: none)")
+    if target.digests is not None:
+        print("  Images: the digests it ran, as recorded at its deploy")
+    else:
+        print("  Images: no image digests were recorded for it (deployed before boxmunge "
+              "recorded them); they are read from this box's local image store")
 
     if not yes:
         if not confirm("rollback"):
@@ -342,7 +368,7 @@ def _roll_back_release(project_name: str, paths: BoxPaths, target: RollbackTarge
     if not txn.reached("data_restored"):
         if target.snapshot:
             restored = restore_rolled_back_data(project_name, paths, manifest,
-                                                target.snapshot, txn)
+                                                target.snapshot, txn, target.digests)
             if restored is None:
                 return 1
         txn = advance(paths, project_name, txn, "data_restored")
@@ -351,9 +377,11 @@ def _roll_back_release(project_name: str, paths: BoxPaths, target: RollbackTarge
 
 
 def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
-                              snapshot: str, txn: InstallTxn) -> ReleaseDigests | None:
-    """Restore the snapshot into the restored release; the digests its
-    restore started it on, or None (reported) when it failed."""
+                              snapshot: str, txn: InstallTxn,
+                              recorded: ReleaseDigests | None) -> ReleaseDigests | None:
+    """Restore the snapshot into the restored release, on the digests it
+    `recorded` (None: resolved from the local image store); the digests
+    its restore started it on, or None (reported) when it failed."""
     # restore runs the restored release's compose; give it a matching
     # overlay, and record its files and mounts as a deploy does (it was
     # validated above), before restore checks and starts the backup
@@ -362,7 +390,7 @@ def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
     try:
         # The backup service restores as the user the restored release runs as.
         decision = decide_release_users(project_name, paths, manifest, "rollback",
-                                        pull=False, carry_record=True)
+                                        pull=False, carry_record=True, recorded=recorded)
         # The backup service is the restored release's: its images get
         # their names now, not at the switch.
         promote_candidates(paths, project_name)
@@ -400,7 +428,8 @@ def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
             return rc
     try:
         decision = decide_release_users(project_name, paths, manifest, "rollback",
-                                        pull=False, carry_record=True)
+                                        pull=False, carry_record=True,
+                                        recorded=target.digests)
         digests = restored if restored is not None else decision.digests
         generate_release_config(project_name, paths, manifest, "rollback", decision.users,
                                 digests)

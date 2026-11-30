@@ -8,7 +8,9 @@ record of the stage (state/staging is retired). Staging's compose project
 runs from ``release/`` with ``--project-directory``, so its relative paths
 resolve inside the staged release as production's resolve inside the
 project dir. A slot is built as ``staged.building`` and renamed into place
-complete; ``*.discarded`` and ``staged.building`` are crash debris, swept
+complete. ``image-digests.json`` holds the digests staging ran
+(supply_chain.release_record), which promote runs and approves exactly;
+``*.discarded`` and ``staged.building`` are crash debris, swept
 under the project lock by every core that touches the slot.
 """
 from __future__ import annotations
@@ -26,10 +28,12 @@ from boxmunge.fileutil import (
     DISCARDED, atomic_write_text, discard_dir, durable_rename_dir, sweep_discarded,
 )
 from boxmunge.fs_nofollow import read_text_nofollow
+from boxmunge.state import StateError
 from boxmunge.ulid import generate_ulid
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
+    from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 SLOT = "staged"
 BUILDING = "staged.building"
@@ -38,6 +42,7 @@ BUILDING = "staged.building"
 PROMOTED = "staged.promoted"
 STAGING_BASE = "compose.staging-base.yml"
 STAGING_OVERLAY = "compose.boxmunge-staging.yml"
+SLOT_DIGESTS = "image-digests.json"
 META_VERSION = 1
 KINDS = ("bundle", "git")
 STATES = ("starting", "ready", "retired")
@@ -134,6 +139,28 @@ def load_slot(paths: BoxPaths, project: str) -> StagedRelease | None:
                         f"{meta.production_stopped!r}: expected null or "
                         f"{{\"at\": <time>, \"containers\": [<name>, ...]}}")
     return meta
+
+
+def write_slot_digests(slot: Path, rd: ReleaseDigests) -> None:
+    """Record the digests staging runs, beside ``meta.json``."""
+    # Imported here: release_digests reads release targets, which import this module.
+    from boxmunge.supply_chain.release_record import digests_doc
+    atomic_write_text(slot / SLOT_DIGESTS, json.dumps(digests_doc(rd), indent=1) + "\n",
+                      mode=0o644)
+
+
+def load_slot_digests(slot: Path) -> ReleaseDigests:
+    """The digests staging ran. A slot staged by this boxmunge always has
+    them, so a missing or unreadable record is StateError naming it."""
+    from boxmunge.supply_chain.release_record import parse_digests
+    path = slot / SLOT_DIGESTS
+    try:
+        return parse_digests(json.loads(read_text_nofollow(path)))
+    except FileNotFoundError as e:
+        raise StateError(f"{path} is missing: the slot does not record the image "
+                         f"digests staging ran") from e
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        raise StateError(f"cannot read {path}: {e}") from e
 
 
 def _made(names: Any, path: Path) -> tuple[str, ...]:

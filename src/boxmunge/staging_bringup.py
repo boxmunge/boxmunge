@@ -33,12 +33,15 @@ from boxmunge.release_target import DeployRefused, resolved_services, staging_re
 from boxmunge.run_as import RunAsError, ServiceUser, default_user_hint
 from boxmunge.userns.offset import RemapError, remap_offset
 from boxmunge.security_warn import warn_off_services, warn_writable_state
-from boxmunge.staged_release import SlotError, release_dir, slot_dir, staging_target
+from boxmunge.staged_release import (
+    SlotError, load_slot_digests, release_dir, slot_dir, staging_target, write_slot_digests,
+)
 from boxmunge.staging_copy_owner import give_copies
 from boxmunge.staging_copy_plan import CopyPlan, StagingDataError
 from boxmunge.staging_data import copy_production_data, prepare_destinations
 from boxmunge.staging_isolation import StagingIsolationError
 from boxmunge.staging_prepare import check_staging_storage, write_staging_overlay
+from boxmunge.state import StateError
 from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 if TYPE_CHECKING:
@@ -46,7 +49,8 @@ if TYPE_CHECKING:
 
 # Failures generating, checking or preparing staging's files and storage.
 STORAGE_ERRORS = (BindSourceError, ComposeError, ComposeSecurityError, OSError,
-                  ReleaseStateError, StagingDataError, StagingIsolationError, SlotError)
+                  ReleaseStateError, StagingDataError, StagingIsolationError, SlotError,
+                  StateError)
 # ... and the release's own refusal to start, found once its images are built.
 BRING_UP_ERRORS = (*STORAGE_ERRORS, DeployRefused, DockerError, RunAsError,
                    ComposeResolveError, RemapError)
@@ -70,9 +74,11 @@ def _staging_auth(project_name: str, paths: BoxPaths) -> tuple[str, str] | None:
 def _decide_users(paths: BoxPaths, project: str, manifest: dict[str, Any], *, pull: bool,
                   ) -> tuple[Clearance | None, dict[str, ServiceUser], dict[str, Any]]:
     """Build staging's images (`pull`: probing their bases), decide and
-    record who each service runs as (deploy_images), and write the slot's
-    overlay with those users and the digests the stage resolved (staging
-    runs them; only production's switch approves digests). A release carrying a known-exploited CVE is refused
+    record who each service runs as (deploy_images), record the digests
+    the stage resolved in the slot (staged_release.write_slot_digests:
+    promote runs exactly these), and write the slot's overlay with those
+    users and the slot's digests (staging runs them; only production's
+    switch approves digests). A release carrying a known-exploited CVE is refused
     (security_regression_guard). A CVE-quarantined project's staging starts
     only if every image it would start scans clean (quarantine_gate; its clearance
     is returned, to check what the start ran); production stays
@@ -88,6 +94,7 @@ def _decide_users(paths: BoxPaths, project: str, manifest: dict[str, Any], *, pu
             paths, staging_release_target(paths, project), manifest, component="stage",
             pull=pull, render=render)
         users = prep.users
+        write_slot_digests(slot, prep.digests)
         security_regression_guard.guard_release(
             paths, staging_release_target(paths, project), manifest)
         clearance = (clear_release(paths, staging_release_target(paths, project), manifest)
@@ -95,7 +102,7 @@ def _decide_users(paths: BoxPaths, project: str, manifest: dict[str, Any], *, pu
     except (RunAsError, ComposeResolveError) as e:
         raise DeployRefused([str(e)]) from e
     user_compose = write_staging_overlay(paths, project, manifest, release_dir(slot), slot,
-                                         users, prep.digests)
+                                         users, load_slot_digests(slot))
     deploy_images.record_release_users(paths, staging_release_target(paths, project),
                                        manifest, users, component="stage")
     return clearance, users, user_compose

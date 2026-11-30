@@ -84,7 +84,8 @@ class ReleaseDecision:
 
 def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
                          component: str, previous: dict | None = None, *,
-                         pull: bool, carry_record: bool = False) -> ReleaseDecision:
+                         pull: bool, carry_record: bool = False,
+                         recorded: ReleaseDigests | None = None) -> ReleaseDecision:
     """Build the release installed in the project dir under candidate tags,
     on the digests it resolved for it (deploy_images.prepare_release_users),
     and decide and check who each service runs as; nothing is recorded.
@@ -96,6 +97,8 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
     release may predate its services' declarations (a rollback), so the users
     record stands where it does not say, and a project no deploy has
     decided users for only builds (deploy_images.prepare_release_users).
+    `recorded`: the digests the release recorded (a staged slot's, a
+    rollback target's), run exactly, never resolved again.
     Raises DeployRefused (SecurityRegressionRefused, QuarantineRefused) or
     DockerError."""
     print("  Building images and deciding who each service runs as...")
@@ -112,7 +115,7 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
                 component=component, pull=pull, rollback=carry_record,
                 render=lambda digests: _render_scratch(paths, manifest, user_compose, overlay,
                                                        digests.overlay()),
-                refetch=user_drift.held_back(paths, project_name))
+                refetch=user_drift.held_back(paths, project_name), recorded=recorded)
             try:
                 security_regression_guard.guard_release(paths, target, manifest)
                 if not is_quarantined(project_name, paths):
