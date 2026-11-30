@@ -1021,7 +1021,9 @@ A build service's registry bases (each registry image its build uses that a depl
 recorded in the project's ledger under `bases`) are judged by the same nightly run. They are its
 `FROM` images, the images a `COPY --from=`, `ADD --from=` or `RUN --mount=...,from=` names (not a
 stage or the build's own context; pinned, like a `FROM`, by a BuildKit named context of that
-ref), and its BuildKit frontend (`# syntax=<ref>` at the top of the Dockerfile, or
+ref; the Dockerfile's own `ONBUILD` triggers included, though not those inside a pulled base
+image's config, which the box cannot see; a `--from` holding `$` is not tracked, as BuildKit does
+not expand it), and its BuildKit frontend (`# syntax=<ref>` at the top of the Dockerfile, or
 `build.args.BUILDKIT_SYNTAX`; pinned as `BUILDKIT_SYNTAX: <repository>@<digest>` in the overlay,
 and always resolved from its registry, never from the local image store, as BuildKit does). They
 are judged for every project it updated that ran to its

@@ -6,8 +6,9 @@ name, and its BuildKit frontend.
 Each `FROM` names an earlier stage, `scratch`, an image this box builds
 (`boxmunge.invalid/...`) or a registry image. Only registry images are
 bases: they are what the ledger records and the overlay pins (a BuildKit
-named context per base). A `FROM` naming a stage of the same Dockerfile is
-never a base, whichever line declares the stage. Flags (`--platform=...`)
+named context per base). A `FROM` naming a stage declared earlier in the
+same Dockerfile is that stage; a name declared only later is a registry
+image, as BuildKit reads it. Flags (`--platform=...`)
 are dropped.
 
 A `FROM` naming one of the build's own `additional_contexts` (matched as
@@ -18,8 +19,13 @@ registry lookup: it carries the context's value. Heredoc bodies
 A `--from` (of COPY, ADD, or a RUN mount) that names neither a stage (by
 name or index) nor one of the build's additional contexts is a registry
 image, a base like a FROM: BuildKit resolves it the same way, named
-contexts included, so one named context pins both. An ONBUILD line is
-another build's and is skipped.
+contexts included, so one named context pins both. A COPY/ADD `--from`
+may name a stage by index; a mount's `from` cannot. BuildKit expands no
+variable in a `--from` or mount `from`, so one holding `$` is reported
+and not tracked. An ONBUILD trigger of the file is read like its
+instruction: BuildKit runs it when a later stage builds FROM that stage.
+ONBUILD triggers inside a pulled base image's own config cannot be seen
+here; they run as that image's publisher wrote them.
 
 The frontend is the image `# syntax=<ref>` (a parser directive at the top
 of the file) names, or the build's `args` BUILDKIT_SYNTAX, which BuildKit
@@ -30,16 +36,15 @@ digest (compose_approved), never by a named context.
 
 A build ARG in a `FROM` is expanded from the global ARGs (those declared
 before the first `FROM`), each the build's `args` value when compose gives
-one, else its default. In a `--from` it is expanded from the ARGs its
-stage declares (a global one's value when the stage names it without a
-default); one an ENV of the stage sets is not read. `$NAME`, `${NAME}`, `${NAME:-word}`, `${NAME-word}`,
-`${NAME:+word}` and `${NAME+word}` are understood. An ARG with no value, or
+one, else its default. `$NAME`, `${NAME}`, `${NAME:-word}`,
+`${NAME-word}`, `${NAME:+word}` and `${NAME+word}` are understood. An ARG with no value, or
 any other form, leaves the ref unexpanded: it is reported, with the reason,
 and never recorded (a base is pinned by the ref it resolves to, which the
 box cannot tell).
 """
 from __future__ import annotations
 
+import csv
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -52,6 +57,7 @@ _HEREDOC = re.compile(r"<<-?([\"']?)([A-Za-z_][A-Za-z0-9_]*)\1")
 _VAR = re.compile(rf"\$(?:\{{({_NAME})(?:(:?[-+])([^}}$]*))?\}}|({_NAME}))")
 # A parser directive, as BuildKit reads one at the top of the file.
 _DIRECTIVE = re.compile(r"#\s*([a-zA-Z][a-zA-Z0-9]*)\s*=\s*(.+?)\s*")
+_DIRECTIVES = frozenset({"syntax", "escape", "check"})
 SYNTAX_ARG = "BUILDKIT_SYNTAX"
 
 
@@ -170,18 +176,20 @@ def _named(ref: str, named: Mapping[str, str]) -> str | None:
 
 
 def syntax_directive(text: str) -> str | None:
-    """The `# syntax=` parser directive's value, or None: directives are
-    the comment lines at the very top of the file (after an optional BOM
-    and `#!` line), up to the first line that is not one."""
+    """The `# syntax=` parser directive's image, or None, read as BuildKit
+    reads directives: lines at the very top of the file (after an optional
+    BOM and `#!` line) whose `#` is in column 0 and that name a directive
+    BuildKit knows; the first other line ends them. The value's first
+    word is the image."""
     lines = text.removeprefix("\ufeff").split("\n")
     if lines and lines[0].startswith("#!"):
         lines = lines[1:]
     for line in lines:
-        m = _DIRECTIVE.fullmatch(line.strip())
-        if m is None:
+        m = _DIRECTIVE.fullmatch(line.rstrip("\r"))
+        if m is None or m.group(1).lower() not in _DIRECTIVES:
             return None
         if m.group(1).lower() == "syntax":
-            return m.group(2)
+            return m.group(2).split()[0]
     return None
 
 
@@ -196,6 +204,20 @@ def _frontend(text: str, args: Mapping[str, str | None]) -> FromLine | None:
     return None if value is None else FromLine(value, value, frontend=True, via="# syntax")
 
 
+def _mount_from(spec: str) -> str | None:
+    """The `from` of one `--mount=` spec (comma-separated key=value
+    fields, CSV-quoted as BuildKit reads them), or None."""
+    try:
+        (fields,) = csv.reader([spec])
+    except (csv.Error, ValueError):
+        return None
+    for item in fields:
+        key, _, value = item.partition("=")
+        if key.strip().lower() == "from" and value.strip():
+            return value.strip()
+    return None
+
+
 def _from_flags(word: str, rest: str) -> list[tuple[str, str]]:
     """(via, value) of each image a COPY, ADD or RUN line names by --from."""
     found: list[tuple[str, str]] = []
@@ -206,10 +228,9 @@ def _from_flags(word: str, rest: str) -> list[tuple[str, str]]:
         if word in ("COPY", "ADD") and flag.lower() == "--from" and value:
             found.append((f"{word} --from", value))
         elif word == "RUN" and flag.lower() == "--mount":
-            for part in value.split(","):
-                key, _, item = part.partition("=")
-                if key.strip().lower() == "from" and item:
-                    found.append(("RUN --mount from", item.strip()))
+            source = _mount_from(value)
+            if source is not None:
+                found.append(("RUN --mount from", source))
     return found
 
 
@@ -219,50 +240,54 @@ class _Reader:
 
     args: Mapping[str, str | None]
     named: Mapping[str, str]
-    stages: set[str]
+    stages: set[str]                       # every stage of the file
     known: dict[str, str | None] = field(default_factory=dict)    # global ARGs
-    visible: dict[str, str | None] = field(default_factory=dict)  # this stage's
-    by_env: set[str] = field(default_factory=set)
+    earlier: set[str] = field(default_factory=set)                # stages so far
     bases: list[FromLine] = field(default_factory=list)
 
-    def declare(self, rest: str, into: dict[str, str | None]) -> None:
+    def declare(self, rest: str) -> None:
         for name, default in _arg_pairs(rest):
             if name in self.args:
-                into[name] = self.args[name]
+                self.known[name] = self.args[name]
             elif default is None:
-                into[name] = self.known.get(name) if into is self.visible else None
+                self.known[name] = None
             else:
                 try:
-                    into[name] = _expand(default, into)
+                    self.known[name] = _expand(default, self.known)
                 except (_Unset, ValueError):
-                    into[name] = None
-            self.by_env.discard(name)
+                    self.known[name] = None
 
     def add(self, line: FromLine) -> None:
         if line not in self.bases:
             self.bases.append(line)
 
-    def image(self, raw: str, via: str, known: Mapping[str, str | None]) -> None:
-        """A FROM's or a --from's `raw`: a base, unless a stage, scratch or
-        one of the box's own images."""
-        shadowed = sorted({m.group(1) or m.group(4) for m in _VAR.finditer(raw)}
-                          & self.by_env)
-        if shadowed:
-            self.add(FromLine(raw, None, f"{via} {raw} uses {shadowed[0]}, which an ENV of "
-                                         f"its stage sets", via=via))
-            return
+    def from_line(self, rest: str) -> None:
+        """A FROM: a base unless an earlier stage, scratch or the box's own."""
+        raw, stage = _from_parts(rest)
         try:
-            ref = _expand(raw, known)
+            ref = _expand(raw, self.known)
         except _Unset as e:
-            self.add(FromLine(raw, None, f"the build ARG {e} has no value here", via=via))
-            return
+            self.add(FromLine(raw, None, f"the build ARG {e} has no value here"))
         except ValueError as e:
-            self.add(FromLine(raw, None, str(e), via=via))
+            self.add(FromLine(raw, None, str(e)))
+        else:
+            if not (ref.lower() in self.earlier or ref.lower() == "scratch"
+                    or is_platform_image(ref)):
+                self.add(FromLine(raw, ref, context=_named(ref, self.named)))
+        if stage:
+            self.earlier.add(stage.lower())
+
+    def flag(self, via: str, value: str) -> None:
+        """A --from: a base unless a stage (a COPY/ADD one also by index),
+        scratch or the box's own. BuildKit expands no variable there."""
+        if "$" in value:
+            self.add(FromLine(value, None, f"{via} {value} uses a variable, which BuildKit "
+                                           f"does not expand there", via=via))
             return
-        if ref.lower() in self.stages or ref.lower() == "scratch" or is_platform_image(ref) \
-                or (via != "FROM" and ref.isdigit()):
+        if value.lower() in self.stages or value.lower() == "scratch" \
+                or is_platform_image(value) or (via != "RUN --mount from" and value.isdigit()):
             return
-        self.add(FromLine(raw, ref, context=_named(ref, self.named), via=via))
+        self.add(FromLine(value, value, context=_named(value, self.named), via=via))
 
 
 def dockerfile_bases(text: str, args: Mapping[str, str | None],
@@ -270,8 +295,8 @@ def dockerfile_bases(text: str, args: Mapping[str, str | None],
     """The bases of a Dockerfile `text`, in order and each once, built with
     the build `args` (compose's `build.args`; None: no value) and its
     `contexts` (compose's `build.additional_contexts`, name -> value): its
-    frontend first, then each FROM and --from image as it comes. Raises
-    ValueError for a FROM with no image."""
+    frontend first, then each FROM and --from image as it comes (an
+    ONBUILD trigger's too). Raises ValueError for a FROM with no image."""
     instructions = _instructions(text)
     stages = {stage.lower() for word, rest in instructions if word == "FROM"
               for stage in [_from_parts(rest)[1]] if stage}
@@ -281,23 +306,15 @@ def dockerfile_bases(text: str, args: Mapping[str, str | None],
         reader.add(frontend)
     seen_from = False
     for word, rest in instructions:
-        if word == "ARG":
-            reader.declare(rest, reader.visible if seen_from else reader.known)
-        elif word == "ENV" and seen_from:
-            reader.by_env.update(_env_names(rest))
+        if word == "ONBUILD":
+            inner, _, rest = rest.partition(" ")
+            word, rest = inner.upper(), rest.strip()
+        if word == "ARG" and not seen_from:
+            reader.declare(rest)
         elif word == "FROM":
             seen_from = True
-            reader.visible, reader.by_env = {}, set()
-            reader.image(_from_parts(rest)[0], "FROM", reader.known)
+            reader.from_line(rest)
         elif seen_from and word in ("COPY", "ADD", "RUN"):
             for via, value in _from_flags(word, rest):
-                reader.image(value, via, reader.visible)
+                reader.flag(via, value)
     return reader.bases
-
-
-def _env_names(rest: str) -> set[str]:
-    """The names an ENV sets (`ENV a=1 b=2`, or the legacy `ENV a 1`)."""
-    words = rest.split()
-    if words and "=" not in words[0]:
-        return {words[0]}
-    return {w.partition("=")[0] for w in words if "=" in w}

@@ -53,25 +53,40 @@ def test_one_ref_named_twice_is_one_base() -> None:
     assert dockerfile_bases(text, {}, {}) == [FromLine("python:3.13", "python:3.13")]
 
 
-def test_a_from_flag_reads_its_stage_args() -> None:
-    text = ("ARG UV=0.5\nFROM python:3.13\nARG UV\nCOPY --from=ghcr.io/astral-sh/uv:$UV /a /a\n"
-            "FROM python:3.13 AS two\nCOPY --from=ghcr.io/astral-sh/uv:$UV /a /a\n"
-            "ENV T=1\nCOPY --from=busybox:$T /b /b\n")
-    lines = dockerfile_bases(text, {}, {})
-    assert [(b.ref, b.why) for b in lines] == [
-        ("python:3.13", ""), ("ghcr.io/astral-sh/uv:0.5", ""),
-        (None, "the build ARG UV has no value here"),
-        (None, "COPY --from busybox:$T uses T, which an ENV of its stage sets")]
+def test_a_from_flag_with_a_variable_is_reported_not_tracked() -> None:
+    """BuildKit expands no variable in a --from or a mount's from."""
+    text = ("ARG UV=0.5\nFROM python:3.13\nCOPY --from=ghcr.io/astral-sh/uv:$UV /a /a\n"
+            "RUN --mount=type=bind,from=busybox:${T},target=/b true\n")
+    assert [(b.ref, b.why) for b in dockerfile_bases(text, {}, {})] == [
+        ("python:3.13", ""),
+        (None, "COPY --from ghcr.io/astral-sh/uv:$UV uses a variable, which BuildKit does "
+               "not expand there"),
+        (None, "RUN --mount from busybox:${T} uses a variable, which BuildKit does not "
+               "expand there")]
 
 
-def test_onbuild_is_another_builds() -> None:
-    assert _refs("FROM alpine:3.20\nONBUILD COPY --from=evil:1 /a /a\n") == [
-        ("alpine:3.20", False, "FROM")]
+def test_mount_specs_are_csv_and_a_mount_from_has_no_index() -> None:
+    text = ('FROM alpine:3.20\nRUN --mount=type=bind,"from=tools:1",target=/t true\n'
+            "RUN --mount=type=bind,from=0,target=/z true\n")
+    assert _refs(text) == [("alpine:3.20", False, "FROM"),
+                           ("tools:1", False, "RUN --mount from"),
+                           ("0", False, "RUN --mount from")]
+
+
+def test_onbuild_triggers_of_the_file_are_read() -> None:
+    """BuildKit runs an earlier stage's ONBUILD when a later stage builds on it."""
+    text = ("FROM alpine:3.20 AS base\nONBUILD COPY --from=tools:1 /a /a\n"
+            "ONBUILD RUN --mount=type=bind,from=helper:2,target=/h true\nFROM base\n")
+    assert _refs(text) == [("alpine:3.20", False, "FROM"), ("tools:1", False, "COPY --from"),
+                           ("helper:2", False, "RUN --mount from")]
 
 
 @pytest.mark.parametrize("text, want", [
     ("# syntax=docker/dockerfile:1\nFROM a\n", "docker/dockerfile:1"),
-    ("﻿#!/usr/bin/env docker\n# check=skip=all\n#  SYNTAX = x/y:2 \nFROM a\n", "x/y:2"),
+    ("\ufeff#!/usr/bin/env docker\n# check=skip=all\n#  SYNTAX = x/y:2 extra\nFROM a\n",
+     "x/y:2"),
+    (" # syntax=docker/dockerfile:1\nFROM a\n", None),                  # not column 0
+    ("# foo=bar\n# syntax=docker/dockerfile:1\nFROM a\n", None),       # unknown directive
     ("# escape=`\n\n# syntax=docker/dockerfile:1\nFROM a\n", None),     # after a blank line
     ("FROM a\n# syntax=docker/dockerfile:1\n", None),
     ("# a comment\n# syntax=docker/dockerfile:1\nFROM a\n", None),

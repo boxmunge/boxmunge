@@ -38,6 +38,7 @@ Lock order: project, then the decision lock, then the ledger lock.
 """
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -55,8 +56,9 @@ from boxmunge.supply_chain.ledger import (
     Entry, Ledger, Verification, VerifiedBy, read_ledger, update_ledger,
 )
 from boxmunge.supply_chain.publishers import baseline, same_signer
+from boxmunge.supply_chain.refs import base_label
 from boxmunge.supply_chain.signatures import CADDY, verify_identity
-from boxmunge.supply_chain.verify import Identity, VerifyError
+from boxmunge.supply_chain.verify import GITHUB_ACTIONS_ISSUER, Identity, VerifyError
 from boxmunge.ulid import generate_ulid
 
 if TYPE_CHECKING:
@@ -175,7 +177,7 @@ def _cleared(ledger: Ledger, decision_id: str, source: VerifiedBy,
         for ref, entry in sorted(refs.items()):
             if _rests_on(entry, decision_id, source):
                 bases[service][ref] = replace(entry, verified=None)
-                rested.append(_rested_line(f"{ledger.target}/{service} FROM {ref}", entry,
+                rested.append(_rested_line(f"{ledger.target}/{service} {base_label(ref)}", entry,
                                            "built"))
     return replace(ledger, services=services, bases=bases)
 
@@ -361,6 +363,12 @@ def trust_host(paths: BoxPaths, name: str, identity: Identity, reason: str,
     """Trust `identity` as publisher `name` for every project and Caddy,
     after verifying every approved image on the box it covers."""
     now = _now()
+    if identity.issuer == GITHUB_ACTIONS_ISSUER and identity.source_repository is None:
+        print(f"WARNING: this trust names no --source-repository. At {GITHUB_ACTIONS_ISSUER} "
+              f"the subject is a workflow file, and a reusable workflow's is the same for "
+              f"every repository that calls it, so any of them could sign as this publisher. "
+              f"Name the publisher's repository unless that is what you mean.",
+              file=sys.stderr)
     try:
         decision = _trust_decision(None, name, identity, reason, None, actor, now)
         _refuse_baseline(identity)

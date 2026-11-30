@@ -354,3 +354,10 @@ def test_host_trust_at_github_may_omit_the_source_repository(paths, cosign) -> N
     assert trust.trust_host(paths, "Example", loose, "everywhere", "operator:supervisor") == 0
     (decision,) = read_decisions(paths, None)
     assert decision.identity.source_repository is None
+
+
+def test_host_trust_at_github_without_source_repository_warns(paths, cosign, capsys) -> None:
+    _ledger(paths, "myapp", web=_entry())
+    loose = replace(IDENTITY, source_repository=None)
+    assert trust.trust_host(paths, "Example", loose, "everywhere", "operator:supervisor") == 0
+    assert "WARNING: this trust names no --source-repository" in capsys.readouterr().err

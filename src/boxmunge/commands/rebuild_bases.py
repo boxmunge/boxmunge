@@ -51,6 +51,7 @@ from boxmunge import start_alerts
 from boxmunge.dns_preflight import not_needed
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
+from boxmunge.printable_text import printable
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.release import ReleaseStateError, live_ref
 from boxmunge.release_txn import (
@@ -110,7 +111,7 @@ def _what_failed(stderr: str, rc: int) -> str:
     start = next((i for i, line in enumerate(lines) if "ERROR" in line), None)
     if start is None:
         return f"the deploy path exited {rc} (its output is in the journal)"
-    text = "\n".join(lines[start:]).strip()
+    text = printable("\n".join(lines[start:])).strip()
     return text if len(text) <= _WHY_KEPT else text[:_WHY_KEPT] + " [...]"
 
 

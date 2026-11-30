@@ -209,8 +209,9 @@ def test_a_remote_context_is_reported_unresolved(tmp_path, monkeypatch) -> None:
     ("FROM --platform=$BUILDPLATFORM golang:1.23 AS build\nFROM build\n", {},
      [FromLine("golang:1.23", "golang:1.23")]),
     ("FROM scratch\nFROM boxmunge.invalid/myapp/base\n", {}, []),
-    # A stage named later in the file is a stage, never a base.
-    ("FROM app\nFROM alpine:3.20 AS app\n", {}, [FromLine("alpine:3.20", "alpine:3.20")]),
+    # A FROM names only an earlier stage: a name declared later is an image.
+    ("FROM app\nFROM alpine:3.20 AS app\nFROM app\n", {},
+     [FromLine("app", "app"), FromLine("alpine:3.20", "alpine:3.20")]),
     ("ARG V=3.20\nFROM alpine:${V:-x} AS a\nFROM alpine:$V\n", {"V": "3.21"},
      [FromLine("alpine:${V:-x}", "alpine:3.21"), FromLine("alpine:$V", "alpine:3.21")]),
     ("ARG V\nFROM alpine:${V:-3.19}\n", {}, [FromLine("alpine:${V:-3.19}", "alpine:3.19")]),

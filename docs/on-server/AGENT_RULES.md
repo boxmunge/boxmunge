@@ -97,7 +97,7 @@ These operations are safe to run without human confirmation:
 | Each service's protection tier, approved digest and soak state | `supply-chain [<project>] [--json]` |
 | Hold a registry service at its digest / release it | `supply-chain pin <project> <service> --reason "..."` / `supply-chain unpin <project> <service>` |
 | Apply a pinned service's soaked pending digest | `supply-chain approve <project> [<service>]` |
-| Trust a publisher's signing identity for one project (only after the checks in "Trusting a publisher" below) / take it back | `supply-chain trust <project> <name> --issuer ... --subject-regexp ... --match-prefix ... --reason "..." --attestation "..."` / `supply-chain untrust <project> <decision id>` |
+| Trust a publisher's signing identity for one project (only after the checks in "Trusting a publisher" below) / take it back | `supply-chain trust <project> <name> --issuer ... --subject-regexp ... --match-prefix ... [--source-repository <owner/name>, required at the GitHub Actions issuer] --reason "..." --attestation "..."` / `supply-chain untrust <project> <decision id>` |
 | Audit overall platform health | `health` |
 | Show server boxmunge version | `version` |
 | See what is running in the background (jobs) | `jobs --running` (one job: `job show <id> --events`) |
