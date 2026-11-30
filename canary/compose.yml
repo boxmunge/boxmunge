@@ -11,12 +11,14 @@ services:
         condition: service_healthy
 
   db:
-    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
-    # postgres's own user: the image owns /var/lib/postgresql/data as 70,
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    # postgres's own user: the image owns /var/lib/postgresql as 70,
     # and Docker copies it into the empty volume, owner included.
     user: "70:70"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # From 18 the image keeps PGDATA under /var/lib/postgresql/18/docker and
+      # declares /var/lib/postgresql as its volume, so the volume mounts there.
+      - pgdata:/var/lib/postgresql
     environment:
       POSTGRES_USER: canary
       POSTGRES_PASSWORD: canary
