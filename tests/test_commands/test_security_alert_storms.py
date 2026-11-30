@@ -83,8 +83,12 @@ def test_host_suppression_expiry_alerts_once_per_fleet_run(tmp_path, monkeypatch
     paths = make_box(tmp_path, projects=("aaa", "bbb", "ccc"))
     pushover = Pushover(monkeypatch, paths)
     _scan_returns(monkeypatch, [])
-    today = datetime.now(timezone.utc).date()
-    yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+    # One fixed clock for the run and the records: not the wall clock, which
+    # a run near 00:00 UTC reads on two different dates.
+    now = datetime(2030, 1, 15, 3, tzinfo=timezone.utc)
+    today, yesterday = now.date(), now - timedelta(days=1)
+    monkeypatch.setattr(security_scan_core, "_now", lambda: now)
+    monkeypatch.setattr(security_scan_core, "_today", lambda: today)
     # Every project's prior scan was yesterday, while the suppression applied.
     for name in ("aaa", "bbb", "ccc"):
         paths.project_scan_state(name).parent.mkdir(parents=True, exist_ok=True)

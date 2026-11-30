@@ -23,8 +23,10 @@ from tests.test_commands.cve_helpers import (
 )
 
 CVE = "CVE-2026-57433"
-TODAY = datetime.now(timezone.utc).date()
-# Every run judges by this clock: 03:00 UTC today, so TODAY + 2 days is 45h out.
+# A fixed date, not the wall clock: every date these tests write or judge by
+# derives from it, so the suite passes whenever it runs, across 00:00 UTC too.
+TODAY = date(2030, 1, 15)
+# Every run judges by this clock: 03:00 UTC on TODAY, so TODAY + 2 days is 45h out.
 NOW = datetime.combine(TODAY, time(3), tzinfo=timezone.utc)
 
 
@@ -41,7 +43,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(
         security_scan_core, "scan_image",
         lambda ref, timeout: scan_result(
-            ref, [finding(CVE)] if ref.split("-")[0] in carriers else []),
+            ref, [finding(CVE)] if ref.split("-")[0] in carriers else [], at=NOW),
     )
     monkeypatch.setattr(security_scan_core, "_now", lambda: NOW)
     monkeypatch.setattr(security_scan_core, "_today", lambda: TODAY)
@@ -65,7 +67,9 @@ def _sent(pushover, words: str):
 
 
 def _scanned_yesterday(paths, *names: str) -> None:
-    yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+    """A prior scan a day before NOW, recorded without ``judged_on`` (as a
+    record from before it existed): its date is its write stamp."""
+    yesterday = NOW - timedelta(days=1)
     for name in names:
         write_scan_state(paths.project_scan_state(name), scanned_at=yesterday, decisions=(
             ProjectDecision(name, f"{name}-web:1", (), False, False, yesterday),))
@@ -314,7 +318,7 @@ def test_expiry_survives_trivy_going_missing_mid_run(box, monkeypatch):
     def scan(ref, timeout):
         if ref.startswith("wiki"):
             raise TrivyNotInstalledError("trivy is gone")
-        return scan_result(ref, [finding(CVE)] if ref.split("-")[0] in carriers else [])
+        return scan_result(ref, [finding(CVE)] if ref.split("-")[0] in carriers else [], at=NOW)
     monkeypatch.setattr(security_scan_core, "scan_image", scan)
     (paths.state / "projects.txt").write_text("blog\nshop\nwiki\n")
     assert cmd_security_scan([], paths) == 1
@@ -363,7 +367,7 @@ def test_suppressed_fixable_finding_is_warned(box, monkeypatch, posture, title_e
     write_project(paths, "api", security={"posture": posture})
     (paths.state / "projects.txt").write_text("shop\nwiki\nblog\napi\n")
     monkeypatch.setattr(security_scan_core, "scan_image", lambda ref, timeout: scan_result(
-        ref, [finding(CVE, fix="2")] if ref.startswith("api") else []))
+        ref, [finding(CVE, fix="2")] if ref.startswith("api") else [], at=NOW))
     _suppress(paths, TODAY + timedelta(days=1), project="api")
     cmd_security_scan(["api"], paths)
     [(title, body, _)] = _sent(pushover, "project suppression expires")
