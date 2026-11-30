@@ -45,7 +45,8 @@ class TestComposeNotes:
         """The v0.11.5 failure: generated notes quoting a '[held] ...' PR
         title made verify refuse the draft."""
         files = write_tree(tmp_path, "0.12.0", [("0.12.0", cls, breaking)])
-        plan = lint.plan_release("v0.12.0", files["releases"], files["pyproject"])
+        plan = lint.plan_release("v0.12.0", files["releases"], files["pyproject"],
+                                 files["pending"])
         notes = lint.compose_notes(plan.notes, CHANGELOG)
         lint.verify_release(plan.title, notes, cls, breaking)
 

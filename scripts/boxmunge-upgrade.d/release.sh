@@ -9,23 +9,54 @@
 
 # Cosign verification pins. The release workflow keyless-signs SHA256SUMS via
 # Sigstore's Fulcio + Rekor. We pin the OIDC issuer and the workflow identity
-# so a signature from any other workflow (or any other repo) is rejected.
-COSIGN_CERT_IDENTITY_REGEXP='^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+# so a signature from any other workflow (or any other repo) is rejected: only
+# release.yml of this repository, run on the tag of the very release asked
+# for, vX.Y.Z or, for a release candidate, vX.Y.Z-rc.N. Never a branch, a pull
+# request, another tag, or another release's tag: a signature from another
+# release does not verify this one, so its SHA256SUMS (and so its
+# upgrade-notes.json) cannot be served under this release's name. The regexp
+# is the pin every identity built must match (the client pins the same);
+# cosign is given the exact identity. Shims before release candidates pin
+# vX.Y.Z alone, so they refuse a candidate's signature.
+COSIGN_CERT_IDENTITY_REGEXP='^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
+# What a release a box installs is named: X.Y.Z, or X.Y.Z-rc.N (rc.1 up).
+# The grammar of src/boxmunge/release_version.py: no leading zeros, bounded.
+RELEASE_RE='^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(-rc\.[1-9][0-9]{0,3})?$'
+COSIGN_IDENTITY_PREFIX='https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v'
 COSIGN_OIDC_ISSUER='https://token.actions.githubusercontent.com'
 
-# verify_release_signature <download_dir>
+# verify_release_signature <download_dir> <version>
 #
 # Verifies $download_dir/SHA256SUMS against $download_dir/SHA256SUMS.sig with
 # certificate $download_dir/SHA256SUMS.cert, pinning the certificate identity
-# to this repo's release workflow on a vX.Y.Z tag.
+# to this repo's release workflow on tag v<version> exactly. <version> must
+# be a release or a release candidate (RELEASE_RE).
 #
 # Hard-requires cosign on PATH; aborts noisily if missing. Returns 0 on success
-# and non-zero on any failure (cosign missing, signature/cert files missing,
-# verification failed), with COSIGN_REASON saying why: cosign's own error
-# output, as cosign_reason cleans it.
+# and non-zero on any failure (a version that is no release, cosign missing,
+# signature/cert files missing, verification failed), with COSIGN_REASON
+# saying why: cosign's own error output, as cosign_reason cleans it.
 COSIGN_REASON=""
 verify_release_signature() {
-    local download_dir="${1:?usage: verify_release_signature <download_dir>}"
+    local download_dir="${1:?usage: verify_release_signature <download_dir> <version>}"
+    local version="${2:?usage: verify_release_signature <download_dir> <version>}" identity
+    if [[ ! "$version" =~ $RELEASE_RE ]]; then
+        COSIGN_REASON="the requested version is not a release X.Y.Z or a release candidate X.Y.Z-rc.N"
+        return 1
+    fi
+    identity="${COSIGN_IDENTITY_PREFIX}${version}"
+    if [[ ! "$identity" =~ $COSIGN_CERT_IDENTITY_REGEXP ]]; then
+        COSIGN_REASON="the signing identity $identity is outside the pinned release identity"
+        return 1
+    fi
+    cosign_verify_identity "$download_dir" "$identity"
+}
+
+# cosign_verify_identity <download_dir> <identity>: the cosign check itself,
+# for exactly <identity> and the pinned issuer (verify_release_signature;
+# the cosign rehearsal runs it with its own identity).
+cosign_verify_identity() {
+    local download_dir="$1" identity="$2"
     if ! command -v cosign >/dev/null 2>&1; then
         COSIGN_REASON="cosign is not installed"
         log "ERROR: cosign required for upgrade verification but not installed."
@@ -43,7 +74,7 @@ verify_release_signature() {
     fi
     local err rc=0
     err="$(cosign verify-blob \
-        --certificate-identity-regexp "$COSIGN_CERT_IDENTITY_REGEXP" \
+        --certificate-identity "$identity" \
         --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
         --signature "$sig" \
         --certificate "$cert" \
@@ -160,6 +191,30 @@ cosign_verify_failed() {
     exit 1
 }
 
+# download_failed <version>: an upgrade's fetch_release could not download
+# the bundle, SHA256SUMS or its signature or certificate (FETCH_STEP
+# bundle_download, checksum_download, signature_download or
+# certificate_download). That says nothing against the release: it may not
+# be published yet (a 404: a version-check service listing it too early),
+# or the network failed. So it is never blocklisted or reported to the fleet
+# service, however often it repeats (a blocklisted release would stay
+# uninstallable once it is published); each failure is counted and logged,
+# alerted the first time and then at most once a day (download_failures), and
+# auto-update retries it. A verified download clears the record.
+# (A missing signature or certificate of a release whose bundle downloaded is
+# a defective release: upgrade_to sends that to cosign_verify_failed.)
+download_failed() {
+    local version="$1" count hours alert
+    read -r count hours alert <<<"$(download_failures "$version" record)"
+    log "$FETCH_ERROR ($FETCH_STEP; $count times in a row, failing for ${hours}h); $version not blocklisted: auto-update retries it"
+    remove_slot "$(standby_slot)"
+    bm_log warn upgrade "download of $version failed (not blocklisted): $FETCH_ERROR" \
+        "{\"version\": \"$version\", \"step\": \"$FETCH_STEP\", \"failures\": $count, \"hours\": $hours}"
+    [[ "$alert" != 1 ]] || send_notification "boxmunge upgrade failed" \
+        "Could not download release $version ($FETCH_STEP, $count times in a row, failing for ${hours}h): it may not be published yet, or the network failed. Not blocklisted; auto-update retries it, and this alert repeats at most once a day. $FETCH_ERROR"
+    exit 1
+}
+
 # require_free_space: an upgrade or a repair needs 250MB under BOXMUNGE_ROOT.
 # A slot is about 90MB on Debian, MCP included. pip runs with --no-cache-dir,
 # so no wheel cache builds up under /root; the rest is headroom for the stash.
@@ -220,6 +275,7 @@ fetch_release() {
     local out
     out="$(tar xzf "$dir/$bundle" -C "$dir" 2>&1)" \
         || { fetch_failed bundle_extract "Failed to extract the verified bundle in $dir: $out"; return 1; }
+    [[ "$mode" == readonly ]] || download_failures "$version" clear
 }
 
 # fetch_signed_sums <version> <dir> [readonly]: download release <version>'s
@@ -233,7 +289,9 @@ fetch_release() {
 # replace SHA256SUMS in lockstep. Cosign's keyless signature chains to a
 # Fulcio cert tying SHA256SUMS to the release workflow on a tagged release of
 # this exact repo (the OIDC issuer is pinned), so forging one means
-# compromising GitHub Actions OIDC, not just the release artifacts. cosign is
+# compromising GitHub Actions OIDC, not just the release artifacts. The
+# identity is the tag of <version> itself, so another release's signed files
+# do not pass for this one's. cosign is
 # hard-required: if the host is missing it, this fails.
 fetch_signed_sums() {
     local version="$1" dir="$2" mode="${3:-}"
@@ -243,7 +301,7 @@ fetch_signed_sums() {
         || { fetch_failed signature_download "Failed to download SHA256SUMS.sig (release is unsigned or sig artifact missing)"; return 1; }
     download "$dir/SHA256SUMS.cert" "$(release_url "$version" SHA256SUMS.cert)" \
         || { fetch_failed certificate_download "Failed to download SHA256SUMS.cert (release is unsigned or cert artifact missing)"; return 1; }
-    verify_release_signature "$dir" \
+    verify_release_signature "$dir" "$version" \
         || { fetch_failed cosign_verify "Cosign verification of SHA256SUMS FAILED, refusing to install: $COSIGN_REASON"; return 1; }
     [[ "$mode" == readonly ]] || cosign_failures "$version" 0
     log "Cosign signature on SHA256SUMS verified (release-workflow identity)"
@@ -319,6 +377,7 @@ cmd_repair_deps() {
     fi
     local version running missing
     version="$(installed_version)"
+    require_release "$version" "$VERSION_FILE"
     running="$(slot_version "$ACTIVE_SLOT")"
     [[ "$running" == "$version" ]] \
         || die "The live slot env-$ACTIVE_SLOT runs boxmunge '${running:-nothing}', but $VERSION_FILE records $version; refusing to install $version's dependencies into it. Inspect it as supervisor"

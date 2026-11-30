@@ -555,7 +555,9 @@ compromise of any single one cannot silently propagate.
 
 1. **Source tree (`git` tag → repo state).** A `vX.Y.Z` tag pushed to
    `boxmunge/boxmunge` triggers `.github/workflows/release.yml`. The
-   workflow checks out the tag's exact tree.
+   workflow checks out the tag's exact tree. A `vX.Y.Z-rc.N` tag (a
+   release candidate) goes through the same workflow and is published as
+   a GitHub pre-release, which no box discovers (see link 11).
 
 2. **CI workers (GitHub-hosted runners).** GitHub-managed compute. We
    accept the integrity of the runner pool as given — the trust-model
@@ -630,9 +632,21 @@ compromise of any single one cannot silently propagate.
 
 11. **Signature verification.** Before running `sha256sum -c`, the
     upgrade shim verifies the cosign signature on `SHA256SUMS` against
-    the pinned cert identity regex
-    `^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$`
-    and the pinned OIDC issuer `https://token.actions.githubusercontent.com`.
+    the exact identity of the requested release's tag,
+    `https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v<version>`,
+    which must also match the pinned cert identity regex
+    `^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$`,
+    and the pinned OIDC issuer `https://token.actions.githubusercontent.com`:
+    this repository's release workflow, run on the tag of that very release
+    (or release candidate), never on a branch, a pull request, a fork or
+    another release's tag. So another release's signed `SHA256SUMS` (and the
+    `upgrade-notes.json` it lists) cannot pass for this one. Any version that
+    is not `X.Y.Z` or `X.Y.Z-rc.N` is refused before a download. Shims from
+    before release candidates pin `vX.Y.Z` alone, by regex, and refuse a
+    candidate's signature. A candidate is installed only by name (`upgrade --target
+    X.Y.Z-rc.N`): `releases.json` never lists one, the GitHub fallback drops
+    pre-releases and every tag but `vX.Y.Z`, and the shim refuses any
+    pre-release in auto-update's `run` mode.
     cosign is hard-required; an unsigned release is refused.
 
 12. **Checksum verification.** The shim then runs `sha256sum -c` against

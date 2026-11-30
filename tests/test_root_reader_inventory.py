@@ -136,6 +136,8 @@ RAW_READS: dict[str, int] = {
     "supply_chain/publishers.py": 1,  # shipped package data: deploy cannot write the install
     # The release bundle's floor and root:deploy caddy/compose.yml in root:deploy 0750 caddy/
     "supply_chain/caddy_digest.py": 1,
+    # The pyproject.toml of the bundle or checkout being built or installed (its CLI)
+    "release_version.py": 1,
     "readiness.py": 1, "upgrade_discovery.py": 1, "upgrade_floor.py": 1,
     "upgrade_notes.py": 1, "upgrade_target.py": 1,
     "userns/marker.py": 1,

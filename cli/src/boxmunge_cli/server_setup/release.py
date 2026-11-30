@@ -29,9 +29,11 @@ from boxmunge_cli import __version__
 
 REPO = "boxmunge/boxmunge"
 # Must stay identical to the pins in scripts/boxmunge-upgrade (a test checks).
+# The shim also accepts a release candidate's tag (vX.Y.Z-rc.N); a fresh
+# install never takes one, as validate_tag refuses it.
 COSIGN_CERT_IDENTITY_REGEXP = (
     r"^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml"
-    r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$"
+    r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$"
 )
 COSIGN_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 

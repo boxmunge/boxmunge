@@ -151,6 +151,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `os_update_alert.py` | `read_os_update_state` | `os-updates.json` | `state/` |
 | `manual_update.py` | `read_manual` | `platform-manual-update.json` | `state/` |
 | `discovery_freshness.py` | `_read` | `update-discovery.json` | `state/` |
+| `prerelease_notice.py` | `_alerted` | `prerelease-alert.json` | `state/` |
 | `notify.py` | `_unconfigured_logged_recently` | `alerts-unconfigured.json` | `state/` |
 | `project_alerts.py` | `_already_alerted` | a project's alert throttle | `state/` |
 | `start_alerts.py` | `alerted_recently`, `record` | `start-refused/<p>.json` | `state/` |
@@ -355,7 +356,8 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
    `"security"`; `"breaking": true` or `false`), and tags `vX.Y.Z`. A unit test fails if the
    `pyproject.toml` version is not listed. The version-check service refuses to start if any entry
    lacks either field, and the release workflow refuses a breaking release whose version is not
-   `X.Y.0`, or one without `upgrade-notes/X.Y.Z.json` (see "Upgrade notes" below).
+   `X.Y.0`, or one without `upgrade-notes/X.Y.Z.json` (see "Upgrade notes" below). To smoke a
+   release on a test box first, tag a release candidate (see "Release candidates" below).
 3. `.github/workflows/release.yml` checks the tag with `scripts/release-lint.py` (listed in
    `releases.json` with a valid class, matching `pyproject.toml`), then, in a read-only job, runs
    the tests, builds the installer and bundle, and generates an SBOM (`scripts/generate-sbom.sh`:
@@ -401,6 +403,75 @@ The full trust chain is in `docs/on-server/TRUST_MODEL.md`.
 
 The client is published to PyPI by `.github/workflows/publish-cli.yml` on a `cli-v*` tag, using
 PyPI Trusted Publishing, so no API token exists anywhere.
+
+### Release candidates
+
+A release candidate `vX.Y.Z-rc.N` is built, tested, signed and published exactly as a release,
+but as a GitHub pre-release that no box is ever offered, so a release can be smoked on a test box
+without spending its version number. Candidates need the shim from a release that includes this
+support: shims of 0.11.x and earlier pin the signing identity to `vX.Y.Z` tags and refuse a
+candidate's signature, so a candidate can only be tested on a box already upgraded to such a
+release.
+
+1. Prepare as for the release (step 1 above, and `upgrade-notes/X.Y.Z.json`), but do not list
+   `X.Y.Z` in `releases.json`: that is what boxes are offered, and `X.Y.Z` enters it only with
+   the release itself. Name it instead in `pending-release.json` at the repository root,
+   `{"version": "X.Y.Z", "class": "feature|breakfix|security", "breaking": true|false}`. The
+   version-check image never ships that file (it is outside the service's build context), so no
+   redeploy can offer a release that only has candidates. Set `pyproject.toml`'s `version` to
+   the PEP 440 form of the candidate, `X.Y.ZrcN` (`0.12.0rc1` for `v0.12.0-rc.1`):
+   `release-lint.py check` refuses any other spelling and names the right one.
+2. Tag `vX.Y.Z-rc.N` (`N` from 1; a tag is never reused, so a second candidate is `rc.N+1`).
+   `release-lint.py check` requires `pending-release.json` to name `X.Y.Z`, and `X.Y.Z` not to be
+   in `releases.json` (so a candidate of a release that has shipped is refused). `release.yml`
+   titles it `vX.Y.Z-rc.N` with the class markers from the pending entry, opens the notes with a
+   candidate preamble instead of the class one, creates it as a GitHub pre-release, and verifies
+   the pre-release flag (and the markers) on the draft and again once published.
+3. On the test box (deploy shell): `upgrade-howto --version X.Y.Z-rc.N`,
+   `upgrade-check --version X.Y.Z-rc.N`, then `upgrade --target X.Y.Z-rc.N`. A candidate of a
+   breaking release is gated exactly as the release is (its signed notes name the candidate in
+   the release's place), and `config/version` records `X.Y.Z-rc.N`.
+4. Ship the release: move the entry from `pending-release.json` into `releases.json` (with its
+   `url`) and delete `pending-release.json`, set `pyproject.toml` to `X.Y.Z`, and tag `vX.Y.Z`
+   (`check` refuses a release still named as pending). Its changelog runs from the previous
+   release, not from its candidates. Then redeploy the version-check service as for any
+   release.
+
+Nothing discovers a candidate. The service serves `releases.json`, which holds `X.Y.Z` versions
+only, and discovery refuses any offer that is not exactly `X.Y.Z`; the GitHub fallback drops
+pre-releases and every tag but `vX.Y.Z`; the shim refuses a pre-release in auto-update's `run`
+mode. A box running a candidate does not discover either: `upgrade`, `upgrade-howto` without
+`--version` and the auto-update timer say it runs a pre-release and how to leave it, so it takes
+no automatic update, security fixes included, until it moves on. The `platform-updates` health
+check (and so `status`) warns while `config/version` holds a pre-release, and auto-update alerts
+once per pre-release installed. Semver precedence puts `X.Y.Z-rc.N` before `X.Y.Z`, so
+`upgrade --target X.Y.Z` (or a later candidate) is an upgrade, and moving a box on `X.Y.Z` to one
+of its candidates is a downgrade the shim refuses. To go back, probation rolls a failing
+candidate back by itself; otherwise the operator runs
+`sudo /opt/boxmunge/bin/boxmunge-upgrade force-target <previous release>`. A failed candidate
+blocklists only itself, never `X.Y.Z`, and is never reported to the fleet service (which takes
+releases only; a box on a candidate reports its source as `unknown`). The upgrade floor
+compares by semver precedence, so a candidate of the floor release is below the floor (it may
+predate what the release itself changed); such a box installs that release by name first.
+`UPGRADE_FLOOR` and `BRIDGE_RELEASE` are always releases, never candidates (`release-lint.py`
+refuses anything but `X.Y.Z`).
+
+The shim verifies a signature against the exact identity of the tag of the version asked for,
+`.../release.yml@refs/tags/vX.Y.Z[-rc.N]`, and refuses any other version name before it
+downloads anything. A signature from another release (another release's `SHA256SUMS`, and so
+its `upgrade-notes.json`, served under this release's name) does not verify. A bundle or
+`SHA256SUMS` that cannot be downloaded, for example a 404 for a release not published yet, is
+never blocklisted or reported, so it installs once it is published: it is counted and logged,
+alerted on the first failure and then at most once a day (saying how long it has failed), and
+forgotten after 30 days without a failure. A release whose bundle downloads but whose signature
+or certificate does not is defective, and is treated as a refused signature (the second time in
+a row blocklists and reports it).
+
+pyproject.toml and package metadata say `0.12.0rc1`; tags, bundles, `config/version`, the shim
+and upgrade notes say `0.12.0-rc.1`. `src/boxmunge/release_version.py` is the only mapping
+between the two: `get_build_version`, `release-lint.py`, the Makefile, `build-installer.sh` and
+`install.sh` all go through it (the last three run it as a script; `install.sh` stops if it
+cannot map the version).
 
 ### The upgrade floor
 

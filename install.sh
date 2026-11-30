@@ -482,14 +482,18 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_SLOT_UNITS="${BOXMUNGE_ROOT}/env-activ
 # previous release, so the version being installed is the bundle's, and the
 # shim's apply records it.
 # ---------------------------------------------------------------------------
+# Both sources give PEP 440 (0.12.0rc1); config/version and the shim want
+# semver (0.12.0-rc.1), which the bundle's release_version.py maps. A version
+# it cannot map stops the install, saying why: without config/version every
+# later upgrade-shim call refuses.
 INSTALLED_VERSION="$(if [[ "${FROM_UPGRADE_SHIM}" -eq 1 ]]; then
-        sed -n 's/^version = "\(.*\)"$/\1/p' "${SCRIPT_DIR}/pyproject.toml" | head -n 1
+        python3 -P "${SCRIPT_DIR}/src/boxmunge/release_version.py" pyproject "${SCRIPT_DIR}/pyproject.toml"
     else
-        "${BOXMUNGE_ROOT}/env-active/bin/pip" show boxmunge-server 2>/dev/null | grep '^Version:' | cut -d' ' -f2
-    fi)" || true
-INSTALLED_VERSION="${INSTALLED_VERSION:-unknown}"
+        python3 -P "${SCRIPT_DIR}/src/boxmunge/release_version.py" semver \
+            "$("${BOXMUNGE_ROOT}/env-active/bin/pip" show boxmunge-server 2>/dev/null | { grep '^Version:' || true; } | cut -d' ' -f2)"
+    fi)" || { echo "ERROR: cannot tell which boxmunge release is installed (see above); config/version is not written. Reinstall from a release's boxmunge-install.sh" >&2; exit 1; }
 
-if [[ "${INSTALLED_VERSION}" != "unknown" && "${FROM_UPGRADE_SHIM}" -eq 0 ]]; then
+if [[ "${FROM_UPGRADE_SHIM}" -eq 0 ]]; then
     echo "${INSTALLED_VERSION}" > "${BOXMUNGE_ROOT}/config/version"
 fi
 
