@@ -27,6 +27,7 @@ PHASE_A_ACTIONS = {
     "project.logs", "oplog.query",
     "domains.list", "domain.lookup", "project.tls_log",
     "security.summary", "security.project",
+    "supply_chain.summary", "supply_chain.project",
     "backups.list", "jobs.list", "job.get", "job.events",
 }
 RELEASE_ACTIONS = {
@@ -128,6 +129,7 @@ def _sweep_calls(paths) -> list[tuple[str, dict]]:
         ("domains.list", {}), ("domain.lookup", {"domain": "shop.example.test"}),
         ("project.tls_log", {"project": "shop"}),
         ("security.summary", {}), ("security.project", {"project": "billing"}),
+        ("supply_chain.summary", {}), ("supply_chain.project", {"project": "shop"}),
         ("backups.list", {"project": "shop"}),
         ("jobs.list", {}), ("job.get", {"id": job_id}), ("job.events", {"id": job_id}),
     ]

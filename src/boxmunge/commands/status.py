@@ -21,6 +21,7 @@ from boxmunge.manifest import ManifestError
 from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dir_names
 from boxmunge.pause import awaiting_deploy, is_paused, pause_incomplete
 from boxmunge.state import StateError, read_state
+from boxmunge.supply_chain.views import project_view, tier_counts, tier_line
 
 
 def _short_ts(raw: str) -> str:
@@ -58,6 +59,8 @@ class StatusSnapshot:
     as stored or None when absent, "quarantine", "patched" (the project runs
     images autofix patched: cve.autofix_view.patched_summary), "autofixing"
     (a patch is in progress) and "error" are None unless they apply.
+    "supply_chain" counts a deployed project's services by protection tier
+    (supply_chain.views); None for a row that is not one.
     display_rows() turns them into what `status` prints.
     """
 
@@ -69,10 +72,11 @@ class StatusSnapshot:
 def _row(name: str, state: str, *, last_check: str | None = None,
          deployed_at: str | None = None, quarantine: dict[str, str] | None = None,
          patched: dict[str, Any] | None = None, autofixing: dict[str, Any] | None = None,
+         supply_chain: dict[str, int] | None = None,
          error: str | None = None) -> dict[str, Any]:
     return {"project": name, "state": state, "last_check": last_check,
             "deployed_at": deployed_at, "quarantine": quarantine, "patched": patched,
-            "autofixing": autofixing, "error": error}
+            "autofixing": autofixing, "supply_chain": supply_chain, "error": error}
 
 
 def collect_status(paths: BoxPaths) -> StatusSnapshot:
@@ -121,6 +125,7 @@ def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "raw_status": "pre-registered" if state == "pre_registered" else state,
             "patched": row["patched"],
             "autofixing": row["autofixing"],
+            "supply_chain": row["supply_chain"],
         }
         if row["quarantine"] is not None:
             item.update(row["quarantine"])
@@ -161,8 +166,10 @@ def run_status(paths: BoxPaths, as_json: bool = False) -> int:
 def _project_row(name: str, paths: BoxPaths) -> dict[str, Any]:
     """Build one deployed project's dashboard row from its state files."""
     deploy = read_state(paths.project_deploy_state(name))
-    autofix = {"patched": patched_summary(read_records(paths, name)),
-               "autofixing": autofixing_summary(read_autofixing(paths, name))}
+    facts = {"patched": patched_summary(read_records(paths, name)),
+             "autofixing": autofixing_summary(read_autofixing(paths, name)),
+             "supply_chain": tier_counts(
+                 [project_view(paths, name, datetime.now(timezone.utc))])}
     deployed_at = deploy.get("deployed_at")
     # Quarantine takes precedence over pause if both markers exist
     # (mirrors lifecycle.is_blocked ordering — the security action is
@@ -175,18 +182,18 @@ def _project_row(name: str, paths: BoxPaths) -> dict[str, Any]:
             "severity": qstate["effective_severity"] or qstate["severity"],
             "explanation": qstate["explanation"],
             "quarantined_at": qstate["quarantined_at"],
-        }, **autofix)
+        }, **facts)
     if is_paused(name, paths):
         state = ("pause_incomplete" if pause_incomplete(name, paths) else
                  "awaiting_deploy" if awaiting_deploy(name, paths) else "paused")
-        return _row(name, state, deployed_at=deployed_at, **autofix)
+        return _row(name, state, deployed_at=deployed_at, **facts)
     health = read_state(paths.project_health_state(name))
     state = health.get("status", "unknown")
     if state not in HEALTH_STATES:
         raise StateError(f"Health state {paths.project_health_state(name)} has the status "
                          f"{state!r}; boxmunge writes one of {', '.join(HEALTH_STATES)}")
     return _row(name, state, last_check=health.get("last_check"), deployed_at=deployed_at,
-                **autofix)
+                **facts)
 
 
 def _print_table(rows: list[dict[str, Any]]) -> None:
@@ -200,19 +207,21 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
         f"{'PROJECT':<{col_project}} "
         f"{'STATUS':<{col_status}} "
         f"{'LAST CHECK (UTC)':<{col_ts}} "
-        f"{'DEPLOYED (UTC)':<{col_ts}}"
+        f"{'DEPLOYED (UTC)':<{col_ts}} "
+        f"SUPPLY CHAIN"
     )
     print(header)
     print(
         f"{'-'*col_project} {'-'*col_status} "
-        f"{'-'*col_ts} {'-'*col_ts}"
+        f"{'-'*col_ts} {'-'*col_ts} {'-'*12}"
     )
     for row in rows:
         print(
             f"{row['project']:<{col_project}} "
             f"{row['status']:<{col_status}} "
             f"{_short_ts(row['last_check']):<{col_ts}} "
-            f"{_short_ts(row['deployed_at']):<{col_ts}}"
+            f"{_short_ts(row['deployed_at']):<{col_ts}} "
+            f"{tier_line(row['supply_chain']) if row['supply_chain'] else '-'}"
         )
 
     # Rationale block — a quarantine without its CVE rationale is

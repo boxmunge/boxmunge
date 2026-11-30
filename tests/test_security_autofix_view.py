@@ -10,7 +10,8 @@ from tests.autofix_helpers import PATCHED_AT, patch_record
 MANIFEST = {"project": "shop", "schema_version": 3, "services": {
     "web": {"port": 8080}, "worker": {"internal": True}}}
 VIEW = dict(posture="balanced", dangerously_disable_quarantine=False, quarantined=False,
-            quarantine_state=None, scan_state=None, active_suppressions=(), users={})
+            quarantine_state=None, scan_state=None, active_suppressions=(), users={},
+            supply_chain={"target": "shop", "services": []})
 RECORDS = (patch_record("shop", "web"), patch_record(
     "shop", "worker", cves=("CVE-2026-3",),
     packages=(("openssl", "3.0.1-1", "3.0.2-1"), ("zlib", "1.3-1", "1.3-2"))))

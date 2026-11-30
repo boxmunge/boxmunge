@@ -52,6 +52,8 @@ from boxmunge.run_as import RunAsError, read_users
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import read_registry
 from boxmunge.state import StateError
+from boxmunge.config import ConfigError
+from boxmunge.supply_chain.views import project_view
 
 
 USAGE = """\
@@ -108,6 +110,7 @@ class ProjectSecurity:
     users: dict
     patches: tuple[PatchRecord, ...]
     autofixing: AutofixingMarker | None
+    supply_chain: dict
 
 
 def load_project_security(project: str, paths: BoxPaths) -> ProjectSecurity:
@@ -138,6 +141,10 @@ def load_project_security(project: str, paths: BoxPaths) -> ProjectSecurity:
         users = read_users(paths, project)
     except RunAsError as e:
         raise SecurityViewError(str(e)) from e
+    try:
+        supply_chain = project_view(paths, project, datetime.now(timezone.utc))
+    except (ConfigError, ManifestError, StateError) as e:
+        raise SecurityViewError(str(e)) from e
     today = datetime.now(timezone.utc).date()
     return ProjectSecurity(
         manifest=manifest,
@@ -151,6 +158,7 @@ def load_project_security(project: str, paths: BoxPaths) -> ProjectSecurity:
         users=users,
         patches=patches,
         autofixing=autofixing,
+        supply_chain=supply_chain,
     )
 
 
@@ -172,6 +180,7 @@ def _per_project_view(project: str, as_json: bool, paths: BoxPaths) -> int:
         users=view.users,
         patches=view.patches,
         autofixing=view.autofixing,
+        supply_chain=view.supply_chain,
     ))
     return 0
 

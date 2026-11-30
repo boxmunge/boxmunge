@@ -8,7 +8,7 @@ the formatters are easy to unit-test.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from boxmunge.cve.autofix_record import AutofixingMarker, PatchRecord
@@ -20,6 +20,7 @@ from boxmunge.security_overlay import (
     resolve_security,
     services_with_off_profile,
 )
+from boxmunge.supply_chain.views import target_lines
 from boxmunge.writable import describe_state, writable_json
 
 
@@ -138,6 +139,7 @@ def format_project_text(
     users: dict[str, Any],
     patches: tuple[PatchRecord, ...],
     autofixing: AutofixingMarker | None,
+    supply_chain: dict[str, Any],
 ) -> str:
     """Render the per-project text view.
 
@@ -183,6 +185,10 @@ def format_project_text(
         lines.append("")
 
     lines += user_lines(manifest, users)
+
+    lines.append("Supply chain (protection tier, approved digest):")
+    lines += target_lines(supply_chain, datetime.now(timezone.utc))
+    lines.append("")
 
     # CVE section ---------------------------------------------------------
     lines.append("CVE state:")
@@ -255,6 +261,7 @@ def format_project_json(
     users: dict[str, Any],
     patches: tuple[PatchRecord, ...],
     autofixing: AutofixingMarker | None,
+    supply_chain: dict[str, Any],
 ) -> str:
     """Render the per-project JSON view.
 
@@ -283,6 +290,8 @@ def format_project_json(
 
     payload["users"] = {svc: {"user": u.user, "source": u.source, "image_user": u.image_user}
                         for svc, u in sorted(users.items())} or None
+
+    payload["supply_chain"] = supply_chain["services"]
 
     findings_payload: list[dict[str, Any]] = []
     if scan_state is not None:

@@ -152,7 +152,9 @@ def test_it_stays_paused_for_everything_but_a_deploy(paths, capsys) -> None:
     from boxmunge.commands.check_all import _check_one
     from boxmunge.health_checks.projects import check_lifecycle_blocked
     from boxmunge.commands.status import collect_status, display_rows
+    from tests.host_config_helpers import write_host_config
     _paused_v1(paths)
+    write_host_config(paths)
     assert _resume(paths, no_start=True) == 0
     block = is_blocked("myapp", paths)
     # Timers (health, backups, container updates, upgrade restarts) skip a

@@ -80,6 +80,8 @@ def test_a_stored_timestamp_that_is_not_one_is_an_error_row(fixture_paths) -> No
 
 
 def test_status_get_keeps_serving_with_one_corrupt_project(paths) -> None:
+    from tests.host_config_helpers import write_host_config
+    write_host_config(paths)
     for name in ("good", "bad"):
         (paths.projects / name).mkdir()
         (paths.projects / name / "manifest.yml").write_text(

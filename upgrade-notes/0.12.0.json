@@ -234,6 +234,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-protection-tiers",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Every service shows a protection tier in status and security <project>",
+   "change": "Each service now has a derived protection tier: verified (its approved digest is signed), pinned (the digest changes only by a decision: a pin, a digest in compose.yml, or container updates off), cooldown (a new digest waits out the first-seen cooldown), built (built on the box, or patched by autofix; its bases show their own tiers) or untrusted (not yet identified, digest drift, a skipped cooldown or accepted drift, or cooldown_hours: 0). 'status' adds a SUPPLY CHAIN column and a supply_chain key in --json with the count per tier; 'security <project>' adds a Supply chain block per service, and its --json a supply_chain list. Until the next deploy or container-update records a service's digest, it shows as untrusted: not yet identified. 'status' and 'security <project>' now read boxmunge.yml for the cooldown and container-update settings, and name it in an ERROR line when it cannot be read.",
+   "verify": "Run 'status': each project row has a SUPPLY CHAIN count. After a deploy, 'security <project>' shows a tier other than untrusted for each registry service.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

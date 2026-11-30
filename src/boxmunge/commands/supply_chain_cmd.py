@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+"""boxmunge supply-chain: each service's protection tier, approved digest
+and soak state.
+
+    boxmunge supply-chain [--json]              Caddy and every project
+    boxmunge supply-chain <project> [--json]    One project
+
+`--json` prints the supply_chain.summary / supply_chain.project action
+result. The decision verbs (approve, pin, ...) join this dispatcher with
+commands.supply_chain_decide.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timezone
+
+from boxmunge.commands.argv import parse_args
+from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
+from boxmunge.paths import BoxPaths, validate_project_name
+from boxmunge.supply_chain.views import fleet_view, format_text, project_view
+
+USAGE = """\
+Usage:
+  boxmunge supply-chain [--json]              Every service's protection tier (Caddy and
+                                              every project)
+  boxmunge supply-chain <project> [--json]    One project's services
+"""
+
+
+def _print(view: dict, targets: list[dict], as_json: bool, now: datetime) -> None:
+    print(json.dumps(view, indent=2, sort_keys=True) if as_json else format_text(targets, now))
+
+
+def run_view(paths: BoxPaths, project: str | None, as_json: bool) -> int:
+    now = datetime.now(timezone.utc)
+    if project is not None:
+        try:
+            validate_project_name(project)
+            if not paths.project_manifest(project).exists():
+                print(f"ERROR: project {project!r} is not deployed (no "
+                      f"{paths.project_manifest(project)})", file=sys.stderr)
+                return 1
+            view = project_view(paths, project, now)
+        except PROJECT_INPUT_ERRORS as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        _print(view, [view], as_json, now)
+        return 0
+    try:
+        view = fleet_view(paths, now)
+    except PROJECT_INPUT_ERRORS as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    _print(view, view["targets"], as_json, now)
+    for item in view["unreadable"]:
+        report_project_failure("supply-chain", item["target"] or "registry",
+                               RuntimeError(item["error"]), paths)
+    return 1 if view["unreadable"] else 0
+
+
+def cmd_supply_chain(args: list[str]) -> None:
+    if args and args[0] in ("-h", "--help"):
+        print(USAGE)
+        sys.exit(0)
+    parsed = parse_args("supply-chain", args, flags={"--json"}, max_positional=1)
+    project = parsed.positional[0] if parsed.positional else None
+    sys.exit(run_view(BoxPaths(), project, parsed.has("--json")))

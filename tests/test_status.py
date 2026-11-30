@@ -7,6 +7,7 @@ import yaml
 from boxmunge.commands.status import run_status
 from boxmunge.pause import write_paused_state
 from boxmunge.paths import BoxPaths
+from tests.host_config_helpers import write_host_config
 
 
 def _setup(tmp_path: Path) -> BoxPaths:
@@ -18,6 +19,7 @@ def _setup(tmp_path: Path) -> BoxPaths:
         "source": "bundle", "hosts": ["myapp.test"],
         "services": {"web": {"port": 8080, "routes": [{"path": "/"}]}},
     }))
+    write_host_config(paths)
     return paths
 
 

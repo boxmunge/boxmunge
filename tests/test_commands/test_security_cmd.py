@@ -13,6 +13,7 @@ from boxmunge.cve.alerting import Transitions
 from boxmunge.commands.security_suppress_targets import utc_today
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION
 from tests.deploy_helpers import mark_deployed
+from tests.host_config_helpers import write_host_config
 
 # Suppressions created through the CLI are capped at 90 days (B-15),
 # counted from the UTC date the command uses.
@@ -41,6 +42,7 @@ def project_with_default(tmp_path, monkeypatch):
     (proj / "manifest.yml").write_text(yaml.safe_dump(manifest))
     # Register the project so the fleet path knows about it.
     (paths.state / "projects.txt").write_text("demo\n")
+    write_host_config(paths)
     monkeypatch.setattr("boxmunge.commands.security_cmd._paths", lambda: paths)
     return paths
 
@@ -161,6 +163,7 @@ def _make_paths(tmp_path):
     paths.projects.mkdir(parents=True, exist_ok=True)
     paths.state.mkdir(parents=True, exist_ok=True)
     paths.deploy_state.mkdir(parents=True, exist_ok=True)
+    write_host_config(paths)
     return paths
 
 
