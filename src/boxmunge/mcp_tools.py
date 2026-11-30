@@ -68,14 +68,13 @@ def _with_dns_pending(given: bool, run: Callable[[], int]) -> Callable[[], int]:
     return call
 
 
-def _tool_prod_deploy(project: str, ref: str | None = None,
-                      no_snapshot: bool = False, dry_run: bool = False,
+def _tool_prod_deploy(project: str, ref: str | None = None, dry_run: bool = False,
                       no_pull: bool = False, redeploy: bool = False,
                       dns_pending: bool = False) -> dict:
     from boxmunge.commands.deploy import run_deploy
     paths = _get_paths()
     return capture_tool_call(_with_dns_pending(dns_pending, lambda: run_deploy(
-        project, paths, ref=ref, no_snapshot=no_snapshot, dry_run=dry_run,
+        project, paths, ref=ref, no_snapshot=False, dry_run=dry_run,
         pull=not no_pull, redeploy=redeploy)))
 
 

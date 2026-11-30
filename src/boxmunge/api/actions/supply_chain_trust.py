@@ -2,7 +2,9 @@
 """Publisher trust: supply_chain.trust and untrust for one project, and
 trust_host and untrust_host for the whole box (supply_chain.trust).
 
-supply_chain.trust is govern, and an agent may make it (spec decision 7):
+supply_chain.trust is govern, and an agent (the MCP principal; over the
+deploy shell an agent holding the deploy key is the operator) may make it
+(spec decision 7):
 a trusted publisher's signed digests skip the cooldown, so it widens
 what reaches the box unattended, and it needs a written `attestation`
 (40-2000 characters) of what was checked and where, the identity, and a
