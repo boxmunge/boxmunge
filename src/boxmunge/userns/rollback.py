@@ -220,7 +220,9 @@ def _refuse(j: Journal | None) -> Journal:
 
 
 def _reverse(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerControl,
-             rb_images: Path, save: Save) -> None:
+             rb_images: Path, save: Save) -> tuple[Inventory, dict[str, str]]:
+    """Back onto the old store; the rollback inventory and the bring-up's
+    results."""
     rinv, finv = Inventory.from_json(j.rollback_inventory), Inventory.from_json(j.inventory)
     old_root = Path(finv.root)
     new_root = old_root / f"{j.offset}.{j.offset}"
@@ -258,11 +260,10 @@ def _reverse(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCo
         _leftovers(paths, j, save)
         j.phase = "rb-rebuilt"
         save()
-    pull_left_down(paths, left_down(paths, rinv),
-                   bring_up(paths, rinv, j, save, component=COMPONENT, prefix="rb-project"),
-                   j, save, project_prefix="rb-project", prefix="rb-image")
+    results = bring_up(paths, rinv, j, save, component=COMPONENT, prefix="rb-project")
     if new_root.is_dir() and not new_root.is_symlink():
         remove_docker_tree(new_root)
+    return rinv, results
 
 
 def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
@@ -284,10 +285,14 @@ def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
             j.failed = None
             if aborting:
                 return _abort(paths, j, daemon, timers, images_dir, save)
-            _reverse(paths, j, daemon, timers, images_dir / "rollback", save)
+            rinv, results = _reverse(paths, j, daemon, timers, images_dir / "rollback", save)
             remove_tars(images_dir)
             timers.restore(j.timers)
             clear_marker(paths)
+            # After the timers and the marker: a slow registry keeps no
+            # backup off and refuses no project command. Still under the locks.
+            pull_left_down(paths, left_down(paths, rinv), results, j, save,
+                           project_prefix="rb-project", prefix="rb-image")
             j.phase = "rolled-back"
             save()
         except BaseException as e:

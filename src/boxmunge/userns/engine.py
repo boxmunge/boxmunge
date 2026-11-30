@@ -279,12 +279,14 @@ def migrate(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
                     raise
             if not j.reached("rebuilt"):
                 _rebuild(paths, j, inv, images_dir, save)
-            results = pull_left_down(paths, left_down(paths, inv),
-                                     bring_up(paths, inv, j, save, component=COMPONENT),
-                                     j, save, project_prefix="project")
+            results = bring_up(paths, inv, j, save, component=COMPONENT)
             timers.restore(j.timers)
             stopped = False
             clear_marker(paths)
+            # After the timers and the marker: a slow registry keeps no
+            # backup off and refuses no project command. Still under the locks.
+            results = pull_left_down(paths, left_down(paths, inv), results, j, save,
+                                     project_prefix="project")
             j.phase, j.failed = "applied", None
             j.applied_at = datetime.now(timezone.utc).isoformat()
             save()

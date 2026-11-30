@@ -308,3 +308,39 @@ def test_projects_left_down_are_pulled_after_the_bring_up_and_fail_alone(approve
     assert "rate limited by docker.io" in results["held"]
     assert j.items["project:held"] == results["held"]
     assert "ERROR: held: left quarantined" in capsys.readouterr().err
+
+
+def _order(fn, wanted: tuple[str, ...]) -> list[str]:
+    import ast
+    import inspect
+    calls = sorted((n for n in ast.walk(ast.parse(inspect.getsource(fn)))
+                    if isinstance(n, ast.Call)), key=lambda n: (n.lineno, n.col_offset))
+    names = [n.func.id if isinstance(n.func, ast.Name) else
+             n.func.attr if isinstance(n.func, ast.Attribute) else "" for n in calls]
+    return [n for n in names if n in wanted]
+
+
+def test_held_projects_are_pulled_after_the_timers_and_the_marker_under_the_locks() -> None:
+    """A slow registry must not keep backups and timers off, nor refuse
+    every project command: pull_left_down runs after the bring-up, the
+    timers' restore and the marker's clear, inside the project locks."""
+    import ast
+    import inspect
+    import textwrap
+
+    from boxmunge.userns import engine, rollback
+    wanted = ("project_locks", "bring_up", "_reverse", "restore", "clear_marker",
+              "pull_left_down")
+    assert _order(engine.migrate, wanted) == ["project_locks", "bring_up", "restore",
+                                              "clear_marker", "pull_left_down"]
+    assert _order(rollback.rollback, wanted) == ["project_locks", "_reverse", "restore",
+                                                 "clear_marker", "pull_left_down"]
+    assert _order(rollback._reverse, wanted)[-1] == "bring_up"
+    for fn in (engine.migrate, rollback.rollback):
+        locks = [w for w in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(fn))))
+                 if isinstance(w, ast.With) and any(
+                     isinstance(i.context_expr, ast.Call)
+                     and getattr(i.context_expr.func, "id", "") == "project_locks"
+                     for i in w.items)]
+        assert [n for w in locks for n in ast.walk(w) if isinstance(n, ast.Call)
+                and getattr(n.func, "id", "") == "pull_left_down"]
