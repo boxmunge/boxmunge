@@ -6,6 +6,7 @@ a verification that passes when it should fail is the worst outcome here.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -47,22 +48,9 @@ class FakeRun:
         return subprocess.CompletedProcess(args, self.returncode, self.stdout, self.stderr)
 
 
-@pytest.fixture
-def tuf_root(tmp_path) -> Path:
-    root = tmp_path / "tuf"
-    root.mkdir()
-    return root
-
-
 def _verify(repository, digest, identity, **kw):
-    kw.setdefault("tuf_root", _verify.tuf_root)
     kw.setdefault("docker_config", None)
     return verify_image(repository, digest, identity, **kw)
-
-
-@pytest.fixture(autouse=True)
-def _default_tuf_root(tuf_root):
-    _verify.tuf_root = tuf_root
 
 
 @pytest.fixture
@@ -104,20 +92,46 @@ _PARENT_ENV = {
 }
 
 
-def test_child_env_is_exactly_the_allowlist(fake_run, monkeypatch, tuf_root):
+class HomeSpy(FakeRun):
+    """Records, while cosign "runs", what its HOME holds and its mode."""
+
+    def __call__(self, args, **kwargs):
+        home = Path(kwargs["env"]["HOME"])
+        self.home = (home, home.is_dir(), list(home.iterdir()), home.stat().st_mode & 0o777)
+        return super().__call__(args, **kwargs)
+
+
+def test_child_env_is_exactly_the_allowlist(monkeypatch):
     for key, value in _PARENT_ENV.items():
         monkeypatch.setenv(key, value)
     for key in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"):
         monkeypatch.delenv(key, raising=False)
-    fake = fake_run()
+    fake = HomeSpy()
+    monkeypatch.setattr(verify.subprocess, "run", fake)
     _verify(REPO, DIGEST, IDENTITY)
     env = fake.calls[0][1]["env"]
-    assert env == {"PATH": "/usr/local/bin:/usr/bin:/bin",
-                   "TUF_ROOT": str(tuf_root), "HOME": str(tuf_root)}
+    home, existed, contents, mode = fake.home
+    assert env == {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home),
+                   "SIGSTORE_NO_CACHE": "true"}
+    assert "TUF_ROOT" not in env
+    # A fresh, empty 0700 HOME for this verify only, deleted after it.
+    assert existed and contents == [] and mode == 0o700
+    assert not home.exists()
 
 
-def test_docker_config_and_proxies_are_passed_only_as_given(fake_run, monkeypatch, tuf_root,
-                                                             tmp_path):
+def test_each_verify_gets_its_own_home_deleted_even_on_failure(monkeypatch):
+    fake = HomeSpy(returncode=1, stderr="boom")
+    monkeypatch.setattr(verify.subprocess, "run", fake)
+    with pytest.raises(VerifyError):
+        _verify(REPO, DIGEST, IDENTITY)
+    first = fake.home[0]
+    assert not first.exists()
+    fake.returncode = 0
+    _verify(REPO, DIGEST, IDENTITY)
+    assert fake.home[0] != first and not fake.home[0].exists()
+
+
+def test_docker_config_and_proxies_are_passed_only_as_given(monkeypatch, tmp_path):
     for key, value in _PARENT_ENV.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.com:3128")
@@ -125,26 +139,52 @@ def test_docker_config_and_proxies_are_passed_only_as_given(fake_run, monkeypatc
     monkeypatch.delenv("HTTP_PROXY", raising=False)
     docker_config = tmp_path / "docker"
     docker_config.mkdir()
-    fake = fake_run()
+    fake = HomeSpy()
+    monkeypatch.setattr(verify.subprocess, "run", fake)
     _verify(REPO, DIGEST, IDENTITY, docker_config=docker_config)
     env = fake.calls[0][1]["env"]
-    assert env == {"PATH": "/usr/local/bin:/usr/bin:/bin", "TUF_ROOT": str(tuf_root),
-                   "HOME": str(tuf_root), "DOCKER_CONFIG": str(docker_config),
+    assert env == {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(fake.home[0]),
+                   "SIGSTORE_NO_CACHE": "true", "DOCKER_CONFIG": str(docker_config),
                    "HTTPS_PROXY": "http://proxy.example.com:3128", "no_proxy": "localhost"}
 
 
-def test_tuf_root_and_docker_config_are_required_keywords():
+def test_docker_config_is_a_required_keyword_and_tuf_root_is_gone():
     with pytest.raises(TypeError):
         verify_image(REPO, DIGEST, IDENTITY)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        verify_image(REPO, DIGEST, IDENTITY, docker_config=None,  # type: ignore[call-arg]
+                     tuf_root=Path("/x"))
 
 
-@pytest.mark.parametrize("bad", ["relative/tuf", "missing"])
-def test_tuf_root_must_be_an_existing_absolute_directory(fake_run, tmp_path, bad):
-    fake = fake_run()
-    root = Path(bad) if bad.startswith("relative") else tmp_path / "missing"
-    with pytest.raises(VerifyError, match="TUF root"):
-        _verify(REPO, DIGEST, IDENTITY, tuf_root=root)
-    assert fake.calls == []
+def test_tuf_cdn_outage_is_an_error_naming_the_host(fake_run):
+    """cosign v2.4.1 with SIGSTORE_NO_CACHE and the CDN unreachable (the
+    Task 19 spike's output): an error that names tuf-repo-cdn.sigstore.dev."""
+    stderr = ("Error: getting Rekor public keys: updating local metadata and targets: error "
+              "updating to TUF remote mirror: tuf: failed to download 10.root.json: Get "
+              "\"https://tuf-repo-cdn.sigstore.dev/10.root.json\": proxyconnect tcp: dial tcp "
+              "127.0.0.1:9: connect: connection refused\nmain.go:74: error during command "
+              "execution")
+    fake_run(returncode=1, stdout="", stderr=stderr)
+    with pytest.raises(VerifyError) as exc:
+        _verify(REPO, DIGEST, IDENTITY)
+    first = str(exc.value).splitlines()[0]
+    assert "could not reach the sigstore TUF repository (tuf-repo-cdn.sigstore.dev)" in first
+    assert "SECURITY.md#verified" in str(exc.value)
+
+
+def test_pinned_cosign_is_v2_because_v3_degrades_under_no_cache():
+    """Guard: cosign v3 with SIGSTORE_NO_CACHE logs "Could not fetch
+    trusted_root.json from the TUF repository. Continuing with individual
+    targets" and carries on (Task 19 spike, v3.1.4). verify.py's
+    no-cache design and its TUF-outage detection were judged on v2 only:
+    revisit both before moving the pin to v3."""
+    script = (Path(__file__).resolve().parents[2] / "bootstrap" / "cosign.sh").read_text()
+    pinned = re.search(r'^COSIGN_VERSION="v(\d+)\.\d+\.\d+"$', script, re.MULTILINE)
+    assert pinned is not None, "bootstrap/cosign.sh no longer sets COSIGN_VERSION"
+    assert pinned.group(1) == "2", (
+        "bootstrap/cosign.sh pins a cosign major other than 2. Under SIGSTORE_NO_CACHE cosign "
+        "v3 logs 'Could not fetch trusted_root.json from the TUF repository. Continuing with "
+        "individual targets': revisit supply_chain/verify.py first")
 
 
 def test_docker_config_must_be_an_existing_absolute_directory(fake_run, tmp_path):

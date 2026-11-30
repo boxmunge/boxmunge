@@ -245,6 +245,8 @@ NOT_DEPENDENCIES = {
     ("src/boxmunge/release_selection.py", "services/version-check/"): "a docstring reference",
     ("src/boxmunge/supply_chain/settings.py", "SECURITY.md"):
         "named in the cooldown refusal text: the on-server doc of that name",
+    ("src/boxmunge/supply_chain/verify.py", "SECURITY.md"):
+        "named in the TUF-outage error text: the on-server doc of that name",
 }
 
 
