@@ -121,3 +121,24 @@ class TestRootMadeContainerUpdates:
         monkeypatch.setattr(os, "fchown", lambda *a: pytest.fail("chowned"))
         assert reown_state_dirs(paths) == []
         assert d.is_dir()
+
+
+@pytest.mark.parametrize("kind", ["hardlink", "fifo", "subdir"])
+def test_a_non_plain_entry_is_left_and_reported(tmp_path, fake_root, kind):
+    paths = _box(tmp_path)
+    d = paths.state / "container-updates"
+    d.mkdir()
+    entry = d / "odd"
+    if kind == "hardlink":
+        other = tmp_path / "other.json"
+        other.write_text("{}")
+        os.link(other, entry)
+    elif kind == "fifo":
+        os.mkfifo(entry)
+    else:
+        entry.mkdir()
+    ino = str(entry.lstat().st_ino)
+    [problem] = reown_state_dirs(paths)
+    assert str(entry) in problem and "not re-owned" in problem
+    assert ino not in fake_root
+    assert str(d.stat().st_ino) in fake_root

@@ -225,3 +225,13 @@ class TestStatusOpenInstall:
         self._open(paths)
         run_status(paths, as_json=True)
         assert "phase installed" in json.loads(capsys.readouterr().out)[0]["open_install"]
+
+    def test_a_first_install_open_before_its_files_shows_too(self, tmp_path, capsys):
+        from boxmunge.release_txn import open_txn
+        paths = _setup(tmp_path)
+        paths.project_dir("fresh").mkdir()
+        open_txn(paths, "fresh", source="bundle", ref="bundle-1", replaced_ref=None,
+                 staged_id=None, snapshot="")
+        run_status(paths)
+        out = capsys.readouterr().out
+        assert "fresh: an install of bundle-1 (bundle) is open at phase committed" in out

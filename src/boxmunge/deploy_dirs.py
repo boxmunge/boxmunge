@@ -126,7 +126,8 @@ def _reown_entry(dir_fd: int, path: Path, ids: tuple[int, int]) -> str | None:
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-            return (f"{path} was not re-owned for deploy: it is not a plain file "
+            return (f"{path} was not re-owned for deploy: it is a directory, a FIFO or "
+                    f"socket, or a file with another hard link, not a plain file "
                     f"(mode {oct(st.st_mode)}, {st.st_nlink} links)")
         if st.st_uid != ids[0]:
             os.fchown(fd, *ids)

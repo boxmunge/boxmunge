@@ -175,9 +175,12 @@ def _never_deployed_row(paths: BoxPaths, name: str) -> dict[str, Any]:
         return _row(name, "pre_registered")   # no slot can be kept under such a name
     except SlotError as e:
         raise StateError(f"the staged release is unreadable: {e}") from e
+    # A first install stopped before its files were in place.
+    install = open_install_reason(paths, name)
     if slot is None:
-        return _row(name, "pre_registered")
-    return _row(name, "staged", next_step=staged_next_step(name, slot.state))
+        return _row(name, "pre_registered", open_install=install)
+    return _row(name, "staged", next_step=staged_next_step(name, slot.state),
+                open_install=install)
 
 
 def staged_next_step(name: str, slot_state: str) -> str:
