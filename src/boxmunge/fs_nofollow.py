@@ -164,13 +164,18 @@ def open_resolved_nofollow(path: Path, flags: int) -> int:
 READ_LIMIT_BYTES = 64 * 1024 * 1024
 
 
-def read_bytes_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int = 1) -> bytes:
+def read_bytes_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int = 1,
+                        dir_fd: int | None = None) -> bytes:
     """A file's bytes, read without following a link (see
     open_regular_nofollow) and refused past ``limit`` bytes. The one way
     root reads a file by name in a directory deploy can write (state/,
-    a project's tree). Raises OSError; a missing file raises
-    FileNotFoundError, as Path.read_bytes does."""
-    with os.fdopen(open_regular_nofollow(path, os.O_RDONLY, links=links), "rb") as f:
+    a project's tree). With ``dir_fd``, ``path`` is a plain name in that
+    open directory (one opened by open_dir_beneath, say). Raises OSError; a
+    missing file raises FileNotFoundError, as Path.read_bytes does."""
+    if dir_fd is not None and (path.is_absolute() or len(path.parts) != 1):
+        raise ValueError(f"{path} is not a plain name in the directory it is read beneath")
+    with os.fdopen(open_regular_nofollow(path, os.O_RDONLY, links=links, dir_fd=dir_fd),
+                   "rb") as f:
         data = f.read(limit + 1)
     if len(data) > limit:
         raise OSError(f"{path} is larger than {limit} bytes; refusing to read it. "
@@ -178,10 +183,11 @@ def read_bytes_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int
     return data
 
 
-def read_text_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int = 1) -> str:
+def read_text_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int = 1,
+                       dir_fd: int | None = None) -> str:
     """read_bytes_nofollow, as UTF-8 text. Raises OSError or
     UnicodeDecodeError."""
-    return read_bytes_nofollow(path, limit=limit, links=links).decode("utf-8")
+    return read_bytes_nofollow(path, limit=limit, links=links, dir_fd=dir_fd).decode("utf-8")
 
 
 def read_text_nofollow_or_none(path: Path, *, limit: int = READ_LIMIT_BYTES,
@@ -472,3 +478,32 @@ def open_writable_dir(parent: int, name: str, path: Path, project: str) -> int:
     print(f"  NOTE: replaced the empty {path}, owned by uid {st.st_uid} (Docker creates a "
           f"missing bind source that way), with one of this user's")
     return os.open(name, _DIR_FLAGS, dir_fd=parent)
+
+
+def atomic_write_beneath(dir_fd: int, name: str, data: bytes, *, where: Path,
+                         mode: int = 0o600) -> None:
+    """Write ``name`` in the directory open at ``dir_fd`` atomically and
+    durably: a temp made O_EXCL there, renamed over ``name``, every step
+    relative to the descriptor. A link swapped in for the directory (once it
+    is open) or for the temp leads nowhere. Given to deploy when root writes
+    it, as atomic_write_bytes does. ``where`` names the directory in errors."""
+    if name in ("", ".", "..") or "/" in name:
+        raise ValueError(f"{where}: {name!r} is not a plain file name")
+    tmp = f".{name}.{os.urandom(6).hex()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                 mode, dir_fd=dir_fd)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fchmod(f.fileno(), mode)
+            fchown_deploy(f.fileno(), str(where / tmp))
+            os.fsync(f.fileno())
+        os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
+        raise
+    os.fsync(dir_fd)

@@ -155,8 +155,8 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `notify.py` | `_unconfigured_logged_recently` | `alerts-unconfigured.json` | `state/` |
 | `project_alerts.py` | `_already_alerted` | a project's alert throttle | `state/` |
 | `start_alerts.py` | `alerted_recently`, `record`, `forget` | `start-refused/<p>.json` | `state/` |
-| `container_update_targets.py` | `read_target_state` | `container-updates/<target>.json` | `state/` |
-| `health_checks/container_updates.py` | `check_container_updates` | the same, for the health check | `state/` |
+| `container_update_dir.py` | `read_record` | `container-updates/<target>.json` (`read_target_state`), beneath a descriptor of the directory | `state/` |
+| `health_checks/container_updates.py` | `check_container_updates` | the same, for the health check, beneath the same descriptor | `state/` |
 | `cve/breaker.py` | `read_held`, `alert_pending` | `cve-breaker.json` | `state/` |
 | `cve/kev.py` | `load_kev` | `kev/catalog.json` | `state/` |
 | `cve/exploited.py` | `_read_cache` | `kev/enisa.json`, `kev/vulncheck.json` | `state/` |

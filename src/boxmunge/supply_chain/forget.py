@@ -25,15 +25,21 @@ from typing import TYPE_CHECKING
 from boxmunge.supply_chain.locks import write_lock
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from boxmunge.paths import BoxPaths
+
+
+def supply_chain_files(paths: BoxPaths, project: str) -> tuple[Path, ...]:
+    """The project's decisions, ledger and in-progress update record."""
+    return (paths.supply_chain_decisions(project), paths.supply_chain_ledger(project),
+            paths.supply_chain_inflight(project))
 
 
 def forget_supply_chain(paths: BoxPaths, project: str) -> None:
     """Remove the project's ledger, decisions and in-progress update record.
     Caller holds the project lock. Raises OSError for a removal that fails."""
-    files = (paths.supply_chain_decisions(project), paths.supply_chain_ledger(project),
-             paths.supply_chain_inflight(project))
-    if not any(os.path.lexists(f) for f in files):
+    if not any(os.path.lexists(f) for f in supply_chain_files(paths, project)):
         return
     with write_lock(paths.supply_chain_govern(project)):
         paths.supply_chain_decisions(project).unlink(missing_ok=True)

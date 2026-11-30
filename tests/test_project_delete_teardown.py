@@ -249,3 +249,64 @@ class TestKeptVolumes:
         monkeypatch.setattr("boxmunge.docker_containers.project_volumes", boom)
         assert _delete(box, MagicMock()) == 0
         assert "could not list the project's Docker volumes" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(__import__("os").getuid() == 0, reason="root can write a 0555 directory")
+class TestUnremovableState:
+    """Smoke: a root-made state/container-updates (0.11's root timer) let
+    project-delete stop the containers and then crash on the project's entry
+    there, leaving it half-deleted. It now refuses before anything changes."""
+
+    def _lock_dir(self, box):
+        d = box.container_update_state
+        d.chmod(0o555)
+        return d
+
+    def test_refuses_before_the_teardown_and_names_the_fix(self, box, capsys):
+        d = self._lock_dir(box)
+        down = MagicMock()
+        try:
+            assert _delete(box, down) == 1
+        finally:
+            d.chmod(0o755)
+        down.assert_not_called()
+        assert all(f.exists() for f in _state_files(box))
+        assert is_registered(NAME, box) and box.project_dir(NAME).exists()
+        err = capsys.readouterr().err
+        entry = box.container_update_target_state(NAME)
+        assert str(entry) in err and "Nothing was deleted" in err
+        assert f"sudo rm {entry}" in err
+        assert f"sudo chown -R deploy:deploy {d}" in err
+        assert "Traceback" not in err
+
+    def test_a_late_failure_is_reported_not_raised(self, box, monkeypatch, capsys):
+        from boxmunge.commands import project_delete_cmd as pd
+
+        def boom(paths, name):
+            raise PermissionError(13, "Permission denied", str(paths.state / "x.json"))
+        monkeypatch.setattr(pd, "remove_project_state", boom)
+        assert _delete(box, MagicMock()) == 1
+        err = capsys.readouterr().err
+        assert "Permission denied" in err and "project-delete" in err
+        assert is_registered(NAME, box) and box.project_dir(NAME).exists()
+
+
+@pytest.mark.skipif(__import__("os").getuid() == 0, reason="root can write a 0555 directory")
+def test_unwritable_supply_chain_locks_refuse_before_the_teardown(box, capsys):
+    """forget_supply_chain takes locks under state/supply-chain/locks: one it
+    cannot make there would fail the delete after the containers are down."""
+    record = box.supply_chain_ledger(NAME)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text("{}")
+    locks = box.supply_chain_govern(NAME).parent
+    locks.mkdir(parents=True, exist_ok=True)
+    locks.chmod(0o555)
+    down = MagicMock()
+    try:
+        assert _delete(box, down) == 1
+    finally:
+        locks.chmod(0o755)
+    down.assert_not_called()
+    err = capsys.readouterr().err
+    assert str(locks) in err and "sudo chown -R deploy:deploy" in err
+    assert record.exists() and is_registered(NAME, box)

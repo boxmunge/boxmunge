@@ -193,3 +193,45 @@ class TestStatusSupplyChainIsolation:
         row = next(line for line in capsys.readouterr().out.splitlines()
                    if line.startswith("myapp"))
         assert row.rstrip().endswith("1/1 untrusted")
+
+
+class TestStatusOpenInstall:
+    """Smoke: a deploy the CVE guard refused leaves its install open at
+    `installed`; every production start, and the nightly base judging, wait
+    for it, so status says so instead of showing the project as OK."""
+
+    def _open(self, paths: BoxPaths) -> None:
+        from boxmunge.release_txn import advance, open_txn
+        txn = open_txn(paths, "myapp", source="bundle", ref="bundle-2", replaced_ref=None,
+                       staged_id=None, snapshot="")
+        txn = advance(paths, "myapp", txn, "previous_kept")
+        advance(paths, "myapp", txn, "installed")
+
+    def test_names_the_install_and_the_ways_out(self, tmp_path, capsys):
+        paths = _setup(tmp_path)
+        paths.project_health_state("myapp").write_text(json.dumps(
+            {"status": "ok", "last_check": "2026-05-05T00:00:00Z"}))
+        self._open(paths)
+        run_status(paths)
+        out = capsys.readouterr().out
+        assert "Open installs (production starts of these wait for them):" in out
+        assert "myapp: an install of bundle-2 (bundle) is open at phase installed" in out
+        assert "--abandon" in out
+
+    def test_json_carries_it_and_none_without_one(self, tmp_path, capsys):
+        paths = _setup(tmp_path)
+        run_status(paths, as_json=True)
+        assert json.loads(capsys.readouterr().out)[0]["open_install"] is None
+        self._open(paths)
+        run_status(paths, as_json=True)
+        assert "phase installed" in json.loads(capsys.readouterr().out)[0]["open_install"]
+
+    def test_a_first_install_open_before_its_files_shows_too(self, tmp_path, capsys):
+        from boxmunge.release_txn import open_txn
+        paths = _setup(tmp_path)
+        paths.project_dir("fresh").mkdir()
+        open_txn(paths, "fresh", source="bundle", ref="bundle-1", replaced_ref=None,
+                 staged_id=None, snapshot="")
+        run_status(paths)
+        out = capsys.readouterr().out
+        assert "fresh: an install of bundle-1 (bundle) is open at phase committed" in out

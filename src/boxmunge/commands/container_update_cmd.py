@@ -21,7 +21,9 @@ from boxmunge.container_update import (
 )
 from boxmunge.container_update_targets import UpdateTarget, build_targets
 from boxmunge.fileutil import LockError, project_lock
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.container_update_dir import (
+    StateDirError, check_run_lock, open_run_lock, open_state_dir,
+)
 from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.notify import notify
@@ -272,11 +274,20 @@ def run_container_update(
         return 1
     nightly_until = None if dry_run else window_end()
     # Step 0: Lock
-    paths.container_update_state.mkdir(parents=True, exist_ok=True)
-    # state/ is deploy-writable: open("w") would follow a planted symlink and
-    # truncate its target as root. Same lock file and mode as before.
-    lock_file = os.fdopen(open_regular_nofollow(
-        paths.container_update_lock, os.O_WRONLY | os.O_CREAT, 0o644), "w")
+    # state/ and the directory are deploy's: both are reached through a
+    # descriptor that refused a link, never by path (container_update_dir).
+    try:
+        dir_fd = open_state_dir(paths, create=True)
+        assert dir_fd is not None
+        try:
+            lock_file = os.fdopen(open_run_lock(dir_fd), "w")
+        except BaseException:
+            os.close(dir_fd)
+            raise
+    except OSError as e:
+        print(f"ERROR: container-update cannot take its lock: {e}", file=sys.stderr)
+        log_error("container-update", f"Cannot take the run lock: {e}", paths)
+        return 1
     try:
         try:
             fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -288,6 +299,12 @@ def run_container_update(
             if nightly_until is not None:
                 nightly_digest(paths, [], (), only=only, until=nightly_until)
             return 0
+        try:
+            check_run_lock(dir_fd, lock_file.fileno(), paths)
+        except StateDirError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            log_error("container-update", str(e), paths)
+            return 1
 
         # Step 1: Probation gate (unless --force)
         if not force and paths.probation.exists():
@@ -317,6 +334,7 @@ def run_container_update(
         except OSError:
             pass
         lock_file.close()
+        os.close(dir_fd)
 
 
 @dataclass

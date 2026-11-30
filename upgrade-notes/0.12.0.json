@@ -505,6 +505,18 @@
    ],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-container-updates-dir-deploy-owned",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "project-delete never stops half-way on state it cannot remove",
+   "change": "0.11's root container-update timer made /opt/boxmunge/state/container-updates root:root, so project-delete in the deploy shell stopped a project's containers and then failed on its entry there, leaving the project half-deleted. The upgrade now gives that directory and the files in it to deploy (an entry that is a link, a directory, a FIFO or a hard-linked file is left as is and named in a WARNING), and doctor reports it if deploy cannot write it. project-delete now checks, before it stops anything, that it can remove every file it keeps outside the project directory; if one cannot be removed it names the file, why, and the supervisor command that fixes it, and changes nothing. nightly container-update reaches that directory, its lock and its records only through a descriptor that refuses a link. status also lists any project with an install left open (a deploy refused or stopped part-way), which holds the project's starts until it is finished.",
+   "verify": "As root: 'stat -c %U /opt/boxmunge/state/container-updates' prints deploy, and 'boxmunge doctor' reports the deploy-writable directories as ok.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

@@ -42,7 +42,7 @@ from boxmunge.backup_evidence import project_evidence, sync_evidence
 from boxmunge.bind_sources import read_record
 from boxmunge.blocked_update import read_blocked_state
 from boxmunge.commands.security_scan_inputs import project_suppressions_path
-from boxmunge.container_update_targets import read_target_state
+from boxmunge.container_update_targets import TargetStateError, read_target_state
 from boxmunge.cve import (
     autofix_record, breaker, exploited, fix_grace, kev, kev_enisa, kev_source_history,
     kev_watch_state, kev_withdrawals, quarantine, scan_cache, scan_state, suppression_record,
@@ -548,6 +548,15 @@ def test_a_file_past_the_cap_is_refused(tmp_path, monkeypatch) -> None:
     assert fs_nofollow.read_text_nofollow(path, limit=11) == "x" * 11
     with pytest.raises(OSError, match="larger than 10 bytes"):
         fs_nofollow.read_text_nofollow(path, limit=10)
+
+
+def test_a_container_update_record_past_the_cap_is_refused(paths, monkeypatch) -> None:
+    """Read beneath the directory's descriptor, the record keeps the cap."""
+    _write(paths.container_update_target_state("t"), {"last_status": "ok", "pad": "x" * 64})
+    monkeypatch.setattr(fs_nofollow, "READ_LIMIT_BYTES", 32)
+    with pytest.raises(TargetStateError, match="larger than 32 bytes"):
+        read_target_state(paths, "t")
+    assert "larger than 32 bytes" in check_container_updates(paths).detail
 
 
 def test_read_state_reports_a_link_as_a_state_error(paths, tmp_path) -> None:

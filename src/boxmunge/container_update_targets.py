@@ -12,11 +12,10 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from boxmunge.fileutil import atomic_write_text
+from boxmunge.container_update_dir import read_record, write_record
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_inventory import Inventory, classify, damaged_detail
-from boxmunge.fs_nofollow import read_text_nofollow
 from boxmunge.supply_chain.caddy_digest import COMPOSE_FILES as CADDY_COMPOSE_FILES
 from boxmunge.supply_chain.settings import UpdateStance, cooldown_hours, update_stance
 
@@ -138,19 +137,19 @@ def read_target_state(paths: "BoxPaths", name: str) -> dict[str, Any] | None:
     with the reason."""
     state_path = paths.container_update_target_state(name)
     try:
-        return json.loads(read_text_nofollow(state_path))
-    except FileNotFoundError:
-        return None
+        text = read_record(paths, state_path.name)
+        return None if text is None else json.loads(text)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise TargetStateError(f"cannot read {state_path}: {e}. Remove it; the next "
                                f"container-update run records it again") from e
 
 
 def write_target_state(paths: "BoxPaths", name: str, state: dict[str, Any]) -> None:
-    """Write the state file for a target atomically."""
-    paths.container_update_state.mkdir(parents=True, exist_ok=True)
-    state_path = paths.container_update_target_state(name)
-    atomic_write_text(state_path, json.dumps(state, indent=2) + "\n")
+    """Write the state file for a target atomically, relative to the
+    directory's descriptor (container_update_dir: deploy owns the directory,
+    so it is never reached by path)."""
+    write_record(paths, paths.container_update_target_state(name).name,
+                 json.dumps(state, indent=2) + "\n")
 
 
 def persist_result(paths: "BoxPaths", target: UpdateTarget, result: dict[str, Any]) -> None:
