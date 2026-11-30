@@ -536,11 +536,10 @@ def call_tool(name: str, arguments: dict | None) -> dict:
                              f"arguments that match its input schema."]}
     if "action" in defn:
         # The tool runs the action's core, not invoke: the API's x-tier check here.
-        from boxmunge.api.result import ActionError, ErrorCode
-        from boxmunge.commands.action_call import agent_param_refusal, error_exit_code
+        from boxmunge.commands.action_call import agent_param_refusal, forbidden_exit_code
         why = agent_param_refusal(defn["action"], arguments)
         if why:
-            code = error_exit_code(ActionError(ErrorCode.FORBIDDEN, why))
+            code = forbidden_exit_code(why)
             return {"success": False, "exit_code": code, "data": {}, "messages": [f"ERROR: {why}"]}
     return _handler(name)(**arguments)
 

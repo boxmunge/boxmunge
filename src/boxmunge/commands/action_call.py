@@ -61,6 +61,13 @@ def agent_param_refusal(name: str, params: dict[str, Any]) -> str | None:
                               Principal.agent("mcp-serve"), ALL_TIERS)
 
 
+def forbidden_exit_code(why: str) -> int:
+    """The exit code an MCP answer carries for a FORBIDDEN refusal *why*, as
+    mcp_result maps an ActionError."""
+    from boxmunge.api.result import ActionError, ErrorCode
+    return error_exit_code(ActionError(ErrorCode.FORBIDDEN, why))
+
+
 def mcp_result(name: str, params: dict[str, Any], paths: BoxPaths) -> dict[str, Any]:
     """An MCP tool's answer: the action's data, or its error as a message."""
     from boxmunge.api.principal import Principal
