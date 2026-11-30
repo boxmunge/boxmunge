@@ -18,6 +18,7 @@ from boxmunge.cve.quarantine import (
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.manifest import ManifestError
+from boxmunge.release_txn import open_install_reason
 from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dir_names
 from boxmunge.pause import awaiting_deploy, is_paused, pause_incomplete
 from boxmunge.staged_release import SlotError, load_slot
@@ -64,7 +65,9 @@ class StatusSnapshot:
     Rows hold machine values: "state" is one of ROW_STATES, timestamps are
     as stored or None when absent, "quarantine", "patched" (the project runs
     images autofix patched: cve.autofix_view.patched_summary), "autofixing"
-    (a patch is in progress) and "error" are None unless they apply.
+    (a patch is in progress), "open_install" (why production starts wait
+    for an install transaction left open: release_txn.open_install_reason)
+    and "error" are None unless they apply.
     "supply_chain" counts a deployed project's services by protection tier
     (supply_chain.views.tier_counts); None for a row that is not one, and
     for one whose supply-chain records (or the host config) cannot be
@@ -84,11 +87,13 @@ def _row(name: str, state: str, *, last_check: str | None = None,
          deployed_at: str | None = None, quarantine: dict[str, str] | None = None,
          patched: dict[str, Any] | None = None, autofixing: dict[str, Any] | None = None,
          supply_chain: dict[str, Any] | None = None, supply_chain_error: str | None = None,
-         error: str | None = None, next_step: str | None = None) -> dict[str, Any]:
+         error: str | None = None, next_step: str | None = None,
+         open_install: str | None = None) -> dict[str, Any]:
     return {"project": name, "state": state, "last_check": last_check,
             "deployed_at": deployed_at, "quarantine": quarantine, "patched": patched,
             "autofixing": autofixing, "supply_chain": supply_chain,
-            "supply_chain_error": supply_chain_error, "error": error, "next_step": next_step}
+            "supply_chain_error": supply_chain_error, "error": error, "next_step": next_step,
+            "open_install": open_install}
 
 
 @dataclass(frozen=True)
@@ -207,6 +212,7 @@ def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "supply_chain": row["supply_chain"],
             "supply_chain_error": row["supply_chain_error"],
             "next_step": row["next_step"],
+            "open_install": row["open_install"],
         }
         if row["quarantine"] is not None:
             item.update(row["quarantine"])
@@ -259,7 +265,8 @@ def _project_row(name: str, paths: BoxPaths, supply_chain: _SupplyChain) -> dict
     counts, counts_error = supply_chain.counts(paths, name, records)
     facts = {"patched": patched_summary(records),
              "autofixing": autofixing_summary(read_autofixing(paths, name)),
-             "supply_chain": counts, "supply_chain_error": counts_error}
+             "supply_chain": counts, "supply_chain_error": counts_error,
+             "open_install": open_install_reason(paths, name)}
     deployed_at = deploy.get("deployed_at")
     # Quarantine takes precedence over pause if both markers exist
     # (mirrors lifecycle.is_blocked ordering — the security action is
@@ -333,6 +340,7 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
             print(f"    lift with: a deploy of a fixed release, or security resume "
                   f"{row['project']}")
     _print_staged(rows)
+    _print_open_installs(rows)
     _print_autofix(rows)
     _print_supply_chain_errors(rows)
 
@@ -346,6 +354,19 @@ def _print_staged(rows: list[dict[str, Any]]) -> None:
     print("Staged, awaiting the first production deploy:")
     for row in staged:
         print(f"  {row['project']}: {row['next_step']}")
+
+
+def _print_open_installs(rows: list[dict[str, Any]]) -> None:
+    """An install left open (a deploy refused or stopped part-way) holds every
+    production start of the project, and its nightly base judging, until an
+    operator finishes it: never silent."""
+    open_rows = [r for r in rows if r["open_install"]]
+    if not open_rows:
+        return
+    print()
+    print("Open installs (production starts of these wait for them):")
+    for row in open_rows:
+        print(f"  {row['project']}: {row['open_install']}")
 
 
 def _supply_chain_cell(row: dict[str, Any]) -> str:
