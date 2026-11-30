@@ -106,6 +106,7 @@ class LockFile:
             if self._named():
                 return True
             os.close(self.fd)   # drops the flock on the orphaned inode
+            self.fd = -1        # closed: never closed (or unlocked) again
             self.fd = self._open()
         raise LockSwappedError(
             errno.ESTALE, f"{self.path} was replaced or removed each of the {SWAP_RETRIES} "
@@ -114,10 +115,16 @@ class LockFile:
             f"then run the command again")
 
     def close(self) -> None:
-        """Unlock (a forked child may share the descriptor) and close."""
-        fcntl.flock(self.fd, fcntl.LOCK_UN)
-        os.close(self.fd)
-        os.close(self._dir)
+        """Unlock (a forked child may share the descriptor) and close. A
+        descriptor a failed reopen left unset is skipped; the directory's is
+        closed whatever happens."""
+        try:
+            if self.fd >= 0:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+                os.close(self.fd)
+                self.fd = -1
+        finally:
+            os.close(self._dir)
 
     def __enter__(self) -> LockFile:
         return self

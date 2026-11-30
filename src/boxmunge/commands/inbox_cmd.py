@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.commands.confirm import confirm
 
 if TYPE_CHECKING:
@@ -138,7 +139,7 @@ def run_inbox_clean(
 
     removed_names = [t.name for t in targets]
     for t in targets:
-        t.unlink()
+        unlink_nofollow(t)
     from boxmunge.log import log_operation
     log_operation(
         "inbox",

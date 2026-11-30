@@ -114,3 +114,34 @@ def test_a_linked_lock_file_is_refused(tmp_path) -> None:
     with pytest.raises(OSError, match="symlink"):
         LockFile(lock)
     assert victim.stat().st_mode & 0o777 == 0o600 and victim.read_text() == "keep"
+
+
+def test_a_lock_swapped_for_a_link_surfaces_the_refusal_and_closes_everything(tmp_path) -> None:
+    """The reopen after a swap finds a link: its refusal is what is raised
+    (not EBADF from closing the descriptor already closed), and the
+    directory's descriptor is closed too."""
+    from boxmunge.fs_nofollow import NotPlainFileError
+    path = tmp_path / ".x.lock"
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    real = fcntl.flock
+    closed: list[int] = []
+    real_close = os.close
+
+    def flock(fd, op):
+        real(fd, op)
+        if op & fcntl.LOCK_EX and not path.is_symlink():
+            path.unlink()
+            path.symlink_to(victim)
+
+    def close(fd):
+        closed.append(fd)
+        real_close(fd)
+    lock = LockFile(path)
+    dir_fd = lock._dir
+    with patch("boxmunge.lock_file.fcntl.flock", flock), \
+         patch("boxmunge.lock_file.os.close", close), pytest.raises(NotPlainFileError):
+        with lock:
+            lock.acquire(fcntl.LOCK_EX)
+    assert dir_fd in closed and lock.fd == -1
+    assert victim.read_text() == "keep"

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import boxmunge.backup as _backup
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.backup_source import backup_source
 from boxmunge.backup import (
     SNAPSHOT_RETENTION, BackupError, BackupKind, backup_filename,
@@ -287,7 +288,7 @@ def _run_backup_inner(
         log_error("backup", f"Backup not stored: {e}", paths, project=project_name)
         return _failed(f"Snapshot not stored: {e}")
     finally:
-        raw_path.unlink(missing_ok=True)
+        unlink_nofollow(raw_path, missing_ok=True)
     record_snapshot(paths, project_name, fname)
 
     pruned = prune_unpaired(paths, project_name, kind, retention, published=fname)

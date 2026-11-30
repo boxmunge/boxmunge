@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING
 from boxmunge.api.audit import AUDIT_MODE
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import (
-    NotPlainFileError, deploy_ids, open_regular_nofollow, running_as_root,
+    NotPlainFileError, deploy_ids, open_regular_nofollow, running_as_root, unlink_nofollow,
 )
 
 if TYPE_CHECKING:
@@ -341,7 +341,7 @@ def _write_root_record(paths: BoxPaths, path: Path, text: str) -> None:
 
 def _remove(path: Path) -> None:
     try:
-        os.unlink(path)
+        unlink_nofollow(path)
     except FileNotFoundError:
         pass
     except OSError as e:

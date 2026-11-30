@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow, unlink_nofollow
 from boxmunge.git_layout import LINKED_FILES, links_into_repo
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
@@ -185,7 +185,7 @@ def prune_stashes(paths: BoxPaths, keep: int = 3) -> list[Path]:
     stashes = list_stashes(paths)
     to_prune = stashes[keep:]
     for stash in to_prune:
-        stash.unlink()
+        unlink_nofollow(stash)
     return to_prune
 
 

@@ -25,7 +25,7 @@ from typing import Any
 
 from boxmunge.fileutil import fsync_dir
 from boxmunge.fs_nofollow import (
-    NotPlainFileError, chmod_nofollow, mkdir_p_deploy, open_regular_nofollow,
+    NotPlainFileError, chmod_nofollow, mkdir_p_deploy, open_regular_nofollow, unlink_nofollow,
 )
 from boxmunge.paths import BoxPaths
 from boxmunge.system_container import (
@@ -273,7 +273,7 @@ def publish_new(tmp_path: Path, path: Path) -> None:
             f"Fix the cause, then run the backup again."
         ) from e
     try:
-        tmp_path.unlink()
+        unlink_nofollow(tmp_path)
     except OSError as e:
         raise SnapshotUnconfirmed(
             f"The snapshot {path.name} is in place, but its temporary file {tmp_path} "
@@ -337,7 +337,7 @@ def encrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
             except SnapshotUnconfirmed:
                 raise   # the snapshot is stored; the message says what is left over
             except BaseException:
-                tmp_path.unlink(missing_ok=True)
+                unlink_nofollow(tmp_path, missing_ok=True)
                 raise
         finally:
             os.close(in_fd)
@@ -391,7 +391,7 @@ def decrypted_snapshot(snapshot_path: Path, paths: BoxPaths) -> Iterator[int]:
         chmod_nofollow(paths.restore_scratch, 0o700)
     fd, name = tempfile.mkstemp(dir=paths.restore_scratch, prefix="restore-")
     try:
-        os.unlink(name)
+        unlink_nofollow(Path(name))
         decrypt_file(snapshot_path, fd, paths)
         os.lseek(fd, 0, os.SEEK_SET)
         yield fd
@@ -420,5 +420,5 @@ def prune_backups(
     )
     to_prune = [f for _, f in snapshots[:-retention] if f.name not in keep]
     for f in to_prune:
-        f.unlink()
+        unlink_nofollow(f)
     return to_prune

@@ -15,9 +15,11 @@ from typing import TYPE_CHECKING
 
 from boxmunge.data_dirs import naming_set_aside, set_aside_announcer
 from boxmunge.fileutil import (
-    atomic_write_text, discard_dir, durable_rename, durable_rename_dir, fsync_dir, sync_tree,
+    atomic_write_text, discard_dir, durable_rename, durable_rename_dir, durable_unlink, fsync_dir, sync_tree,
 )
-from boxmunge.fs_nofollow import chown_tree_deploy, mkdir_p_deploy, read_text_nofollow
+from boxmunge.fs_nofollow import (
+    chown_tree_deploy, mkdir_p_deploy, read_text_nofollow, unlink_nofollow,
+)
 from boxmunge.release import _copy_entry, _ensure_record, live_code_entries, previous_meta_text
 
 if TYPE_CHECKING:
@@ -81,11 +83,10 @@ def restore_superseded(paths: BoxPaths, project: str, txn: InstallTxn) -> None:
     elif not txn.had_previous:
         discard_dir(prev)  # there was no previous/ before: only the keep made this one
     if os.path.lexists(sup_meta):
-        if os.path.lexists(prev_meta):
-            prev_meta.unlink()
+        unlink_nofollow(prev_meta, missing_ok=True)
         durable_rename(sup_meta, prev_meta)
-    elif txn.previous_before is None and os.path.lexists(prev_meta):
-        prev_meta.unlink()
+    elif txn.previous_before is None:
+        unlink_nofollow(prev_meta, missing_ok=True)
         fsync_dir(prev_meta.parent)
 
 
@@ -104,8 +105,7 @@ def discard_superseded(paths: BoxPaths, project: str) -> None:
     sup_dir, sup_meta = superseded_paths(paths, project)
     discard_dir(sup_dir)
     if os.path.lexists(sup_meta):
-        sup_meta.unlink()
-        fsync_dir(sup_meta.parent)
+        durable_unlink(sup_meta)
 
 
 def ensure_kept_pairing(paths: BoxPaths, project: str, txn: InstallTxn) -> None:

@@ -109,7 +109,7 @@ def open_regular_nofollow(path: Path, flags: int, mode: int = 0o600, *,
     """
     if dir_fd is not None:
         return _open_regular(str(path), flags, mode, dir_fd, links, path)
-    parent, name = _parent_and_name(path)
+    parent, name = parent_and_name(path)
     try:
         return _open_regular(name, flags, mode, parent, links, path)
     finally:
@@ -214,11 +214,26 @@ def _open_child(fd: int, part: str, flags: int, create: bool) -> tuple[int, bool
         made = True
     except FileExistsError:
         made = False   # another process made it first: it owns it
-    return os.open(part, flags | os.O_NOFOLLOW, dir_fd=fd), made
+    child = os.open(part, flags | os.O_NOFOLLOW, dir_fd=fd)
+    if made:
+        _check_made(child, part)
+    return child, made
 
 
-def _parent_and_name(path: Path) -> tuple[int, str]:
-    """open_dir_path of ``path``'s directory, and the name in it."""
+def _check_made(fd: int, part: str) -> None:
+    """The directory just opened is the empty one this process made, not one
+    a writer of its parent swapped in between the mkdir and the open (which
+    would then be handed to deploy). Closes ``fd`` and raises OSError if not."""
+    st = os.fstat(fd)
+    if st.st_uid != os.geteuid() or os.listdir(fd):
+        os.close(fd)
+        raise OSError(errno.EEXIST, f"{part} was replaced between its mkdir and its open "
+                      f"(owner uid {st.st_uid}, or not empty); refusing to use it")
+
+
+def parent_and_name(path: Path) -> tuple[int, str]:
+    """open_dir_path of ``path``'s directory, and the name in it. The caller
+    closes the descriptor."""
     name = Path(os.path.abspath(path)).name
     if not name:
         raise OSError(errno.EINVAL, f"{path} names no file")
@@ -231,7 +246,7 @@ def unlink_nofollow(path: Path, *, missing_ok: bool = False) -> None:
     root never removes a file elsewhere. A link at the name itself is removed,
     not its target. Raises OSError."""
     try:
-        dir_fd, name = _parent_and_name(path)
+        dir_fd, name = parent_and_name(path)
     except FileNotFoundError:
         if missing_ok:
             return
@@ -336,16 +351,25 @@ def read_bytes_following(path: Path, *, limit: int = READ_LIMIT_BYTES) -> bytes:
 
 
 def chmod_nofollow(path: Path, mode: int | None = None, add: int = 0) -> None:
-    """chmod that refuses a symlink rather than following it.
+    """chmod that refuses a symlink rather than following it, at the name or
+    for any directory on the way (the directory is reached by open_dir_path).
 
     Sets ``mode``, or adds ``add`` to the current bits. Linux has no lchmod,
     so the file is pinned with an O_PATH descriptor (which needs no read
     permission, so a 0000 file of the caller's own still works) and chmod'd
     through its /proc/self/fd entry. Elsewhere lchmod does the same job.
     """
+    parent, name = parent_and_name(path)
+    try:
+        _chmod_beneath(parent, name, path, mode, add)
+    finally:
+        os.close(parent)
+
+
+def _chmod_beneath(parent: int, name: str, path: Path, mode: int | None, add: int) -> None:
     o_path: int | None = getattr(os, "O_PATH", None)  # Linux only
     if o_path is not None:
-        fd = os.open(path, o_path | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(name, o_path | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
         try:
             st = os.fstat(fd)
             if stat.S_ISLNK(st.st_mode):
@@ -355,11 +379,11 @@ def chmod_nofollow(path: Path, mode: int | None = None, add: int = 0) -> None:
         finally:
             os.close(fd)
         return
-    st = os.lstat(path)
+    st = os.stat(name, dir_fd=parent, follow_symlinks=False)
     if stat.S_ISLNK(st.st_mode):
         raise OSError(f"{path} is a symlink; refusing to chmod through it")
     new = mode if mode is not None else stat.S_IMODE(st.st_mode) | add
-    os.chmod(path, new, follow_symlinks=False)
+    os.chmod(name, new, dir_fd=parent, follow_symlinks=False)
 
 
 def mkdir_p_deploy(path: Path) -> None:

@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
 
+from boxmunge.fs_tree import rename_nofollow
 from boxmunge.api.job_failure import (
     COMPONENT, audit_outcome, fail_if_expired, record_failure,
 )
@@ -267,7 +268,7 @@ def _set_aside(paths: BoxPaths, name: str, why: str) -> None:
     stamp = _now().strftime("%Y%m%dT%H%M%S%fZ")
     source, target = paths.jobs_queue / name, paths.jobs_rejected / f"{name}.{stamp}"
     mkdir_p_deploy(paths.jobs_rejected)
-    os.rename(source, target)
+    rename_nofollow(source, target)
     fsync_dir(paths.jobs_queue)
     fsync_dir(paths.jobs_rejected)
     message = (f"{source} was set aside as {target}: {why}. No job was run from it. "

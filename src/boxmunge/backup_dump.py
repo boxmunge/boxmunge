@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 import boxmunge.backup as _backup
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.backup import BACKUP_CMD_TIMEOUT, BackupError
 from boxmunge.backup_offline import run_offline
 from boxmunge.paths import BoxPaths
@@ -90,7 +91,7 @@ def execute_dump(
         return raw_path
     finally:
         if not handed_off:
-            raw_path.unlink(missing_ok=True)
+            unlink_nofollow(raw_path, missing_ok=True)
 
 
 def remove_stale_dumps(paths: BoxPaths, project_name: str) -> list[Path]:
@@ -100,5 +101,5 @@ def remove_stale_dumps(paths: BoxPaths, project_name: str) -> list[Path]:
         return []
     stale = sorted(p for p in backups_dir.glob(f"{DUMP_PREFIX}*") if p.is_file())
     for p in stale:
-        p.unlink()
+        unlink_nofollow(p)
     return stale

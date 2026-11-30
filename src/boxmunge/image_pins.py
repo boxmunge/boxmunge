@@ -35,7 +35,6 @@ and one it cannot use raises StateError.
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Literal
@@ -45,7 +44,7 @@ import yaml
 from boxmunge import docker_containers
 from boxmunge.compose_images import built_image_name, parse_built_ref
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import read_text_nofollow, read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow, read_text_nofollow_or_none, unlink_nofollow
 from boxmunge.manifest import load_manifest
 from boxmunge.redeploy_hint import redeploy_command
 from boxmunge.release_txn import open_install_reason
@@ -194,10 +193,10 @@ def forget_pins(paths: BoxPaths, project: str) -> bool:
     """Drop the pins record, rendering nothing: for a release switch, which
     rendered its release without them already. Returns whether there was
     one. Raises OSError only."""
-    path = paths.project_image_pins(project)
-    if not os.path.lexists(path):
+    try:
+        unlink_nofollow(paths.project_image_pins(project))
+    except FileNotFoundError:
         return False
-    path.unlink()
     return True
 
 

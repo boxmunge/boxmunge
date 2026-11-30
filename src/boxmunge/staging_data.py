@@ -25,6 +25,8 @@ import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from boxmunge.fs_tree import rmdir_nofollow
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge import docker_containers
 from boxmunge.compose_guard import check_containers_start
 from boxmunge.data_helper import EMPTY_X, run_helper
@@ -223,9 +225,9 @@ def _remove_wrong_type(project: str, project_dir: Path, dest: Store, top: str,
                    f"rm -rf /x/{shlex.quote(rest)}")
     elif os.path.isdir(dest.ref) and not os.path.islink(dest.ref):
         run_helper(copy_label(project), ["-v", f"{dest.ref}:/x"], EMPTY_X)
-        os.rmdir(dest.ref)
+        rmdir_nofollow(Path(dest.ref))
     else:
-        os.unlink(dest.ref)
+        unlink_nofollow(Path(dest.ref))
 
 
 def prepare_destinations(paths: BoxPaths, project: str, plan: CopyPlan) -> None:

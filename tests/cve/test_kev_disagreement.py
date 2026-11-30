@@ -16,7 +16,6 @@ import errno
 import json
 import urllib.error
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from boxmunge import fileutil
 from boxmunge.commands import security_actions, security_kev, security_scan_core

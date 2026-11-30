@@ -34,8 +34,9 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from boxmunge.fs_tree import rename_nofollow
 from boxmunge.lock_file import LockFile
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow, unlink_nofollow
 
 ARCHIVE_DAYS = 90
 
@@ -153,11 +154,11 @@ def _archive(active: Path, day: date, keep: int) -> None:
         src = os.fdopen(open_regular_nofollow(active, os.O_RDONLY), "rb")
         with src, os.fdopen(open_regular_nofollow(target, os.O_WRONLY | os.O_APPEND), "ab") as dst:
             shutil.copyfileobj(src, dst)
-        os.unlink(active)
+        unlink_nofollow(active)
     else:
-        os.rename(active, target)
+        rename_nofollow(active, target)
     for _, old in _archives(active)[:-keep]:
-        old.unlink()
+        unlink_nofollow(old)
 
 
 class SharedLogFileHandler(logging.handlers.WatchedFileHandler):

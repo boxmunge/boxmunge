@@ -10,7 +10,6 @@ import errno
 import gzip
 import os
 import posixpath
-import shutil
 import tarfile
 import zlib
 from collections.abc import Iterator
@@ -18,6 +17,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
+
+from boxmunge.fs_tree import rmtree_nofollow
 
 
 class BundleError(ValueError):
@@ -432,7 +433,7 @@ def check_bundle_contents(tree: Path) -> list[str]:
         if reason is None:
             continue
         if name in _PLACEHOLDER_DIRS and is_placeholder(entry):
-            shutil.rmtree(entry)
+            rmtree_nofollow(entry)
             notes.append(f"NOTE: ignoring the bundle's empty placeholder {name}/ "
                          f"(the server's {name}/ is kept)")
             continue

@@ -54,10 +54,15 @@ def test_durable_rename_dir_refuses_an_existing_destination(tmp_path) -> None:
 
 def test_durable_rename_dir_syncs_the_parent(tmp_path, monkeypatch) -> None:
     (tmp_path / "src").mkdir()
-    synced: list[Path] = []
-    monkeypatch.setattr(fileutil, "fsync_dir", synced.append)
+    synced: list[int] = []
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        synced.append(os.fstat(fd).st_ino)
+        real_fsync(fd)
+    monkeypatch.setattr(fileutil.os, "fsync", fsync)
     durable_rename_dir(tmp_path / "src", tmp_path / "dest")
-    assert (tmp_path / "dest").is_dir() and synced == [tmp_path]
+    assert (tmp_path / "dest").is_dir() and tmp_path.stat().st_ino in synced
 
 
 def test_discard_dir_removes_the_tree_and_leftover_debris(tmp_path) -> None:

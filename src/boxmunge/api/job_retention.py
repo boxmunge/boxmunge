@@ -15,7 +15,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow_or_none, unlink_nofollow
 from boxmunge.log import log_error
 from boxmunge.paths import BoxPaths
 
@@ -79,7 +79,7 @@ def _finished_at(path: Path, job_id: str) -> tuple[str, str, datetime]:
 def _delete_job(jobs: Path, job_id: str) -> None:
     for name in (f"{job_id}.json", f"{job_id}.events.jsonl", f"{job_id}.lock"):
         try:
-            os.unlink(jobs / name)
+            unlink_nofollow(jobs / name)
         except FileNotFoundError:
             pass
 
@@ -102,6 +102,6 @@ def _sweep(jobs: Path, queue: Path, now: datetime) -> None:
         try:
             modified = datetime.fromtimestamp(entry.lstat().st_mtime, tz=timezone.utc)
             if now - modified > limit:
-                os.unlink(entry)
+                unlink_nofollow(entry)
         except FileNotFoundError:
             pass

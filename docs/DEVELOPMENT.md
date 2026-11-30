@@ -142,7 +142,13 @@ where it sits in a directory that only root (or the caller's own user) can chang
 anywhere under a `deploy`-writable directory is refused. The same holds for root's writes and
 removals: `fileutil.atomic_write_bytes` (and `atomic_write_text`, `state.write_state`),
 `fs_nofollow.mkdir_p_deploy` and `fs_nofollow.unlink_nofollow` act relative to that directory's
-descriptor, never by path. Only "nothing at the name" reads as
+descriptor, never by path. Removing, renaming and syncing do too: `fs_tree` (`rmtree_nofollow`,
+`remove_nofollow`, `rmdir_nofollow`, `rename_nofollow`) and the `fileutil` helpers built on it
+(`durable_rename`, `durable_link`, `durable_unlink`, `durable_rename_dir`, `discard_dir`,
+`sync_tree`, `fsync_dir`), and `fs_nofollow.chmod_nofollow`. `tests/test_root_removal_inventory.py`
+counts every removal or rename by path left in `src/` (`Path.unlink`, `os.rename`,
+`shutil.rmtree` and the like, without a `dir_fd`) against an allowlist that says, per module, why
+each is safe; a new one fails until it is converted or justified there. Only "nothing at the name" reads as
 no record: use `read_text_nofollow_or_none` for that, never `Path.exists()`, which follows a link.
 Most JSON state is read through `state.read_state`, which wraps the helper; its callers aren't
 listed.
@@ -237,7 +243,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `bind_sources.py` | `_hash_file`, `_open_in_project` |
 | `caddy.py` | `read_override` |
 | `compose_images.py` | `read_dockerfile` |
-| `fileutil.py` | `durable_rename` |
+| `fileutil.py` | `durable_rename`, `_sync_entry` |
 | `log_rotation.py` | `first_entry_day`, `_archive` |
 | `stash.py` | `_open_archive` |
 | `commands/log_cmd.py` | `parse_log_file` |

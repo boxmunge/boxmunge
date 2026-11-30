@@ -2,6 +2,7 @@
 
 import logging
 import os
+import stat
 from pathlib import Path
 from unittest.mock import patch
 
@@ -469,7 +470,13 @@ class TestDurability:
         tmp, target = tmp_path / ".new.tmp", tmp_path / "data"
         tmp.write_bytes(b"new")
         target.write_bytes(b"old")
-        with patch("boxmunge.fileutil.fsync_dir", side_effect=OSError(5, "EIO")), \
+        real_fsync = os.fsync
+
+        def fsync(fd: int) -> None:
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(5, "EIO")
+            real_fsync(fd)
+        with patch("boxmunge.fileutil.os.fsync", fsync), \
                 pytest.raises(RenamedNotSyncedError, match="renamed .* not synced") as caught:
             durable_rename(tmp, target)
         assert isinstance(caught.value, OSError)
@@ -479,20 +486,21 @@ class TestDurability:
         from boxmunge.fileutil import RenamedNotSyncedError, durable_rename
         tmp = tmp_path / ".new.tmp"
         tmp.write_bytes(b"new")
-        with pytest.raises(OSError) as caught:
-            durable_rename(tmp, tmp_path / "missing-dir" / "data")
+        with patch("boxmunge.fileutil.os.rename", side_effect=OSError(18, "EXDEV")), \
+                pytest.raises(OSError) as caught:
+            durable_rename(tmp, tmp_path / "data")
         assert not isinstance(caught.value, RenamedNotSyncedError)
 
     def _record_link(self, events: list[str]):
         real_link, real_unlink = os.link, os.unlink
 
-        def link(src, dst) -> None:
+        def link(src, dst, **kw) -> None:
             events.append("link")
-            real_link(src, dst)
+            real_link(src, dst, **kw)
 
-        def unlink(path) -> None:
+        def unlink(path, **kw) -> None:
             events.append("unlink")
-            real_unlink(path)
+            real_unlink(path, **kw)
 
         return (patch("boxmunge.fileutil.os.link", link),
                 patch("boxmunge.fileutil.os.unlink", unlink))

@@ -49,7 +49,6 @@ is released.
 import errno
 import fcntl
 import os
-import shutil
 import stat
 from contextlib import contextmanager
 from pathlib import Path
@@ -57,7 +56,12 @@ import time
 from typing import TYPE_CHECKING, Callable, Iterator
 
 from boxmunge.lock_holder import lock_holder
-from boxmunge.fs_nofollow import fchown_deploy, open_dir_path, open_regular_nofollow
+from boxmunge.fs_nofollow import (
+    fchown_deploy, open_dir_path, open_regular_nofollow, parent_and_name,
+)
+from boxmunge.fs_tree import (
+    beneath, lstat_beneath, open_dir_beneath_nofollow, rmtree_beneath,
+)
 from boxmunge.lock_file import LockFile
 
 if TYPE_CHECKING:
@@ -69,8 +73,9 @@ def fsync_dir(path: Path) -> None:
 
     A rename() or link() is atomic but not durable: until the directory is
     synced, a power loss can bring back the old name or lose the new one.
+    The directory is reached by open_dir_path (no planted link followed).
     """
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    fd = open_dir_path(path)
     try:
         os.fsync(fd)
     finally:
@@ -85,41 +90,49 @@ class RenamedNotSyncedError(OSError):
 def durable_rename(tmp_path: Path, path: Path) -> None:
     """Rename a fully written temp file over path, durably.
 
-    The temp file must be in path's directory. Its data is synced before
+    The temp file must be in path's directory, which is opened once (by
+    open_dir_path) and used for every step. Its data is synced before
     the rename and the directory after it, so after a crash path holds
     either the old content or the complete new content, never an empty or
     partial file, and never the old content once this has returned.
     Raises RenamedNotSyncedError (an OSError) when only the directory sync
     failed, so a caller can tell a done rename from a failed one.
     """
-    fd = open_regular_nofollow(tmp_path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.rename(tmp_path, path)
-    try:
-        fsync_dir(path.parent)
-    except OSError as e:
-        raise RenamedNotSyncedError(
-            e.errno, f"{tmp_path.name} was renamed to {path}, but {path.parent} was not "
-            f"synced: {e.strerror or e}") from e
+    if os.path.abspath(tmp_path.parent) != os.path.abspath(path.parent):
+        raise ValueError(f"{tmp_path} is not in {path.parent}")
+    with beneath(path) as (dir_fd, name):
+        fd = open_regular_nofollow(Path(tmp_path.name), os.O_RDONLY, dir_fd=dir_fd)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rename(tmp_path.name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        try:
+            os.fsync(dir_fd)
+        except OSError as e:
+            raise RenamedNotSyncedError(
+                e.errno, f"{tmp_path.name} was renamed to {path}, but {path.parent} was not "
+                f"synced: {e.strerror or e}") from e
 
 
 def durable_link(src: Path, dest: Path) -> None:
     """link() src to dest, then sync dest's directory, so the new name
     survives a crash once this returns. Raises FileExistsError when dest
     exists: a link never replaces anything. src's data must already be
-    synced (the link adds a name, not content)."""
-    os.link(src, dest)
-    fsync_dir(dest.parent)
+    synced (the link adds a name, not content). Both directories are
+    reached by open_dir_path, and a link at src is linked, not followed."""
+    with beneath(src) as (src_fd, src_name), beneath(dest) as (dest_fd, dest_name):
+        os.link(src_name, dest_name, src_dir_fd=src_fd, dst_dir_fd=dest_fd,
+                follow_symlinks=False)
+        os.fsync(dest_fd)
 
 
 def durable_unlink(path: Path) -> None:
     """unlink() path, then sync its directory, so the name cannot come back
-    after a crash once this returns."""
-    os.unlink(path)
-    fsync_dir(path.parent)
+    after a crash once this returns. The directory is reached by open_dir_path."""
+    with beneath(path) as (dir_fd, name):
+        os.unlink(name, dir_fd=dir_fd)
+        os.fsync(dir_fd)
 
 
 class LinkedTargetError(OSError):
@@ -219,79 +232,112 @@ def _is_link(name: str, dir_fd: int) -> bool:
 DISCARDED = ".discarded"
 
 
-def _fsync_file(full: str) -> None:
-    try:
-        fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError as e:
-        raise OSError(e.errno, f"cannot sync {full}: {e.strerror}") from e
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+def _sync_tree_beneath(top: int, label: str) -> None:
+    """fsync every regular file and directory under the open directory
+    ``top`` (itself included), through directory descriptors only."""
+    for root, _dirs, files, dirfd in os.fwalk(".", dir_fd=top, follow_symlinks=False):
+        for name in files:
+            st = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
+            if stat.S_ISREG(st.st_mode):
+                try:
+                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                                 | os.O_CLOEXEC, dir_fd=dirfd)
+                except OSError as e:
+                    raise OSError(e.errno, f"cannot sync {os.path.join(label, root, name)}: "
+                                  f"{e.strerror}") from e
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+        os.fsync(dirfd)
 
 
 def sync_tree(path: Path) -> None:
     """fsync every regular file and directory under ``path`` (itself
     included) without following links, so a directory renamed into place
     afterwards cannot come back from a power loss holding empty files."""
-    if os.path.islink(path):
+    with beneath(path) as (dir_fd, name):
+        _sync_entry(dir_fd, name, path)
+
+
+def _sync_entry(dir_fd: int, name: str, path: Path) -> None:
+    st = lstat_beneath(dir_fd, name)
+    if st is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+    if stat.S_ISLNK(st.st_mode):
         raise OSError(f"{path} is a symlink; refusing to sync through it")
-    for root, _dirs, files in os.walk(path, followlinks=False):
-        for name in files:
-            full = os.path.join(root, name)
-            if stat.S_ISREG(os.lstat(full).st_mode):
-                _fsync_file(full)
-        fsync_dir(Path(root))
+    if stat.S_ISDIR(st.st_mode):
+        top = open_dir_beneath_nofollow(dir_fd, name, path)
+        try:
+            _sync_tree_beneath(top, str(path))
+        finally:
+            os.close(top)
+    elif stat.S_ISREG(st.st_mode):
+        fd = open_regular_nofollow(Path(name), os.O_RDONLY, dir_fd=dir_fd,
+                                   links=st.st_nlink)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def sync_entries(entries: list[Path], parent: Path) -> None:
     """fsync the given entries of ``parent`` (trees whole, links not
     followed) and then ``parent`` itself, which holds their names."""
-    for entry in entries:
-        mode = os.lstat(entry).st_mode
-        if stat.S_ISDIR(mode):
-            sync_tree(entry)
-        elif stat.S_ISREG(mode):
-            _fsync_file(str(entry))
-    fsync_dir(parent)
+    dir_fd = open_dir_path(parent)
+    try:
+        for entry in entries:
+            if os.path.abspath(entry.parent) != os.path.abspath(parent):
+                raise ValueError(f"{entry} is not in {parent}")
+            st = lstat_beneath(dir_fd, entry.name)
+            if st is not None and not stat.S_ISLNK(st.st_mode):
+                _sync_entry(dir_fd, entry.name, entry)
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 def durable_rename_dir(src: Path, dest: Path) -> None:
-    """Rename a directory to a name that must not exist, durably."""
-    if os.path.lexists(dest):
-        raise FileExistsError(f"{dest} already exists; refusing to replace it")
-    os.rename(src, dest)
-    fsync_dir(dest.parent)
-    if src.parent != dest.parent:
-        fsync_dir(src.parent)
-
-
-def _rmtree_real_dir(path: Path) -> None:
-    if os.path.islink(path) or not os.path.isdir(path):
-        raise OSError(f"{path} is not a directory; refusing to discard it")
-    shutil.rmtree(path)
+    """Rename a directory to a name that must not exist, durably. Both
+    directories are reached by open_dir_path; a link at src is refused."""
+    with beneath(src) as (src_fd, src_name), beneath(dest) as (dest_fd, dest_name):
+        st = lstat_beneath(src_fd, src_name)
+        if st is None or not stat.S_ISDIR(st.st_mode):
+            raise OSError(errno.ENOTDIR, f"{src} is not a directory; refusing to move it")
+        if lstat_beneath(dest_fd, dest_name) is not None:
+            raise FileExistsError(f"{dest} already exists; refusing to replace it")
+        os.rename(src_name, dest_name, src_dir_fd=src_fd, dst_dir_fd=dest_fd)
+        os.fsync(dest_fd)
+        os.fsync(src_fd)
 
 
 def discard_dir(path: Path) -> None:
     """Remove a directory so that a crash never leaves it half-deleted under
     its own name: renamed to ``<name>.discarded`` first, then removed. A
     name already ending in ``.discarded`` (debris) is removed directly.
-    Never follows a link."""
-    if not os.path.lexists(path):
+    Never follows a link: the parent is reached by open_dir_path, and the
+    rename and removal (fs_tree.rmtree_beneath) act beneath it."""
+    try:
+        dir_fd, name = parent_and_name(path)
+    except FileNotFoundError:
         return
-    if path.name.endswith(DISCARDED):
-        _rmtree_real_dir(path)
-        fsync_dir(path.parent)
-        return
-    if os.path.islink(path) or not path.is_dir():
-        raise OSError(f"{path} is not a directory; refusing to discard it")
-    doomed = path.with_name(path.name + DISCARDED)
-    if os.path.lexists(doomed):
-        _rmtree_real_dir(doomed)
-    os.rename(path, doomed)
-    fsync_dir(path.parent)
-    _rmtree_real_dir(doomed)
-    fsync_dir(path.parent)
+    try:
+        st = lstat_beneath(dir_fd, name)
+        if st is None:
+            return
+        if not stat.S_ISDIR(st.st_mode):
+            raise OSError(f"{path} is not a directory; refusing to discard it")
+        if not name.endswith(DISCARDED):
+            doomed = name + DISCARDED
+            if lstat_beneath(dir_fd, doomed) is not None:
+                rmtree_beneath(dir_fd, doomed, path.with_name(doomed))
+            os.rename(name, doomed, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            os.fsync(dir_fd)
+            name = doomed
+        rmtree_beneath(dir_fd, name, path.with_name(name))
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 def sweep_discarded(directory: Path) -> None:

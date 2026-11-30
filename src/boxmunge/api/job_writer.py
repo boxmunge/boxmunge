@@ -39,6 +39,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from boxmunge.fs_tree import rename_nofollow
 from boxmunge.api.jobs import (
     JOB_ID_PATTERN, JOB_SCHEMA, TERMINAL_STATES, is_mid_move, read_record_text, worker_problems,
 )
@@ -47,7 +48,7 @@ from boxmunge.api.timefmt import format_utc
 from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.crashpoint import crash_point
 from boxmunge.fileutil import durable_link, durable_unlink, exclusive_lock, fsync_dir
-from boxmunge.fs_nofollow import fchown_deploy, mkdir_p_deploy, open_dir_beneath
+from boxmunge.fs_nofollow import fchown_deploy, mkdir_p_deploy, open_dir_beneath, unlink_nofollow
 from boxmunge.log import log_error
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -86,13 +87,13 @@ def publish(paths: BoxPaths, record: dict[str, Any]) -> bool:
         try:
             os.link(tmp, queued)
         except FileExistsError:
-            tmp.unlink()
+            unlink_nofollow(tmp)
             raise StateError(
                 f"{queued} appeared while job {job_id} was being published under its lock, "
                 f"so something wrote it without the lock. Inspect {queued}; if it is not "
                 f"this job's record, remove it and make the call again.") from None
         except BaseException:
-            tmp.unlink(missing_ok=True)
+            unlink_nofollow(tmp, missing_ok=True)
             raise
         try:
             fsync_dir(paths.jobs_queue)
@@ -109,7 +110,7 @@ def _withdraw(paths: BoxPaths, queued: Path, tmp: Path) -> None:
     has queued nothing and the caller may report the job as not queued.
     Holds the job lock (publish's), so no worker has claimed the record."""
     try:
-        os.unlink(queued)
+        unlink_nofollow(queued)
     except FileNotFoundError:
         pass
     except OSError as e:
@@ -117,7 +118,7 @@ def _withdraw(paths: BoxPaths, queued: Path, tmp: Path) -> None:
             f"Publishing job {queued.stem} failed after {queued} was written, and it could "
             f"not be removed again ({e}), so the job is queued and will run. Do not make "
             f"the call again; follow the job with the job.get action (id {queued.stem}).") from e
-    tmp.unlink(missing_ok=True)
+    unlink_nofollow(tmp, missing_ok=True)
     try:
         fsync_dir(queued.parent)
     except OSError as e:
@@ -283,9 +284,9 @@ def _replace(paths: BoxPaths, target: Path, record: dict[str, Any]) -> None:
     _check_schema(record, str(target))
     tmp = _write_temp(paths, record)
     try:
-        os.rename(tmp, target)
+        rename_nofollow(tmp, target)
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        unlink_nofollow(tmp, missing_ok=True)
         raise
     fsync_dir(target.parent)
     fsync_dir(paths.jobs_dir)
@@ -304,7 +305,7 @@ def _write_temp(paths: BoxPaths, record: dict[str, Any]) -> Path:
             fchown_deploy(f.fileno(), name)
             os.fsync(f.fileno())
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        unlink_nofollow(tmp, missing_ok=True)
         raise
     return tmp
 

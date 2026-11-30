@@ -8,11 +8,11 @@ running it again: the slot's debris alone is still staging to tear down.
 """
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.caddy_journal import remove_site
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.docker import DockerError, caddy_config_lock, caddy_reload, compose_down
@@ -103,8 +103,7 @@ def _take_down(project: str, paths: BoxPaths, component: str) -> bool:
         print(f"  WARN: Caddy reload failed: {e}")
     for record in (paths.project_bind_record(project, staging=True),
                    paths.project_users_record(project, staging=True)):
-        if os.path.lexists(record):
-            record.unlink()
+        unlink_nofollow(record, missing_ok=True)
     # Which copies are retired depends on what production's compose.yml
     # mounts; that file is always production's now.
     try:
