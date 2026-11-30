@@ -266,7 +266,7 @@ its CLI command does, without a dry run. These are defined:
 stage, promote and deploy run the DNS preflight first: a host whose A or AAAA records (at any
 public resolver or authoritative server) are not this box's, or whose CAA bars Let's Encrypt,
 fails the job naming it, unless `dns_pending` is true. `project.certs_retry` refuses within 15
-minutes of the project's last retry, forces a Caddy reload (restarting pending issuance for every
+minutes of the box's last retry (any project's; a failed reload does not count), forces a Caddy reload (restarting pending issuance for every
 name on the box without a certificate; issued sites are untouched) and fails when a host still
 has no valid certificate after 2 minutes.
 

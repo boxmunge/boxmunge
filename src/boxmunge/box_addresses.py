@@ -88,5 +88,7 @@ def box_addresses(paths: BoxPaths, run: Any = subprocess.run) -> tuple[list[str]
         raise BoxAddressError(
             f"no interface on this box has a public address (behind NAT, or a floating "
             f"IP?). List the addresses its domains should point at as '{SETTING}' in "
-            f"{paths.config_file}, e.g. {SETTING}: [203.0.113.10, 2001:db8::10]")
+            f"{paths.config_file}, e.g. {SETTING}: [\"203.0.113.10\", \"2001:db8::10\"] (quoted; "
+            f"it replaces the interfaces' addresses, so list the IPv6 one too if AAAA "
+            f"records point at it)")
     return found, "this box's network interfaces"

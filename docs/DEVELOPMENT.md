@@ -116,7 +116,7 @@ MCP still keep their own tables, so adding a command means touching several plac
 | `/opt/boxmunge/config/` | root:deploy | `boxmunge.yml`, backup key, host secrets, suppressions |
 | `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups, data |
 | `/opt/boxmunge/inbox/` | deploy | uploaded bundles waiting for `stage` or `prod-deploy` |
-| `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, the certificate watch (`cert-watch.json`) and `certs retry` cooldowns (`certs-retry/<p>.json`), and the unconfigured-alerts log throttle |
+| `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, the certificate watch (`cert-watch.json`) and the box's `certs retry` cooldown (`certs-retry.json`), and the unconfigured-alerts log throttle |
 | `/opt/boxmunge/state/supply-chain/` | deploy | `ledger/<target>.json` (each project's, and `caddy`'s, approved and seen image digests), `decisions/<p>.json` and `decisions/.host.json` (pins, trusted publishers, one-shot cooldown skips and drift acceptances), `locks/` (their writers' locks) and `trust-notices.json` |
 | `/opt/boxmunge/upgrade-state/` | root:deploy | active venv slot, probation, blocklist |
 | `/opt/boxmunge/logs/boxmunge.log` | deploy, group-writable | structured JSON-lines operational log, written by root and deploy |

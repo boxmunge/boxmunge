@@ -34,7 +34,7 @@ ACTIONS = (
     operate_job(
         "project.certs_retry",
         "Ask Caddy again now for the project's missing certificates: DNS preflight, "
-        "at most once per 15 minutes, a forced Caddy reload, then up to 2 minutes of "
+        "at most once per 15 minutes on this box, a forced Caddy reload, then up to 2 minutes of "
         "watching (certs retry).",
         params={"dns_pending": {
             **BOOLEAN,

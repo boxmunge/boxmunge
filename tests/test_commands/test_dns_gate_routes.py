@@ -26,7 +26,7 @@ def dns_elsewhere(monkeypatch):
     hosts asked about."""
     asked: list[list[str]] = []
 
-    def elsewhere(paths, hosts, lookup=None):
+    def elsewhere(paths, hosts, lookup=None, **_):
         asked.append(list(hosts))
         return DnsReport(("203.0.113.10",), "test", tuple(
             HostCheck(h, problems=(f"{h}: Cloudflare (1.1.1.1) returns A 198.51.100.7, which "
@@ -93,7 +93,7 @@ def test_promote_is_refused_and_staging_stays(paths, monkeypatch, capsys) -> Non
     prod_and_stage(paths)
     asked: list[list[str]] = []
 
-    def elsewhere(paths_, hosts, lookup=None):
+    def elsewhere(paths_, hosts, lookup=None, **_):
         asked.append(list(hosts))
         return DnsReport(("203.0.113.10",), "test",
                          tuple(HostCheck(h, problems=(f"{h}: elsewhere",)) for h in hosts))
@@ -138,10 +138,31 @@ def test_a_git_deploy_checks_the_hosts_of_the_commit_it_deploys(paths, tmp_path,
     manifest["hosts"] = ["new.example.com"]
     commit(work, {"manifest.yml": yaml.safe_dump(manifest)}, "new host")
     asked: list[list[str]] = []
-    monkeypatch.setattr(dns_preflight, "check_hosts", lambda paths_, hosts: asked.append(
+    monkeypatch.setattr(dns_preflight, "check_hosts", lambda paths_, hosts, **_: asked.append(
         list(hosts)) or DnsReport(("203.0.113.10",), "test", tuple(
             HostCheck(h, problems=(f"{h}: elsewhere",)) for h in hosts)))
     with staging_docker_off():
         assert run_deploy("myapp", paths) == 1
     assert asked == [["new.example.com"]]
     assert git("rev-parse", "HEAD", cwd=pdir / "repo") == before
+
+
+def test_proxied_hosts_reach_the_check_staging_names_too(paths, monkeypatch) -> None:
+    from tests.bundle_helpers import manifest_text
+    seen: list[tuple[list[str], frozenset[str]]] = []
+
+    def record(paths_, hosts, lookup=None, *, proxied=frozenset()):
+        seen.append((list(hosts), proxied))
+        return DnsReport(("203.0.113.10",), "test", tuple(HostCheck(h) for h in hosts))
+    monkeypatch.setattr(dns_preflight, "check_hosts", record)
+    add_project("myapp", paths)
+    files = {"manifest.yml": manifest_text("myapp")
+             + "proxied_hosts:\n  - myapp.example.com\n"}
+    place_bundle(paths, timestamp=V1, files=files)
+    place_bundle(paths, timestamp=V2, files=files)
+    with staging_docker_off():
+        assert run_deploy("myapp", paths, ref=V1) == 0
+        assert run_stage("myapp", paths, ref=V2) == 0
+    assert seen == [(["myapp.example.com"], frozenset({"myapp.example.com"})),
+                    (["staging.myapp.example.com"],
+                     frozenset({"staging.myapp.example.com"}))]

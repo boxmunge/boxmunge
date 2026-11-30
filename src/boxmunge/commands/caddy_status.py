@@ -15,6 +15,7 @@ import sys
 from typing import Any
 
 from boxmunge.caddy_journal import MAX_SITE_BYTES
+from boxmunge.cert_state import FINE
 from boxmunge.docker_run import docker_env
 from boxmunge.fs_nofollow import read_text_nofollow
 from boxmunge.paths import BoxPaths
@@ -70,6 +71,8 @@ def _host_line(view: dict[str, Any]) -> str:
                  f"{view['lock_refreshed_at']}): {probe['detail']}"]
     elif view["state"] == "not-probed":
         lines = [f"  {where}: not probed (wildcard host)"]
+    elif view["state"] == "local-ca":
+        lines = [f"  {where}: local CA ({view['note']})"]
     else:
         lines = [f"  {where}: {view['state'].upper()}: {probe['detail']}"]
     if view["last_error"] is not None:
@@ -77,6 +80,8 @@ def _host_line(view: dict[str, Any]) -> str:
                      f"{view['last_error']['message']}")
     if view["problem"]:
         lines.append(f"      cannot tell everything: {view['problem']}")
+    if view["note"] and view["state"] != "local-ca":
+        lines.append(f"      NOTE: {view['note']}")
     return "\n".join(lines)
 
 
@@ -98,7 +103,7 @@ def _print_text(report: dict[str, Any]) -> None:
         print("  (no hosts served)")
     if report["log_problem"]:
         print(f"  Last errors not shown: {report['log_problem']}")
-    if any(v["state"] not in ("issued", "not-probed") for v in report["certificates"]):
+    if any(v["state"] not in FINE for v in report["certificates"]):
         print("\n  A host without a valid certificate: `tls-log <project>` shows why; "
               "`certs retry <project>` asks Caddy again once DNS points here.")
 
@@ -112,7 +117,7 @@ def run_caddy_status(paths: BoxPaths, *, as_json: bool = False) -> int:
         print(json.dumps(report, indent=2))
     else:
         _print_text(report)
-    healthy = all(v["state"] in ("issued", "not-probed") and not v["problem"]
+    healthy = all(v["state"] in FINE and not v["problem"]
                   for v in certificates)
     return 0 if healthy and not unreadable and log_problem is None else 1
 

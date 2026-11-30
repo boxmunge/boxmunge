@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from boxmunge.dns_view import PUBLIC_RESOLVERS, DnsLookup
-from boxmunge.dns_wire import NOERROR, NXDOMAIN, DnsError, Record, Response
+from boxmunge.dns_wire import NOERROR, NXDOMAIN, DnsError, DnsTimeout, Record, Response
 
 RESOLVER_ADDRESSES = {a for _, addresses in PUBLIC_RESOLVERS for a in addresses}
 BOX = "203.0.113.10"
@@ -54,10 +54,11 @@ class World:
             return NOERROR, answers
         return NOERROR, answers
 
-    def ask(self, server: str, name: str, rtype: str, *, recursion: bool) -> Response:
+    def ask(self, server: str, name: str, rtype: str, *, recursion: bool,
+            timeout: float = 3.0) -> Response:
         self.asked.append((server, name, rtype, recursion))
         if server in self.down:
-            raise DnsError(f"{server} did not answer within 3s")
+            raise DnsTimeout(f"{server} did not answer within {timeout:g}s")
         if server in RESOLVER_ADDRESSES:
             data = dict(self.records)
             data.update({n: [("NS", ns) for ns in servers] + self.records.get(n, [])

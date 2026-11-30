@@ -64,10 +64,22 @@ def test_a_wrong_setting_is_refused_without_its_value(paths, value) -> None:
 def test_the_host_config_check_names_a_wrong_setting(paths) -> None:
     from boxmunge.config import ConfigError
     _config(paths, "public_addresses: [nope]\n")
-    with pytest.raises(ConfigError, match="'public_addresses' in .* must be a list of IP"):
+    with pytest.raises(ConfigError, match="'public_addresses' in .* must be a list of quoted IP"):
         load_config(paths, strict=True)
 
 
 def test_ip_failing_is_an_error_not_an_empty_answer() -> None:
     with pytest.raises(BoxAddressError, match="exit 1"):
         interface_addresses(_ip("", rc=1))
+
+
+@pytest.mark.parametrize("value", ['{resolvers: []}', '{resolvers: [nope]}', '[9.9.9.9]',
+                                   '{resolvers: ["9.9.9.9"], extra: 1}'],
+                         ids=["empty", "bad-entry", "not-a-mapping", "unknown-key"])
+def test_a_wrong_dns_setting_is_named(paths, value) -> None:
+    from boxmunge.config import ConfigError
+    _config(paths, f"dns: {value}\n")
+    with pytest.raises(ConfigError, match="'dns' in .* must be"):
+        load_config(paths, strict=True)
+    _config(paths, 'dns: {resolvers: ["9.9.9.9"]}\n')
+    load_config(paths, strict=True)

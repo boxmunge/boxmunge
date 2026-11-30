@@ -7,8 +7,9 @@ from __future__ import annotations
 import pytest
 
 from boxmunge import dns_preflight
+from boxmunge.dns_caa import caa_problem, caa_warning
 from boxmunge.dns_preflight import (
-    FLAG, caa_problem, check_host, dns_pending, dns_ready, problem_lines,
+    FLAG, check_host, dns_pending, dns_ready, problem_lines,
 )
 from boxmunge.dns_preflight import check_hosts as real_check_hosts
 from boxmunge.dns_view import Caa
@@ -89,7 +90,10 @@ def test_a_cname_out_of_the_zone_is_followed_to_its_own_servers() -> None:
     (((0, "issue", "sectigo.com"),), "allows only sectigo.com"),
     (((0, "issue", ";"),), "allows only (no CA)"),
     (((128, "tbs", "x"),), "critical tag"),
-], ids=["none", "le", "le-params", "iodef-only", "other-ca", "no-ca", "critical"])
+    (((0, "issue", "letsencrypt.org; validationmethods=dns-01"),), "validate only by dns-01"),
+    (((0, "issue", "letsencrypt.org; validationmethods=dns-01,tls-alpn-01"),), None),
+], ids=["none", "le", "le-params", "iodef-only", "other-ca", "no-ca", "critical",
+        "dns-01-only", "alpn-allowed"])
 def test_caa(records, problem) -> None:
     found = caa_problem("www.example.com", Caa("example.com" if records else None, records))
     assert (found is None) if problem is None else (problem in found)
@@ -116,14 +120,14 @@ def test_unknown_box_addresses_refuse(paths, monkeypatch) -> None:
     monkeypatch.setattr(dns_preflight, "box_addresses", none)
     report = real_check_hosts(paths, ["example.com"], example_world().lookup())
     assert not report.ready
-    assert problem_lines(report) == ["this box's own addresses are unknown: no interface on "
-                                     "this box has a public address"]
+    assert problem_lines(report) == ["this box's own addresses or resolvers are unknown: no "
+                                     "interface on this box has a public address"]
 
 
 def _stub(monkeypatch, world) -> None:
     monkeypatch.setattr(dns_preflight, "box_addresses", lambda _p: ([BOX, BOX6], "test"))
     monkeypatch.setattr(dns_preflight, "check_hosts",
-                        lambda paths, hosts: real_check_hosts(paths, hosts, world.lookup()))
+                        lambda paths, hosts, **kw: real_check_hosts(paths, hosts, world.lookup(), **kw))
 
 
 def test_the_refusal_names_host_record_box_and_flag(paths, monkeypatch, capsys) -> None:
@@ -163,7 +167,7 @@ def test_hosts_that_are_not_a_list_of_names_refuse(paths, capsys) -> None:
 
 
 @pytest.mark.parametrize("host", ["localhost", "canary.localhost", "nas.local", "a.internal",
-                                  "printer.home.arpa", "203.0.113.10", "2001:db8::1"])
+                                  "printer.home.arpa", "127.0.0.1", "10.0.0.5", "fe80::1"])
 def test_names_from_caddys_local_ca_are_skipped(host) -> None:
     check = check_host(example_world().lookup(), host, BOXES)
     assert check.ready and "local CA" in check.skipped
@@ -174,3 +178,106 @@ def test_a_self_signed_box_runs_no_preflight(paths, monkeypatch, capsys) -> None
     monkeypatch.setattr(dns_preflight, "check_hosts", lambda *a: pytest.fail("checked"))
     assert dns_ready(paths, "myapp", ["example.com"], command="promote")
     assert "local_certs" in capsys.readouterr().out
+
+
+def test_a_public_ip_host_is_checked_as_certmagic_sends_it_to_acme() -> None:
+    from boxmunge.dns_preflight import local_ca
+    assert not local_ca("8.8.8.8") and local_ca("192.168.1.2")
+
+
+def test_an_accounturi_is_warned_not_refused() -> None:
+    caa = Caa("example.com", ((0, "issue", "letsencrypt.org; accounturi=https://acme-v02"
+                                           ".api.letsencrypt.org/acme/acct/1"),))
+    assert caa_problem("example.com", caa) is None
+    assert "only to the ACME account" in caa_warning("example.com", caa)
+
+
+def test_caa_at_the_tld_counts() -> None:
+    world = example_world()
+    world.records["com"] = [("CAA", (0, "issue", "sectigo.com"))]
+    assert any("CAA at com allows only sectigo.com" in p
+               for p in _problems(world, "www.example.com"))
+
+
+def test_a_secondary_without_the_record_yet_refuses_naming_it() -> None:
+    """P1: ns1 has the new name, ns2 has not got it yet (NXDOMAIN)."""
+    world = example_world(new_example_com=[("A", BOX)])
+    world.zones["example.com"] = ["ns1.example.net", "ns2.example.net"]
+    real_answer = world._answer
+
+    def lagging(data, name, rtype, *, follow, zone):
+        if name == "new.example.com" and world.asked[-1][0] == "192.0.2.2":
+            return 3, []   # NXDOMAIN at ns2
+        return real_answer(data, name, rtype, follow=follow, zone=zone)
+    world._answer = lagging
+    problems = _problems(world, "new.example.com")
+    assert problems == ["new.example.com: ns2.example.net (authoritative) has no A or AAAA "
+                        "record for it yet (not updated, or a cached NXDOMAIN)"]
+
+
+def test_a_resolver_holding_a_cached_nxdomain_refuses_naming_it() -> None:
+    world = example_world(new_example_com=[("A", BOX)])
+    world.stale["8.8.8.8"] = {}
+    real_ask = world.ask
+
+    def ask(server, name, rtype, *, recursion, timeout=3.0):
+        if server == "8.8.8.8" and name == "new.example.com":
+            world.asked.append((server, name, rtype, recursion))
+            from boxmunge.dns_wire import Response
+            return Response(3, False, (), ())
+        return real_ask(server, name, rtype, recursion=recursion, timeout=timeout)
+    from boxmunge.dns_view import DnsLookup
+    check = check_host(DnsLookup(ask=ask), "new.example.com", BOXES)
+    assert list(check.problems) == ["new.example.com: Google (8.8.8.8) has no A or AAAA "
+                                    "record for it yet (not updated, or a cached NXDOMAIN)"]
+
+
+def test_a_proxied_host_skips_only_the_address_match(paths, monkeypatch, capsys) -> None:
+    world = example_world(www_example_com=[("A", OLD)])
+    _stub(monkeypatch, world)
+    assert dns_ready(paths, "myapp", ["example.com", "www.example.com"], command="promote",
+                     proxied=["www.example.com"])
+    out = capsys.readouterr().out
+    assert "www.example.com: proxied (manifest proxied_hosts): address match not checked" in out
+    assert "example.com point only at this box" in out
+    # still refused when it does not resolve
+    lagging = example_world(www_example_com=[])
+    check = check_host(lagging.lookup(), "www.example.com", BOXES, proxied=True)
+    assert check.proxied and "does not resolve" in check.problems[-1]
+
+
+def test_one_blocked_resolver_costs_its_timeout_once() -> None:
+    world = example_world()
+    world.down |= {"1.1.1.1", "1.0.0.1", "2606:4700:4700::1111"}
+    lookup = world.lookup()
+    check_host(lookup, "example.com", BOXES)
+    asked_blocked = [a for a in world.asked if a[0] == "1.1.1.1"]
+    assert len(asked_blocked) == 1
+
+
+def test_the_check_stops_at_its_deadline(paths, monkeypatch) -> None:
+    from boxmunge import dns_preflight as dp
+    world = example_world()
+    now = [0.0]
+
+    def slow_ask(*a, **k):
+        now[0] += 7.0
+        return world.ask(*a, **k)
+    from boxmunge.dns_view import DnsLookup
+    monkeypatch.setattr(dp, "box_addresses", lambda _p: ([BOX], "test"))
+    report = real_check_hosts(paths, ["example.com", "www.example.com"],
+                              DnsLookup(ask=slow_ask, clock=lambda: now[0]))
+    assert not report.ready
+    assert any("did not finish within 20s for example.com" in p for p in problem_lines(report))
+
+
+def test_configured_resolvers_replace_the_public_ones(paths) -> None:
+    from boxmunge.dns_preflight import resolvers
+    paths.config_file.write_text('hostname: b.example.com\nadmin_email: a@example.com\n'
+                                 'dns:\n  resolvers: ["192.0.2.53"]\n')
+    assert resolvers(paths) == (("192.0.2.53", ("192.0.2.53",)),)
+    paths.config_file.write_text('hostname: b.example.com\nadmin_email: a@example.com\n'
+                                 'dns:\n  resolvers: [nope]\n')
+    from boxmunge.config import ConfigError
+    with pytest.raises(ConfigError, match="'dns' in .* must be"):
+        resolvers(paths)

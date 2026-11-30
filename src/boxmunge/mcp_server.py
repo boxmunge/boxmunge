@@ -335,7 +335,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
     {
         "name": "certs",
         "description": "certs retry <project>: ask Caddy again now for a project's missing certificates: DNS "
-                       "preflight, at most once per 15 minutes per project, a forced "
+                       "preflight, at most once per 15 minutes on this box, a forced "
                        "Caddy reload (restarts pending issuance for every name on the "
                        "box that has no certificate; issued sites are untouched), then "
                        "up to 2 minutes of watching.",

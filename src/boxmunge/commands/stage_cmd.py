@@ -22,9 +22,8 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.commands.unstage_cmd import teardown_staging_locked
 from boxmunge.data_dirs import ReleaseStateError
-from boxmunge.dns_preflight import dns_ready
+from boxmunge.dns_preflight import release_ready
 from boxmunge.docker_run import DockerError
-from boxmunge.domain_index import STAGING_PREFIX
 from boxmunge.fileutil import LockError, discard_dir, durable_rename_dir, project_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.git_slot import (
@@ -212,8 +211,7 @@ def _precheck(project: str, paths: BoxPaths, manifest: dict[str, Any], tree: Pat
         print(f"ERROR: {e}\nNothing was changed.", file=sys.stderr)
         log_error("stage", f"Stage refused: {e}", paths, project=project)
         return False
-    return dns_ready(paths, project, [STAGING_PREFIX + h for h in manifest["hosts"]],
-                     command="stage")
+    return release_ready(paths, project, manifest, command="stage", staging=True)
 
 
 def _retire_previous(project: str, paths: BoxPaths) -> bool:

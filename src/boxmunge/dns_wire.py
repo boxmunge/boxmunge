@@ -17,6 +17,7 @@ import ipaddress
 import secrets
 import socket
 import struct
+import time
 from dataclasses import dataclass
 
 TYPES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "AAAA": 28, "CAA": 257}
@@ -33,6 +34,10 @@ _POINTER_LIMIT = 64   # compression pointers followed in one name
 
 class DnsError(Exception):
     """No usable answer: the server did not reply, or the reply is malformed."""
+
+
+class DnsTimeout(DnsError):
+    """The server did not answer in time (the caller may skip it from then on)."""
 
 
 @dataclass(frozen=True)
@@ -181,9 +186,13 @@ def _udp(server: str, packet: bytes, timeout: float) -> bytes:
         return sock.recv(_UDP_MAX)
 
 
-def _recv_exact(sock: socket.socket, count: int) -> bytes:
+def _recv_exact(sock: socket.socket, count: int, deadline: float) -> bytes:
     data = b""
     while len(data) < count:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        sock.settimeout(left)
         chunk = sock.recv(count - len(data))
         if not chunk:
             raise DnsError("TCP connection closed mid-reply")
@@ -192,10 +201,13 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
 
 
 def _tcp(server: str, packet: bytes, timeout: float) -> bytes:
+    """The TCP reply, within *timeout* in total: a server dripping bytes
+    cannot hold the read past it."""
+    deadline = time.monotonic() + timeout
     with socket.create_connection((server, PORT), timeout=timeout) as sock:
         sock.sendall(struct.pack("!H", len(packet)) + packet)
-        length = struct.unpack("!H", _recv_exact(sock, 2))[0]
-        return _recv_exact(sock, length)
+        length = struct.unpack("!H", _recv_exact(sock, 2, deadline))[0]
+        return _recv_exact(sock, length, deadline)
 
 
 def query(server: str, name: str, rtype: str, *, recursion: bool,
@@ -212,7 +224,7 @@ def query(server: str, name: str, rtype: str, *, recursion: bool,
             if truncated:
                 raise DnsError("the TCP reply is marked truncated too")
     except TimeoutError as e:
-        raise DnsError(f"{server} did not answer within {timeout:g}s") from e
+        raise DnsTimeout(f"{server} did not answer within {timeout:.3g}s") from e
     except OSError as e:
         raise DnsError(f"{server} cannot be reached: {e.strerror or e}") from e
     except DnsError as e:

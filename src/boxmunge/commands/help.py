@@ -70,8 +70,8 @@ Project operations:
   domains [project]       Every domain served, its project, production or staging
   domain <name>           Which project serves a domain
   tls-log <project>       The project's certificate log (--domain D, --since DUR)
-  certs retry <project>   Ask Caddy again now for missing certificates (once per
-                          15 min; --dns-pending)
+  certs retry <project>   Ask Caddy again now for missing certificates: reloads
+                          Caddy for the whole box (once per 15 min; --dns-pending)
   job run <action> [params]  Queue a job action and follow it (--detach: don't)
   job show <id>           One job's record (--events, --json)
   jobs                    Recent jobs (--running, --project P, --json)

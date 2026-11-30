@@ -19,9 +19,44 @@
 # A Caddyfile that already names an issuer (cert_issuer, acme_ca, local_certs)
 # is left as it is. One of any other shape is left as it is too and reported,
 # exit 3: add the line to its global options block by hand.
+#
+# The edit, validate and reload run under state/.caddy.lock, the lock every
+# Caddy reload and site write takes (docker.caddy_config_lock), so a deploy
+# cannot slip a site file in between. state/ is deploy's, so the lock file is
+# opened without following a link and must be a regular file.
+#
+# Certificates Caddy holds from ZeroSSL are listed afterwards: certmagic renews
+# only from its configured issuers' storage, so with Let's Encrypt the only
+# one, such a certificate is never renewed and is replaced by a Let's Encrypt
+# one only when Caddy next starts. caddy-status and the certificates health row
+# flag them too.
 set -euo pipefail
 
-CADDYFILE="${BOXMUNGE_ROOT:-/opt/boxmunge}/caddy/Caddyfile"
+ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
+if [[ "${CADDY_ISSUER_LOCKED:-}" != "1" ]]; then
+    exec python3 - "${ROOT}/state/.caddy.lock" "$0" "$@" <<'PY'
+import fcntl, grp, os, stat, sys
+path, script, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+try:
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o660)
+except OSError as e:
+    sys.exit(f"ERROR: cannot open the Caddy config lock {path}: {e}")
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit(f"ERROR: the Caddy config lock {path} is not a regular file")
+if os.geteuid() == 0:
+    try:
+        os.fchown(fd, -1, grp.getgrnam("deploy").gr_gid)
+        os.fchmod(fd, 0o660)
+    except KeyError:
+        pass   # no deploy group: not a boxmunge box (the tests)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.set_inheritable(fd, True)
+os.environ["CADDY_ISSUER_LOCKED"] = "1"
+os.execvp("bash", ["bash", script, *args])
+PY
+fi
+
+CADDYFILE="${ROOT}/caddy/Caddyfile"
 CADDY_CONTAINER=boxmunge-caddy
 DIRECTIVE="cert_issuer acme"
 LINE="    ${DIRECTIVE}"
@@ -53,8 +88,9 @@ if [[ "$(docker inspect --format '{{.State.Running}}' "${CADDY_CONTAINER}" 2>/de
 fi
 if ! docker exec "${CADDY_CONTAINER}" caddy validate --config /etc/caddy/Caddyfile >/dev/null; then
     printf '%s\n' "${current}" > "${CADDYFILE}"
-    echo "ERROR: Caddy refused the Caddyfile with cert_issuer acme; the previous one was" \
-         "put back (see above)" >&2
+    echo "ERROR: Caddy refused the configuration (see above: the cause may be a site file" \
+         "in caddy/sites/ rather than cert_issuer); the previous Caddyfile was put back." \
+         "Fix what Caddy names and run install.sh again" >&2
     exit 1
 fi
 if ! docker exec "${CADDY_CONTAINER}" caddy reload --config /etc/caddy/Caddyfile; then
@@ -64,3 +100,14 @@ if ! docker exec "${CADDY_CONTAINER}" caddy reload --config /etc/caddy/Caddyfile
     exit 4
 fi
 echo "  Caddy reloaded with the new Caddyfile"
+
+zerossl="$(docker exec "${CADDY_CONTAINER}" ls /data/caddy/certificates/acme.zerossl.com-v2-dv90 \
+    2>/dev/null || true)"
+if [[ -n "${zerossl}" ]]; then
+    echo "  These hosts hold a ZeroSSL certificate, which Caddy will no longer renew. Each"
+    echo "  gets a Let's Encrypt certificate at the next Caddy start, so before the expiry"
+    echo "  caddy-status shows, check its DNS and CAA allow Let's Encrypt"
+    echo "  (promote <project> --dry-run), then restart Caddy as supervisor:"
+    echo "  sudo docker restart ${CADDY_CONTAINER}"
+    printf '%s\n' "${zerossl}" | sed 's/^/    /'
+fi

@@ -13,17 +13,26 @@ resolver its chain comes in the answer, from an authoritative server a
 target outside the zone is looked up at its own zone's servers.
 
 CAA (RFC 8659) is read from a public resolver at the name, then at each
-parent in turn, until a name has CAA records (the relevant set).
+parent in turn up to the TLD, until a name has CAA records (the relevant
+set).
+
+The resolver list can be replaced by `dns: {resolvers: [...]}` in
+boxmunge.yml (dns_preflight), for a box whose provider blocks one of these.
+A whole check has a time budget (`deadline`), and an address that timed out
+is not asked again in the same check.
 
 Every server that does not answer is a View with an error, never an empty
 answer: an unreachable resolver must not read as "no records".
 """
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from boxmunge.dns_wire import NOERROR, NXDOMAIN, DnsError, Response, query
+from boxmunge.dns_wire import (
+    NOERROR, NXDOMAIN, QUERY_TIMEOUT, DnsError, DnsTimeout, Response, query,
+)
 
 PUBLIC_RESOLVERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Cloudflare", ("1.1.1.1", "1.0.0.1", "2606:4700:4700::1111")),
@@ -51,20 +60,48 @@ class Caa:
     error: str | None = None
 
 
+class OutOfTime(DnsError):
+    """The check's time budget ran out."""
+
+
 @dataclass
 class DnsLookup:
+    """One preflight's lookups. `deadline` (on `clock`) bounds them all: past
+    it, every lookup fails with OutOfTime. An address that timed out once is
+    skipped for the rest of the run, so one blocked resolver costs its
+    timeout once, not on every lookup."""
     ask: Ask = query
     resolvers: tuple[tuple[str, tuple[str, ...]], ...] = PUBLIC_RESOLVERS
+    clock: Callable[[], float] = time.monotonic
+    deadline: float | None = None
+    budget: str = ""                     # how the deadline was set, for its error
     _ns_cache: dict[str, tuple[str, list[str]]] = field(default_factory=dict)
     _address_cache: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    _timed_out: set[str] = field(default_factory=set)
+
+    def _time_left(self) -> float:
+        if self.deadline is None:
+            return QUERY_TIMEOUT
+        left = self.deadline - self.clock()
+        if left <= 0:
+            raise OutOfTime(f"the DNS preflight did not finish within {self.budget}")
+        return min(QUERY_TIMEOUT, left)
 
     def _first(self, addresses: tuple[str, ...], name: str, rtype: str, *,
                recursion: bool) -> tuple[str, Response]:
         """The first of *addresses* to answer; DnsError naming each failure."""
         failures = []
         for address in addresses:
+            if address in self._timed_out:
+                failures.append(f"{address} timed out earlier in this check")
+                continue
+            timeout = self._time_left()
             try:
-                return address, self.ask(address, name, rtype, recursion=recursion)
+                return address, self.ask(address, name, rtype, recursion=recursion,
+                                         timeout=timeout)
+            except DnsTimeout as e:
+                self._timed_out.add(address)
+                failures.append(str(e))
             except DnsError as e:
                 failures.append(str(e))
         raise DnsError("; ".join(failures))
@@ -76,6 +113,8 @@ class DnsLookup:
         for label, addresses in self.resolvers:
             try:
                 return self._first(addresses, name, rtype, recursion=True)[1]
+            except OutOfTime:
+                raise
             except DnsError as e:
                 failures.append(f"{label}: {e}")
         raise DnsError("no public resolver answered: " + "; ".join(failures))
@@ -162,8 +201,9 @@ class DnsLookup:
         return View(source, frozenset(found), cname)
 
     def caa(self, name: str) -> Caa:
+        """RFC 8659: the name, then each parent up to and including the TLD."""
         labels = name.split(".")
-        for i in range(len(labels) - 1):
+        for i in range(len(labels)):
             candidate = ".".join(labels[i:])
             try:
                 response = self.recursive(candidate, "CAA")

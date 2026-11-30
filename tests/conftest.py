@@ -453,7 +453,7 @@ def _no_real_dns_or_tls_probe():
     seams (dns_view.DnsLookup.ask, cert_probe.classify)."""
     from boxmunge import cert_probe, dns_preflight
 
-    def ready(paths, hosts, lookup=None):
+    def ready(paths, hosts, lookup=None, **_):
         return dns_preflight.DnsReport(
             ("203.0.113.10",), "test stub",
             tuple(dns_preflight.HostCheck(h.lower()) for h in hosts))

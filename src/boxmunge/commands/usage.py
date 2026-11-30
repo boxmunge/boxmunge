@@ -305,8 +305,10 @@ Ask Caddy again, now, for the project's hosts that have no valid
 certificate. Caddy retries on its own (after 1, 2, 2, 5, 10 minutes, ...);
 this skips the wait, e.g. once DNS points here. A redeploy does not: an
 unchanged config's reload is a no-op. Steps: the DNS preflight (refused
-unless --dns-pending), at most one retry per project per 15 minutes (Let's
-Encrypt allows 5 failed validations per name per hour), a forced Caddy
+unless --dns-pending), at most one retry per 15 minutes on this box, for
+any project (each forced reload gives every name without a certificate an
+attempt, and Let's Encrypt allows 5 failed validations per name per hour;
+a reload that fails does not count), a forced Caddy
 reload, then up to 2 minutes watching for the certificates. Exits 0 when
 every host has one.
 The forced reload restarts in-flight issuance for every name on this box

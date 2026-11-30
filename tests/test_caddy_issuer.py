@@ -19,6 +19,7 @@ WITH_ISSUER = ("{\n    email admin@example.com\n    cert_issuer acme\n}\n\n"
 
 def _box(tmp_path: Path, caddyfile: str, docker: str) -> tuple[Path, dict[str, str]]:
     (tmp_path / "caddy").mkdir()
+    (tmp_path / "state").mkdir()
     (tmp_path / "caddy" / "Caddyfile").write_text(caddyfile)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -72,7 +73,8 @@ def test_a_caddyfile_caddy_refuses_is_put_back(tmp_path) -> None:
     caddyfile, env = _box(tmp_path, INSTALLED, refuse + "exit 0\n")
     result = _run(env)
     assert result.returncode == 1 and caddyfile.read_text() == INSTALLED
-    assert "the previous one was put back" in result.stderr
+    assert "the previous Caddyfile was put back" in result.stderr
+    assert "may be a site file" in result.stderr
 
 
 def test_with_caddy_stopped_only_the_file_changes(tmp_path) -> None:
@@ -88,3 +90,38 @@ def test_install_and_bootstrap_write_the_issuer() -> None:
     init_host = (REPO / "bootstrap" / "init-host.sh").read_text()
     assert "    email ${ADMIN_EMAIL}\n    cert_issuer acme\n}" in init_host
     assert "cert_issuer acme" in (REPO / "caddy" / "Caddyfile.template").read_text()
+
+
+def test_it_holds_the_caddy_config_lock(tmp_path) -> None:
+    import fcntl
+    caddyfile, env = _box(tmp_path, INSTALLED, "exit 1\n")
+    lock = tmp_path / "state" / ".caddy.lock"
+    with open(lock, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        proc = subprocess.Popen(["bash", str(SCRIPT)], env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        try:
+            proc.wait(timeout=1.5)
+            raise AssertionError("the script ran while the Caddy lock was held")
+        except subprocess.TimeoutExpired:
+            assert caddyfile.read_text() == INSTALLED
+    assert proc.wait(timeout=30) == 0 and caddyfile.read_text() == WITH_ISSUER
+
+
+def test_a_linked_lock_file_is_refused(tmp_path) -> None:
+    caddyfile, env = _box(tmp_path, INSTALLED, "exit 1\n")
+    (tmp_path / "elsewhere").write_text("")
+    (tmp_path / "state" / ".caddy.lock").symlink_to(tmp_path / "elsewhere")
+    result = _run(env)
+    assert result.returncode != 0 and "cannot open the Caddy config lock" in result.stderr
+    assert caddyfile.read_text() == INSTALLED
+
+
+def test_hosts_on_zerossl_certificates_are_listed(tmp_path) -> None:
+    docker = ('case "$1" in inspect) echo true;; exec) [ "$3" = ls ] && '
+              'printf "example.com\\nwww.example.com\\n";; esac\nexit 0\n')
+    _, env = _box(tmp_path, INSTALLED, docker)
+    result = _run(env)
+    assert result.returncode == 0, result.stderr
+    assert "ZeroSSL certificate, which Caddy will no longer renew" in result.stdout
+    assert "    example.com\n    www.example.com" in result.stdout

@@ -26,7 +26,7 @@ from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
 from boxmunge.commands.unstage_cmd import teardown_staging_locked
 from boxmunge.cve.quarantine import is_quarantined
 from boxmunge.data_dirs import ReleaseStateError
-from boxmunge.dns_preflight import dns_ready
+from boxmunge.dns_preflight import release_ready
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.git_slot import GitRefError, is_full_sha, require_regular_control_files, rev_parse
 from boxmunge.intake import IntakeError, check_installable, report_refusal, validate_release_tree
@@ -98,8 +98,8 @@ def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
     manifest = _verify_slot(project, paths, found)
     if isinstance(manifest, int):
         return manifest
-    if not found.resuming and not dns_ready(paths, project, manifest["hosts"],
-                                            command="promote"):
+    if not found.resuming and not release_ready(paths, project, manifest,
+                                                command="promote"):
         return 1
     try:
         rc = _deploy(project, paths, found.meta, manifest, pull)
@@ -147,7 +147,7 @@ def _dns_dry_run(project: str, paths: BoxPaths) -> bool:
     except ManifestError as e:
         print(f"ERROR: The staged release's manifest cannot be read: {e}", file=sys.stderr)
         return False
-    return dns_ready(paths, project, manifest.get("hosts"), command="promote")
+    return release_ready(paths, project, manifest, command="promote")
 
 
 def _unreadable_advice(project: str, txn: InstallTxn | None) -> str:

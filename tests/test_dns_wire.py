@@ -108,3 +108,17 @@ def test_a_server_that_does_not_answer_is_named(monkeypatch) -> None:
     monkeypatch.setattr(dns_wire, "_udp", silent)
     with pytest.raises(DnsError, match="192.0.2.53 did not answer"):
         dns_wire.query("192.0.2.53", "example.com", "A", recursion=True)
+
+
+def test_a_tcp_reply_dripping_bytes_is_cut_at_the_total_timeout(monkeypatch) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(dns_wire.time, "monotonic", lambda: clock[0])
+
+    class Drip:
+        def settimeout(self, t):
+            assert t > 0
+        def recv(self, n):
+            clock[0] += 2.0
+            return b"\x00"
+    with pytest.raises(TimeoutError):
+        dns_wire._recv_exact(Drip(), 100, deadline=5.0)

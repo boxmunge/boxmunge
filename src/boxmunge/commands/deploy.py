@@ -23,7 +23,7 @@ from boxmunge.commands.quarantine_gate import (
 )
 from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.cve.quarantine import is_quarantined
-from boxmunge.dns_preflight import dns_ready
+from boxmunge.dns_preflight import release_ready
 from boxmunge.docker import CaddyConfigRejected, caddy_reload, DockerError
 from boxmunge.fileutil import project_lock, LockError
 from boxmunge.identity import register_project_identity
@@ -101,7 +101,7 @@ def _deploy_bundle(
             tree = extract_candidate(bundle_path, workspace)
             manifest = validate_release_tree(tree, project_name, paths, component)
             check_installable(tree, paths.project_dir(project_name))
-            if not dns_ready(paths, project_name, manifest["hosts"], command="prod-deploy"):
+            if not release_ready(paths, project_name, manifest, command="prod-deploy"):
                 return 1
             if dry_run:
                 print(f"[DRY RUN] Bundle {bundle_path.name} is valid")
@@ -150,7 +150,7 @@ def redeploy_installed(
     except ReleaseStateError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
-    if not dns_ready(paths, project_name, manifest["hosts"], command="prod-deploy"):
+    if not release_ready(paths, project_name, manifest, command="prod-deploy"):
         return 1
     if dry_run:
         print(f"[DRY RUN] Would redeploy {project_name} (ref: {actual_ref})")
@@ -177,11 +177,11 @@ def _deploy_repo(
         fetch(repo_dir)
         sha = resolve_ref(repo_dir, wanted)
         require_regular_control_files(repo_dir, sha)
-        hosts = manifest_at(repo_dir, sha).get("hosts")
+        target = manifest_at(repo_dir, sha)
     except (ManifestError, GitRefError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
-    if not dns_ready(paths, project_name, hosts, command="prod-deploy"):
+    if not release_ready(paths, project_name, target, command="prod-deploy"):
         return 1
     if dry_run:
         print(f"[DRY RUN] Would deploy {project_name} at {wanted} ({sha})")

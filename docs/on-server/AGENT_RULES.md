@@ -84,8 +84,9 @@ These operations are safe to run without human confirmation:
 | Which project serves a domain (all domains: `domains`) | `domain <name>` |
 | A project's certificate (TLS/ACME) log | `tls-log <project>` (`--domain D`, `--since 7d`) |
 | Each host's certificate (issued, obtaining, missing) | `caddy-status` (`--json`) |
-| Ask again for a missing certificate once DNS points here (not `--redeploy`: it does not retry) | `certs retry <project>` (once per 15 min) |
+| Ask again for a missing certificate once DNS points here (not `--redeploy`: it does not retry) | `certs retry <project>` (reloads Caddy box-wide; once per 15 min on the box) |
 | Promote/deploy before DNS points here (the DNS preflight refuses otherwise) | add `--dns-pending`; `--dry-run` runs the check |
+| A host behind a proxying CDN | list it in the manifest's `proxied_hosts` (also in `hosts`) |
 | Validate a project config | `validate <project>` |
 | Run a backup | `backup <project>` |
 | Run diagnostics | `doctor` |

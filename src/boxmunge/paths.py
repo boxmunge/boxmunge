@@ -189,6 +189,9 @@ class BoxPaths:
         self.backup_sync_state = self.state / "backup-sync.json"
         # Hosts without a valid certificate, since when, and when alerted (cert_watch).
         self.cert_watch_state = self.state / "cert-watch.json"
+        # When `certs retry` last forced a Caddy reload, and for which project:
+        # one cooldown for the box, as the reload is box-wide (certs_retry).
+        self.certs_retry_state = self.state / "certs-retry.json"
         # When notify() last logged that Pushover is not configured.
         self.alerts_unconfigured_state = self.state / "alerts-unconfigured.json"
         # Supply chain (boxmunge.supply_chain): each target's ledger of
@@ -326,11 +329,6 @@ class BoxPaths:
         """A project's newest good snapshot and off-site copy (backup_evidence)."""
         name = _checked(name)
         return self.backup_state / f"{name}.json"
-
-    def project_certs_retry(self, name: str) -> Path:
-        """When `certs retry` last forced a Caddy reload for a project (its cooldown)."""
-        name = _checked(name)
-        return self.state / "certs-retry" / f"{name}.json"
 
     def project_staging_caddy_site(self, name: str) -> Path:
         name = _checked(name)

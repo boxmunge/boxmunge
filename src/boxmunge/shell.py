@@ -59,7 +59,7 @@ ALLOWED_COMMANDS: set[str] = {
     "caddy-status", "test-restore",
     # Domains and certificates (read-only; tls-log shows one project's entries)
     "domains", "domain", "tls-log",
-    # `certs retry <project>`: a forced Caddy reload, once per 15 minutes per project
+    # `certs retry <project>`: a forced Caddy reload, once per 15 minutes on the box
     "certs",
     # TUI
     "console",

@@ -30,20 +30,29 @@ import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from boxmunge.bounded_run import OutputError, run_bounded
 from boxmunge.caddy_runtime_log import CADDY_CONTAINER, DOCKER_ERROR_PREFIXES
 from boxmunge import cert_probe
 from boxmunge.cert_probe import MISSING, VALID, CertProbe
+from boxmunge.dns_preflight import local_ca_host
 from boxmunge.docker import DockerError
 from boxmunge.docker_run import docker_env
 from boxmunge.domain_index import PRODUCTION, ProjectDomains, collect
 from boxmunge.paths import BoxPaths
 from boxmunge.tls_log import project_tls_log
 
-ISSUED, OBTAINING, NOT_ISSUED, INVALID, UNREACHABLE, NOT_PROBED = (
-    "issued", "obtaining", "missing", "invalid", "unreachable", "not-probed")
+ISSUED, OBTAINING, NOT_ISSUED, INVALID, UNREACHABLE, NOT_PROBED, LOCAL_CA = (
+    "issued", "obtaining", "missing", "invalid", "unreachable", "not-probed", "local-ca")
+FINE = (ISSUED, NOT_PROBED, LOCAL_CA)   # states that are no problem
+# certmagic renews a certificate only from its configured issuers' storage:
+# with Let's Encrypt the only one, a cached ZeroSSL certificate is never
+# renewed; Caddy obtains a Let's Encrypt one when it next starts.
+ZEROSSL_NOTE = ("on a ZeroSSL certificate, which Caddy will not renew now that Let's "
+                "Encrypt is its only issuer: restart Caddy before it expires (as supervisor: "
+                "sudo docker restart boxmunge-caddy), once DNS and CAA allow Let's Encrypt")
 LOCK_DIR = "/data/caddy/locks"
 LOCK_FRESH_SECONDS = 30      # certmagic refreshes a held lock every 5 s
 LOCK_TIMEOUT = 30
@@ -117,10 +126,18 @@ def lock_refreshed(hosts: list[str], now: float | None = None) -> dict[str, floa
     return found
 
 
-def last_error(entries: list[dict[str, Any]]) -> dict[str, str] | None:
-    """The newest error entry not followed by a success, as {ts, message}."""
+def _epoch(ts: str) -> float:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+
+
+def last_error(entries: list[dict[str, Any]],
+               since: float | None = None) -> dict[str, str] | None:
+    """The newest error entry not followed by a success, as {ts, message};
+    with *since* (epoch seconds), only entries logged at or after it."""
     latest = None
     for entry in entries:
+        if since is not None and _epoch(entry["ts"]) < since:
+            continue
         if entry["msg"] in _SUCCESS:
             latest = None
         elif entry["level"] == "error":
@@ -149,7 +166,8 @@ def host_states(paths: BoxPaths, hosts: list[ServedHost], index: list[ProjectDom
     gives Caddy's runtime log (DockerError when it cannot); it is read only
     when a host has no valid certificate, as are the issue locks."""
     probed = {h.host: cert_probe.probe_host(h.host) for h in hosts if not h.wildcard}
-    pending = [h for h, p in probed.items() if not p.valid]
+    local = {h for h in probed if local_ca_host(paths, h)}
+    pending = [h for h, p in probed.items() if not p.valid and h not in local]
     locks: dict[str, float | None] = {}
     lock_problem = log_problem = None
     log_text = None
@@ -170,9 +188,15 @@ def host_states(paths: BoxPaths, hosts: list[ServedHost], index: list[ProjectDom
         if h.wildcard:
             views.append({**view, "state": NOT_PROBED, "probe": None,
                           "lock_refreshed_at": None, "last_error": None,
-                          "problem": "wildcard host: not probed"})
+                          "problem": "wildcard host: not probed", "note": None})
             continue
         probe = probed[h.host]
+        if h.host in local:
+            views.append({**view, "state": LOCAL_CA, "probe": probe.to_dict(),
+                          "lock_refreshed_at": None, "last_error": None,
+                          "problem": None, "note": "from Caddy's local CA: not publicly "
+                                                   "trusted, as expected"})
+            continue
         since = locks.get(h.host)
         error, problem = None, None
         if h.host in pending:
@@ -182,5 +206,9 @@ def host_states(paths: BoxPaths, hosts: list[ServedHost], index: list[ProjectDom
                 error = last_error(log.entries)
         views.append({**view, "state": _state(probe, since), "probe": probe.to_dict(),
                       "lock_refreshed_at": None if since is None else _iso(since),
-                      "last_error": error, "problem": problem})
+                      "last_error": error, "problem": problem, "note": _note(probe)})
     return views, log_problem
+
+
+def _note(probe: CertProbe) -> str | None:
+    return ZEROSSL_NOTE if probe.valid and "zerossl" in (probe.issuer or "").lower() else None

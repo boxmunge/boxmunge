@@ -178,16 +178,41 @@ check each manifest host before anything changes, and `--dry-run` runs the same 
   host's zone are asked for its `A` and `AAAA` records, following a `CNAME`. Every address any of
   them returns must be this box's; the host must resolve at all;
 - the nearest `CAA` records, if any, must let `letsencrypt.org` issue;
+- a server that has no record for the host while another one has (a secondary name server not
+  updated yet, a resolver holding a cached NXDOMAIN) is a refusal naming it: Let's Encrypt
+  validates from several places, and one of them may ask that server;
 - this box's addresses are the public addresses on its network interfaces, or exactly the list
-  `public_addresses` in `boxmunge.yml` when set (for a box behind NAT or on a floating IP).
+  `public_addresses` in `boxmunge.yml` when set (for a box behind NAT or on a floating IP). It
+  replaces the interfaces' addresses, so list the IPv6 address too if AAAA records point at it,
+  and quote each one: `public_addresses: ["203.0.113.10", "2001:db8::10"]`;
+- CAA must let `letsencrypt.org` issue with `http-01` or `tls-alpn-01` (a `validationmethods`
+  naming only `dns-01` refuses), and an `accounturi` on it is warned about;
+- the whole check takes at most 20 seconds per host and 60 seconds per command; a resolver that
+  timed out is not asked again in the same check. `dns: {resolvers: ["9.9.9.9", "8.8.8.8"]}` in
+  `boxmunge.yml` replaces the three public resolvers, for a provider that blocks one of them.
 
 A host that fails is refused, naming the record, what it points at and this box's addresses. A
 server that does not answer is a refusal too, saying which: the check never passes without an
 answer. A wildcard host is not checked (it needs a DNS-01 challenge, which boxmunge does not
 configure), nor is a name Caddy issues from its own local CA (`localhost`, `*.localhost`,
 `*.local`, `*.internal`, `*.home.arpa`, an IP address), nor anything on a box installed with
-`--self-signed-tls`; the output says so. A host behind a proxying CDN resolves to the CDN, not to
-this box, so it is refused every time: deploy it with `--dns-pending`.
+`--self-signed-tls`; the output says so.
+
+A host behind a proxying CDN (Cloudflare's orange cloud, say) resolves to the CDN, not to this
+box. List it in the manifest's `proxied_hosts` (each one also in `hosts`):
+
+```yaml
+hosts: [example.com, www.example.com]
+proxied_hosts: [www.example.com]
+```
+
+For those hosts the preflight skips only the match against this box's addresses, and says so on
+every run (`proxied (manifest proxied_hosts): address match not checked`); it still requires
+the host to resolve at every server and checks CAA. Their staging names are treated as proxied
+too. The certificate watch and `caddy-status` keep watching them: the origin still needs a Let's
+Encrypt certificate, which Let's Encrypt validates through the CDN over HTTP-01, so the CDN must
+pass `/.well-known/acme-challenge/` through on plain HTTP (an "always use HTTPS" rule breaks it).
+Never put a CDN's addresses in `public_addresses`: they change, and the setting is box-wide.
 
 `--dns-pending` goes ahead anyway, with the problems printed as warnings. The site is then served
 without a valid certificate until DNS is right. Caddy retries the certificate by itself, after
@@ -219,8 +244,9 @@ Caddy ignores the reload of an unchanged config, so an obtain that is waiting ke
 1. it probes the project's hosts; with all of them issued there is nothing to retry;
 2. it runs the DNS preflight on the failing hosts (refused unless `--dns-pending`): retrying while
    DNS points elsewhere only spends Let's Encrypt's allowance;
-3. it allows one retry per project per 15 minutes (Let's Encrypt allows 5 failed validations
-   per name per hour);
+3. it allows one retry per 15 minutes on the whole box, whichever project asks: each forced
+   reload gives every name on the box without a certificate an attempt, and Let's Encrypt
+   allows 5 failed validations per name per hour. A reload that fails does not count;
 4. it forces a Caddy reload (`caddy reload --force`) and watches the hosts for up to 2 minutes,
    then reports each one issued (issuer, expiry) or still failing with its last error. It exits 0
    only when every host has a valid certificate.
@@ -236,8 +262,18 @@ the point where DNS was right and Let's Encrypt would have issued.
 
 The health tick probes every production host the same way every 5 minutes. A host with no valid
 certificate (missing, expired, for another name, or no handshake) for more than 15 minutes is
-alerted once, priority 1, with the DNS preflight's verdict and these commands, and reminded every
-24 hours while it lasts; `health` shows it in the `certificates` row (a warning, never an error).
+alerted once per project, priority 1, with the DNS preflight's verdict and these commands, and
+reminded every 24 hours while it lasts; a host that recovers and fails again alerts afresh. When
+no host answers at all, Caddy itself is down: one alert for the box instead. A valid
+certificate with under 14 days left is alerted too (Caddy renews 30 days ahead, so its renewal is
+failing). `health` shows all of it in the `certificates` row (a warning, never an error).
+Without Pushover configured nothing is sent (the `alerts` row says so).
+
+A host that was on a ZeroSSL certificate before Let's Encrypt became the only issuer keeps it,
+but Caddy cannot renew it now: certmagic renews only from its configured issuers' storage. It
+gets a Let's Encrypt certificate when Caddy next starts. The upgrade lists such hosts, and
+`caddy-status` marks them; once their DNS and CAA allow Let's Encrypt, restart Caddy before the
+expiry it shows (as supervisor: `sudo docker restart boxmunge-caddy`).
 The smoke test cannot see this: it runs inside the project's container, without TLS.
 
 ---

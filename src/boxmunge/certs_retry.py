@@ -12,17 +12,22 @@ so.
 
 The steps, under the project lock:
 1. the project's served hosts (cert_state) are probed; with none missing a
-   valid certificate there is nothing to retry;
+   valid certificate there is nothing to retry. A name Caddy issues from
+   its local CA (and every name on a --self-signed-tls box) is no client's
+   trusted certificate by design, and is never retried;
 2. the DNS preflight runs on those hosts: retrying while DNS points
    elsewhere only burns Let's Encrypt's limit (refused unless
    --dns-pending; dns_preflight);
-3. at most one retry per project per COOLDOWN: Let's Encrypt allows 5
-   failed validations per name per hour, and each retry can spend one per
-   name. The time is recorded before the reload, so a crash cannot skip it;
+3. at most one retry per COOLDOWN on the whole box (state/certs-retry.json,
+   which names the project): each forced reload gives every uncertified
+   name on the box an attempt, and Let's Encrypt allows 5 failed
+   validations per name per hour. The time is recorded before the reload,
+   so a crash cannot skip it; a reload that fails removes the record again;
 4. the forced reload, then the hosts are probed every POLL_EVERY until all
    are valid or POLL_FOR has passed;
 5. each host is reported issued (issuer, expiry) or still failing with the
-   last error its TLS log has since the reload.
+   last error its TLS log has logged since the reload (entries from before
+   it are not shown as current).
 """
 from __future__ import annotations
 
@@ -37,10 +42,11 @@ from boxmunge.caddy_runtime_log import read_caddy_runtime_log
 from boxmunge import cert_probe
 from boxmunge.cert_probe import CertProbe
 from boxmunge.cert_state import last_error, served_hosts
-from boxmunge.dns_preflight import dns_ready
+from boxmunge.dns_preflight import dns_ready, local_ca_host, project_proxied
 from boxmunge.docker import CaddyConfigRejected, DockerError, caddy_reload
 from boxmunge.domain_index import collect, project_entry
 from boxmunge.log import log_operation
+from boxmunge.manifest import ManifestError
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError, read_state, write_state
 from boxmunge.tls_log import project_tls_log
@@ -69,7 +75,8 @@ def _fail(message: str) -> RetryOutcome:
 
 
 def _hosts(paths: BoxPaths, project: str) -> list[str] | str:
-    """The project's probe-able served hosts, or why there are none."""
+    """The project's served hosts that get a Let's Encrypt certificate, or
+    why there are none."""
     index = collect(paths)
     entry = project_entry(index, project)
     if entry is None:
@@ -77,16 +84,19 @@ def _hosts(paths: BoxPaths, project: str) -> list[str] | str:
     if entry.problem is not None:
         print(f"WARNING: some of {project}'s hosts are unknown: {entry.problem}",
               file=sys.stderr)
-    hosts = [h.host for h in served_hosts(paths, index, project) if not h.wildcard]
+    hosts = [h.host for h in served_hosts(paths, index, project)
+             if not h.wildcard and not local_ca_host(paths, h.host)]
     if not hosts:
-        return (f"Caddy serves no host of '{project}' that this can retry (no live site, "
-                f"or wildcard hosts only)")
+        return (f"Caddy serves no host of '{project}' that gets a Let's Encrypt "
+                f"certificate (no live site, wildcard hosts only, or names from Caddy's "
+                f"local CA), so there is nothing to retry")
     return hosts
 
 
-def _cooldown_left(paths: BoxPaths, project: str, now: datetime) -> timedelta | None:
-    """How long until the next retry is allowed, or None."""
-    path = paths.project_certs_retry(project)
+def _cooldown(paths: BoxPaths, now: datetime) -> tuple[timedelta, str] | None:
+    """(how long until the next retry on this box is allowed, the project
+    the last one was for), or None."""
+    path = paths.certs_retry_state
     state = read_state(path)   # StateError for a damaged record: refused, not ignored
     if not state:
         return None
@@ -98,7 +108,7 @@ def _cooldown_left(paths: BoxPaths, project: str, now: datetime) -> timedelta | 
     if last.tzinfo is None:
         raise StateError(f"{path}: 'at' has no timezone; remove the file to retry")
     left = last + COOLDOWN - now
-    return left if left > timedelta(0) else None
+    return (left, str(state.get("project", "?"))) if left > timedelta(0) else None
 
 
 def _view(probe: CertProbe, error: dict[str, str] | None) -> dict[str, Any]:
@@ -118,7 +128,8 @@ def _poll(hosts: list[str], sleep: Callable[[float], None],
 
 def _errors(paths: BoxPaths, project: str, hosts: list[str],
             since: float) -> dict[str, dict[str, str] | None] | str:
-    """host -> its last error since the reload, or why the log cannot be read."""
+    """host -> its last error logged at or after *since* (the reload), or
+    why the log cannot be read."""
     minutes = math.ceil((time.time() - since) / 60) + 1
     try:
         text = read_caddy_runtime_log(minutes)
@@ -128,7 +139,8 @@ def _errors(paths: BoxPaths, project: str, hosts: list[str],
     entry = project_entry(index, project)
     if entry is None:
         return f"'{project}' is no longer deployed"
-    return {h: last_error(project_tls_log(text, entry, index, h).entries) for h in hosts}
+    return {h: last_error(project_tls_log(text, entry, index, h).entries, since=since)
+            for h in hosts}
 
 
 def _report(project: str, probes: dict[str, CertProbe],
@@ -151,7 +163,7 @@ def _report(project: str, probes: dict[str, CertProbe],
         return RetryOutcome(0, views)
     print(f"ERROR: {project}: not every host has a valid certificate after "
           f"{POLL_FOR:g}s. Caddy keeps trying on its own; `boxmunge tls-log {project}` "
-          f"shows each attempt. A retry is allowed again in "
+          f"shows each attempt. The next retry on this box is allowed in "
           f"{int(COOLDOWN.total_seconds() // 60)} minutes.", file=sys.stderr)
     return RetryOutcome(1, views)
 
@@ -170,27 +182,37 @@ def retry_locked(project: str, paths: BoxPaths, *,
         return RetryOutcome(0, [_view(p, None) for p in probes.values()])
     for host in failing:
         print(f"  {host}: {probes[host].detail}")
-    if not dns_ready(paths, project, failing, command="certs retry", has_dry_run=False):
+    try:
+        proxied = project_proxied(paths, project)
+    except ManifestError as e:
+        return _fail(f"the manifest of '{project}' cannot be read: {e}")
+    if not dns_ready(paths, project, failing, command="certs retry",
+                     proxied=[h for h in failing if h in proxied], has_dry_run=False):
         return RetryOutcome(1, [_view(p, None) for p in probes.values()])
     now = datetime.now(timezone.utc)
     try:
-        left = _cooldown_left(paths, project, now)
+        cooldown = _cooldown(paths, now)
     except StateError as e:
         return _fail(f"the last retry's record cannot be read: {e}")
-    if left is not None:
-        return _fail(f"{project}'s certificates were retried less than "
-                     f"{int(COOLDOWN.total_seconds() // 60)} minutes ago; the next retry is "
-                     f"allowed in {math.ceil(left.total_seconds() / 60)} minute(s). Let's "
-                     f"Encrypt allows 5 failed validations per name per hour, and Caddy "
-                     f"keeps retrying on its own meanwhile (`boxmunge tls-log {project}`).")
-    write_state(paths.project_certs_retry(project),
-                {"at": now.isoformat(), "hosts": failing})
+    if cooldown is not None:
+        left, last = cooldown
+        return _fail(f"Caddy's certificates were retried on this box (for {last}) less "
+                     f"than {int(COOLDOWN.total_seconds() // 60)} minutes ago; the next "
+                     f"retry is allowed in {math.ceil(left.total_seconds() / 60)} minute(s). "
+                     f"Each retry gives every name on the box without a certificate an "
+                     f"attempt, and Let's Encrypt allows 5 failed validations per name per "
+                     f"hour. Caddy keeps retrying on its own meanwhile "
+                     f"(`boxmunge tls-log {project}`).")
+    write_state(paths.certs_retry_state,
+                {"at": now.isoformat(), "project": project, "hosts": failing})
     print(f"  {SCOPE_NOTE}")
     started = time.time()
     try:
         caddy_reload(paths.caddy, paths.state, force=True)
     except (CaddyConfigRejected, DockerError) as e:
-        return _fail(f"the forced Caddy reload failed: {e}")
+        paths.certs_retry_state.unlink(missing_ok=True)   # nothing was retried
+        return _fail(f"the forced Caddy reload failed: {e}. Nothing was retried, so the "
+                     f"retry is not counted against the cooldown.")
     log_operation(COMPONENT, f"Forced a Caddy reload to retry certificates for "
                   f"{', '.join(failing)}", paths, project=project, detail={"hosts": failing})
     print(f"  Caddy reloaded; waiting up to {POLL_FOR:g}s for {', '.join(failing)}...")

@@ -139,3 +139,24 @@ def test_caddy_status_json_and_exit_code(paths, monkeypatch, capsys) -> None:
     assert "last error 2025-11-29T08:00:00Z" in out
     assert "certs retry <project>" in out
     assert ".key" not in out
+
+
+def test_local_ca_names_are_expected_not_failures(paths, monkeypatch, capsys) -> None:
+    live(paths, "canary", ["canary.localhost"])
+    probes(monkeypatch, {"canary.localhost"})
+    _no_docker(monkeypatch)
+    assert caddy_status.run_caddy_status(paths) == 0
+    assert "canary.localhost (canary, production): local CA" in capsys.readouterr().out
+
+
+def test_a_zerossl_certificate_is_flagged_as_not_renewable(paths, monkeypatch, capsys) -> None:
+    from boxmunge import cert_probe
+    from boxmunge.cert_probe import VALID, CertProbe
+    live(paths, "shop", ["example.com"])
+    _no_docker(monkeypatch)
+    monkeypatch.setattr(cert_probe, "probe_host", lambda h: CertProbe(
+        h, VALID, "trusted", "ZeroSSL ECC Domain Secure Site CA (ZeroSSL)",
+        "2027-01-01T00:00:00Z", 30))
+    caddy_status.run_caddy_status(paths)
+    assert "NOTE: on a ZeroSSL certificate, which Caddy will not renew" in (
+        capsys.readouterr().out)
