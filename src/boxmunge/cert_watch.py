@@ -158,11 +158,19 @@ def _failing_body(paths: BoxPaths, project: str, hosts: list[Failing], now: date
     proxied = _proxied(paths, project)
     lines = [f"{f.host}: {f.probe.detail} (for {int((now - f.since).total_seconds() // 60)} "
              f"min)" for f in hosts]
-    report = check_hosts(paths, [f.host for f in hosts], proxied=proxied)
-    problems = problem_lines(report)
-    lines.append("DNS: " + ("; ".join(problems) if problems else
-                            "every host resolves everywhere, to this box unless proxied "
-                            f"({', '.join(report.box)})"))
+    try:
+        report = check_hosts(paths, [f.host for f in hosts], proxied=proxied)
+    except Exception as e:  # noqa: BLE001 — one project's DNS check must not stop the watch
+        log_error(COMPONENT, f"the DNS check for {project} failed: {type(e).__name__}",
+                  paths, project=project)
+        lines.append(f"DNS: the check itself failed ({type(e).__name__}); see the "
+                     f"cert-watch log")
+        report = None
+    if report is not None:
+        problems = problem_lines(report)
+        lines.append("DNS: " + ("; ".join(problems) if problems else
+                                "every host resolves everywhere, to this box unless "
+                                f"proxied ({', '.join(report.box)})"))
     lines += [CDN_NOTE.format(host=f.host) for f in hosts if f.host in proxied]
     lines.append(f"Why: boxmunge tls-log {project} (and caddy-status). Once DNS points "
                  f"here: boxmunge certs retry {project}")

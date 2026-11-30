@@ -1,7 +1,34 @@
 # boxmunge Container Security Model
 
 Per-project container hardening — what protects you by default, how to relax it
-when you must, and what's coming in future tiers.
+when you must, and what's coming in future tiers — and the runtime supply chain:
+which image digest each service runs, and when that digest may change.
+
+## The axes
+
+Everything a project can set about its security, in one place. Each row is a
+separate axis: changing one never changes another. Fields under `security:` sit
+in the project's `manifest.yml`. A field marked "project" is refused in a
+service block.
+
+| Axis | Field | Values | Default | What it decides |
+|---|---|---|---|---|
+| Hardening profile | `security.profile` (project or service) | `default`, `off` (needs `reason`); `strict` and `paranoid` are reserved and refused today | `default` | The runtime protections of "What `default` applies" below |
+| CVE posture | `security.posture` (project) | `relaxed`, `balanced`, `strict`, `paranoid` | `balanced` | What a CVE may take the site down for (CVE_POLICY.md) |
+| Autofix | `security.autofix` (project) | `true`, `false` | `true` | Whether a fixable OS-package CVE is patched on the box (CVE_POLICY.md, "Autofix") |
+| Quarantine opt-out | `security.dangerously_disable_quarantine` (project) | `true`, `false` | `false` | Alert instead of quarantine; needs `read_only: true` written in compose.yml on every service not on `profile: off` (CVE_POLICY.md) |
+| Runtimes | `security.runtimes` (project) | a non-empty list of ecosystems (`python`, `node`, ...) | inferred from the images | Which language runtimes the CVE relevance gate counts as used (CVE_POLICY.md) |
+| Writable paths | `services.<svc>.writable` (manifest service block, schema_version 3) | `ephemeral`, `persistent`, `external` | none: the root filesystem is read-only | What a service may write (PROJECT_CONVENTIONS.md) |
+| Cooldown | `security.cooldown_hours` (project; host default in `boxmunge.yml`) | whole hours, `0` to `72`; `0` turns it off | `24` | How long a new image digest waits before an unattended change applies it ("Cooldown" below) |
+| Update stance | `security.update_stance` (project) | `auto`, `manual` | `auto` | Whether unattended changes apply digests at all, or every new digest waits for `supply-chain approve` ("Cooldown" below) |
+
+The **protection tier** of each service (`verified`, `pinned`, `cooldown`, `built`,
+`untrusted`) is not an axis: nobody sets it. It is derived from the axes above,
+the supply-chain ledger and the decisions ("Protection tiers" below). Publisher
+trust is a decision, not a field ("Verified" below).
+
+To pick values for a new project, start from the closest recipe in
+PROJECT_ARCHETYPES.md (`agent-help supply-chain` points there too).
 
 ## TL;DR for agents
 
@@ -20,6 +47,11 @@ when you must, and what's coming in future tiers.
 - **Don't disable hardening to "ship faster".** If a specific protection
   is in your way, relax that one field. Setting `profile: off` requires
   a reason and triggers a repeated deploy-time warning on every operation.
+- **Images run by approved digest.** A new digest of a registry image waits
+  out the cooldown (24 hours by default) before the nightly applies it; your
+  own deploys are never held. Do not raise `cooldown_hours` to be safer: about
+  a day is the sweet spot, and a longer wait is not safer ("Cooldown"). `skip-cooldown` and
+  `accept-drift` are the operator's, never yours.
 - **Use `boxmunge security <project>` to verify the effective posture.**
   Run with `--json` for a machine-readable view.
 
@@ -403,7 +435,168 @@ See [CVE_POLICY.md](CVE_POLICY.md) for posture tiers, the suppression workflow, 
 
 ## The audit log is append-only
 
-The action audit log (`/opt/boxmunge/logs/audit.jsonl`) carries the filesystem's append-only attribute, which only root can set or clear. `deploy` writes it (the API daemon, the CLI and MCP all run as `deploy`), but cannot truncate, rewrite, rename or delete it. Someone who takes over `deploy` therefore cannot erase the record of what was done, and rotation runs as root. The attribute protects against erasure, not against false entries: whoever controls `deploy` can still append lines that never happened. Read the log as a complete record of what was appended, not as proof that each line is true. The monthly rotation clears the attribute for a moment while it moves the log aside, as root. On a host that cannot set the attribute (some filesystems and containers), install records this and `health` warns that `deploy` can rewrite the log there. See OPERATIONS.md, "The action audit log".
+The action audit log (`/opt/boxmunge/logs/audit.jsonl`) carries the filesystem's append-only attribute, which only root can set or clear. `deploy` writes it (the API daemon, the CLI and MCP all run as `deploy`), but through ordinary file operations it cannot truncate, rewrite, rename or delete it, and rotation runs as root. That stops casual or accidental tampering by code running as `deploy`, and makes tampering by code without root show: `health` reports an error when the log is missing, replaced or has lost the attribute, and only root can clear it. It does not stop a deliberate takeover of `deploy`. `deploy` is in the `docker` group, which is root-equivalent (TRUST_MODEL.md, "What We Don't Isolate"), so whoever controls it can reach root through Docker (a privileged container, say), clear the attribute and rewrite or erase the log, and the health check with it. Nor does the attribute stop false entries: whoever controls `deploy` can append lines that never happened. Read the log as the record of what was appended, trustworthy as long as nothing reached root, not as proof that each line is true. The monthly rotation clears the attribute for a moment while it moves the log aside, as root. On a host that cannot set the attribute (some filesystems and containers), install records this and `health` warns that `deploy` can rewrite the log there. See OPERATIONS.md, "The action audit log".
+
+## Cooldown
+
+Every registry image a project runs is identified by a digest the box approved,
+recorded in the project's supply-chain ledger (`state/supply-chain/ledger/<project>.json`;
+Caddy's is `caddy.json`). The generated overlay runs each service as
+`<repository>@<approved digest>`, and every pull is by digest, so a tag that moves
+upstream changes nothing on the box by itself. The cooldown decides when an
+**unattended** change may move a service to a newer digest: the publisher's new
+image has to have been around for `security.cooldown_hours` first.
+
+**Why there is a wait at all.** A hijacked publisher account, a poisoned build or a
+broken release is usually noticed and pulled by the wider community within hours.
+A box that applies every new digest the moment it appears is first in line for
+whatever that turns out to be. Waiting a day lets someone else find out.
+
+**Why longer is not safer.** The exposure is U-shaped, not a line that falls as the
+wait grows. Too short, and you are at the front of the queue for a compromised
+image. Too long, and you keep running a known-vulnerable image while its
+maintainers are pushing the fix: once the community's attention window has passed,
+the CVE exposure grows faster than the supply-chain exposure shrinks. Around 24
+hours sits at the bottom of the curve. Past about three days, waiting costs more
+than it protects, so a value above 72 is refused:
+
+```
+security.cooldown_hours above 72 is refused: past about three days, waiting costs more than it protects (see SECURITY.md#cooldown)
+```
+
+Do not raise the cooldown to make a project "more secure". To review every change
+by hand instead, use `security.update_stance: manual` (below); to keep one image
+exactly where it is, pin it.
+
+**The clock is this box's first sight.** The nightly container-update asks the
+registry which digest each tag names now (`docker buildx imagetools inspect`,
+nothing pulled) and records the time this box first saw each new digest. That time
+is the cooldown's clock: no publisher timestamp is trusted, because the publisher
+is the party the cooldown guards against. A digest has soaked once
+`first seen + cooldown_hours - 1 hour` has passed; the hour of slack lets the next
+nightly run take it rather than the one after. With the nightly timer and the
+default of 24, a new digest lands 24 to 48 hours after its publisher pushed it.
+
+**Which digest moves.** Only digests first seen after the one the service runs are
+candidates, and none first seen at or before a digest whose apply failed. The
+newest candidate that has soaked is applied, even when a newer one is still
+soaking, so a publisher that pushes a new `:latest` every night still gets applied.
+A rollback is the one way back to an older digest: after an operator rolls back to
+an older digest A, the digests first seen after A are candidates again, and the
+nightly moves the service forward once they have soaked. That is intended. To hold
+a version, pin it (`supply-chain pin`).
+
+**Only unattended changes wait.** The cooldown holds:
+
+- the nightly container-update of every registry service (Caddy's too);
+- the nightly rebuild of a build service's installed release when an approved
+  `FROM` base moves upstream (OPERATIONS.md, "When a base image moves");
+- autofix's upstream catch-up, which follows only an approved digest.
+
+It never holds an explicit `prod-deploy`, `stage`, `promote` or `rollback`, a first
+deploy of a new project included. Those run the images their release names at once
+and record the digests as approved (`how: deploy` or `promote`): someone chose to
+run that release. A redeploy still pulls only missing images (`--policy missing`),
+so it never fetches a tag that moved; that stays the nightly's job, under the
+cooldown.
+
+**Turning it off or down.** Set `security: {cooldown_hours: <hours>}` in
+`boxmunge.yml` for the host (Caddy uses this one) or `security.cooldown_hours` in a
+project's manifest, which wins. `0` turns the cooldown off: the nightly applies the
+newest digest it sees the same night, and every service that would have shown
+`cooldown` shows `untrusted` instead. A `verified` or `pinned` service keeps its
+tier.
+
+**Holding instead of waiting.** A pin (`supply-chain pin <project> <service> --reason ...`)
+holds one registry service at its approved digest. `security.update_stance: manual`
+holds every registry service of the project and every build service's bases. A held
+service's new digest still soaks (shown as soaking), then shows as pending. For a
+registry service, `supply-chain approve <project> [<service>]` applies it; approve
+takes registry services only, so a pending base under `manual` is taken by a
+redeploy (`prod-deploy <project> --redeploy`), which resolves each base afresh. A
+digest still in its cooldown is not pending, so pin-then-approve is no way round
+the cooldown, under either stance. Caddy is not a project and has no stance: it keeps updating after
+the cooldown.
+
+**A verified publisher skips it.** A new digest whose signature verifies against a
+publisher the box trusts for that image is applied the same night (`how: verified`;
+"Verified" below). A held service's verified digest is pending, like any other.
+
+**No automatic bypass for a CVE fix.** A quarantined project's fix is not rushed past
+the cooldown. An urgent fix is the update everyone is told to take at once, which
+makes it the moment an attacker most wants a malicious image taken without a
+second look. A quarantined project is already stopped, so waiting costs uptime,
+not exposure, and the operator, not an automatic rule, decides whether to take that
+publisher's image early. container-update leaves a quarantined project alone, so
+even a fix that has soaked waits for that decision. The quarantine alert lists each
+newer image the cooldown holds, with when its cooldown clears (or cleared), and the
+one command to take them (CVE_POLICY.md, "The cooldown and a CVE fix"). Deploying a
+fixed release is never held.
+
+**skip-cooldown.** The operator's way past the cooldown, run as the supervisor account:
+
+```
+sudo boxmunge-server supply-chain skip-cooldown myapp --reason "the fix for CVE-..."
+sudo boxmunge-server supply-chain skip-cooldown myapp db --reason "..." --digest sha256:<64 hex>
+```
+
+It applies now the digest the cooldown holds (every soaking service that is not
+pinned, or the one named), with no new probe: what the view and the alert showed.
+`--digest` makes it apply only that digest. It works under the `manual` stance too:
+it is itself an explicit approval. A pinned service is refused (unpin it, or approve
+it once soaked). On a quarantined project it also takes a digest that has already
+soaked (nothing else would apply it), records the approval and pulls the image,
+starting nothing; `security resume` then rescans and lifts the quarantine
+only if the new image clears it. The service then shows `untrusted` ("the
+operator skipped the cooldown") until a later approval replaces this one, except
+for a digest whose publisher signature verified (approved `how: verified`, tier
+`verified`) and, on a quarantined project, a digest that had already soaked
+(approved `how: cooldown`, tier `cooldown`). It is govern and
+operator-only: the deploy shell refuses it, it is not an MCP tool, and an agent is
+refused.
+
+## Protection tiers
+
+Each service has one tier, derived from the ledger, the decisions and the axes.
+Nobody sets it. `security <project>`, `supply-chain [<project>]` and the
+`SUPPLY CHAIN` column of `status` show it, with the reason. The rules are tried in
+this order, and the first that applies wins:
+
+1. **`built`**: the box builds the image (a `build:` service), or autofix patched
+   it. Not a problem in itself. Each registry base it is built from (a build
+   service's `FROM` bases, or the patched service's registry image) gets its own
+   tier by the rules below, shown beside it.
+2. **`untrusted`**, digest drift: a container of the service, running or stopped,
+   is on another image than the approved digest ("Digest drift" below).
+3. **`untrusted`**, not yet identified: the ledger has no entry for the service, or
+   no approved digest (an image with no registry digest for its repository). The
+   next deploy or container-update records it.
+4. **`untrusted`**, set aside by the operator: the approved digest came from
+   `skip-cooldown` or `accept-drift`.
+5. **`pinned`**: the compose file names the digest (`image: x@sha256:...`, or
+   `FROM x@sha256:...` for a base). Only a deploy moves it.
+6. **`pinned`**: the service is held, by a pin or by `update_stance: manual` (the
+   reason says which; a pin wins). A newer digest shows as soaking, then as
+   pending once it has soaked.
+7. **`pinned`**: container updates are off for it (`container_updates.enabled:
+   false` in `boxmunge.yml` or the manifest).
+8. **`verified`**: the approved digest passed the signature check of a publisher
+   the box trusts for it, named in the reason (the shipped baseline, or the trust's
+   decision id).
+9. **`untrusted`**: the cooldown is off (`cooldown_hours: 0`).
+10. **`cooldown`**: everything else. A new digest waits out the cooldown, then the
+    nightly applies it.
+
+Pinned services ignore `cooldown_hours: 0`: nothing moves them unattended anyway.
+Verified comes before the cooldown-off rule because a verified digest skips the
+cooldown either way.
+
+Beside the tier, each service shows where its next change stands: `soaking` (a
+newer digest is waiting, with when it clears), `soaked` (the next container-update
+applies it), `pending` (a held service has a newer digest that would otherwise
+apply) or nothing. A floating tag (`:latest`, `:edge`, no tag) is flagged, not
+given a tier of its own: the digest identity and the cooldown protect it like any
+other tag.
 
 ## Verified
 
@@ -411,11 +604,15 @@ A registry image's tier is `verified` when its approved digest carries a keyless
 
 A publisher is a signing identity: the OIDC issuer of its signing certificates (exact), the certificate subject (a regexp anchored `^...$` as a whole, RE2 syntax only), and the images it may vouch for (`match_prefix`: a repository prefix ending in `/`, or one full repository). The box trusts three sets, in this order:
 
-- **The shipped baseline** (`publisher-baseline.yml` in the package): publishers whose identity was checked with a live `cosign verify` of their image against the identity on their own documentation. Today that is Distroless (`gcr.io/distroless/`). Docker Official Images are not in it: Docker publishes no keyless identity for them.
+- **The shipped baseline** (`publisher-baseline.yml` in the package): publishers whose identity was checked with a live `cosign verify` of their image against the identity on their own documentation. Today that is Distroless (`gcr.io/distroless/`) alone. Docker Official Images are not in it (see "What is verified today" below).
 - **Host trust**, the operator's decision for every project and Caddy (`sudo boxmunge-server supply-chain trust --host ...`).
 - **Project trust** for one project (`supply-chain trust <project> ...`). An agent may make it, with a written attestation of what it checked (AGENT_RULES.md, "Trusting a publisher"). It must name one exact signer: the literal identity, or a release workflow identity with any one tag (`...@refs/tags/[^/@]+$`); a pattern that would match other signers at the issuer is refused. The operator is told of each trust and untrust in the next nightly push, with the command that undoes it.
 
 A trust is refused unless the images it covers verify first. `untrust` removes it and every verification that rested on it.
+
+Signatures are checked on the way past the cooldown, not on a deploy. A digest a deploy approved shows `cooldown` even when its publisher signs it, until a trust that covers it verifies it (a trust verifies the approved digests it covers at once) or the nightly applies a newer digest whose signature verifies. So a Distroless image or base shows `cooldown` after its deploy and `verified` from its first signed update on.
+
+**What is verified today.** Only images a trusted publisher signs with a keyless identity: out of the box, Distroless. Docker Official Images (`caddy`, `postgres`, `python`, `alpine`, `nginx` and the rest, Caddy's own image included) show `cooldown`, and that is the honest tier for them. Docker retired Docker Content Trust for the Official Images from 8 August 2025 (announced on Docker's blog on 29 July 2025), so `docker trust inspect` no longer works for them, and the full shutdown of Docker's Notary service is reported for 8 December 2026. Docker says a new signing scheme for the Official Images will come, but no keyless identity or key for them is published. Their BuildKit SBOM and provenance attestations record how an image was built; they are not a signature that says who published it, so the box does not treat them as one. When Docker publishes an identity, it can be added to the baseline (after a live `cosign verify`) or trusted by the operator.
 
 **How a signature is checked.** The box's pinned cosign (`/usr/local/bin/cosign`, hash-pinned by `bootstrap/cosign.sh`) runs `cosign verify` with the issuer and subject regexp against `<repository>@<digest>`, never a tag. boxmunge then reads cosign's output and checks again that every signature listed is for that repository and digest, from that issuer, with a subject the regexp matches in full. cosign runs with a fixed environment and `SIGSTORE_NO_CACHE=true`, in a fresh, empty home directory made for that one check and deleted after it. No sigstore trust state is kept on disk for anyone to rewrite: the trust anchor is the root embedded in the hash-pinned binary, and every check refreshes the trusted metadata from the sigstore TUF repository.
 
@@ -428,6 +625,44 @@ A trust is refused unless the images it covers verify first. `untrust` removes i
 | `tuf-repo-cdn.sigstore.dev` | the sigstore trust root and keys (TUF) |
 
 **When a check fails, nothing is trusted.** An unsigned image, another signer, or an unreachable host (cosign fails closed; an unreachable `tuf-repo-cdn.sigstore.dev` is reported by name) means the digest is not verified: in the nightly run it waits out the cooldown like any other, with "signature check failed: <first line>" in the push and a warning in the log, and `trust` is refused with cosign's words.
+
+## Digest drift
+
+Digest drift is a container of a service running an image the box did not approve:
+not the local image `<repository>@<approved digest>` names. Something ran another
+image: a `docker pull` and recreate by hand, or a start that bypassed the overlay
+while a tag had moved. A service running its autofix patch runs an image the box
+built on purpose, so a container on the patch's image is not drift; one on neither
+image is. An approved image the local image store no longer has counts as drift
+too, since the box cannot show that the container runs it.
+
+Every container of the service counts, each replica and a stopped one too: a start
+that bypasses Compose (a daemon restart under `restart: always`, or `docker
+start`) runs the container's own image, not the overlay's. A `docker compose run`
+one-off is not the service's and is left out. A service with no approved digest is
+not drift; it is "not yet identified", which is `untrusted` too.
+
+What happens:
+
+- The service's tier is `untrusted`, "digest drift", in every view.
+- The nightly container-update applies nothing to the whole target that night, and
+  sends one push per drift (not one a night) naming the service, the running image
+  and the approved digest. `supply-chain approve` and `skip-cooldown` refuse a
+  project with drift.
+- If the change was not intended, redeploy (the push names the command): the
+  service goes back to its approved digest. If it was, the operator accepts it as
+  the supervisor account:
+
+```
+sudo boxmunge-server supply-chain accept-drift myapp web --reason "hotfix pushed by hand"
+```
+
+`accept-drift` approves what the drifted service runs now (`how: accept_drift`),
+only when the drift is exactly what the nightly push reported. A named service is
+refused while another service drifts too, and an image with no registry digest for
+the service's repository (built or loaded on the box) is refused, naming the
+redeploy. Like `skip-cooldown`, it is govern and operator-only, and the service
+stays `untrusted` until a later approval replaces this one.
 
 ## Supply-chain protection (release signing)
 

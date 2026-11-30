@@ -1,5 +1,7 @@
 """Tests for help text content."""
 
+from pathlib import Path
+
 import pytest
 
 from boxmunge import cli
@@ -83,3 +85,39 @@ def test_help_rejects_extra_arguments(capsys) -> None:
     with pytest.raises(SystemExit) as exc:
         cmd_help(["status", "extra"])
     assert exc.value.code == 2
+
+
+# ---------------------------------------------------------------------------
+# The supply-chain doctrine docs.
+# ---------------------------------------------------------------------------
+
+_DOCS = Path(__file__).resolve().parents[1] / "docs" / "on-server"
+
+
+def test_supply_chain_topic_resolves() -> None:
+    """`agent-help supply-chain` resolves to a shipped doc that points at the
+    archetypes and the cooldown doctrine."""
+    from boxmunge.commands.help import AGENT_HELP_TOPICS
+    assert AGENT_HELP_TOPICS["supply-chain"] == "SUPPLY_CHAIN.md"
+    assert AGENT_HELP_TOPICS["archetypes"] == "PROJECT_ARCHETYPES.md"
+    text = (_DOCS / "SUPPLY_CHAIN.md").read_text()
+    for needed in ("agent-help archetypes", "SECURITY.md#cooldown", "skip-cooldown",
+                   "verified", "pinned", "cooldown", "built", "untrusted"):
+        assert needed in text, needed
+
+
+def test_archetypes_doc_shipped() -> None:
+    """PROJECT_ARCHETYPES.md is in docs/on-server/, which the bundle ships
+    whole (Makefile BUNDLE_RENAMED_DIRS) and install-docs installs."""
+    assert (_DOCS / "PROJECT_ARCHETYPES.md").is_file()
+    makefile = (Path(__file__).resolve().parents[1] / "Makefile").read_text()
+    assert "docs/on-server=on-server" in makefile
+
+
+def test_the_cooldown_refusal_names_a_heading_that_exists() -> None:
+    """The cooldown_hours refusal sends the reader to SECURITY.md#cooldown."""
+    from boxmunge.supply_chain.settings import OVER_MAX_REFUSAL
+    assert "SECURITY.md#cooldown" in OVER_MAX_REFUSAL
+    headings = (_DOCS / "SECURITY.md").read_text().splitlines()
+    assert "## Cooldown" in headings
+    assert "## Verified" in headings
