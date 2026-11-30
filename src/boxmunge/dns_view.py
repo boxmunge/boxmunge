@@ -169,7 +169,7 @@ class DnsLookup:
             found += sorted(str(r.value) for r in response.records(rtype))
         if not found:
             raise DnsError(f"the name server {server} has no address")
-        public = [a for a in found if ipaddress.ip_address(a).is_global]
+        public = [a for a in found if _queryable(a)]
         if not public:
             raise DnsError(f"the name server {server} resolves only to addresses that "
                            f"are not public ({', '.join(found)}), so it was not asked")
@@ -228,6 +228,25 @@ class DnsLookup:
             if records:
                 return Caa(candidate, records)   # type: ignore[arg-type]
         return Caa(None)
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_EXTRA_NON_PUBLIC = tuple(ipaddress.ip_network(n) for n in ("fec0::/10", "192.88.99.0/24"))
+
+
+def _queryable(address: str) -> bool:
+    """A global unicast address an authoritative server may be asked at.
+    is_global's ranges depend on the Python version (target 3.13), so the
+    gaps are closed here: multicast, site-local, 6to4 relay, and NAT64
+    addresses whose embedded IPv4 is not global."""
+    ip = ipaddress.ip_address(address)
+    if not ip.is_global or ip.is_multicast:
+        return False
+    if any(ip in net for net in _EXTRA_NON_PUBLIC):
+        return False
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF).is_global
+    return True
 
 
 def _chain_end(response: Response, name: str) -> str | None:

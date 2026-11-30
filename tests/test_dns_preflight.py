@@ -400,3 +400,12 @@ def test_an_ns_that_resolves_to_a_non_public_address_is_not_asked() -> None:
     problems = _problems(world)
     assert any("resolves only to addresses that are not public" in p for p in problems)
     assert not any(server in ("127.0.0.1", "10.0.0.5") for server, *_ in world.asked)
+
+
+@pytest.mark.parametrize("address", ["224.0.0.1", "ff02::1", "64:ff9b::7f00:1", "fec0::1",
+                                     "192.88.99.1"])
+def test_ns_addresses_that_are_not_global_unicast_are_not_asked(address) -> None:
+    world = example_world()
+    world.ns_addresses = {"ns1.example.net": address, "ns2.example.net": address}
+    assert any("not public" in p for p in _problems(world))
+    assert not any(server == address for server, *_ in world.asked)

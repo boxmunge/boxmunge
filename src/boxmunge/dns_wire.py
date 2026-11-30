@@ -77,6 +77,8 @@ def _labels(name: str) -> list[bytes]:
         labels = [label.encode("idna") for label in name.split(".")]
     except UnicodeError as e:
         raise DnsError(f"{printable(name)!r} is not a valid domain name") from e
+    if any(not all(0x21 <= b <= 0x7E for b in label) for label in labels):
+        raise DnsError(f"{printable(name)!r} is not a valid domain name")
     if any(not label or len(label) > 63 for label in labels):
         raise DnsError(f"{name!r} is not a valid domain name")
     return labels

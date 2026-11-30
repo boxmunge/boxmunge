@@ -146,3 +146,8 @@ def test_a_caa_value_with_control_characters_is_made_printable_and_bounded() -> 
     shown = response.records("CAA")[0].value[2]
     assert shown.startswith("evil.ca?Why: run x?[2J") and len(shown) == 255
     assert shown.isprintable()
+
+
+def test_an_outbound_name_with_a_control_character_is_refused() -> None:
+    with pytest.raises(DnsError, match="not a valid domain name"):
+        build_query(1, "a\nb.example.com", "A", recursion=True)
