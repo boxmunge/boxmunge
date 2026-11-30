@@ -233,6 +233,10 @@ class TestSupplyChainTools:
          "supply_chain.approve", {"project": "myapp", "service": "db"}),
         ("supply_chain_trust", TRUST_ARGS, "supply_chain.trust",
          {**{k: v for k, v in TRUST_ARGS.items() if k != "publisher"}, "name": "Example"}),
+        ("supply_chain_trust", {**TRUST_ARGS, "source_repository": "example/app"},
+         "supply_chain.trust",
+         {**{k: v for k, v in TRUST_ARGS.items() if k != "publisher"}, "name": "Example",
+          "source_repository": "example/app"}),
         ("supply_chain_untrust", {"project": "myapp", "id": "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"},
          "supply_chain.untrust", {"project": "myapp", "id": "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"}),
     ])

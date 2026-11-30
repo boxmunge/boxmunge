@@ -23,7 +23,7 @@ IMAGE = "sha256:" + "f" * 64
 APP = "ghcr.io/example/app"
 IDENTITY = Identity("https://token.actions.githubusercontent.com",
                     r"^https://github\.com/example/app/\.github/workflows/release\.yml"
-                    r"@refs/tags/[^/@]+$", "ghcr.io/example/")
+                    r"@refs/tags/[^/@]+$", "ghcr.io/example/", "example/app")
 ATTESTATION = ("Searched the web for the example.org publisher: nothing negative. Identity "
                "from https://example.org/docs/signing and its release.yml.")
 
@@ -178,7 +178,8 @@ def test_host_trust_refused_when_no_approved_image_matches(paths, cosign, capsys
 def test_core_refuses_a_pattern_identity_whoever_calls_it(paths, cosign, capsys) -> None:
     calls, _ = cosign
     _ledger(paths, web=_entry())
-    wide = Identity(IDENTITY.issuer, r"^https://github\.com/.+$", IDENTITY.match_prefix)
+    wide = Identity(IDENTITY.issuer, r"^https://github\.com/.+$", IDENTITY.match_prefix,
+                    IDENTITY.source_repository)
     assert _trust(paths, identity=wide) == 1
     assert "names one exact identity" in capsys.readouterr().err
     assert calls == [] and read_decisions(paths, "myapp") == ()
@@ -326,3 +327,30 @@ def test_project_untrust_refuses_a_host_id_only_a_base_names(paths, cosign, caps
     assert trust.untrust_locked(paths, "myapp", "01JDQ8V7Z3K4M5N6P7Q8R9S0TV",
                                 "agent:mcp(claude)") == 1
     assert "is a host-wide trust" in capsys.readouterr().err
+
+
+def test_project_trust_at_github_needs_the_source_repository(paths, cosign, capsys) -> None:
+    """SUPPLY-02: a reusable workflow's subject is shared by every caller."""
+    calls, _ = cosign
+    _ledger(paths, web=_entry())
+    shared = Identity(IDENTITY.issuer, r"^https://github\.com/slsa-framework/slsa-github-"
+                      r"generator/\.github/workflows/generator_container_slsa3\.yml"
+                      r"@refs/tags/[^/@]+$", IDENTITY.match_prefix)
+    assert _trust(paths, identity=shared) == 1
+    assert "source_repository" in capsys.readouterr().err
+    assert calls == [] and read_decisions(paths, "myapp") == ()
+    pinned = replace(shared, source_repository="example/app")
+    assert _trust(paths, identity=pinned) == 0
+    (decision,) = read_decisions(paths, "myapp")
+    assert decision.identity.source_repository == "example/app"
+    from boxmunge.supply_chain import trust_notices
+    (told,) = trust_notices.pending(paths)
+    assert "repository example/app)" in told.line()
+
+
+def test_host_trust_at_github_may_omit_the_source_repository(paths, cosign) -> None:
+    _ledger(paths, "myapp", web=_entry())
+    loose = replace(IDENTITY, source_repository=None)
+    assert trust.trust_host(paths, "Example", loose, "everywhere", "operator:supervisor") == 0
+    (decision,) = read_decisions(paths, None)
+    assert decision.identity.source_repository is None

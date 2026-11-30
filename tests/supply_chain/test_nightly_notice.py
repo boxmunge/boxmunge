@@ -123,5 +123,5 @@ def test_a_forged_undo_line_cannot_be_injected(paths) -> None:
         _trust(name="Example\nmyapp/web: applied 123456789abc (cooldown)")
     with pytest.raises(ValueError):
         trust_notices.Notice("trust", TRUST_ID, "myapp", "agent:x", "Example",
-                             "https://a.example", "^a$", "ghcr.io/a/", forged,
+                             "https://a.example", "^a$", "ghcr.io/a/", None, forged,
                              "2026-12-02T02:10:00Z")

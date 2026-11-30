@@ -415,6 +415,10 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "match_prefix": {"type": "string",
                              "description": "Repository prefix ending in / (ghcr.io/x/), or "
                                             "one full repository"},
+            "source_repository": {"type": "string",
+                                  "description": "GitHub Actions issuer only, and then "
+                                                 "required: the GitHub repository "
+                                                 "(owner/name) whose workflow signs"},
             "reason": {"type": "string", "description": "Why; recorded"},
             "attestation": {"type": "string",
                             "description": "40-2000 characters on one line: what you "

@@ -1145,14 +1145,18 @@ service `untrusted` until a later approval replaces the one they made.
 cooldown, the same night; on a held service (a pin, or the manual update stance) it is pending
 for `approve` instead, as any digest is. A trust names the publisher, its keyless signing identity (the OIDC `--issuer`, a
 `--subject-regexp` anchored `^...$`, in RE2 syntax) and the images it may vouch for
-(`--match-prefix`: a repository prefix ending in `/`, or one full repository). The project form
+(`--match-prefix`: a repository prefix ending in `/`, or one full repository) and, at the GitHub
+Actions issuer, the repository whose workflow signs (`--source-repository owner/name`, checked by
+cosign against the certificate: a reusable workflow's subject is the shared workflow file, the
+same for every repository that calls it). The project form
 runs in the deploy shell and as the MCP tool `supply_chain_trust`; an agent may make it, with the
 written attestation agent-help rules ("Trusting a publisher") asks for:
 
 ```
 supply-chain trust myapp Example --issuer https://token.actions.githubusercontent.com \
     --subject-regexp '^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/[^/@]+$' \
-    --match-prefix ghcr.io/example/ --reason "the app's own images" \
+    --match-prefix ghcr.io/example/ --source-repository example/app \
+    --reason "the app's own images" \
     --attestation "what was checked, and where (URLs)"
 supply-chain untrust myapp <decision id>
 ```
@@ -1160,7 +1164,7 @@ supply-chain untrust myapp <decision id>
 A project trust names one exact signer: the issuer is one literal URL, and the subject regexp is
 either the literal identity with its metacharacters escaped, or a workflow identity up to
 `@refs/tags/` followed by exactly `[^/@]+`; anything broader (`^.*$`, `.+`, an alternation) is
-refused. The attestation is one line, 40 to 2000 characters, with at least one `https://` URL.
+refused, as is a trust at the GitHub Actions issuer without `--source-repository`. The attestation is one line, 40 to 2000 characters, with at least one `https://` URL.
 `trust` first verifies, with cosign, the digest of every service of the project whose image is
 under `--match-prefix`: its approved digest, or the newest one seen when it is not yet
 identified. It is refused when the identity covers none of the project's images, when any
@@ -1168,7 +1172,8 @@ verification fails (cosign's own words are shown), and when the project already 
 identity. Only then is the decision recorded, with the attestation; each approved digest it
 verified shows `verified` at once. It prints the decision id and the `untrust` command. The
 "Publisher trust changed" push tells you, once, of every project trust and untrust not yet told (a trust then
-untrust before the night shows both): who made it, the identity, the first 300 characters of
+untrust before the night shows both): who made it, the identity, the images it vouches for
+(`--match-prefix`), the first 300 characters of
 the attestation, and the command that undoes it. These wait in
 `state/supply-chain/notices/<project>.json` until a push carrying them is delivered. Every
 real `container-update` run sends them, with container updates on or off (not a dry run, and
@@ -1184,7 +1189,8 @@ cooldown again. Refused for an unknown id, it lists the project's trusts with th
 The host-wide forms are the operator's only (the deploy shell refuses any `--host`, and they are
 not MCP tools). `trust --host` verifies every approved image on the box the identity covers, and
 is refused when there is none; it takes no `--attestation`, as the decision is your own, and
-its subject regexp need only be anchored `^...$` (RE2).
+its subject regexp need only be anchored `^...$` (RE2), and `--source-repository` is optional
+(recorded and checked when given).
 
 ```
 sudo boxmunge-server supply-chain trust --host Example --issuer ... --subject-regexp ... \

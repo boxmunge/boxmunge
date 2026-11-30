@@ -227,7 +227,9 @@ Before you run it, do all of these:
    the publisher's release workflow up to `@refs/tags/` followed by exactly `[^/@]+` (any one
    tag), as
    `^https://github\.com/example/app/\.github/workflows/release\.yml@refs/tags/[^/@]+$`. Make
-   `--match-prefix` the publisher's own images only.
+   `--match-prefix` the publisher's own images only. At the GitHub Actions issuer also give
+   `--source-repository <owner/name>`, the publisher's repository whose workflow signs (required:
+   a reusable workflow's subject names the shared workflow, which any repository can call).
 4. **A passing verification.** The command verifies the project's images under the prefix
    itself and refuses if any fails or none matches. If it is refused, stop: do not widen the
    regexp or the prefix until it passes.

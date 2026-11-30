@@ -215,13 +215,16 @@ def _report_trust(paths: BoxPaths, decision: Decision, checked: list[Checked]) -
     assert identity is not None
     detail = {"id": decision.id, "name": decision.name, "issuer": identity.issuer,
               "subject_regexp": identity.subject_regexp, "match_prefix": identity.match_prefix,
+              "source_repository": identity.source_repository,
               "reason": decision.reason, "attestation": decision.attestation,
               "actor": decision.actor,
               "verified": [f"{c.target}/{c.service} {c.digest}" for c in checked]}
     log_operation(COMPONENT, f"Trusted publisher {decision.name} for {_scope(project)}",
                   paths, project=project, detail=detail)
-    print(f"Trusted publisher {decision.name} ({identity.issuer}, {identity.subject_regexp}) "
-          f"for {_scope(project)}, for images under {identity.match_prefix}: decision "
+    source = ("" if identity.source_repository is None
+              else f", from the GitHub repository {identity.source_repository}")
+    print(f"Trusted publisher {decision.name} ({identity.issuer}, {identity.subject_regexp}"
+          f"{source}) for {_scope(project)}, for images under {identity.match_prefix}: decision "
           f"{decision.id}. A new digest it signs skips the cooldown.")
     print(f"Undo: {_untrust_command(project, decision.id)}")
 
