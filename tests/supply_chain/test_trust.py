@@ -265,3 +265,64 @@ def test_host_trust_that_cannot_mark_a_ledger_exits_1(paths, cosign, capsys,
     assert trust.trust_host(paths, "Example", IDENTITY, "x", "operator:supervisor") == 1
     assert "is recorded and in force" in capsys.readouterr().err
     assert len(read_decisions(paths, None)) == 1
+
+
+def _base_verified_by(paths, target: str, decision_id: str, source: str) -> None:
+    """A tracked base of build service `app` the gate applied past the
+    cooldown because the trust's publisher signed it (gate.plan_bases)."""
+    def applied(ledger: Ledger) -> Ledger:
+        base = Entry(ref="ghcr.io/example/base:1", repository="ghcr.io/example/base",
+                     approved=Approval(D_NEW, "verified", NOW), image_id=None,
+                     seen=(Seen(D_NEW, NOW),), last_failed=None,
+                     verified=Verification(D_NEW, "Example", NOW, source, decision_id))
+        return replace(ledger, bases={"app": {base.ref: base}})
+    update_ledger(paths, target, applied)
+
+
+def _base_tier(paths, target: str) -> Tier:
+    ledger = read_ledger(paths, target)
+    return derive("app", None, build=True, patched=False, hours=24, held=None,
+                  updates_enabled=True, drift=False, now=NOW,
+                  bases=ledger.bases["app"]).base_tiers["ghcr.io/example/base:1"]
+
+
+def test_untrust_clears_a_base_verification_and_says_so(paths, cosign, capsys) -> None:
+    """SUPPLY-03: a base built past the cooldown on the trust is cleared and listed."""
+    _ledger(paths, web=_entry())
+    assert _trust(paths) == 0
+    (decision,) = read_decisions(paths, "myapp")
+    _base_verified_by(paths, "myapp", decision.id, "project")
+    # Only the base rests on it: the service's mark went with a newer approval.
+    update_ledger(paths, "myapp", lambda l: replace(
+        l, services={"web": replace(l.services["web"], verified=None)}))
+    assert _base_tier(paths, "myapp") is Tier.VERIFIED
+    capsys.readouterr()
+    assert trust.untrust_locked(paths, "myapp", decision.id, "operator:ssh") == 0
+    base = read_ledger(paths, "myapp").bases["app"]["ghcr.io/example/base:1"]
+    assert base.verified is None and _base_tier(paths, "myapp") is Tier.COOLDOWN
+    out = capsys.readouterr().out
+    assert (f"myapp/app FROM ghcr.io/example/base:1 runs {D_NEW}, built past the cooldown "
+            f"because Example signed it") in out
+    assert "No approved digest rested on it." not in out
+
+
+def test_untrust_host_clears_a_target_where_only_a_base_names_it(paths, cosign,
+                                                                capsys) -> None:
+    _ledger(paths, "myapp", web=_entry())
+    assert trust.trust_host(paths, "Example", IDENTITY, "everywhere", "operator:supervisor") == 0
+    (decision,) = read_decisions(paths, None)
+    _ledger(paths, "demo", db=_entry("docker.io/library/postgres"))
+    _base_verified_by(paths, "demo", decision.id, "host")
+    capsys.readouterr()
+    assert trust.untrust_host(paths, decision.id, "operator:supervisor") == 0
+    assert read_ledger(paths, "demo").bases["app"]["ghcr.io/example/base:1"].verified is None
+    assert _base_tier(paths, "demo") is Tier.COOLDOWN
+    assert "demo/app FROM ghcr.io/example/base:1 runs" in capsys.readouterr().out
+
+
+def test_project_untrust_refuses_a_host_id_only_a_base_names(paths, cosign, capsys) -> None:
+    _ledger(paths, "myapp", web=_entry())
+    _base_verified_by(paths, "myapp", "01JDQ8V7Z3K4M5N6P7Q8R9S0TV", "host")
+    assert trust.untrust_locked(paths, "myapp", "01JDQ8V7Z3K4M5N6P7Q8R9S0TV",
+                                "agent:mcp(claude)") == 1
+    assert "is a host-wide trust" in capsys.readouterr().err
