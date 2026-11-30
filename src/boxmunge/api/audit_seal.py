@@ -28,6 +28,7 @@ import re
 import stat
 import struct
 import time
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -95,17 +96,92 @@ def archive_day(name: str, active: str) -> date | None:
         return None
 
 
-def archives(logs: Path, active: str, today: date) -> list[str]:
-    """The names of the audit log's archives, newest first: exactly the names
-    rotation makes, <active>.<the day it ran>. A name of that form dated
-    after *today* (UTC, as rotation names them) is no archive rotation made,
-    so it is neither sealed nor counted among the archives kept: twelve
-    planted future names would otherwise push every real archive out of the
-    kept set, for rotation to delete."""
-    def made(name: str) -> bool:
+@dataclass(frozen=True)
+class Moving:
+    """The archive a rotation named in its marker before moving the log:
+    its name, and the active log's file identity, which the move keeps."""
+    name: str
+    dev: int
+    ino: int
+
+
+@dataclass(frozen=True)
+class ArchiveScan:
+    """The audit log's archives in logs/, newest first; *pending*, the one
+    of them a rotation moved but did not seal (named in its marker); and,
+    for every archive-named entry that is none, why (*look_alikes*)."""
+    archives: list[str]
+    pending: str | None
+    look_alikes: list[str]
+
+
+def scan_archives(paths: BoxPaths, *, attribute: bool, today: date) -> ArchiveScan:
+    """Which names in logs/ are archives rotation made. deploy can create any
+    name there, but cannot set the append-only attribute, so on a host that
+    can set it an archive is an archive-named plain file that carries it,
+    or the one archive the rotation marker names by its file identity (a
+    rotation stopped between its move and its seal). Anything else of an
+    archive's name (a plain file without the attribute, a link, a FIFO, a
+    second hard link) is a look-alike: never counted, sealed or deleted,
+    only reported. On a host that cannot set the attribute, deploy can
+    delete archives anyway; there an archive is a plain file dated no later
+    than *today* (UTC, as rotation names them). Raises SealError."""
+    active = paths.audit_log.name
+    moving = read_moving(paths) if attribute else None
+    form = re.compile(rf"{re.escape(active)}\.\d{{4}}-\d{{2}}-\d{{2}}")
+    names = sorted((n for n in os.listdir(paths.logs) if form.fullmatch(n)), reverse=True)
+    found: list[str] = []
+    pending: str | None = None
+    look_alikes: list[tuple[Path, str]] = []
+    for name in names:
+        where = paths.logs / name
         day = archive_day(name, active)
-        return day is not None and day <= today
-    return sorted((name for name in os.listdir(logs) if made(name)), reverse=True)
+        if day is None:
+            look_alikes.append((where, f"{where} is dated on a day that does not exist, so no "
+                                       f"rotation made it"))
+            continue
+        if not attribute and day > today:
+            look_alikes.append((where, f"{where} is dated after today, so no rotation made it"))
+            continue
+        try:
+            fd = open_log(where, create=False)
+        except FileNotFoundError:
+            continue  # removed since the listing
+        except NotPlainLog as e:
+            look_alikes.append((where, str(e)))
+            continue
+        try:
+            kind = _archive_kind(fd, where, moving, attribute=attribute)
+        finally:
+            os.close(fd)
+        if kind is None:
+            look_alikes.append((where, f"{where} is a plain file without the append-only "
+                                       f"attribute, so no rotation made it (deploy can create "
+                                       f"files in {paths.logs})"))
+            continue
+        found.append(name)
+        if kind == "pending":
+            pending = name
+    return ArchiveScan(found, pending, [
+        f"{why.rstrip('.')}. It was not counted, sealed or deleted; remove it if it is not "
+        f"an archive: sudo rm {where}" for where, why in look_alikes])
+
+
+def _archive_kind(fd: int, where: Path, moving: Moving | None, *,
+                  attribute: bool) -> str | None:
+    """"sealed", "pending" (the marker's archive, not yet sealed), or None."""
+    if not attribute:
+        return "sealed"
+    try:
+        if is_append_only(fd):
+            return "sealed"
+    except OSError as e:
+        raise _attribute_error(e, "read", where) from e
+    st = os.fstat(fd)
+    if moving is not None and (moving.name, moving.dev, moving.ino) == (
+            where.name, st.st_dev, st.st_ino):
+        return "pending"
+    return None
 
 
 def is_append_only(fd: int) -> bool:
@@ -243,10 +319,38 @@ def _remove(path: Path) -> None:
         raise SealError(f"cannot remove {path}: {e}") from e
 
 
-def mark_rotating(paths: BoxPaths) -> None:
-    """Mark a rotation in progress: while it has the log moved aside,
-    `health` warns instead of reporting the log missing."""
-    _write_root_record(paths, paths.audit_rotating, f"{time.time():.0f}\n")
+def mark_rotating(paths: BoxPaths, archive: str, fd: int) -> None:
+    """Mark a rotation in progress, naming the archive the active log (open
+    as *fd*) is about to become, with its file identity: while the log is
+    moved aside, `health` warns instead of reporting it missing, and a seal
+    after a rotation stopped before its archive was sealed knows that one
+    archive (and no file deploy put there) is real."""
+    st = os.fstat(fd)
+    _write_root_record(paths, paths.audit_rotating,
+                       f"{time.time():.0f} {archive} {st.st_dev} {st.st_ino}\n")
+
+
+def read_moving(paths: BoxPaths) -> Moving | None:
+    """The archive the rotation marker names, or None without a marker. A
+    marker root does not own, or that is not one, raises SealError."""
+    path = paths.audit_rotating
+    try:
+        fd = open_regular_nofollow(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise SealError(f"{e}. Then run as root: {SEAL_FIX}") from e
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        data = f.read(RECORD_LIMIT_BYTES + 1)
+    fields = data.decode("utf-8", errors="replace").split()
+    if ((st.st_uid, st.st_gid) != _root_owner() or len(data) > RECORD_LIMIT_BYTES
+            or len(fields) != 4 or not all(f.isdigit() for f in fields[2:])
+            or archive_day(fields[1], paths.audit_log.name) is None):
+        raise SealError(f"{path} is not a rotation marker root wrote (root's, "
+                        f"\"<time> <archive> <dev> <inode>\"); remove it and run as root: "
+                        f"{SEAL_FIX}")
+    return Moving(fields[1], int(fields[2]), int(fields[3]))
 
 
 def unmark_rotating(paths: BoxPaths) -> None:
@@ -265,36 +369,28 @@ def rotation_in_progress(paths: BoxPaths) -> bool:
 
 
 def _seal_archives(paths: BoxPaths) -> list[str]:
-    """Set the attribute again on every archive: a rotation that failed
-    between moving the log and sealing the archive leaves one without it.
-    A name of an archive's form that is not a plain regular file (a link, a
-    FIFO, a second hard link: something deploy put in logs/) is no archive
-    rotation made. It is skipped, not followed, and named in the list this
-    returns, so it never fails install (and with it every release, security
-    ones included). Only that refusal is skipped: an archive that cannot be
-    opened or sealed for any other reason (EIO, say) is a real archive left
-    unsealed, and fails the seal (SealError)."""
-    skipped = []
-    today = datetime.now(timezone.utc).date()
-    for name in archives(paths.logs, paths.audit_log.name, today):
-        where = paths.logs / name
-        try:
-            fd = open_log(where, create=False)
-        except FileNotFoundError:
-            continue  # removed since the listing
-        except NotPlainLog as e:
-            skipped.append(f"{e} Remove it if it is not an archive: sudo rm {where}")
-            continue
+    """Seal the archive a rotation moved but did not seal (the one its
+    marker names; see scan_archives), then drop the marker. Every other
+    archive already carries the attribute. Returns why each archive-named
+    look-alike is none: they are left alone and never fail install (and
+    with it every release, security ones included). A real archive that
+    cannot be opened or sealed (EIO, say) fails the seal (SealError)."""
+    found = scan_archives(paths, attribute=True, today=datetime.now(timezone.utc).date())
+    if found.pending is not None:
+        where = paths.logs / found.pending
+        fd = open_log(where, create=False)
         try:
             set_append_only(fd, True, where=where)
         finally:
             os.close(fd)
-    return skipped
+        unmark_rotating(paths)
+    return found.look_alikes
 
 
 def seal(paths: BoxPaths) -> list[str]:
     """As root: open or create logs/audit.jsonl, make it deploy's and 0640,
-    and set the append-only attribute, on it and on every archive. On a host
+    and set the append-only attribute, on it and on the archive a stopped
+    rotation left unsealed (see _seal_archives). On a host
     that cannot set it, record why (upgrade-root/audit-append-unsupported)
     and return; a later seal that sets it removes the record. Returns what
     was wrong with each archive name it skipped (see _seal_archives). Raises

@@ -138,12 +138,22 @@ def test_a_linked_record_is_refused(paths, attr, tmp_path) -> None:
         audit_seal.read_unsupported(paths)
 
 
-def test_seal_sets_the_attribute_again_on_archives(paths, attr) -> None:
-    """A rotation that failed at step 3 left an archive without it."""
+def test_seal_leaves_sealed_archives_sealed(paths, attr) -> None:
     archive = paths.logs / "audit.jsonl.2026-11-01"
     archive.write_text("old\n")
-    seal(paths)
+    attr.flags[os.lstat(archive).st_ino] = audit_seal.FS_APPEND_FL
+    assert seal(paths) == []
     assert attr.append_only(archive) and attr.append_only(paths.audit_log)
+
+
+def test_seal_never_seals_a_plain_archive_named_file(paths, attr) -> None:
+    """deploy can create one with made-up entries; sealing it would make
+    forged history look like a real archive. It is reported instead."""
+    forged = paths.logs / "audit.jsonl.2026-11-15"
+    forged.write_text('{"outcome":"accepted"}\n')
+    [look_alike] = seal(paths)
+    assert not attr.append_only(forged)
+    assert "without the append-only attribute" in look_alike and f"sudo rm {forged}" in look_alike
 
 
 @pytest.mark.parametrize("plant", ["symlink", "fifo", "hardlink"])
@@ -162,22 +172,32 @@ def test_seal_skips_a_planted_archive_name_naming_its_removal(paths, attr, tmp_p
         os.link(tmp_path / "real", planted)
     genuine = paths.logs / "audit.jsonl.2026-10-01"
     genuine.write_text("old\n")
+    attr.flags[os.lstat(genuine).st_ino] = audit_seal.FS_APPEND_FL
     [skipped] = seal(paths)
     assert str(planted) in skipped and f"sudo rm {planted}" in skipped
     assert not attr.flags.get(os.lstat(tmp_path / "real").st_ino)
     assert attr.append_only(paths.audit_log) and attr.append_only(genuine)
 
 
-@pytest.mark.parametrize("name", ["audit.jsonl.2026-13-45", "audit.jsonl.2999-01-01",
-                                  "audit.jsonl.2026-11-01.old"])
-def test_seal_leaves_a_look_alike_archive_name_alone(paths, attr, name) -> None:
-    """Only names rotation makes are archives: a day that does not exist, a
-    day rotation has not reached, or a suffix after the day is no archive,
-    so the seal neither seals nor reports it."""
+@pytest.mark.parametrize("name, why", [
+    ("audit.jsonl.2026-13-45", "a day that does not exist"),
+    ("audit.jsonl.2999-01-01", "without the append-only attribute"),
+])
+def test_seal_reports_a_look_alike_archive_name_and_leaves_it(paths, attr, name, why) -> None:
+    """Only archives rotation made are sealed; any other name of an
+    archive's form is reported, never sealed, and never silently ignored."""
     look_alike = paths.logs / name
     look_alike.write_text("planted\n")
-    assert seal(paths) == []
+    [reported] = seal(paths)
+    assert why in reported and str(look_alike) in reported
     assert not attr.append_only(look_alike) and attr.append_only(paths.audit_log)
+
+
+def test_seal_ignores_names_not_of_an_archives_form(paths, attr) -> None:
+    other = paths.logs / "audit.jsonl.2026-11-01.old"
+    other.write_text("")
+    assert seal(paths) == []
+    assert not attr.append_only(other)
 
 
 def test_seal_fails_on_a_real_archive_it_cannot_open(paths, attr, monkeypatch) -> None:
