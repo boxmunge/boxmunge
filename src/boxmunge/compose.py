@@ -1,7 +1,9 @@
 """Generate Docker Compose override files for boxmunge proxy networking."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -21,6 +23,8 @@ from boxmunge.security_warn import (
     warn_off_services, warn_published_ports, warn_writable_state,
 )
 from boxmunge.state import StateError
+from boxmunge.supply_chain.ledger import overlay_bases, overlay_images, read_ledger
+from boxmunge.supply_chain.refs import context_name, parse_image_ref
 from boxmunge.writable import WritableState, classify_state
 
 if TYPE_CHECKING:
@@ -29,6 +33,9 @@ if TYPE_CHECKING:
 
 class ComposeError(ValueError):
     """Raised when a compose document is structurally invalid for boxmunge use."""
+
+
+_NONE: Mapping[str, Any] = MappingProxyType({})
 
 
 def _build_env_file_list(env_files: dict[str, str] | None) -> list[str]:
@@ -247,21 +254,26 @@ def generate_compose_override(
     user_compose: dict[str, Any],
     users: dict[str, ServiceUser] | None = None,
     pins: tuple[ImagePin, ...] = (),
+    digests: Mapping[str, str] = _NONE,
+    bases: Mapping[str, Mapping[str, str]] = _NONE,
 ) -> str:
     """Generate compose.boxmunge.yml content.
 
     Hardens every service in `user_compose` and the manifest, adds
     boxmunge-proxy network aliases to routable services, env_file
     directives to manifest services, and resource limits where declared.
-    Each of `pins` sets its service's image to the pin's tag
-    (image_pins).
+    `digests` (service -> `repository@digest`) runs each registry service
+    at its approved digest; `bases` (build service -> {FROM ref ->
+    `repository@digest`}) builds each on its approved bases. Each of
+    `pins` sets its service's image to the pin's tag (image_pins), over
+    its digest: the pinned image was built from that digest.
 
     `user_compose`: the parsed user compose.yml dict, the same document
     `validate_user_compose` checked. Required: without it the overlay
     could not see compose-only services, and they would run unhardened.
     """
     return _render_override(manifest, env_files, user_compose, alias_prefix=None,
-                            users=users, pins=pins)
+                            users=users, pins=pins, digests=digests, bases=bases)
 
 
 def _render_override(
@@ -271,6 +283,8 @@ def _render_override(
     alias_prefix: str | None,
     users: dict[str, ServiceUser] | None,
     pins: tuple[ImagePin, ...] = (),
+    digests: Mapping[str, str] = _NONE,
+    bases: Mapping[str, Mapping[str, str]] = _NONE,
 ) -> str:
     env_file_list = _build_env_file_list(env_files)
     services = _build_service_override(
@@ -278,6 +292,7 @@ def _render_override(
         users=users,
     )
     declared = _user_services(user_compose)
+    _apply_approved(services, declared, digests, bases)
     for pin in pins:
         if pin.service not in declared:
             raise ComposeError(
@@ -292,6 +307,68 @@ def _render_override(
     if top_level_volumes:
         override["volumes"] = top_level_volumes
     return yaml.dump(override, default_flow_style=False, sort_keys=False)
+
+
+def _builds(user_svc: Any) -> bool:
+    return isinstance(user_svc, dict) and user_svc.get("build") is not None
+
+
+def _by_digest(ref: str, what: str) -> str:
+    """`ref`, which must be `repository@digest` and nothing else."""
+    try:
+        name = parse_image_ref(ref)
+    except ValueError as e:
+        raise ComposeError(f"{what}: {e}") from e
+    if name.digest is None or name.tag is not None or ref != name.by_digest(name.digest):
+        raise ComposeError(f"{what}: {ref!r} is not <repository>@sha256:<digest>")
+    return ref
+
+
+def _apply_approved(services: dict[str, Any], declared: dict[str, Any],
+                    digests: Mapping[str, str],
+                    bases: Mapping[str, Mapping[str, str]]) -> None:
+    """Run each registry service in `digests` at its approved digest, and
+    build each build service in `bases` on its approved bases: a BuildKit
+    named context per FROM, keyed by the name BuildKit looks that FROM up
+    by (refs.context_name). A service compose.yml lacks, or one of the
+    other kind, raises ComposeError: the record is another release's."""
+    for service, ref in digests.items():
+        what = f"the approved digest of service {service!r} ({ref})"
+        _check_declared(declared, service, what)
+        if _builds(declared[service]):
+            raise ComposeError(f"{what}: the service is built on this server, so it has "
+                               f"approved bases, not a digest. {_ANOTHER_RELEASE}")
+        services.setdefault(service, {})["image"] = _by_digest(ref, what)
+    for service, refs in bases.items():
+        what = f"the approved bases of service {service!r}"
+        _check_declared(declared, service, what)
+        if not _builds(declared[service]):
+            raise ComposeError(f"{what}: the service builds nothing, so it has an approved "
+                               f"digest, not bases. {_ANOTHER_RELEASE}")
+        contexts: dict[str, str] = {}
+        for from_ref, ref in refs.items():
+            base = f"{what}, FROM {from_ref}"
+            try:
+                name = context_name(from_ref)
+            except ValueError as e:
+                raise ComposeError(f"{base}: {e}") from e
+            value = f"docker-image://{_by_digest(ref, base)}"
+            if contexts.setdefault(name, value) != value:
+                raise ComposeError(f"{base}: another spelling of the same base is approved "
+                                   f"at another digest ({contexts[name]}); one build cannot "
+                                   f"run both")
+        if contexts:
+            services.setdefault(service, {}).setdefault("build", {})[
+                "additional_contexts"] = contexts
+
+
+_ANOTHER_RELEASE = ("The supply-chain ledger belongs to the release that recorded it: "
+                    "deploy this release to record its own.")
+
+
+def _check_declared(declared: dict[str, Any], service: str, what: str) -> None:
+    if service not in declared:
+        raise ComposeError(f"{what}: compose.yml has no such service. {_ANOTHER_RELEASE}")
 
 
 def load_user_compose(compose_path: Path, project_name: str) -> dict[str, Any]:
@@ -344,22 +421,46 @@ def recorded_pins(paths: BoxPaths, project_name: str) -> tuple[ImagePin, ...]:
         raise ComposeError(str(e)) from e
 
 
+def recorded_digests(paths: BoxPaths, project_name: str
+                     ) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """The approved digests and bases the overlay runs (ledger.overlay_images,
+    ledger.overlay_bases). Raises ComposeError for a ledger that cannot be
+    read: rendering tags instead would run whatever they name now."""
+    try:
+        ledger = read_ledger(paths, project_name)
+    except StateError as e:
+        raise ComposeError(str(e)) from e
+    return overlay_images(ledger), overlay_bases(ledger)
+
+
 def render_compose_override(paths: BoxPaths, manifest: dict[str, Any],
                             user_compose: dict[str, Any],
                             users: dict[str, ServiceUser] | None = None, *,
-                            installing: bool = False) -> str:
+                            installing: bool = False,
+                            digests: Mapping[str, str] | None = None,
+                            bases: Mapping[str, Mapping[str, str]] | None = None) -> str:
     """compose.boxmunge.yml's content for the release in the project dir
     (`user_compose`: its resolved compose.yml), with the users the record
-    holds and the project's image pins; nothing is written. `installing`:
-    the release is one a deploy, promote or rollback is switching to, which
-    runs its own images, so no pin of the release it replaces is rendered
-    (the switch clears them: image_pins)."""
+    holds, the project's image pins and the digests its ledger approved;
+    nothing is written. `installing`: the release is one a deploy, promote
+    or rollback is switching to, which runs its own images, so no pin of
+    the release it replaces is rendered (the switch clears them:
+    image_pins), and it runs the `digests` and `bases` its caller resolved
+    rather than the ledger's (none given: every service runs its tag)."""
     project_name = manifest["project"]
+    if installing:
+        digests, bases = digests or {}, bases or {}
+    elif digests is not None or bases is not None:
+        raise ValueError("digests and bases are passed only for a release being installed; "
+                         "any other render runs the ledger's")
+    else:
+        digests, bases = recorded_digests(paths, project_name)
     return generate_compose_override(
         manifest, env_files=production_env_files(paths, project_name) or None,
         user_compose=user_compose,
         users=users if users is not None else recorded_users(paths, project_name),
         pins=() if installing else recorded_pins(paths, project_name),
+        digests=digests, bases=bases,
     )
 
 
@@ -370,10 +471,13 @@ def prepare_compose_override(
     *,
     users: dict[str, ServiceUser] | None = None,
     installing: bool = False,
+    digests: Mapping[str, str] | None = None,
+    bases: Mapping[str, Mapping[str, str]] | None = None,
 ) -> None:
     """Generate compose.boxmunge.yml for the release in the project dir,
     with `users`, or (None) the users the record holds, and the image pins
-    unless `installing` (render_compose_override).
+    and the ledger's digests unless `installing`, which takes `digests` and
+    `bases` instead (render_compose_override).
 
     `component` labels the SECURITY OFF log entry so callers from upgrade /
     resume don't misattribute the warning as "deploy". Lives here, not in
@@ -386,7 +490,7 @@ def prepare_compose_override(
 
     user_compose = load_user_compose(project_dir / "compose.yml", project_name)
     content = render_compose_override(paths, manifest, user_compose, users,
-                                      installing=installing)
+                                      installing=installing, digests=digests, bases=bases)
     atomic_write_text(override_path, content)
     refresh_control_hash(project_dir, paths.project_bind_record(project_name), OVERLAY)
     # Before the overlay named built images under boxmunge.invalid/, Compose
@@ -428,11 +532,14 @@ def generate_staging_compose_override(
     *,
     user_compose: dict[str, Any],
     users: dict[str, ServiceUser] | None = None,
+    digests: Mapping[str, str] = _NONE,
+    bases: Mapping[str, Mapping[str, str]] = _NONE,
 ) -> str:
     """Generate compose.boxmunge-staging.yml content.
 
     Like the standard override, but with '-staging' suffixed network aliases.
-    Includes env_files and resource limits so staging matches production.
+    Includes env_files and resource limits so staging matches production,
+    and runs the `digests` and builds on the `bases` the stage resolved.
 
     `user_compose`: parsed user compose.yml. Same threading as the
     production override — see `generate_compose_override`.
@@ -440,4 +547,5 @@ def generate_staging_compose_override(
     return _render_override(
         manifest, env_files, user_compose,
         alias_prefix=f"{manifest['project']}-staging", users=users,
+        digests=digests, bases=bases,
     )

@@ -198,6 +198,16 @@ def overlay_images(ledger: Ledger) -> dict[str, str]:
             for service, e in ledger.services.items() if e.approved is not None}
 
 
+def overlay_bases(ledger: Ledger) -> dict[str, dict[str, str]]:
+    """build service -> {`FROM` ref -> `repository@digest`}, for the
+    approved bases only. A base not yet identified is absent: the build
+    resolves its tag. A service with no approved base is absent."""
+    bases = {service: {ref: f"{e.repository}@{e.approved.digest}"
+                       for ref, e in refs.items() if e.approved is not None}
+             for service, refs in ledger.bases.items()}
+    return {service: refs for service, refs in bases.items() if refs}
+
+
 def read_ledger(paths: BoxPaths, target: str) -> Ledger:
     """The target's ledger; an empty one when there is no file. Raises
     StateError, naming the file, for a record that cannot be read or used
