@@ -155,7 +155,8 @@ def _probe_caddy() -> HealthCheck:
             "caddy", "error",
             f"boxmunge-caddy belongs to compose project {project!r}, not the "
             f"platform's caddy: CrowdSec reads its output as Caddy's. Remove it "
-            f"and run: docker compose -f /opt/boxmunge/caddy/compose.yml up -d")
+            f"and run: docker compose -f /opt/boxmunge/caddy/compose.yml "
+            f"-f /opt/boxmunge/caddy/compose.override.yml up -d")
     if restarting == "true":
         return HealthCheck("caddy", "error", "Caddy container is restarting (it keeps exiting); "
                            "`docker logs boxmunge-caddy` shows why")

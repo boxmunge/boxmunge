@@ -87,7 +87,7 @@ def test_init_host_installs_the_bundled_caddy_compose() -> None:
 def test_install_recreates_caddy_before_it_checks_crowdsec() -> None:
     text = (REPO / "install.sh").read_text()
     copy = text.index('cp "${SCRIPT_DIR}/caddy/compose.yml"')
-    up = text.index('docker compose -f "${BOXMUNGE_ROOT}/caddy/compose.yml" up -d')
+    up = text.index("\n    ${CADDY_UP} && return 0\n")
     crowdsec = text.index('bootstrap/crowdsec-acquis.sh"')
     assert copy < up < crowdsec
 

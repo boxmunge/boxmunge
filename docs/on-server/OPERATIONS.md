@@ -613,6 +613,27 @@ the `SUPPLY CHAIN` column, names the file below the table and in an `ERROR:` lin
 `security <project>` shows the `ERROR:` line in its Supply chain block, the rest of the view
 unchanged, and exits 1.
 
+### Caddy's digest
+
+Caddy runs the digest this box approved for it, never whatever its tag names now.
+`/opt/boxmunge/caddy/compose.yml` names the tag (`caddy:2-alpine`); the generated
+`/opt/boxmunge/caddy/compose.override.yml` (root:deploy, 0640, do not edit) names
+`docker.io/library/caddy@<approved digest>`, from Caddy's ledger
+(`state/supply-chain/ledger/caddy.json`). Compose merges the override into every command run in
+`/opt/boxmunge/caddy` that names no file; a command that names files names both:
+
+```
+sudo docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml up -d
+```
+
+Every install and upgrade runs the seed (`boxmunge-server _supply-chain-caddy-seed`, as root)
+before it starts Caddy. On a fresh install nothing is approved yet, so it approves the release
+floor, the digest the release ships in `caddy/floor/compose.yml` and records in its SBOM
+(`how: floor`); the bootstrap's first Caddy start already runs that digest. An upgraded box keeps
+the digest its Caddy runs. A release that moves Caddy to another tag approves that tag's floor.
+Then the seed writes the override. If it cannot (an unreadable ledger, say), the install fails
+with an `ERROR:` naming the file, and the Caddy already running keeps running.
+
 ---
 
 ## Reading Logs
@@ -1430,12 +1451,12 @@ This brings containers up on whatever images are already cached locally. Do not 
 
 ### Caddy maintenance-dir mount
 
-The styled 503 page is served by Caddy from `/etc/caddy/maintenance` (mounted from `/opt/boxmunge/caddy/maintenance/` on the host). The mount is fixed in `caddy/compose.yml`. Do not hand-edit the Caddy compose file: every `install.sh` run (fresh install or upgrade) replaces it with the bundled one and runs `docker compose up -d`, which recreates Caddy whenever its definition differs from the running container.
+The styled 503 page is served by Caddy from `/etc/caddy/maintenance` (mounted from `/opt/boxmunge/caddy/maintenance/` on the host). The mount is fixed in `caddy/compose.yml`. Do not hand-edit the Caddy compose files: every `install.sh` run (fresh install or upgrade) replaces `compose.yml` with the bundled one, rewrites `compose.override.yml` (see [Caddy's digest](#caddys-digest)) and runs `docker compose up -d` with both, which recreates Caddy whenever its definition differs from the running container.
 
 If the maintenance page does not render after an upgrade, force a Caddy recreate explicitly:
 
 ```
-sudo docker compose -f /opt/boxmunge/caddy/compose.yml up -d --force-recreate
+sudo docker compose -f /opt/boxmunge/caddy/compose.yml -f /opt/boxmunge/caddy/compose.override.yml up -d --force-recreate
 ```
 
 Then `curl -I https://your-paused-host/` and confirm it returns `HTTP/1.1 503` with `Retry-After: 3600`.
