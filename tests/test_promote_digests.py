@@ -317,7 +317,8 @@ def test_a_rollback_records_refusal_names_its_history_entry_and_no_rollback(path
     target = production_target(paths, P)
     recorded = di._recorded(paths, target, "rollback", _rd(1))
     assert str(paths.project_deploy_state(P)) in recorded.where
-    assert "prod-deploy myapp" in recorded.instead and "rollback" not in recorded.instead
+    assert "known-good bundle, then `prod-deploy myapp`" in recorded.instead
+    assert "rollback" not in recorded.instead
     assert "stage myapp" in di._recorded(paths, target, "promote", _rd(1)).instead
 
 

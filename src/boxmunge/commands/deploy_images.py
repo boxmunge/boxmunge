@@ -33,7 +33,7 @@ from boxmunge.docker_containers import ImageFacts, image_facts
 from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
-from boxmunge.redeploy_hint import redeploy_or_bare
+from boxmunge.redeploy_hint import deploy_known_good, redeploy_or_bare
 from boxmunge.release_target import (
     DeployRefused, ReleaseTarget, as_written, compose_users, resolved_services,
 )
@@ -279,7 +279,7 @@ def _recorded(paths: BoxPaths, target: ReleaseTarget, component: str,
                         f"stage the release again (`stage {p}`), then promote")
     return Recorded(digests, f"the deploy history entry for this release in "
                              f"{paths.project_deploy_state(p)}",
-                    f"deploy a known-good release instead (`prod-deploy {p}`)")
+                    f"deploy a known-good release instead: {deploy_known_good(paths, p)}")
 
 
 def _warn_unresolved(paths: BoxPaths, target: ReleaseTarget, digests: ReleaseDigests,

@@ -50,6 +50,7 @@ from boxmunge.release import (
     load_previous_release, mark_live, sync_release_code,
 )
 from boxmunge.release_keep import ensure_kept_pairing
+from boxmunge.redeploy_hint import deploy_known_good
 from boxmunge.release_target import DeployRefused
 from boxmunge.run_as import RunAsError
 from boxmunge.release_txn import (
@@ -123,8 +124,8 @@ def recorded_digests(paths: BoxPaths, project_name: str, ref: str) -> ReleaseDig
     except (StateError, ValueError) as e:
         raise RollbackUnavailable(
             f"the image digests {path} records for {ref} cannot be read ({e}). Nothing was "
-            f"changed. Deploy a known-good release instead (`prod-deploy {project_name}`)"
-        ) from e
+            f"changed. Deploy a known-good release instead: "
+            f"{deploy_known_good(paths, project_name)}") from e
     if recorded is None or state.get("current_ref") != ref:
         return recorded
     try:
@@ -133,8 +134,8 @@ def recorded_digests(paths: BoxPaths, project_name: str, ref: str) -> ReleaseDig
         raise RollbackUnavailable(
             f"which image digests {ref} runs now cannot be told ({e}). Nothing was changed. "
             f"Abandon the open install if it allows it (`prod-deploy {project_name} "
-            f"--abandon`), or deploy a known-good release (`prod-deploy {project_name}`), "
-            f"which records its digests afresh") from e
+            f"--abandon`), or deploy a known-good release, which records its digests "
+            f"afresh: {deploy_known_good(paths, project_name)}") from e
 
 
 def find_rollback_target(paths: BoxPaths, project_name: str,
