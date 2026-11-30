@@ -66,10 +66,12 @@ Project operations:
   backup-sync [project]   Copy encrypted backups to off-box remote (never deletes)
   restore <project>       Restore from a backup snapshot
   test-restore <project>  Verify latest backup decrypts (no restore run)
-  caddy-status            Show Caddy sites and certificate expiry
+  caddy-status            Caddy's sites and each host's certificate (--json)
   domains [project]       Every domain served, its project, production or staging
   domain <name>           Which project serves a domain
   tls-log <project>       The project's certificate log (--domain D, --since DUR)
+  certs retry <project>   Ask Caddy again now for missing certificates (once per
+                          15 min; --dns-pending)
   job run <action> [params]  Queue a job action and follow it (--detach: don't)
   job show <id>           One job's record (--events, --json)
   jobs                    Recent jobs (--running, --project P, --json)

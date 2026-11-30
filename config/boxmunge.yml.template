@@ -81,6 +81,12 @@ version_check:
 #   enisa:
 #     enabled: true
 
+# Optional: this box's public addresses, for the DNS preflight that promote,
+# prod-deploy, stage and `certs retry` run (each host's A and AAAA records must
+# point only at them). Unset, the public addresses on the network interfaces
+# are used; set it for a box behind NAT or on a floating IP. Quote each one.
+# public_addresses: ["203.0.113.10", "2001:db8::10"]
+
 # Optional webhooks: a JSON POST (event, project, timestamp, hostname,
 # details) to each url whose events list the event. Events: deploy, stage,
 # promote, unstage, rollback. One event may be given on its own

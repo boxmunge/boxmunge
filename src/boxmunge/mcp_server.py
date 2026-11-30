@@ -14,6 +14,7 @@ from boxmunge.mcp_args import argument_problem
 from boxmunge.mcp_tools import (
     _tool_agent_help,
     _tool_backup,
+    _tool_certs_retry,
     _tool_check,
     _tool_domain,
     _tool_domains,
@@ -62,6 +63,9 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                             "registries for newer digests (when a registry is unreachable)"},
                 "redeploy": {"type": "boolean", "description": "Deploy the installed "
                              "release again when the inbox has no new bundle"},
+                "dns_pending": {"type": "boolean", "description": "Go ahead although "
+                                "the hosts do not all point at this box yet (the site has "
+                                "no valid certificate until they do)"},
             },
             "required": ["project"],
         },
@@ -79,6 +83,9 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                 "no_pull": {"type": "boolean", "description": "Build from the base images in "
                             "this box's local image store instead of checking their "
                             "registries for newer digests (when a registry is unreachable)"},
+                "dns_pending": {"type": "boolean", "description": "Go ahead although "
+                                "the hosts do not all point at this box yet (the site has "
+                                "no valid certificate until they do)"},
             },
             "required": ["project"],
         },
@@ -95,6 +102,9 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                 "no_pull": {"type": "boolean", "description": "Build from the base images in "
                             "this box's local image store instead of checking their "
                             "registries for newer digests (when a registry is unreachable)"},
+                "dns_pending": {"type": "boolean", "description": "Go ahead although "
+                                "the hosts do not all point at this box yet (the site has "
+                                "no valid certificate until they do)"},
             },
             "required": ["project"],
         },
@@ -321,6 +331,24 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             "required": ["project"],
         },
         "handler": _tool_tls_log,
+    },
+    {
+        "name": "certs",
+        "description": "certs retry <project>: ask Caddy again now for a project's missing certificates: DNS "
+                       "preflight, at most once per 15 minutes per project, a forced "
+                       "Caddy reload (restarts pending issuance for every name on the "
+                       "box that has no certificate; issued sites are untouched), then "
+                       "up to 2 minutes of watching.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "Project name"},
+                "dns_pending": {"type": "boolean", "description": "Retry although the "
+                                "hosts do not all point at this box yet"},
+            },
+            "required": ["project"],
+        },
+        "handler": _tool_certs_retry,
     },
     {
         "name": "status",

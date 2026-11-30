@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: Apache-2.0
+"""certs retry: nothing to do when every host is issued; DNS preflight,
+then a 15-minute cooldown, then a forced reload and up to two minutes of
+watching, reporting each host issued or still failing with its last error."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from boxmunge import certs_retry, dns_preflight
+from boxmunge.certs_retry import retry_locked
+from boxmunge.commands.certs_cmd import cmd_certs, run_certs_retry
+from boxmunge.dns_preflight import DnsReport, HostCheck, dns_pending
+from boxmunge.docker import DockerError
+from boxmunge.state import read_state, write_state
+from tests.cert_helpers import TLS_ERROR, live, probes
+
+
+@pytest.fixture
+def reloads(monkeypatch):
+    calls = []
+    monkeypatch.setattr(certs_retry, "caddy_reload",
+                        lambda caddy, state, *, force: calls.append(force))
+    return calls
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _retry(paths, clock=None):
+    clock = clock or Clock()
+    return retry_locked("shop", paths, sleep=clock.sleep, clock=clock)
+
+
+def test_every_host_issued_means_no_reload(paths, reloads, capsys) -> None:
+    live(paths, "shop", ["example.com"])
+    outcome = _retry(paths)
+    assert (outcome.rc, reloads) == (0, [])
+    assert "nothing to retry" in capsys.readouterr().out
+    assert not paths.project_certs_retry("shop").exists()
+
+
+def test_a_missing_certificate_is_retried_and_reported_issued(paths, monkeypatch,
+                                                              reloads, capsys) -> None:
+    live(paths, "shop", ["example.com", "www.example.com"])
+    failing = probes(monkeypatch, {"www.example.com"})
+    clock = Clock()
+    real_sleep = clock.sleep
+
+    def sleep(seconds):          # issued after the first wait
+        failing.clear()
+        real_sleep(seconds)
+    clock.sleep = sleep
+    outcome = _retry(paths, clock)
+    assert outcome.rc == 0 and reloads == [True]
+    assert outcome.result()["all_issued"]
+    out = capsys.readouterr().out
+    assert "restarts in-flight issuance for every name on this box" in out
+    assert "www.example.com: issued by R11 (Let's Encrypt)" in out
+    assert read_state(paths.project_certs_retry("shop"))["hosts"] == ["www.example.com"]
+
+
+def test_still_failing_after_two_minutes_names_the_last_error(paths, monkeypatch, reloads,
+                                                              capsys) -> None:
+    live(paths, "shop", ["example.com"])
+    probes(monkeypatch, {"example.com"})
+    monkeypatch.setattr(certs_retry, "read_caddy_runtime_log",
+                        lambda minutes: TLS_ERROR % (1764403200, "example.com", "example.com"))
+    clock = Clock()
+    outcome = _retry(paths, clock)
+    assert outcome.rc == 1 and clock.now >= certs_retry.POLL_FOR
+    host = outcome.hosts[0]
+    assert not host["issued"] and "acme:error:connection" in host["last_error"]["message"]
+    captured = capsys.readouterr()
+    assert "last error 2025-11-29T08:00:00Z" in captured.out
+    assert "boxmunge tls-log shop" in captured.err
+
+
+def test_a_retry_within_the_cooldown_is_refused(paths, monkeypatch, reloads, capsys) -> None:
+    live(paths, "shop", ["example.com"])
+    probes(monkeypatch, {"example.com"})
+    write_state(paths.project_certs_retry("shop"),
+                {"at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()})
+    assert _retry(paths).rc == 1 and reloads == []
+    err = capsys.readouterr().err
+    assert "retried less than 15 minutes ago" in err and "in 10 minute(s)" in err
+    assert "5 failed validations per name per hour" in err
+
+
+def test_a_damaged_cooldown_record_refuses(paths, monkeypatch, reloads, capsys) -> None:
+    live(paths, "shop", ["example.com"])
+    probes(monkeypatch, {"example.com"})
+    write_state(paths.project_certs_retry("shop"), {"at": "yesterday"})
+    assert _retry(paths).rc == 1 and reloads == []
+    assert "remove the file to retry" in capsys.readouterr().err
+
+
+def _dns_points_elsewhere(monkeypatch) -> None:
+    def elsewhere(paths, hosts, lookup=None):
+        return DnsReport(("203.0.113.10",), "test", tuple(
+            HostCheck(h, problems=(f"{h}: Cloudflare (1.1.1.1) returns A 198.51.100.7, "
+                                   f"which is not this box",)) for h in hosts))
+    monkeypatch.setattr(dns_preflight, "check_hosts", elsewhere)
+
+
+def test_dns_pointing_elsewhere_refuses_before_the_cooldown(paths, monkeypatch, reloads,
+                                                            capsys) -> None:
+    live(paths, "shop", ["example.com"])
+    probes(monkeypatch, {"example.com"})
+    _dns_points_elsewhere(monkeypatch)
+    assert _retry(paths).rc == 1 and reloads == []
+    err = capsys.readouterr().err
+    assert "certs retry shop refused by the DNS preflight" in err
+    assert "certs retry shop --dns-pending" in err and "--dry-run" not in err
+    assert not paths.project_certs_retry("shop").exists()
+
+    monkeypatch.setattr(certs_retry, "read_caddy_runtime_log", lambda minutes: "")
+    with dns_pending(True):
+        _retry(paths)
+    assert reloads == [True]
+
+
+def test_a_failed_reload_fails_the_retry(paths, monkeypatch, capsys) -> None:
+    live(paths, "shop", ["example.com"])
+    probes(monkeypatch, {"example.com"})
+
+    def broken(*_a, **_k):
+        raise DockerError("Caddy is not running")
+    monkeypatch.setattr(certs_retry, "caddy_reload", broken)
+    assert _retry(paths).rc == 1
+    assert "the forced Caddy reload failed: Caddy is not running" in capsys.readouterr().err
+
+
+def test_a_project_not_deployed_is_refused(paths, capsys) -> None:
+    assert _retry(paths).rc == 1
+    assert "'shop' is not deployed" in capsys.readouterr().err
+
+
+def test_the_command_takes_the_lock_and_rejects_other_subcommands(paths, monkeypatch,
+                                                                  capsys) -> None:
+    live(paths, "shop", ["example.com"])
+    assert run_certs_retry("shop", paths) == 0
+    with pytest.raises(SystemExit) as e:
+        cmd_certs(["renew", "shop"])
+    assert e.value.code == 2 and "unknown subcommand 'renew'" in capsys.readouterr().err

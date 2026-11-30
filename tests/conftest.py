@@ -440,3 +440,25 @@ def _deploy_guard_on(request, monkeypatch, _deploy_guard_off):
     guard_release, trivy_version_key = _deploy_guard_off
     monkeypatch.setattr(security_regression_guard, "guard_release", guard_release)
     monkeypatch.setattr(quarantine_gate, "trivy_version_key", trivy_version_key)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_dns_or_tls_probe(monkeypatch):
+    """No test asks the internet's DNS or handshakes with a local port 443:
+    the DNS preflight (dns_preflight.check_hosts) finds every host pointing
+    at this box, and the certificate probe (cert_probe.probe_host) finds a
+    valid certificate. The tests of those modules call the real code
+    through their own seams (dns_view.DnsLookup.ask, cert_probe.classify)."""
+    from boxmunge import cert_probe, dns_preflight
+
+    def ready(paths, hosts, lookup=None):
+        return dns_preflight.DnsReport(
+            ("203.0.113.10",), "test stub",
+            tuple(dns_preflight.HostCheck(h.lower()) for h in hosts))
+
+    def valid(host):
+        return cert_probe.CertProbe(host, cert_probe.VALID, "test stub: trusted certificate",
+                                    "R11 (Let's Encrypt)", "2027-01-01T00:00:00Z", 90)
+
+    monkeypatch.setattr(dns_preflight, "check_hosts", ready)
+    monkeypatch.setattr(cert_probe, "probe_host", valid)

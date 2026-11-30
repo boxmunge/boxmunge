@@ -116,7 +116,7 @@ MCP still keep their own tables, so adding a command means touching several plac
 | `/opt/boxmunge/config/` | root:deploy | `boxmunge.yml`, backup key, host secrets, suppressions |
 | `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups, data |
 | `/opt/boxmunge/inbox/` | deploy | uploaded bundles waiting for `stage` or `prod-deploy` |
-| `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, and the unconfigured-alerts log throttle |
+| `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, the certificate watch (`cert-watch.json`) and `certs retry` cooldowns (`certs-retry/<p>.json`), and the unconfigured-alerts log throttle |
 | `/opt/boxmunge/state/supply-chain/` | deploy | `ledger/<target>.json` (each project's, and `caddy`'s, approved and seen image digests), `decisions/<p>.json` and `decisions/.host.json` (pins, trusted publishers, one-shot cooldown skips and drift acceptances), `locks/` (their writers' locks) and `trust-notices.json` |
 | `/opt/boxmunge/upgrade-state/` | root:deploy | active venv slot, probation, blocklist |
 | `/opt/boxmunge/logs/boxmunge.log` | deploy, group-writable | structured JSON-lines operational log, written by root and deploy |
@@ -189,7 +189,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `project_yaml.py` | `read_project_bytes` | a project's YAML file (`manifest.yml`, `compose.yml` and the files it includes; the staging base and a release tree's): see below. Cap: 1 MiB | `projects/<p>/` |
 | `health_checks/projects.py` | `_drifted` | `<p>.conf`, compared with the generated site (capped at the size of a site file) | `caddy/sites/` |
 | `commands/diff_cmd.py` | `run_diff` | `<p>.conf` and `compose.boxmunge.yml`, compared (the site cap; 1 MiB) | `caddy/sites/`, `projects/<p>/` |
-| `commands/caddy_status.py` | `run_caddy_status` | each `<p>.conf`'s first line (the site cap) | `caddy/sites/` |
+| `commands/caddy_status.py` | `_sites` | each `<p>.conf`'s first line (the site cap) | `caddy/sites/` |
 | `tui/project_detail.py` | `_caddy_text` | `<p>.conf`, shown (the site cap) | `caddy/sites/` |
 | `compose_up_steps.py` | `sweep_live_scripts` | the generated compose overlay, searched for one string (1 MiB) | `projects/<p>/` |
 | `secrets.py` | `_parse` | a project's `secrets.env`. Cap: 1 MiB | `projects/<p>/` |

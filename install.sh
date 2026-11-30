@@ -255,6 +255,21 @@ refresh_caddy() {
 }
 refresh_caddy
 
+# Let's Encrypt as Caddy's only certificate issuer (no ZeroSSL fallback): see
+# the script. A Caddyfile it cannot rewrite is noted with the line to add.
+refresh_caddy_issuer() {
+    local rc=0
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-issuer.sh" || rc=$?
+    case "${rc}" in
+        0) ;;
+        3) note_incomplete "${BOXMUNGE_ROOT}/caddy/Caddyfile was not changed (see above): add" \
+               "'cert_issuer acme' to its global options block and reload Caddy" ;;
+        *) note_incomplete "Caddy's issuer setting was not applied (see above); fix the cause" \
+               "and run install.sh again" ;;
+    esac
+}
+refresh_caddy_issuer
+
 # CrowdSec reads Caddy's stdout through Docker; verified after the restart.
 if command -v cscli >/dev/null 2>&1; then
     BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"

@@ -460,9 +460,11 @@ cat > "${BOXMUNGE_ROOT}/caddy/Caddyfile" <<EOF
 import /etc/caddy/sites/*.conf
 EOF
 else
+# cert_issuer acme: Let's Encrypt only (bootstrap/caddy-issuer.sh says why).
 cat > "${BOXMUNGE_ROOT}/caddy/Caddyfile" <<EOF
 {
     email ${ADMIN_EMAIL}
+    cert_issuer acme
 }
 
 import /etc/caddy/sites/*.conf

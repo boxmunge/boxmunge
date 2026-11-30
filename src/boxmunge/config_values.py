@@ -14,6 +14,7 @@ setting, what it must be and the kind of thing found.
 """
 from __future__ import annotations
 
+import ipaddress
 from typing import Any, Callable, Iterable, NamedTuple
 
 from boxmunge.manifest_fields import VALID_STRATEGIES
@@ -123,6 +124,20 @@ def hook_problems(hooks: Any) -> list[tuple[str, str, str]]:
     return wrong
 
 
+def public_addresses_problem(value: Any) -> str | None:
+    """`public_addresses` is optional: a list of IP addresses (box_addresses).
+    None when it is one, else what it must be and the kind found."""
+    must = "a list of IP addresses, e.g. [203.0.113.10, 2001:db8::10]"
+    if not isinstance(value, list):
+        return f"{must}, found {found(value)}"
+    for item in value:
+        try:
+            ipaddress.ip_address(item if isinstance(item, str) else "")
+        except ValueError:
+            return f"{must}, found an entry that is not one"
+    return None
+
+
 TOP_LEVEL: dict[str, Check] = {
     "hostname": _text,
     "admin_email": _text,
@@ -169,6 +184,11 @@ def value_problems(config: dict[str, Any], where: object) -> list[Problem]:
             if wrong is not None:
                 problems.append(Problem(
                     "security.cooldown_hours", f"'security.cooldown_hours' in {where}: {wrong}"))
+    if "public_addresses" in config:
+        wrong = public_addresses_problem(config["public_addresses"])
+        if wrong is not None:
+            problems.append(Problem("public_addresses",
+                                    f"'public_addresses' in {where} must be {wrong}"))
     if "webhooks" in config:
         problems += [Problem(name, f"'{name}' in {where} must be {must_be}, found {kind}")
                      for name, must_be, kind in hook_problems(config["webhooks"])]

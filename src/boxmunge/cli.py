@@ -13,6 +13,7 @@ from boxmunge.commands.console import cmd_console
 from boxmunge.commands.backup_cmd import cmd_backup, cmd_backup_all
 from boxmunge.commands.backup_sync_cmd import cmd_backup_sync
 from boxmunge.commands.caddy_status import cmd_caddy_status
+from boxmunge.commands.certs_cmd import cmd_certs
 from boxmunge.commands.check import cmd_check
 from boxmunge.commands.check_all import cmd_check_all
 from boxmunge.commands.deploy import cmd_deploy
@@ -90,6 +91,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "domains": cmd_domains,
     "domain": cmd_domain,
     "tls-log": cmd_tls_log,
+    "certs": cmd_certs,
     "test-restore": cmd_test_restore,
     "console": cmd_console,
     "add-git-project": cmd_add_git_project,
@@ -141,7 +143,7 @@ UNWIND_ON_SIGTERM = frozenset({
     "add-git-project", "pause", "resume", "recover", "staging-teardown-all",
     "backup", "backup-all", "restore", "test-restore", "self-test",
     "check", "check-all", "security", "container-update", "upgrade", "auto-update", "userns",
-    "_run-job",
+    "_run-job", "certs",
 })
 
 

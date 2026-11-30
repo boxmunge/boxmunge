@@ -342,6 +342,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("permissions", lambda: check_file_permissions(paths)),
         ("age-key", lambda: check_age_key(paths)),
         ("project-containers", _in("projects", "check_project_containers", paths)),
+        ("certificates", _in("certificates", "check_certificates", paths)),
         ("lifecycle", _in("projects", "check_lifecycle_blocked", paths)),
         ("config-drift", _in("projects", "check_config_drift", paths)),
         ("recent-errors", lambda: check_recent_errors(paths)),
