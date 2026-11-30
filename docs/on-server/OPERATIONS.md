@@ -506,10 +506,18 @@ downloaded again, and the build cache holds. A base image that cannot be read fr
 anything is built or started. `--no-pull` builds each base the box's local image store has
 (`docker image ls`) from the store instead, unpinned, and asks the registry only for a base the
 store does not have (a base a pulling build fetched is not put there), which it pins. A service whose `FROM` names an image only this
-box has sets `build: {pull: false}` in `compose.yml`. `promote` checks the registry too: if a base
-image moved between `stage` and `promote`, production gets a base that staging never ran, so stage
-again to test it first. `rollback` builds from the local image store (CVE_POLICY.md, "Base images
-and the build cache").
+box has sets `build: {pull: false}` in `compose.yml`. `promote` builds on exactly the bases its stage
+pinned (see below), so a base image that moved between `stage` and `promote` changes nothing: stage
+again to test the newer base. A base the stage left unpinned (`base not tracked`, or built from the
+store) is built in the stage's own mode: with `--pull` only if the stage pulled, and never when
+`promote --no-pull` is given. `rollback` builds on the bases its target recorded.
+
+A build without `--pull` (`promote --no-pull`, `promote` of a `stage --no-pull`, and `rollback`)
+needs no registry for a recorded base the local image store holds at that digest under the tag its
+`FROM` names: it is built from the store. A recorded base the store does not hold at that digest
+(a pulling build does not put its bases there) stays pinned, and BuildKit fetches it by that digest
+from its registry; the command prints which, base by base. A target recorded before digests were
+builds from the local image store, as before (CVE_POLICY.md, "Base images and the build cache").
 
 ### What a deploy records: the approved digests
 
@@ -520,7 +528,17 @@ the release writes itself (`image: postgres:16@sha256:...`, or a `FROM` with a d
 `compose`. A deploy is never held by the cooldown (`security.cooldown_hours`), a first deploy of a
 new project included: the cooldown holds only unattended changes (the nightly container update,
 the base-image rebuild, autofix catching up with upstream). `stage` runs the digests it resolved
-in staging and approves nothing; the `promote` that follows resolves and approves what it runs.
+in staging, records them in the slot (`.releases/staged/image-digests.json`) and approves nothing.
+The `promote` that follows runs and approves exactly those digests and bases, and resolves nothing
+again, so a tag that moved since the stage changes nothing (stage again to test the newer image).
+`promote` refuses a slot without that record (staged before boxmunge 0.12, or the file removed)
+and names `stage <project>`.
+
+Each switch also records its release's digests in the deploy state
+(`state/deploy/<project>.json`), and the history entry the next switch adds keeps them. `rollback`
+runs and approves the digests its target ran, not what a tag the releases share names now; its
+plan says so ("Images: the digests it ran"). A target deployed before digests were recorded has
+none, and the plan says its images are read from the box's local image store, as before.
 
 - A registry service runs `<repository>@<digest>`: the digest its compose file writes, or the
   one its local image records after the deploy pulled the images that were missing. A redeploy

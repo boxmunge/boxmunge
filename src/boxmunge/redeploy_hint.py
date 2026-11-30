@@ -66,3 +66,11 @@ def redeploy_either(project: str) -> str:
     known (no BoxPaths at hand)."""
     return (f"prod-deploy {project} --redeploy (a git project: prod-deploy {project} "
             f"--ref <its deployed commit>)")
+
+
+def deploy_known_good(paths: BoxPaths, project: str) -> str:
+    """The deploy of a release other than the installed one, quoted: an
+    uploaded known-good bundle, or a git project's known-good commit."""
+    if _is_git(paths, project):
+        return f"`prod-deploy {project} --ref <a known-good commit>`"
+    return f"upload a known-good bundle, then `prod-deploy {project}`"

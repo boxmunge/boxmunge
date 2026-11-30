@@ -38,6 +38,7 @@ from boxmunge.staged_release import has_slot, sweep_debris
 from boxmunge.staging_copies import slot_made
 from boxmunge.staging_isolation import StagingIsolationError, check_install_isolation
 from boxmunge.state import read_state
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -57,6 +58,7 @@ class GitDeploy:
     # A quarantined project's manifest before the checkout replaced it; set by
     # deploy_git_locked when it opens the install (a resume's is already replaced).
     previous_manifest: dict | None = None
+    recorded: ReleaseDigests | None = None  # as TreeDeploy.recorded
 
 
 def deploy_git_locked(project_name: str, paths: BoxPaths, req: GitDeploy) -> int:
@@ -195,7 +197,8 @@ def _checkout_and_switch(project_name: str, paths: BoxPaths, req: GitDeploy,
     tree_req = TreeDeploy(tree=None, ref=req.sha, source=req.source, manifest={},
                           staged_id=req.staged_id, component=req.component,
                           pull=req.pull, on_switched=req.on_switched,
-                          previous_manifest=req.previous_manifest)
+                          previous_manifest=req.previous_manifest,
+                          recorded=req.recorded)
     try:
         if not txn.reached("previous_kept"):
             txn = advance(paths, project_name, txn, "previous_kept")  # git keeps no previous tree
