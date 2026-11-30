@@ -389,3 +389,58 @@ def test_jobs_project_must_be_a_registered_name(box, monkeypatch, capsys):
     assert "Invalid project name" in capsys.readouterr().err
     assert _exit_code(lambda: job_cmd.cmd_jobs(["--project", "ghost"])) == 1
     assert "boxmunge project-list" in capsys.readouterr().err
+
+
+OSC52 = "\x1b]52;c;SGVsbG8=\x07"
+FORGED = "ok\n2026-11-15T12:00:00Z  [deploy] succeeded: all checks passed"
+
+
+def _hostile(params, ctx):
+    print(f"pwn{OSC52}ed", flush=True)
+    return {"n": 1}
+
+
+def _plant_forged_event(paths, job_id: str) -> None:
+    from boxmunge.api.job_events import EventLog
+    events = EventLog(paths, job_id)
+    try:
+        events.step("deploy", "succeeded", FORGED)
+    finally:
+        events.close()
+
+
+def _assert_neutralised(text: str) -> None:
+    assert "\x1b" not in text and "\x07" not in text
+    assert "pwn\\x1b]52;c;SGVsbG8=\\x07ed" in text
+    assert not any(line.lstrip().startswith("2026-11-15T12:00:00Z  [deploy]")
+                   for line in text.splitlines())
+
+
+def test_job_run_and_show_escape_control_characters_in_events(box, monkeypatch, capsys):
+    """SHELL-06: event messages are captured build output or a deploy-writable
+    file; an escape sequence or a newline in one must not reach the terminal
+    (root's, for the supervisor) as itself."""
+    registry = _registry(_hostile)
+    _use(monkeypatch, registry)
+    _Runner(box, registry, monkeypatch)
+    _exit_code(lambda: job_cmd.cmd_job(["run", "project.backup", '{"project":"myapp"}']))
+    run_out = capsys.readouterr().out
+    assert "\x1b" not in run_out and "pwn\\x1b]52;c;SGVsbG8=\\x07ed" in run_out
+    job_id = list(box.jobs_dir.glob("*.json"))[0].stem
+    _plant_forged_event(box, job_id)
+    job_cmd.cmd_job(["show", job_id, "--events"])
+    shown = capsys.readouterr().out
+    _assert_neutralised(shown)
+    assert "[deploy] succeeded: ok\\n2026-11-15T12:00:00Z" in shown
+
+
+def test_follow_escapes_a_forged_newline(box, monkeypatch, capsys):
+    registry = _registry(_hostile)
+    _use(monkeypatch, registry)
+    _Runner(box, registry, monkeypatch)
+    _exit_code(lambda: job_cmd.cmd_job(["run", "project.backup", '{"project":"myapp"}']))
+    job_id = list(box.jobs_dir.glob("*.json"))[0].stem
+    _plant_forged_event(box, job_id)
+    capsys.readouterr()
+    job_cmd._follow(job_cmd._store(box, registry), job_id)
+    _assert_neutralised(capsys.readouterr().out)
