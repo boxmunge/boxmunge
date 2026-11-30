@@ -466,3 +466,45 @@ def test_containerd_the_tag_path_still_probes(tmp_path, monkeypatch, containerd)
     got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY,
                    probe=lambda ref: probed.append(ref) or _d(1))
     assert got.images == {"web": (NG, _d(1))} and probed == [f"{NG}@{_d(1)}"]
+
+
+# --- RepoDigests as Docker writes them -------------------------------------
+# Docker writes a Docker Hub image's RepoDigests in its familiar form
+# (`nginx@sha256:...`), and on the classic store the image ID is the config
+# digest, never a repo digest.
+
+def test_familiar_repo_digests_keep_the_tags_own_approved_image(tmp_path, monkeypatch) -> None:
+    asked = _store(monkeypatch, {"nginx": LocalImage(_d(8), (f"nginx@{_d(2)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(2))} and asked == ["nginx"]
+    assert got.kept_refs == {"web": f"{NG}@{_d(2)}"}
+
+
+def test_familiar_repo_digests_keep_an_image_found_by_digest(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"nginx@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"nginx@{_d(2)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(2))} and got.image_ids == {"web": _d(8)}
+
+
+def test_a_malformed_repo_digest_in_the_keep_path_refuses(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), ("nginx@sha256:short",))})
+    with pytest.raises(DeployRefused, match="docker pull nginx"):
+        _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+
+
+def test_an_approved_digest_is_a_repo_digest_never_an_image_id(tmp_path, monkeypatch,
+                                                               paths) -> None:
+    """Deploy, then redeploy with the ledger: each time the approved digest
+    is the one RepoDigests records (or compose.yml writes), not the ID."""
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"nginx@{_d(1)}",)),
+                         f"postgres:16@{_d(3)}": LocalImage(_d(7), (f"postgres@{_d(3)}",))})
+    services = {"web": {"image": "nginx"}, "db": {"image": f"postgres:16@{_d(3)}"}}
+    for _ in range(2):
+        got = _resolve(tmp_path, services, ledger=read_ledger(paths, P))
+        rd.record_release(paths, P, got, "deploy", T0)
+        ledger = read_ledger(paths, P)
+        assert {s: e.approved.digest for s, e in ledger.services.items()} == {
+            "web": _d(1), "db": _d(3)}
+        assert {s: e.image_id for s, e in ledger.services.items()} == {
+            "web": _d(9), "db": _d(7)}

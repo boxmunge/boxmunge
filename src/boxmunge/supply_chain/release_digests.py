@@ -55,7 +55,7 @@ from boxmunge.supply_chain.ledger import (
 )
 from boxmunge.supply_chain import identity
 from boxmunge.supply_chain.identity import Unconfirmed, registry_identified
-from boxmunge.supply_chain.refs import ImageName, parse_image_ref
+from boxmunge.supply_chain.refs import ImageName, parse_image_ref, recorded_digests
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 
 if TYPE_CHECKING:
@@ -226,7 +226,11 @@ def _image(service: str, image: str, read_from: str, ledger: Ledger,
     if read_from != image:
         note = Note(service, f"resolved from {read_from}, pulled again")
     else:
-        kept, note = _keep_approved(service, image, name, entry, local)
+        try:
+            kept, note = _keep_approved(service, image, name, entry, local)
+        except ValueError as e:
+            raise DeployRefused([f"service {service}: {e}. Run `docker pull {image}`, then "
+                                 f"`{rerun}`"]) from e
         if kept is not None:
             return name.repository, kept[0], kept[1], note
     approved = (entry.approved.digest if entry is not None and entry.approved is not None
@@ -259,11 +263,13 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
     """((approved digest, its image ID), Note) when the release keeps the
     ledger's approved digest, else (None, the Note saying why it resolves
     from the tag's image `tagged`). The approved image is the box's own
-    record, so nothing is probed. On the containerd image store that holds
+    record, so nothing is probed. RepoDigests are compared parsed
+    (refs.recorded_digests): Docker writes a Docker Hub image's in its
+    familiar form. On the containerd image store that holds
     only for the image the ledger recorded (its image ID): any other is
     left to the tag path, which confirms it with the registry. Raises
     DockerError when the store names an image that does not record the
-    digest it was asked for."""
+    digest it was asked for, ValueError for a malformed RepoDigests entry."""
     tag = f"resolved from the tag {image}"
     if entry is None or entry.approved is None:
         return None, Note(service, f"{tag} (no approved digest yet)")
@@ -279,7 +285,7 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
     unrecorded = Note(service, f"{tag}: the image recording the approved {digest[:19]} is "
                                f"not the one the ledger recorded, so the registry confirms "
                                f"it (containerd image store)")
-    if want in tagged.repo_digests:
+    if digest in recorded_digests(name.repository, tagged.repo_digests):
         if not recorded(tagged.image_id):
             return None, unrecorded
         return (digest, tagged.image_id), Note(service, f"keeps the approved "
@@ -289,7 +295,7 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
         return None, Note(service, f"{tag}: the approved {digest[:19]} is not in the local "
                                    f"image store, so the release runs what the tag names "
                                    f"and approves it", warning=True)
-    if want not in approved.repo_digests:
+    if digest not in recorded_digests(name.repository, approved.repo_digests):
         raise DockerError(f"service {service}: docker image inspect {want} names image "
                           f"{approved.image_id[:19]}, which does not record that digest")
     if not recorded(approved.image_id):

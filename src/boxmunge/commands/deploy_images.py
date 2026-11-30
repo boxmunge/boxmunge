@@ -44,7 +44,7 @@ from boxmunge.run_as import (
 from boxmunge.staged_release import SLOT_DIGESTS
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import Ledger, read_ledger
-from boxmunge.supply_chain.refs import parse_image_ref
+from boxmunge.supply_chain.refs import parse_image_ref, recorded_digests
 from boxmunge.supply_chain.registry_probe import probe_digest
 from boxmunge.supply_chain.release_digests import Probe, ReleaseDigests, resolve_release_digests
 from boxmunge.user_entries import service_entry
@@ -181,14 +181,6 @@ def _record_problems(services: dict[str, dict], recorded: Recorded, builds: list
     return problems
 
 
-def _store_digests(repository: str, repo_digests: tuple[str, ...]) -> set[str]:
-    """The digests the local image records for `repository` (ValueError for
-    a malformed entry, as refs.repo_digest_for)."""
-    return {n.digest for n in (parse_image_ref(e) for e in repo_digests
-                               if not is_platform_image(e))
-            if n.repository == repository}
-
-
 def _bases_from_store(rd: ReleaseDigests) -> ReleaseDigests:
     """For a build without --pull: each recorded base the local image store
     already holds under the ref its FROM names, at the recorded digest, is
@@ -202,7 +194,7 @@ def _bases_from_store(rd: ReleaseDigests) -> ReleaseDigests:
                 continue
             local = docker_containers.local_image(ref)
             try:
-                held = local is not None and digest in _store_digests(repository,
+                held = local is not None and digest in recorded_digests(repository,
                                                                      local.repo_digests)
             except ValueError as e:
                 raise DeployRefused([f"service {service}: the local image {ref}: {e}"]) from e

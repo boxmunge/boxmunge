@@ -225,11 +225,11 @@ def test_a_rollback_switch_runs_the_digests_its_restore_started(paths, monkeypat
 @pytest.fixture
 def nightly(paths, monkeypatch):
     """The real release resolution over a fake image store holding the
-    tag nginx on _d(1); `apply()` is a nightly update that pulls _d(2) by
+    tag nginx on _d(1) (RepoDigests in Docker's familiar form); `apply()` is a nightly update that pulls _d(2) by
     digest and approves it, leaving the tag where it was. Yields
     (apply, [(component, decide_from, digests, recorded given)])."""
     from boxmunge.supply_chain.ledger import approve, update_ledger
-    store = {"nginx": LocalImage(_d(9), (f"{NGINX}@{_d(1)}",))}
+    store = {"nginx": LocalImage(_d(9), (f"nginx@{_d(1)}",))}
     monkeypatch.setattr(release_digests.docker_containers, "local_image", store.get)
     monkeypatch.setattr(di, "_run", lambda cmd, **kw: None)
     calls: list[tuple[str, dict[str, str], ReleaseDigests, bool]] = []
@@ -247,7 +247,7 @@ def nightly(paths, monkeypatch):
     monkeypatch.setattr(di, "prepare_release_users", prepare)
 
     def apply() -> None:
-        store[f"{NGINX}@{_d(2)}"] = LocalImage(_d(8), (f"{NGINX}@{_d(2)}",))
+        store[f"{NGINX}@{_d(2)}"] = LocalImage(_d(8), (f"nginx@{_d(2)}",))
         update_ledger(paths, P, lambda led: Ledger(P, {"web": approve(
             led.services["web"], _d(2), "cooldown", led.services["web"].approved.at,
             _d(8))}, led.bases))
