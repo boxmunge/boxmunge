@@ -2949,3 +2949,22 @@ def test_fleet_summary_excludes_expired_host_suppressions(
     payload = json.loads(buf.getvalue())
     assert payload["active_suppressions_host"] == 0
     assert payload["active_suppressions_count"] == 0
+
+
+def test_per_project_supply_chain_fault_keeps_the_view_and_exits_1(project_with_default,
+                                                                    capsys) -> None:
+    ledger = project_with_default.supply_chain_ledger("demo")
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text("{")
+    with pytest.raises(SystemExit) as excinfo:
+        cmd_security(["demo"])
+    assert excinfo.value.code == 1
+    captured = capsys.readouterr()
+    assert "CVE state:" in captured.out
+    assert f"  ERROR: {ledger}" in captured.out
+    assert "supply chain" in captured.err
+    with pytest.raises(SystemExit):
+        cmd_security(["demo", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["supply_chain"] is None and str(ledger) in payload["supply_chain_error"]
+    assert payload["cve"]["status"] == "NORMAL"

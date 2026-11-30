@@ -17,32 +17,41 @@ from boxmunge.api.timefmt import NULLABLE_TIMESTAMP
 from boxmunge.config import ConfigError
 from boxmunge.manifest import ManifestError
 from boxmunge.supply_chain.ledger import HOWS
+from boxmunge.supply_chain.tiers import SOAKS
 from boxmunge.supply_chain.views import TIERS, fleet_view, project_view
 
 TIER = enum(*TIERS)
 
 SERVICE_TIER = obj({
     "service": STRING,
+    # False for a service the ledger names but the manifest does not (not counted).
+    "in_manifest": BOOLEAN,
     "ref": NULLABLE_STRING,
     "tier": TIER,
     "why": STRING,
-    "soak": enum("none", "soaking", "pending"),
-    # When a soaking digest may apply; a time already past has soaked.
+    "soak": enum(*SOAKS),
+    # When the soaking (or soaked) digest may apply; null for none and pending.
     "clears_at": NULLABLE_TIMESTAMP,
     "floating_tag": BOOLEAN,
     "approved_digest": NULLABLE_STRING,
     "approved_how": nullable(enum(*HOWS)),
+    # The digest whose apply last failed; it is not offered again.
+    "last_failed": NULLABLE_STRING,
     "base_tiers": arr(obj({"ref": STRING, "tier": TIER})),
 })
 
 TARGET = obj({"target": STRING, "services": arr(SERVICE_TIER)})
 
-TIER_COUNTS = obj({tier: INTEGER for tier in TIERS})
+# Services per tier (manifest services only), and built services' bases per tier.
+TIER_COUNTS = obj({**{tier: INTEGER for tier in TIERS},
+                   "bases": obj({tier: INTEGER for tier in TIERS})})
 
 SUMMARY = obj({
     "targets": arr(TARGET),
-    "counts": TIER_COUNTS,
-    # A null target is a box-wide file (the project registry), which the error names.
+    # Null when the host config cannot be used (its fault is in unreadable).
+    "counts": nullable(TIER_COUNTS),
+    # A null target is a box-wide file (the host config, the project registry),
+    # which the error names.
     "unreadable": arr(obj({"target": NULLABLE_STRING, "error": STRING})),
 })
 
@@ -52,10 +61,7 @@ def _now() -> datetime:
 
 
 def _summary(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    try:
-        return fleet_view(ctx.paths, _now())
-    except ConfigError as e:
-        raise ActionError(ErrorCode.FAILED, str(e)) from e
+    return fleet_view(ctx.paths, _now())
 
 
 def _project(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:

@@ -13,21 +13,26 @@ from boxmunge.api.actions.supply_chain_views import SERVICE_TIER, SUMMARY, TARGE
 from boxmunge.api.dev.fixture import make_fixture
 from boxmunge.api.schema import validate
 from boxmunge.commands.supply_chain_cmd import run_view
+from boxmunge.config import ConfigError
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, Seen, update_ledger
 from boxmunge.supply_chain.views import (
-    caddy_rows, fleet_view, format_text, project_view, tier_line,
+    caddy_rows, fleet_view, load_supply_chain_config, project_view,
 )
+from boxmunge.supply_chain.views_text import (
+    format_text, status_cell, target_lines, tier_line,
+)
+from tests.autofix_helpers import patch_record, write_patches
 
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
 A, B = ("sha256:" + c * 64 for c in "ab")
 
 
-def _entry(ref="postgres:16-alpine", how="deploy", approved=A, seen=()):
+def _entry(ref="postgres:16-alpine", how="deploy", approved=A, seen=(), last_failed=None):
     return Entry(ref=ref, repository="docker.io/library/postgres",
                  approved=Approval(approved, how, NOW - timedelta(days=1)) if approved else None,
                  image_id=None, seen=(Seen(A, NOW - timedelta(days=1)), *seen),
-                 last_failed=None, verified=None)
+                 last_failed=last_failed, verified=None)
 
 
 @pytest.fixture
@@ -40,15 +45,27 @@ def _ledger(paths, target, services=None, bases=None):
                   lambda _: Ledger(target, services or {}, bases or {}))
 
 
+def _corrupt(path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{")
+
+
 def test_caddy_row_present(box) -> None:
     """Caddy is a target even before its ledger exists: not yet identified."""
-    rows = caddy_rows(box, NOW)
+    rows = caddy_rows(box, NOW, load_supply_chain_config(box))
     assert [(r.target, r.tier.service, r.tier.tier.value) for r in rows] == [
         ("caddy", "caddy", "untrusted")]
     _ledger(box, "caddy", {"caddy": _entry(ref="caddy:2-alpine")})
     view = fleet_view(box, NOW)
     assert view["targets"][0]["target"] == "caddy"
     assert view["targets"][0]["services"][0]["tier"] == "cooldown"
+
+
+def test_a_corrupt_caddy_ledger_is_unreadable_like_a_project(box) -> None:
+    _corrupt(box.supply_chain_ledger("caddy"))
+    view = fleet_view(box, NOW)
+    assert [u["target"] for u in view["unreadable"]] == ["caddy"]
+    assert "billing" in [t["target"] for t in view["targets"]]
 
 
 def test_fleet_json_schema_stable(box) -> None:
@@ -63,15 +80,27 @@ def test_fleet_json_schema_stable(box) -> None:
     web, worker = shop["services"]
     assert set(web) == set(SERVICE_TIER["properties"])
     assert web == {
-        "service": "web", "ref": "postgres:16-alpine", "tier": "cooldown",
+        "service": "web", "in_manifest": True, "ref": "postgres:16-alpine", "tier": "cooldown",
         "why": web["why"], "soak": "soaking", "clears_at": "2026-12-03T09:00:00Z",
         "floating_tag": False, "approved_digest": A, "approved_how": "deploy",
-        "base_tiers": []}
+        "last_failed": None, "base_tiers": []}
     assert worker["tier"] == "built" and worker["base_tiers"] == [
         {"ref": "python:3.13-alpine", "tier": "cooldown"}]
     assert view["counts"] == {"verified": 0, "pinned": 0, "cooldown": 1, "built": 1,
-                              "untrusted": 5}
+                              "untrusted": 5,
+                              "bases": {"verified": 0, "pinned": 0, "cooldown": 1, "built": 0,
+                                        "untrusted": 0}}
     assert json.loads(json.dumps(view)) == view
+
+
+def test_a_broken_host_config_degrades_the_fleet_view(box) -> None:
+    box.config_file.write_text("[")
+    view = fleet_view(box, NOW)
+    assert validate(SUMMARY, view) == []
+    assert (view["targets"], view["counts"]) == ([], None)
+    assert [u["target"] for u in view["unreadable"]] == [None]
+    with pytest.raises(ConfigError):
+        project_view(box, "shop", NOW)
 
 
 def test_a_pinned_service_is_pinned(box) -> None:
@@ -89,18 +118,17 @@ def test_project_updates_off_and_cooldown_zero(box) -> None:
     _ledger(box, "shop", {"web": _entry()})
     manifest_path = box.project_manifest("shop")
     manifest = yaml.safe_load(manifest_path.read_text())
-    manifest["container_updates"] = {"enabled": False}
-    manifest_path.write_text(yaml.safe_dump(manifest))
-    assert project_view(box, "shop", NOW)["services"][0]["tier"] == "pinned"
     manifest["security"]["cooldown_hours"] = 0
     manifest_path.write_text(yaml.safe_dump(manifest))
     assert project_view(box, "shop", NOW)["services"][0]["tier"] == "untrusted"
+    manifest["container_updates"] = {"enabled": False}
+    manifest_path.write_text(yaml.safe_dump(manifest))
+    assert project_view(box, "shop", NOW)["services"][0]["tier"] == "pinned"
 
 
 def test_a_corrupt_ledger_is_unreadable_not_hidden(box) -> None:
     path = box.supply_chain_ledger("shop")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{")
+    _corrupt(path)
     view = fleet_view(box, NOW)
     assert [u["target"] for u in view["unreadable"]] == ["shop"]
     assert str(path) in view["unreadable"][0]["error"]
@@ -108,15 +136,56 @@ def test_a_corrupt_ledger_is_unreadable_not_hidden(box) -> None:
         project_view(box, "shop", NOW)
 
 
-def test_text_is_one_row_per_service(box) -> None:
+def test_a_patched_service_without_a_ledger_entry_has_an_untrusted_base(box) -> None:
+    write_patches(box, "shop", patch_record("shop", "web"))
+    view = project_view(box, "shop", NOW)
+    web = view["services"][0]
+    assert web["tier"] == "built" and web["base_tiers"] == [{"ref": "nginx:1.27",
+                                                             "tier": "untrusted"}]
+    from boxmunge.supply_chain.views import tier_counts
+    counts = tier_counts([view])
+    assert counts["built"] == 1 and counts["bases"]["untrusted"] == 1
+    assert tier_line(counts) == "1 built (1 untrusted base), 1 untrusted"
+    assert status_cell(counts) == "1/2 untrusted, 1 untrusted base"
+
+
+def test_a_service_only_in_the_ledger_is_marked_and_not_counted(box) -> None:
+    _ledger(box, "shop", {"old": _entry()})
+    from boxmunge.supply_chain.views import tier_counts
+    view = project_view(box, "shop", NOW)
+    old = next(s for s in view["services"] if s["service"] == "old")
+    assert old["in_manifest"] is False
+    assert tier_counts([view])["cooldown"] == 0
+    assert "not in manifest" in "\n".join(target_lines(view))
+
+
+def test_last_failed_is_surfaced(box) -> None:
+    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2)),),
+                                        last_failed=B)})
+    web = project_view(box, "shop", NOW)["services"][0]
+    assert web["last_failed"] == B
+    text = " ".join(" ".join(target_lines({"services": [web]})).split())
+    assert f"{B[:19]} failed to apply; see container-update" in text
+
+
+def test_text_fits_80_columns(box) -> None:
     _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2)),))})
-    text = format_text([project_view(box, "shop", NOW)], NOW)
+    text = format_text(fleet_view(box, NOW)["targets"])
     lines = text.splitlines()
-    assert lines[0].split()[:5] == ["TARGET", "SERVICE", "TIER", "APPROVED", "SOAK"]
-    web = next(line for line in lines if " web " in line)
-    assert "cooldown" in web and A[:19] in web and A[:20] not in web
-    assert "soaking until 2026-12-03 09:00 UTC" in web
-    assert len(lines) == 3
+    assert lines[0].split() == ["TARGET/SERVICE", "TIER", "APPROVED"]
+    assert max(len(line) for line in lines) <= 80
+    at = next(i for i, line in enumerate(lines) if line.startswith("shop/web "))
+    assert lines[at].split() == ["shop/web", "cooldown", A[:19]]
+    assert "soaking until 2026-12-03 09:00 UTC" in " ".join(" ".join(lines[at + 1:at + 4]).split())
+
+
+def test_security_block_lines(box) -> None:
+    _ledger(box, "shop", {"web": _entry()})
+    lines = target_lines(project_view(box, "shop", NOW))
+    assert lines[0].split() == ["web:", "cooldown", A[:19]]
+    worker = next(i for i, line in enumerate(lines) if "worker:" in line)
+    assert lines[worker].split() == ["worker:", "untrusted", "-"]
+    assert "not yet identified" in lines[worker + 1]
 
 
 def test_cli_json_is_the_action_result(box, capsys) -> None:
@@ -127,13 +196,12 @@ def test_cli_json_is_the_action_result(box, capsys) -> None:
 
 
 def test_tier_line() -> None:
-    assert tier_line({"verified": 0, "pinned": 0, "cooldown": 2, "built": 1,
-                      "untrusted": 0}) == "2 cooldown, 1 built"
+    zero = {"verified": 0, "pinned": 0, "cooldown": 0, "built": 0, "untrusted": 0}
+    assert tier_line({**zero, "cooldown": 2, "built": 1, "bases": zero}) == "2 cooldown, 1 built"
+    assert status_cell({**zero, "cooldown": 2, "bases": zero}) == "2 protected"
 
 
-def test_security_block_lines(box) -> None:
-    from boxmunge.supply_chain.views import target_lines
-    _ledger(box, "shop", {"web": _entry()})
-    lines = target_lines(project_view(box, "shop", NOW), NOW)
-    assert lines[0].split() == ["web:", "cooldown", A[:19]]
-    assert "not yet identified" in lines[3] and lines[2].split() == ["worker:", "untrusted", "-"]
+def test_a_cooldown_over_the_limit_is_named_by_its_file(box) -> None:
+    box.config_file.write_text(box.config_file.read_text() + "security: {cooldown_hours: 99}\n")
+    [fault] = fleet_view(box, NOW)["unreadable"]
+    assert "cooldown_hours" in fault["error"] and "above 72" in fault["error"]

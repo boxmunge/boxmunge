@@ -157,3 +157,36 @@ class TestStatusAutofix:
         assert run_status(paths, as_json=True) == 1
         [row] = json.loads(capsys.readouterr().out)
         assert row["raw_status"] == "error" and str(record) in row["error"]
+
+
+class TestStatusSupplyChainIsolation:
+    """A supply-chain fault shows in its own column, never in place of the row."""
+
+    def test_a_broken_config_keeps_the_quarantine_and_the_exit_code(self, tmp_path, capsys):
+        paths = _setup(tmp_path)
+        _write_quarantine(paths, "myapp")
+        paths.config_file.unlink()
+        assert run_status(paths) == 0
+        out = capsys.readouterr().out
+        row = next(line for line in out.splitlines() if line.startswith("myapp"))
+        assert "QUARANTINED" in row and row.rstrip().endswith("ERROR")
+        assert "CVE-2026-42496" in out
+        assert "myapp: ERROR: Config file not found" in out
+
+    def test_a_corrupt_ledger_is_named_in_json(self, tmp_path, capsys):
+        paths = _setup(tmp_path)
+        write_paused_state("myapp", paths)
+        ledger = paths.supply_chain_ledger("myapp")
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text("{")
+        assert run_status(paths, as_json=True) == 0
+        [row] = json.loads(capsys.readouterr().out)
+        assert row["raw_status"] in ("paused", "pause_incomplete")
+        assert row["supply_chain"] is None and str(ledger) in row["supply_chain_error"]
+
+    def test_the_column_counts_untrusted_services(self, tmp_path, capsys):
+        paths = _setup(tmp_path)
+        run_status(paths)
+        row = next(line for line in capsys.readouterr().out.splitlines()
+                   if line.startswith("myapp"))
+        assert row.rstrip().endswith("1/1 untrusted")

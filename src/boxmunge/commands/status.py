@@ -21,7 +21,11 @@ from boxmunge.manifest import ManifestError
 from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dir_names
 from boxmunge.pause import awaiting_deploy, is_paused, pause_incomplete
 from boxmunge.state import StateError, read_state
-from boxmunge.supply_chain.views import project_view, tier_counts, tier_line
+from boxmunge.config import ConfigError
+from boxmunge.supply_chain.views import (
+    load_supply_chain_config, project_rows, target_json, tier_counts,
+)
+from boxmunge.supply_chain.views_text import status_cell
 
 
 def _short_ts(raw: str) -> str:
@@ -60,7 +64,10 @@ class StatusSnapshot:
     images autofix patched: cve.autofix_view.patched_summary), "autofixing"
     (a patch is in progress) and "error" are None unless they apply.
     "supply_chain" counts a deployed project's services by protection tier
-    (supply_chain.views); None for a row that is not one.
+    (supply_chain.views.tier_counts); None for a row that is not one, and
+    for one whose supply-chain records (or the host config) cannot be
+    read, when "supply_chain_error" says why. A supply-chain fault never
+    changes the row's state or the exit code.
     display_rows() turns them into what `status` prints.
     """
 
@@ -72,11 +79,40 @@ class StatusSnapshot:
 def _row(name: str, state: str, *, last_check: str | None = None,
          deployed_at: str | None = None, quarantine: dict[str, str] | None = None,
          patched: dict[str, Any] | None = None, autofixing: dict[str, Any] | None = None,
-         supply_chain: dict[str, int] | None = None,
+         supply_chain: dict[str, Any] | None = None, supply_chain_error: str | None = None,
          error: str | None = None) -> dict[str, Any]:
     return {"project": name, "state": state, "last_check": last_check,
             "deployed_at": deployed_at, "quarantine": quarantine, "patched": patched,
-            "autofixing": autofixing, "supply_chain": supply_chain, "error": error}
+            "autofixing": autofixing, "supply_chain": supply_chain,
+            "supply_chain_error": supply_chain_error, "error": error}
+
+
+@dataclass(frozen=True)
+class _SupplyChain:
+    """The host config the tiers need, loaded once per collect_status, or
+    why it cannot be."""
+
+    config: dict[str, Any] | None
+    error: str | None
+    now: datetime
+
+    @classmethod
+    def load(cls, paths: BoxPaths) -> "_SupplyChain":
+        now = datetime.now(timezone.utc)
+        try:
+            return cls(load_supply_chain_config(paths), None, now)
+        except ConfigError as e:
+            return cls(None, str(e), now)
+
+    def counts(self, paths: BoxPaths, name: str,
+               records: tuple) -> tuple[dict[str, Any] | None, str | None]:
+        if self.config is None:
+            return None, self.error
+        try:
+            rows = project_rows(paths, name, self.now, self.config, records)
+        except PROJECT_INPUT_ERRORS as e:
+            return None, str(e)
+        return tier_counts([target_json(name, rows)]), None
 
 
 def collect_status(paths: BoxPaths) -> StatusSnapshot:
@@ -96,11 +132,12 @@ def collect_status(paths: BoxPaths) -> StatusSnapshot:
     )
 
     snapshot = StatusSnapshot(projects_dir_exists=True)
+    supply_chain = _SupplyChain.load(paths)
     for name in deployed:
         try:
             if classify(name, paths) is Inventory.DAMAGED:
                 raise ManifestError(damaged_detail(name))
-            snapshot.rows.append(_project_row(name, paths))
+            snapshot.rows.append(_project_row(name, paths, supply_chain))
         except PROJECT_INPUT_ERRORS as e:
             snapshot.failures.append((name, e))
             snapshot.rows.append(_row(name, "error", error=f"{name}: {e}"))
@@ -126,6 +163,7 @@ def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "patched": row["patched"],
             "autofixing": row["autofixing"],
             "supply_chain": row["supply_chain"],
+            "supply_chain_error": row["supply_chain_error"],
         }
         if row["quarantine"] is not None:
             item.update(row["quarantine"])
@@ -163,13 +201,14 @@ def run_status(paths: BoxPaths, as_json: bool = False) -> int:
     return 1 if snapshot.failures else 0
 
 
-def _project_row(name: str, paths: BoxPaths) -> dict[str, Any]:
+def _project_row(name: str, paths: BoxPaths, supply_chain: _SupplyChain) -> dict[str, Any]:
     """Build one deployed project's dashboard row from its state files."""
     deploy = read_state(paths.project_deploy_state(name))
-    facts = {"patched": patched_summary(read_records(paths, name)),
+    records = read_records(paths, name)
+    counts, counts_error = supply_chain.counts(paths, name, records)
+    facts = {"patched": patched_summary(records),
              "autofixing": autofixing_summary(read_autofixing(paths, name)),
-             "supply_chain": tier_counts(
-                 [project_view(paths, name, datetime.now(timezone.utc))])}
+             "supply_chain": counts, "supply_chain_error": counts_error}
     deployed_at = deploy.get("deployed_at")
     # Quarantine takes precedence over pause if both markers exist
     # (mirrors lifecycle.is_blocked ordering — the security action is
@@ -221,7 +260,7 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
             f"{row['status']:<{col_status}} "
             f"{_short_ts(row['last_check']):<{col_ts}} "
             f"{_short_ts(row['deployed_at']):<{col_ts}} "
-            f"{tier_line(row['supply_chain']) if row['supply_chain'] else '-'}"
+            f"{_supply_chain_cell(row)}"
         )
 
     # Rationale block — a quarantine without its CVE rationale is
@@ -243,6 +282,24 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
             print(f"    lift with: a deploy of a fixed release, or security resume "
                   f"{row['project']}")
     _print_autofix(rows)
+    _print_supply_chain_errors(rows)
+
+
+def _supply_chain_cell(row: dict[str, Any]) -> str:
+    if row["supply_chain_error"]:
+        return "ERROR"
+    return status_cell(row["supply_chain"]) if row["supply_chain"] else "-"
+
+
+def _print_supply_chain_errors(rows: list[dict[str, Any]]) -> None:
+    """Why a SUPPLY CHAIN cell says ERROR (the rest of the row stands)."""
+    failed = [r for r in rows if r["supply_chain_error"]]
+    if not failed:
+        return
+    print()
+    print("Supply chain (tiers not shown):")
+    for row in failed:
+        print(f"  {row['project']}: ERROR: {row['supply_chain_error']}")
 
 
 def _print_autofix(rows: list[dict[str, Any]]) -> None:

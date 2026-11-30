@@ -9,6 +9,7 @@ from boxmunge.api import API_VERSION
 from boxmunge.api.actions._common import (
     AUTOFIXING_SCHEMA, NO_PARAMS, PATCHED_SCHEMA, SEVERITY, autofix_timestamps, severity_value,
 )
+from boxmunge.api.actions.supply_chain_views import TIER_COUNTS
 from boxmunge.api.context import ActionContext
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action
@@ -45,6 +46,11 @@ STATUS_ROW = obj({
     # The project runs images autofix patched; a patch is in progress.
     "patched": nullable(PATCHED_SCHEMA),
     "autofixing": nullable(AUTOFIXING_SCHEMA),
+    # Services by protection tier (as supply_chain.summary counts); null with
+    # supply_chain_error naming the file when the supply-chain records or the
+    # host config cannot be read, which changes nothing else in the row.
+    "supply_chain": nullable(TIER_COUNTS),
+    "supply_chain_error": NULLABLE_STRING,
     "error": NULLABLE_STRING,
 })
 
@@ -100,12 +106,14 @@ def _status_row(row: dict[str, Any], paths: BoxPaths) -> dict[str, Any]:
                                           str(paths.project_autofix_records(name))),
             "autofixing": autofix_timestamps(row["autofixing"], "started_at",
                                              str(paths.project_autofix_marker(name))),
+            "supply_chain": row["supply_chain"],
+            "supply_chain_error": row["supply_chain_error"],
             "error": row["error"],
         }
     except StateError as e:
         return {"project": name, "status": "error", "last_check": None, "deployed_at": None,
                 "quarantine": None, "patched": None, "autofixing": None,
-                "error": f"{name}: {e}"}
+                "supply_chain": None, "supply_chain_error": None, "error": f"{name}: {e}"}
 
 
 def _projects_list(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:

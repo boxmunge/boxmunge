@@ -5,31 +5,38 @@ tier (supply_chain.tiers), approved digest and soak state.
 A target is a deployed project, or `caddy`. A project's services are its
 manifest's, plus any its ledger or autofix records name; Caddy's is
 `caddy`. A service the ledger has no record of is shown, as "not yet
-identified", never left out.
+identified", never left out. One the ledger names but the manifest does
+not is shown with `in_manifest: false` and left out of the counts.
 
 The JSON objects here are the action results (api.actions.
 supply_chain_views) and the `--json` output alike, so the two cannot
-differ. Times are ISO 8601 UTC with a Z.
+differ. Times are ISO 8601 UTC with a Z. Text rendering is in
+supply_chain.views_text.
+
+A supply-chain fault (an unreadable ledger, decisions file or host config)
+never hides anything else: the fleet view lists the target under
+`unreadable`, and the callers that show other state (status, security)
+report it beside that state.
 
 Digest drift is not recorded yet: every service is derived with
 `drift=False` until the drift record exists (S3 Task 12 wires it here).
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from boxmunge.config import load_config
-from boxmunge.cve.autofix_record import read_records
+from boxmunge.config import ConfigError, load_config
+from boxmunge.cve.autofix_record import PatchRecord, read_records
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
-from boxmunge.manifest import load_manifest
+from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.project_registry import read_registry
 from boxmunge.state import StateError
 from boxmunge.supply_chain.decisions import pinned_services
 from boxmunge.supply_chain.ledger import Entry, Ledger, read_ledger
-from boxmunge.supply_chain.settings import cooldown_hours
+from boxmunge.supply_chain.settings import cooldown_hours, cooldown_problem
 from boxmunge.supply_chain.tiers import ServiceTier, Tier, derive
 from boxmunge.supply_chain.timestamps import to_z
 
@@ -48,9 +55,12 @@ class Row:
     target: str
     entry: Entry | None
     tier: ServiceTier
+    in_manifest: bool
 
 
-def _config(paths: BoxPaths) -> dict[str, Any]:
+def load_supply_chain_config(paths: BoxPaths) -> dict[str, Any]:
+    """The host config, refusing a wrong cooldown or container-update
+    setting (ConfigError naming boxmunge.yml)."""
     return load_config(paths, reads=_CONFIG_READS)
 
 
@@ -58,45 +68,71 @@ def _host_updates(config: dict[str, Any]) -> bool:
     return config["container_updates"].get("enabled", True) is not False
 
 
-def _rows(paths: BoxPaths, ledger: Ledger, services: Iterable[str], *, patched: set[str],
-          held: frozenset[str], hours: int, updates_enabled: bool,
+@dataclass(frozen=True)
+class _Settings:
+    hours: int
+    held: frozenset[str]
+    updates_enabled: bool
+
+
+def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str],
+          patched: Mapping[str, PatchRecord], settings: _Settings,
           now: datetime) -> tuple[Row, ...]:
+    declared = set(declared)
     rows = []
-    for service in sorted(set(services) | set(ledger.services) | set(ledger.bases) | patched):
+    for service in sorted(declared | set(ledger.services) | set(ledger.bases) | set(patched)):
         entry = ledger.services.get(service)
+        if service in patched:
+            bases: Mapping[str, Entry | None] = (
+                {entry.ref: entry} if entry is not None else {patched[service].base_ref: None})
+        else:
+            bases = ledger.bases.get(service, {})
         try:
             tier = derive(service, entry, build=service in ledger.bases,
-                          patched=service in patched, hours=hours, held=service in held,
-                          updates_enabled=updates_enabled, drift=False, now=now,
-                          bases=ledger.bases.get(service, {}))
+                          patched=service in patched, hours=settings.hours,
+                          held=service in settings.held,
+                          updates_enabled=settings.updates_enabled, drift=False, now=now,
+                          bases=bases)
         except ValueError as e:
             raise StateError(f"{paths.supply_chain_ledger(ledger.target)}: {service}: "
                              f"{e}") from e
-        rows.append(Row(ledger.target, entry, tier))
+        rows.append(Row(ledger.target, entry, tier, service in declared))
     return tuple(rows)
 
 
-def project_rows(paths: BoxPaths, project: str, now: datetime,
-                 config: dict[str, Any] | None = None) -> tuple[Row, ...]:
-    """A deployed project's rows. Raises ConfigError, ManifestError or
-    StateError (naming the file) when one of its records is unusable."""
-    config = _config(paths) if config is None else config
+def _hours(paths: BoxPaths, project: str, manifest: dict[str, Any],
+           config: dict[str, Any]) -> int:
+    """The cooldown in force, any fault named by the file it comes from."""
+    hours = cooldown_hours(manifest, config)
+    problem = cooldown_problem(hours)
+    if problem is None:
+        return hours
+    if (manifest.get("security") or {}).get("cooldown_hours") is not None:
+        raise ManifestError(f"{paths.project_manifest(project)}: {problem}")
+    raise ConfigError(f"{paths.config_file}: {problem}")
+
+
+def project_rows(paths: BoxPaths, project: str, now: datetime, config: dict[str, Any],
+                 records: Sequence[PatchRecord]) -> tuple[Row, ...]:
+    """A deployed project's rows, given the host `config`
+    (load_supply_chain_config) and the project's autofix `records`.
+    Raises ManifestError or StateError (naming the file) when one of its
+    records is unusable."""
     manifest = load_manifest(paths.project_manifest(project))
     own_updates = (manifest.get("container_updates") or {}).get("enabled") is not False
+    settings = _Settings(_hours(paths, project, manifest, config),
+                         pinned_services(paths, project), _host_updates(config) and own_updates)
     return _rows(paths, read_ledger(paths, project), manifest.get("services") or {},
-                 patched={r.service for r in read_records(paths, project)},
-                 held=pinned_services(paths, project),
-                 hours=cooldown_hours(manifest, config),
-                 updates_enabled=_host_updates(config) and own_updates, now=now)
+                 {r.service: r for r in records}, settings, now)
 
 
-def caddy_rows(paths: BoxPaths, now: datetime,
-               config: dict[str, Any] | None = None) -> tuple[Row, ...]:
+def caddy_rows(paths: BoxPaths, now: datetime, config: dict[str, Any]) -> tuple[Row, ...]:
     """Caddy's rows: the platform's own stack, updated with the host's settings."""
-    config = _config(paths) if config is None else config
-    return _rows(paths, read_ledger(paths, CADDY), [CADDY], patched=set(),
-                 held=frozenset(), hours=config["security"]["cooldown_hours"],
-                 updates_enabled=_host_updates(config), now=now)
+    hours = config["security"]["cooldown_hours"]
+    if cooldown_problem(hours) is not None:
+        raise ConfigError(f"{paths.config_file}: {cooldown_problem(hours)}")
+    return _rows(paths, read_ledger(paths, CADDY), [CADDY], {},
+                 _Settings(hours, frozenset(), _host_updates(config)), now)
 
 
 def service_json(row: Row) -> dict[str, Any]:
@@ -104,6 +140,7 @@ def service_json(row: Row) -> dict[str, Any]:
     approved = e.approved if e is not None else None
     return {
         "service": t.service,
+        "in_manifest": row.in_manifest,
         "ref": e.ref if e is not None else None,
         "tier": t.tier.value,
         "why": t.why,
@@ -112,6 +149,7 @@ def service_json(row: Row) -> dict[str, Any]:
         "floating_tag": t.floating_tag,
         "approved_digest": approved.digest if approved is not None else None,
         "approved_how": approved.how if approved is not None else None,
+        "last_failed": e.last_failed if e is not None else None,
         "base_tiers": [{"ref": ref, "tier": tier.value} for ref, tier in t.base_tiers.items()],
     }
 
@@ -120,83 +158,53 @@ def target_json(target: str, rows: Iterable[Row]) -> dict[str, Any]:
     return {"target": target, "services": [service_json(r) for r in rows]}
 
 
-def tier_counts(targets: Iterable[dict[str, Any]]) -> dict[str, int]:
-    counts = dict.fromkeys(TIERS, 0)
+def tier_counts(targets: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Services per tier, and the bases of built services per tier under
+    `bases`. A service the manifest does not declare is not counted."""
+    counts: dict[str, Any] = dict.fromkeys(TIERS, 0)
+    bases = dict.fromkeys(TIERS, 0)
     for target in targets:
         for service in target["services"]:
+            if not service["in_manifest"]:
+                continue
             counts[service["tier"]] += 1
+            for base in service["base_tiers"]:
+                bases[base["tier"]] += 1
+    counts["bases"] = bases
     return counts
 
 
 def project_view(paths: BoxPaths, project: str, now: datetime) -> dict[str, Any]:
-    return target_json(project, project_rows(paths, project, now))
+    """One project's target object. Raises ConfigError, ManifestError or
+    StateError naming the file that cannot be used."""
+    return target_json(project, project_rows(paths, project, now,
+                                             load_supply_chain_config(paths),
+                                             read_records(paths, project)))
 
 
 def fleet_view(paths: BoxPaths, now: datetime) -> dict[str, Any]:
-    """Caddy and every deployed project. A project whose records cannot be
-    read is listed under `unreadable` with the reason, never left out."""
-    config = _config(paths)
+    """Caddy and every deployed project. A target whose records cannot be
+    read is listed under `unreadable` with the reason, never left out. A
+    host config that cannot be used leaves no target to show: `counts` is
+    null and the config's fault is the one `unreadable` entry (target
+    null)."""
+    try:
+        config = load_supply_chain_config(paths)
+    except ConfigError as e:
+        return {"targets": [], "counts": None, "unreadable": [{"target": None, "error": str(e)}]}
     registry = read_registry(paths)
-    targets = [target_json(CADDY, caddy_rows(paths, now, config))]
-    unreadable = [{"target": None, "error": p} for p in registry.problems]
+    targets: list[dict[str, Any]] = []
+    unreadable: list[dict[str, Any]] = [{"target": None, "error": p} for p in registry.problems]
+    try:
+        targets.append(target_json(CADDY, caddy_rows(paths, now, config)))
+    except PROJECT_INPUT_ERRORS as e:
+        unreadable.append({"target": CADDY, "error": str(e)})
     for name in sorted(registry.names):
         try:
             if not paths.project_manifest(name).exists():
                 continue
-            targets.append(target_json(name, project_rows(paths, name, now, config)))
+            targets.append(target_json(name, project_rows(
+                paths, name, now, config, read_records(paths, name))))
         except PROJECT_INPUT_ERRORS as e:
             unreadable.append({"target": name, "error": str(e)})
     return {"targets": targets, "counts": tier_counts(targets), "unreadable": unreadable}
-
-
-# ---------- text ----------
-
-
-def short_digest(service: dict[str, Any]) -> str:
-    return service["approved_digest"][:19] if service["approved_digest"] else "-"
-
-
-def soak_text(service: dict[str, Any], now: datetime) -> str:
-    if service["soak"] == "pending":
-        return "pending approval"
-    if service["soak"] == "soaking":
-        clears = datetime.fromisoformat(service["clears_at"].replace("Z", "+00:00"))
-        when = clears.strftime("%Y-%m-%d %H:%M UTC")
-        return f"soaked {when}" if clears <= now else f"soaking until {when}"
-    return "-"
-
-
-def why_text(service: dict[str, Any]) -> str:
-    why = service["why"]
-    if service["base_tiers"]:
-        why += "; bases: " + ", ".join(f"{b['ref']} {b['tier']}" for b in service["base_tiers"])
-    if service["floating_tag"]:
-        why += " (floating tag)"
-    return why
-
-
-def format_text(targets: Iterable[dict[str, Any]], now: datetime) -> str:
-    """One row per target per service: tier, approved digest, soak, why."""
-    lines = [f"{'TARGET':<16} {'SERVICE':<16} {'TIER':<10} {'APPROVED':<19} "
-             f"{'SOAK':<32} WHY"]
-    for target in targets:
-        for s in target["services"]:
-            lines.append(f"{target['target']:<16} {s['service']:<16} {s['tier']:<10} "
-                         f"{short_digest(s):<19} {soak_text(s, now):<32} {why_text(s)}")
-    return "\n".join(lines)
-
-
-def tier_line(counts: dict[str, int]) -> str:
-    """`2 cooldown, 1 built`: the tiers present, in the stable order."""
-    return ", ".join(f"{n} {tier}" for tier, n in counts.items() if n) or "no services"
-
-
-def target_lines(target: dict[str, Any], now: datetime) -> list[str]:
-    """A target's services as an indented block (`security <project>`)."""
-    lines = []
-    for s in target["services"]:
-        soak = soak_text(s, now)
-        lines.append(f"  {s['service'] + ':':<18} {s['tier']:<10} {short_digest(s):<19}"
-                     f"{'' if soak == '-' else '  ' + soak}".rstrip())
-        lines.append(f"    {why_text(s)}")
-    return lines

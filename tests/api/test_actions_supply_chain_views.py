@@ -61,7 +61,8 @@ def test_security_project_includes_tier(fixture_paths) -> None:
 def test_security_summary_counts_tiers(fixture_paths) -> None:
     _identify_shop(fixture_paths)
     counts = _call(fixture_paths, "security.summary")["tier_counts"]
-    assert counts == {"verified": 0, "pinned": 0, "cooldown": 1, "built": 0, "untrusted": 6}
+    zero = {"verified": 0, "pinned": 0, "cooldown": 0, "built": 0, "untrusted": 0}
+    assert counts == {**zero, "cooldown": 1, "untrusted": 6, "bases": zero}
 
 
 def test_a_corrupt_ledger_is_unreadable_in_security_summary(fixture_paths) -> None:
@@ -70,3 +71,30 @@ def test_a_corrupt_ledger_is_unreadable_in_security_summary(fixture_paths) -> No
     path.write_text("{")
     unreadable = _call(fixture_paths, "security.summary")["unreadable"]
     assert [u["project"] for u in unreadable] == ["shop"]
+
+
+def test_a_broken_host_config_degrades_tiers_not_the_cve_summary(fixture_paths) -> None:
+    fixture_paths.config_file.write_text("[")
+    summary = _call(fixture_paths, "security.summary")
+    assert summary["tier_counts"] is None and summary["projects_count"] == 5
+    assert [u["project"] for u in summary["unreadable"]] == [None]
+    sc = _call(fixture_paths, "supply_chain.summary")
+    assert (sc["targets"], sc["counts"]) == ([], None)
+
+
+def test_a_corrupt_caddy_ledger_is_unreadable_not_fatal(fixture_paths) -> None:
+    path = fixture_paths.supply_chain_ledger("caddy")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{")
+    summary = _call(fixture_paths, "security.summary")
+    assert [u["project"] for u in summary["unreadable"]] == ["caddy"]
+    assert summary["tier_counts"] is not None
+
+
+def test_security_project_reports_a_supply_chain_fault_beside_the_rest(fixture_paths) -> None:
+    path = fixture_paths.supply_chain_ledger("billing")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{")
+    billing = _call(fixture_paths, "security.project", {"project": "billing"})
+    assert billing["status"] == "quarantined" and billing["findings"]
+    assert billing["supply_chain"] is None and str(path) in billing["supply_chain_error"]

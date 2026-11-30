@@ -18,7 +18,8 @@ from datetime import datetime, timezone
 from boxmunge.commands.argv import parse_args
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.paths import BoxPaths, validate_project_name
-from boxmunge.supply_chain.views import fleet_view, format_text, project_view
+from boxmunge.supply_chain.views import fleet_view, project_view
+from boxmunge.supply_chain.views_text import format_text, tier_line
 
 USAGE = """\
 Usage:
@@ -28,8 +29,8 @@ Usage:
 """
 
 
-def _print(view: dict, targets: list[dict], as_json: bool, now: datetime) -> None:
-    print(json.dumps(view, indent=2, sort_keys=True) if as_json else format_text(targets, now))
+def _print(view: dict, targets: list[dict], as_json: bool) -> None:
+    print(json.dumps(view, indent=2, sort_keys=True) if as_json else format_text(targets))
 
 
 def run_view(paths: BoxPaths, project: str | None, as_json: bool) -> int:
@@ -45,16 +46,18 @@ def run_view(paths: BoxPaths, project: str | None, as_json: bool) -> int:
         except PROJECT_INPUT_ERRORS as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 1
-        _print(view, [view], as_json, now)
+        _print(view, [view], as_json)
         return 0
     try:
         view = fleet_view(paths, now)
     except PROJECT_INPUT_ERRORS as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
-    _print(view, view["targets"], as_json, now)
+    _print(view, view["targets"], as_json)
+    if not as_json and view["counts"] is not None:
+        print(f"\nTiers: {tier_line(view['counts'])}")
     for item in view["unreadable"]:
-        report_project_failure("supply-chain", item["target"] or "registry",
+        report_project_failure("supply-chain", item["target"] or "box",
                                RuntimeError(item["error"]), paths)
     return 1 if view["unreadable"] else 0
 

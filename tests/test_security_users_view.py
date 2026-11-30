@@ -16,7 +16,8 @@ MANIFEST = {"project": "shop", "schema_version": 3, "services": {
                                   "security": {"user": "image", "reason": "drops to postgres"}}}}
 VIEW = dict(posture="balanced", dangerously_disable_quarantine=False, quarantined=False,
             quarantine_state=None, scan_state=None, active_suppressions=(), patches=(),
-            autofixing=None, supply_chain={"target": "demo", "services": []})
+            autofixing=None, supply_chain={"target": "demo", "services": []},
+            supply_chain_error=None)
 
 
 def test_view_shows_the_decision_and_the_reason() -> None:
