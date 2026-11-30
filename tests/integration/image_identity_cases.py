@@ -280,8 +280,9 @@ def case_a_start_runs_the_pinned_image(paths: BoxPaths, project: str, capsys) ->
     assert _web(project)["Image"] == patched
 
 
-# busybox:1.36's index digest (a multi-platform image), as the dind job pins it.
-BUSYBOX_INDEX = "sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+# busybox:1.36 at its index digest (a multi-platform image), as the dind job pins it.
+BUSYBOX_PINNED = "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+BUSYBOX_INDEX = BUSYBOX_PINNED.split("@", 1)[1]
 
 
 def case_a_container_on_its_approved_index_digest_is_no_drift(
