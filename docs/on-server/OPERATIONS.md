@@ -606,8 +606,9 @@ action. The tier is derived from the digest ledger and the supply-chain decision
 A floating tag (`:latest`, `:edge`, no tag) is flagged next to the tier; it does not change it.
 Both views read `boxmunge.yml` for the host's cooldown and container-update settings. A
 supply-chain fault (that file, or a project's ledger or decisions file, cannot be read) never
-hides anything else: `status` keeps the row's state and exit code, shows `ERROR` in the `SUPPLY
-CHAIN` column and names the file below the table (`supply_chain_error` in `--json`);
+hides anything else: `status` keeps the row's state and quarantine details, shows `ERROR` in
+the `SUPPLY CHAIN` column, names the file below the table and in an `ERROR:` line on stderr
+(`supply_chain_error` in `--json`, and in `status.get`), and exits 1;
 `security <project>` shows the `ERROR:` line in its Supply chain block, the rest of the view
 unchanged, and exits 1.
 

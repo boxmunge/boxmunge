@@ -67,7 +67,7 @@ class StatusSnapshot:
     (supply_chain.views.tier_counts); None for a row that is not one, and
     for one whose supply-chain records (or the host config) cannot be
     read, when "supply_chain_error" says why. A supply-chain fault never
-    changes the row's state or the exit code.
+    changes the row's state; it does make `status` exit 1.
     display_rows() turns them into what `status` prints.
     """
 
@@ -198,7 +198,13 @@ def run_status(paths: BoxPaths, as_json: bool = False) -> int:
     else:
         _print_table(rows)
 
-    return 1 if snapshot.failures else 0
+    # A supply-chain fault leaves the row's state, but is a failure too: a
+    # script must not read an unreadable ledger or config as healthy.
+    sc_failed = [r for r in snapshot.rows if r["supply_chain_error"]]
+    for row in sc_failed:
+        report_project_failure("status", row["project"],
+                               StateError(f"supply chain: {row['supply_chain_error']}"), paths)
+    return 1 if snapshot.failures or sc_failed else 0
 
 
 def _project_row(name: str, paths: BoxPaths, supply_chain: _SupplyChain) -> dict[str, Any]:
