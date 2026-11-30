@@ -1887,9 +1887,11 @@ Rules:
   apply on `until`, under the same policy and fix deadlines. The expiry
   alert reports what this scan's enforcement actually did. Either is
   priority-1 when a project is or will be quarantined, held, left at risk
-  or not judged, and normal priority otherwise. Each names the `unsuppress` and
-  `suppress … --until` commands that extend the suppression, and
-  `security <project>` to review it.
+  or not judged, and normal priority otherwise. The two use the same words,
+  the warning for what will happen and the expiry alert for what did. Each
+  names the `unsuppress` and `suppress … --until` commands that extend the
+  suppression, `security <project>` to review it, and who added the
+  suppression and why.
 - Suppression IDs are unique per project. To replace an existing
   suppression, `unsuppress` first, then `suppress` with the new fields.
   This is deliberate — silent overwrites would erase audit-trail entries.
