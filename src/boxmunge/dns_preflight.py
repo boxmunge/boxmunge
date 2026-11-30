@@ -268,6 +268,7 @@ class _Pending:
     consulted: bool = False
     checked: bool = False
     not_run: str | None = None    # why the check had nothing to look at
+    skip: str | None = None       # why this command needs no check (not_needed)
 
 
 _CURRENT: ContextVar[_Pending | None] = ContextVar("dns_pending", default=None)
@@ -288,6 +289,18 @@ def dns_pending(given: bool) -> Iterator[None]:
                                        if pending.checked else
                                        "the command stopped before the DNS preflight ran"))
             print(f"  {FLAG}: nothing to override: {why}.")
+
+
+@contextmanager
+def not_needed(why: str) -> Iterator[None]:
+    """For the length of one command that changes no host (the nightly
+    rebuild of an installed release): the preflight is not run, and says
+    `why`, so a resolver blip cannot fail it."""
+    token = _CURRENT.set(_Pending(False, skip=why))
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
 
 
 def release_ready(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
@@ -316,6 +329,9 @@ def dns_ready(paths: BoxPaths, project: str, hosts: Any, *, command: str,
             print(f"ERROR: {command} {project} refused: the release's manifest '{field}' is "
                   f"not a list of hostnames, so its DNS cannot be checked.", file=sys.stderr)
             return False
+    if pending.skip is not None:
+        print(f"  DNS preflight: not run: {pending.skip}.")
+        return True
     if box_uses_local_certs(paths):
         pending.not_run = "this box's certificates come from Caddy's local CA"
         print("  DNS preflight: not run: this box issues every certificate from Caddy's "

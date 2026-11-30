@@ -48,7 +48,6 @@ from boxmunge.lifecycle import is_blocked
 from boxmunge.log import log_operation, log_warning
 from boxmunge.notify import notify
 from boxmunge.state import StateError
-from boxmunge.supply_chain.decisions import pinned_services
 from boxmunge.supply_chain.drift import find_digest_drift
 from boxmunge.supply_chain.gate import (
     PullError, Running, Step, StepKind, blocking, plan_target,
@@ -58,6 +57,7 @@ from boxmunge.supply_chain.inflight import clear_inflight, read_inflight
 from boxmunge.supply_chain.ledger import How, Ledger, read_ledger, update_ledger
 from boxmunge.supply_chain.nightly_notice import drift_message
 from boxmunge.supply_chain.signatures import signature_check
+from boxmunge.supply_chain.stance import NOT_HELD, held
 from boxmunge.supply_chain.timestamps import to_z
 
 if TYPE_CHECKING:
@@ -142,12 +142,12 @@ def plan(paths: BoxPaths, target: UpdateTarget, ctx: UpdateContext, *, dry_run: 
     pins = () if target.is_caddy else read_pins(paths, target.name)
     drift = find_digest_drift(ctx.ledger, docker_containers.project_containers(target.name),
                               pins=pins)
-    held = frozenset() if target.is_caddy else pinned_services(paths, target.name)
+    holds = NOT_HELD if target.is_caddy else held(paths, target.name, target.update_stance)
     running = {svc: Running(str(ctx.services[svc].image), c.image_id)
                for svc, c in ctx.running.items()}
     now = _now()
     return plan_target(ctx.ledger, running, now=now,
-                       hours=target.cooldown_hours, held=lambda s: s in held,
+                       hours=target.cooldown_hours, held=holds.why,
                        verified=signature_check(paths, target.name, now),
                        pull=None if dry_run else pull_by_digest, drift=drift)
 

@@ -65,7 +65,7 @@ def _trust(paths, project: str = "myapp", identity: Identity = IDENTITY) -> int:
 
 def _tier(paths, service: str = "web", target: str = "myapp") -> Tier:
     entry = read_ledger(paths, target).services[service]
-    return derive(service, entry, build=False, patched=False, hours=24, held=False,
+    return derive(service, entry, build=False, patched=False, hours=24, held=None,
                   updates_enabled=True, drift=False, now=NOW, bases={}).tier
 
 

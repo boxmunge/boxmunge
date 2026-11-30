@@ -15,6 +15,7 @@ from boxmunge.config import ConfigError
 from boxmunge.cve.alerting import send_alerts
 from boxmunge.host_config_alert import load_for_job
 from boxmunge.commands.health_state import is_monitor_stopped
+from boxmunge.commands.rebuild_bases import rebuild_after_update
 from boxmunge.container_update import (
     SKIPPED_LOCKED, SKIPPED_MONITOR_STOPPED, lock_skipped, update_target_locked,
 )
@@ -86,10 +87,11 @@ def _send_digest(paths: BoxPaths, results: list[dict[str, Any]]) -> None:
     """The quiet "Supply chain tonight" digest of what the gate did."""
     # Only a real run's results (container_update._new_result) carry
     # `applied`: a paused project's plan is a dry run, which records no
-    # first sight, so its soaking times would be guesses.
+    # first sight, so its soaking times would be guesses. A build-only
+    # project has no plan, only its bases' notes (commands/rebuild_bases).
     outcomes = [TargetOutcome(r["name"], tuple(r["plan"]), tuple(r["applied"]),
                               tuple(r["notes"]))
-                for r in results if "applied" in r and r["plan"]]
+                for r in results if "applied" in r and (r["plan"] or r["notes"])]
     alert = digest_alert(outcomes)
     if alert is not None:
         send_alerts((alert,), paths)
@@ -143,10 +145,12 @@ def update_project(paths: BoxPaths, target: UpdateTarget, dry_run: bool,
     is read while the lock is held, so a pause or quarantine that lands while
     the run works on other targets is honoured. The nightly autofix runs
     after the update, under the same lock, when a window end is given (its
-    attempt, if any, is the result's "autofix")."""
+    attempt, if any, is the result's "autofix"); before it, the rebuild of
+    the installed release on any base that moved (commands/rebuild_bases)."""
     try:
         with project_lock(target.name, paths):
             result = _update_project_locked(paths, target, dry_run)
+            rebuild_after_update(paths, target, result, until=nightly_until)
             if nightly_until is not None:
                 result["autofix"] = after_update(paths, target.name, result,
                                                  until=nightly_until)

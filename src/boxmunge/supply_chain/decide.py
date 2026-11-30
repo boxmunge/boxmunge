@@ -9,13 +9,16 @@ service is back under the first-seen cooldown.
 
 approve applies, now, the pending digest of each held service (or of the
 one named): the digest the gate would have applied were the service not
-held. approve probes each held service's tag (no pull), records what it
-saw in the ledger as the gate does, and judges by the gate's own
+held. A service is held when it is pinned, and every registry service is
+held under the project's manual update stance (supply_chain.stance).
+approve probes each held service's tag (no pull), records what it saw in
+the ledger as the gate does, and judges by the gate's own
 gate.verify_candidate and gate.pick_digest: the digest the tag names now
 when its publisher's signature checks (recorded, as the gate records it),
 else the newest digest that has soaked or, with the cooldown off, the
 digest the tag names now. A failed signature check is printed and the
-digest waits out the cooldown, as in the gate. A digest still soaking is not pending,
+digest waits out the cooldown, as in the gate. A digest still soaking is
+not pending,
 so pin then approve is no way around the cooldown, and approve refuses a
 service that is not held: container-update applies its digests itself, and
 skipping its cooldown is the operator's `skip-cooldown`. The apply goes
@@ -44,8 +47,9 @@ from typing import TYPE_CHECKING, Any
 from boxmunge import docker_containers
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.config import load_config
-from boxmunge.container_update import apply_digests
+from boxmunge.container_update import apply_digests, image_services
 from boxmunge.container_update_targets import UpdateTarget, build_project_target
+from boxmunge.deployed_inventory import InventoryError
 from boxmunge.docker import DockerError
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
 from boxmunge.image_pins import read_pins
@@ -54,13 +58,14 @@ from boxmunge.log import log_operation
 from boxmunge.project_inventory import Inventory, classify
 from boxmunge.state import StateError
 from boxmunge.supply_chain.cooldown import clears_at, newest_soaked, soaking
-from boxmunge.supply_chain.decisions import Decision, pinned_services, update_decisions
+from boxmunge.supply_chain.decisions import Decision, update_decisions
 from boxmunge.supply_chain.drift import find_digest_drift
 from boxmunge.supply_chain.gate import pick_digest, verify_candidate
 from boxmunge.supply_chain.inflight import read_inflight
 from boxmunge.supply_chain.ledger import Entry, Ledger, observe, read_ledger, update_ledger
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 from boxmunge.supply_chain.signatures import signature_check
+from boxmunge.supply_chain.stance import MANUAL, Held, held
 from boxmunge.supply_chain.timestamps import to_z
 from boxmunge.ulid import generate_ulid
 
@@ -111,6 +116,16 @@ def updates_target(paths: BoxPaths, project: str) -> tuple[UpdateTarget | None, 
         return None, (f"container updates are off for {project} (container_updates."
                       f"enabled: false in {paths.project_manifest(project)})")
     return target, None
+
+
+def _declared(target: UpdateTarget) -> frozenset[str]:
+    """The registry services the project's deployed model declares now
+    (container-update's own inventory). A service only a stale ledger
+    entry names is not among them."""
+    try:
+        return frozenset(image_services(target))
+    except InventoryError as e:
+        raise Refused(f"cannot list the services of {target.name}: {e}") from e
 
 
 def drift_texts(paths: BoxPaths, project: str, ledger: Ledger) -> tuple[str, ...]:
@@ -190,6 +205,9 @@ def unpin_locked(paths: BoxPaths, project: str, service: str, actor: str) -> int
     if target is None:
         print(f"Unpinned {project}/{service}, but {off}: nothing moves it until a deploy, "
               f"or until container updates are turned back on.")
+    elif target.update_stance == "manual":
+        print(f"Unpinned {project}/{service}, but {project} has the {MANUAL}: a new digest "
+              f"still waits for `boxmunge supply-chain approve {project} {service}`.")
     elif target.cooldown_hours:
         print(f"Unpinned {project}/{service}: container-update applies its new digests "
               f"after the {target.cooldown_hours}h cooldown.")
@@ -260,28 +278,32 @@ def _refuse_blocked(paths: BoxPaths, project: str) -> None:
 
 
 def _plan(paths: BoxPaths, project: str, service: str | None,
-          now: datetime) -> tuple[UpdateTarget, dict[str, str], list[str]]:
-    """The target, {service: pending digest} and the soaking notes."""
+          now: datetime) -> tuple[UpdateTarget, Held, dict[str, str], list[str]]:
+    """The target, its holds, {service: pending digest} and the soaking notes."""
     target, off = updates_target(paths, project)
     if target is None:
         raise Refused(f"{off}, so no new digest waits for an approval; a deploy "
                        f"approves what it runs")
     _refuse_blocked(paths, project)
     hours = target.cooldown_hours
-    held = pinned_services(paths, project)
+    holds = held(paths, project, target.update_stance)
     if service is not None:
         entry = service_entry(paths, project, service)
-        if service not in held:
+        if service not in holds:
             raise Refused(_not_held(project, service, entry, now, hours))
         names = [service]
     else:
         ledger = read_ledger(paths, project)
-        names = sorted(n for n in held & set(ledger.services)
-                       if (e := ledger.services[n]).approved is not None
+        declared = _declared(target)
+        names = sorted(n for n, e in ledger.services.items()
+                       if n in holds and n in declared and e.approved is not None
                        and e.approved.how != "compose")
     if not names:
         raise Refused(f"nothing to approve for {project}: no service is pinned "
-                       f"(`boxmunge supply-chain pin {project} <service> --reason ...`)")
+                       f"(`boxmunge supply-chain pin {project} <service> --reason ...`)"
+                       if not holds.manual else
+                       f"nothing to approve for {project}: under the {MANUAL} it has no "
+                       f"identified registry service")
     record = read_inflight(paths, project)
     if record is not None:
         raise Refused(f"an update of {project} was interrupted at "
@@ -318,13 +340,13 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
     if drift:
         raise Refused(f"{project} has digest drift, so nothing is approved: "
                        f"{'; '.join(drift)}. `boxmunge supply-chain {project}` shows it")
-    return target, pending, notes
+    return target, holds, pending, notes
 
 
 def approve_locked(paths: BoxPaths, project: str, service: str | None, actor: str) -> int:
     """Apply the pending digest of each held service, or of `service`."""
     try:
-        target, pending, notes = _plan(paths, project, service, _now())
+        target, holds, pending, notes = _plan(paths, project, service, _now())
     except (Refused, StateError) as e:
         return error(str(e))
     result = apply_digests(paths, target, pending, how="approve")
@@ -337,5 +359,5 @@ def approve_locked(paths: BoxPaths, project: str, service: str | None, actor: st
         return error(f"approving {', '.join(f'{s} {d}' for s, d in sorted(pending.items()))} "
                       f"for {project} failed: {result.get('reason')}")
     for name, digest in sorted(pending.items()):
-        print(f"Approved {project}/{name} at {digest}; it stays pinned.")
+        print(f"Approved {project}/{name} at {digest}; it stays held ({holds.why(name)}).")
     return 0

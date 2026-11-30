@@ -399,6 +399,35 @@
    "refs": []
   },
   {
+   "id": "0.12.0-base-image-rebuilds",
+   "scope": "project",
+   "when": "after",
+   "kind": "fact",
+   "title": "The installed release is rebuilt when an approved base image moves",
+   "change": "The nightly container-update now judges each build service's pinned FROM bases. When a base's tag names a new digest, the box records when it first saw it, and once security.cooldown_hours have passed it builds the installed release again on exactly that digest, through the deploy path (the deploy guard's scan, the start, the smoke checks), pulling nothing by tag. It is the release already installed (a git project's installed commit SHA, never its ref). This is automatic and cooldown-gated; a base the release pins itself, takes from the local image store or cannot resolve never triggers one. The rebuild drops the project's autofix pins (autofix repatches after its next scan). A failed rebuild marks the digest failed, follows container_updates.strategy after the start, and sends a push naming the way out.\ncontainer_updates.enabled: false (in boxmunge.yml or the project's manifest) turns it off. A pin on the build service, or update_stance: manual, makes the moved base a pending bump.",
+   "verify": "After a base's new digest has soaked, the 'Supply chain tonight' push says 'bases: rebuilt on <service> FROM <ref> at <digest> (cooldown)', and 'log --component rebuild-bases' shows the plan and the rebuild.",
+   "files": [
+    "Dockerfile",
+    "manifest.yml"
+   ],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-update-stance",
+   "scope": "project",
+   "when": "after",
+   "kind": "fact",
+   "title": "security.update_stance: manual holds every new digest for an approval",
+   "change": "A project's manifest can set security: {update_stance: manual} (project level only; the default is auto, and only the exact words auto and manual are accepted). Under manual, every registry service and every build service's bases are held as if pinned: the nightly container-update still records when it first sees each new digest, but one that has waited out the cooldown is listed as pending in the quiet 'Supply chain tonight' push instead of being applied, and every service shows the pinned tier with the why 'manual update stance'. 'boxmunge supply-chain approve <project> [<service>]' applies the pending digests through the nightly's own path. A digest still in its cooldown is not pending, so approve does not skip the cooldown. Under auto nothing changes. Deploys are never held.",
+   "verify": "For a project with update_stance: manual, 'security <project>' shows each registry service pinned with the why 'manual update stance', and after a nightly run that saw a soaked digest, the 'Supply chain tonight' push lists '<project>/<service>: <digest> pending (manual update stance)'.",
+   "files": [
+    "manifest.yml"
+   ],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
    "id": "0.12.0-publisher-trust",
    "scope": "project",
    "when": "after",

@@ -57,7 +57,8 @@ def _plan(ledger, *, now=T0, hours=24, probed=D2, held=frozenset(), pull=None,
             raise probed
         return probed
     return plan_target(ledger, running or {"db": Running("postgres:16", OLD_ID)},
-                       now=now, hours=hours, held=lambda s: s in held, verified=verified,
+                       now=now, hours=hours, held=lambda s: "pinned" if s in held else None,
+                       verified=verified,
                        probe=probe, pull=pull, drift=drift)
 
 
@@ -200,7 +201,7 @@ def test_compose_digest_is_not_probed() -> None:
     written = f"{REPO}@{D1}"
     for ledger in (_ledger(), _ledger(db=_entry(how="compose"))):
         _, steps = plan_target(ledger, {"db": Running(written, OLD_ID)}, now=T0, hours=24,
-                               held=lambda s: False, verified=unsigned,
+                               held=lambda s: None, verified=unsigned,
                                probe=probe, pull=None)
         assert steps[0].kind is StepKind.NOT_PROBED
 
@@ -276,7 +277,7 @@ def test_an_approval_with_no_image_id_is_identified_on_first_run(local_id, recor
         asked.append(ref)
         return local_id
     ledger, _ = plan_target(_ledger(db=seeded), {"db": Running("postgres:16", OLD_ID)},
-                            now=T0, hours=24, held=lambda s: False,
+                            now=T0, hours=24, held=lambda s: None,
                             verified=unsigned, probe=lambda ref: D1, pull=None,
                             local=local)
     assert asked == [f"{REPO}@{D1}"]
@@ -288,7 +289,7 @@ def test_an_entry_with_its_image_id_asks_the_store_nothing() -> None:
     def local(ref):
         raise AssertionError(ref)
     plan_target(_ledger(db=_entry()), {"db": Running("postgres:16", OLD_ID)}, now=T0,
-                hours=24, held=lambda s: False, verified=unsigned,
+                hours=24, held=lambda s: None, verified=unsigned,
                 probe=lambda ref: D1, pull=None, local=local)
 
 
@@ -300,3 +301,26 @@ def test_a_held_verified_candidate_keeps_the_approved_digests_verification() -> 
     ledger, steps = _plan(_ledger(db=entry), verified=signs(D2), held={"db"})
     assert steps[0].kind is StepKind.PENDING and steps[0].digest == D2
     assert ledger.services["db"].verified == mine
+
+
+def test_a_held_service_not_yet_identified_does_not_point_at_approve() -> None:
+    """approve cannot move a service with no approved digest, so its
+    PENDING detail names what identifies it instead."""
+    _, (step,) = _plan(_ledger(db=_entry(approved=None, seen=())), hours=0, held={"db"})
+    assert (step.kind, step.held) == (StepKind.PENDING, "pinned")
+    assert "not yet identified" in step.detail and "approve cannot move it" in step.detail
+    assert "prod-deploy myapp --redeploy" in step.detail
+    assert "waits for supply-chain approve" not in step.detail
+
+
+def test_a_verified_digest_of_a_manual_stance_service_is_pending() -> None:
+    """Held by the manual stance, a verified candidate is PENDING with the
+    stance named, never APPLY; nothing about it is recorded as verified."""
+    ledger, steps = plan_target(
+        _ledger(db=_entry()), {"db": Running("postgres:16", OLD_ID)}, now=T0, hours=24,
+        held=lambda s: "manual update stance", verified=signs(D2), probe=lambda ref: D2,
+        pull=None)
+    (step,) = steps
+    assert (step.kind, step.digest, step.held) == (StepKind.PENDING, D2,
+                                                   "manual update stance")
+    assert ledger.services["db"].verified is None

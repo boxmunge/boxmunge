@@ -3,12 +3,13 @@
 
 One quiet (priority -1) "Supply chain tonight" alert per run lists, per
 target, the services applied (with how), those soaking (with when the
-cooldown clears), those pending behind a pin, those newly identified and
-those whose probe failed, with "signature check failed: <first line>" on a
-service whose publisher signature did not check (it soaks like any other).
-A night with none of those sends nothing. The project trusts and untrusts
-not yet told (supply_chain.trust_notices) go in a push of their own,
-"Publisher trust changed" (trust_alert).
+cooldown clears), those pending behind a pin or the manual update stance
+(with which), those newly identified and those whose probe failed, with
+"signature check failed: <first line>" on a service whose publisher
+signature did not check (it soaks like any other). A night with none of
+those sends nothing. The project trusts and untrusts not yet told
+(supply_chain.trust_notices) go in a push of their own, "Publisher trust
+changed" (trust_alert).
 
 A target's probe failure and its other failures also reach the operator
 through container-update's own failure alert; digest drift has its own
@@ -55,7 +56,8 @@ def _lines(outcome: TargetOutcome) -> list[str]:
             line = (f"{where}: {_short(step.digest)} soaking, cooldown clears "
                     f"{to_z(step.clears_at)}")
         elif step.kind is StepKind.PENDING:
-            line = f"{where}: {_short(step.digest)} pending (pinned)"
+            assert step.held is not None
+            line = f"{where}: {_short(step.digest)} pending ({step.held})"
         elif step.kind is StepKind.IDENTIFIED:
             line = f"{where}: identified as {_short(step.digest)}"
         elif step.kind is StepKind.PROBE_FAILED:

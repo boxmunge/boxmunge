@@ -16,7 +16,8 @@ CLEARS = datetime(2026, 12, 2, 2, 10, tzinfo=timezone.utc)
 
 
 def _step(service, kind, how=None, clears=None, detail="d"):
-    return Step(service, kind, D2, how, clears, detail)
+    return Step(service, kind, D2, how, clears, detail,
+                held="pinned" if kind is StepKind.PENDING else None)
 
 
 def test_digest_alert_is_quiet_and_omitted_when_empty() -> None:
@@ -61,7 +62,8 @@ def test_drift_message_names_both_ways_out() -> None:
 def test_a_failed_signature_check_is_shown_on_its_line() -> None:
     alert = digest_alert([TargetOutcome("myapp", (
         Step("web", StepKind.SOAKING, D2, None, CLEARS, "d",
-             "signature check failed: cosign verify x failed (exit 12): no matching"),),
+             warning="signature check failed: cosign verify x failed (exit 12): no "
+                     "matching"),),
         ())])
     assert alert is not None and alert.body == (
         "myapp/web: 222222222222 soaking, cooldown clears 2026-12-02T02:10:00Z; signature "

@@ -19,13 +19,19 @@ Per service, in order:
    clock). When it is a candidate (newer than the approved digest) and the
    cooldown is on, its publisher signature is checked (`verified`, a
    signatures.SignatureCheck); the Verification is recorded on the entry
-   only when the digest is APPLY `how=verified`. Then the service is APPLY when the cooldown is off (`hours ==
-   0`, the newest digest seen), the digest verified tonight
-   (`how=verified`), or a digest has soaked (cooldown.newest_soaked); else
-   SOAKING until its clears_at, or UNCHANGED. A held service (pinned) gets
-   PENDING instead of APPLY. A failed signature check is not a refusal:
-   the digest soaks like any other, and its step carries "signature check
-   failed: <first line>" (Step.warning), which the nightly notice shows.
+   only when the digest is APPLY `how=verified`. Then the service is APPLY
+   when the cooldown is off (`hours == 0`, the newest digest seen), the
+   digest verified tonight (`how=verified`), or a digest has soaked
+   (cooldown.newest_soaked); else SOAKING until its clears_at, or
+   UNCHANGED. A held service (supply_chain.stance: pinned, or the manual
+   update stance) gets PENDING instead of APPLY, verified or not. A failed
+   signature check is not a refusal: the digest soaks like any other, and
+   its step carries "signature check failed: <first line>" (Step.warning),
+   which the nightly notice shows.
+
+plan_bases applies rules 3 and 5 to each build service's tracked `FROM`
+bases (ledger `bases`), the signature check included: what moves there is
+rebuilt into the installed release (supply_chain.rebuild).
 
 An approved service whose ledger records no image ID (Caddy as install's
 seed leaves it: the release floor, `how=floor`) is identified on its first
@@ -46,7 +52,9 @@ from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
 from boxmunge.supply_chain.cooldown import clears_at, is_candidate, newest_soaked, soaking
 from boxmunge.supply_chain.drift import DigestDrift
-from boxmunge.supply_chain.ledger import Entry, How, Ledger, Verification, approve, observe
+from boxmunge.supply_chain.ledger import (
+    Entry, How, Ledger, Verification, approve, observe, tracked_base,
+)
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 from boxmunge.supply_chain.timestamps import to_z
@@ -74,7 +82,9 @@ class StepKind(Enum):
 
 @dataclass(frozen=True)
 class Step:
-    """What the gate decided for one service tonight."""
+    """What the gate decided for one service tonight, or (`base` set) for
+    one `FROM` base of a build service (plan_bases). `held` is why a
+    PENDING step waits for an approval (stance.Held.why)."""
 
     service: str
     kind: StepKind
@@ -82,6 +92,8 @@ class Step:
     how: How | None
     clears_at: datetime | None
     detail: str
+    held: str | None = None
+    base: str | None = None
     # "signature check failed: <first line>" when tonight's check failed.
     warning: str | None = None
 
@@ -133,7 +145,7 @@ def _local_image_id(ref: str) -> str | None:
 
 def plan_target(
     ledger: Ledger, running: Mapping[str, Running], *, now: datetime, hours: int,
-    held: Callable[[str], bool], verified: SignatureCheck,
+    held: Callable[[str], str | None], verified: SignatureCheck,
     probe: Callable[[str], str] = probe_digest,
     pull: Callable[[str], str] | None = pull_by_digest,
     drift: Iterable[DigestDrift] = (),
@@ -141,8 +153,10 @@ def plan_target(
 ) -> tuple[Ledger, tuple[Step, ...]]:
     """The ledger with tonight's observations and identifications recorded,
     and one Step per running service, by service. When a probe fails the
-    ledger is returned unchanged and nothing is pulled. `pull` is None for
-    a dry run: a service not yet identified is then only observed. `local`
+    ledger is returned unchanged and nothing is pulled. `held` names why
+    a service is held (stance.Held.why), None when it is not. `pull` is
+    None for a dry run: a service not yet identified is then only
+    observed. `local`
     names the local image ID of a `<repository>@<digest>` (None: not
     here); by default the local image store is asked. Raises PullError
     when an identifying pull fails, DockerError when the local image store
@@ -184,17 +198,66 @@ def plan_target(
                 steps[service] = Step(service, StepKind.IDENTIFIED, digest, "grandfather",
                                       None, f"runs {entry.ref} at {digest}")
                 continue
-        entry = observe(entry, digest, now)
-        signed, warning = verify_candidate(entry, digest, hours=hours, check=verified)
-        step = replace(
-            _judge(ledger.target, service, entry, digest, now=now, hours=hours, held=held,
-                   verified=lambda d, v=signed: v is not None and v.digest == d),
-            warning=warning)
-        if step.kind is StepKind.APPLY and step.how == "verified":
-            entry = replace(entry, verified=signed)   # what is applied, nothing else
-        entries[service], steps[service] = entry, step
+        entries[service], steps[service] = _checked_judge(
+            ledger.target, service, observe(entry, digest, now), digest, now=now,
+            hours=hours, held=held, check=verified)
     out = replace(ledger, services={**ledger.services, **entries})
     return out, tuple(steps[s] for s in sorted(steps))
+
+
+def plan_bases(
+    ledger: Ledger, *, now: datetime, hours: int, held: Callable[[str], str | None],
+    verified: SignatureCheck, probe: Callable[[str], str] = probe_digest,
+) -> tuple[Ledger, tuple[Step, ...]]:
+    """The ledger with tonight's sightings of each tracked base
+    (tracked_base) recorded, and one Step per tracked base (`base` set), by
+    service and ref, judged as plan_target judges a service: APPLY once a
+    digest soaked (or its publisher signature verified tonight, or the
+    cooldown is off), PENDING for a held build service (pinned, or the
+    manual stance), SOAKING, UNCHANGED. Each ref is probed once. When a probe fails the ledger is returned unchanged: every base
+    of the target is PROBE_FAILED or not judged. A base never tracked (an
+    ARG with no value, a remote context) is not probed and never moves."""
+    tracked = {(service, ref): entry for service, refs in sorted(ledger.bases.items())
+               for ref, entry in sorted(refs.items()) if tracked_base(ledger, service, ref)}
+    probed: dict[str, str] = {}
+    failed: dict[str, str] = {}
+    for ref in sorted({ref for _, ref in tracked}):
+        try:
+            probed[ref] = probe(ref)
+        except (ProbeError, ValueError) as e:
+            failed[ref] = str(e)
+    if failed:
+        return ledger, tuple(
+            Step(service, StepKind.PROBE_FAILED, None, None, None, failed[ref], base=ref)
+            if ref in failed else
+            Step(service, StepKind.UNCHANGED, None, None, None, "not judged: a probe of "
+                 "this target failed, so it changes nothing tonight", base=ref)
+            for service, ref in tracked)
+    bases = {service: dict(refs) for service, refs in ledger.bases.items()}
+    steps: list[Step] = []
+    for (service, ref), entry in tracked.items():
+        bases[service][ref], step = _checked_judge(
+            ledger.target, service, observe(entry, probed[ref], now), probed[ref], now=now,
+            hours=hours, held=held, check=verified)
+        steps.append(replace(step, base=ref))
+    return replace(ledger, bases=bases), tuple(steps)
+
+
+def _checked_judge(target: str, service: str, entry: Entry, digest: str, *,
+                   now: datetime, hours: int, held: Callable[[str], str | None],
+                   check: SignatureCheck) -> tuple[Entry, Step]:
+    """Check `digest`'s publisher signature (verify_candidate), then judge it
+    (_judge): the entry, with the Verification recorded only when the step
+    applies it `how=verified` (a held service is PENDING, verified or not,
+    and keeps its approved digest's verification), and the step, carrying a
+    failed check's warning."""
+    signed, warning = verify_candidate(entry, digest, hours=hours, check=check)
+    step = replace(_judge(target, service, entry, digest, now=now, hours=hours, held=held,
+                          verified=lambda d: signed is not None and signed.digest == d),
+                   warning=warning)
+    if step.kind is StepKind.APPLY and step.how == "verified":
+        entry = replace(entry, verified=signed)
+    return entry, step
 
 
 def _image_known(entry: Entry, run: Running, local: Callable[[str], str | None]) -> Entry:
@@ -249,8 +312,9 @@ def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
     """The digest an unheld service moves to, why it may (`how`) and a
     note; None when none may. `probed` is the digest its tag names now,
     already observed in `entry`. The gate and `supply-chain approve` (a
-    held service's pending digest) both judge by this; `verified` says
-    whether a digest passed tonight's signature check (verify_candidate)."""
+    held service's pending digest) both judge by this, under either stance;
+    `verified` says whether a digest passed tonight's signature check
+    (verify_candidate)."""
     if is_candidate(entry, probed):
         if hours == 0:
             return probed, "cooldown", "the cooldown is off (cooldown_hours: 0)"
@@ -262,7 +326,7 @@ def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
 
 
 def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
-           hours: int, held: Callable[[str], bool],
+           hours: int, held: Callable[[str], str | None],
            verified: Callable[[str], bool]) -> Step:
     approved = entry.approved.digest if entry.approved else None
     note = "" if entry.approved else "not yet identified: "
@@ -271,10 +335,17 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
                     f"{entry.ref} still names the approved digest")
     pick = pick_digest(entry, digest, now=now, hours=hours, verified=verified)
     if pick is not None:
-        if held(service):
+        if (why := held(service)) is not None:
+            if entry.approved is None:
+                return Step(service, StepKind.PENDING, pick[0], None, None,
+                            f"{target}/{service} is held ({why}) and not yet identified, "
+                            f"so approve cannot move it to {pick[0]}: the next "
+                            f"container-update identifies it when it runs the image its "
+                            f"tag names, else `boxmunge prod-deploy {target} --redeploy` "
+                            f"records what it runs", held=why)
             return Step(service, StepKind.PENDING, pick[0], None, None,
-                        f"{note}{target}/{service} is pinned; {pick[0]} waits for an "
-                        f"approval")
+                        f"{target}/{service} is held ({why}); {pick[0]} waits for "
+                        f"supply-chain approve", held=why)
         return Step(service, StepKind.APPLY, pick[0], pick[1], None, note + pick[2])
     if (waiting := soaking(entry, now, hours) if hours else None) is not None:
         clears = clears_at(waiting, hours)

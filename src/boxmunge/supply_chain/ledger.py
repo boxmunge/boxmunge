@@ -246,12 +246,28 @@ def overlay_images(ledger: Ledger) -> dict[str, str]:
             for service, e in ledger.services.items() if e.approved is not None}
 
 
+def tracked_base(ledger: Ledger, service: str, ref: str) -> bool:
+    """Whether base `ref` of build `service` is one the box pins outside a
+    release switch: approved, not a digest the release writes itself
+    (`how=compose`: a `FROM x@sha`, which needs no context, or the build's
+    own additional context, which a pin would fetch from its registry) and
+    not listed untracked (a base its last release took from the local
+    image store keeps its entry, and a pin would fetch it from its
+    registry instead). The nightly judges only these (gate.plan_bases)."""
+    entry = ledger.bases.get(service, {}).get(ref)
+    if entry is None or entry.approved is None or entry.approved.how == "compose":
+        return False
+    return all(u.from_ref != ref for u in ledger.untracked.get(service, ()))
+
+
 def overlay_bases(ledger: Ledger) -> dict[str, dict[str, str]]:
     """build service -> {`FROM` ref -> `repository@digest`}, for the
-    approved bases only. A base not yet identified is absent: the build
-    resolves its tag. A service with no approved base is absent."""
+    tracked bases only (tracked_base). Any other base is absent: the build
+    resolves it as its release did (its tag, its own digest or context, or
+    the local image store). A service with no tracked base is absent."""
     bases = {service: {ref: f"{e.repository}@{e.approved.digest}"
-                       for ref, e in refs.items() if e.approved is not None}
+                       for ref, e in refs.items()
+                       if e.approved is not None and tracked_base(ledger, service, ref)}
              for service, refs in ledger.bases.items()}
     return {service: refs for service, refs in bases.items() if refs}
 

@@ -106,6 +106,13 @@ class TestBuildTargets:
         stateful = next(t for t in targets if t.name == "stateful")
         assert stateful.has_backup is True
 
+    def test_update_stance_from_the_manifest(self, paths):
+        _write_project(paths, "held", manifest_extra={"security": {"update_stance": "manual"}})
+        _write_project(paths, "myapp")
+        config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}, **_SEC}
+        stances = {t.name: t.update_stance for t in build_targets(paths, config)}
+        assert stances == {"caddy": "auto", "held": "manual", "myapp": "auto"}
+
     def test_caddy_has_no_backup(self, paths):
         config = {"container_updates": {"enabled": True, "strategy": "leave_broken"}, **_SEC}
         targets = build_targets(paths, config)
@@ -305,12 +312,29 @@ class TestGate:
 
     def test_held_service_is_pending_not_applied(self, paths, myapp, monkeypatch):
         import boxmunge.container_update as cu
-        monkeypatch.setattr(cu, "pinned_services", lambda paths, project: frozenset({"web"}))
+        from boxmunge.supply_chain.stance import Held
+        monkeypatch.setattr(cu, "held", lambda paths, project, stance: Held(
+            manual=False, pinned=frozenset({"web"})))
         myapp.publish(WEB_REF, 2)
         result = cu.update_target_locked(paths, _project_target(paths, hours=0))
         assert result["status"] == "no_change"
         assert [s.kind.value for s in result["plan"]] == ["pending"]
         assert myapp.pulls() == []
+
+    def test_manual_stance_target_is_pending_not_applied(self, paths, myapp):
+        """The gate case: a target built from a manual manifest holds every
+        service with no pin, and pulls and recreates nothing."""
+        from dataclasses import replace
+
+        from boxmunge.container_update import update_target_locked
+        myapp.publish(WEB_REF, 2)
+        target = replace(_project_target(paths, hours=0), update_stance="manual")
+        result = update_target_locked(paths, target)
+        assert result["status"] == "no_change"
+        (step,) = result["plan"]
+        assert (step.kind.value, step.held) == ("pending", "manual update stance")
+        assert myapp.pulls() == []
+        assert myapp.running() == {"web": image_id(1)}
 
     def test_failed_health_marks_last_failed_and_rolls_back_to_previous_digest(
             self, paths, myapp):

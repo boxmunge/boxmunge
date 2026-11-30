@@ -22,7 +22,7 @@ def _entry(how="cooldown", *, approved=A, ref="postgres:16-alpine", seen=(), ver
 
 
 def _derive(entry, **over):
-    args = dict(build=False, patched=False, hours=24, held=False, updates_enabled=True,
+    args = dict(build=False, patched=False, hours=24, held=None, updates_enabled=True,
                 drift=False, now=NOW, bases={})
     args.update(over)
     return derive("db", entry, **args)
@@ -41,14 +41,14 @@ CASES = [
     ("skip-cooldown", _entry("skip_cooldown"), {}, Tier.UNTRUSTED),
     ("accept-drift", _entry("accept_drift"), {}, Tier.UNTRUSTED),
     ("cooldown-off", _entry("deploy"), {"hours": 0}, Tier.UNTRUSTED),
-    ("cooldown-off-held-stays-pinned", _entry(), {"hours": 0, "held": True}, Tier.PINNED),
+    ("cooldown-off-held-stays-pinned", _entry(), {"hours": 0, "held": "pinned"}, Tier.PINNED),
     ("cooldown-off-compose-stays-pinned", _entry("compose"), {"hours": 0}, Tier.PINNED),
     ("cooldown-off-updates-off-stays-pinned", _entry(), {"hours": 0, "updates_enabled": False},
      Tier.PINNED),
     ("cooldown-off-verified-stays-verified", _entry(verified=SIGNED), {"hours": 0},
      Tier.VERIFIED),
     ("compose-digest", _entry("compose"), {}, Tier.PINNED),
-    ("held", _entry(verified=SIGNED), {"held": True}, Tier.PINNED),
+    ("held", _entry(verified=SIGNED), {"held": "pinned"}, Tier.PINNED),
     ("updates-off", _entry(), {"updates_enabled": False}, Tier.PINNED),
     ("verified", _entry(verified=SIGNED), {}, Tier.VERIFIED),
     ("verified-other-digest", _entry(verified=Verification(B, "x", T0, "baseline", None)), {}, Tier.COOLDOWN),
@@ -123,7 +123,7 @@ def test_cooldown_off_has_no_soak() -> None:
 
 
 def test_a_held_service_with_a_new_digest_is_pending() -> None:
-    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1)),)), held=True)
+    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1)),)), held="pinned")
     assert (result.tier, result.soak, result.clears_at) == (Tier.PINNED, "pending", None)
 
 
