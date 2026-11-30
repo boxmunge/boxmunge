@@ -356,3 +356,15 @@ def test_a_recorded_build_names_no_missing_bases(box) -> None:
     worker = next(s for s in project_view(box, "shop", NOW)["services"]
                   if s["service"] == "worker")
     assert worker["why"] == "built on this box from its Dockerfile"
+
+
+def test_compose_build_never_hides_a_recorded_registry_service(box) -> None:
+    """The compose files are deploy-writable: a `build:` added on disk to a
+    service the ledger records as a registry image does not make the view
+    show it built (and drop its cooldown and drift) before a deploy."""
+    _compose(box, {"web": {"image": "postgres:16-alpine", "build": "."},
+                   "worker": {"build": "."}})
+    _ledger(box, "shop", {"web": _entry(seen=(Seen(B, NOW - timedelta(hours=2)),))})
+    web, worker = project_view(box, "shop", NOW)["services"]
+    assert (web["service"], web["tier"], web["soak"]) == ("web", "cooldown", "soaking")
+    assert (worker["service"], worker["tier"]) == ("worker", "built")

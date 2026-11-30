@@ -143,7 +143,10 @@ class FleetDrift:
 def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str], builds: Iterable[str],
           patched: Mapping[str, PatchRecord], settings: _Settings,
           now: datetime) -> tuple[Row, ...]:
-    """`builds`: the services the deployed compose files build."""
+    """`builds`: the services the deployed compose files build. Only one
+    the ledger has no record of is taken as built from them: the compose
+    files are deploy-writable, and an edit on disk must not hide a recorded
+    registry service's tier before a deploy re-records it."""
     declared, builds = set(declared), set(builds)
     rows = []
     for service in sorted(declared | set(ledger.services) | set(ledger.bases)
@@ -156,7 +159,7 @@ def _rows(paths: BoxPaths, ledger: Ledger, declared: Iterable[str], builds: Iter
             bases = ledger.bases.get(service, {})
         recorded = service in ledger.bases or service in ledger.untracked
         try:
-            tier = derive(service, entry, build=recorded or service in builds,
+            tier = derive(service, entry, build=recorded or (service in builds and entry is None),
                           bases_recorded=recorded,
                           patched=service in patched, hours=settings.hours,
                           held=settings.held.why(service),
