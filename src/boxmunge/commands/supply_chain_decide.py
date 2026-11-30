@@ -37,18 +37,30 @@ class Verb:
     params: Callable[[str, list[str]], dict[str, Any]]   # (verb, argv) -> params
 
 
-def positionals(args: list[str]) -> list[int]:
-    """The indices of a supply-chain argv's positional tokens: neither an
-    option nor the value of one of VALUE_OPTIONS."""
-    found, skip = [], False
+def _split(args: list[str]) -> tuple[list[int], list[str]]:
+    """(indices of the positional tokens, the option tokens) of a
+    supply-chain argv. The value after one of VALUE_OPTIONS is neither,
+    as parse_args reads it."""
+    found, options, skip = [], [], False
     for index, token in enumerate(args):
         if skip:
             skip = False
-        elif token in VALUE_OPTIONS:
-            skip = True
-        elif not token.startswith("-"):
+        elif token.startswith("-"):
+            options.append(token)
+            skip = token in VALUE_OPTIONS
+        else:
             found.append(index)
-    return found
+    return found, options
+
+
+def positionals(args: list[str]) -> list[int]:
+    """The indices of a supply-chain argv's positional tokens."""
+    return _split(args)[0]
+
+
+def options(args: list[str]) -> list[str]:
+    """A supply-chain argv's option tokens (not the values they take)."""
+    return _split(args)[1]
 
 
 def verb_of(args: list[str]) -> str | None:
@@ -108,52 +120,20 @@ DECISION_VERBS: dict[str, Verb] = {
 
 
 def run_decision(name: str, params: dict[str, Any], paths: BoxPaths,
-                 principal: Principal) -> int:
-    """Invoke decision *name* as *principal*; follow its job to the end.
-    Prints as `job run` does; returns the exit code."""
-    from boxmunge.api.actions import build_registry
-    from boxmunge.api.audit import AuditLog
-    from boxmunge.api.host import LiveHost
-    from boxmunge.api.invoke import Invoker
-    from boxmunge.api.result import ActionError
-    from boxmunge.commands.job_cmd import _follow, _store
-    from boxmunge.state import StateError
-    registry = build_registry()
-    invoker = Invoker(registry, paths, LiveHost(paths),
-                      AuditLog(paths.audit_log, create=False), jobs=True)
-    try:
-        result = invoker.invoke(name, params, principal)
-    except ActionError as e:
-        print(f"ERROR: {e.code.value}: {e.message}", file=sys.stderr)
-        for violation in (e.details or {}).get("violations", []):
-            print(f"  - {violation}", file=sys.stderr)
-        return 1
-    if not result.job:
-        print(f"{name} done (ran inline as the supervisor account; never queued)")
-        return 0
-    job_id = result.data["id"]
-    print(f"job {job_id} queued", flush=True)
-    try:
-        return _follow(_store(paths, registry), job_id)
-    except StateError as e:
-        print(f"ERROR: {e}. The job itself is not affected; see it with: "
-              f"boxmunge job show {job_id}", file=sys.stderr)
-        return 1
+                 principal: Principal, command: str | None = None) -> int:
+    """Invoke decision *name* as *principal* and follow its job to the end,
+    as `job run` does (job_cmd.invoke_and_follow); the exit code. *command*
+    is the CLI form, which a supervisor_only refusal names."""
+    from boxmunge.commands.job_cmd import invoke_and_follow
+    return invoke_and_follow(name, params, paths, principal, command=command)
 
 
 def run_verb(verb: str, args: list[str]) -> NoReturn:
     """`supply-chain <verb> <args>` from the CLI, as the operator."""
-    from boxmunge.api.actions import build_registry
     from boxmunge.api.principal import Principal
     from boxmunge.paths import BoxPaths
     spec = DECISION_VERBS[verb]
     params = spec.params(verb, args)
-    root = running_as_root()
-    if build_registry().get(spec.action).supervisor_only and not root:
-        # invoke refuses it too; this names the command, not `job run`.
-        print(f"ERROR: supply-chain {verb} is operator-only: run it as the supervisor "
-              f"account: sudo boxmunge-server supply-chain {verb} "
-              f"{' '.join(shlex.quote(a) for a in args)}", file=sys.stderr)
-        sys.exit(1)
-    principal = Principal.operator("supervisor" if root else "ssh")
-    sys.exit(run_decision(spec.action, params, BoxPaths(), principal))
+    principal = Principal.operator("supervisor" if running_as_root() else "ssh")
+    command = " ".join(shlex.quote(a) for a in [COMMAND, verb, *args])
+    sys.exit(run_decision(spec.action, params, BoxPaths(), principal, command))

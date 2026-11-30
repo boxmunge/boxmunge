@@ -35,7 +35,7 @@ def views(monkeypatch):
 def decisions(monkeypatch):
     calls = []
     monkeypatch.setattr(supply_chain_decide, "run_decision",
-                        lambda name, params, paths, principal: calls.append(
+                        lambda name, params, paths, principal, command: calls.append(
                             (name, params, principal.id)) or 0)
     monkeypatch.setattr(supply_chain_decide, "running_as_root", lambda: True)
     return calls
@@ -106,17 +106,17 @@ def test_verb_usage_errors_exit_2(decisions, argv, says, capsys) -> None:
     assert decisions == []
 
 
-@pytest.mark.parametrize("verb", ["skip-cooldown", "accept-drift"])
-def test_govern_verbs_outside_root_name_the_sudo_form(decisions, monkeypatch, capsys,
-                                                      verb) -> None:
+@pytest.mark.parametrize("verb, action", [("skip-cooldown", "supply_chain.skip_cooldown"),
+                                          ("accept-drift", "supply_chain.accept_drift")])
+def test_govern_verbs_outside_root_name_the_sudo_form(box, monkeypatch, capsys,  # noqa: F811
+                                                      verb, action) -> None:
     monkeypatch.setattr(supply_chain_decide, "running_as_root", lambda: False)
     argv = [verb, "myapp", "--reason", "it is fine"]
     assert _exit_code(lambda: supply_chain_cmd.cmd_supply_chain(argv)) == 1
-    err = capsys.readouterr().err
-    assert (f"ERROR: supply-chain {verb} is operator-only: run it as the supervisor "
-            f"account: sudo boxmunge-server supply-chain {verb} myapp --reason 'it is fine'"
-            in err)
-    assert decisions == []
+    assert capsys.readouterr().err == (
+        f"ERROR: forbidden: {action} is supervisor-only: run it as the supervisor account: "
+        f"sudo boxmunge-server supply-chain {verb} myapp --reason 'it is fine'\n")
+    assert [(r["action"], r["outcome"]) for r in read_audit(box)] == [(action, "refused")]
 
 
 def _pin_registry(handler) -> Registry:

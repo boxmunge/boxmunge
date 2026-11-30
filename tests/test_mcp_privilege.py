@@ -138,21 +138,24 @@ class TestProtocolIsolation:
         assert b"stray print" in result.stderr
 
 
-def _shell_form(tool: str) -> tuple[str, list[str]] | None:
-    """The deploy-shell command (and subcommand) a tool name spells:
-    `supply_chain_pin` is `supply-chain pin`."""
-    command = tool.replace("_", "-")
-    if command in ALLOWED_COMMANDS:
-        return command, []
-    for allowed in ALLOWED_COMMANDS:
-        if command.startswith(allowed + "-"):
-            return allowed, [command[len(allowed) + 1:]]
-    return None
+# The deploy-shell form each MCP tool runs: a tool missing here fails.
+SHELL_FORMS: dict[str, tuple[str, list[str]]] = {
+    **{tool: (tool.replace("_", "-"), []) for tool in (
+        "prod_deploy", "stage", "promote", "unstage", "rollback", "check", "backup",
+        "restore", "validate", "secrets", "upgrade", "upgrade_howto", "upgrade_check",
+        "self_test", "health", "log", "domains", "domain", "tls_log", "status", "inbox",
+        "agent_help", "project_add", "project_delete", "project_list", "handshake",
+        "supply_chain")},
+    "certs": ("certs", ["retry"]),
+    "supply_chain_pin": ("supply-chain", ["pin"]),
+    "supply_chain_unpin": ("supply-chain", ["unpin"]),
+    "supply_chain_approve": ("supply-chain", ["approve"]),
+}
 
 
 def test_every_mcp_tool_is_an_allowlisted_shell_command() -> None:
     from boxmunge.shell import operator_only_reason
-    for defn in _TOOL_DEFS:
-        form = _shell_form(defn["name"])
-        assert form is not None, f"MCP tool {defn['name']} has no shell command"
-        assert operator_only_reason(*form) is None, f"MCP tool {defn['name']} is operator-only"
+    assert {d["name"] for d in _TOOL_DEFS} == set(SHELL_FORMS)
+    for tool, (command, form) in SHELL_FORMS.items():
+        assert command in ALLOWED_COMMANDS, f"MCP tool {tool} has no shell command"
+        assert operator_only_reason(command, form) is None, f"MCP tool {tool} is operator-only"

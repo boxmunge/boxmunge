@@ -25,6 +25,7 @@ from boxmunge.state import StateError
 
 if TYPE_CHECKING:
     from boxmunge.api.jobs import JobStore
+    from boxmunge.api.principal import Principal
     from boxmunge.api.registry import Registry
     from boxmunge.api.result import ActionError
 
@@ -80,44 +81,60 @@ def cmd_jobs(args: list[str]) -> None:
 
 def _job_run(args: list[str]) -> None:
     from boxmunge.api.actions import build_registry
-    from boxmunge.api.audit import AuditLog
-    from boxmunge.api.host import LiveHost
-    from boxmunge.api.invoke import Invoker
     from boxmunge.api.principal import Principal
-    from boxmunge.api.result import ActionError
     parsed = parse_args("job", args, flags={"--detach"}, min_positional=1, max_positional=2)
     name = parsed.positional[0]
     params = _params(parsed.positional[1] if len(parsed.positional) > 1 else "{}")
     registry = build_registry()
     _require_job_action(registry, name)
-    paths = BoxPaths()
+    principal = Principal.operator("supervisor" if running_as_root() else "ssh")
+    sys.exit(invoke_and_follow(name, params, BoxPaths(), principal, registry=registry,
+                               detach=parsed.has("--detach")))
+
+
+def invoke_and_follow(name: str, params: dict[str, Any], paths: BoxPaths,
+                      principal: Principal, *, registry: Registry | None = None,
+                      detach: bool = False, command: str | None = None) -> int:
+    """Invoke job action *name* as *principal* through the Invoker, then
+    follow its job to the end (unless *detach*); a supervisor_only action
+    runs inline instead, never queued. Prints as `job run` does and returns
+    the exit code. *command* is the command line the caller ran, for a
+    supervisor_only refusal to name (default: the `job run` form)."""
+    from boxmunge.api.actions import build_registry
+    from boxmunge.api.audit import AuditLog
+    from boxmunge.api.host import LiveHost
+    from boxmunge.api.invoke import Invoker
+    from boxmunge.api.result import ActionError
+    registry = build_registry() if registry is None else registry
     invoker = Invoker(registry, paths, LiveHost(paths),
                       AuditLog(paths.audit_log, create=False), jobs=True)
-    principal = Principal.operator("supervisor" if running_as_root() else "ssh")
     try:
-        result = invoker.invoke(name, params, principal)
+        result = invoker.invoke(name, params, principal, command=command)
     except ActionError as e:
-        _refused(e)
+        _print_refusal(e)
+        return 1
     except KeyboardInterrupt:
         print(f"\ninterrupted before {name} was confirmed queued; see whether it was with: "
               f"boxmunge jobs --running", file=sys.stderr)
-        sys.exit(EXIT_INTERRUPTED)
+        return EXIT_INTERRUPTED
     if not result.job:
         if not registry.get(name).supervisor_only:
             raise AssertionError(f"{name} ran inline although its action is a job")
         # A supervisor-only action is never queued: it ran here, its output
         # above, under the project lock its job would take.
         print(f"{name} done (ran inline as the supervisor account; never queued)")
-        return
+        return 0
     job_id = result.data["id"]
     print(f"job {job_id} queued", flush=True)
-    if parsed.has("--detach"):
+    if detach:
         print(f"follow it with: boxmunge job show {job_id} --events")
-        return
+        return 0
     try:
-        sys.exit(_follow(_store(paths, registry), job_id))
+        return _follow(_store(paths, registry), job_id)
     except StateError as e:
-        _fail(f"{e}. The job itself is not affected; see it with: boxmunge job show {job_id}")
+        print(f"ERROR: {e}. The job itself is not affected; see it with: "
+              f"boxmunge job show {job_id}", file=sys.stderr)
+        return 1
 
 
 def _job_show(args: list[str]) -> None:
@@ -277,11 +294,10 @@ def _store(paths: BoxPaths, registry: Registry | None = None) -> JobStore:
     return JobStore(paths, result_schemas=results.get)
 
 
-def _refused(error: ActionError) -> NoReturn:
+def _print_refusal(error: ActionError) -> None:
     print(f"ERROR: {error.code.value}: {error.message}", file=sys.stderr)
     for violation in (error.details or {}).get("violations", []):
         print(f"  - {violation}", file=sys.stderr)
-    sys.exit(1)
 
 
 def _fail(message: str) -> NoReturn:

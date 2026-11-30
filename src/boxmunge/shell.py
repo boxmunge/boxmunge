@@ -96,9 +96,9 @@ def _supply_chain_operator_only(args: list[str]) -> str | None:
     """A supply-chain form refused here: any --host (host-scope decisions),
     and a supervisor_only verb (skip-cooldown, accept-drift: they weaken the
     cooldown or the drift check, spec decision 7), wherever the options sit."""
-    if any(a.startswith("--host") for a in args):
+    from boxmunge.commands.supply_chain_decide import DECISION_VERBS, options, verb_of
+    if any(o == "--host" or o.startswith("--host=") for o in options(args)):
         return "host-scope supply-chain decisions apply to every project and are operator-only"
-    from boxmunge.commands.supply_chain_decide import DECISION_VERBS, verb_of
     verb = verb_of(args)
     if verb is not None and _supervisor_only(DECISION_VERBS[verb].action):
         return (f"`supply-chain {verb}` sets aside a supply-chain control and is "

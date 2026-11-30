@@ -114,6 +114,7 @@ class TestAllowedCommands:
         ["myapp", "--host"],
         ["pin", "myapp", "db", "--reason", "x", "--host"],
         ["--host=1"],
+        ["approve", "myapp", "--host", "--reason", "x"],
     ])
     def test_shell_refuses_skip_cooldown_and_accept_drift_and_host(self, args) -> None:
         from boxmunge.shell import operator_only_reason
@@ -125,6 +126,8 @@ class TestAllowedCommands:
         ["approve", "myapp"], ["approve", "myapp", "db"],
         ["pin", "myapp", "db", "--reason", "skip-cooldown"],
         ["unpin", "myapp", "db"],
+        ["pin", "myapp", "db", "--reason", "--hostname moved"],
+        ["pin", "myapp", "db", "--reason", "--host"],
     ])
     def test_shell_allows_views_approve_pin_unpin(self, args) -> None:
         from boxmunge.shell import operator_only_reason
