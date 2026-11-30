@@ -51,7 +51,7 @@ def test_a_malformed_url_names_the_setting_not_its_value() -> None:
 
 def test_a_failure_says_host_exception_class_and_http_status() -> None:
     err = urllib.error.HTTPError(f"https://h.example.com/{SECRET}", 503, "busy", {}, io.BytesIO())
-    with patch("urllib.request.urlopen", side_effect=err):
+    with patch("boxmunge.webhooks._OPENER.open", side_effect=err):
         (failure,) = fire_webhook("deploy", "app", _config(f"https://h.example.com/{SECRET}"))
     assert failure == "https://h.example.com: HTTPError (HTTP 503)"
     with patch("socket.create_connection", _refuse):
