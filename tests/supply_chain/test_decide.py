@@ -167,7 +167,7 @@ def test_approve_applies_pending_and_records_how_approve(paths, box, capsys) -> 
 
 
 def test_approve_applies_the_older_soaked_digest_and_notes_the_newer(paths, box, capsys) -> None:
-    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)))
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=1)),)))
     box.tags = {PG: D_NEWER}   # first seen by this approve: it starts its cooldown
     _pinned(paths, "db")
     capsys.readouterr()

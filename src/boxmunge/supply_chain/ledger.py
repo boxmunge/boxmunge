@@ -4,8 +4,8 @@
 `state/supply-chain/ledger/<target>.json` (target: a project, or `caddy`)
 holds, for each registry service, the digest the box approved to run and
 why (`approved`), the image ID it ran as (`image_id`), every digest a
-probe has seen for its tag with when this box first saw it (`seen`, the
-cooldown's clock), the digest whose apply last failed (`last_failed`, not
+probe has seen its tag name, with when this box first and last saw it
+(`seen`: the cooldown's clock, supply_chain.cooldown), the digest whose apply last failed (`last_failed`, not
 offered again) and the last publisher verification (`verified`: the
 digest, the publisher, and the trust it rests on). Each build
 service's `FROM` bases have the same record, keyed by the ref the
@@ -84,12 +84,22 @@ class Approval:
 
 @dataclass(frozen=True)
 class Seen:
+    """A digest a probe saw the tag name: first at `first_seen`, most
+    recently at `last_seen` (the same probe when it was seen once; omitted,
+    it is `first_seen`)."""
+
     digest: str
     first_seen: datetime
+    last_seen: datetime = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:
         _digest(self.digest, "seen digest")
         utc_aware(self.first_seen, "first_seen")
+        if self.last_seen is None:
+            object.__setattr__(self, "last_seen", self.first_seen)
+        utc_aware(self.last_seen, "last_seen")
+        if self.last_seen < self.first_seen:
+            raise ValueError(f"seen {self.digest}: last_seen is before first_seen")
 
 
 VerifiedBy = Literal["baseline", "host", "project"]
@@ -212,13 +222,16 @@ def _entries(entries: Mapping[str, Entry], what: str) -> None:
 
 
 def observe(entry: Entry, digest: str, now: datetime) -> Entry:
-    """`entry` having seen `digest` at `now`. A digest already seen keeps
-    its first-seen time; one pruned earlier is new again, and its cooldown
-    starts over. Only the newest SEEN_KEPT are kept, oldest first,
-    and the approved digest is never pruned."""
+    """`entry` having seen its tag name `digest` at `now`. A digest already
+    seen keeps its first-seen time, and `now` is its last-seen time; one
+    pruned earlier is new again, and its cooldown starts over. Only the
+    newest SEEN_KEPT are kept, oldest first, and the approved digest is
+    never pruned."""
     if any(s.digest == digest for s in entry.seen):
-        return entry
-    seen = sorted((*entry.seen, Seen(digest, now)), key=lambda s: s.first_seen)
+        return replace(entry, seen=tuple(
+            replace(s, last_seen=max(s.last_seen, now)) if s.digest == digest else s
+            for s in entry.seen))
+    seen = sorted((*entry.seen, Seen(digest, now, now)), key=lambda s: s.first_seen)
     kept = seen[-SEEN_KEPT:]
     approved = entry.approved.digest if entry.approved else None
     kept = [s for s in seen[:-SEEN_KEPT] if s.digest == approved] + kept
@@ -320,7 +333,8 @@ def _entry_doc(entry: Entry, *, base: bool) -> dict[str, Any]:
         "approved": None if a is None else {"digest": a.digest, "how": a.how,
                                             "at": to_z(a.at)},
         "image_id": entry.image_id,
-        "seen": [{"digest": s.digest, "first_seen": to_z(s.first_seen)} for s in entry.seen],
+        "seen": [{"digest": s.digest, "first_seen": to_z(s.first_seen),
+                  "last_seen": to_z(s.last_seen)} for s in entry.seen],
         "last_failed": entry.last_failed,
         "verified": None if v is None else {"digest": v.digest, "publisher": v.publisher,
                                             "at": to_z(v.at), "source": v.source,
@@ -381,8 +395,9 @@ def _parse_entry(doc: object, base_ref: str | None, where: str) -> Entry:
         approved=None if a is None else Approval(
             **_times(_exact(a, {"digest", "how", "at"}, f"{where}.approved"), "at", where)),
         image_id=None if base_ref else doc["image_id"],
-        seen=tuple(Seen(**_times(_exact(s, {"digest", "first_seen"}, f"{where}.seen"),
-                                 "first_seen", where)) for s in doc["seen"]),
+        seen=tuple(Seen(**_times(_times(_exact(s, {"digest", "first_seen", "last_seen"},
+                                               f"{where}.seen"), "first_seen", where),
+                                 "last_seen", where)) for s in doc["seen"]),
         last_failed=doc["last_failed"],
         verified=None if v is None else Verification(
             **_times(_exact(v, _VERIFIED_FIELDS, f"{where}.verified"), "at", where)))

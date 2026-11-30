@@ -79,7 +79,7 @@ def test_held_is_pins_union_everything_under_manual(box) -> None:
 
 
 def test_manual_makes_every_service_pending_and_tier_pinned(box) -> None:
-    soaked = (Seen(D2, NOW - timedelta(days=2)),)
+    soaked = (Seen(D2, NOW - timedelta(days=2), NOW - timedelta(days=1)),)
     ledger = Ledger("shop", {"db": _entry(seen=soaked), "cache": _entry("redis:7", soaked)},
                     {})
     running = {s: Running(e.ref, IMAGE) for s, e in ledger.services.items()}

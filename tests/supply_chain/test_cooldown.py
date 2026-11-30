@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from boxmunge.supply_chain.cooldown import (
-    SOAK_TICK_SLACK, clears_at, is_candidate, newest_soaked, soaked, soaking,
+    SOAK_TICK_SLACK, clears_at, is_candidate, moved_on, newest_soaked, soaked, soaking,
 )
 from boxmunge.supply_chain.ledger import Approval, Entry, Seen, approve
 
@@ -84,9 +84,9 @@ def test_a_deploy_of_the_newest_drops_the_older_candidates() -> None:
 
 
 def test_an_approved_digest_never_seen_dates_from_its_approval() -> None:
-    entry = replace(_entry([Seen(A, T0), Seen(B, T0 + 2 * DAY)], approved=C,
-                           at=T0 + DAY))
-    assert newest_soaked(entry, T0 + 4 * DAY, 24) == Seen(B, T0 + 2 * DAY)
+    named = Seen(B, T0 + 2 * DAY, T0 + 3 * DAY)
+    entry = replace(_entry([Seen(A, T0), named], approved=C, at=T0 + DAY))
+    assert newest_soaked(entry, T0 + 4 * DAY, 24) == named
 
 
 @pytest.mark.parametrize("hours", [-1, 73, True, 1.5])
@@ -97,3 +97,35 @@ def test_hours_outside_the_range_are_refused(hours) -> None:
                  lambda: soaked(Seen(B, T0), T0, hours)):
         with pytest.raises(ValueError, match="cooldown_hours"):
             call()
+
+
+def test_a_digest_seen_at_one_probe_only_is_not_eligible() -> None:
+    """SUPPLY-04: M named around one probe, the approved A stable before it."""
+    stable = Seen(A, T0 - 5 * DAY, T0)
+    entry = _entry([stable, Seen(B, T0 + DAY), Seen(C, T0 + 2 * DAY)], at=T0 - 5 * DAY)
+    assert newest_soaked(entry, T0 + 2 * DAY, 24) is None
+    assert moved_on(entry, T0 + 2 * DAY, 24) == Seen(B, T0 + DAY)
+
+
+def test_named_at_the_end_of_its_window_is_eligible() -> None:
+    stable = Seen(A, T0 - 5 * DAY, T0)
+    entry = _entry([stable, Seen(B, T0 + DAY, T0 + 2 * DAY)], at=T0 - 5 * DAY)
+    assert newest_soaked(entry, T0 + 2 * DAY, 24) == entry.seen[1]
+    assert moved_on(entry, T0 + 2 * DAY, 24) is None
+
+
+def test_a_longer_cooldown_needs_the_whole_window_named() -> None:
+    """72h: named for one day of three, then the tag moved on."""
+    stable = Seen(A, T0 - 9 * DAY, T0)
+    part = Seen(B, T0 + DAY, T0 + 2 * DAY)
+    entry = _entry([stable, part, Seen(C, T0 + 3 * DAY)], at=T0 - 9 * DAY)
+    assert newest_soaked(entry, T0 + 5 * DAY, 72) is None
+    whole = Seen(B, T0 + DAY, T0 + 4 * DAY)
+    entry = _entry([stable, whole], at=T0 - 9 * DAY)
+    assert newest_soaked(entry, T0 + 4 * DAY, 72) == whole
+
+
+def test_a_nightly_chain_broken_by_a_missed_night_waits() -> None:
+    entry = _entry([Seen(A, T0), Seen(B, T0 + 2 * DAY), Seen(C, T0 + 3 * DAY)])
+    assert newest_soaked(entry, T0 + 3 * DAY, 24) is None        # A, B: two nights apart
+    assert newest_soaked(entry, T0 + 4 * DAY, 24) == Seen(C, T0 + 3 * DAY)

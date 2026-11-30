@@ -35,7 +35,7 @@ from tests.supply_chain.test_decide import (  # noqa: F401 - box is a fixture
 PG_REPO = "docker.io/library/postgres"
 RUNNING = "sha256:" + "e" * 64
 SOAKING = Seen(D_NEW, NOW - timedelta(hours=2))      # clears 2026-12-04T00:10:00Z
-SOAKED = Seen(D_NEW, NOW - timedelta(days=2))
+SOAKED = Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=1))  # named through it
 
 
 @pytest.fixture

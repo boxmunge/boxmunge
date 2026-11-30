@@ -51,7 +51,9 @@ from enum import Enum
 from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
 from boxmunge.printable_text import first_line, one_line
-from boxmunge.supply_chain.cooldown import clears_at, is_candidate, newest_soaked, soaking
+from boxmunge.supply_chain.cooldown import (
+    clears_at, is_candidate, moved_on, newest_soaked, soaking,
+)
 from boxmunge.supply_chain.drift import DigestDrift
 from boxmunge.supply_chain.ledger import (
     Entry, How, Ledger, Verification, approve, observe, tracked_base,
@@ -335,6 +337,19 @@ def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
 def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
            hours: int, held: Callable[[str], str | None],
            verified: Callable[[str], bool]) -> Step:
+    step = _judged(target, service, entry, digest, now=now, hours=hours, held=held,
+                   verified=verified)
+    stale = moved_on(entry, now, hours)
+    if stale is None:
+        return step
+    return replace(step, detail=f"{step.detail}; {stale.digest} is never applied: "
+                                f"{entry.ref} stopped naming it before this box saw it "
+                                f"named through the {hours}h cooldown")
+
+
+def _judged(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
+            hours: int, held: Callable[[str], str | None],
+            verified: Callable[[str], bool]) -> Step:
     approved = entry.approved.digest if entry.approved else None
     note = "" if entry.approved else "not yet identified: "
     if digest == approved:

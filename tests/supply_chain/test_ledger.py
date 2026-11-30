@@ -61,7 +61,8 @@ def test_roundtrip_every_field(paths) -> None:
     assert doc["version"] == 1 and doc["target"] == "myapp"
     db = doc["services"]["db"]
     assert db["approved"] == {"digest": _d(1), "how": "deploy", "at": "2026-12-01T03:10:00Z"}
-    assert db["seen"][1] == {"digest": _d(2), "first_seen": "2026-12-01T04:10:00Z"}
+    assert db["seen"][1] == {"digest": _d(2), "first_seen": "2026-12-01T04:10:00Z",
+                             "last_seen": "2026-12-01T04:10:00Z"}
     assert db["verified"] == {"digest": _d(1), "publisher": "postgres",
                               "at": "2026-12-01T03:10:00Z", "source": "project",
                               "decision_id": TRUST_ID}
@@ -106,6 +107,8 @@ def test_missing_field_is_corrupt(paths) -> None:
     lambda d: d["untracked"]["web"][0].pop("why"),
     lambda d: d["untracked"]["web"][0].update(why=""),
     lambda d: d["untracked"].update(web={"from": "x", "why": "y"}),
+    lambda d: d["services"]["db"]["seen"][0].pop("last_seen"),     # a ledger from before
+    lambda d: d["services"]["db"]["seen"][1].update(last_seen="2026-12-01T03:00:00Z"),
 ])
 def test_a_record_not_in_shape_is_corrupt(paths, mutate) -> None:
     _put(paths, "myapp", _full())
@@ -125,7 +128,9 @@ def test_write_refuses_another_targets_ledger(paths) -> None:
 def test_observe_adds_once() -> None:
     entry = observe(_entry(), _d(1), T0)
     assert entry.seen == (Seen(_d(1), T0),)
-    assert observe(entry, _d(1), T0 + timedelta(days=1)) == entry
+    again = observe(entry, _d(1), T0 + timedelta(days=1))
+    assert again.seen == (Seen(_d(1), T0, T0 + timedelta(days=1)),)
+    assert observe(again, _d(1), T0).seen == again.seen     # never moves back
 
 
 def test_prune_keeps_approved() -> None:

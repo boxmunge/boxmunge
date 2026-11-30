@@ -92,7 +92,7 @@ def test_cooldown_zero_does_not_retry_the_digest_that_failed() -> None:
 def test_unchanged_when_the_tag_names_the_approved_digest() -> None:
     ledger, steps = _plan(_ledger(db=_entry()), probed=D1)
     assert steps[0].kind is StepKind.UNCHANGED
-    assert ledger.services["db"] == _entry()
+    assert ledger.services["db"] == replace(_entry(), seen=(Seen(D1, T0 - 10 * DAY, T0),))
 
 
 def test_gate_applies_verified_digest_without_soak() -> None:
@@ -365,3 +365,34 @@ def test_a_port_registry_or_hub_alias_soaks_with_the_real_signature_check(paths,
                            probe=lambda r: D2, pull=None)
     (step,) = steps
     assert step.kind is StepKind.SOAKING and step.digest == D2 and step.warning is None
+
+
+def test_a_digest_named_only_around_one_probe_is_never_applied() -> None:
+    """SUPPLY-04: the tag named M at one probe only, then a fresh digest G2:
+    M soaked, but the box never saw it stay published, so nothing applies,
+    and the step says why."""
+    entry = _entry(seen=((D1, T0 - 10 * DAY), (D2, T0 - DAY)))
+    entry = replace(entry, seen=(Seen(D1, T0 - 10 * DAY, T0 - DAY - timedelta(days=1)),
+                                 Seen(D2, T0 - DAY)))
+    ledger, steps = _plan(_ledger(db=entry), probed=D3)
+    (step,) = steps
+    assert step.kind is StepKind.SOAKING and step.digest == D3
+    assert f"{D2} is never applied: postgres:16 stopped naming it" in step.detail
+    assert to_apply(steps) == {}
+    # Still named a cooldown later: it applies.
+    _, steps = _plan(_ledger(db=entry), probed=D2)
+    assert to_apply(steps) == {"db": (D2, "cooldown")}
+
+
+def test_a_tag_that_moves_every_night_still_progresses() -> None:
+    """A nightly publisher: a new digest at every probe. Each applies a
+    cooldown after it appeared, once the one before it was also a one-probe
+    digest of the night before."""
+    ledger = _ledger(db=_entry(seen=((D1, T0 - 10 * DAY),)))
+    nightly = ["sha256:" + c * 64 for c in "456789"]
+    applied = []
+    for night, digest in enumerate(nightly):
+        ledger, steps = _plan(ledger, now=T0 + night * DAY, probed=digest)
+        applied.append(to_apply(steps).get("db"))
+    assert applied[:2] == [None, None]          # the first one follows a stable tag
+    assert applied[2:] == [(d, "cooldown") for d in nightly[1:5]]

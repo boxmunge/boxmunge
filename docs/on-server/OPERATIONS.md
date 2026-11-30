@@ -934,9 +934,9 @@ cooldown. For each target it:
    reached, is rate-limited or answers anything but a digest, that target fails with
    `probe_failed: <the registry's error>`: nothing is pulled, recorded or recreated, the other
    targets carry on, and `last_status` in `state/container-updates/<target>.json` says `failed`.
-3. records each digest it sees with the time this box first saw it, in the target's ledger
-   (`state/supply-chain/ledger/<target>.json`). That time is the cooldown's clock: no publisher
-   timestamp is trusted.
+3. records each digest it sees with the times this box first and last saw the tag name it, in
+   the target's ledger (`state/supply-chain/ledger/<target>.json`). The first time is the
+   cooldown's clock: no publisher timestamp is trusted.
 4. identifies a service not yet identified (no approved digest) by pulling the digest its tag
    names and comparing image IDs with the running container: the same image is approved
    (`how: grandfather`) and the overlay is written again to run it by digest; another image only
@@ -946,7 +946,14 @@ cooldown. For each target it:
 5. applies a digest once `security.cooldown_hours` have passed since it was first seen (less one
    hour of slack, so the next nightly run applies it rather than the one after: with the nightly
    timer a new digest lands 24 to 48 hours after its publisher pushed it at the default of 24).
-   The newest digest that has soaked is applied, even when a newer one is still waiting. A new
+   The newest digest that has soaked is applied, even when a newer one is still waiting, but
+   only one that stayed published: the box saw its tag name it at the end of its cooldown (the
+   tag still names it, or a later run saw it past the window), or the tag names a new digest on
+   every run (a nightly publisher) and the digest before it was also named on one run only, the
+   night before. A digest the tag named only around one run (pointed there and moved away
+   again, or served that way to this box alone) is never applied, and the push line says so.
+   A tag that moves every night has no such protection against one replaced night; a trusted
+   publisher signature is the control for that. A new
    digest whose publisher the box trusts for that image (see "Trusting a publisher" below) is
    checked with cosign first: when its signature verifies it is applied the same night
    (`how: verified`) and the service's tier is `verified`. When the check fails (an unsigned
