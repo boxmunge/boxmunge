@@ -992,8 +992,9 @@ and the nightly run moves it forward once they have soaked. To hold a version, p
 
 The run ends with one quiet "Supply chain tonight" push listing what was applied, what is
 soaking and when its cooldown clears, what is pending, what was identified, which probes
-failed, which signature checks failed, and each project publisher trust made since the last
-push. A night with none of those sends nothing. `container-update --dry-run` prints each
+failed, and which signature checks failed. A night with none of those sends nothing. Project
+publisher trusts and untrusts not yet told come in a quiet push of their own, "Publisher trust
+changed". `container-update --dry-run` prints each
 target's plan and pulls, records and recreates nothing (a service not yet identified is not
 pulled to identify it), also for a target the probe or drift blocks. A paused project gets the
 same plan in the log; it is not in the nightly push, which lists only what the real run saw.
@@ -1094,7 +1095,7 @@ identified. It is refused when the identity covers none of the project's images,
 verification fails (cosign's own words are shown), and when the project already trusts that
 identity. Only then is the decision recorded, with the attestation; each approved digest it
 verified shows `verified` at once. It prints the decision id and the `untrust` command. The
-nightly push tells you, once, of every project trust and untrust not yet told (a trust then
+"Publisher trust changed" push tells you, once, of every project trust and untrust not yet told (a trust then
 untrust before the night shows both): who made it, the identity, the first 300 characters of
 the attestation, and the command that undoes it. These wait in
 `state/supply-chain/notices/<project>.json` until a push carrying them is delivered. Every

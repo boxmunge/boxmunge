@@ -27,7 +27,7 @@ from boxmunge.notify import notify
 from boxmunge.pause import pause_incomplete
 from boxmunge.paths import BoxPaths
 from boxmunge.supply_chain import trust_notices
-from boxmunge.supply_chain.nightly_notice import TargetOutcome, digest_alert
+from boxmunge.supply_chain.nightly_notice import TargetOutcome, digest_alert, trust_alert
 
 
 def _dry_run_target(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any]:
@@ -111,7 +111,7 @@ def _send_trust_notices(paths: BoxPaths) -> None:
                   f"notices: {e}", paths)
         told, lines = (), [f"trust notice: cannot tell of new publisher trusts: {e}"]
     try:
-        alert = digest_alert([], lines)
+        alert = trust_alert(lines)
         delivered = send_alerts((alert,), paths) if alert is not None else 0
         if told and delivered:   # an undelivered notice is told again next run
             trust_notices.mark_sent(paths, told)

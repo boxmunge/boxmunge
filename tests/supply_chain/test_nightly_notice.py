@@ -8,7 +8,7 @@ import pytest
 
 from boxmunge.supply_chain.gate import Step, StepKind
 from boxmunge.supply_chain.nightly_notice import (
-    TITLE, TargetOutcome, digest_alert, drift_message,
+    TITLE, TargetOutcome, digest_alert, drift_message, trust_alert,
 )
 
 D2 = "sha256:" + "2" * 64
@@ -92,8 +92,9 @@ def test_notice_reports_trust_once_with_untrust_command(paths) -> None:
         f"agent:mcp(claude) trusted publisher Example (https://accounts.google.com, "
         rf"^ci@example\.com$) for myapp because: {LONG.strip()[:300]}.... "
         f"Undo: boxmunge supply-chain untrust myapp {TRUST_ID}")
-    alert = digest_alert([], [told.line()])
+    alert = trust_alert([told.line()])
     assert alert is not None and alert.body == told.line()
+    assert alert.title == "Publisher trust changed" != TITLE and alert.priority == -1
     # A later event that lands while the push goes out is not marked with it.
     later = trust_notices.notice("untrust", _trust(), "operator:ssh",
                                  CLEARS + timedelta(minutes=1))
@@ -102,7 +103,7 @@ def test_notice_reports_trust_once_with_untrust_command(paths) -> None:
     assert trust_notices.pending(paths) == (later,)
     trust_notices.mark_sent(paths, (later,))
     assert trust_notices.pending(paths) == ()
-    assert digest_alert([], []) is None
+    assert trust_alert([]) is None
 
 
 def test_a_forged_undo_line_cannot_be_injected(paths) -> None:

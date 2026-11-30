@@ -6,9 +6,9 @@ target, the services applied (with how), those soaking (with when the
 cooldown clears), those pending behind a pin, those newly identified and
 those whose probe failed, with "signature check failed: <first line>" on a
 service whose publisher signature did not check (it soaks like any other).
-It also carries the lines of each project trust and untrust not yet told
-(supply_chain.trust_notices), which the caller passes in. A night with
-none of those sends nothing.
+A night with none of those sends nothing. The project trusts and untrusts
+not yet told (supply_chain.trust_notices) go in a push of their own,
+"Publisher trust changed" (trust_alert).
 
 A target's probe failure and its other failures also reach the operator
 through container-update's own failure alert; digest drift has its own
@@ -24,6 +24,7 @@ from boxmunge.supply_chain.gate import Step, StepKind
 from boxmunge.supply_chain.timestamps import to_z
 
 TITLE = "Supply chain tonight"
+TRUST_TITLE = "Publisher trust changed"
 
 
 @dataclass(frozen=True)
@@ -67,14 +68,21 @@ def _lines(outcome: TargetOutcome) -> list[str]:
     return lines
 
 
-def digest_alert(results: Sequence[TargetOutcome],
-                 trusts: Sequence[str] = ()) -> Alert | None:
-    """The quiet nightly digest of `results` and the `trusts` lines
-    (trust_notices.Notice.line), or None when it has nothing to say."""
-    lines = [line for outcome in results for line in _lines(outcome)] + list(trusts)
+def digest_alert(results: Sequence[TargetOutcome]) -> Alert | None:
+    """The quiet nightly digest of `results`, or None when it has nothing to say."""
+    lines = [line for outcome in results for line in _lines(outcome)]
     if not lines:
         return None
     return Alert(kind="informational", title=TITLE, body="\n".join(lines),
+                 priority=DIGEST_PRIORITY)
+
+
+def trust_alert(lines: Sequence[str]) -> Alert | None:
+    """The quiet "Publisher trust changed" push of the trust notice `lines`
+    (trust_notices.Notice.line), or None when there are none."""
+    if not lines:
+        return None
+    return Alert(kind="informational", title=TRUST_TITLE, body="\n".join(lines),
                  priority=DIGEST_PRIORITY)
 
 

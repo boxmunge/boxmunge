@@ -546,7 +546,7 @@ def test_trust_notices_go_out_with_container_updates_disabled(paths) -> None:
         send.assert_not_called()
         assert run_container_update(paths) == 0
     ((alerts, _),) = [c.args for c in send.call_args_list]
-    assert alerts[0].body == event.line()
+    assert (alerts[0].title, alerts[0].body) == ("Publisher trust changed", event.line())
     assert trust_notices.pending(paths) == ()
 
 
