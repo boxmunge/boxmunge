@@ -57,6 +57,7 @@ from boxmunge.staged_release import (
 )
 from boxmunge.staging_copies import foreign_copies
 from boxmunge.staging_isolation import separation_problems
+from boxmunge.supply_chain.start_check import digest_identity_problem
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -344,7 +345,9 @@ def compose_up_checked(
     back a platform name it lost first (compose_up_steps). A start
     whose image is missing is refused, naming it, and so is a production
     start whose pinned image is not the one its pin records
-    (image_pins.pinned_image_problem). A running container whose
+    (image_pins.pinned_image_problem), or whose overlay does not run an
+    approved service at its approved digest
+    (supply_chain.start_check.digest_identity_problem). A running container whose
     image the local image store no longer has is recreated
     (compose_up_steps). Raises ComposeRefused, compose_up_steps.ComposeUpFailed once
     the up has run, or DockerError before it."""
@@ -377,10 +380,12 @@ def compose_up_checked(
         raise _refused(paths, project_name, component, up_steps.missing_text(missing)
                        + f": a start runs only images a deploy built or pulled; run {redo}",
                        tampering=False)
-    pinned = None if staging else pinned_image_problem(
-        paths, project_name, overlay, images, switching=deploying or txn is not None)
-    if pinned is not None:
-        raise _refused(paths, project_name, component, pinned, tampering=False)
+    if not staging:
+        switching = deploying or txn is not None
+        for check in (pinned_image_problem, digest_identity_problem):
+            problem = check(paths, project_name, overlay, images, switching=switching)
+            if problem is not None:
+                raise _refused(paths, project_name, component, problem, tampering=False)
     try:
         up(force_recreate=force_recreate, services=services)
     except DockerError as e:
