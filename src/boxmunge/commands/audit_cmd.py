@@ -15,6 +15,8 @@ from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 
 COMPONENT = "audit"
+# The look-alikes a warning names; the rest are counted.
+LOOK_ALIKES_NAMED = 10
 
 
 def _require_root(command: str) -> None:
@@ -52,9 +54,11 @@ def cmd_audit_seal(args: list[str]) -> None:
 def _warn_look_alikes(paths: BoxPaths, look_alikes: list[str]) -> None:
     """Names of an audit archive's form that are not archives rotation made:
     logged and alerted, in one alert, and left alone."""
+    more = (f"; and {len(look_alikes) - LOOK_ALIKES_NAMED} more"
+            if len(look_alikes) > LOOK_ALIKES_NAMED else "")
     message = (f"{len(look_alikes)} name(s) in {paths.logs} look like audit log archives but "
-               f"are not ones rotation made, so they were left alone: "
-               + "; ".join(look_alikes))
+               f"are not known to be ones rotation made, so they were left alone: "
+               + "; ".join(look_alikes[:LOOK_ALIKES_NAMED]) + more)
     log_warning(COMPONENT, message, paths)
     notify(paths, "boxmunge: unexpected audit archive", message, component=COMPONENT,
            priority=1)

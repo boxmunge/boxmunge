@@ -99,10 +99,17 @@ def archive_day(name: str, active: str) -> date | None:
 @dataclass(frozen=True)
 class Moving:
     """The archive a rotation named in its marker before moving the log:
-    its name, and the active log's file identity, which the move keeps."""
+    its name, and the active log's identity, which the move keeps: device,
+    inode, size and birth time (None where the platform has none)."""
     name: str
     dev: int
     ino: int
+    size: int
+    birth_ns: int | None
+
+    @classmethod
+    def of(cls, name: str, st: os.stat_result) -> Moving:
+        return cls(name, st.st_dev, st.st_ino, st.st_size, getattr(st, "st_birthtime_ns", None))
 
 
 @dataclass(frozen=True)
@@ -113,6 +120,14 @@ class ArchiveScan:
     archives: list[str]
     pending: str | None
     look_alikes: list[str]
+
+
+# What to do about each kind of look-alike ({where} is its path).
+REMOVE = "It is not an archive; remove it: sudo rm {where}"
+REMOVE_UNLESS = "Remove it if it is not an archive: sudo rm {where}"
+LOST = ("It may be a real archive that lost the attribute in a copy or restore (rsync, "
+        "tar, cp, a backup restore): if so, set it again with sudo chattr +a {where}; if "
+        "not, remove it: sudo rm {where}")
 
 
 def scan_archives(paths: BoxPaths, *, attribute: bool, today: date) -> ArchiveScan:
@@ -132,23 +147,30 @@ def scan_archives(paths: BoxPaths, *, attribute: bool, today: date) -> ArchiveSc
     names = sorted((n for n in os.listdir(paths.logs) if form.fullmatch(n)), reverse=True)
     found: list[str] = []
     pending: str | None = None
-    look_alikes: list[tuple[Path, str]] = []
+    look_alikes: list[tuple[Path, str, str]] = []
     for name in names:
         where = paths.logs / name
         day = archive_day(name, active)
         if day is None:
             look_alikes.append((where, f"{where} is dated on a day that does not exist, so no "
-                                       f"rotation made it"))
+                                       f"rotation made it", REMOVE))
             continue
         if not attribute and day > today:
-            look_alikes.append((where, f"{where} is dated after today, so no rotation made it"))
+            look_alikes.append((where, f"{where} is dated after today, so no rotation made it",
+                                REMOVE_UNLESS))
             continue
         try:
             fd = open_log(where, create=False)
         except FileNotFoundError:
             continue  # removed since the listing
         except NotPlainLog as e:
-            look_alikes.append((where, str(e)))
+            # A link or FIFO is no archive; a file with another hard link may be one.
+            try:
+                linked = stat.S_ISREG(os.lstat(where).st_mode)
+            except FileNotFoundError:
+                continue  # removed since the open
+            look_alikes.append((where, str(e).removesuffix(" Remove it so it can be recreated."),
+                                REMOVE_UNLESS if linked else REMOVE))
             continue
         try:
             kind = _archive_kind(fd, where, moving, attribute=attribute)
@@ -156,15 +178,15 @@ def scan_archives(paths: BoxPaths, *, attribute: bool, today: date) -> ArchiveSc
             os.close(fd)
         if kind is None:
             look_alikes.append((where, f"{where} is a plain file without the append-only "
-                                       f"attribute, so no rotation made it (deploy can create "
-                                       f"files in {paths.logs})"))
+                                       f"attribute, so it is not known to be one rotation made "
+                                       f"(deploy can create files in {paths.logs})", LOST))
             continue
         found.append(name)
         if kind == "pending":
             pending = name
     return ArchiveScan(found, pending, [
-        f"{why.rstrip('.')}. It was not counted, sealed or deleted; remove it if it is not "
-        f"an archive: sudo rm {where}" for where, why in look_alikes])
+        f"{why.rstrip('.')}. It was not counted, sealed or deleted. {advice.format(where=where)}"
+        for where, why, advice in look_alikes])
 
 
 def _archive_kind(fd: int, where: Path, moving: Moving | None, *,
@@ -177,11 +199,18 @@ def _archive_kind(fd: int, where: Path, moving: Moving | None, *,
             return "sealed"
     except OSError as e:
         raise _attribute_error(e, "read", where) from e
-    st = os.fstat(fd)
-    if moving is not None and (moving.name, moving.dev, moving.ino) == (
-            where.name, st.st_dev, st.st_ino):
+    if moving is not None and _same(moving, Moving.of(where.name, os.fstat(fd))):
         return "pending"
     return None
+
+
+def _same(recorded: Moving, found: Moving) -> bool:
+    """*found* is the file the marker recorded: name, device, inode and size
+    match, and the birth time too where both have one."""
+    births = (recorded.birth_ns, found.birth_ns)
+    return ((recorded.name, recorded.dev, recorded.ino, recorded.size)
+            == (found.name, found.dev, found.ino, found.size)
+            and (None in births or births[0] == births[1]))
 
 
 def is_append_only(fd: int) -> bool:
@@ -321,13 +350,16 @@ def _remove(path: Path) -> None:
 
 def mark_rotating(paths: BoxPaths, archive: str, fd: int) -> None:
     """Mark a rotation in progress, naming the archive the active log (open
-    as *fd*) is about to become, with its file identity: while the log is
-    moved aside, `health` warns instead of reporting it missing, and a seal
-    after a rotation stopped before its archive was sealed knows that one
-    archive (and no file deploy put there) is real."""
-    st = os.fstat(fd)
+    as *fd*) is about to become, or has just become, with its identity
+    (Moving): while the log is moved aside, `health` warns instead of
+    reporting it missing, and a seal after a rotation stopped before its
+    archive was sealed knows that one archive (and no file deploy put
+    there) is real. Rotation marks again after the move, so the size is
+    the archive's."""
+    m = Moving.of(archive, os.fstat(fd))
+    birth = "-" if m.birth_ns is None else str(m.birth_ns)
     _write_root_record(paths, paths.audit_rotating,
-                       f"{time.time():.0f} {archive} {st.st_dev} {st.st_ino}\n")
+                       f"{time.time():.0f} {archive} {m.dev} {m.ino} {m.size} {birth}\n")
 
 
 def read_moving(paths: BoxPaths) -> Moving | None:
@@ -345,12 +377,14 @@ def read_moving(paths: BoxPaths) -> Moving | None:
         data = f.read(RECORD_LIMIT_BYTES + 1)
     fields = data.decode("utf-8", errors="replace").split()
     if ((st.st_uid, st.st_gid) != _root_owner() or len(data) > RECORD_LIMIT_BYTES
-            or len(fields) != 4 or not all(f.isdigit() for f in fields[2:])
+            or len(fields) != 6 or not all(f.isdigit() for f in fields[2:5])
+            or not (fields[5] == "-" or fields[5].isdigit())
             or archive_day(fields[1], paths.audit_log.name) is None):
         raise SealError(f"{path} is not a rotation marker root wrote (root's, "
-                        f"\"<time> <archive> <dev> <inode>\"); remove it and run as root: "
-                        f"{SEAL_FIX}")
-    return Moving(fields[1], int(fields[2]), int(fields[3]))
+                        f"\"<time> <archive> <dev> <inode> <size> <birth>\"); remove it and "
+                        f"run as root: {SEAL_FIX}")
+    return Moving(fields[1], int(fields[2]), int(fields[3]), int(fields[4]),
+                  None if fields[5] == "-" else int(fields[5]))
 
 
 def unmark_rotating(paths: BoxPaths) -> None:

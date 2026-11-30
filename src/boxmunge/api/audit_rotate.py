@@ -84,6 +84,7 @@ def rotate(paths: BoxPaths, today: date) -> Rotation:
             unmark_rotating(paths)
             raise
         if attribute:   # a failure from here keeps the marker, naming the archive
+            mark_rotating(paths, archive.name, fd)   # its size now it is the archive
             with _step(3, f"set the attribute on {archive.name}"):
                 set_append_only(fd, True, where=archive)
     finally:

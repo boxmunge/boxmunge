@@ -301,3 +301,48 @@ def test_rotation_warns_and_alerts_once_for_look_alikes(sealed, attr, monkeypatc
     [(title, body)] = sent
     assert title == "boxmunge: unexpected audit archive" and "audit.jsonl.2026-11-15" in body
     assert "WARNING" in capsys.readouterr().err
+
+
+def test_the_marker_names_the_archive_by_size_too(sealed, attr) -> None:
+    """A moved archive that changed size since the marker recorded it (deploy
+    appended to it while it was unsealed) is not sealed as the rotation's:
+    it is reported, with the chattr that restores the attribute."""
+    real_set = audit_seal.set_append_only
+
+    def fail_on_archive(fd, on, *, where):
+        if on and where.name == "audit.jsonl.2026-12-01":
+            raise SealError(f"cannot set the append-only attribute of {where} (EIO)")
+        real_set(fd, on, where=where)
+
+    with patch.object(audit_rotate, "set_append_only", fail_on_archive), \
+            pytest.raises(SealError, match="step 3"):
+        rotate(sealed, DAY)
+    archive = sealed.logs / "audit.jsonl.2026-12-01"
+    with open(archive, "a") as f:
+        f.write('{"outcome":"forged"}\n')
+    [look_alike] = seal(sealed)
+    assert not attr.append_only(archive)
+    assert f"sudo chattr +a {archive}" in look_alike
+
+
+def test_a_plain_look_alike_may_be_a_real_archive_a_link_is_not(sealed, attr,
+                                                                tmp_path) -> None:
+    plain = _written(sealed.logs / "audit.jsonl.2026-11-15")
+    link = sealed.logs / "audit.jsonl.2026-11-16"
+    link.symlink_to(tmp_path / "gone")
+    by_path = {p: w for w in rotate(sealed, DAY).look_alikes for p in (plain, link)
+               if f" {p}" in w or w.startswith(str(p))}
+    assert "lost the attribute in a copy or restore" in by_path[plain]
+    assert f"sudo chattr +a {plain}" in by_path[plain]
+    assert "It is not an archive; remove it" in by_path[link] and "chattr" not in by_path[link]
+
+
+def test_the_warning_names_ten_look_alikes_and_counts_the_rest(sealed, attr, monkeypatch,
+                                                               capsys) -> None:
+    from boxmunge.commands import audit_cmd
+    sent: list[str] = []
+    monkeypatch.setattr(audit_cmd, "notify", lambda _p, _t, body, **kw: sent.append(body) or True)
+    audit_cmd._warn_look_alikes(sealed, [f"look-alike {i}" for i in range(12)])
+    [body] = sent
+    assert body.startswith(f"12 name(s) in {sealed.logs}")
+    assert "look-alike 9" in body and "look-alike 10" not in body and "and 2 more" in body
