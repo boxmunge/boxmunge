@@ -193,6 +193,8 @@ The restricted shell does not allow:
 
 If a task requires any of the above, it requires the **supervisor** user. Note this in your response and let the human operator handle it.
 
+The agent tier exists on MCP only. There, the action API refuses an agent the govern actions and flags (`recover`, `prod-deploy --abandon`, `--no-snapshot`, `--allow-security-regression`, `--accept-stale-kev` and the like). Over the deploy shell, whoever holds the deploy key is the operator (`operator:ssh`), an agent included, so the shell runs those commands if you type them. That does not make them your decision: the rules in this document still say when to stop and hand it to the operator.
+
 ---
 
 ## Trusting a publisher

@@ -7,7 +7,9 @@ an agent may run them (spec decision 7): a pin only holds a service, and
 approve applies only a digest that already cleared the cooldown, so
 neither weakens it. supply_chain.skip_cooldown and accept_drift
 (supply_chain.decide_govern) weaken it, so they are govern and not
-agent_allowed: never an MCP tool and refused to an agent. They are also
+agent_allowed: never an MCP tool and refused to an agent (the MCP principal:
+over the deploy shell an agent holding the deploy key is the operator,
+"ssh", and only supervisor_only keeps these from it). They are also
 supervisor_only: an operator through the deploy shell ("ssh") is refused
 by invoke, the deploy shell refuses their forms early
 (shell.operator_only_reason), and they are never queued. The supervisor
