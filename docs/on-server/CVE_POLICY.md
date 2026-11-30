@@ -665,7 +665,7 @@ is quarantined, paused, migrating or stopped by the health monitor, or that
 has an urgent patch queued or an interrupted run's journal left (the
 autofix unit handles those). A failed container update holds the patch back
 only when it may have left the project on other images (a recreate that
-was not rolled back healthy, a tag not pointed back). When tonight's update
+was not rolled back healthy). When tonight's update
 already brought an upstream image without the CVE, nothing is patched and
 the digest says so.
 

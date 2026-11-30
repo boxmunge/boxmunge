@@ -804,6 +804,88 @@ the digest its Caddy runs. A release that moves Caddy to another tag approves th
 Then the seed writes the override. If it cannot (an unreadable ledger, say), the install fails
 with an `ERROR:` naming the file, and the Caddy already running keeps running.
 
+### Container updates and the cooldown
+
+The nightly maintenance run's `container-update` (as root) moves each registry service of Caddy
+and of every enrolled project to a newer digest only once it has waited out the first-seen
+cooldown. For each target it:
+
+1. checks for digest drift: a container running an image the box did not approve. A drifted
+   target changes nothing tonight (even when the registry cannot be reached: drift needs none),
+   and you get one normal-priority push per drift, not one a night, naming the service, the
+   running image and the approved digest, with both ways out: if the change was intended,
+   accept it as the supervisor account with
+   `boxmunge supply-chain accept-drift <project> <service> --reason "..."`; otherwise run the
+   redeploy command it names (for Caddy, the `docker compose ... up -d` above). A new drift,
+   or the same one after it was resolved, pushes again.
+2. asks the registry which digest each service's tag names now (`docker buildx imagetools
+   inspect`, with root's registry credentials; nothing is pulled). A service whose compose.yml
+   names a digest itself is not asked: only a deploy moves it. When the registry cannot be
+   reached, is rate-limited or answers anything but a digest, that target fails with
+   `probe_failed: <the registry's error>`: nothing is pulled, recorded or recreated, the other
+   targets carry on, and `last_status` in `state/container-updates/<target>.json` says `failed`.
+3. records each digest it sees with the time this box first saw it, in the target's ledger
+   (`state/supply-chain/ledger/<target>.json`). That time is the cooldown's clock: no publisher
+   timestamp is trusted.
+4. identifies a service not yet identified (no approved digest) by pulling the digest its tag
+   names and comparing image IDs with the running container: the same image is approved
+   (`how: grandfather`) and the overlay is written again to run it by digest; another image only
+   starts its cooldown, like any new digest.
+5. applies a digest once `security.cooldown_hours` have passed since it was first seen (less one
+   hour of slack, so the next nightly run applies it rather than the one after: with the nightly
+   timer a new digest lands 24 to 48 hours after its publisher pushed it at the default of 24).
+   The newest digest that has soaked is applied, even when a newer one is still waiting.
+
+Applying pulls `<repository>@<digest>`, so no tag ever moves, then runs the image-user check, the
+pre-update backup (when the project has one), approves the digest in the ledger
+(`how: cooldown`), renders the project's `compose.boxmunge.yml` (Caddy's
+`compose.override.yml`) from the ledger, recreates through the start checks and waits for the
+services to be healthy. A digest that does not come back healthy is marked failed in the ledger
+and is never offered again, nor is any digest the box saw before it (a tag flapping between two
+images cannot bring back one that failed); with `container_updates.strategy:
+rollback_to_previous` the previous approval is put back, rendered and recreated (Caddy too),
+with `leave_broken` the target stays on the new digest. A Caddy recreate that failed stops the
+run before the projects; a Caddy failure that changed nothing (a probe failure, drift) does not.
+
+Before it approves, the run writes `state/supply-chain/inflight/<target>.json`: the approvals it
+replaces. A healthy run or a finished rollback removes it. If the run is killed or interrupted
+in between (a SIGTERM during the health wait, say), the record stays, and the
+`container-updates` health check says "an update of <target> was interrupted at <time>". The
+next `container-update` of that target puts the previous approvals back, renders and recreates
+on them (from local images; nothing is pulled) and waits for health, before anything else. It
+keeps a digest's failure if its health check had already failed, and reports `interrupted: ...
+restored <digest>` (never as digest drift), adding when the restored images did not come back
+healthy. That run changes nothing more; the following night's run goes on as usual. A service a
+deploy, promote or decision approved since, or one no longer in the ledger, is left as it is
+("superseded by deploy at <time>; nothing restored"): a stale record never overwrites a newer
+approval, and one with nothing left to restore is simply removed. A run killed while
+`leave_broken` was recording a failure is rolled back by the next run, the safe side. A service
+that was not yet identified goes back to its tag, which must still name the image it ran;
+otherwise the run fails with the redeploy command.
+
+A service pinned with a supply-chain pin is not moved: its newer digest is listed as pending. A
+service running an autofix patch keeps running its patch: its upstream digest is approved (when
+that is the only change, nothing is recreated and no backup is taken), and the nightly autofix's
+upstream catch-up that follows moves it once the image is clean.
+
+Only digests first seen after the one a service runs are candidates, with the cooldown off too. After a deploy or rollback
+puts a service on an older digest, the newer digests the box has seen become candidates again,
+and the nightly run moves it forward once they have soaked. To hold a version, pin it.
+
+The run ends with one quiet "Supply chain tonight" push listing what was applied, what is
+soaking and when its cooldown clears, what is pending, what was identified, and which probes
+failed. A night with none of those sends nothing. `container-update --dry-run` prints each
+target's plan and pulls, records and recreates nothing (a service not yet identified is not
+pulled to identify it), also for a target the probe or drift blocks. A paused project gets the
+same plan in the log; it is not in the nightly push, which lists only what the real run saw.
+
+To change the cooldown, set `security: {cooldown_hours: <hours>}` in `boxmunge.yml` for the host,
+or `security.cooldown_hours` in a project's manifest, which wins. It is a whole number from 0 to
+72. `0` turns the cooldown off: the newest digest seen is applied the same night, and the tier of
+every service it would have protected shows `untrusted`. Above 72 is refused: past about three
+days, waiting costs more than it protects (SECURITY.md#cooldown). The cooldown holds only
+unattended changes: `prod-deploy`, `stage` and `promote` run the images they name at once.
+
 ---
 
 ## Reading Logs
@@ -2095,7 +2177,7 @@ unless `health` also ran past its budget before the upgrade.
 | `recent-errors` | more than 10 errors in the log in the last 24 hours, or torn lines in the log that may have been errors | `log --level error --since 24h --all` (`log --since 24h` lists torn lines) |
 | `alerts` | Pushover is not configured, or `boxmunge.yml` cannot be loaded, so nothing on this box can alert you | see [Alerts not configured](#alerts-not-configured) |
 | `host-config` | a setting in `boxmunge.yml` is of the wrong type or out of range (warning; the detail names each setting, never its value) | see [A wrong setting in boxmunge.yml](#a-wrong-setting-in-boxmungeyml) |
-| `container-updates` | the daily container update failed for a target (also when a service it updates has no container, so its running image is unknown), or has not run for 48 hours | `log --component container-update`; the entry ends with the command's own error output |
+| `container-updates` | the daily container update failed for a target (also when a service it updates has no container, so its running image is unknown, when the registry probe failed, or when a service runs a digest the box did not approve), or has not run for 48 hours | `log --component container-update`; the entry ends with the command's own error output. See [Container updates and the cooldown](#container-updates-and-the-cooldown) |
 | `backup-freshness` | a deployed project with a backup configured has no snapshot yet or none within 26 hours, its last scheduled backup failed, it has snapshots dated ahead of the clock (they stop pruning); with `backup_remote` set, no sync has copied its snapshots yet or one has waited over 26 hours for its copy, or the all-projects sync is failing; a backup record cannot be read, or `state/backup/` looks unwritable | the detail names the project and the cause; fix it, then `backup <project>` or `backup-sync`. See [When a backup fails or goes stale](#when-a-backup-fails-or-goes-stale) |
 | `platform-updates` | a security or break-fix release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |

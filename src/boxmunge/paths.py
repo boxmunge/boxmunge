@@ -354,6 +354,13 @@ class BoxPaths:
             target = _checked(target)
         return self.supply_chain_govern_dir / f"{target}.ledger.lock"
 
+    def supply_chain_inflight(self, target: str) -> Path:
+        """The record of a container update of a target in progress
+        (supply_chain.inflight): a project, or `caddy`."""
+        if target != "caddy":
+            target = _checked(target)
+        return self.supply_chain_dir / "inflight" / f"{target}.json"
+
     def supply_chain_decisions(self, project: str | None) -> Path:
         """A project's supply-chain decisions, or the host's for None
         (supply_chain.decisions). The leading dot keeps the host file

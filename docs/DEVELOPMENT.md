@@ -117,7 +117,7 @@ MCP still keep their own tables, so adding a command means touching several plac
 | `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups, data |
 | `/opt/boxmunge/inbox/` | deploy | uploaded bundles waiting for `stage` or `prod-deploy` |
 | `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, the certificate watch (`cert-watch.json`) and the box's `certs retry` cooldown (`certs-retry.json`), and the unconfigured-alerts log throttle |
-| `/opt/boxmunge/state/supply-chain/` | deploy | `ledger/<target>.json` (each project's, and `caddy`'s, approved and seen image digests), `decisions/<p>.json` and `decisions/.host.json` (pins, trusted publishers, one-shot cooldown skips and drift acceptances), `locks/` (their writers' locks) and `trust-notices.json` |
+| `/opt/boxmunge/state/supply-chain/` | deploy | `ledger/<target>.json` (each project's, and `caddy`'s, approved and seen image digests), `decisions/<p>.json` and `decisions/.host.json` (pins, trusted publishers, one-shot cooldown skips and drift acceptances), `inflight/<target>.json` (a container update in progress: the approvals it replaced, so the next run undoes one that was interrupted), `locks/` (their writers' locks) and `trust-notices.json` |
 | `/opt/boxmunge/upgrade-state/` | root:deploy | active venv slot, probation, blocklist |
 | `/opt/boxmunge/logs/boxmunge.log` | deploy, group-writable | structured JSON-lines operational log, written by root and deploy |
 | `/opt/boxmunge/logs/audit.jsonl` | deploy, 0640, append-only (+a) | the action audit log, one JSON object per line. Root seals it at install (`_audit-seal`) and rotates it monthly to `audit.jsonl.<YYYY-MM-DD>` (12 kept, each append-only); on a host that cannot set the attribute, root's `upgrade-root/audit-append-unsupported` says why, and `upgrade-root/audit-rotating` marks a rotation in progress |
@@ -169,6 +169,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `cve/autofix_record.py` | `_read_doc` | `autofix/<p>.json` (the patches autofix applied: `read_records`), `autofix/<p>.active` (the marker of a patch in progress: `read_autofixing`) `autofix/queue/<p>.json` (an urgent patch waiting for the autofix unit: `read_queue_entry`) `autofix/<p>.journal` (what a killed autofix run must undo: `read_journal`) and `autofix/<p>.failed` (the last failed patch of each trigger: `read_failed`) | `state/` |
 | `supply_chain/ledger.py` | `read_ledger` | `supply-chain/ledger/<target>.json`, a project's (or `caddy`'s) approved and seen digests | `state/` |
 | `supply_chain/decisions.py` | `read_decisions` | `supply-chain/decisions/<p>.json` and `.host.json`, the operator's pins, trusted publishers and one-shot decisions | `state/` |
+| `supply_chain/inflight.py` | `read_inflight` | `supply-chain/inflight/<target>.json`, the previous approvals of a container update in progress (left by one that was interrupted) | `state/` |
 | `cve/quarantine.py` | `read_quarantine_state` | `deploy/<p>.quarantined.json` | `state/` |
 | `cve/scan_state.py` | `scan_problem` | `scans/<p>.json` | `state/` |
 | `cve/scan_cache.py` | `get` | `scans/cache/<image ID>.json`, the deploy guard's Trivy results by image | `state/` |
