@@ -238,7 +238,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `commands/upgrade_offline.py` | `_read` |
 | `commands/userns_cmd.py` | `_held_on` |
 | `health_checks/userns.py` | `_alert_state` |
-| `api/audit_seal.py` | `open_log` (`logs/audit.jsonl` and its archives `audit.jsonl.<YYYY-MM-DD>`, for their attribute: seal, rotation and the `audit-log` health check), `read_unsupported` (`upgrade-root/audit-append-unsupported`, root-only, refused unless root's; 4 KiB) |
+| `api/audit_seal.py` | `open_log` (`logs/audit.jsonl` and its archives `audit.jsonl.<YYYY-MM-DD>`, for their attribute: seal, rotation and the `audit-log` health check), `read_unsupported` (`upgrade-root/audit-append-unsupported`, root-only, refused unless root's; 4 KiB), `read_moving` (`upgrade-root/audit-rotating`, the rotation marker naming the archive being moved, with its file identity; root-only, refused unless root's; 4 KiB) |
 
 An uploaded bundle in `inbox/` is the other deploy-written input. `bundle.inspect_bundle` is its
 one bounded reader, shared by reception and extraction (the limits are at the top of `bundle.py`).
