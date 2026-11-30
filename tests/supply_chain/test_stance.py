@@ -89,6 +89,7 @@ def test_manual_makes_every_service_pending_and_tier_pinned(box) -> None:
     assert [(s.service, s.kind, s.digest, s.held) for s in steps] == [
         ("cache", StepKind.PENDING, D2, MANUAL), ("db", StepKind.PENDING, D2, MANUAL)]
     assert "manual update stance" in steps[0].detail
+    assert "supply-chain approve" in steps[0].detail
     assert to_apply(steps) == {}
     # The same digests apply under auto: the stance is the only difference.
     _, steps = plan_target(ledger, running, now=NOW, hours=24, held=NOT_HELD.why,

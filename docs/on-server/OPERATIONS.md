@@ -997,8 +997,15 @@ security:
 ```
 
 A pin on a service under `manual` is shown as `pinned` (the pin names its own decision); unpinning
-it leaves it held by the stance. Caddy is not a project and has no stance. A deploy, stage or
-promote is not held by either stance.
+it leaves it held by the stance. A deploy, stage or promote is not held by either stance.
+`boxmunge supply-chain approve <project>` with no service approves only the services the project
+declares now; a ledger entry for a service it no longer declares is left alone.
+
+Caddy is not a project and has no stance: it keeps updating unattended after the cooldown, even
+when every project is `manual`.
+
+Autofix still patches the image a service runs under `manual`: it rebuilds that same image with
+fixed OS packages and moves no digest (its upstream catch-up follows only an approved digest).
 
 ---
 

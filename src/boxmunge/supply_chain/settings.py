@@ -9,8 +9,8 @@ protects (docs/on-server/SECURITY.md#cooldown).
 
 `security.update_stance` is project-only (the manifest's `security:`
 block): `auto` (the default) lets the nightly apply what the cooldown
-clears; `manual` holds every registry service and base (supply_chain.
-stance), so a new digest waits for `supply-chain approve`.
+clears; `manual` holds every registry service and base
+(supply_chain.stance), so a new digest waits for `supply-chain approve`.
 """
 from __future__ import annotations
 

@@ -136,9 +136,10 @@ def plan_target(
 ) -> tuple[Ledger, tuple[Step, ...]]:
     """The ledger with tonight's observations and identifications recorded,
     and one Step per running service, by service. When a probe fails the
-    ledger is returned unchanged and nothing is pulled. `held` names why a
-    service is held (stance.Held.why), None when it is not. `pull` is None for
-    a dry run: a service not yet identified is then only observed. `local`
+    ledger is returned unchanged and nothing is pulled. `held` names why
+    a service is held (stance.Held.why), None when it is not. `pull` is
+    None for a dry run: a service not yet identified is then only
+    observed. `local`
     names the local image ID of a `<repository>@<digest>` (None: not
     here); by default the local image store is asked. Raises PullError
     when an identifying pull fails, DockerError when the local image store
@@ -245,8 +246,15 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
                        verified=lambda d: verified(service, d))
     if pick is not None:
         if (why := held(service)) is not None:
+            if entry.approved is None:
+                return Step(service, StepKind.PENDING, pick[0], None, None,
+                            f"{target}/{service} is held ({why}) and not yet identified, "
+                            f"so approve cannot move it to {pick[0]}: the next "
+                            f"container-update identifies it when it runs the image its "
+                            f"tag names, else `boxmunge prod-deploy {target} --redeploy` "
+                            f"records what it runs", held=why)
             return Step(service, StepKind.PENDING, pick[0], None, None,
-                        f"{note}{target}/{service} is held ({why}); {pick[0]} waits for "
+                        f"{target}/{service} is held ({why}); {pick[0]} waits for "
                         f"supply-chain approve", held=why)
         return Step(service, StepKind.APPLY, pick[0], pick[1], None, note + pick[2])
     if (waiting := soaking(entry, now, hours) if hours else None) is not None:

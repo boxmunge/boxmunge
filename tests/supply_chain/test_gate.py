@@ -239,3 +239,13 @@ def test_an_entry_with_its_image_id_asks_the_store_nothing() -> None:
     plan_target(_ledger(db=_entry()), {"db": Running("postgres:16", OLD_ID)}, now=T0,
                 hours=24, held=lambda s: None, verified=no_publishers_trusted,
                 probe=lambda ref: D1, pull=None, local=local)
+
+
+def test_a_held_service_not_yet_identified_does_not_point_at_approve() -> None:
+    """approve cannot move a service with no approved digest, so its
+    PENDING detail names what identifies it instead."""
+    _, (step,) = _plan(_ledger(db=_entry(approved=None, seen=())), hours=0, held={"db"})
+    assert (step.kind, step.held) == (StepKind.PENDING, "pinned")
+    assert "not yet identified" in step.detail and "approve cannot move it" in step.detail
+    assert "prod-deploy myapp --redeploy" in step.detail
+    assert "waits for supply-chain approve" not in step.detail

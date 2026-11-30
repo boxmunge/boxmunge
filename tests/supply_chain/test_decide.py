@@ -42,6 +42,9 @@ class Box:
         "container_updates": {}, "security": {"cooldown_hours": 24}})
     manifest: dict[str, Any] = field(default_factory=lambda: {"project": NAME})
     tags: dict[str, str] = field(default_factory=dict)
+    # The registry services the deployed model declares (container-update's
+    # inventory).
+    declared: frozenset[str] = frozenset({"db", "cache"})
     applied: list[tuple[dict, str]] = field(default_factory=list)
 
 
@@ -54,6 +57,7 @@ def box(paths, monkeypatch) -> Box:
     monkeypatch.setattr("boxmunge.container_update_targets.load_manifest",
                         lambda path: b.manifest)
     monkeypatch.setattr(decide, "_drift", lambda paths, project, ledger: ())
+    monkeypatch.setattr(decide, "_declared", lambda target: b.declared)
     monkeypatch.setattr(decide, "_now", lambda: NOW)
 
     def probe(ref: str) -> str:
@@ -364,3 +368,17 @@ def test_unpin_under_the_manual_stance_says_it_stays_held(paths, box, capsys) ->
     capsys.readouterr()
     assert decide.unpin_locked(paths, NAME, "db", "operator") == 0
     assert "manual update stance" in capsys.readouterr().out
+
+
+def test_approve_all_under_manual_skips_a_service_no_longer_declared(
+        paths, box, capsys) -> None:
+    """A ledger entry the project no longer declares is held by the stance
+    too, but approve-all neither probes nor applies it."""
+    _manual(box)
+    soaked = (Seen(D_NEW, NOW - timedelta(days=2)),)
+    _ledger(paths, db=_entry(soaked), old=_entry(soaked, ref="mysql:8"))
+    box.tags = {PG: D_NEW}   # mysql:8 is not answered: a probe of it would refuse
+    assert decide.approve_locked(paths, NAME, None, "operator") == 0
+    assert box.applied == [({"db": D_NEW}, "approve")]
+    assert [s.digest for s in read_ledger(paths, NAME).services["old"].seen] == [
+        D_OLD, D_NEW]

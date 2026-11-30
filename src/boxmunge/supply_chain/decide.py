@@ -42,7 +42,8 @@ from typing import TYPE_CHECKING, Any
 from boxmunge import docker_containers
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.config import load_config
-from boxmunge.container_update import apply_digests
+from boxmunge.deployed_inventory import InventoryError
+from boxmunge.container_update import apply_digests, image_services
 from boxmunge.container_update_targets import UpdateTarget, build_project_target
 from boxmunge.docker import DockerError
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
@@ -109,6 +110,16 @@ def _updates(paths: BoxPaths, project: str) -> tuple[UpdateTarget | None, str | 
         return None, (f"container updates are off for {project} (container_updates."
                       f"enabled: false in {paths.project_manifest(project)})")
     return target, None
+
+
+def _declared(target: UpdateTarget) -> frozenset[str]:
+    """The registry services the project's deployed model declares now
+    (container-update's own inventory). A service only a stale ledger
+    entry names is not among them."""
+    try:
+        return frozenset(image_services(target))
+    except InventoryError as e:
+        raise _Refused(f"cannot list the services of {target.name}: {e}") from e
 
 
 def _drift(paths: BoxPaths, project: str, ledger: Ledger) -> tuple[str, ...]:
@@ -277,8 +288,9 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
         names = [service]
     else:
         ledger = read_ledger(paths, project)
+        declared = _declared(target)
         names = sorted(n for n, e in ledger.services.items()
-                       if n in holds and e.approved is not None
+                       if n in holds and n in declared and e.approved is not None
                        and e.approved.how != "compose")
     if not names:
         raise _Refused(f"nothing to approve for {project}: no service is pinned "
