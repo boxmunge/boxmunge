@@ -28,12 +28,15 @@ import re
 import stat
 import struct
 import time
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from boxmunge.api.audit import AUDIT_MODE
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import deploy_ids, open_regular_nofollow, running_as_root
+from boxmunge.fs_nofollow import (
+    NotPlainFileError, deploy_ids, open_regular_nofollow, running_as_root,
+)
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -62,6 +65,11 @@ class SealError(Exception):
         self.fix = fix
 
 
+class NotPlainLog(SealError):
+    """The name is a link, a FIFO or a file with another hard link, so no
+    seal or rotation made it: something put it in logs/."""
+
+
 class AppendUnsupported(SealError):
     """This host cannot set the append-only attribute at all."""
 
@@ -76,10 +84,28 @@ def _root_owner() -> tuple[int, int]:
     return 0, 0
 
 
-def archives(logs: Path, active: str) -> list[str]:
-    """The names of the audit log's archives (<active>.<YYYY-MM-DD>), newest first."""
-    pattern = re.compile(rf"{re.escape(active)}\.\d{{4}}-\d{{2}}-\d{{2}}")
-    return sorted((name for name in os.listdir(logs) if pattern.fullmatch(name)), reverse=True)
+def archive_day(name: str, active: str) -> date | None:
+    """The day of the archive *name* (<active>.<YYYY-MM-DD>, a real calendar
+    day), or None when it is not of that form: audit.jsonl.2026-13-45 is no
+    archive."""
+    match = re.fullmatch(rf"{re.escape(active)}\.(\d{{4}}-\d{{2}}-\d{{2}})", name)
+    try:
+        return None if match is None else date.fromisoformat(match.group(1))
+    except ValueError:
+        return None
+
+
+def archives(logs: Path, active: str, today: date) -> list[str]:
+    """The names of the audit log's archives, newest first: exactly the names
+    rotation makes, <active>.<the day it ran>. A name of that form dated
+    after *today* (UTC, as rotation names them) is no archive rotation made,
+    so it is neither sealed nor counted among the archives kept: twelve
+    planted future names would otherwise push every real archive out of the
+    kept set, for rotation to delete."""
+    def made(name: str) -> bool:
+        day = archive_day(name, active)
+        return day is not None and day <= today
+    return sorted((name for name in os.listdir(logs) if made(name)), reverse=True)
 
 
 def is_append_only(fd: int) -> bool:
@@ -150,6 +176,8 @@ def open_log(path: Path, *, create: bool) -> int:
         if create:
             raise SealError(f"cannot create {path}: its directory is missing") from None
         raise
+    except NotPlainFileError as e:
+        raise NotPlainLog(str(e)) from e
     except OSError as e:
         raise SealError(str(e)) from e
 
@@ -243,15 +271,18 @@ def _seal_archives(paths: BoxPaths) -> list[str]:
     FIFO, a second hard link: something deploy put in logs/) is no archive
     rotation made. It is skipped, not followed, and named in the list this
     returns, so it never fails install (and with it every release, security
-    ones included)."""
+    ones included). Only that refusal is skipped: an archive that cannot be
+    opened or sealed for any other reason (EIO, say) is a real archive left
+    unsealed, and fails the seal (SealError)."""
     skipped = []
-    for name in archives(paths.logs, paths.audit_log.name):
+    today = datetime.now(timezone.utc).date()
+    for name in archives(paths.logs, paths.audit_log.name, today):
         where = paths.logs / name
         try:
             fd = open_log(where, create=False)
         except FileNotFoundError:
             continue  # removed since the listing
-        except SealError as e:
+        except NotPlainLog as e:
             skipped.append(f"{e} Remove it if it is not an archive: sudo rm {where}")
             continue
         try:

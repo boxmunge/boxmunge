@@ -168,6 +168,35 @@ def test_seal_skips_a_planted_archive_name_naming_its_removal(paths, attr, tmp_p
     assert attr.append_only(paths.audit_log) and attr.append_only(genuine)
 
 
+@pytest.mark.parametrize("name", ["audit.jsonl.2026-13-45", "audit.jsonl.2999-01-01",
+                                  "audit.jsonl.2026-11-01.old"])
+def test_seal_leaves_a_look_alike_archive_name_alone(paths, attr, name) -> None:
+    """Only names rotation makes are archives: a day that does not exist, a
+    day rotation has not reached, or a suffix after the day is no archive,
+    so the seal neither seals nor reports it."""
+    look_alike = paths.logs / name
+    look_alike.write_text("planted\n")
+    assert seal(paths) == []
+    assert not attr.append_only(look_alike) and attr.append_only(paths.audit_log)
+
+
+def test_seal_fails_on_a_real_archive_it_cannot_open(paths, attr, monkeypatch) -> None:
+    """Only a link, FIFO or extra hard link is skipped as planted. A plain
+    archive that cannot be opened (EIO) stays unsealed, so the seal fails."""
+    archive = paths.logs / "audit.jsonl.2026-11-01"
+    archive.write_text("old\n")
+    real_open = audit_seal.open_regular_nofollow
+
+    def eio(path, *a, **k):
+        if path == archive:
+            raise OSError(errno.EIO, "Input/output error")
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr(audit_seal, "open_regular_nofollow", eio)
+    with pytest.raises(SealError, match="Input/output error"):
+        seal(paths)
+
+
 def test_seal_warns_and_alerts_once_for_skipped_archives(paths, attr, tmp_path, monkeypatch,
                                                          capsys) -> None:
     from boxmunge.commands import audit_cmd

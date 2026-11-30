@@ -83,7 +83,7 @@ def rotate(paths: BoxPaths, today: date) -> str | None:
     finally:
         unmark_rotating(paths)
     with _step(5, f"delete archives past the newest {AUDIT_ARCHIVES_KEPT}"):
-        for name in archives(paths.logs, active.name)[AUDIT_ARCHIVES_KEPT:]:
+        for name in archives(paths.logs, active.name, today)[AUDIT_ARCHIVES_KEPT:]:
             _delete(paths.logs / name, attribute=attribute)
     return archive.name
 

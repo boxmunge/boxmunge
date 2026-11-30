@@ -94,6 +94,22 @@ def test_rotate_keeps_12_archives(sealed, attr, monkeypatch) -> None:
     assert unrelated.exists()
 
 
+def test_planted_future_names_do_not_push_real_archives_out(sealed, attr) -> None:
+    """deploy writes logs/ but cannot delete a sealed archive. Names dated
+    after the rotation's day are none it made: they are not counted among
+    the archives kept, so root deletes no real archive for them."""
+    real = sealed.logs / "audit.jsonl.2026-11-01"
+    real.write_text("old\n")
+    attr.flags[os.lstat(real).st_ino] = audit_seal.FS_APPEND_FL
+    planted = [sealed.logs / f"audit.jsonl.2027-{m:02d}-01" for m in range(1, 13)]
+    planted.append(sealed.logs / "audit.jsonl.2026-02-30")
+    for name in planted:
+        name.write_text("planted\n")
+    rotate(sealed, DAY)
+    assert real.exists() and (sealed.logs / "audit.jsonl.2026-12-01").exists()
+    assert all(p.exists() for p in planted)
+
+
 def test_rotate_of_an_empty_log_does_nothing(paths, attr) -> None:
     seal(paths)
     ino = os.lstat(paths.audit_log).st_ino

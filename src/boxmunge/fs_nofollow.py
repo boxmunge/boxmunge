@@ -19,6 +19,13 @@ import stat
 from collections.abc import Sequence
 from pathlib import Path
 
+
+class NotPlainFileError(OSError):
+    """open_regular_nofollow refused the name: a link, a FIFO or socket, or
+    a file with another hard link. Something put it there; it is not a
+    failure to read a real file."""
+
+
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
@@ -103,13 +110,13 @@ def open_regular_nofollow(path: Path, flags: int, mode: int = 0o600, *,
         # ENXIO: a write-only open of a FIFO (or socket) nobody reads.
         for code, what in ((errno.ELOOP, "a symlink"), (errno.ENXIO, "a FIFO or socket")):
             if e.errno == code:
-                raise OSError(code, f"{path} is {what}, not a plain regular file; "
-                              "refusing to use it. Remove it so it can be recreated.") from e
+                raise NotPlainFileError(code, f"{path} is {what}, not a plain regular "
+                                        "file; refusing to use it. Remove it so it can be recreated.") from e
         raise
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != links:
         os.close(fd)
-        raise OSError(
+        raise NotPlainFileError(
             f"{path} is not a plain regular file (mode {oct(st.st_mode)}, "
             f"{st.st_nlink} links); refusing to use it. Remove it so it can be recreated."
         )
