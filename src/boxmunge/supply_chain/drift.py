@@ -10,10 +10,14 @@ container on the pin's image is not drift; one on neither image is. An
 approved image the local store no longer has is drift too: the box cannot
 show the container runs it (`approved_image_id=None`).
 
-A service not yet identified (`approved: null`) has nothing to drift
-from, and a service outside the ledger (a build service) is not a
-registry service. "Not present" is never a guess: a Docker failure raises
-DockerError.
+Every container counts, each judged by its own service: every replica,
+and a stopped container too (the next start would run its image). A
+`docker compose run` one-off is not the service's and is left out.
+
+A service absent from the ledger, or with `approved: null`, is not
+reported here, but it is not "OK": it is "not yet identified", and the
+tiers show it as such. Drift needs an approved digest to drift from.
+"Not present" is never a guess: a Docker failure raises DockerError.
 
 The term is "digest drift": user_drift already owns "drift" for an image
 USER change.
@@ -26,7 +30,7 @@ from typing import TYPE_CHECKING
 from boxmunge.docker_containers import local_image
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
 
     from boxmunge.docker_containers import ProjectContainer
     from boxmunge.image_pins import ImagePin
@@ -35,36 +39,40 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class DigestDrift:
-    """`service` runs `running_image_id`, not `approved_digest`'s local
-    image `approved_image_id` (None: the store does not have it)."""
+    """Container `container` of `service` runs `running_image_id`, not
+    `approved_digest`'s local image `approved_image_id` (None: the store
+    does not have it)."""
 
     service: str
+    container: str
     running_image_id: str
     approved_digest: str
     approved_image_id: str | None
 
 
-def find_digest_drift(ledger: Ledger, running: Mapping[str, ProjectContainer], *,
+def find_digest_drift(ledger: Ledger, containers: Iterable[ProjectContainer], *,
                       pins: Iterable[ImagePin]) -> tuple[DigestDrift, ...]:
-    """The drift of each approved service in `running` ({service: its
-    running container}), by service. `pins` are the project's autofix
-    pins (image_pins.read_pins). Raises DockerError when the local image
-    store cannot be asked, and ValueError for a container keyed under a
-    service it is not."""
+    """One DigestDrift per drifted container of the project (`containers`,
+    docker_containers.project_containers; one-offs are skipped), by
+    service then container name. `pins` are the project's autofix pins
+    (image_pins.read_pins). Raises DockerError when the local image store
+    cannot be asked."""
     pinned = {pin.service: pin.image_id for pin in pins}
+    approved_ids: dict[str, str | None] = {}
     found: list[DigestDrift] = []
-    for service, container in sorted(running.items()):
-        if container.service != service:
-            raise ValueError(f"container {container.name} runs service "
-                             f"{container.service!r}, not {service!r}")
+    for container in sorted(containers, key=lambda c: (c.service, c.name)):
+        service = container.service
         entry = ledger.services.get(service)
-        if entry is None or entry.approved is None:
+        if container.oneoff or entry is None or entry.approved is None:
             continue
         if pinned.get(service) == container.image_id:
             continue
         digest = entry.approved.digest
-        image = local_image(f"{entry.repository}@{digest}")
-        approved_id = None if image is None else image.image_id
+        if service not in approved_ids:
+            image = local_image(f"{entry.repository}@{digest}")
+            approved_ids[service] = None if image is None else image.image_id
+        approved_id = approved_ids[service]
         if container.image_id != approved_id:
-            found.append(DigestDrift(service, container.image_id, digest, approved_id))
+            found.append(DigestDrift(service, container.name, container.image_id, digest,
+                                     approved_id))
     return tuple(found)

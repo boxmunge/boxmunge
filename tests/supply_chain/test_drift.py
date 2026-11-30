@@ -31,10 +31,12 @@ def _ledger(**services: Entry) -> Ledger:
     return Ledger(target="myapp", services=services, bases={})
 
 
-def _container(service: str, image_id: str) -> ProjectContainer:
-    return ProjectContainer(name=f"myapp-{service}-1", service=service, image_id=image_id,
-                            repo_digests=(), running=True, health=None, oneoff=False,
-                            exit_code=None, restart_policy="unless-stopped")
+def _container(service: str, image_id: str, n: int = 1, *, running: bool = True,
+               oneoff: bool = False) -> ProjectContainer:
+    return ProjectContainer(name=f"myapp-{service}-{n}", service=service, image_id=image_id,
+                            repo_digests=(), running=running, health=None, oneoff=oneoff,
+                            exit_code=None if running else 1,
+                            restart_policy="unless-stopped")
 
 
 @pytest.fixture
@@ -48,15 +50,15 @@ def store(monkeypatch: pytest.MonkeyPatch) -> dict[str, LocalImage]:
 def test_running_other_image_is_drift(store) -> None:
     store[f"{REPO}@{_d(1)}"] = LocalImage(image_id=_d(10), repo_digests=())
     ledger = _ledger(db=_entry(_d(1), _d(10)))
-    assert find_digest_drift(ledger, {"db": _container("db", _d(11))}, pins=()) == (
-        DigestDrift(service="db", running_image_id=_d(11), approved_digest=_d(1),
+    assert find_digest_drift(ledger, [_container("db", _d(11))], pins=()) == (
+        DigestDrift(service="db", container="myapp-db-1", running_image_id=_d(11), approved_digest=_d(1),
                     approved_image_id=_d(10)),)
 
 
 def test_running_approved_image_is_not_drift(store) -> None:
     store[f"{REPO}@{_d(1)}"] = LocalImage(image_id=_d(10), repo_digests=())
     ledger = _ledger(db=_entry(_d(1), _d(10)))
-    assert find_digest_drift(ledger, {"db": _container("db", _d(10))}, pins=()) == ()
+    assert find_digest_drift(ledger, [_container("db", _d(10))], pins=()) == ()
 
 
 def test_autofix_pinned_service_is_not_drift(store) -> None:
@@ -64,7 +66,7 @@ def test_autofix_pinned_service_is_not_drift(store) -> None:
     pin = ImagePin(service="db", ref=pin_ref("myapp", "db", _d(20)), image_id=_d(20),
                    reason="autofix")
     ledger = _ledger(db=_entry(_d(1), _d(10)))
-    assert find_digest_drift(ledger, {"db": _container("db", _d(20))}, pins=(pin,)) == ()
+    assert find_digest_drift(ledger, [_container("db", _d(20))], pins=(pin,)) == ()
 
 
 def test_pinned_service_running_neither_image_is_drift(store) -> None:
@@ -72,23 +74,23 @@ def test_pinned_service_running_neither_image_is_drift(store) -> None:
     pin = ImagePin(service="db", ref=pin_ref("myapp", "db", _d(20)), image_id=_d(20),
                    reason="autofix")
     ledger = _ledger(db=_entry(_d(1), _d(10)))
-    found = find_digest_drift(ledger, {"db": _container("db", _d(11))}, pins=(pin,))
+    found = find_digest_drift(ledger, [_container("db", _d(11))], pins=(pin,))
     assert [d.service for d in found] == ["db"]
 
 
 def test_unidentified_service_is_not_drift(store) -> None:
     ledger = _ledger(db=_entry(None, _d(10)))
-    assert find_digest_drift(ledger, {"db": _container("db", _d(11))}, pins=()) == ()
+    assert find_digest_drift(ledger, [_container("db", _d(11))], pins=()) == ()
 
 
 def test_service_outside_the_ledger_is_not_drift(store) -> None:
-    assert find_digest_drift(_ledger(), {"web": _container("web", _d(11))}, pins=()) == ()
+    assert find_digest_drift(_ledger(), [_container("web", _d(11))], pins=()) == ()
 
 
 def test_missing_approved_image_is_drift(store) -> None:
     ledger = _ledger(db=_entry(_d(1), _d(10)))
-    assert find_digest_drift(ledger, {"db": _container("db", _d(10))}, pins=()) == (
-        DigestDrift(service="db", running_image_id=_d(10), approved_digest=_d(1),
+    assert find_digest_drift(ledger, [_container("db", _d(10))], pins=()) == (
+        DigestDrift(service="db", container="myapp-db-1", running_image_id=_d(10), approved_digest=_d(1),
                     approved_image_id=None),)
 
 
@@ -98,10 +100,37 @@ def test_docker_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(drift, "local_image", boom)
     ledger = _ledger(db=_entry(_d(1), _d(10)))
     with pytest.raises(DockerError):
-        find_digest_drift(ledger, {"db": _container("db", _d(10))}, pins=())
+        find_digest_drift(ledger, [_container("db", _d(10))], pins=())
 
 
-def test_container_keyed_under_another_service_is_refused(store) -> None:
-    ledger = _ledger(db=_entry(_d(1), _d(10)))
-    with pytest.raises(ValueError, match="db"):
-        find_digest_drift(ledger, {"db": _container("web", _d(10))}, pins=())
+def _db_store(store) -> Ledger:
+    store[f"{REPO}@{_d(1)}"] = LocalImage(image_id=_d(10), repo_digests=())
+    return _ledger(db=_entry(_d(1), _d(10)))
+
+
+def test_two_replicas_one_drifted_reports_exactly_that_one(store) -> None:
+    ledger = _db_store(store)
+    found = find_digest_drift(ledger, [_container("db", _d(10), 1),
+                                       _container("db", _d(11), 2)], pins=())
+    assert [(d.service, d.container) for d in found] == [("db", "myapp-db-2")]
+
+
+def test_several_services_only_the_drifted_one_is_reported(store) -> None:
+    store[f"{REPO}@{_d(1)}"] = LocalImage(image_id=_d(10), repo_digests=())
+    store[f"{REPO}@{_d(2)}"] = LocalImage(image_id=_d(20), repo_digests=())
+    ledger = _ledger(db=_entry(_d(1), _d(10)), cache=_entry(_d(2), _d(20)))
+    found = find_digest_drift(ledger, [_container("db", _d(10)), _container("cache", _d(21)),
+                                       _container("web", _d(30))], pins=())
+    assert [(d.service, d.container, d.running_image_id) for d in found] == [
+        ("cache", "myapp-cache-1", _d(21))]
+
+
+def test_stopped_container_on_a_wrong_image_is_reported(store) -> None:
+    ledger = _db_store(store)
+    found = find_digest_drift(ledger, [_container("db", _d(11), running=False)], pins=())
+    assert [d.container for d in found] == ["myapp-db-1"]
+
+
+def test_oneoff_container_is_not_the_service(store) -> None:
+    ledger = _db_store(store)
+    assert find_digest_drift(ledger, [_container("db", _d(11), oneoff=True)], pins=()) == ()
