@@ -35,7 +35,6 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from boxmunge.fileutil import atomic_write_text
@@ -134,8 +133,8 @@ class Entry:
 
 @dataclass(frozen=True)
 class Ledger:
-    """A target's entries; the mappings are read-only (build a new Ledger
-    to change one)."""
+    """A target's entries. Treat the mappings as read-only: build a new
+    Ledger to change one (update_ledger writes what `change` returns)."""
 
     target: str
     services: Mapping[str, Entry]
@@ -150,9 +149,6 @@ class Ledger:
                 if entry.ref != ref or entry.image_id is not None:
                     raise ValueError(f"base {ref!r} of {service} must have ref {ref!r} "
                                      f"and no image_id")
-        object.__setattr__(self, "services", MappingProxyType(dict(self.services)))
-        object.__setattr__(self, "bases", MappingProxyType(
-            {s: MappingProxyType(dict(refs)) for s, refs in self.bases.items()}))
 
 
 def _key(key: object, what: str) -> None:

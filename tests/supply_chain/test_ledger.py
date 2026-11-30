@@ -173,10 +173,8 @@ def test_a_pruned_digest_seen_again_starts_its_cooldown_over() -> None:
     assert Seen(_d(0), later) in again.seen
 
 
-def test_ledger_mappings_are_read_only_and_keys_named() -> None:
+def test_ledger_keys_are_named() -> None:
     ledger = _full()
-    with pytest.raises(TypeError):
-        ledger.services["x"] = ledger.services["db"]  # type: ignore[index]
     with pytest.raises(ValueError, match="name"):
         Ledger("myapp", {"": ledger.services["db"]}, {})
     with pytest.raises(ValueError, match="base"):
@@ -231,3 +229,17 @@ def test_update_ledger_inside_its_own_change_raises(paths) -> None:
     assert isinstance(out.get("e"), RuntimeError) and "re-entrant lock" in str(out["e"])
     # the lock is released after the failure
     _put(paths, "myapp", Ledger("myapp", {}, {}))
+
+
+def test_record_times_are_the_action_apis_format() -> None:
+    """timestamps.py keeps its own copy of the format (supply_chain does not
+    import boxmunge.api); it must not drift from what the API returns."""
+    import re as _re
+    from boxmunge.api.timefmt import TIMESTAMP_PATTERN, format_utc
+    from boxmunge.supply_chain.timestamps import _STORED, parse_z, to_z
+    assert _STORED.pattern == TIMESTAMP_PATTERN
+    for moment in (T0, T0.replace(microsecond=5),
+                   T0.astimezone(timezone(timedelta(hours=5)))):
+        assert to_z(moment) == format_utc(moment)
+        assert _re.fullmatch(TIMESTAMP_PATTERN, to_z(moment))
+        assert parse_z(to_z(moment), "t") == moment
