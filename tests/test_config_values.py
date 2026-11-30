@@ -63,6 +63,7 @@ REFUSED = [
     ("container_updates", {"container_updates": None}),
     ("container_updates.enabled", {"container_updates": {"enabled": "false"}}),
     ("container_updates.strategy", {"container_updates": {"strategy": "rollback"}}),
+    ("security.cooldown_hours", {"security": {"cooldown_hours": "24"}}),
     ("webhooks", {"webhooks": {"url": "https://hooks.example.com/x"}}),
     ("webhooks[0]", {"webhooks": ["https://hooks.example.com/x"]}),
     ("webhooks[0].url", {"webhooks": [{"url": 5, "events": ["deploy"]}]}),

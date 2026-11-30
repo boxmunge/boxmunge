@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any, Callable, Iterable, NamedTuple
 
 from boxmunge.manifest_fields import VALID_STRATEGIES
+from boxmunge.supply_chain.settings import cooldown_problem
 
 
 class Problem(NamedTuple):
@@ -139,6 +140,7 @@ BLOCKS: dict[str, dict[str, Check]] = {
     "reboot": {"auto_reboot": _boolean, "reboot_window": _text},
     "logging": {"docker_max_size": _text, "docker_max_file": _whole_number(1)},
     "container_updates": {"enabled": _boolean, "strategy": _strategy},
+    "security": {},  # cooldown_hours is checked by supply_chain.settings
 }
 
 
@@ -162,6 +164,11 @@ def value_problems(config: dict[str, Any], where: object) -> list[Problem]:
             continue
         for key, check in keys.items():
             problems += problem(f"{block_name}.{key}", block[key], check)
+        if block_name == "security":
+            wrong = cooldown_problem(block["cooldown_hours"])
+            if wrong is not None:
+                problems.append(Problem(
+                    "security.cooldown_hours", f"'security.cooldown_hours' in {where}: {wrong}"))
     if "webhooks" in config:
         problems += [Problem(name, f"'{name}' in {where} must be {must_be}, found {kind}")
                      for name, must_be, kind in hook_problems(config["webhooks"])]
