@@ -183,3 +183,45 @@ class TestOverlappingName:
             assert run_add_git_project("testapp-admin", "git@example.com:o/r.git", paths) == 1
         assert "container names" in capsys.readouterr().err
         clone.assert_not_called()
+
+
+class TestRegistration:
+    """The documented git flow (add-git-project, secrets set, prod-deploy)
+    needs the project registered: add-git-project registers it."""
+
+    def test_the_added_project_is_registered_and_deploy_eligible(
+        self, paths: BoxPaths, origin: str,
+    ) -> None:
+        from boxmunge.commands.deploy import deploy_eligible
+        from boxmunge.project_registry import add_project, load_registered_projects
+        # A registry already written: no first-read migration registers it.
+        add_project("other", paths)
+        assert run_add_git_project("testapp", origin, paths, ref="main") == 0
+        assert load_registered_projects(paths) == {"other", "testapp"}
+        assert deploy_eligible("testapp", paths)
+
+    def test_a_refused_project_is_not_registered(self, paths: BoxPaths, tmp_path: Path) -> None:
+        from boxmunge.project_registry import add_project, load_registered_projects
+        add_project("other", paths)
+        assert run_add_git_project("testapp", str(tmp_path / "nowhere"), paths) == 1
+        assert load_registered_projects(paths) == {"other"}
+
+    def test_a_failed_registration_is_loud_and_names_the_remedy(
+        self, paths: BoxPaths, origin: str, capsys,
+    ) -> None:
+        with patch("boxmunge.commands.add_git_project_cmd.add_project",
+                   side_effect=ValueError("the registry is broken")):
+            assert run_add_git_project("testapp", origin, paths, ref="main") == 1
+        err = capsys.readouterr().err
+        assert "the registry is broken" in err and "project-add testapp" in err
+
+    def test_an_existing_unregistered_git_project_names_project_add(
+        self, paths: BoxPaths, origin: str, capsys,
+    ) -> None:
+        """A git project added before add-git-project registered it."""
+        from boxmunge.project_registry import remove_project
+        assert run_add_git_project("testapp", origin, paths, ref="main") == 0
+        remove_project("testapp", paths)
+        capsys.readouterr()
+        assert run_add_git_project("testapp", origin, paths, ref="main") == 1
+        assert "not registered; run: project-add testapp" in capsys.readouterr().err
