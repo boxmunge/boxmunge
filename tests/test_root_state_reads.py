@@ -59,6 +59,8 @@ from boxmunge.project_registry import read_registry, unfinished_removals
 from boxmunge.project_alerts import alert_state, alert_once
 from boxmunge import manual_update, start_alerts
 from boxmunge.state import StateError, read_state
+from boxmunge.supply_chain.decisions import read_decisions
+from boxmunge.supply_chain.ledger import read_ledger
 from tests.api.fakes import registry_results
 
 P = "myapp"
@@ -191,6 +193,19 @@ def _pinned_start(paths: BoxPaths) -> Any:
     _write(pins, _PINS)
     return image_pins.pinned_image_problem(paths, P, paths.project_compose_override(P),
                                            {"web"}, switching=False)
+
+
+_LEDGER = {"version": 1, "target": P, "bases": {}, "services": {"db": {
+    "ref": "postgres:16-alpine", "repository": "docker.io/library/postgres",
+    "approved": {"digest": "sha256:" + "a" * 64, "how": "deploy", "at": "2026-12-01T03:10:00Z"},
+    "image_id": "sha256:" + "b" * 64,
+    "seen": [{"digest": "sha256:" + "a" * 64, "first_seen": "2026-12-01T03:10:00Z"}],
+    "last_failed": None, "verified": None}}}
+_DECISIONS = {"version": 1, "decisions": [{
+    "id": JOB_ID, "kind": "pin", "project": P, "service": "db",
+    "repository": "docker.io/library/postgres", "digest": "sha256:" + "a" * 64,
+    "identity": None, "reason": "r", "attestation": None, "actor": "operator",
+    "created_at": "2026-12-01T03:10:00Z"}]}
 
 
 READERS = [
@@ -345,6 +360,10 @@ READERS = [
            dangling=lambda o, _p: o[0] == "value" and "cannot be read" in o[1]),
     Reader("backup sync evidence", lambda p: p.backup_sync_state, {"synced_at": ISO},
            sync_evidence),
+    Reader("supply-chain ledger", lambda p: p.supply_chain_ledger(P), _LEDGER,
+           lambda p: read_ledger(p, P)),
+    Reader("supply-chain decisions", lambda p: p.supply_chain_decisions(P), _DECISIONS,
+           lambda p: read_decisions(p, P)),
     Reader("health backup_freshness", lambda p: p.project_backup_state(P),
            {"snapshot": "myapp-s.tar.gz.age", "snapshot_at": ISO}, _backup_freshness,
            dangling=lambda o, _p: o[0] == "value" and "Cannot read state file" in o[1]),

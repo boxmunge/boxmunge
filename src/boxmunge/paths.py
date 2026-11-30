@@ -189,6 +189,12 @@ class BoxPaths:
         self.backup_sync_state = self.state / "backup-sync.json"
         # When notify() last logged that Pushover is not configured.
         self.alerts_unconfigured_state = self.state / "alerts-unconfigured.json"
+        # Supply chain (boxmunge.supply_chain): each target's ledger of
+        # approved and seen digests, the operator's decisions, the locks
+        # their writers hold, and when the trust notice was last sent.
+        self.supply_chain_dir = self.state / "supply-chain"
+        self.supply_chain_govern_dir = self.supply_chain_dir / "locks"
+        self.supply_chain_notice_state = self.supply_chain_dir / "trust-notices.json"
 
     def job_lock(self, job_id: str) -> Path:
         """The flock every step of one job's publish, claim and finish holds."""
@@ -327,6 +333,33 @@ class BoxPaths:
         """The once-only alerts last sent for a project (see project_alerts)."""
         name = _checked(name)
         return self.state / "project-alerts" / name
+
+    def supply_chain_ledger(self, target: str) -> Path:
+        """A target's digest ledger (supply_chain.ledger): a project, or
+        `caddy`, the platform's own stack (a name no project can take)."""
+        if target != "caddy":
+            target = _checked(target)
+        return self.supply_chain_dir / "ledger" / f"{target}.json"
+
+    def supply_chain_ledger_lock(self, target: str) -> Path:
+        """The lock every read-modify-write of a target's ledger holds
+        (supply_chain.ledger.update_ledger)."""
+        if target != "caddy":
+            target = _checked(target)
+        return self.supply_chain_govern_dir / f"{target}.ledger.lock"
+
+    def supply_chain_decisions(self, project: str | None) -> Path:
+        """A project's supply-chain decisions, or the host's for None
+        (supply_chain.decisions). The leading dot keeps the host file
+        outside the project-name space."""
+        name = ".host" if project is None else _checked(project)
+        return self.supply_chain_dir / "decisions" / f"{name}.json"
+
+    def supply_chain_govern(self, project: str | None) -> Path:
+        """The lock a writer of a project's (or, for None, the host's)
+        decisions holds."""
+        name = ".host" if project is None else _checked(project)
+        return self.supply_chain_govern_dir / f"{name}.lock"
 
     def project_lock_file(self, name: str) -> Path:
         name = _checked(name)
