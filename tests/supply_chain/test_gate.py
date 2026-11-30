@@ -414,3 +414,21 @@ def test_a_one_off_blip_is_told_once_then_silent() -> None:
             if steps[0].warning and "moved on before" in steps[0].warning:
                 warned.add(night)
         assert warned == told, after
+
+
+def test_plan_bases_applies_a_base_still_named_and_not_one_moved_on_from() -> None:
+    """The base path judges like plan_target: tonight's probe is observed
+    (last_seen) before eligibility, so a base still named applies; one the
+    tag moved on from does not, and says so."""
+    from boxmunge.supply_chain.gate import plan_bases
+    base = replace(_entry(), ref="python:3.13", repository="docker.io/library/python",
+                   image_id=None, seen=(Seen(D1, T0 - 10 * DAY, T0 - 10 * DAY),))
+    ledger = Ledger("myapp", {}, {"web": {"python:3.13": base}})
+    kw = dict(hours=24, held=lambda s: None, verified=unsigned)
+    ledger, steps = plan_bases(ledger, now=T0, probe=lambda r: D2, **kw)
+    assert steps[0].kind is StepKind.SOAKING
+    _, steps = plan_bases(ledger, now=T0 + DAY, probe=lambda r: D2, **kw)
+    assert (steps[0].kind, steps[0].digest) == (StepKind.APPLY, D2)
+    _, steps = plan_bases(ledger, now=T0 + DAY, probe=lambda r: D3, **kw)
+    assert steps[0].kind is StepKind.SOAKING and steps[0].digest == D3
+    assert "moved on before" in steps[0].warning
