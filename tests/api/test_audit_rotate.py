@@ -376,6 +376,7 @@ def test_truncating_the_log_in_the_clear_window_refuses_and_alerts(
     assert excinfo.value.code == 1
     [body] = sent
     assert "truncated or rewritten" in body
+    assert "sudo boxmunge-server _audit-seal" in body and "refused until then" in body
     assert os.path.lexists(sealed.audit_rotating)
 
 

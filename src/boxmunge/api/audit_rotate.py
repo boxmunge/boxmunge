@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from boxmunge.api.audit_seal import (
-    SealError, mark_rotating, open_log, own_and_seal, read_unsupported, scan_archives,
+    SEAL_FIX, SealError, mark_rotating, open_log, own_and_seal, read_unsupported, scan_archives,
     set_append_only, unmark_rotating,
 )
 
@@ -92,7 +92,10 @@ def rotate(paths: BoxPaths, today: date) -> Rotation:
             unmark_rotating(paths)
             raise
         if attribute:   # a failure from here keeps the marker, naming the archive
-            mark_rotating(paths, archive.name, fd)   # its size now it is the archive
+            # The size is the archive's, post-move, by necessity: the seal matches the
+            # marker's size, and lines may have been appended. It does not vouch for the
+            # content: `verify` below guards the pre-clear bytes.
+            mark_rotating(paths, archive.name, fd)
             with _step(3, f"set the attribute on {archive.name}"):
                 set_append_only(fd, True, where=archive)
             with _step(3, f"verify {archive.name} is the log as it was"):
@@ -144,7 +147,9 @@ class _Content:
                 f"before rotation cleared its attribute: it was truncated or rewritten while "
                 f"the attribute was off (tampering). The archive is sealed as it is now",
                 fix=f"treat the box as compromised: investigate {archive}, restore the "
-                    f"month's record from backups or the off-box copy, and do not trust it")
+                    f"month's record from backups or the off-box copy, and do not trust it. "
+                    f"Then run: {SEAL_FIX} (it re-creates the active log; every audited "
+                    f"call is refused until then)")
 
 
 def _move(fd: int, active: Path, archive: Path, *, attribute: bool) -> None:
