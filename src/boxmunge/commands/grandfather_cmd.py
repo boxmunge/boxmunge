@@ -42,6 +42,10 @@ from boxmunge.supply_chain.grandfather import (
 from boxmunge.supply_chain.ledger import read_ledger
 
 COMMAND = "_supply-chain-grandfather"
+# Exit status when everything was recorded but Caddy's digest could not be
+# confirmed (containerd store): install.sh notes that the seed approves the
+# release floor.
+CADDY_UNCONFIRMED = 3
 COMPONENT = "supply-chain"
 _TONIGHT = "tonight's container-update identifies them"
 
@@ -73,6 +77,8 @@ def cmd_supply_chain_grandfather(args: list[str]) -> None:
     if not parsed.has("--no-render") and not _render(paths, result.changed):
         rc = 1
     _report(paths, result)
+    if rc == 0 and result.unconfirmed:
+        rc = CADDY_UNCONFIRMED
     sys.exit(rc)
 
 
@@ -125,6 +131,12 @@ def _render_project(paths: BoxPaths, project: str) -> str | None:
 
 
 def _report(paths: BoxPaths, result: Grandfathered) -> None:
+    for target, services in result.unconfirmed.items():
+        for service, why in sorted(services.items()):
+            line = (f"{target}/{service}: its running digest was not confirmed ({why}); it "
+                    f"is not yet identified, so the Caddy seed approves the release floor")
+            print(f"WARNING: {line}", file=sys.stderr)
+            log_warning(COMPONENT, line, paths)
     for target, r in sorted(result.targets.items()):
         for line in r.warnings:
             print(f"WARNING: {line}", file=sys.stderr)

@@ -390,3 +390,19 @@ def test_under_the_shim_the_overlays_are_regenerated_after_the_install() -> None
     system = shim.index('system_upgrade "$tmp_download/boxmunge"')
     swap = shim.index('swap_to "$standby"', system)
     assert system < swap < shim.index("upgrade --apply", swap)
+
+
+@pytest.mark.parametrize("from_shim", [0, 1])
+def test_an_unconfirmed_caddy_digest_is_noted_and_caddy_starts(tmp_path: Path,
+                                                                from_shim: int) -> None:
+    """Exit 3: Docker Hub did not confirm Caddy's digest (containerd store),
+    so the seed approves the floor; the install says so and carries on."""
+    proc = _policy(tmp_path, from_shim=from_shim, script_rc=0, grandfather_rc=3)
+    assert "rest of the install" in proc.stdout
+    assert proc.returncode == (0 if from_shim else 1), proc.stderr
+    assert "Docker Hub did not confirm the digest Caddy runs" in proc.stderr
+    assert "release floor" in proc.stderr
+    assert "not all recorded" not in proc.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls[1].split(" ", 2)[1] == "_supply-chain-caddy-seed"
+    assert calls[2].startswith("docker compose ")

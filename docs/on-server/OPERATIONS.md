@@ -679,15 +679,20 @@ with an `ERROR:` naming the file, and the Caddy already running keeps running.
 
 Before the seed, every install and upgrade runs `boxmunge-server _supply-chain-grandfather` (as
 root). For each running registry service, Caddy's and every project's production, that its
-ledger has no entry for, it records what the container runs. Nothing is pulled, probed, stopped
-or restarted, and it is safe to run again. Each service is recorded in one of these ways:
+ledger has no entry for, it records what the container runs. Nothing is pulled, stopped or
+restarted, nothing but Caddy is checked over the network, and it is safe to run again. Each service is recorded in one of these ways:
 
 - On Docker's classic image store, the registry digest the running image carries is recorded as
-  approved (`how: grandfather`). This is how an upgraded box keeps the Caddy digest it runs.
+  approved (`how: grandfather`). So an upgraded box keeps the Caddy digest it runs on the
+  classic store, and on containerd when Docker Hub confirms it (below); otherwise Caddy moves to
+  the release floor.
 - On the containerd image store, a locally built or loaded image carries a local digest under
-  the registry's name, and only a registry read could tell it apart. So every registry service
-  is recorded as not yet identified, Caddy included (the seed then approves the release floor
-  for Caddy).
+  the registry's name, and only a registry read could tell it apart. So every project's
+  registry service is recorded as not yet identified. Caddy is the one service checked over the
+  network: one read of `docker.io/library/caddy@<digest>` from Docker Hub. If Docker Hub serves
+  that digest, it is approved (`how: grandfather`). If the read fails or returns another digest,
+  Caddy is not yet identified, the seed approves the release floor, and the install prints a
+  `WARNING:` naming why and notes the step.
 - An image with no registry digest for its repository (loaded with `docker load`, or built on
   the box under a registry name) is recorded as not yet identified, and so is one with several
   digests and nothing to choose between them. That night's container-update identifies each one

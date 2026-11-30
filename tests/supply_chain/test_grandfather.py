@@ -15,11 +15,13 @@ import pytest
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import project_lock
 from boxmunge.paths import BoxPaths
+from boxmunge.supply_chain import grandfather as gf
 from boxmunge.supply_chain import identity
 from boxmunge.supply_chain.caddy_digest import seed
 from boxmunge.supply_chain.grandfather import (
     BUILD_NAME, REPLICAS, UNPARSABLE, GrandfatherFailed, grandfather,
 )
+from boxmunge.supply_chain.registry_probe import ProbeError
 from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, Seen, read_ledger, update_ledger
 
 REPO = Path(__file__).resolve().parents[2]
@@ -108,10 +110,11 @@ def test_no_repo_digest_left_unidentified(box, fake_containers) -> None:
 
 
 def test_containerd_repo_digests_are_not_identification(box, fake_containers,
-                                                         containerd) -> None:
+                                                         containerd, monkeypatch) -> None:
     """On the containerd store a built or loaded image carries a local index
     digest under its registry name: only the nightly's probe can tell."""
     _caddy(fake_containers)
+    monkeypatch.setattr(gf, "probe_digest", _probe_fails)
     _run(fake_containers, "myapp", "db", "postgres:16", ID2, f"postgres@{D2}")
     _run(fake_containers, "myapp", "pinned", f"redis:7@{D3}", ID1, f"redis@{D3}")
     result = grandfather(box, T0)
@@ -120,6 +123,40 @@ def test_containerd_repo_digests_are_not_identification(box, fake_containers,
     assert services["db"].approved is None and services["db"].image_id == ID2
     assert services["pinned"].approved == Approval(D3, "compose", T0)
     assert read_ledger(box, "caddy").services["caddy"].approved is None
+
+
+def _probe_fails(ref: str) -> str:
+    raise ProbeError(f"registry probe of {ref} failed (exit 1): toomanyrequests")
+
+
+def test_containerd_caddy_confirmed_by_docker_hub_is_kept(box, fake_containers, containerd,
+                                                          monkeypatch) -> None:
+    """The one network read at install: Caddy's, so the gate holds there too."""
+    probed: list[str] = []
+    monkeypatch.setattr(gf, "probe_digest", lambda ref: probed.append(ref) or D1)
+    _caddy(fake_containers)
+    _run(fake_containers, "myapp", "db", "postgres:16", ID2, f"postgres@{D2}")
+    result = grandfather(box, T0)
+    assert probed == [f"docker.io/library/caddy@{D1}"]  # the project's db is not probed
+    assert result.unconfirmed == {} and result.unidentified == {"myapp": ["db"]}
+    seed(box, FLOOR, T0)
+    assert read_ledger(box, "caddy").services["caddy"].approved == Approval(
+        D1, "grandfather", T0)
+    assert grandfather(box, T1).changed == [] and len(probed) == 1  # same image: no probe
+
+
+@pytest.mark.parametrize("probe", ["fails", "other"])
+def test_containerd_caddy_unconfirmed_goes_to_the_floor(box, fake_containers, containerd,
+                                                        monkeypatch, probe) -> None:
+    monkeypatch.setattr(gf, "probe_digest",
+                        _probe_fails if probe == "fails" else lambda ref: D2)
+    _caddy(fake_containers)
+    result = grandfather(box, T0)
+    (why,) = result.unconfirmed["caddy"].values()
+    assert ("toomanyrequests" if probe == "fails" else f"serves {D2}") in why
+    assert result.unidentified == {"caddy": ["caddy"]}
+    seed(box, FLOOR, T0)
+    assert read_ledger(box, "caddy").services["caddy"].approved.how == "floor"
 
 
 def test_second_run_changes_nothing(box, fake_containers) -> None:
@@ -310,3 +347,13 @@ def test_the_command_is_root_only(box, monkeypatch, capsys) -> None:
     assert _cmd(monkeypatch, box, root=False, rendered=[]) == 1
     assert "sudo boxmunge-server _supply-chain-grandfather" in capsys.readouterr().err
     assert not box.supply_chain_ledger("caddy").exists()
+
+
+def test_an_unconfirmed_caddy_exits_3_with_a_warning(box, fake_containers, containerd,
+                                                     monkeypatch, capsys) -> None:
+    monkeypatch.setattr(gf, "probe_digest", _probe_fails)
+    _caddy(fake_containers)
+    assert _cmd(monkeypatch, box, "--no-render", rendered=[]) == 3
+    err = capsys.readouterr().err
+    assert "WARNING: caddy/caddy: its running digest was not confirmed" in err
+    assert "the Caddy seed approves the release floor" in err

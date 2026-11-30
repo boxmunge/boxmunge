@@ -6,7 +6,7 @@ A box upgraded to 0.12 runs images no ledger records. install.sh runs
 package install and before the Caddy seed and any restart: for each running
 container of a registry service (Caddy's stack, and every deployed or
 damaged project's production) it records what the container runs. Nothing
-is pulled, probed or restarted, and no network is used: the box keeps
+is pulled or restarted, and no network is used but for Caddy below: the box keeps
 running what it ran, and the Caddy seed then finds Caddy's digest approved
 and keeps it.
 
@@ -18,6 +18,13 @@ and keeps it.
   several and nothing to choose between them), the entry is `approved:
   null` with the running image ID, "not yet identified", until that
   night's container-update identifies it.
+- Caddy is the one exception to "no network": on the containerd store its
+  repo digest is confirmed by one registry probe of
+  `docker.io/library/caddy@<digest>` (identity.registry_identified), so an
+  upgraded box keeps the Caddy it runs when Docker Hub serves that digest.
+  A probe that fails or answers another digest leaves Caddy not yet
+  identified, and the reason in `unconfirmed`: the seed then approves the
+  release floor, and the install notes it.
 - A container created from a reference that writes a digest runs that
   digest by the compose file's choice: it is recorded `how=compose`, as a
   deploy records it. Caddy's compose.yml names a tag, so a Caddy created
@@ -58,9 +65,10 @@ from boxmunge.fileutil import LockError, project_lock
 from boxmunge.paths import InvalidProjectName
 from boxmunge.project_inventory import project_dir_names
 from boxmunge.state import StateError
-from boxmunge.supply_chain.identity import registry_identified
+from boxmunge.supply_chain.identity import Probe, Unconfirmed, registry_identified
 from boxmunge.supply_chain.ledger import Entry, How, Ledger, approve, observe, update_ledger
 from boxmunge.supply_chain.refs import parse_image_ref
+from boxmunge.supply_chain.registry_probe import probe_digest
 from boxmunge.supply_chain.timestamps import utc_aware
 
 if TYPE_CHECKING:
@@ -77,11 +85,13 @@ class TargetResult:
     """What grandfathering did for one target. `unidentified`: running
     services the ledger records as not yet identified; `skipped`: service
     -> why it was not recorded; `warnings`: entries that disagree with what
-    runs, left as they are."""
+    runs, left as they are; `unconfirmed`: service -> why the registry did
+    not confirm its repo digest (Caddy, on the containerd store)."""
     changed: bool = False
     unidentified: list[str] = field(default_factory=list)
     skipped: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    unconfirmed: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -92,6 +102,10 @@ class Grandfathered:
     def changed(self) -> list[str]:
         """The targets whose ledger was written."""
         return sorted(t for t, r in self.targets.items() if r.changed)
+
+    @property
+    def unconfirmed(self) -> dict[str, dict[str, str]]:
+        return {t: r.unconfirmed for t, r in sorted(self.targets.items()) if r.unconfirmed}
 
     @property
     def unidentified(self) -> dict[str, list[str]]:
@@ -154,9 +168,9 @@ def _record(paths: BoxPaths, target: str, now: datetime) -> TargetResult:
     def change(ledger: Ledger) -> Ledger:
         services = dict(ledger.services)
         result.warnings.clear()
+        result.unconfirmed.clear()
         for service, r in sorted(running.items()):
-            entry = _updated(target, service, ledger.services.get(service), r, now,
-                             result.warnings)
+            entry = _updated(target, service, ledger.services.get(service), r, now, result)
             if entry is not None:
                 services[service] = entry
         result.unidentified = sorted(s for s in running if services[s].approved is None)
@@ -173,32 +187,42 @@ def _record(paths: BoxPaths, target: str, now: datetime) -> TargetResult:
 
 
 def _updated(target: str, service: str, entry: Entry | None, r: _Running, now: datetime,
-             warnings: list[str]) -> Entry | None:
-    """The entry to write for a running service, or None to leave it."""
-    digest, how = _identify(r)
-    if entry is None:
-        return _fresh(None, r, digest, how, now)
-    a = entry.approved
-    if a is not None and a.how == "grandfather":
-        same = a.digest == digest and entry.image_id == r.image_id and entry.ref == r.ref
-        return None if same else _fresh(entry, r, digest, how, now)
+             result: TargetResult) -> Entry | None:
+    """The entry to write for a running service, or None to leave it. Only
+    a service grandfathering may write is asked of the registry (Caddy):
+    one still on the image it was grandfathered on is left as it is, so a
+    later install whose probe fails does not take its approval away."""
+    a = entry.approved if entry is not None else None
+    ours = entry is None or (a is not None and a.how == "grandfather")
+    if ours and entry is not None and entry.image_id == r.image_id and entry.ref == r.ref:
+        return None
+    probe = probe_digest if target == CADDY and ours else None
+    digest, how, unconfirmed = _identify(r, probe)
+    if unconfirmed is not None:
+        result.unconfirmed[service] = unconfirmed
+    if ours:
+        return _fresh(entry, r, digest, how, now)
     if a is not None and ((digest is not None and digest != a.digest)
                           or (entry.image_id is not None and entry.image_id != r.image_id)):
-        warnings.append(f"{target}/{service} runs {digest or r.image_id}, but its ledger "
-                        f"approves {a.digest} (how={a.how}); left as it is: the next "
-                        f"start runs the approved digest")
+        result.warnings.append(f"{target}/{service} runs {digest or r.image_id}, but its "
+                               f"ledger approves {a.digest} (how={a.how}); left as it is: "
+                               f"the next start runs the approved digest")
     return None
 
 
-def _identify(r: _Running) -> tuple[str | None, How]:
-    """(the registry digest the service runs, or None; how it is known)."""
+def _identify(r: _Running, probe: Probe | None) -> tuple[str | None, How, str | None]:
+    """(the registry digest the service runs, or None; how it is known; why
+    the registry did not confirm it, when `probe` was asked and did not)."""
     name = parse_image_ref(r.ref)
     if name.digest is not None:
-        return name.digest, "compose"
+        return name.digest, "compose", None
     try:
-        return registry_identified(name.repository, r.repo_digests, probe=None), "grandfather"
+        return (registry_identified(name.repository, r.repo_digests, probe=probe),
+                "grandfather", None)
     except ValueError:  # several digests and nothing to choose: not guessed
-        return None, "grandfather"
+        return None, "grandfather", None
+    except Unconfirmed as e:
+        return None, "grandfather", str(e)
 
 
 def _fresh(entry: Entry | None, r: _Running, digest: str | None, how: How,

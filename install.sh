@@ -331,19 +331,25 @@ refresh_caddy() {
 # the upgrade shim it does not (--no-render): the shim's `upgrade --apply`,
 # after the swap, regenerates every overlay with this release's code. A
 # failure is noted, never fatal: the containers run on, and that night's
-# container-update identifies what was not recorded.
+# container-update identifies what was not recorded. On the containerd image
+# store Caddy's digest is confirmed with Docker Hub (the one network read);
+# when it is not (exit 3), that is noted too: the seed approves the floor.
 GRANDFATHER="boxmunge-server _supply-chain-grandfather"
 grandfather_digests() {
-    local venv render=""
+    local venv render="" rc=0
     if [[ "${FROM_UPGRADE_SHIM}" -eq 1 ]]; then render="--no-render"; fi
     # shellcheck disable=SC2086  # render is one flag or nothing
-    if venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \
-        && "${venv}/bin/boxmunge-server" _supply-chain-grandfather ${render}; then
-        return 0
-    fi
-    note_incomplete "the running digests were not all recorded as approved (see above);" \
-        "every container keeps running, and tonight's container-update identifies them." \
-        "To record them now, once the cause is fixed: sudo ${GRANDFATHER}"
+    venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \
+        && "${venv}/bin/boxmunge-server" _supply-chain-grandfather ${render} || rc=$?
+    case "${rc}" in
+        0) ;;
+        3) note_incomplete "Docker Hub did not confirm the digest Caddy runs (see the WARNING" \
+               "above), so Caddy starts on the release floor digest instead; the nightly" \
+               "container-update moves it on from there as for any approved digest." ;;
+        *) note_incomplete "the running digests were not all recorded as approved (see above);" \
+               "every container keeps running, and tonight's container-update identifies them." \
+               "To record them now, once the cause is fixed: sudo ${GRANDFATHER}" ;;
+    esac
 }
 grandfather_digests
 refresh_caddy
