@@ -21,6 +21,11 @@ Per service, in order:
    soaked (cooldown.newest_soaked); else SOAKING until its clears_at, or
    UNCHANGED. A held service (pinned) gets PENDING instead of APPLY.
 
+An approved service whose ledger records no image ID (Caddy as install's
+seed leaves it: the release floor, `how=floor`) is identified on its first
+run: when its container runs the approved digest's local image, that image
+ID is recorded. Nothing is pulled for it.
+
 Every pull is `docker pull <repository>@<digest>` (pull_by_digest): no tag
 ever moves. A dry run plans with `pull=None` and pulls nothing.
 """
@@ -119,12 +124,17 @@ def plan_target(
     probe: Callable[[str], str] = probe_digest,
     pull: Callable[[str], str] | None = pull_by_digest,
     drift: Iterable[DigestDrift] = (),
+    local: Callable[[str], str | None] | None = None,
 ) -> tuple[Ledger, tuple[Step, ...]]:
     """The ledger with tonight's observations and identifications recorded,
     and one Step per running service, by service. When a probe fails the
     ledger is returned unchanged and nothing is pulled. `pull` is None for
-    a dry run: a service not yet identified is then only observed. Raises
-    PullError when an identifying pull fails."""
+    a dry run: a service not yet identified is then only observed. `local`
+    names the local image ID of a `<repository>@<digest>` (None: not
+    here); it defaults to the local image store's answer. Raises PullError
+    when an identifying pull fails, DockerError when the local image store
+    cannot be asked."""
+    local = _local_image_id if local is None else local
     drifted: dict[str, list[DigestDrift]] = {}
     for d in drift:
         drifted.setdefault(d.service, []).append(d)
@@ -153,7 +163,7 @@ def plan_target(
                                   "nothing tonight")
         return ledger, tuple(steps[s] for s in sorted(steps))
     for service, digest in probed.items():
-        entry = entries[service]
+        entry = entries[service] = _image_known(entries[service], running[service], local)
         if entry.approved is None and pull is not None:
             image_id = pull(parse_image_ref(entry.repository).by_digest(digest))
             if image_id == running[service].image_id:
@@ -167,6 +177,22 @@ def plan_target(
                                 hours=hours, held=held, verified=verified)
     out = replace(ledger, services={**ledger.services, **entries})
     return out, tuple(steps[s] for s in sorted(steps))
+
+
+def _local_image_id(ref: str) -> str | None:
+    image = docker_containers.local_image(ref)
+    return None if image is None else image.image_id
+
+
+def _image_known(entry: Entry, run: Running, local: Callable[[str], str | None]) -> Entry:
+    """`entry` with the image ID it runs recorded, when it is approved with
+    none and the container runs the approved digest's local image."""
+    if entry.approved is None or entry.image_id is not None:
+        return entry
+    ref = parse_image_ref(entry.repository).by_digest(entry.approved.digest)
+    if local(ref) != run.image_id:
+        return entry
+    return replace(entry, image_id=run.image_id)
 
 
 def _entry(existing: Entry | None, run: Running) -> Entry | None:
