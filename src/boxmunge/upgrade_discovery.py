@@ -35,6 +35,12 @@ installed fleet-wide.
 
 With ``version_check.enabled: false`` in boxmunge.yml nothing is asked, of
 the service or of GitHub (boxmunge.version_check_optout).
+
+Release candidates (X.Y.Z-rc.N) are never discovered: the service lists
+releases.json, which holds X.Y.Z releases only, and the fallback drops
+GitHub pre-releases and every tag but vX.Y.Z; an offer that is not X.Y.Z
+breaks the contract. A box that runs a pre-release asks nobody and gets an
+error saying how to leave it: auto-update never moves a box off one.
 """
 from __future__ import annotations
 
@@ -142,6 +148,8 @@ def _endpoint_candidate(result: dict[str, Any], mode: str) -> dict[str, Any] | N
     version, url, cls = offer.get("version"), offer.get("url"), offer.get("class")
     if not isinstance(version, str) or not isinstance(url, str):
         raise EndpointContractError(f"'{mode}' lacks a version or url")
+    if not VERSION_RE.fullmatch(version):
+        raise EndpointContractError(f"'{mode}' offers {version[:40]!r}, not an X.Y.Z release")
     if cls not in MODE_CLASSES[mode]:
         raise EndpointContractError(f"'{mode}' offers a release of class {cls!r}")
     return {"version": version, "url": url, "class": cls}
@@ -155,7 +163,7 @@ def _endpoint_blocked(blocked: Any) -> dict[str, Any] | None:
         raise EndpointContractError("'blocked' is not an object")
     version, url, cls = blocked.get("version"), blocked.get("url"), blocked.get("class")
     reason = blocked.get("reason")
-    if not isinstance(version, str) or not VERSION_RE.match(version):
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
         raise EndpointContractError("'blocked' lacks an X.Y.Z version")
     if not isinstance(url, str):
         raise EndpointContractError("'blocked' lacks a url")
@@ -165,7 +173,7 @@ def _endpoint_blocked(blocked: Any) -> dict[str, Any] | None:
         raise EndpointContractError("'blocked' reason must name exactly one cause")
     if "breaking_release" in reason:
         cause = reason["breaking_release"]
-        if not isinstance(cause, str) or not VERSION_RE.match(cause):
+        if not isinstance(cause, str) or not VERSION_RE.fullmatch(cause):
             raise EndpointContractError("'blocked' breaking_release is not X.Y.Z")
     elif "major" in reason:
         if type(reason["major"]) is not int:
@@ -182,7 +190,7 @@ def _endpoint_held(held: Any) -> list[str]:
     versions = []
     for entry in held:
         if (not isinstance(entry, dict) or not isinstance(entry.get("version"), str)
-                or not VERSION_RE.match(entry["version"])
+                or not VERSION_RE.fullmatch(entry["version"])
                 or not isinstance(entry.get("reason"), str)):
             raise EndpointContractError("'held' entries need an X.Y.Z version and a reason")
         versions.append(entry["version"])
@@ -285,6 +293,8 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
             f"Not checking for updates: cannot read boxmunge.yml to see whether version "
             f"checks are on ({e}). Fix the file, then run the command again.")}
     current, _ = parse_version_string(read_installed_version(paths))
+    if "-" in current:
+        return {"action": "error", "message": _on_prerelease(current)}
 
     meta: dict[str, Any] = {"source": "endpoint"}
     held: list[str] = []
@@ -326,6 +336,15 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
                 "class": candidate["class"], **meta}
 
     return {"action": "upgrade", **candidate, **meta}
+
+
+def _on_prerelease(current: str) -> str:
+    final = current.partition("-")[0]
+    return (f"Not checking for updates: this box runs the pre-release {current}, and "
+            f"discovery (auto-update included) never moves a box off a pre-release. Upgrade "
+            f"it by name: `upgrade --target {final}` once {final} is out, or another "
+            f"candidate with `upgrade --target X.Y.Z-rc.N`; to go back, the operator runs "
+            f"`sudo /opt/boxmunge/bin/boxmunge-upgrade force-target <release>`.")
 
 
 def _unusable_answer(error: EndpointContractError) -> str:

@@ -1,4 +1,9 @@
-VERSION := $(shell python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+# The release in semver (0.12.0-rc.1), as tags and boxes name it; pyproject.toml
+# holds its PEP 440 form (0.12.0rc1). src/boxmunge/release_version.py maps it.
+VERSION := $(shell python3 -P src/boxmunge/release_version.py pyproject pyproject.toml)
+ifeq ($(VERSION),)
+$(error pyproject.toml's version is not a release (X.Y.Z or X.Y.ZrcN); see the error above)
+endif
 # DIST: where the bundle is built (tests build into a temporary directory,
 # so parallel runs never share a staging tree).
 DIST    ?= dist

@@ -363,6 +363,42 @@
    "refs": []
   },
   {
+   "id": "0.12.0-caddy-gate-and-live-drift",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Caddy waits out the cooldown, and the tiers show digest drift",
+   "change": "The nightly container-update moves Caddy like a project: a new digest of its tag waits out security.cooldown_hours (the host's), is pulled by digest, written to /opt/boxmunge/caddy/compose.override.yml, and Caddy is recreated from it and health-checked, with rollback_to_previous putting the previous approval back. Its first run after the upgrade records the image the release floor's approval runs.\n'status', 'security <project>' and the supply_chain views now check every container (a stopped one too) for digest drift: a service running another image than its approved digest shows untrusted, digest drift. A stopped container's drift is pushed and blocks its target like a running one's, because Docker can start it again from its own image. When Docker cannot be asked, the supply-chain column or block shows ERROR and nothing else changes.",
+   "verify": "After the next nightly run, state/container-updates/caddy.json has last_status no_change or succeeded, and the caddy service in state/supply-chain/ledger/caddy.json has an image_id.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-quarantine-alert-names-skip-cooldown",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "The quarantine alert names a newer image the cooldown holds, and how to start it",
+   "change": "A quarantined project gets no container-update, so a newer image of its registry services (possibly the fix) waits for the operator. The QUARANTINED alert lists each such image and when its cooldown clears, then one way to start them, as the supervisor account: 'sudo boxmunge-server supply-chain skip-cooldown <project> --reason ...' approves them without starting anything, then 'boxmunge security resume <project>' rescans and lifts the quarantine only if they clear it. Pinned services are not listed.\nA quarantined project's scan first renders its overlay again if it does not start the approved digests, so it judges what the lift starts. A stopped project's scan skips a stopped container created from another image reference than 'compose up' starts, which 'up' replaces.",
+   "verify": "In a quarantined project's QUARANTINED alert, a service with a newer digest in its ledger is listed, followed by one 'supply-chain skip-cooldown <project>' command and 'security resume'.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-supply-chain-command",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "The supply-chain command: tiers, pin, unpin, approve, skip-cooldown, accept-drift",
+   "change": "'boxmunge supply-chain [<project>] [--json]' shows each registry service's protection tier, approved digest and soak state, for Caddy and every project. 'supply-chain pin <project> <service> --reason ...' holds a service at its approved digest (a newer one waits as pending), 'supply-chain approve <project> [<service>]' applies a held service's soaked pending digest with backup, health check and rollback, and 'supply-chain unpin' puts it back under the cooldown. These three run as audited jobs, in the deploy shell and as MCP tools (supply_chain, supply_chain_pin, supply_chain_unpin, supply_chain_approve).\n'supply-chain skip-cooldown' and 'supply-chain accept-drift' set aside the cooldown or the drift check, so only the supervisor account runs them: 'sudo boxmunge-server supply-chain skip-cooldown <project> [<service>] --reason ...'. The deploy shell refuses them, and any --host, wherever the options sit; agents cannot run them.",
+   "verify": "Run 'supply-chain' in the deploy shell: each project's services are listed with a tier. 'supply-chain skip-cooldown <project> --reason x' there is refused as operator-only.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
    "id": "0.12.0-base-image-rebuilds",
    "scope": "project",
    "when": "after",

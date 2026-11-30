@@ -378,9 +378,14 @@ def test_repository_notes_files_are_valid():
     assert load_entry_file(files[0]).no_project_action is True
 
 
-def test_module_imports_nothing_from_boxmunge():
-    """scripts/release-lint.py loads this file by path, before any dependency
-    is installed."""
-    source = (REPO / "src" / "boxmunge" / "upgrade_notes.py").read_text()
-    assert "boxmunge" not in "".join(
-        line for line in source.splitlines() if line.startswith(("import ", "from ")))
+def test_module_imports_nothing_from_boxmunge_but_release_version():
+    """scripts/release-lint.py imports this, and release_version, before any
+    dependency is installed: neither (nor the package's __init__) may import
+    anything else from boxmunge."""
+    def imports(name: str) -> list[str]:
+        source = (REPO / "src" / "boxmunge" / name).read_text()
+        return [line for line in source.splitlines() if line.startswith(("import ", "from "))]
+    assert [i for i in imports("upgrade_notes.py") if "boxmunge" in i] == [
+        "from boxmunge.release_version import ReleaseVersionError, final as _final_of"]
+    assert not [i for i in imports("release_version.py") if "boxmunge" in i]
+    assert imports("__init__.py") == []

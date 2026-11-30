@@ -358,6 +358,27 @@ catalog; it is logged and alerted. It never overrides a stale catalog that
 lists a CVE still in the images: deploy a release without it instead.
 Operator only (refused by the deploy shell): --host suppressions, and
 scan --apply-held, which applies quarantines the CVE circuit breaker held.""",
+    "supply-chain": """\
+Usage: boxmunge supply-chain [<project>] [--json]
+       boxmunge supply-chain approve <project> [<service>]
+       boxmunge supply-chain pin <project> <service> --reason <text>
+       boxmunge supply-chain unpin <project> <service>
+       boxmunge supply-chain skip-cooldown <project> [<service>] --reason <text>
+                                           [--digest <sha256:...>]
+       boxmunge supply-chain accept-drift <project> [<service>] --reason <text>
+
+Without a verb: each registry service's protection tier, approved digest and
+soak state, for Caddy and every project or for one project (read-only;
+--json prints the supply_chain.summary / supply_chain.project result).
+pin holds a service at its approved digest: a newer one waits, as pending,
+for approve, which applies it (with backup, health check and rollback) once
+it has soaked; without <service>, every held service's. unpin puts the
+service back under the cooldown. Each runs as a job and is followed to the
+end, like `job run`.
+Operator only (as root, refused by the deploy shell): skip-cooldown applies
+now the digest the cooldown holds (each soaking service's, or the one named;
+--digest: only if it is still that one); accept-drift approves the digest a
+drifted service runs. Both run inline and are recorded with the reason.""",
     "bundle": """\
 Usage: boxmunge bundle <project-dir> [--output PATH] [--validate]
 

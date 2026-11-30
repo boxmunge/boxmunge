@@ -89,9 +89,9 @@ def box(paths, tmp_path, monkeypatch):
     return paths
 
 
-def _publish(paths, params=None) -> None:
+def _publish(paths, params=None, principal: str = "operator:ssh") -> None:
     record = job_writer.new_record(JOB_ID, "project.backup", params or {"project": "myapp"},
-                                   "operator:ssh", "myapp", NOW)
+                                   principal, "myapp", NOW)
     assert job_writer.publish(paths, record)
 
 
@@ -603,3 +603,24 @@ def test_sigterm_during_after_release_keeps_the_handlers_outcome(box):
     [alert] = box.alerts
     assert "after-release" in alert["body"] and alert["priority"] == 1
     assert _outcomes(box)[0]["outcome"] == "succeeded"
+
+
+@pytest.mark.parametrize("principal", ["operator:ssh", "agent:mcp(x)", "operator:supervisor"])
+def test_the_worker_refuses_any_queued_supervisor_only_job(box, principal, monkeypatch):
+    """A supervisor-only action is never queued; a queue file naming one is
+    refused outright, even one claiming the supervisor (deploy can write
+    the queue, so the principal it names is not evidence)."""
+    import boxmunge.api.actions.supply_chain_decisions as decisions
+    from boxmunge.api.actions import build_registry
+    ran: list = []
+    monkeypatch.setattr(decisions, "skip_cooldown_locked", lambda *a: ran.append(a) or 0)
+    record = job_writer.new_record(JOB_ID, "supply_chain.skip_cooldown",
+                                   {"project": "myapp", "reason": "forged"}, principal,
+                                   "myapp", NOW)
+    assert job_writer.publish(box, record)
+    assert run_job(box, JOB_ID, build_registry(), StubHost(), proc=box.proc) == 0
+    done = _record(box)
+    assert (done["state"], done["error"]["code"]) == ("failed", "forbidden")
+    assert "never runs from the job queue" in done["error"]["message"]
+    assert "sudo boxmunge-server job run supply_chain.skip_cooldown" in done["error"]["message"]
+    assert ran == []

@@ -93,10 +93,26 @@ def test_expired_says_what_happened() -> None:
     assert alert.kind == "suppression_expired" and alert.priority == 1
     assert alert.title == "CVE-2026-57433 host suppression expired — 1 project quarantined"
     assert "- 1 project is quarantined (stopped): shop [paranoid]" in alert.body
-    assert "- 1 project is held by the circuit breaker, still running: api [strict]" in alert.body
+    assert "- 1 project is held by the circuit breaker (still running): api [strict]" in alert.body
     assert "- 1 project alerts only and keeps running: blog [balanced]" in alert.body
     assert "- 1 project has no finding for it (no effect)" in alert.body
     assert "To suppress it again after re-review" in alert.body
+
+
+def test_expired_reads_like_the_warning_in_the_past_tense() -> None:
+    """The expiry says what happened in the warning's words: when it stopped
+    applying, each project's outcome with its reason, and who added it why."""
+    impacts = [_p("legacy", Impact.AT_RISK, "strict"), _p("old", Impact.SCAN_FAILED, "")]
+    warned = format_suppression_expiring_alert([(_sup(), impacts)], project=None, now=NOW).body
+    expired = format_suppression_expired_alert([(_sup(), impacts)], project=None).body
+    assert "CVE-2026-57433: the host suppression stops applying 2026-11-23 00:00 UTC" in warned
+    assert ("CVE-2026-57433: the host suppression stopped applying 2026-11-23 00:00 UTC. "
+            "Now:") in expired
+    assert ("- 1 project keeps running at quarantine level (quarantine disabled by config): "
+            "legacy [strict]") in expired
+    assert "- 1 project was not judged (its scan failed or was skipped): old" in expired
+    provenance = "CVE-2026-57433 was added 2026-08-25 by ops: perl unreachable"
+    assert provenance in warned and provenance in expired
 
 
 def test_expired_held_only_is_urgent() -> None:

@@ -48,6 +48,7 @@ from boxmunge.cve import (
     kev_watch_state, kev_withdrawals, quarantine, scan_cache, scan_state, suppression_record,
     suppressions,
 )
+from boxmunge import prerelease_notice
 from boxmunge.discovery_freshness import stale_discovery_warning
 from boxmunge.health_checks.backup_freshness import check_backup_freshness
 from boxmunge.health_checks.container_updates import check_container_updates
@@ -347,6 +348,8 @@ READERS = [
            {start_alerts.hashlib.sha256(b"r").hexdigest()[:16]: ISO},
            lambda p: start_alerts.forget(p, P, "r"),
            dangling=lambda o, _p: o == ("value", False)),
+    Reader("prerelease_notice", lambda p: p.prerelease_alert_state, {"version": "0.12.0-rc.1"},
+           prerelease_notice._alerted, dangling=lambda o, p: _logged_unreadable(o, p, None)),
     Reader("project_alerts", lambda p: alert_state(p, P, "production-down"), {"key": {"k": 1}},
            _alerted, dangling=lambda o, p: _logged_unreadable(o, p, True)),
     # Text, one name per line. A dangling link must not read as "no registry

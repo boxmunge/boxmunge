@@ -25,6 +25,11 @@ plan_bases applies rules 3 and 5 to each build service's tracked `FROM`
 bases (ledger `bases`): what moves there is rebuilt into the installed
 release (supply_chain.rebuild).
 
+An approved service whose ledger records no image ID (Caddy as install's
+seed leaves it: the release floor, `how=floor`) is identified on its first
+run: when its container runs the approved digest's local image, that image
+ID is recorded. Nothing is pulled for it.
+
 Every pull is `docker pull <repository>@<digest>` (pull_by_digest): no tag
 ever moves. A dry run plans with `pull=None` and pulls nothing.
 """
@@ -119,18 +124,27 @@ def pull_by_digest(ref: str) -> str:
     return image.image_id
 
 
+def _local_image_id(ref: str) -> str | None:
+    image = docker_containers.local_image(ref)
+    return None if image is None else image.image_id
+
+
 def plan_target(
     ledger: Ledger, running: Mapping[str, Running], *, now: datetime, hours: int,
     held: Callable[[str], bool], verified: Callable[[str, str], bool],
     probe: Callable[[str], str] = probe_digest,
     pull: Callable[[str], str] | None = pull_by_digest,
     drift: Iterable[DigestDrift] = (),
+    local: Callable[[str], str | None] = _local_image_id,
 ) -> tuple[Ledger, tuple[Step, ...]]:
     """The ledger with tonight's observations and identifications recorded,
     and one Step per running service, by service. When a probe fails the
     ledger is returned unchanged and nothing is pulled. `pull` is None for
-    a dry run: a service not yet identified is then only observed. Raises
-    PullError when an identifying pull fails."""
+    a dry run: a service not yet identified is then only observed. `local`
+    names the local image ID of a `<repository>@<digest>` (None: not
+    here); by default the local image store is asked. Raises PullError
+    when an identifying pull fails, DockerError when the local image store
+    cannot be asked."""
     drifted: dict[str, list[DigestDrift]] = {}
     for d in drift:
         drifted.setdefault(d.service, []).append(d)
@@ -140,7 +154,7 @@ def plan_target(
     for service in sorted(running):
         entry = _entry(ledger.services.get(service), running[service])
         if service in drifted:
-            steps[service] = _drift_step(service, drifted[service])
+            steps[service] = drift_step(service, drifted[service])
         elif entry is None or (entry.approved is not None and entry.approved.how == "compose"):
             digest = entry.approved.digest if entry and entry.approved else \
                 parse_image_ref(running[service].ref).digest
@@ -159,7 +173,7 @@ def plan_target(
                                   "nothing tonight")
         return ledger, tuple(steps[s] for s in sorted(steps))
     for service, digest in probed.items():
-        entry = entries[service]
+        entry = entries[service] = _image_known(entries[service], running[service], local)
         if entry.approved is None and pull is not None:
             image_id = pull(parse_image_ref(entry.repository).by_digest(digest))
             if image_id == running[service].image_id:
@@ -213,6 +227,17 @@ def plan_bases(
     return replace(ledger, bases=bases), tuple(steps)
 
 
+def _image_known(entry: Entry, run: Running, local: Callable[[str], str | None]) -> Entry:
+    """`entry` with the image ID it runs recorded, when it is approved with
+    none and the container runs the approved digest's local image."""
+    if entry.approved is None or entry.image_id is not None:
+        return entry
+    ref = parse_image_ref(entry.repository).by_digest(entry.approved.digest)
+    if local(ref) != run.image_id:
+        return entry
+    return replace(entry, image_id=run.image_id)
+
+
 def _entry(existing: Entry | None, run: Running) -> Entry | None:
     """The ledger entry the gate judges, or None when compose.yml names a
     digest. A service not yet identified whose compose tag changed starts
@@ -232,6 +257,22 @@ def _fresh(run: Running, repository: str) -> Entry:
                  seen=(), last_failed=None, verified=None)
 
 
+def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
+                verified: Callable[[str], bool]) -> tuple[str, How, str] | None:
+    """The digest an unheld service moves to, why it may (`how`) and a
+    note; None when none may. `probed` is the digest its tag names now,
+    already observed in `entry`. The gate and `supply-chain approve` (a
+    held service's pending digest) both judge by this."""
+    if is_candidate(entry, probed):
+        if hours == 0:
+            return probed, "cooldown", "the cooldown is off (cooldown_hours: 0)"
+        if verified(probed):
+            return probed, "verified", "its publisher's signature verified"
+    if (done := newest_soaked(entry, now, hours)) is not None:
+        return done.digest, "cooldown", f"first seen {to_z(done.first_seen)}, soaked {hours}h"
+    return None
+
+
 def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetime,
            hours: int, held: Callable[[str], bool],
            verified: Callable[[str, str], bool]) -> Step:
@@ -240,15 +281,8 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
     if digest == approved:
         return Step(service, StepKind.UNCHANGED, digest, None, None,
                     f"{entry.ref} still names the approved digest")
-    pick: tuple[str, How, str] | None = None
-    if is_candidate(entry, digest):
-        if hours == 0:
-            pick = (digest, "cooldown", "the cooldown is off (cooldown_hours: 0)")
-        elif verified(service, digest):
-            pick = (digest, "verified", "its publisher's signature verified")
-    if pick is None and (done := newest_soaked(entry, now, hours)) is not None:
-        pick = (done.digest, "cooldown", f"first seen {to_z(done.first_seen)}, soaked "
-                                         f"{hours}h")
+    pick = pick_digest(entry, digest, now=now, hours=hours,
+                       verified=lambda d: verified(service, d))
     if pick is not None:
         if held(service):
             return Step(service, StepKind.PENDING, pick[0], None, None,
@@ -266,7 +300,9 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
                 f"{note}{entry.ref} names {digest}, not applied: {why}")
 
 
-def _drift_step(service: str, drifts: list[DigestDrift]) -> Step:
+def drift_step(service: str, drifts: list[DigestDrift]) -> Step:
+    """The DRIFT step of `service` (its drifted containers). Its detail is
+    the line the drift push shows and the target state records."""
     d = drifts[0]
     store = d.approved_image_id or "not in the local image store"
     text = "; ".join(f"container {x.container} runs {x.running_image_id}" for x in drifts)

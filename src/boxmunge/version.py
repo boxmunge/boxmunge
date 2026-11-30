@@ -2,7 +2,10 @@
 """Git-aware version tracking for boxmunge.
 
 Version string format: <semver>+<commit-hash>
-Example: 0.2.0+abc1234
+Example: 0.2.0+abc1234, or 0.12.0-rc.1+abc1234 for a release candidate
+
+Semver, never PEP 440: the package metadata says 0.12.0rc1, and the upgrade
+shim refuses that in config/version (boxmunge.release_version maps it).
 
 Semver drives migration decisions. Commit hash provides traceability.
 """
@@ -50,12 +53,15 @@ def write_installed_version(
 
 
 def get_build_version() -> str:
-    """Get version from package metadata + git commit if available."""
+    """Get version from package metadata (as semver) + git commit if available.
+    Raises ReleaseVersionError when the metadata is not a release's version."""
     from importlib.metadata import version, PackageNotFoundError
     import subprocess
 
+    from boxmunge.release_version import from_pep440
+
     try:
-        semver = version("boxmunge-server")
+        semver = from_pep440(version("boxmunge-server"))
     except PackageNotFoundError:
         semver = FALLBACK_VERSION
 

@@ -138,7 +138,7 @@ def _assert_file_lists_include_the_overlay(paths: BoxPaths) -> None:
     from boxmunge.commands import (
         quarantine_lift, restore, resume_cmd, security_scan_inputs, upgrade_steps,
     )
-    from boxmunge.container_update_targets import _build_project_target
+    from boxmunge.container_update_targets import build_project_target
     from boxmunge.userns import bringup
     project_dir = paths.project_dir(NAME)
     project_dir.mkdir(parents=True)
@@ -147,7 +147,7 @@ def _assert_file_lists_include_the_overlay(paths: BoxPaths) -> None:
     with patch("boxmunge.container_update_targets.classify"), \
             patch("boxmunge.container_update_targets.load_manifest",
                   return_value={"project": NAME}):
-        target = _build_project_target(paths, _CONFIG, project_dir)
+        target = build_project_target(paths, _CONFIG, project_dir)
     lists = {
         "backup_offline.PROD_FILES": backup_offline.PROD_FILES,
         "production_stopped.PROD_FILES": production_stopped.PROD_FILES,
@@ -184,13 +184,13 @@ def started(paths: BoxPaths):
 
 def _container_update(paths: BoxPaths) -> None:
     from boxmunge.container_update_apply import recreate
-    from boxmunge.container_update_targets import _build_project_target
+    from boxmunge.container_update_targets import build_project_target
     paths.project_dir(NAME).mkdir(parents=True, exist_ok=True)
     paths.project_compose_override(NAME).write_text("services: {}\n")
     with patch("boxmunge.container_update_targets.classify"), \
             patch("boxmunge.container_update_targets.load_manifest",
                   return_value={"project": NAME}):
-        target = _build_project_target(paths, _CONFIG, paths.project_dir(NAME))
+        target = build_project_target(paths, _CONFIG, paths.project_dir(NAME))
     recreate(paths, SimpleNamespace(is_caddy=False, name=NAME,
                                      compose_files=target.compose_files))
 

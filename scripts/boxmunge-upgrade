@@ -63,6 +63,7 @@ JOBS_GATE_FILE="$JOBS_DIR/gate.lock"
 INTERRUPTED_FILE="$UPGRADE_ROOT_DIR/interrupted.json"
 PIP_FAILURES_FILE="$UPGRADE_ROOT_DIR/pip-failures.json"
 COSIGN_FAILURES_FILE="$UPGRADE_ROOT_DIR/cosign-failures.json"
+DOWNLOAD_FAILURES_FILE="$UPGRADE_ROOT_DIR/download-failures.json"
 # Written by install.sh; see system_upgrade in system.sh.
 INSTALLER_HASH_FILE="$UPGRADE_ROOT_DIR/installer.sha256"
 # The last release whose bundle has no requirements-mcp.txt. Every install
@@ -187,7 +188,7 @@ upgrade_to() {
 
     local prev_slot from_version standby
     prev_slot="$ACTIVE_SLOT"
-    # The fleet service wants the bare X.Y.Z.
+    # Full semver; report_failure sends a pre-release as unknown.
     from_version="$(slot_version "$ACTIVE_SLOT")"
     from_version="${from_version:-unknown}"
     standby="$(standby_slot)"
@@ -220,6 +221,14 @@ upgrade_to() {
     if ! fetch_release "$version" "$tmp_download"; then
         [[ "$FETCH_STEP" != bundle_extract ]] || extract_failed "$version" "$FETCH_ERROR"
         [[ "$FETCH_STEP" != cosign_verify ]] || cosign_verify_failed "$version" "$from_version"
+        case "$FETCH_STEP" in
+            bundle_download|checksum_download) download_failed "$version" ;;
+            # The bundle and SHA256SUMS are there, the signature is not: the
+            # release exists and is defective, so it counts as a refusal.
+            signature_download|certificate_download)
+                COSIGN_REASON="$FETCH_ERROR"
+                cosign_verify_failed "$version" "$from_version" ;;
+        esac
         preflight_fail "$version" "$from_version" "preflight_failed: $FETCH_STEP" "$FETCH_ERROR"
     fi
 
@@ -426,14 +435,14 @@ print("\x1f".join(words), message or "(no message given)", sep="\n")')" \
 # (sudo's `target *` would otherwise let extra words through).
 cmd_target() {
     [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade target <version>"
-    require_semver "$1" "requested version"
+    require_release "$1" "requested version"
     log "Targeted upgrade: $1"
     upgrade_to "$1" target
 }
 
 cmd_force_target() {
     [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade force-target <version>"
-    require_semver "$1" "requested version"
+    require_release "$1" "requested version"
     log "Operator-forced upgrade: $1"
     upgrade_to "$1" force
 }

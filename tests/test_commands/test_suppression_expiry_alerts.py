@@ -239,7 +239,7 @@ def test_expiry_held_by_the_breaker(box):
     assert set(read_held(paths)) == {"shop", "wiki"}
     [(title, body, priority)] = _sent(pushover, "host suppression expired")
     assert title.endswith("— 2 projects quarantine held by the breaker") and priority == 1
-    assert ("- 2 projects are held by the circuit breaker, still running: "
+    assert ("- 2 projects are held by the circuit breaker (still running): "
             "shop [paranoid], wiki [paranoid]") in body
 
 
@@ -307,7 +307,7 @@ def test_expiry_survives_an_enforcement_error_after_recording(box):
     assert cmd_security_scan(["shop"], paths) == 1
     [(title, body, priority)] = _sent(pushover, "project suppression expired")
     assert title.endswith("— not judged (scan failed)") and priority == 1
-    assert "was not judged: its scan failed or was skipped" in body
+    assert "was not judged (its scan failed or was skipped)" in body
 
 
 def test_expiry_survives_trivy_going_missing_mid_run(box, monkeypatch):

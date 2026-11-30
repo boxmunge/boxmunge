@@ -94,6 +94,9 @@ These operations are safe to run without human confirmation:
 | Resume a paused project (on its approved digests) | `resume <project> --yes` (it asks first; without a terminal it needs `--yes`) |
 | Restart a project the health monitor stopped (same build) | `recover <project> --yes` (it asks first; without a terminal it needs `--yes`) |
 | Show effective container security posture | `security <project> [--json]` |
+| Each service's protection tier, approved digest and soak state | `supply-chain [<project>] [--json]` |
+| Hold a registry service at its digest / release it | `supply-chain pin <project> <service> --reason "..."` / `supply-chain unpin <project> <service>` |
+| Apply a pinned service's soaked pending digest | `supply-chain approve <project> [<service>]` |
 | Audit overall platform health | `health` |
 | Show server boxmunge version | `version` |
 | See what is running in the background (jobs) | `jobs --running` (one job: `job show <id> --events`) |
@@ -109,7 +112,7 @@ actions in the background. Before changing a project, check `jobs --running`: a 
 project's lock makes your command fail with "Another operation is in progress"; wait for the job to
 finish rather than retrying in a loop.
 
-Several commands accept a `--json` flag for machine-readable output, useful when an agent needs to parse rather than render: `check --json`, `validate --json`, `inbox --json`, `project-list --json`, plus `status --json`, `doctor --json`, `health --json`, `self-test --json`, `security [<project>] --json`, `jobs --json`, `job show <id> --json`, and `log --json`.
+Several commands accept a `--json` flag for machine-readable output, useful when an agent needs to parse rather than render: `check --json`, `validate --json`, `inbox --json`, `project-list --json`, plus `status --json`, `doctor --json`, `health --json`, `self-test --json`, `security [<project>] --json`, `supply-chain [<project>] --json`, `jobs --json`, `job show <id> --json`, and `log --json`.
 
 ### Deploying a project (standard workflow)
 
@@ -181,8 +184,10 @@ The restricted shell does not allow:
 - Accessing documentation files directly (use `agent-help <topic>` instead)
 - Any command that is not a boxmunge subcommand
 - The operator-only commands and forms: `container-update`, `install-txn`,
-  host-scope suppressions (`security suppress --host`, `security unsuppress --host`) and
-  `security scan --apply-held`
+  host-scope suppressions (`security suppress --host`, `security unsuppress --host`),
+  `security scan --apply-held`, and `supply-chain skip-cooldown` and
+  `supply-chain accept-drift` (they set aside the cooldown or the drift check; never ask for
+  them as a shortcut, report what the view or alert says and let the operator decide)
 
 If a task requires any of the above, it requires the **supervisor** user. Note this in your response and let the human operator handle it.
 

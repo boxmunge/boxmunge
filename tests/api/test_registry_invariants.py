@@ -35,7 +35,9 @@ RELEASE_ACTIONS = {
 }
 RUNTIME_ACTIONS = {"project.pause", "project.resume", "project.backup", "project.restore",
                    "project.certs_retry"}
-GOVERN_JOBS = {"project.recover", "project.abandon_install"}
+DECISION_ACTIONS = {"supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"}
+GOVERN_DECISIONS = {"supply_chain.skip_cooldown", "supply_chain.accept_drift"}
+GOVERN_JOBS = {"project.recover", "project.abandon_install"} | GOVERN_DECISIONS
 
 
 def _subschemas(schema: dict, path: str = "$"):
@@ -48,7 +50,7 @@ def _subschemas(schema: dict, path: str = "$"):
 
 def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
-        PHASE_A_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | GOVERN_JOBS)
+        PHASE_A_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS)
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
     assert {a.name for a in observe} == PHASE_A_ACTIONS
     assert not any(a.job or a.locks for a in observe)
@@ -58,7 +60,7 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     """The job worker takes the project lock for the handler, which never
     takes it; the action names the command the operator runs instead."""
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
-    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS
+    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
     assert {a.name for a in govern} == GOVERN_JOBS
     for action in operate + govern:

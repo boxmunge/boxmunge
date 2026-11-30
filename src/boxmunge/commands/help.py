@@ -90,6 +90,13 @@ Container security & CVE policy:
   security scan --apply-held      Apply quarantines the circuit breaker held (operator)
   security kev-watch              Rescan projects hit by a newly listed exploited CVE (operator)
 
+Supply chain (image digests, the cooldown and decisions):
+  supply-chain [project]  Each service's protection tier, approved digest and
+                          soak state (--json)
+  supply-chain pin <p> <svc>  Hold a service at its approved digest (--reason)
+  supply-chain unpin <p> <svc>  Release a pin: back under the cooldown
+  supply-chain approve <p> [svc]  Apply a held service's soaked digest
+
 Platform updates:
   upgrade                 Upgrade boxmunge platform from latest release
   upgrade --target VER    Upgrade to a specific version, never older (e.g. 0.3.5;
@@ -110,6 +117,11 @@ Operator only (as root, not in the deploy shell):
                           release's rules (--json: the upgrade check's contract)
   container-update        Pull and recreate Caddy and project image: containers
   install-txn <p> --drop  Drop a stale install record
+  supply-chain skip-cooldown <p> [svc]
+                          Apply now the digest the cooldown holds (--reason,
+                          --digest)
+  supply-chain accept-drift <p> [svc]
+                          Approve the digest a drifted service runs (--reason)
   project-forget <p>      Drop a registry entry whose project directory is gone
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)

@@ -28,6 +28,14 @@ require_slot() {  # require_slot <value> <where>
         || die_logged "Invalid slot '$(printable "$1")' in $2 (expected a or b); refusing to continue"
 }
 
+# require_release <value> <where>: a version to fetch and install, which the
+# signing identity binds: X.Y.Z or X.Y.Z-rc.N (RELEASE_RE, release.sh).
+# Anything else is refused here, before a download that could only fail.
+require_release() {
+    [[ "$1" =~ $RELEASE_RE ]] \
+        || die "Invalid version '$(printable "$1")' in $2 (expected a release like 0.12.0, or a release candidate like 0.12.0-rc.1)"
+}
+
 require_semver() {  # require_semver <value> <where>
     [[ "$1" =~ $SEMVER_RE ]] \
         || die_logged "Invalid version '$(printable "$1")' in $2 (expected semver like 0.3.5 or 0.3.5-rc.1)"
@@ -200,6 +208,60 @@ interruptions() { failure_count "$INTERRUPTED_FILE" "$@"; }
 pip_failures() { failure_count "$PIP_FAILURES_FILE" "$@"; }
 cosign_failures() { failure_count "$COSIGN_FAILURES_FILE" "$@"; }
 
+# download_failures <version> record|clear: failed downloads of a release's
+# bundle or SHA256SUMS (download_failed), never blocklisted, so only the alert
+# is throttled: record counts one and prints "<count> <hours failing> <alert>"
+# (alert 1 on the first failure, then at most once a day per version); clear
+# forgets the version. Entries with no failure for DOWNLOAD_FAILURES_KEEP_DAYS
+# are pruned on every call. Root-only, like failure_count's files.
+DOWNLOAD_FAILURES_KEEP_DAYS=30
+download_failures() {
+    refuse_symlink "$UPGRADE_ROOT_DIR"
+    refuse_symlink "$DOWNLOAD_FAILURES_FILE"
+    [[ -d "$UPGRADE_ROOT_DIR" ]] || mkdir -m 0700 "$UPGRADE_ROOT_DIR"
+    BM_VERSION="$1" BM_ACTION="$2" BM_FILE="$DOWNLOAD_FAILURES_FILE" BM_SEMVER_RE="$SEMVER_RE" \
+        BM_KEEP_DAYS="$DOWNLOAD_FAILURES_KEEP_DAYS" python3 - <<'PYDL' \
+        || die "$DOWNLOAD_FAILURES_FILE is malformed; inspect it and repair or remove it"
+import json, os, re, sys, tempfile, time
+path, version, action = os.environ["BM_FILE"], os.environ["BM_VERSION"], os.environ["BM_ACTION"]
+now, day = int(time.time()), 86400
+entries = {}
+if os.path.exists(path):
+    with open(path) as f:
+        entries = json.load(f)
+pattern = re.compile(os.environ["BM_SEMVER_RE"])
+fields = {"count", "since", "last", "alerted"}
+if not isinstance(entries, dict) or not all(
+        isinstance(k, str) and pattern.fullmatch(k) and isinstance(v, dict) and set(v) == fields
+        and all(type(v[x]) is int for x in fields) for k, v in entries.items()):
+    sys.exit(f"{os.path.basename(path)} is not an object of semver version -> {sorted(fields)}")
+entries = {k: v for k, v in entries.items()
+           if now - v["last"] < int(os.environ["BM_KEEP_DAYS"]) * day}
+if action == "clear":
+    entries.pop(version, None)
+elif action == "record":
+    e = entries.setdefault(version, {"count": 0, "since": now, "last": now, "alerted": 0})
+    e["count"] += 1
+    e["last"] = now
+    alert = e["alerted"] == 0 or now - e["alerted"] >= day
+    if alert:
+        e["alerted"] = now
+    print(e["count"], (now - e["since"]) // 3600, int(alert))
+else:
+    sys.exit(f"download_failures: unknown action {action!r}")
+directory = os.path.dirname(path)
+fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(path)}.")
+with os.fdopen(fd, "w") as f:
+    json.dump(entries, f)
+    f.flush()
+    os.fsync(f.fileno())
+os.replace(tmp, path)
+dir_fd = os.open(directory, os.O_RDONLY)
+os.fsync(dir_fd)
+os.close(dir_fd)
+PYDL
+}
+
 # failure_count <file> <version> [<count>]: the counts behind the above. Kept
 # in a root-only directory, not deploy-writable upgrade-state/, so deploy
 # cannot wedge recovery with a malformed file. Written by fsync + rename +
@@ -272,11 +334,16 @@ installed_version() {
 
 # check_policy <version> <mode>: mode is run (timer), target (deploy) or
 # force (operator). Only force may install a blocklisted or older version,
-# and no mode a release from before the hash-pinned MCP requirements. That
-# refusal is about this shim, not the release, so it is never blocklisted.
+# no mode a release from before the hash-pinned MCP requirements, and run
+# never a pre-release (a release candidate is installed by name only).
+# Those refusals are about this shim, not the release, so they are never
+# blocklisted.
 check_policy() {
     local version="$1" mode="$2" installed operator_hint
-    require_semver "$version" "requested version"
+    require_release "$version" "requested version"
+    if [[ "$mode" == "run" && "$version" == *-* ]]; then
+        die_logged "Refusing to install the pre-release $version automatically: discovery never offers one, and auto-update installs releases only. To try it, run: upgrade --target $version"
+    fi
     if ! semver_lt "$LAST_RELEASE_WITHOUT_MCP_LOCK" "$version"; then
         die "Bundle $version predates the hash-pinned requirements-mcp.txt every install needs; force-target cannot go below the first release after $LAST_RELEASE_WITHOUT_MCP_LOCK"
     fi

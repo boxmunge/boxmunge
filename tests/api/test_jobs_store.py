@@ -315,6 +315,22 @@ def test_a_publish_cut_short_is_reported_as_such_not_as_removable(paths) -> None
     assert "publish was cut short" in unreadable["problem"]
 
 
+def test_a_temp_reached_through_a_linked_jobs_dir_is_no_cut_short_publish(
+        paths, tmp_path) -> None:
+    """jobs/ is listed without following a link: with jobs/ swapped for a
+    link, the record's second link is a foreign one, refused as such."""
+    elsewhere = tmp_path / "elsewhere"
+    queue = elsewhere / "queue"
+    queue.mkdir(parents=True)
+    paths.state.mkdir(parents=True, exist_ok=True)
+    paths.jobs_dir.symlink_to(elsewhere)
+    _write(paths.jobs_queue, _record(1))
+    os.link(queue / f"{_id(1)}.json", elsewhere / f".{_id(1)}.abc123.tmp")
+    with pytest.raises(StateError) as raised:
+        JobStore(paths, result_schemas=registry_results).get(_id(1))
+    assert "publish was cut short" not in str(raised.value)
+
+
 def test_a_record_with_a_foreign_second_link_is_still_refused(paths, tmp_path) -> None:
     _write(paths.jobs_queue, _record(1))
     os.link(paths.jobs_queue / f"{_id(1)}.json", tmp_path / "elsewhere")

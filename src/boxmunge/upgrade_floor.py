@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from boxmunge.release_version import semver_precedence
 from boxmunge.version import get_build_version, parse_version_string
 
 if TYPE_CHECKING:
@@ -64,13 +65,16 @@ def package_version_refusal() -> str:
             f"installed over one: {FLOOR_RULE}\n  {_after_the_bridge(new)}")
 
 
-def _numbers(core: str) -> tuple[int, ...]:
-    return tuple(int(number) for number in core.split("."))
+def at_or_above_floor(release: str) -> bool:
+    """Semver precedence against the floor: a pre-release of the floor
+    release (X.Y.Z-rc.N) comes before it, so it is below the floor."""
+    return semver_precedence(release) >= semver_precedence(UPGRADE_FLOOR)
 
 
 def require_upgrade_floor(paths: BoxPaths, new_version: str) -> None:
     """Raise BelowUpgradeFloor unless the box records a release at or above
-    the floor (pre-release and build are not compared). A missing or
+    the floor, by semver precedence (a pre-release of the floor release is
+    below it; the build is not compared). A missing or
     unreadable record is refused too: guessing would run this release's
     upgrade over state it may no longer understand."""
     record = paths.version_file
@@ -88,7 +92,7 @@ def require_upgrade_floor(paths: BoxPaths, new_version: str) -> None:
             f"{BRIDGE_RELEASE}+abc1234`, write {BRIDGE_RELEASE}). Then clear the "
             f"blocklist entry this refusal leaves, and upgrade again: "
             f"{SHIM} clear-blocklist {new}")
-    if _numbers(held["core"].decode()) >= _numbers(UPGRADE_FLOOR):
+    if at_or_above_floor(held["release"].decode()):
         return
     installed = held["release"].decode()
     raise BelowUpgradeFloor(

@@ -103,7 +103,8 @@ def derive(service: str, entry: Entry | None, *, build: bool, patched: bool, hou
 def _tier(entry: Entry | None, *, hours: int, held: bool, updates_enabled: bool,
           drift: bool) -> tuple[Tier, str]:
     if drift:
-        return Tier.UNTRUSTED, "digest drift: the image running is not the approved digest"
+        return Tier.UNTRUSTED, ("digest drift: a container of this service (running or "
+                                "stopped) is on another image than the approved digest")
     if entry is None:
         return Tier.UNTRUSTED, NOT_IDENTIFIED
     if entry.approved is None:

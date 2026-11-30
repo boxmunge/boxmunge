@@ -179,6 +179,9 @@ def remove_decision(paths: BoxPaths, project: str | None, id: str) -> Decision:
 
 
 def pinned_services(paths: BoxPaths, project: str) -> frozenset[str]:
+    """The project's held services. A pin's `digest` is informational: the
+    digest approved when the pin was made. What a held service runs is its
+    ledger approval (an approve moves it, and the pin stays)."""
     return frozenset(d.service for d in read_decisions(paths, project)
                      if d.kind == "pin" and d.service is not None)
 

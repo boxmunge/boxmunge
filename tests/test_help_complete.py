@@ -86,11 +86,18 @@ def test_help_lists_every_registered_command() -> None:
 
 
 def test_operator_section_is_exactly_what_the_deploy_shell_refuses() -> None:
-    operator = {cmd for title, cmd, _ in _command_entries()
-                if title == OPERATOR_SECTION and cmd != SHIM}
+    """Every command the shell refuses, and forms of allowed commands only
+    if the shell refuses that form (operator_only_reason)."""
+    entries = [(cmd, entry) for title, cmd, entry in _command_entries()
+               if title == OPERATOR_SECTION and cmd != SHIM]
+    operator = {cmd for cmd, _ in entries if cmd not in shell.ALLOWED_COMMANDS}
     expected = (set(cli.COMMANDS) - shell.ALLOWED_COMMANDS
                 - _internal() - NOT_A_COMMAND - VIA_SHIM)
     assert operator == expected
+    for cmd, entry in entries:
+        if cmd in shell.ALLOWED_COMMANDS:
+            form = [w for w in entry[0].split()[1:] if re.fullmatch(r"[a-z][a-z-]*", w)][:1]
+            assert form and shell.operator_only_reason(cmd, form), entry[0]
 
 
 def test_commands_outside_the_operator_section_run_in_the_deploy_shell() -> None:

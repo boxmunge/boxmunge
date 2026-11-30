@@ -152,6 +152,20 @@ def same_repository(a: str, b: str) -> bool:
     return parse_image_ref(a).repository == parse_image_ref(b).repository
 
 
+def recorded_digests(repository: str, repo_digests: Iterable[str]) -> set[str]:
+    """Every digest `repo_digests` (LocalImage.repo_digests entries) records
+    for `repository`. Docker writes a Docker Hub entry in its familiar form
+    (`postgres@sha256:...`), so entries are compared parsed, never as
+    strings. Platform entries are skipped; a malformed entry, or a
+    `repository` that is a reference, raises ValueError."""
+    wanted = parse_image_ref(repository)
+    if wanted.tag is not None or wanted.digest is not None:
+        raise ValueError(f"{repository!r} is a reference, not a repository")
+    return {name.digest for name in
+            (parse_image_ref(entry) for entry in repo_digests if not is_platform_image(entry))
+            if name.repository == wanted.repository}
+
+
 def repo_digest_for(repository: str, repo_digests: Iterable[str], *,
                     approved: str | None = None,
                     preferred: frozenset[str] = frozenset()) -> str | None:
@@ -165,12 +179,7 @@ def repo_digest_for(repository: str, repo_digests: Iterable[str], *,
     ambiguous and raises ValueError naming every candidate, never picking
     one. Platform entries (`boxmunge.invalid/...`) are skipped; any other
     malformed entry raises ValueError."""
-    wanted = parse_image_ref(repository)
-    if wanted.tag is not None or wanted.digest is not None:
-        raise ValueError(f"{repository!r} is a reference, not a repository")
-    found = {name.digest for name in
-             (parse_image_ref(entry) for entry in repo_digests if not is_platform_image(entry))
-             if name.repository == wanted.repository}
+    found = recorded_digests(repository, repo_digests)
     if len(found) <= 1:
         return found.pop() if found else None
     if approved is not None and approved in found:
@@ -178,6 +187,6 @@ def repo_digest_for(repository: str, repo_digests: Iterable[str], *,
     chosen = found & preferred
     if len(chosen) == 1:
         return chosen.pop()
-    raise ValueError(f"the image records {len(found)} digests for {wanted.repository} "
-                     f"and none is decided by the approved or preferred digest: "
+    raise ValueError(f"the image records {len(found)} digests for "
+                     f"{parse_image_ref(repository).repository} and none is decided by the approved or preferred digest: "
                      f"{', '.join(sorted(found))}")

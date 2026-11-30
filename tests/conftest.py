@@ -193,6 +193,22 @@ class FakeContainers:
             return LocalImage(image_id=self._declared_id(ref), repo_digests=(ref,))
         return None
 
+    def fleet(self):
+        """Stands in for `docker_containers.fleet_containers`: every project's
+        containers above, each image's repo digests including the refs
+        `images` names it by (as a pull by digest records them)."""
+        from dataclasses import replace
+        from boxmunge.docker_containers import FleetContainers
+
+        by_project = {}
+        for project in sorted({*self.by_project, *self.models}):
+            by_project[project] = tuple(
+                replace(c, repo_digests=tuple(dict.fromkeys((*c.repo_digests, *(
+                    ref for ref, image in self.images.items()
+                    if image.image_id == c.image_id and "@" in ref)))))
+                for c in self(project))
+        return FleetContainers({p: cs for p, cs in by_project.items() if cs}, {})
+
     def __call__(self, project_name: str) -> list:
         if project_name in self.by_project:
             return list(self.by_project[project_name])
@@ -211,6 +227,7 @@ def fake_containers(request, monkeypatch) -> FakeContainers:
     fake = FakeContainers()
     if not request.node.get_closest_marker("integration"):
         monkeypatch.setattr("boxmunge.docker_containers.project_containers", fake)
+        monkeypatch.setattr("boxmunge.docker_containers.fleet_containers", fake.fleet)
         monkeypatch.setattr("boxmunge.compose_inventory.running_inventory", fake.inventory)
         monkeypatch.setattr("boxmunge.docker_containers.project_volumes", lambda p: [])
         monkeypatch.setattr("boxmunge.docker_containers.local_image", fake.local_image)
