@@ -544,6 +544,20 @@ none, and the plan says its images are read from the box's local image store, as
   one its local image records after the deploy pulled the images that were missing. A redeploy
   pulls only missing images (`--policy missing`), so it never fetches a tag that moved: that is
   the nightly container update's job, under the cooldown.
+- A registry service whose compose ref (and so its repository) is the one its ledger entry
+  records keeps its approved digest when the box has that image: the nightly container update
+  pulls the approved digest by digest and leaves the tag where the deploy found it, so a
+  redeploy (or a deploy that changed something else) must not run the tag's older image again.
+  The deploy prints, per service, `keeps the approved sha256:...` or `resolved from the tag
+  <ref>` with the reason (no approved digest yet, the ref changed, or a WARNING that the approved
+  image is not in the local image store, in which case it runs and approves what the tag names).
+  A deploy moves a service to another digest when its compose ref changes (a new tag, or a
+  digest written in compose.yml); the nightly update moves it under the cooldown's rules. To run
+  the image a tag names on the box now instead, write its digest in compose.yml
+  (`image: <ref>@sha256:...`, from `docker image inspect <ref>`) and deploy. This applies to a
+  `prod-deploy` and a `stage`, which resolve their digests; a `promote` or `rollback` runs the
+  digests it recorded. On the containerd image store, a kept image must be the one the ledger
+  recorded; any other is confirmed with the registry, as below.
 - An image with no registry digest for its repository (loaded with `docker load`, or built on
   the box under a registry name) cannot be identified, so the deploy is refused before anything
   starts. Run `docker pull <image>`, then the deploy again. On Docker's containerd image store

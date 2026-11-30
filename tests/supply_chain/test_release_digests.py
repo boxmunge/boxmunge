@@ -317,6 +317,73 @@ def test_untracked_bases_are_recorded_and_a_local_base_keeps_its_entry(paths) ->
     assert ledger.untracked == {"web": (local, arg)}
 
 
+NG = "docker.io/library/nginx"
+NIGHTLY = Ledger(P, {"web": Entry("nginx", NG, Approval(_d(2), "cooldown", T0), _d(8), (),
+                                  None, None)}, {})
+
+
+def _note(got: rd.ReleaseDigests, service: str) -> rd.Note:
+    (note,) = [n for n in got.notes if n.service == service]
+    return note
+
+
+def test_an_unchanged_ref_keeps_the_approved_digest_the_nightly_pulled(
+        tmp_path, monkeypatch) -> None:
+    """The nightly pulled _d(2) by digest and approved it; the tag still
+    names the deploy-time _d(1). The release runs _d(2), probing nothing."""
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"{NG}@{_d(2)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(2))} and got.image_ids == {"web": _d(8)}
+    assert got.kept_refs == {"web": f"{NG}@{_d(2)}"}
+    note = _note(got, "web")
+    assert f"keeps the approved {_d(2)[:19]}" in note.text and not note.warning
+    assert _d(9)[:19] in note.text
+
+
+def test_the_tags_own_image_is_the_approved_one(tmp_path, monkeypatch) -> None:
+    asked = _store(monkeypatch, {"nginx": LocalImage(_d(8), (f"{NG}@{_d(1)}",
+                                                             f"{NG}@{_d(2)}"))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(2))} and asked == ["nginx"]
+    assert "keeps the approved" in _note(got, "web").text
+
+
+def test_a_changed_ref_resolves_from_the_tag(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx:1.27": LocalImage(_d(9), (f"{NG}@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"{NG}@{_d(2)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx:1.27"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(1))} and got.kept_refs == {}
+    note = _note(got, "web")
+    assert "resolved from the tag nginx:1.27" in note.text and "changed from nginx" in note.text
+    assert not note.warning
+
+
+def test_a_missing_approved_image_falls_back_to_the_tag_and_says_so(
+        tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(1))} and got.kept_refs == {}
+    note = _note(got, "web")
+    assert note.warning and "resolved from the tag nginx" in note.text
+    assert f"the approved {_d(2)[:19]} is not in the local image store" in note.text
+
+
+def test_a_first_release_resolves_from_the_tag(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}})
+    note = _note(got, "web")
+    assert "resolved from the tag nginx" in note.text and not note.warning
+
+
+def test_an_approved_lookup_naming_another_image_is_a_docker_error(
+        tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"{NG}@{_d(3)}",))})
+    with pytest.raises(DockerError, match="does not record"):
+        _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+
+
 # --- the containerd image store (supply_chain.identity) ----------------------
 # Shaped as that store reports a built or loaded image: RepoDigests holds a
 # local index digest under the registry's name. Not run on a real containerd
@@ -383,3 +450,80 @@ def test_containerd_compose_written_digest_needs_no_probe(tmp_path, monkeypatch,
     ref = f"postgres:16@{_d(3)}"
     _store(monkeypatch, {ref: LocalImage(_d(9), (f"{PG}@{_d(3)}",))})
     assert _resolve(tmp_path, {"db": {"image": ref}}).images == {"db": (PG, _d(3))}
+
+
+def test_containerd_a_kept_approved_digest_needs_no_probe(tmp_path, monkeypatch,
+                                                          containerd) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"{NG}@{_d(2)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(2))} and got.kept_refs
+
+
+def test_containerd_the_tag_path_still_probes(tmp_path, monkeypatch, containerd) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"{NG}@{_d(1)}",))})
+    probed: list[str] = []
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY,
+                   probe=lambda ref: probed.append(ref) or _d(1))
+    assert got.images == {"web": (NG, _d(1))} and probed == [f"{NG}@{_d(1)}"]
+
+
+# --- RepoDigests as Docker writes them -------------------------------------
+# Docker writes a Docker Hub image's RepoDigests in its familiar form
+# (`nginx@sha256:...`), and on the classic store the image ID is the config
+# digest, never a repo digest.
+
+def test_familiar_repo_digests_keep_the_tags_own_approved_image(tmp_path, monkeypatch) -> None:
+    asked = _store(monkeypatch, {"nginx": LocalImage(_d(8), (f"nginx@{_d(2)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(2))} and asked == ["nginx"]
+    assert got.kept_refs == {"web": f"{NG}@{_d(2)}"}
+
+
+def test_familiar_repo_digests_keep_an_image_found_by_digest(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"nginx@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"nginx@{_d(2)}",))})
+    got = _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.images == {"web": (NG, _d(2))} and got.image_ids == {"web": _d(8)}
+
+
+def test_a_malformed_repo_digest_in_the_keep_path_refuses(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), ("nginx@sha256:short",))})
+    with pytest.raises(DeployRefused, match="docker pull nginx"):
+        _resolve(tmp_path, {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+
+
+def test_an_approved_digest_is_a_repo_digest_never_an_image_id(tmp_path, monkeypatch,
+                                                               paths) -> None:
+    """Deploy, then redeploy with the ledger: each time the approved digest
+    is the one RepoDigests records (or compose.yml writes), not the ID."""
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"nginx@{_d(1)}",)),
+                         f"postgres:16@{_d(3)}": LocalImage(_d(7), (f"postgres@{_d(3)}",))})
+    services = {"web": {"image": "nginx"}, "db": {"image": f"postgres:16@{_d(3)}"}}
+    for _ in range(2):
+        got = _resolve(tmp_path, services, ledger=read_ledger(paths, P))
+        rd.record_release(paths, P, got, "deploy", T0)
+        ledger = read_ledger(paths, P)
+        assert {s: e.approved.digest for s, e in ledger.services.items()} == {
+            "web": _d(1), "db": _d(3)}
+        assert {s: e.image_id for s, e in ledger.services.items()} == {
+            "web": _d(9), "db": _d(7)}
+
+
+def test_a_stage_that_keeps_an_approved_digest_records_it_exactly(tmp_path,
+                                                                  monkeypatch) -> None:
+    """The slot's read-back check compares what staging runs: the kept
+    digest is in it, and the resolution's notes (output only) are not."""
+    from boxmunge.staged_release import SlotDigests, load_slot_digests, write_slot_digests
+    _store(monkeypatch, {"nginx": LocalImage(_d(9), (f"nginx@{_d(1)}",)),
+                         f"{NG}@{_d(2)}": LocalImage(_d(8), (f"nginx@{_d(2)}",))})
+    got = _resolve(tmp_path / "rel", {"web": {"image": "nginx"}}, ledger=NIGHTLY)
+    assert got.kept_refs and got.notes
+    slot = tmp_path / "slot"
+    slot.mkdir()
+    write_slot_digests(slot, SlotDigests(got, True))
+    back = load_slot_digests(slot).digests
+    assert back == got and back.images == {"web": (NG, _d(2))}
+    assert back.image_ids == {"web": _d(8)} and back.notes == ()
+    # Anything that runs still counts: another digest is another record.
+    assert rd.ReleaseDigests({"web": (NG, _d(1))}, {}, got.refs, got.image_ids) != got
