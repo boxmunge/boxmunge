@@ -138,6 +138,16 @@ def test_unpin_returns_service_to_cooldown(paths, box, capsys, monkeypatch) -> N
     assert "db is not pinned" in capsys.readouterr().err
 
 
+def test_unpin_of_a_service_its_compose_file_pins_says_so(paths, box, capsys) -> None:
+    """pin says "pinned already: its compose file names the digest"; unpin
+    said "is not pinned" of the same service (live smoke)."""
+    _ledger(paths, cache=_entry(how="compose"))
+    assert decide.unpin_locked(paths, NAME, "cache", "operator") == 1
+    err = capsys.readouterr().err
+    assert "is pinned by its compose file" in err and "only a deploy moves it" in err
+    assert "not pinned" not in err
+
+
 @pytest.mark.parametrize("where", ["box", "project"])
 def test_unpin_with_updates_off_promises_no_nightly(paths, box, capsys, where) -> None:
     _ledger(paths, db=_entry())

@@ -182,6 +182,15 @@ def pin_locked(paths: BoxPaths, project: str, service: str, reason: str, actor: 
     return 0
 
 
+def _no_pin_to_release(paths: BoxPaths, project: str, service: str) -> str:
+    entry = read_ledger(paths, project).services.get(service)
+    if entry is not None and entry.approved is not None and entry.approved.how == "compose":
+        return (f"{project}/{service} is pinned by its compose file, which names the "
+                f"digest: there is no pin to release, and only a deploy moves it")
+    return (f"{project}/{service} is not pinned; `boxmunge supply-chain {project}` "
+            f"shows which services are")
+
+
 def unpin_locked(paths: BoxPaths, project: str, service: str, actor: str) -> int:
     """Release the pin of `service`: it is back under the cooldown."""
     removed: list[Decision] = []
@@ -192,8 +201,7 @@ def unpin_locked(paths: BoxPaths, project: str, service: str, actor: str) -> int
             removed.clear()
             removed.extend(d for d in decisions if d.kind == "pin" and d.service == service)
             if not removed:
-                raise Refused(f"{project}/{service} is not pinned; `boxmunge supply-chain "
-                               f"{project}` shows which services are")
+                raise Refused(_no_pin_to_release(paths, project, service))
             return tuple(d for d in decisions if d not in removed)
         update_decisions(paths, project, remove)
     except (Refused, StateError) as e:
