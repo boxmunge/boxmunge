@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from boxmunge.supply_chain.cooldown import (
-    SOAK_TICK_SLACK, clears_at, newest_soaked, soaked, soaking,
+    SOAK_TICK_SLACK, clears_at, is_candidate, newest_soaked, soaked, soaking,
 )
 from boxmunge.supply_chain.ledger import Approval, Entry, Seen, approve
 
@@ -41,10 +41,19 @@ def test_daily_republish_still_applies_the_newest_soaked_digest() -> None:
 
 
 def test_last_failed_is_not_offered_again() -> None:
-    entry = _entry([Seen(A, T0), Seen(B, T0 + DAY), Seen(C, T0 + 2 * DAY)], last_failed=C)
-    assert newest_soaked(entry, T0 + 5 * DAY, 24) == Seen(B, T0 + DAY)
     entry = _entry([Seen(A, T0), Seen(B, T0 + DAY)], last_failed=B)
     assert newest_soaked(entry, T0 + 5 * DAY, 24) is None
+
+
+def test_nothing_first_seen_before_a_failure_is_offered_again() -> None:
+    """A tag flapping B, C, B: C failed after B had, so B (first seen
+    before C) is never brought back; a digest first seen after C is."""
+    entry = _entry([Seen(A, T0), Seen(B, T0 + DAY), Seen(C, T0 + 2 * DAY)], last_failed=C)
+    assert newest_soaked(entry, T0 + 5 * DAY, 24) is None
+    assert not is_candidate(entry, B)
+    later = Entry(**{**entry.__dict__, "seen": (*entry.seen, Seen(B.replace("b", "d"),
+                                                                     T0 + 3 * DAY))})
+    assert newest_soaked(later, T0 + 5 * DAY, 24) == Seen(B.replace("b", "d"), T0 + 3 * DAY)
 
 
 def test_the_approved_digest_is_not_a_candidate() -> None:

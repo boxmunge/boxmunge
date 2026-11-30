@@ -130,6 +130,9 @@ def _renders_before(tree: ast.Module, caller: str, fn: str) -> bool:
     return "prepare_compose_override(" in body[:body.index(f"{fn}(")]
 
 
+_CONFIG = {"security": {"cooldown_hours": 24}}
+
+
 def _assert_file_lists_include_the_overlay(paths: BoxPaths) -> None:
     from boxmunge import backup_offline, production_stopped
     from boxmunge.commands import (
@@ -144,7 +147,7 @@ def _assert_file_lists_include_the_overlay(paths: BoxPaths) -> None:
     with patch("boxmunge.container_update_targets.classify"), \
             patch("boxmunge.container_update_targets.load_manifest",
                   return_value={"project": NAME}):
-        target = _build_project_target(paths, {}, project_dir)
+        target = _build_project_target(paths, _CONFIG, project_dir)
     lists = {
         "backup_offline.PROD_FILES": backup_offline.PROD_FILES,
         "production_stopped.PROD_FILES": production_stopped.PROD_FILES,
@@ -180,15 +183,15 @@ def started(paths: BoxPaths):
 
 
 def _container_update(paths: BoxPaths) -> None:
-    from boxmunge.container_update import _recreate
+    from boxmunge.container_update_apply import recreate
     from boxmunge.container_update_targets import _build_project_target
     paths.project_dir(NAME).mkdir(parents=True, exist_ok=True)
     paths.project_compose_override(NAME).write_text("services: {}\n")
     with patch("boxmunge.container_update_targets.classify"), \
             patch("boxmunge.container_update_targets.load_manifest",
                   return_value={"project": NAME}):
-        target = _build_project_target(paths, {}, paths.project_dir(NAME))
-    _recreate(paths, SimpleNamespace(is_caddy=False, name=NAME,
+        target = _build_project_target(paths, _CONFIG, paths.project_dir(NAME))
+    recreate(paths, SimpleNamespace(is_caddy=False, name=NAME,
                                      compose_files=target.compose_files))
 
 

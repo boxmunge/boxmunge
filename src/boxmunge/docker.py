@@ -304,8 +304,13 @@ def caddy_config_lock(lock_dir: Path) -> Iterator[None]:
         os.close(fd)
 
 
-def caddy_reload(caddy_compose_dir: Path, lock_dir: Path) -> None:
+def caddy_reload(caddy_compose_dir: Path, lock_dir: Path, *, force: bool = False) -> None:
     """Reload Caddy configuration gracefully under a global lock.
+
+    Caddy ignores a reload whose config is unchanged; `force` (`caddy
+    reload --force`) loads it anyway, which cancels every certificate
+    obtain in flight and starts one at once for each name without a
+    certificate (certs retry). Names that have one are untouched.
 
     Validates first to prevent bad config; the (validate + reload) sequence
     runs under a flock at lock_dir/.caddy.lock so two concurrent deploys
@@ -339,12 +344,15 @@ def caddy_reload(caddy_compose_dir: Path, lock_dir: Path) -> None:
                 restored, refused,
             )
         commit_sites(caddy_compose_dir)
-        _run(
-            ["docker", "compose", "exec", "caddy", "caddy", "reload",
-             "--config", "/etc/caddy/Caddyfile"],
-            cwd=caddy_compose_dir,
-            timeout=_CADDY_RELOAD_TIMEOUT,
-        )
+        # Literal argvs: the Caddy compose lint checks every word.
+        if force:
+            _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
+                  "--config", "/etc/caddy/Caddyfile", "--force"],
+                 cwd=caddy_compose_dir, timeout=_CADDY_RELOAD_TIMEOUT)
+        else:
+            _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
+                  "--config", "/etc/caddy/Caddyfile"],
+                 cwd=caddy_compose_dir, timeout=_CADDY_RELOAD_TIMEOUT)
 
 
 def caddy_validate(caddy_compose_dir: Path) -> bool:

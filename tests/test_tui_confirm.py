@@ -21,7 +21,8 @@ from boxmunge.tui.confirm import ConfirmScreen  # noqa: E402
 from boxmunge.tui.data import HostInfo  # noqa: E402
 from boxmunge.tui.project_detail import ProjectDetailScreen  # noqa: E402
 
-MUTATING = ("deploy", "redeploy", "backup", "rollback")
+MUTATING = ("deploy", "redeploy", "deploy-dns-pending", "redeploy-dns-pending", "backup",
+            "rollback")
 
 
 @pytest.fixture

@@ -57,7 +57,7 @@ Usage: boxmunge add-git-project <name> <repo-url> [--ref REF]
 
 Register a git-backed project.""",
     "stage": """\
-Usage: boxmunge stage <project> [--ref REF] [--no-pull] [--dry-run]
+Usage: boxmunge stage <project> [--ref REF] [--no-pull] [--dry-run] [--dns-pending]
                      [--allow-security-regression --reason TEXT]
 
 Deploy alongside production on the staging hostname for verification.
@@ -66,9 +66,11 @@ Build services are built on their base images' current registry digests;
 Every image the release would start is scanned first; a release carrying a
 known-exploited CVE (CISA or EU KEV; under paranoid, VulnCheck's too) is
 refused: fix it in the repo. --allow-security-regression --reason "<why>"
-deploys it anyway; the reason is logged and alerted.""",
+deploys it anyway; the reason is logged and alerted.
+The DNS preflight checks the staging hosts (staging.<host>) first; see
+`help promote`.""",
     "promote": """\
-Usage: boxmunge promote <project> [--no-pull] [--dry-run]
+Usage: boxmunge promote <project> [--no-pull] [--dry-run] [--dns-pending]
                        [--allow-security-regression --reason TEXT]
 
 Promote the staged build to production. Build services are built again on
@@ -80,17 +82,23 @@ the stage's.
 Every image the release would start is scanned first; a release carrying a
 known-exploited CVE (CISA or EU KEV; under paranoid, VulnCheck's too) is
 refused: fix it in the repo. --allow-security-regression --reason "<why>"
-deploys it anyway; the reason is logged and alerted.""",
+deploys it anyway; the reason is logged and alerted.
+The DNS preflight runs first: every host (A and AAAA, at three public
+resolvers and every authoritative server) must point only at this box, and
+CAA must let Let's Encrypt issue; otherwise it is refused, naming each record.
+--dns-pending goes ahead anyway: the site has no valid certificate until DNS
+is right, and Caddy keeps retrying (tls-log watches, certs retry nudges).
+--dry-run runs the preflight too.""",
     "unstage": """\
 Usage: boxmunge unstage <project> [--dry-run]
 
 Tear down staging.""",
     "prod-deploy": """\
 Usage: boxmunge prod-deploy <project> [--ref REF] [--no-snapshot] [--no-pull] [--dry-run]
-                                     [--accept-stale-kev]
+                                     [--accept-stale-kev] [--dns-pending]
                                      [--allow-security-regression --reason TEXT]
        boxmunge prod-deploy <project> --redeploy [--no-snapshot] [--no-pull] [--dry-run]
-                                     [--accept-stale-kev]
+                                     [--accept-stale-kev] [--dns-pending]
                                      [--allow-security-regression --reason TEXT]
        boxmunge prod-deploy <project> --abandon
 
@@ -108,7 +116,10 @@ still in the release's images.
 Every image the release would start is scanned first; a release carrying a
 known-exploited CVE (CISA or EU KEV; under paranoid, VulnCheck's too) is
 refused: fix it in the repo. --allow-security-regression --reason "<why>"
-deploys it anyway; the reason is logged and alerted.""",
+deploys it anyway; the reason is logged and alerted.
+The DNS preflight checks the release's hosts first, --redeploy too; see
+`help promote`. A redeploy never retries a certificate (an unchanged Caddy
+config's reload is a no-op): `certs retry` does.""",
     "install-txn": """\
 Usage: boxmunge install-txn <project> --drop
 
@@ -278,9 +289,31 @@ Usage: boxmunge test-restore <project>
 
 Verify the latest backup decrypts. Does not restore anything.""",
     "caddy-status": """\
-Usage: boxmunge caddy-status
+Usage: boxmunge caddy-status [--json]
 
-Show Caddy sites and certificate expiry.""",
+Caddy's container, its site files, and each served host's certificate as a
+client sees it on 127.0.0.1:443: issued (issuer, expiry), obtaining (Caddy
+holds the issue lock), missing (no certificate yet), invalid (expired, for
+another name, untrusted) or unreachable. For a host without a valid
+certificate, the last obtain error from its project's TLS log (24h) is
+shown with its time. Never reads a certificate or key file. Exits 1 when a
+host has no valid certificate or something could not be read.""",
+    "certs": """\
+Usage: boxmunge certs retry <project> [--dns-pending]
+
+Ask Caddy again, now, for the project's hosts that have no valid
+certificate. Caddy retries on its own (after 1, 2, 2, 5, 10 minutes, ...);
+this skips the wait, e.g. once DNS points here. A redeploy does not: an
+unchanged config's reload is a no-op. Steps: the DNS preflight (refused
+unless --dns-pending), at most one retry per 15 minutes on this box, for
+any project (each forced reload gives every name without a certificate an
+attempt, and Let's Encrypt allows 5 failed validations per name per hour;
+a reload that fails does not count), a forced Caddy
+reload, then up to 2 minutes watching for the certificates. Exits 0 when
+every host has one.
+The forced reload restarts in-flight issuance for every name on this box
+that has no certificate yet, other projects' too; sites that have a
+certificate are untouched (no new issuance, no restart).""",
     "domains": """\
 Usage: boxmunge domains [project] [--json]
 

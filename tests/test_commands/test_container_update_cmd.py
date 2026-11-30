@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from unittest.mock import patch
 import pytest
 import yaml
@@ -82,6 +83,34 @@ class TestCaddyAbortCascade:
             rc = run_container_update(paths)
 
         assert call_log == ["caddy"]  # myapp NOT called
+        assert rc == 1
+
+
+    def test_caddy_failure_that_changed_nothing_does_not_stop_projects(self, paths):
+        """Review focus: a registry that is unreachable or rate-limited fails
+        Caddy's probe; nothing was pulled or recreated, and the projects'
+        updates go on."""
+        pdir = paths.project_dir("myapp")
+        pdir.mkdir(parents=True)
+        (pdir / "manifest.yml").write_text(yaml.dump({
+            "schema_version": 1, "id": "01TEST", "project": "myapp",
+            "source": "bundle", "hosts": ["myapp.test"],
+            "services": {"web": {"port": 8080, "routes": [{"path": "/"}]}},
+        }))
+        (pdir / "compose.yml").write_text("services:\n  web:\n    image: nginx:1.25\n")
+        call_log = []
+
+        def fake_update(paths, target):
+            call_log.append(target.name)
+            if target.name == "caddy":
+                return {"name": "caddy", "status": "failed", "recreated": False,
+                        "reason": "probe_failed: caddy: 429"}
+            return {"name": target.name, "status": "no_change"}
+
+        with patch("boxmunge.commands.container_update_cmd.update_target_locked",
+                   side_effect=fake_update):
+            rc = run_container_update(paths)
+        assert call_log == ["caddy", "myapp"]
         assert rc == 1
 
 
@@ -183,13 +212,10 @@ class TestSkipsPausedProjects:
         assert "caddy" in update_call_log
         assert rc == 0
 
-    def test_paused_project_dry_run_pulls_pre_emptively(self, paths):
-        """While paused, container-update pre-fetches images so resume is fast.
-
-        Implements the `_dry_run_target` path for paused projects, which pulls
-        but does NOT recreate. Logs the result so the operator can see what's
-        pending.
-        """
+    def test_paused_project_gets_a_dry_run_plan(self, paths):
+        """While paused, container-update reports the project's plan (the
+        `_dry_run_target` path), which pulls and recreates nothing, so the
+        operator can see what's pending."""
         _make_paused_project(paths, "paused-app")
 
         dry_call_log = []
@@ -435,3 +461,63 @@ def test_incomplete_pause_is_reported_as_possibly_serving(paths, fake_containers
             patch("boxmunge.commands.container_update_cmd.log_warning") as warn:
         run_container_update(paths)
     assert any("Pause incomplete" in c.args[1] for c in warn.call_args_list)
+
+
+def test_a_real_run_sends_one_quiet_supply_chain_digest(paths) -> None:
+    from boxmunge.supply_chain.gate import Step, StepKind
+    step = Step("caddy", StepKind.APPLY, "sha256:" + "2" * 64, "cooldown", None, "soaked")
+
+    def fake_update(paths, target):
+        return {"name": "caddy", "status": "succeeded", "plan": (step,),
+                "applied": ["caddy"], "notes": []}
+    with patch("boxmunge.commands.container_update_cmd.update_target_locked",
+               side_effect=fake_update), \
+            patch("boxmunge.commands.container_update_cmd.send_alerts") as send:
+        assert run_container_update(paths) == 0
+    ((alerts, _),) = [c.args for c in send.call_args_list]
+    (alert,) = alerts
+    assert alert.priority == -1 and "caddy/caddy: applied 222222222222" in alert.body
+
+    with patch("boxmunge.commands.container_update_cmd._dry_run_target",
+               side_effect=fake_update), \
+            patch("boxmunge.commands.container_update_cmd.send_alerts") as send:
+        run_container_update(paths, dry_run=True)
+    send.assert_not_called()
+
+
+def test_a_paused_projects_plan_does_not_break_the_nightly_digest(paths) -> None:
+    """Review P1-1: the paused project's result is a dry run's (no
+    `applied`); the digest is built from real runs only."""
+    from boxmunge.supply_chain.gate import Step, StepKind
+    _make_paused_project(paths, "paused-app")
+    soaking = Step("web", StepKind.SOAKING, "sha256:" + "2" * 64, None,
+                   datetime(2026, 12, 2, tzinfo=timezone.utc), "soaking")
+
+    def fake_update(paths, target):
+        return {"name": target.name, "status": "no_change", "plan": (), "applied": [],
+                "notes": []}
+    with patch("boxmunge.container_update.plan",
+               side_effect=lambda paths, target, ctx, dry_run: (ctx.ledger, (soaking,))), \
+            patch("boxmunge.commands.container_update_cmd.update_target_locked",
+                  side_effect=fake_update), \
+            patch("boxmunge.commands.container_update_cmd.send_alerts") as send:
+        assert run_container_update(paths) == 0
+    send.assert_not_called()
+
+
+def test_a_blocked_dry_run_still_prints_its_plan(paths, capsys) -> None:
+    from boxmunge.commands.container_update_cmd import _dry_run_target
+    from boxmunge.container_update_targets import UpdateTarget
+    from boxmunge.supply_chain.gate import Step, StepKind
+    steps = (Step("web", StepKind.PROBE_FAILED, None, None, None, "429"),
+             Step("db", StepKind.SOAKING, "sha256:" + "2" * 64, None,
+                  datetime(2026, 12, 2, tzinfo=timezone.utc), "soaking"))
+    target = UpdateTarget(name="caddy", project_dir=paths.caddy, compose_files=["compose.yml"],
+                          strategy="leave_broken", has_backup=False, cooldown_hours=24,
+                          is_caddy=True)
+    with patch("boxmunge.container_update.plan",
+               side_effect=lambda paths, target, ctx, dry_run: (ctx.ledger, steps)):
+        result = _dry_run_target(paths, target)
+    assert result["status"] == "failed"
+    out = capsys.readouterr().out
+    assert "caddy/web: probe_failed: 429" in out and "caddy/db: soaking" in out

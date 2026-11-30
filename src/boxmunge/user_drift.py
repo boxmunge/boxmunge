@@ -5,8 +5,8 @@ Such a service (security.user: image, an image USER, profile: off) would
 start writing its data as someone else with the new image. Every path
 that pulls without deciding users (container-update and its dry run,
 resume) checks what it pulled against the users record; for each service
-whose image's USER changed it points the tag back at the image it named
-before the pull, records the service (`state/deploy/<p>.user-drift.json`)
+whose image's USER changed it points a moved tag back at the image it
+named before the pull (a pull by digest moves none), records the service (`state/deploy/<p>.user-drift.json`)
 and alerts. The deploy the alert asks for pulls those services' images
 again (prepare_release_users' `refetch`), decides their users from the new
 image, and clears the record once its own record is written.
@@ -80,10 +80,11 @@ def clear(paths: BoxPaths, project: str) -> None:
 
 def guard_pull(paths: BoxPaths, project: str, refs: dict[str, str],
                before: dict[str, str | None], *, component: str) -> dict[str, str]:
-    """After a pull of `refs` (service -> ref; `before`: image_ids from
-    before it): hold back every service whose image's USER changed, and
-    alert. Returns {service: what changed}. Raises DockerError or
-    RunAsError."""
+    """After a pull of `refs` (service -> ref, a tag or `repository@digest`;
+    `before`: the image IDs they ran before it): hold back every service
+    whose image's USER changed, and alert. A tag the pull moved is pointed
+    back; a digest pull moved none. Returns {service: what changed}.
+    Raises DockerError or RunAsError."""
     changed = {}
     for svc, ref in refs.items():
         image = docker_containers.local_image(ref)
@@ -93,8 +94,10 @@ def guard_pull(paths: BoxPaths, project: str, refs: dict[str, str],
     if not moved:
         return {}
     for svc in moved:
-        if before.get(svc) is None:
-            continue  # nothing ran it before: the deploy decides from this image
+        if before.get(svc) is None or "@" in refs[svc]:
+            # Nothing ran it before (the deploy decides from this image), or
+            # it was pulled by digest, which moved no tag.
+            continue
         tag_image(str(before[svc]), refs[svc])
     atomic_write_text(paths.project_user_drift(project), json.dumps(
         {"services": sorted(held_back(paths, project) | set(moved))}) + "\n")
@@ -102,7 +105,7 @@ def guard_pull(paths: BoxPaths, project: str, refs: dict[str, str],
     notify(paths, f"{project}: image user changed",
            f"{component} held back {project}'s new images ({text}): these services run as "
            f"their image's own user, so the new image would change who owns and writes "
-           f"their data. Their tags point at the images they ran before. Review the "
+           f"their data. They keep running the images they ran before. Review the "
            f"change, declare security.user if needed, and run "
            f"{redeploy_command(paths, project)}: the deploy "
            f"pulls these images again and decides from them.",

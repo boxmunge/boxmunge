@@ -40,6 +40,8 @@ log [filters]        query structured ops audit log
 logs <project>       tail container/host logs
 domains [<project>]  every domain served and its project (one: domain <name>)
 tls-log <project>    the project's certificate log from Caddy
+caddy-status         each host's certificate: issued, obtaining, missing
+certs retry <p>      ask Caddy again now for a missing certificate
 backup <project>     run encrypted backup
 restore <project>    restore from a backup snapshot
 validate <project>   validate project config

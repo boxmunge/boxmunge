@@ -21,6 +21,7 @@ from boxmunge.commands.promote_cmd import promote_locked
 from boxmunge.commands.rollback import rollback_locked
 from boxmunge.commands.stage_cmd import stage_locked
 from boxmunge.commands.unstage_cmd import unstage_locked
+from boxmunge.dns_preflight import dns_pending
 from boxmunge.staged_release import load_slot
 
 NO_RESULT = obj({})
@@ -31,6 +32,12 @@ NO_SNAPSHOT = {
     "description": "Skip the pre-deploy snapshot, so a rollback cannot restore the data "
                    "(--no-snapshot).",
 }
+DNS_PENDING = {
+    **BOOLEAN,
+    "description": "Go ahead although the hosts do not all point at this box yet; the "
+                   "site has no valid certificate until they do, and Caddy keeps "
+                   "retrying (--dns-pending).",
+}
 ACCEPT_STALE_KEV = {
     **BOOLEAN, "x-tier": "govern",
     "description": "Deploy although there is no usable CISA KEV catalog; logged and "
@@ -40,7 +47,7 @@ ACCEPT_STALE_KEV = {
 
 def _stage(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     project = params["project"]
-    with regression_allowed(ctx.paths, params):
+    with dns_pending(params.get("dns_pending", False)), regression_allowed(ctx.paths, params):
         run_core("stage", lambda: stage_locked(
             project, ctx.paths, ref=params.get("ref"), dry_run=False,
             pull=not params.get("no_pull", False)))
@@ -51,7 +58,7 @@ def _stage(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 
 def _promote(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
-    with regression_allowed(ctx.paths, params):
+    with dns_pending(params.get("dns_pending", False)), regression_allowed(ctx.paths, params):
         run_core("promote", lambda: promote_locked(
             params["project"], ctx.paths, dry_run=False,
             pull=not params.get("no_pull", False)))
@@ -65,7 +72,8 @@ def _unstage(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 def _deploy(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     project = params["project"]
-    with (prod_deploy_acceptance(ctx.paths, project, params.get("accept_stale_kev", False)),
+    with (dns_pending(params.get("dns_pending", False)),
+          prod_deploy_acceptance(ctx.paths, project, params.get("accept_stale_kev", False)),
           regression_allowed(ctx.paths, params)):
         run_core("prod-deploy", lambda: deploy_locked(
             project, ctx.paths, ref=params.get("ref"),
@@ -83,13 +91,14 @@ def _rollback(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 ACTIONS = (
     operate_job(
         "project.stage", "Stage a release beside production for testing (stage).",
-        params={"ref": RELEASE_REF, "no_pull": NO_PULL,
+        params={"ref": RELEASE_REF, "no_pull": NO_PULL, "dns_pending": DNS_PENDING,
                 "allow_security_regression": ALLOW_REGRESSION},
         result=obj({"ref": STRING, "id": STRING}), handler=_stage, cli="stage",
     ),
     operate_job(
         "project.promote", "Promote the staged release to production (promote).",
-        params={"no_pull": NO_PULL, "allow_security_regression": ALLOW_REGRESSION},
+        params={"no_pull": NO_PULL, "dns_pending": DNS_PENDING,
+                "allow_security_regression": ALLOW_REGRESSION},
         result=NO_RESULT, handler=_promote, cli="promote",
     ),
     operate_job(
@@ -104,6 +113,7 @@ ACTIONS = (
             "no_pull": NO_PULL,
             "redeploy": {**BOOLEAN, "description": "Deploy the installed release again "
                                                     "(--redeploy)."},
+            "dns_pending": DNS_PENDING,
             "accept_stale_kev": ACCEPT_STALE_KEV,
             "allow_security_regression": ALLOW_REGRESSION,
         },

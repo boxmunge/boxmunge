@@ -58,24 +58,30 @@ def test_guard_points_the_tag_back_records_and_alerts(paths, pulled) -> None:
     assert user_drift.held_back(paths, "shop") == {"db"} and "deploy shop" in sent[0]
 
 
-def test_container_update_refuses_and_points_every_changed_tag_back(
-        paths, fake_containers, monkeypatch) -> None:
+def test_user_change_still_held_by_guard_pull(paths, fake_containers, monkeypatch) -> None:
+    """The gate pulls `<repository>@<digest>`: a new image whose USER moved
+    under a service that runs as its image's user is held back, the
+    project is not recreated, and no tag is touched (none moved)."""
     from boxmunge.container_update import update_target_locked
-    from boxmunge.container_update_targets import UpdateTarget
-    from tests.test_container_update import _NEW, _OLD, FakeDocker, _write_project
+    from tests.container_update_fakes import DigestDocker, digest
+    from tests.test_container_update import WEB_REF, _project_target, _write_project
+    from boxmunge.compose import prepare_compose_override
+    from boxmunge.manifest import load_manifest
     _write_project(paths, "myapp")
-    docker = FakeDocker(monkeypatch, fake_containers, "myapp", {"web": "nginx:1.25"})
-    docker.pulled = {"nginx:1.25": _NEW}
+    docker = DigestDocker(monkeypatch, fake_containers, paths, "myapp", {"web": WEB_REF})
+    docker.seed_ledger()
     write_users(paths, "myapp", {"web": ServiceUser(None, "manifest", "")})
+    prepare_compose_override(paths, load_manifest(paths.project_dir("myapp") / "manifest.yml"))
+    docker.publish(WEB_REF, 2)
     monkeypatch.setattr("boxmunge.docker_containers.image_facts",
-                        lambda ref: ImageFacts(_NEW, "nginx", ()))
-    monkeypatch.setattr("boxmunge.user_drift.tag_image", docker._tag)
+                        lambda ref: ImageFacts("sha256:x", "nginx", ()))
+    tagged = []
+    monkeypatch.setattr("boxmunge.user_drift.tag_image", lambda *a: tagged.append(a))
     monkeypatch.setattr(user_drift, "notify", lambda *a, **kw: True)
-    target = UpdateTarget(name="myapp", project_dir=paths.project_dir("myapp"),
-                          compose_files=["compose.yml"], strategy="leave_broken", has_backup=False)
-    result = update_target_locked(paths, target)
+    result = update_target_locked(paths, _project_target(paths, hours=0))
     assert result["status"] == "failed" and result["reason"].startswith("user_changed: web")
-    assert docker.ups == 0 and docker.tags["nginx:1.25"] == _OLD
+    assert docker.ups == 0 and tagged == []
+    assert docker.pulls() == [f"docker.io/library/nginx@{digest(2)}"]
     assert user_drift.held_back(paths, "myapp") == {"web"}
 
 

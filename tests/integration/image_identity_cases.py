@@ -268,7 +268,8 @@ def case_a_start_runs_the_pinned_image(paths: BoxPaths, project: str, capsys) ->
     assert _web(project)["Image"] == patched != deployed
     assert nc.compose(paths, project, "exec", "-T", "web", "cat", "/marker") == "patched\n"
     target = UpdateTarget(name=project, project_dir=paths.project_dir(project),
-                          compose_files=files, strategy="leave_broken", has_backup=False)
+                          compose_files=files, strategy="leave_broken", has_backup=False,
+                          cooldown_hours=24)
     assert image_services(target) == {}
     _docker("tag", f"boxmunge.invalid/{project}/web", ref)
     with pytest.raises(ComposeRefused, match="is not the one autofix built"):

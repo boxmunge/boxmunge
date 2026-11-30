@@ -39,3 +39,16 @@ def test_another_failure_shows_its_error_without_the_offer(paths) -> None:
     outcome = run_action("deploy", "ghost", paths)
     assert not outcome.ok and not outcome.offer_redeploy
     assert "not registered" in outcome.message
+
+
+def test_a_dns_refusal_offers_the_dns_pending_deploy_which_runs(deployed, monkeypatch) -> None:
+    from boxmunge import dns_preflight
+    from boxmunge.dns_preflight import DnsReport, HostCheck
+    monkeypatch.setattr(dns_preflight, "check_hosts", lambda paths, hosts, **_: DnsReport(
+        ("203.0.113.10",), "test", tuple(HostCheck(h, problems=(f"{h}: elsewhere",))
+                                         for h in hosts)))
+    with docker_off():
+        refused = run_action("redeploy", "myapp", deployed)
+        assert not refused.ok and refused.offer_dns_pending
+        assert "Press p to deploy anyway (--dns-pending)" in refused.message
+        assert run_action("redeploy-dns-pending", "myapp", deployed).ok

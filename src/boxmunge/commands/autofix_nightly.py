@@ -20,9 +20,8 @@ longer has the CVEs, the digest says so ("fixed by tonight's update").
 
 A failed container update holds the patch back only when it may have left
 the project on other images than before (`on_previous_images`, from the
-update's own `recreated`, `rollback_succeeded` and `tags_not_restored`): a
-recreate that was not rolled back healthy, a tag not pointed back, or an
-update that raised (unknown). An abort before the recreate changed nothing,
+update's own `recreated` and `rollback_succeeded`): a recreate that was
+not rolled back healthy, or an update that raised (unknown). An abort before the recreate changed nothing,
 so the patch goes ahead. Container-update runs this flow however its run
 ends (`nightly_digest`): after a failed Caddy update or a configuration
 error too, and when another container-update holds its lock (a dry run or
@@ -329,11 +328,10 @@ def _not_now(update: dict[str, Any] | None, until: datetime) -> str | None:
 
 
 def on_previous_images(update: dict[str, Any]) -> bool:
-    """A failed update left the project on the images it ran before: every
-    tag pointed back, and nothing recreated or rolled back healthy (None:
-    unknown, for an update that raised)."""
-    return not update["tags_not_restored"] and (
-        update["recreated"] is False or update["rollback_succeeded"] is True)
+    """A failed update left the project on the images it ran before: nothing
+    recreated, or rolled back healthy (None: unknown, for an update that
+    raised). It pulls by digest, so no tag moved."""
+    return update["recreated"] is False or update["rollback_succeeded"] is True
 
 
 def _skip_reason(paths: BoxPaths, project: str, block: Block | None) -> str | None:

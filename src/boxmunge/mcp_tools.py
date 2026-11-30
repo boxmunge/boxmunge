@@ -5,7 +5,7 @@ These are consumed by mcp_server.py which registers them as MCP tools.
 """
 
 import subprocess
-from typing import Any
+from typing import Any, Callable
 
 from boxmunge.commands.capture import capture_tool_call
 from boxmunge.paths import BoxPaths
@@ -58,29 +58,48 @@ def _get_paths() -> BoxPaths:
 # Tool functions — each wraps an existing run_* / cmd_* function
 # ---------------------------------------------------------------------------
 
+def _with_dns_pending(given: bool, run: Callable[[], int]) -> Callable[[], int]:
+    """*run* with --dns-pending given or not (dns_preflight)."""
+    from boxmunge.dns_preflight import dns_pending
+
+    def call() -> int:
+        with dns_pending(given):
+            return run()
+    return call
+
+
 def _tool_prod_deploy(project: str, ref: str | None = None,
                       no_snapshot: bool = False, dry_run: bool = False,
-                      no_pull: bool = False, redeploy: bool = False) -> dict:
+                      no_pull: bool = False, redeploy: bool = False,
+                      dns_pending: bool = False) -> dict:
     from boxmunge.commands.deploy import run_deploy
     paths = _get_paths()
-    return capture_tool_call(
-        lambda: run_deploy(project, paths, ref=ref, no_snapshot=no_snapshot,
-                           dry_run=dry_run, pull=not no_pull, redeploy=redeploy))
+    return capture_tool_call(_with_dns_pending(dns_pending, lambda: run_deploy(
+        project, paths, ref=ref, no_snapshot=no_snapshot, dry_run=dry_run,
+        pull=not no_pull, redeploy=redeploy)))
 
 
 def _tool_stage(project: str, ref: str | None = None,
-                dry_run: bool = False, no_pull: bool = False) -> dict:
+                dry_run: bool = False, no_pull: bool = False,
+                dns_pending: bool = False) -> dict:
     from boxmunge.commands.stage_cmd import run_stage
     paths = _get_paths()
-    return capture_tool_call(
-        lambda: run_stage(project, paths, ref=ref, dry_run=dry_run, pull=not no_pull))
+    return capture_tool_call(_with_dns_pending(dns_pending, lambda: run_stage(
+        project, paths, ref=ref, dry_run=dry_run, pull=not no_pull)))
 
 
-def _tool_promote(project: str, dry_run: bool = False, no_pull: bool = False) -> dict:
+def _tool_promote(project: str, dry_run: bool = False, no_pull: bool = False,
+                  dns_pending: bool = False) -> dict:
     from boxmunge.commands.promote_cmd import run_promote
     paths = _get_paths()
-    return capture_tool_call(
-        lambda: run_promote(project, paths, dry_run=dry_run, pull=not no_pull))
+    return capture_tool_call(_with_dns_pending(dns_pending, lambda: run_promote(
+        project, paths, dry_run=dry_run, pull=not no_pull)))
+
+
+def _tool_certs_retry(project: str, dns_pending: bool = False) -> dict:
+    from boxmunge.commands.certs_cmd import run_certs_retry
+    paths = _get_paths()
+    return capture_tool_call(lambda: run_certs_retry(project, paths, pending=dns_pending))
 
 
 def _tool_unstage(project: str, dry_run: bool = False) -> dict:

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.commands.unstage_cmd import teardown_staging_locked
 from boxmunge.data_dirs import ReleaseStateError
+from boxmunge.dns_preflight import release_ready
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError, discard_dir, durable_rename_dir, project_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
@@ -210,7 +211,7 @@ def _precheck(project: str, paths: BoxPaths, manifest: dict[str, Any], tree: Pat
         print(f"ERROR: {e}\nNothing was changed.", file=sys.stderr)
         log_error("stage", f"Stage refused: {e}", paths, project=project)
         return False
-    return True
+    return release_ready(paths, project, manifest, command="stage", staging=True)
 
 
 def _retire_previous(project: str, paths: BoxPaths) -> bool:
@@ -324,13 +325,15 @@ def cmd_stage(args: list[str]) -> None:
     from boxmunge.commands.security_regression_guard import (
         OVERRIDE_FLAG, REASON_OPTION, override_reason, regression_override,
     )
+    from boxmunge.dns_preflight import FLAG as DNS_PENDING, dns_pending
     from boxmunge.paths import BoxPaths
     parsed = parse_args(
-        "stage", args, flags={"--dry-run", "--no-pull", OVERRIDE_FLAG},
+        "stage", args, flags={"--dry-run", "--no-pull", OVERRIDE_FLAG, DNS_PENDING},
         options={"--ref", REASON_OPTION}, min_positional=1, max_positional=1,
     )
     project = require_project_name("stage", parsed.positional[0])
     paths = BoxPaths()
-    with regression_override(paths, project, override_reason("stage", parsed)):
+    with (dns_pending(parsed.has(DNS_PENDING)),
+          regression_override(paths, project, override_reason("stage", parsed))):
         sys.exit(run_stage(project, paths, ref=parsed.get("--ref"),
                            dry_run=parsed.has("--dry-run"), pull=not parsed.has("--no-pull")))
