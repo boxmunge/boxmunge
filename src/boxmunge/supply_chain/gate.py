@@ -118,23 +118,27 @@ def pull_by_digest(ref: str) -> str:
     return image.image_id
 
 
+def _local_image_id(ref: str) -> str | None:
+    image = docker_containers.local_image(ref)
+    return None if image is None else image.image_id
+
+
 def plan_target(
     ledger: Ledger, running: Mapping[str, Running], *, now: datetime, hours: int,
     held: Callable[[str], bool], verified: Callable[[str, str], bool],
     probe: Callable[[str], str] = probe_digest,
     pull: Callable[[str], str] | None = pull_by_digest,
     drift: Iterable[DigestDrift] = (),
-    local: Callable[[str], str | None] | None = None,
+    local: Callable[[str], str | None] = _local_image_id,
 ) -> tuple[Ledger, tuple[Step, ...]]:
     """The ledger with tonight's observations and identifications recorded,
     and one Step per running service, by service. When a probe fails the
     ledger is returned unchanged and nothing is pulled. `pull` is None for
     a dry run: a service not yet identified is then only observed. `local`
     names the local image ID of a `<repository>@<digest>` (None: not
-    here); it defaults to the local image store's answer. Raises PullError
+    here); by default the local image store is asked. Raises PullError
     when an identifying pull fails, DockerError when the local image store
     cannot be asked."""
-    local = _local_image_id if local is None else local
     drifted: dict[str, list[DigestDrift]] = {}
     for d in drift:
         drifted.setdefault(d.service, []).append(d)
@@ -177,11 +181,6 @@ def plan_target(
                                 hours=hours, held=held, verified=verified)
     out = replace(ledger, services={**ledger.services, **entries})
     return out, tuple(steps[s] for s in sorted(steps))
-
-
-def _local_image_id(ref: str) -> str | None:
-    image = docker_containers.local_image(ref)
-    return None if image is None else image.image_id
 
 
 def _image_known(entry: Entry, run: Running, local: Callable[[str], str | None]) -> Entry:

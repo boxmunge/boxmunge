@@ -26,10 +26,10 @@ from boxmunge.commands.upgrade_steps import restart_projects
 from boxmunge.compose import prepare_compose_override
 from boxmunge.compose_guard import ComposeRefused, compose_up_checked
 from boxmunge.docker import compose_up
-from boxmunge.docker_containers import local_image, project_containers
+from boxmunge.docker_containers import fleet_containers, local_image, project_containers
 from boxmunge.docker_run import DockerError
 from boxmunge.paths import BoxPaths
-from boxmunge.supply_chain.drift import find_digest_drift
+from boxmunge.supply_chain.drift import find_digest_drift, fleet_lookup
 from boxmunge.supply_chain.ledger import Approval, Entry, Ledger
 from tests.deploy_helpers import mark_deployed
 from tests.integration import nonroot_cases as nc
@@ -310,6 +310,12 @@ def case_a_container_on_its_approved_index_digest_is_no_drift(
                   last_failed=None, verified=None)
     ledger = Ledger(project, {"web": entry, "side": entry}, {})
     found = find_digest_drift(ledger, project_containers(project), pins=())
+    assert [(d.service, d.approved_digest) for d in found] == [("side", BUSYBOX_INDEX)]
+    # The views' one fleet read judges it the same: the container's own image
+    # ID or repo digests name the approved digest on this store too.
+    fleet = fleet_containers()
+    containers = fleet.of(project)
+    found = find_digest_drift(ledger, containers, pins=(), local=fleet_lookup(containers))
     assert [(d.service, d.approved_digest) for d in found] == [("side", BUSYBOX_INDEX)]
 
 

@@ -799,12 +799,15 @@ tier too, in the `supply_chain.summary` action. The tier is derived from the dig
 | `untrusted` | Nothing protects the next change: the service is not yet identified (no approved digest recorded), its digest drifted, the operator skipped the cooldown or accepted a drift, or `cooldown_hours` is 0 for a service the cooldown would otherwise protect. |
 
 A floating tag (`:latest`, `:edge`, no tag) is flagged next to the tier; it does not change it.
-Digest drift is read live from Docker: a service any of whose containers (a stopped one too)
-runs another image than its approved digest's shows `untrusted`, "digest drift". A running
+Digest drift is read live from Docker, in one read of every container for the whole view: a
+service any of whose containers (a stopped one too) is on another image than its approved
+digest's shows `untrusted`, "digest drift". A running
 service the ledger has no record of is `untrusted`, "not yet identified", never shown as
 protected. Both views read `boxmunge.yml` for the host's cooldown and container-update settings. A
-supply-chain fault (that file, or a project's ledger or decisions file, cannot be read, or Docker
-cannot be asked about digest drift) never
+supply-chain fault (that file, or a project's ledger or decisions file, cannot be read; Docker
+cannot be asked about digest drift; or a container of the target was created from an image the
+local image store no longer has, which the error names: redeploy the project, or remove a
+stopped one with `docker rm` as the operator) never
 hides anything else: `status` keeps the row's state and quarantine details, shows `ERROR` in
 the `SUPPLY CHAIN` column, names the file below the table and in an `ERROR:` line on stderr
 (`supply_chain_error` in `--json`, and in `status.get`), and exits 1;
@@ -899,9 +902,9 @@ cooldown. For each target it:
    `boxmunge supply-chain accept-drift <project> <service> --reason "..."`; otherwise run the
    redeploy command it names (for Caddy, the `docker compose ... up -d` above). A new drift,
    or the same one after it was resolved, pushes again. Every container of the service counts,
-   a stopped one too: Docker starts a stopped container again from its own image, without the
-   overlay, when its restart policy says so (a daemon restart, a reboot), so its drift is pushed
-   and blocks the target like a running one's.
+   a stopped one too: a start that bypasses Compose (a daemon restart under `restart: always`,
+   or `docker start`) runs its own image, not the overlay's, so its drift is pushed and blocks
+   the target like a running one's.
 2. asks the registry which digest each service's tag names now (`docker buildx imagetools
    inspect`, with root's registry credentials; nothing is pulled). A service whose compose.yml
    names a digest itself is not asked: only a deploy moves it. When the registry cannot be

@@ -17,7 +17,7 @@ from boxmunge.config import ConfigError
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, Seen, update_ledger
 from boxmunge.supply_chain.views import (
-    caddy_rows, fleet_view, load_supply_chain_config, project_view,
+    FleetDrift, caddy_rows, fleet_view, load_supply_chain_config, project_view,
 )
 from boxmunge.supply_chain.views_text import (
     format_text, status_cell, target_lines, tier_line,
@@ -52,7 +52,7 @@ def _corrupt(path) -> None:
 
 def test_caddy_row_present(box) -> None:
     """Caddy is a target even before its ledger exists: not yet identified."""
-    rows = caddy_rows(box, NOW, load_supply_chain_config(box))
+    rows = caddy_rows(box, NOW, load_supply_chain_config(box), FleetDrift())
     assert [(r.target, r.tier.service, r.tier.tier.value) for r in rows] == [
         ("caddy", "caddy", "untrusted")]
     _ledger(box, "caddy", {"caddy": _entry(ref="caddy:2-alpine")})
@@ -265,7 +265,8 @@ def test_digest_drift_makes_the_service_untrusted(box, fake_containers) -> None:
     fake_containers.run("shop", "web", other_id, running=False)
     web = project_view(box, "shop", NOW)["services"][0]
     assert (web["tier"], web["why"]) == (
-        "untrusted", "digest drift: the image running is not the approved digest")
+        "untrusted", "digest drift: a container of this service (running or stopped) is on "
+                     "another image than the approved digest")
 
 
 def test_caddy_drift_is_shown(box, fake_containers) -> None:
@@ -278,19 +279,29 @@ def test_caddy_drift_is_shown(box, fake_containers) -> None:
 def test_a_drift_read_failure_is_a_supply_chain_fault_only(box, monkeypatch) -> None:
     from boxmunge.commands.status import collect_status
     from boxmunge.docker_run import DockerError
+    _ledger(box, "caddy", {"caddy": _entry(ref="caddy:2-alpine")})
+    _ledger(box, "shop", {"web": _entry()})
+    before = next(r for r in collect_status(box).rows if r["project"] == "shop")
+    reads = []
 
-    def down(project):
+    def down():
+        reads.append(1)
         raise DockerError("Cannot connect to the Docker daemon")
-    monkeypatch.setattr("boxmunge.docker_containers.project_containers", down)
+    monkeypatch.setattr("boxmunge.docker_containers.fleet_containers", down)
     view = fleet_view(box, NOW)
-    assert {u["target"] for u in view["unreadable"]} >= {"caddy", "shop"}
+    assert reads == [1], "a failed read is not retried per target"
+    assert {u["target"] for u in view["unreadable"]} == {"caddy", "shop"}
     assert "cannot check shop for digest drift" in next(
         u["error"] for u in view["unreadable"] if u["target"] == "shop")
     with pytest.raises(StateError, match="Docker daemon"):
         project_view(box, "shop", NOW)
     row = next(r for r in collect_status(box).rows if r["project"] == "shop")
     assert row["supply_chain"] is None and "digest drift" in row["supply_chain_error"]
-    assert row["state"] != "error"
+    assert before["supply_chain_error"] is None
+    unchanged = ("state", "last_check", "deployed_at", "quarantine", "patched", "autofixing",
+                 "error")
+    assert {k: row[k] for k in unchanged} == {k: before[k] for k in unchanged}
+    assert row["state"] == before["state"] != "error"
 
 
 def test_a_running_service_with_no_ledger_entry_is_not_yet_identified(
