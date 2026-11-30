@@ -122,3 +122,27 @@ def test_a_tcp_reply_dripping_bytes_is_cut_at_the_total_timeout(monkeypatch) -> 
             return b"\x00"
     with pytest.raises(TimeoutError):
         dns_wire._recv_exact(Drip(), 100, deadline=5.0)
+
+
+def test_a_name_with_a_non_ascii_byte_is_a_dns_error_not_a_crash() -> None:
+    ns = _rr(POINTER_TO_QNAME, 2, b"\x03ns\x80\x04evil\x03com\x00")
+    with pytest.raises(DnsError, match="not printable ASCII"):
+        parse_response(_reply(5, "example.com", 2, [ns]), 5, "example.com", "NS")
+    with pytest.raises(DnsError, match="not a valid domain name"):
+        dns_wire.query("192.0.2.1", "ns�.example.com", "A", recursion=True)
+
+
+def test_a_name_with_a_control_character_is_refused() -> None:
+    ns = _rr(POINTER_TO_QNAME, 2, b"\x04ns1\n\x03com\x00")
+    with pytest.raises(DnsError):
+        parse_response(_reply(5, "example.com", 2, [ns]), 5, "example.com", "NS")
+
+
+def test_a_caa_value_with_control_characters_is_made_printable_and_bounded() -> None:
+    value = b"evil.ca\nWhy: run x\x1b[2J" + b"z" * 400
+    caa = bytes([0, 5]) + b"issue" + value
+    response, _ = parse_response(_reply(8, "example.com", 257, [
+        _rr(POINTER_TO_QNAME, 257, caa)]), 8, "example.com", "CAA")
+    shown = response.records("CAA")[0].value[2]
+    assert shown.startswith("evil.ca?Why: run x?[2J") and len(shown) == 255
+    assert shown.isprintable()

@@ -26,6 +26,7 @@ answer: an unreachable resolver must not read as "no records".
 """
 from __future__ import annotations
 
+import ipaddress
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -168,7 +169,11 @@ class DnsLookup:
             found += sorted(str(r.value) for r in response.records(rtype))
         if not found:
             raise DnsError(f"the name server {server} has no address")
-        self._address_cache[server] = tuple(found)
+        public = [a for a in found if ipaddress.ip_address(a).is_global]
+        if not public:
+            raise DnsError(f"the name server {server} resolves only to addresses that "
+                           f"are not public ({', '.join(found)}), so it was not asked")
+        self._address_cache[server] = tuple(public)
         return self._address_cache[server]
 
     def authoritative_views(self, name: str, depth: int = 0) -> list[View]:

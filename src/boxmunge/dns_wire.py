@@ -63,11 +63,20 @@ class Response:
                 if r.rtype == rtype and (name is None or r.name == name)]
 
 
+def printable(text: str, limit: int = 255) -> str:
+    """*text* from a reply made safe to show: anything outside printable
+    ASCII becomes '?', and it is cut at *limit* characters."""
+    return "".join(c if " " <= c <= "~" else "?" for c in text)[:limit]
+
+
 def _labels(name: str) -> list[bytes]:
     name = name.rstrip(".")
     if not name:
         return []
-    labels = [label.encode("idna") for label in name.split(".")]
+    try:
+        labels = [label.encode("idna") for label in name.split(".")]
+    except UnicodeError as e:
+        raise DnsError(f"{printable(name)!r} is not a valid domain name") from e
     if any(not label or len(label) > 63 for label in labels):
         raise DnsError(f"{name!r} is not a valid domain name")
     return labels
@@ -108,7 +117,9 @@ def _name(data: bytes, offset: int) -> tuple[str, int]:
         label = data[offset:offset + length]
         if len(label) != length:
             raise DnsError("truncated label in reply")
-        labels.append(label.decode("ascii", errors="replace").lower())
+        if not all(0x21 <= b <= 0x7E for b in label):
+            raise DnsError("a name in the reply has a label that is not printable ASCII")
+        labels.append(label.decode("ascii").lower())
         offset += length
     return ".".join(labels), end if end is not None else offset
 
@@ -131,8 +142,9 @@ def _rdata(data: bytes, rtype: int, start: int, length: int) -> object:
         if length < 2 or length < 2 + rdata[1]:
             raise DnsError("malformed CAA record in reply")
         tag_end = 2 + rdata[1]
-        return (rdata[0], rdata[2:tag_end].decode("ascii", errors="replace").lower(),
-                rdata[tag_end:].decode("utf-8", errors="replace"))
+        return (rdata[0],
+                printable(rdata[2:tag_end].decode("ascii", errors="replace").lower()),
+                printable(rdata[tag_end:].decode("utf-8", errors="replace")))
     return None
 
 

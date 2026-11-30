@@ -87,7 +87,7 @@ def example_world(**records: list[tuple[str, object]]) -> World:
     world = World(
         records={"example.com": [("A", BOX)], "www.example.com": [("A", BOX)]},
         zones={"example.com": ["ns1.example.net", "ns2.example.net"]},
-        ns_addresses={"ns1.example.net": "192.0.2.1", "ns2.example.net": "192.0.2.2"},
+        ns_addresses={"ns1.example.net": "93.184.216.1", "ns2.example.net": "93.184.216.2"},
     )
     world.records.update({k.replace("_", "."): v for k, v in records.items()})
     return world

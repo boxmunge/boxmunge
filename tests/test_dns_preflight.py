@@ -30,7 +30,7 @@ def test_a_host_pointing_here_everywhere_is_ready() -> None:
     assert any("Cloudflare" in s for s in sources) and any("Quad9" in s for s in sources)
     assert {"ns1.example.net (authoritative)", "ns2.example.net (authoritative)"} <= set(sources)
     # the authoritative servers were asked without recursion
-    assert any(server == "192.0.2.1" and not rd for server, *_, rd in world.asked)
+    assert any(server == "93.184.216.1" and not rd for server, *_, rd in world.asked)
 
 
 def test_a_stale_aaaa_refuses_even_when_the_a_is_right() -> None:
@@ -50,8 +50,8 @@ def test_one_resolver_still_serving_the_old_address_refuses() -> None:
 def test_an_authoritative_server_still_serving_the_old_address_refuses() -> None:
     world = example_world()
     world.zones["example.com"] = ["ns1.example.net", "ns2.example.net", "ns3.example.net"]
-    world.ns_addresses["ns3.example.net"] = "192.0.2.3"
-    world.lame.add("192.0.2.3")
+    world.ns_addresses["ns3.example.net"] = "93.184.216.3"
+    world.lame.add("93.184.216.3")
     problems = _problems(world)
     assert len(problems) == 1 and "ns3.example.net (authoritative) gave no answer" in problems[0]
     assert "lame delegation" in problems[0]
@@ -75,7 +75,7 @@ def test_a_cname_out_of_the_zone_is_followed_to_its_own_servers() -> None:
     world = example_world(www_example_com=[("CNAME", "edge.example.org")],
                           edge_example_org=[("A", OLD)])
     world.zones["example.org"] = ["ns.example.org.net"]
-    world.ns_addresses["ns.example.org.net"] = "192.0.2.9"
+    world.ns_addresses["ns.example.org.net"] = "93.184.216.9"
     check = check_host(world.lookup(), "www.example.com", BOXES)
     assert not check.ready
     assert any("ns.example.org.net (authoritative) returns A" in p for p in check.problems)
@@ -206,7 +206,7 @@ def test_a_secondary_without_the_record_yet_refuses_naming_it() -> None:
     real_answer = world._answer
 
     def lagging(data, name, rtype, *, follow, zone):
-        if name == "new.example.com" and world.asked[-1][0] == "192.0.2.2":
+        if name == "new.example.com" and world.asked[-1][0] == "93.184.216.2":
             return 3, []   # NXDOMAIN at ns2
         return real_answer(data, name, rtype, follow=follow, zone=zone)
     world._answer = lagging
@@ -287,7 +287,7 @@ def _cname_world():
     world = example_world(www_example_com=[("CNAME", "edge.example.org")],
                           edge_example_org=[("A", BOX)])
     world.zones["example.org"] = ["ns.example.org.net"]
-    world.ns_addresses["ns.example.org.net"] = "192.0.2.9"
+    world.ns_addresses["ns.example.org.net"] = "93.184.216.9"
     return world
 
 
@@ -303,7 +303,7 @@ def test_a_lagging_secondary_without_a_cname_still_refuses() -> None:
     real_answer = world._answer
 
     def lagging(data, name, rtype, *, follow, zone):
-        if name == "edge.example.org" and world.asked[-1][0] == "192.0.2.9":
+        if name == "edge.example.org" and world.asked[-1][0] == "93.184.216.9":
             return 3, []
         return real_answer(data, name, rtype, follow=follow, zone=zone)
     world._answer = lagging
@@ -344,3 +344,59 @@ def test_loopback_resolvers_are_refused_and_private_ones_warned(paths, capsys) -
     assert resolvers(paths) == (("10.0.0.2", ("10.0.0.2",)),)
     assert "WARNING: dns.resolvers lists the private address(es) 10.0.0.2" in (
         capsys.readouterr().err)
+
+
+def _hostile_ns_world():
+    from boxmunge.dns_wire import DnsError
+    world = example_world()
+    real = world.ask
+
+    def ask(server, name, rtype, *, recursion, timeout=3.0):
+        if rtype == "NS" and name == "example.com":
+            raise DnsError("1.1.1.1: a name in the reply has a label that is not "
+                           "printable ASCII")
+        return real(server, name, rtype, recursion=recursion, timeout=timeout)
+    world.ask = ask
+    return world
+
+
+def test_a_malformed_dns_answer_is_a_refusal_naming_the_host_not_an_exception() -> None:
+    check = check_host(_hostile_ns_world().lookup(), "example.com", BOXES)
+    assert not check.ready
+    assert any("example.com" in p and "not printable ASCII" in p for p in check.problems)
+
+
+def test_a_malformed_answer_for_one_host_does_not_stop_the_next(paths, monkeypatch) -> None:
+    monkeypatch.setattr(dns_preflight, "box_addresses", lambda _p: ([BOX, BOX6], "test"))
+    world = example_world(other_example_org=[("A", BOX)])
+    world.zones["example.org"] = ["ns1.example.net"]
+    real = world.ask
+
+    def ask(server, name, rtype, *, recursion, timeout=3.0):
+        if name == "example.com" and rtype == "NS":
+            from boxmunge.dns_wire import DnsError
+            raise DnsError("a name in the reply has a label that is not printable ASCII")
+        return real(server, name, rtype, recursion=recursion, timeout=timeout)
+    world.ask = ask
+    checks = {c.host: c for c in real_check_hosts(
+        paths, ["example.com", "example.org"], world.lookup()).hosts}
+    assert not checks["example.com"].ready
+    assert "example.org" in checks and not any(
+        "example.com" in p for p in checks["example.org"].problems)
+
+
+def test_dns_pending_goes_ahead_past_a_malformed_answer(paths, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(dns_preflight, "box_uses_local_certs", lambda p: False)
+    _stub(monkeypatch, _hostile_ns_world())
+    with dns_pending(True):
+        assert dns_ready(paths, "shop", ["example.com"], command="promote")
+    assert "not printable ASCII" in capsys.readouterr().err
+    assert not dns_ready(paths, "shop", ["example.com"], command="promote")
+
+
+def test_an_ns_that_resolves_to_a_non_public_address_is_not_asked() -> None:
+    world = example_world()
+    world.ns_addresses = {"ns1.example.net": "127.0.0.1", "ns2.example.net": "10.0.0.5"}
+    problems = _problems(world)
+    assert any("resolves only to addresses that are not public" in p for p in problems)
+    assert not any(server in ("127.0.0.1", "10.0.0.5") for server, *_ in world.asked)
