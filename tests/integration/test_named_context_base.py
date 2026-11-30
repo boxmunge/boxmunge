@@ -10,8 +10,8 @@ for each way a Dockerfile spells a base: a registry with a port, with
 `:latest` and with another tag, a short Docker Hub ref and its long form.
 
 The key is the ref's familiar form (refs.context_name): Compose passes keys
-through as written and BuildKit looks a FROM up by that form, so a key such as
-`docker.io/library/alpine:3.20` or `host:5000/x:latest` would be ignored.
+through as written and BuildKit looks a FROM up by that form, so a key that
+spells out Docker Hub's host, or ends in `:latest`, would be ignored.
 """
 from __future__ import annotations
 
