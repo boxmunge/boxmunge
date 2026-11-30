@@ -26,7 +26,6 @@ from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.notify import notify
 from boxmunge.pause import pause_incomplete
 from boxmunge.paths import BoxPaths
-from boxmunge.state import StateError
 from boxmunge.supply_chain import trust_notices
 from boxmunge.supply_chain.nightly_notice import TargetOutcome, digest_alert
 
@@ -91,16 +90,36 @@ def _send_digest(paths: BoxPaths, results: list[dict[str, Any]]) -> None:
     outcomes = [TargetOutcome(r["name"], tuple(r["plan"]), tuple(r["applied"]),
                               tuple(r["notes"]))
                 for r in results if "applied" in r and r["plan"]]
+    alert = digest_alert(outcomes)
+    if alert is not None:
+        send_alerts((alert,), paths)
+
+
+def _send_trust_notices(paths: BoxPaths) -> None:
+    """Tell the operator of every project trust and untrust not yet told
+    (supply_chain.trust_notices), on every real run, container updates on or
+    off: a trust's notice is what makes an agent's trust visible. It is
+    fault-isolated both ways: a failure here is logged and reported, never
+    aborts the run, and nothing in the run can skip it. The events a
+    delivered push carried are then removed; if that removal fails they stay
+    pending and are sent again next run (at least once, never lost)."""
     try:
         told = trust_notices.pending(paths)
         lines = [n.line() for n in told]
-    except StateError as e:
-        log_error("container-update", f"Trust notice: {e}", paths)
+    except Exception as e:  # noqa: BLE001 - reported, then the run goes on
+        log_error("container-update", f"Trust notice: cannot read the pending trust "
+                  f"notices: {e}", paths)
         told, lines = (), [f"trust notice: cannot tell of new publisher trusts: {e}"]
-    alert = digest_alert(outcomes, lines)
-    delivered = send_alerts((alert,), paths) if alert is not None else 0
-    if told and delivered:   # an undelivered notice is told again next run
-        trust_notices.mark_sent(paths, told)
+    try:
+        alert = digest_alert([], lines)
+        delivered = send_alerts((alert,), paths) if alert is not None else 0
+        if told and delivered:   # an undelivered notice is told again next run
+            trust_notices.mark_sent(paths, told)
+    except Exception as e:  # noqa: BLE001 - reported, then the run goes on
+        text = (f"trust notices were not sent, or not marked sent ({type(e).__name__}: "
+                f"{e}); they stay pending and are sent again next run")
+        log_error("container-update", f"Trust notice: {text}", paths)
+        print(f"ERROR: {text}", file=sys.stderr)
 
 
 def _update_one(paths: BoxPaths, target: UpdateTarget, dry_run: bool) -> dict[str, Any]:
@@ -272,6 +291,8 @@ def run_container_update(
             print("Platform is in probation, skipping container update.")
             return 0
 
+        if not dry_run:
+            _send_trust_notices(paths)
         run = _Run()
         try:
             rc = _update_all(paths, run, only=only, dry_run=dry_run,

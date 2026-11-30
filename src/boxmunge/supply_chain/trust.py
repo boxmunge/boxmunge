@@ -212,8 +212,11 @@ def trust_project_locked(paths: BoxPaths, project: str, name: str, identity: Ide
                          reason: str, attestation: str, actor: str) -> int:
     """Trust `identity` as publisher `name` for `project`, after verifying
     its images. The caller holds the project lock. The decision and its
-    notice (trust_notices) are written in one decision transaction; the
-    approved digests it verified are marked after that is saved."""
+    notice (trust_notices) are written in one decision transaction, the
+    notice first: if saving the decisions then fails, the operator is told
+    of a trust that was not made, which over-reports (the safe way) and
+    never the reverse. The approved digests it verified are marked after
+    the decisions are saved."""
     now = _now()
     try:
         problem = exact_identity_problem(identity)

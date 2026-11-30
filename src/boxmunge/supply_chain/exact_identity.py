@@ -76,4 +76,7 @@ def exact_identity_problem(identity: Identity) -> str | None:
         return f"{_FORMS}; got {pattern!r}"
     if tail and not text.endswith(TAG_REF):
         return f"{_FORMS}; the {TAG_TAIL} tail must follow {TAG_REF}; got {pattern!r}"
+    if tail and not re.fullmatch(r"https://[^/\s]+/.+" + re.escape(TAG_REF), text):
+        return (f"{_FORMS}; the workflow identity before {TAG_REF} is an https:// URL with "
+                f"a path; got {pattern!r}")
     return None

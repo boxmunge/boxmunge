@@ -1097,7 +1097,9 @@ verified shows `verified` at once. It prints the decision id and the `untrust` c
 nightly push tells you, once, of every project trust and untrust not yet told (a trust then
 untrust before the night shows both): who made it, the identity, the first 300 characters of
 the attestation, and the command that undoes it. These wait in
-`state/supply-chain/notices/<project>.json` until a push carrying them is delivered. The audit
+`state/supply-chain/notices/<project>.json` until a push carrying them is delivered. Every
+real `container-update` run sends them, with container updates on or off (not a dry run, and
+not during probation, which only defers them). The audit
 log keeps the full call, attestation included.
 
 `untrust` removes the trust and every verification that rested on it, and says which approved

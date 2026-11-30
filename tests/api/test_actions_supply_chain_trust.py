@@ -125,6 +125,8 @@ def test_supervisor_runs_host_trust_inline(box, monkeypatch, capsys) -> None:
     r"^https://github\.com/example/[^/@]+$",
     r"^ci@example\.com\d$",
     r"^https://github.com/example/app$",          # an unescaped dot is a wildcard
+    r"^@refs/tags/[^/@]+$",                       # nothing before the tag ref
+    r"^https://github\.com@refs/tags/[^/@]+$",    # no workflow path
 ])
 def test_project_trust_refuses_any_identity_but_one_exact_signer(box, subject_regexp) -> None:
     error = _refusal(box, "supply_chain.trust", {**TRUST, "subject_regexp": subject_regexp},
