@@ -28,6 +28,7 @@ import boxmunge.commands.stage_cmd as stage_cmd
 import boxmunge.commands.unstage_cmd as unstage_cmd
 import boxmunge.commands.upgrade_steps as upgrade_steps
 import boxmunge.container_update as container_update
+import boxmunge.container_update_apply as container_update_apply
 from tests.test_commands.cve_helpers import render_site
 from boxmunge.cve.quarantine import is_quarantined
 from boxmunge.pause import is_paused, write_paused_state
@@ -165,9 +166,9 @@ def test_security_resume_core(tmp_path, monkeypatch, lock_attempts) -> None:
 def test_container_update_core(tmp_path, lock_attempts) -> None:
     paths = _setup(tmp_path)
     with _gate_applies(paths, _Recorder(paths)), \
-            patch.object(container_update, "backup_locked", return_value=0), \
+            patch.object(container_update_apply, "backup_locked", return_value=0), \
             patch("boxmunge.compose_guard.compose_up") as up, \
-            patch.object(container_update, "wait_healthy", return_value=(True, [])):
+            patch.object(container_update_apply, "wait_healthy", return_value=(True, [])):
         result = container_update.update_target_locked(paths, _cu_target(paths, has_backup=True))
     assert result["status"] == "succeeded", result["reason"]
     up.assert_called_once()

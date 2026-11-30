@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from unittest.mock import patch
 import pytest
 import yaml
@@ -482,3 +483,41 @@ def test_a_real_run_sends_one_quiet_supply_chain_digest(paths) -> None:
             patch("boxmunge.commands.container_update_cmd.send_alerts") as send:
         run_container_update(paths, dry_run=True)
     send.assert_not_called()
+
+
+def test_a_paused_projects_plan_does_not_break_the_nightly_digest(paths) -> None:
+    """Review P1-1: the paused project's result is a dry run's (no
+    `applied`); the digest is built from real runs only."""
+    from boxmunge.supply_chain.gate import Step, StepKind
+    _make_paused_project(paths, "paused-app")
+    soaking = Step("web", StepKind.SOAKING, "sha256:" + "2" * 64, None,
+                   datetime(2026, 12, 2, tzinfo=timezone.utc), "soaking")
+
+    def fake_update(paths, target):
+        return {"name": target.name, "status": "no_change", "plan": (), "applied": [],
+                "notes": []}
+    with patch("boxmunge.container_update.plan",
+               side_effect=lambda paths, target, ctx, dry_run: (ctx.ledger, (soaking,))), \
+            patch("boxmunge.commands.container_update_cmd.update_target_locked",
+                  side_effect=fake_update), \
+            patch("boxmunge.commands.container_update_cmd.send_alerts") as send:
+        assert run_container_update(paths) == 0
+    send.assert_not_called()
+
+
+def test_a_blocked_dry_run_still_prints_its_plan(paths, capsys) -> None:
+    from boxmunge.commands.container_update_cmd import _dry_run_target
+    from boxmunge.container_update_targets import UpdateTarget
+    from boxmunge.supply_chain.gate import Step, StepKind
+    steps = (Step("web", StepKind.PROBE_FAILED, None, None, None, "429"),
+             Step("db", StepKind.SOAKING, "sha256:" + "2" * 64, None,
+                  datetime(2026, 12, 2, tzinfo=timezone.utc), "soaking"))
+    target = UpdateTarget(name="caddy", project_dir=paths.caddy, compose_files=["compose.yml"],
+                          strategy="leave_broken", has_backup=False, cooldown_hours=24,
+                          is_caddy=True)
+    with patch("boxmunge.container_update.plan",
+               side_effect=lambda paths, target, ctx, dry_run: (ctx.ledger, steps)):
+        result = _dry_run_target(paths, target)
+    assert result["status"] == "failed"
+    out = capsys.readouterr().out
+    assert "caddy/web: probe_failed: 429" in out and "caddy/db: soaking" in out

@@ -33,7 +33,7 @@ from enum import Enum
 
 from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
-from boxmunge.supply_chain.cooldown import clears_at, newest_soaked, soaking
+from boxmunge.supply_chain.cooldown import clears_at, is_candidate, newest_soaked, soaking
 from boxmunge.supply_chain.drift import DigestDrift
 from boxmunge.supply_chain.ledger import Entry, How, Ledger, approve, observe
 from boxmunge.supply_chain.refs import parse_image_ref
@@ -197,7 +197,7 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
         return Step(service, StepKind.UNCHANGED, digest, None, None,
                     f"{entry.ref} still names the approved digest")
     pick: tuple[str, How, str] | None = None
-    if digest != entry.last_failed:
+    if is_candidate(entry, digest):
         if hours == 0:
             pick = (digest, "cooldown", "the cooldown is off (cooldown_hours: 0)")
         elif verified(service, digest):
@@ -216,8 +216,8 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
         return Step(service, StepKind.SOAKING, waiting.digest, None, clears,
                     f"{note}first seen {to_z(waiting.first_seen)}; the {hours}h cooldown "
                     f"clears {to_z(clears)}")
-    why = "its apply failed before" if digest == entry.last_failed else \
-        "older than the approved digest"
+    why = "it, or a digest after it, failed to apply before" if entry.last_failed else \
+        "it is not newer than the approved digest"
     return Step(service, StepKind.UNCHANGED, digest, None, None,
                 f"{note}{entry.ref} names {digest}, not applied: {why}")
 
@@ -231,15 +231,16 @@ def _drift_step(service: str, drifts: list[DigestDrift]) -> Step:
 
 
 def blocking(steps: Iterable[Step]) -> str | None:
-    """Why the target applies nothing tonight (`probe_failed: ...` or
-    `digest_drift: ...`), or None."""
+    """Why the target applies nothing tonight (`probe_failed: ...`, then
+    `digest_drift: ...` when both), or None."""
     steps = tuple(steps)
+    found = []
     for kind, label in ((StepKind.PROBE_FAILED, "probe_failed"),
                         (StepKind.DRIFT, "digest_drift")):
         hit = [s for s in steps if s.kind is kind]
         if hit:
-            return f"{label}: " + "; ".join(f"{s.service}: {s.detail}" for s in hit)
-    return None
+            found.append(f"{label}: " + "; ".join(f"{s.service}: {s.detail}" for s in hit))
+    return "; ".join(found) or None
 
 
 def to_apply(steps: Iterable[Step]) -> dict[str, tuple[str, How]]:

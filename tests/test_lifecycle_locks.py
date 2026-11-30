@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import yaml
 
+import boxmunge.container_update_apply as cua
 from boxmunge.backup import BackupKind
 from boxmunge.paths import BoxPaths
 from boxmunge.state import write_state
@@ -300,8 +301,8 @@ def _gate_applies(paths: BoxPaths, pull):
     stack = ExitStack()
     stack.enter_context(patch.object(cu, "plan", return_value=(read_ledger(paths, NAME),
                                                                (step,))))
-    stack.enter_context(patch.object(cu, "pull_by_digest", pull))
-    stack.enter_context(patch.object(cu, "guard_pull", return_value={}))
+    stack.enter_context(patch.object(cua, "pull_by_digest", pull))
+    stack.enter_context(patch.object(cua, "guard_pull", return_value={}))
     from boxmunge.compose import prepare_compose_override
     from boxmunge.manifest import load_manifest
     prepare_compose_override(paths, load_manifest(paths.project_dir(NAME) / "manifest.yml"))
@@ -313,13 +314,12 @@ def _gate_applies(paths: BoxPaths, pull):
 
 class TestContainerUpdateLock:
     def test_refuses_while_lock_held(self, tmp_path):
-        import boxmunge.container_update as cu
         paths = _setup(tmp_path)
         pull, up, backup = _Recorder(paths), _Recorder(paths), _Recorder(paths, 0)
         with _gate_applies(paths, pull), \
              patch("boxmunge.compose_guard.compose_up", up), \
-             patch.object(cu, "backup_locked", backup), \
-             patch.object(cu, "wait_healthy", return_value=(True, [])):
+             patch.object(cua, "backup_locked", backup), \
+             patch.object(cua, "wait_healthy", return_value=(True, [])):
             with hold_project_lock(NAME, paths):
                 result = update_project(paths, _cu_target(paths, has_backup=True), dry_run=False)
         assert result["status"] != "succeeded"
@@ -347,10 +347,10 @@ class TestContainerUpdateLock:
         pull, up = _Recorder(paths), _Recorder(paths)
         health = _Recorder(paths, (False, ["web"]))
         with patch.object(cu, "is_blocked", recording_is_blocked), \
-             patch.object(cu, "backup_locked", fake_backup), \
+             patch.object(cua, "backup_locked", fake_backup), \
              _gate_applies(paths, pull), \
              patch("boxmunge.compose_guard.compose_up", up), \
-             patch.object(cu, "wait_healthy", health):
+             patch.object(cua, "wait_healthy", health):
             result = update_project(
                 paths, _cu_target(paths, has_backup=True, strategy="rollback_to_previous"),
                 dry_run=False,
@@ -366,11 +366,10 @@ class TestContainerUpdateLock:
 
     def test_quarantine_is_rechecked_under_lock(self, tmp_path):
         """A quarantine that lands while the caller was waiting is honoured."""
-        import boxmunge.container_update as cu
         paths = _setup(tmp_path)
         _quarantine(paths)
         pull, up = _Recorder(paths), _Recorder(paths)
-        with patch.object(cu, "pull_by_digest", pull), \
+        with patch.object(cua, "pull_by_digest", pull), \
                 patch("boxmunge.compose_guard.compose_up", up):
             result = update_project(paths, _cu_target(paths), dry_run=False)
         assert result["status"] == "quarantined"

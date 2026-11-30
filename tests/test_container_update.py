@@ -1,6 +1,8 @@
 from unittest.mock import MagicMock, patch
 import pytest
 import yaml
+import boxmunge.container_update as cu
+import boxmunge.container_update_apply as cua
 from boxmunge.commands.container_update_cmd import update_project
 from boxmunge.paths import BoxPaths
 from boxmunge.container_update_targets import (
@@ -171,8 +173,8 @@ def caddy(paths, monkeypatch, fake_containers):
     return docker
 
 
-@pytest.fixture
-def myapp(paths, monkeypatch, fake_containers):
+@pytest.fixture(name="myapp")
+def myapp_fixture(paths, monkeypatch, fake_containers):
     from boxmunge.compose import prepare_compose_override
     from boxmunge.manifest import load_manifest
     _write_project(paths, "myapp")
@@ -379,7 +381,7 @@ class TestGate:
 
         def refuse(*a, **k):
             raise ComposeRefused("nope")
-        monkeypatch.setattr(cu, "recreate_project", refuse)
+        monkeypatch.setattr(cua, "recreate_project", refuse)
         myapp.publish(WEB_REF, 2)
         result = cu.update_target_locked(paths, _project_target(paths, hours=0))
         assert result["status"] == "failed" and result["reason"].startswith("refused: ")
@@ -388,18 +390,6 @@ class TestGate:
         assert entry.approved.digest == digest(1) and entry.last_failed is None
         assert f"{WEB_REPO}@{digest(1)}" in \
             (paths.project_dir("myapp") / "compose.boxmunge.yml").read_text()
-
-    def test_interruption_puts_the_approval_back_and_propagates(self, paths, myapp,
-                                                                monkeypatch):
-        import boxmunge.container_update as cu
-
-        def interrupt(*a, **k):
-            raise KeyboardInterrupt
-        monkeypatch.setattr(cu, "wait_healthy", interrupt)
-        myapp.publish(WEB_REF, 2)
-        with pytest.raises(KeyboardInterrupt):
-            cu.update_target_locked(paths, _project_target(paths, hours=0))
-        assert _ledger(paths).approved.digest == digest(1)
 
     def test_missing_overlay_is_refused_before_any_pull(self, paths, myapp):
         from boxmunge.container_update import update_target_locked
@@ -411,19 +401,26 @@ class TestGate:
         assert myapp.pulls() == []
 
     def test_image_pinned_service_keeps_its_patch_visibly(self, paths, myapp, monkeypatch):
-        import boxmunge.container_update as cu
         from boxmunge.image_pins import ImagePin
         pin = ImagePin("web", "boxmunge.invalid/myapp/web:autofix-aaaaaaaaaaaa", image_id(5),
                        "autofix")
         monkeypatch.setattr(cu, "read_pins", lambda paths, project: (pin,))
-        monkeypatch.setattr(cu, "recreate_project", lambda *a, **k: None)
+        monkeypatch.setattr(cua, "read_pins", lambda paths, project: (pin,))
+        recreated, backups = [], []
+        monkeypatch.setattr(cua, "recreate", lambda *a, **k: recreated.append(a))
+        monkeypatch.setattr(cua, "backup_locked", lambda *a, **k: backups.append(a) or 0)
+        monkeypatch.setattr(cua, "render", lambda *a, **k: None)
         myapp.publish(WEB_REF, 2)
-        result = cu.update_target_locked(paths, _project_target(paths, hours=0))
+        target = _project_target(paths, hours=0, backup=True)
+        result = cu.update_target_locked(paths, target)
         assert result["status"] == "succeeded", result["reason"]
+        assert recreated == [] and backups == []   # only an approval changed
+        assert result["recreated"] is False
         (note,) = result["notes"]
         assert "autofix patch" in note and digest(1) in note and digest(2) in note
+        assert _ledger(paths).approved.digest == digest(2)
 
-    @patch("boxmunge.container_update.backup_locked")
+    @patch("boxmunge.container_update_apply.backup_locked")
     def test_no_backup_when_nothing_applies(self, mock_backup, paths, fake_containers,
                                             monkeypatch):
         _write_project(paths, "stateful", with_backup=True)
@@ -434,7 +431,7 @@ class TestGate:
         assert result["status"] == "no_change"
         mock_backup.assert_not_called()
 
-    @patch("boxmunge.container_update.backup_locked", return_value=1)
+    @patch("boxmunge.container_update_apply.backup_locked", return_value=1)
     def test_aborts_before_recreate_when_backup_fails(self, mock_backup, paths, myapp):
         from boxmunge.container_update import update_target_locked
         myapp.publish(WEB_REF, 2)
@@ -562,7 +559,7 @@ class TestUpdateTargetSkipsQuarantined:
 
     @patch("boxmunge.docker_run.run")
     @patch("boxmunge.compose_guard.compose_up")
-    @patch("boxmunge.container_update.backup_locked")
+    @patch("boxmunge.container_update_apply.backup_locked")
     def test_quarantined_project_returns_quarantined_status(
         self, mock_backup, mock_up, mock_pull, paths,
     ):
@@ -614,7 +611,7 @@ class TestPersistResult:
         })
         result = {"name": "caddy", "ts": "2026-05-04T03:00:00+00:00", "status": "no_change",
                   "previous_digests": {"caddy": digest(2)},
-                  "current_digests": {"caddy": digest(2)}}
+                  "current_digests": {"caddy": digest(2)}, "drift": None}
         persist_result(paths, _caddy_target(paths), result)
         state = read_target_state(paths, "caddy")
         assert state["previous_digests"] == {"caddy": digest(1)}
@@ -624,9 +621,10 @@ class TestPersistResult:
         from boxmunge.container_update_targets import persist_result, read_target_state
         result = {"name": "caddy", "ts": "2026-05-04T03:00:00+00:00", "status": "succeeded",
                   "previous_digests": {"caddy": digest(1)},
-                  "current_digests": {"caddy": digest(2)}}
+                  "current_digests": {"caddy": digest(2)}, "drift": []}
         persist_result(paths, _caddy_target(paths), result)
         state = read_target_state(paths, "caddy")
+        assert state["drift"] == []
         assert (state["previous_digests"], state["current_digests"]) == (
             {"caddy": digest(1)}, {"caddy": digest(2)})
         assert state["last_change"] == "2026-05-04T03:00:00+00:00"

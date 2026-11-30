@@ -182,3 +182,32 @@ def test_failed_pull_names_the_ref(monkeypatch) -> None:
     monkeypatch.setattr("boxmunge.docker_run.run", lambda cmd, **kw: Failed())
     with pytest.raises(PullError, match="toomanyrequests"):
         pull_by_digest(f"{REPO}@{D2}")
+
+
+def test_cooldown_zero_never_moves_back_to_an_older_digest() -> None:
+    """Seen D1 then D2, D2 approved, the tag back on D1: nothing applies,
+    with the cooldown off or a verified digest alike."""
+    entry = _entry(approved=D2, seen=((D1, T0 - 10 * DAY), (D2, T0 - 5 * DAY)))
+    for verified in (no_publishers_trusted, lambda svc, d: True):
+        _, steps = _plan(_ledger(db=entry), hours=0, probed=D1, verified=verified)
+        assert steps[0].kind is StepKind.UNCHANGED, steps[0]
+
+
+def test_a_flapping_tag_never_brings_back_the_digest_that_failed_first() -> None:
+    """D2 failed, then D3 failed; the tag back on D2 is not offered again."""
+    entry = _entry(seen=((D1, T0 - 10 * DAY), (D2, T0 - 5 * DAY), (D3, T0 - 4 * DAY)),
+                   last_failed=D3)
+    _, steps = _plan(_ledger(db=entry), hours=0, probed=D2)
+    assert steps[0].kind is StepKind.UNCHANGED
+    _, steps = _plan(_ledger(db=entry), hours=24, probed=D2, now=T0 + 5 * DAY)
+    assert steps[0].kind is StepKind.UNCHANGED
+
+
+def test_probe_failure_still_reports_drift() -> None:
+    drift = DigestDrift("db", "myapp-db-1", NEW_ID, D1, OLD_ID)
+    _, steps = _plan(_ledger(db=_entry(), cache=_entry()), drift=(drift,),
+                     probed=ProbeError("unreachable"),
+                     running={"db": Running("postgres:16", NEW_ID),
+                              "cache": Running("postgres:16", OLD_ID)})
+    reason = blocking(steps)
+    assert reason.startswith("probe_failed: ") and "digest_drift: db" in reason

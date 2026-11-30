@@ -18,6 +18,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+import boxmunge.container_update_apply as cua
 from boxmunge.compose_guard import ComposeRefused
 from tests.deploy_helpers import mark_deployed
 
@@ -120,7 +121,7 @@ def test_no_module_builds_its_own_compose_start_command() -> None:
 
 def test_platform_starts_are_container_update_and_the_migration() -> None:
     sites = [rel for rel, tree in _modules() for _ in _calls(tree, {"compose_up_platform"})]
-    assert sites == ["container_update.py", "userns/bringup.py", "userns/bringup.py"]
+    assert sites == ["container_update_apply.py", "userns/bringup.py", "userns/bringup.py"]
 
 
 def test_only_self_test_starts_the_canary_unchecked() -> None:
@@ -227,9 +228,9 @@ def test_container_update_refuses_and_does_not_roll_back(tampered, fake_containe
                           cooldown_hours=24)
     step = Step("web", StepKind.APPLY, new, "cooldown", None, "soaked")
     with patch.object(cu, "plan", return_value=(ledger, (step,))), \
-            patch.object(cu, "pull_by_digest", return_value="sha256:" + "3" * 64), \
-            patch.object(cu, "guard_pull", return_value={}), \
-            patch.object(cu, "_render"):
+            patch.object(cua, "pull_by_digest", return_value="sha256:" + "3" * 64), \
+            patch.object(cua, "guard_pull", return_value={}), \
+            patch.object(cua, "render"):
         result = update_project(paths, target, dry_run=False)
     assert result["status"] == "failed" and result["reason"].startswith("refused:")
     assert result["rollback_attempted"] is False

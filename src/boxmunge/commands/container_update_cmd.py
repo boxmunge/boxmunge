@@ -35,9 +35,8 @@ def _dry_run_target(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any]:
     `current_digests`), 'no_change' or 'failed' (a probe failure or digest
     drift, as a real run would record it). A service not yet identified is
     not pulled to identify it; the plan says so."""
-    from boxmunge.container_update import (
-        UpdateError, approved_digests, plan, target_context,
-    )
+    from boxmunge.container_update import UpdateError, plan, target_context
+    from boxmunge.container_update_apply import approved_digests
     from boxmunge.deployed_inventory import InventoryError
     from boxmunge.docker import DockerError
     from boxmunge.state import StateError
@@ -52,12 +51,12 @@ def _dry_run_target(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any]:
     except (InventoryError, UpdateError, StateError, DockerError) as e:
         return {**result, "status": "failed", "reason": f"inventory_failed: {e}"}
     result["plan"] = steps
+    for step in steps:
+        print(f"{target.name}/{step.service}: {step.kind.value}: {step.detail}")
     blocked = blocking(steps)
     if blocked is not None:
         return {**result, "status": "failed", "reason": blocked}
     changes = to_apply(steps)
-    for step in steps:
-        print(f"{target.name}/{step.service}: {step.kind.value}: {step.detail}")
     if changes:
         return {**result, "status": "would_change",
                 "current_digests": {s: d for s, (d, _) in changes.items()}}
@@ -84,9 +83,12 @@ def _send_summary_alert(paths: BoxPaths, results: list[dict[str, Any]]) -> None:
 
 def _send_digest(paths: BoxPaths, results: list[dict[str, Any]]) -> None:
     """The quiet "Supply chain tonight" digest of what the gate did."""
+    # Only a real run's results (container_update._new_result) carry
+    # `applied`: a paused project's plan is a dry run, which records no
+    # first sight, so its soaking times would be guesses.
     outcomes = [TargetOutcome(r["name"], tuple(r["plan"]), tuple(r["applied"]),
                               tuple(r["notes"]))
-                for r in results if r.get("plan")]
+                for r in results if "applied" in r and r["plan"]]
     alert = digest_alert(outcomes)
     if alert is not None:
         send_alerts((alert,), paths)

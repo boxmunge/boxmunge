@@ -641,11 +641,13 @@ and of every enrolled project to a newer digest only once it has waited out the 
 cooldown. For each target it:
 
 1. checks for digest drift: a container running an image the box did not approve. A drifted
-   target changes nothing tonight, and you get a normal-priority push per target naming the
-   service, the running image and the approved digest, with both ways out: if the change was
-   intended, accept it as the supervisor account with
+   target changes nothing tonight (even when the registry cannot be reached: drift needs none),
+   and you get one normal-priority push per drift, not one a night, naming the service, the
+   running image and the approved digest, with both ways out: if the change was intended,
+   accept it as the supervisor account with
    `boxmunge supply-chain accept-drift <project> <service> --reason "..."`; otherwise run the
-   redeploy command it names (for Caddy, the `docker compose ... up -d` above).
+   redeploy command it names (for Caddy, the `docker compose ... up -d` above). A new drift,
+   or the same one after it was resolved, pushes again.
 2. asks the registry which digest each service's tag names now (`docker buildx imagetools
    inspect`, with root's registry credentials; nothing is pulled). A service whose compose.yml
    names a digest itself is not asked: only a deploy moves it. When the registry cannot be
@@ -669,17 +671,27 @@ pre-update backup (when the project has one), approves the digest in the ledger
 (`how: cooldown`), renders the project's `compose.boxmunge.yml` (Caddy's
 `compose.override.yml`) from the ledger, recreates through the start checks and waits for the
 services to be healthy. A digest that does not come back healthy is marked failed in the ledger
-and is never offered again; with `container_updates.strategy: rollback_to_previous` the previous
-approval is put back, rendered and recreated (Caddy too), with `leave_broken` the target stays on
-the new digest. A Caddy recreate that failed stops the run before the projects; a Caddy failure
-that changed nothing (a probe failure, drift) does not.
+and is never offered again, nor is any digest the box saw before it (a tag flapping between two
+images cannot bring back one that failed); with `container_updates.strategy:
+rollback_to_previous` the previous approval is put back, rendered and recreated (Caddy too),
+with `leave_broken` the target stays on the new digest. A Caddy recreate that failed stops the
+run before the projects; a Caddy failure that changed nothing (a probe failure, drift) does not.
+
+Before it approves, the run writes `state/supply-chain/inflight/<target>.json`: the approvals it
+replaces. A healthy run or a finished rollback removes it. If the run is killed or interrupted
+in between (a SIGTERM during the health wait, say), the record stays, and the
+`container-updates` health check says "an update of <target> was interrupted at <time>". The
+next `container-update` of that target puts the previous approvals back, renders and recreates
+on them before anything else, keeps a digest's failure if its health check had already failed,
+and reports `interrupted: ... restored <digest>` (never as digest drift). That run changes
+nothing more; the following night's run goes on as usual.
 
 A service pinned with a supply-chain pin is not moved: its newer digest is listed as pending. A
-service running an autofix patch keeps running its patch: its upstream digest is approved, and
-the nightly autofix's upstream catch-up that follows moves it onto that approved digest once the
-image is clean.
+service running an autofix patch keeps running its patch: its upstream digest is approved (when
+that is the only change, nothing is recreated and no backup is taken), and the nightly autofix's
+upstream catch-up that follows moves it once the image is clean.
 
-Only digests first seen after the one a service runs are candidates. After a deploy or rollback
+Only digests first seen after the one a service runs are candidates, with the cooldown off too. After a deploy or rollback
 puts a service on an older digest, the newer digests the box has seen become candidates again,
 and the nightly run moves it forward once they have soaked. To hold a version, pin it.
 
@@ -687,7 +699,8 @@ The run ends with one quiet "Supply chain tonight" push listing what was applied
 soaking and when its cooldown clears, what is pending, what was identified, and which probes
 failed. A night with none of those sends nothing. `container-update --dry-run` prints each
 target's plan and pulls, records and recreates nothing (a service not yet identified is not
-pulled to identify it). A paused project gets the same plan in the log.
+pulled to identify it), also for a target the probe or drift blocks. A paused project gets the
+same plan in the log; it is not in the nightly push, which lists only what the real run saw.
 
 To change the cooldown, set `security: {cooldown_hours: <hours>}` in `boxmunge.yml` for the host,
 or `security.cooldown_hours` in a project's manifest, which wins. It is a whole number from 0 to

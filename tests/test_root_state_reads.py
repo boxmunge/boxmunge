@@ -60,6 +60,7 @@ from boxmunge.project_alerts import alert_state, alert_once
 from boxmunge import manual_update, start_alerts
 from boxmunge.state import StateError, read_state
 from boxmunge.supply_chain.decisions import read_decisions
+from boxmunge.supply_chain.inflight import read_inflight
 from boxmunge.supply_chain.ledger import read_ledger
 from tests.api.fakes import registry_results
 
@@ -201,6 +202,9 @@ _LEDGER = {"version": 1, "target": P, "bases": {}, "services": {"db": {
     "image_id": "sha256:" + "b" * 64,
     "seen": [{"digest": "sha256:" + "a" * 64, "first_seen": "2026-12-01T03:10:00Z"}],
     "last_failed": None, "verified": None}}}
+_INFLIGHT = {"version": 1, "target": P, "started_at": "2026-12-01T03:10:00Z", "services": {
+    "db": {"digest": "sha256:" + "c" * 64, "approved": _LEDGER["services"]["db"]["approved"],
+           "image_id": "sha256:" + "b" * 64, "last_failed": None, "failed": False}}}
 _DECISIONS = {"version": 1, "decisions": [{
     "id": JOB_ID, "kind": "pin", "project": P, "service": "db",
     "repository": "docker.io/library/postgres", "digest": "sha256:" + "a" * 64,
@@ -364,6 +368,8 @@ READERS = [
            lambda p: read_ledger(p, P)),
     Reader("supply-chain decisions", lambda p: p.supply_chain_decisions(P), _DECISIONS,
            lambda p: read_decisions(p, P)),
+    Reader("supply-chain in-flight update", lambda p: p.supply_chain_inflight(P), _INFLIGHT,
+           lambda p: read_inflight(p, P)),
     Reader("health backup_freshness", lambda p: p.project_backup_state(P),
            {"snapshot": "myapp-s.tar.gz.age", "snapshot_at": ISO}, _backup_freshness,
            dangling=lambda o, _p: o[0] == "value" and "Cannot read state file" in o[1]),

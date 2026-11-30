@@ -11,20 +11,14 @@ or any newest digest when the cooldown is off. A probe failure or digest
 drift fails the target and changes nothing in it. Each applied digest is
 pulled as `<repository>@<digest>`, so no tag ever moves.
 
-Applying (apply_digests, also the decisions' path): pull, the image-user
-check (user_drift), the pre-update backup, then the ledger approves the
-new digests (`how=cooldown|verified|...`) and the overlay (Caddy's
-compose.override.yml) is rendered from it, the containers are recreated
-and must come back healthy. On failure the digest is marked `last_failed`
-(never offered again); with rollback_to_previous the previous approvals
-are put back, rendered and recreated, with leave_broken the target stays
-on the new digest. The approval comes before the recreate so that every
-start, this one included, runs what the ledger approves through the
-ordinary start checks; one that does not come back healthy is undone.
+Applying (apply_digests, also the decisions' path) is container_update_apply:
+pull by digest, the image-user check, the pre-update backup, the in-flight
+record and the approval, render, recreate, health wait, and on failure the
+digest marked failed and, with rollback_to_previous, the previous approval
+put back. An update that was interrupted is undone by the next run of its
+target before anything else.
 
-A service pinned to an autofix patch (image_pins) keeps running its patch:
-its upstream digest is approved, and the nightly autofix's upstream
-catch-up moves it once that image is clean.
+Digest drift is pushed once per episode (target state `drift`).
 
 Services and containers come from the deployed inventory: the resolved
 Compose model and containers found by their Compose labels.
@@ -32,18 +26,18 @@ Compose model and containers found by their Compose labels.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from boxmunge import docker_containers
-from boxmunge.backup import BackupKind
-from boxmunge.commands.backup_cmd import backup_locked
 from boxmunge.commands.health_state import is_monitor_stopped
-from boxmunge.compose import prepare_compose_override
-from boxmunge.compose_guard import ComposeRefused, compose_up_platform
-from boxmunge.container_recreate import managed, recreate_project, wait_healthy
-from boxmunge.container_update_targets import UpdateTarget, persist_result
+from boxmunge.container_recreate import managed
+from boxmunge.container_update_apply import (
+    COMPONENT, UpdateContext, apply_changes, approved_digests, fail_result, no_change, render,
+    resolve_interrupted, restore_command,
+)
+from boxmunge.container_update_targets import TargetStateError, UpdateTarget, read_target_state
 from boxmunge.deployed_inventory import (
     DeployedService, InventoryError, load_deployed_inventory, pulled_services,
 )
@@ -51,23 +45,19 @@ from boxmunge.docker import DockerError
 from boxmunge.docker_containers import ProjectContainer
 from boxmunge.image_pins import read_pins
 from boxmunge.lifecycle import is_blocked
-from boxmunge.log import log_error, log_operation, log_warning
-from boxmunge.manifest import load_manifest
+from boxmunge.log import log_operation, log_warning
 from boxmunge.notify import notify
-from boxmunge.redeploy_hint import redeploy_or_bare
-from boxmunge.run_as import RunAsError
 from boxmunge.state import StateError
-from boxmunge.supply_chain import caddy_digest
 from boxmunge.supply_chain.decisions import pinned_services
 from boxmunge.supply_chain.drift import find_digest_drift
 from boxmunge.supply_chain.gate import (
-    PullError, Running, Step, blocking, no_publishers_trusted, plan_target, pull_by_digest,
-    to_apply,
+    PullError, Running, Step, StepKind, blocking, no_publishers_trusted, plan_target,
+    pull_by_digest, to_apply,
 )
-from boxmunge.supply_chain.ledger import How, Ledger, approve, fail, read_ledger, update_ledger
+from boxmunge.supply_chain.inflight import read_inflight
+from boxmunge.supply_chain.ledger import How, Ledger, read_ledger, update_ledger
 from boxmunge.supply_chain.nightly_notice import drift_message
-from boxmunge.supply_chain.refs import parse_image_ref
-from boxmunge.user_drift import guard_pull
+from boxmunge.supply_chain.timestamps import to_z
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -76,8 +66,7 @@ if TYPE_CHECKING:
 SKIPPED_LOCKED = "skipped_locked"
 # Result status for a user project the health monitor stopped.
 SKIPPED_MONITOR_STOPPED = "monitor_stopped"
-_OVERLAY = "compose.boxmunge.yml"
-_COMPONENT = "container-update"
+_COMPONENT = COMPONENT
 
 
 class UpdateError(Exception):
@@ -134,33 +123,18 @@ def one_shot_services(services: dict[str, DeployedService]) -> frozenset[str]:
     )
 
 
-@dataclass(frozen=True)
-class _Target:
-    """What a target runs: its registry services, a container per service,
-    and its ledger as read before the run."""
-
-    services: dict[str, DeployedService]
-    running: dict[str, ProjectContainer]
-    ledger: Ledger
-
-
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def target_context(paths: BoxPaths, target: UpdateTarget) -> _Target:
+def target_context(paths: BoxPaths, target: UpdateTarget) -> UpdateContext:
     """Raises InventoryError, UpdateError or StateError."""
     services = image_services(target)
-    return _Target(services, running_images(services), read_ledger(paths, target.name))
+    return UpdateContext(services, running_images(services), one_shot_services(services),
+                         read_ledger(paths, target.name))
 
 
-def approved_digests(ledger: Ledger, services: Mapping[str, Any]) -> dict[str, str]:
-    """{service: approved digest} of `services` (those approved)."""
-    return {svc: e.approved.digest for svc, e in sorted(ledger.services.items())
-            if svc in services and e.approved is not None}
-
-
-def plan(paths: BoxPaths, target: UpdateTarget, ctx: _Target, *, dry_run: bool,
+def plan(paths: BoxPaths, target: UpdateTarget, ctx: UpdateContext, *, dry_run: bool,
          ) -> tuple[Ledger, tuple[Step, ...]]:
     """The gate's plan for the target (supply_chain.gate.plan_target). A
     dry run pulls nothing. Raises DockerError, StateError or PullError."""
@@ -194,6 +168,8 @@ def _new_result(target: UpdateTarget) -> dict[str, Any]:
         "plan": (),
         "applied": [],
         "notes": [],
+        # The digest drift the run found (None: it did not look).
+        "drift": None,
     }
 
 
@@ -227,46 +203,47 @@ def update_target_locked(paths: BoxPaths, target: UpdateTarget) -> dict[str, Any
         if refused is not None:
             result["status"] = refused
             return result
+    interrupted = _resolve_leftover(paths, target, result)
+    if interrupted is not None:
+        return interrupted
     try:
         ctx = target_context(paths, target)
     except (InventoryError, UpdateError, StateError) as e:
-        return _fail(paths, target, result, f"inventory_failed: {e}")
+        return fail_result(paths, target, result, f"inventory_failed: {e}")
     if not ctx.services:
         # Build-only: nothing to probe or pull. no_change, with a fresh
         # timestamp, neither failed nor stale.
         log_operation(_COMPONENT, f"No image: services in {target.name} (build-only) — "
                       f"nothing to pull", paths, project=target.name)
-        return _no_change(paths, target, result, {})
+        return no_change(paths, target, result, {})
     result["previous_digests"] = approved_digests(ctx.ledger, ctx.services)
     try:
         planned, steps = plan(paths, target, ctx, dry_run=False)
     except PullError as e:
-        return _fail(paths, target, result, f"pull_failed: {e}")
+        return fail_result(paths, target, result, f"pull_failed: {e}")
     except (DockerError, StateError) as e:
-        return _fail(paths, target, result, f"inventory_failed: {e}")
+        return fail_result(paths, target, result, f"inventory_failed: {e}")
     result["plan"] = steps
     log_operation(_COMPONENT, f"Plan for {target.name}: " + "; ".join(
         f"{s.service} {s.kind.value}" for s in steps), paths, project=target.name,
         detail={"plan": [{"service": s.service, "kind": s.kind.value, "digest": s.digest,
                           "detail": s.detail} for s in steps]})
+    _push_drift(paths, target, result, steps)
     blocked = blocking(steps)
     if blocked is not None and blocked.startswith("probe_failed"):
-        return _fail(paths, target, result, blocked)
+        return fail_result(paths, target, result, blocked)
     try:
         _record(paths, target, ctx.ledger, planned)
     except Exception as e:  # noqa: BLE001 — the ledger or render failed; nothing recreated
-        return _fail(paths, target, result, f"ledger_failed: {type(e).__name__}: {e}")
+        return fail_result(paths, target, result, f"ledger_failed: {type(e).__name__}: {e}")
     if blocked is not None:
-        title, body = drift_message(target.name, steps, _restore_command(paths, target))
-        notify(paths, title, body, component=_COMPONENT,
-               project=None if target.is_caddy else target.name, priority=0)
-        return _fail(paths, target, result, blocked)
+        return fail_result(paths, target, result, blocked)
     changes = to_apply(steps)
     if not changes:
         log_operation(_COMPONENT, f"No digest to apply for {target.name}", paths,
                       project=target.name)
-        return _no_change(paths, target, result, approved_digests(planned, ctx.services))
-    return _apply(paths, target, result, replace(ctx, ledger=planned), changes)
+        return no_change(paths, target, result, approved_digests(planned, ctx.services))
+    return apply_changes(paths, target, result, replace(ctx, ledger=planned), changes, _now())
 
 
 def apply_digests(paths: BoxPaths, target: UpdateTarget, digests: Mapping[str, str],
@@ -276,12 +253,59 @@ def apply_digests(paths: BoxPaths, target: UpdateTarget, digests: Mapping[str, s
     path as the nightly gate. The caller holds the project lock (a user
     project). Returns the result, persisted like a container-update run."""
     result = _new_result(target)
+    interrupted = _resolve_leftover(paths, target, result)
+    if interrupted is not None:
+        return interrupted
     try:
         ctx = target_context(paths, target)
     except (InventoryError, UpdateError, StateError) as e:
-        return _fail(paths, target, result, f"inventory_failed: {e}")
+        return fail_result(paths, target, result, f"inventory_failed: {e}")
     result["previous_digests"] = approved_digests(ctx.ledger, ctx.services)
-    return _apply(paths, target, result, ctx, {s: (d, how) for s, d in digests.items()})
+    return apply_changes(paths, target, result, ctx,
+                         {s: (d, how) for s, d in digests.items()}, _now())
+
+
+def _resolve_leftover(paths: BoxPaths, target: UpdateTarget,
+                      result: dict[str, Any]) -> dict[str, Any] | None:
+    """An earlier update of the target left its in-flight record: put the
+    previous approvals back and recreate on them (container_update_apply).
+    The run then changes nothing more; its result reports what happened.
+    None when there is no record."""
+    try:
+        record = read_inflight(paths, target.name)
+    except StateError as e:
+        return fail_result(paths, target, result, f"interrupted: {e}")
+    if record is None:
+        return None
+    try:
+        text = resolve_interrupted(paths, target, record)
+    except Exception as e:  # noqa: BLE001 — reported; the record stays for the next run
+        return fail_result(paths, target, result, (
+            f"interrupted: an update of {target.name} was interrupted at "
+            f"{to_z(record.started_at)}, and its previous approvals could not be put back "
+            f"({type(e).__name__}: {e}). Run `{restore_command(paths, target)}`"))
+    log_warning(_COMPONENT, text, paths, project=target.name)
+    result["recreated"] = True
+    return fail_result(paths, target, result, f"interrupted: {text}")
+
+
+def _push_drift(paths: BoxPaths, target: UpdateTarget, result: dict[str, Any],
+                steps: tuple[Step, ...]) -> None:
+    """Push the target's digest drift once per episode: when the drift
+    found differs from what the last push said (target state `drift`)."""
+    drift = sorted(f"{s.service}: {s.detail}" for s in steps if s.kind is StepKind.DRIFT)
+    result["drift"] = drift
+    if not drift:
+        return
+    try:
+        state = read_target_state(paths, target.name) or {}
+    except TargetStateError:
+        state = {}
+    if state.get("drift") == drift:
+        return
+    title, body = drift_message(target.name, steps, restore_command(paths, target))
+    notify(paths, title, body, component=_COMPONENT,
+           project=None if target.is_caddy else target.name, priority=0)
 
 
 def _refused_status(paths: BoxPaths, target: UpdateTarget) -> str | None:
@@ -314,221 +338,4 @@ def _record(paths: BoxPaths, target: UpdateTarget, before: Ledger, planned: Ledg
         return planned
     update_ledger(paths, target.name, change)
     if approved_digests(planned, planned.services) != approved_digests(before, before.services):
-        _render(paths, target)
-
-
-def _apply(paths: BoxPaths, target: UpdateTarget, result: dict[str, Any], ctx: _Target,
-           changes: Mapping[str, tuple[str, How]]) -> dict[str, Any]:
-    ledger = ctx.ledger
-    unknown = sorted(set(changes) - set(ctx.services) | set(changes) - set(ledger.services))
-    if unknown:
-        return _fail(paths, target, result, f"unknown_service: {', '.join(unknown)} is not a "
-                     f"registry service of {target.name} in its ledger")
-    if not target.is_caddy and _OVERLAY not in target.compose_files:
-        return _fail(paths, target, result, f"overlay_missing: {target.name} has no "
-                     f"{_OVERLAY}, which runs the approved digests. Run "
-                     f"`{_restore_command(paths, target)}`")
-    refs = {svc: parse_image_ref(ledger.services[svc].repository).by_digest(digest)
-            for svc, (digest, _) in sorted(changes.items())}
-    try:
-        ids = {svc: pull_by_digest(ref) for svc, ref in refs.items()}
-    except (PullError, ValueError) as e:
-        return _fail(paths, target, result, f"pull_failed: {e}")
-    # A service that runs as its image's own user would change who writes
-    # its data with the new image; only a deploy decides that (user_drift).
-    if not target.is_caddy:
-        try:
-            moved = guard_pull(paths, target.name, refs,
-                               {svc: ctx.running[svc].image_id for svc in refs},
-                               component=_COMPONENT)
-        except (DockerError, RunAsError) as e:
-            return _fail(paths, target, result, f"inventory_failed: {e}")
-        if moved:
-            return _fail(paths, target, result, "user_changed: " + "; ".join(
-                f"{svc}: {why}" for svc, why in moved.items()))
-    # The pre-update backup, only now that a recreate will happen: the
-    # running containers are untouched, so it captures the current data.
-    if target.has_backup and backup_locked(target.name, paths, kind=BackupKind.PREUPDATE) != 0:
-        return _fail(paths, target, result, "backup_failed",
-                     message=f"Backup failed for {target.name}, aborting update")
-    try:
-        if not _switch(paths, target, result, ctx, changes, ids):
-            return result  # failed before the recreate; recorded
-    except BaseException as e:
-        # Unexpected: put the approvals back, so what the box approves is
-        # what passed its checks; the failure stays the failure.
-        for problem in _undo(paths, target, ledger, changes, failed=False):
-            e.add_note(problem)
-        raise
-    result["current_digests"] = approved_digests(read_ledger(paths, target.name), ctx.services)
-    persist_result(paths, target, result)
-    return result
-
-
-def _switch(paths: BoxPaths, target: UpdateTarget, result: dict[str, Any], ctx: _Target,
-            changes: Mapping[str, tuple[str, How]], ids: Mapping[str, str]) -> bool:
-    """Approve, render, recreate, health-check; roll back as the strategy
-    says. False when it stopped before the recreate (the failure recorded)."""
-    now = _now()
-
-    def approve_all(ledger: Ledger) -> Ledger:
-        services = dict(ledger.services)
-        for svc, (digest, how) in changes.items():
-            services[svc] = approve(services[svc], digest, how, now, ids[svc])
-        return replace(ledger, services=services)
-    try:
-        update_ledger(paths, target.name, approve_all)
-        _render(paths, target)
-    except Exception as e:  # noqa: BLE001 — nothing recreated yet
-        problems = _undo(paths, target, ctx.ledger, changes, failed=False)
-        _fail(paths, target, result, "; ".join([f"render_failed: {e}", *problems]))
-        return False
-    result["recreated"] = True
-    services = ctx.services
-    try:
-        _recreate(paths, target)
-        healthy, unhealthy = wait_healthy(target.name, list(services),
-                                          one_shot_services(services))
-    except ComposeRefused as e:
-        result["recreated"] = False
-        problems = _undo(paths, target, ctx.ledger, changes, failed=False)
-        _fail(paths, target, result, "; ".join([f"refused: {e}", *problems]))
-        return False
-    except DockerError as e:
-        healthy, unhealthy = False, [f"(docker: {e})"]
-    if not healthy:
-        result["status"], result["reason"] = "failed", f"unhealthy: {','.join(unhealthy)}"
-        _after_failure(paths, target, result, ctx, changes)
-        log_error(_COMPONENT, f"Update of {target.name} failed: {result['reason']}", paths,
-                  project=target.name, detail={
-                      "strategy": target.strategy, "applied": dict(changes),
-                      "rollback_attempted": result["rollback_attempted"],
-                      "rollback_succeeded": result["rollback_succeeded"]})
-    else:
-        result["applied"] = sorted(changes)
-        result["notes"] = _pin_notes(paths, target, ctx.ledger, changes)
-        log_operation(_COMPONENT, f"Updated {target.name}", paths, project=target.name,
-                      detail={"previous": result["previous_digests"],
-                              "applied": {s: d for s, (d, _) in changes.items()}})
-    return True
-
-
-def _after_failure(paths: BoxPaths, target: UpdateTarget, result: dict[str, Any],
-                   ctx: _Target, changes: Mapping[str, tuple[str, How]]) -> None:
-    """The applied digests failed: never offer them again. rollback_to_previous
-    puts the previous approvals back and recreates on them; leave_broken
-    keeps the target on the new digests."""
-    if target.strategy != "rollback_to_previous":
-        def mark(ledger: Ledger) -> Ledger:
-            return replace(ledger, services={**ledger.services, **{
-                svc: fail(ledger.services[svc], digest) for svc, (digest, _) in changes.items()}})
-        update_ledger(paths, target.name, mark)
-        return
-    result["rollback_attempted"] = True
-    log_warning(_COMPONENT, f"Rolling back {target.name} to its previous digests", paths,
-                project=target.name)
-    problems = _undo(paths, target, ctx.ledger, changes, failed=True)
-    if problems:
-        result["rollback_succeeded"] = False
-        result["reason"] += "; " + "; ".join(problems)
-        return
-    try:
-        _recreate(paths, target)
-        healthy, _ = wait_healthy(target.name, list(ctx.services),
-                                  one_shot_services(ctx.services))
-    except (ComposeRefused, DockerError) as e:
-        log_error(_COMPONENT, f"Rollback recreate failed: {e}", paths, project=target.name)
-        healthy = False
-    result["rollback_succeeded"] = healthy
-    (log_operation if healthy else log_error)(
-        _COMPONENT, f"Rollback {'succeeded' if healthy else 'unhealthy'} for {target.name}",
-        paths, project=target.name)
-
-
-def _undo(paths: BoxPaths, target: UpdateTarget, before: Ledger,
-          changes: Mapping[str, Any], *, failed: bool) -> list[str]:
-    """Put back the approvals `before` had for the changed services (marking
-    the new digests failed when `failed`) and render them. Returns the
-    problems, each naming what is left and the fix; [] when done."""
-    def restore(ledger: Ledger) -> Ledger:
-        services = dict(ledger.services)
-        for svc, (digest, _) in changes.items():
-            prev = before.services[svc]
-            entry = replace(services[svc], approved=prev.approved, image_id=prev.image_id,
-                            last_failed=prev.last_failed)
-            services[svc] = fail(entry, digest) if failed else entry
-        return replace(ledger, services=services)
-    try:
-        update_ledger(paths, target.name, restore)
-        _render(paths, target)
-    except Exception as e:  # noqa: BLE001 — reported, with the fix
-        text = (f"rollback_failed: the previous approvals of {target.name} could not be "
-                f"put back ({type(e).__name__}: {e}); run `{_restore_command(paths, target)}`")
-        log_error(_COMPONENT, text, paths, project=target.name)
-        return [text]
-    return []
-
-
-def _pin_notes(paths: BoxPaths, target: UpdateTarget, before: Ledger,
-               changes: Mapping[str, tuple[str, How]]) -> list[str]:
-    """A service pinned to an autofix patch stays on it, visibly."""
-    if target.is_caddy:
-        return []
-    notes = []
-    for pin in read_pins(paths, target.name):
-        if pin.service in changes:
-            prev = before.services[pin.service].approved
-            notes.append(f"{pin.service} runs its autofix patch (built on "
-                         f"{prev.digest if prev else 'its earlier image'}); upstream "
-                         f"{changes[pin.service][0]} is approved, and the nightly autofix's "
-                         f"upstream catch-up moves it once that image is clean")
-    return notes
-
-
-def _render(paths: BoxPaths, target: UpdateTarget) -> None:
-    """Render what the ledger approves into the file the target's start
-    runs. Raises StateError, ManifestError or ComposeError."""
-    if target.is_caddy:
-        caddy_digest.render(paths)
-    else:
-        prepare_compose_override(paths, load_manifest(target.project_dir / "manifest.yml"),
-                                 component=_COMPONENT)
-
-
-def _recreate(paths: BoxPaths, target: UpdateTarget) -> None:
-    """Recreate the target's containers from its local images. A user
-    project goes through the start checks. Raises ComposeRefused or DockerError."""
-    if target.is_caddy:
-        compose_up_platform(target.project_dir, target.compose_files, target.name, build=False)
-    else:
-        recreate_project(paths, target.name, target.compose_files, component=_COMPONENT)
-
-
-def _restore_command(paths: BoxPaths, target: UpdateTarget) -> str:
-    """The command that runs the target's approved digests again."""
-    if target.is_caddy:
-        files = " ".join(f"-f {f}" for f in target.compose_files)
-        return f"cd {target.project_dir} && docker compose {files} up -d"
-    return redeploy_or_bare(paths, target.name)
-
-
-def _no_change(paths: BoxPaths, target: UpdateTarget, result: dict[str, Any],
-               approved: dict[str, str]) -> dict[str, Any]:
-    result["status"] = "no_change"
-    result["current_digests"] = approved
-    persist_result(paths, target, result)
-    return result
-
-
-def _fail(paths: BoxPaths, target: UpdateTarget, result: dict[str, Any], reason: str,
-          *, message: str | None = None) -> dict[str, Any]:
-    """Record a failed run that changed nothing, and return its result."""
-    result["status"] = "failed"
-    result["reason"] = reason
-    result["current_digests"] = result["previous_digests"]
-    log_error(_COMPONENT, message or f"Update failed for {target.name}: {reason}",
-              paths, project=target.name,
-              detail={"strategy": target.strategy, "reason": reason,
-                      "previous_digests": result["previous_digests"]})
-    persist_result(paths, target, result)
-    return result
+        render(paths, target)

@@ -204,7 +204,7 @@ CADDY_COMPOSE_CALLS = sorted([
     ("commands/caddy_status.py", "run_caddy_status", "argv"),
     ("commands/doctor.py", "run_doctor", "argv"),
     ("container_update.py", "image_services", "load_deployed_inventory"),
-    ("container_update.py", "_recreate", "compose_up_platform"),
+    ("container_update_apply.py", "recreate", "compose_up_platform"),
     ("docker.py", "caddy_reload", "argv"),
     ("docker.py", "caddy_validate", "argv"),
     ("userns/bringup.py", "_platform", "compose_up_platform"),

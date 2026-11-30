@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.fs_nofollow import read_text_nofollow
+from boxmunge.supply_chain.inflight import inflight_targets, read_inflight
+from boxmunge.supply_chain.timestamps import to_z
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -27,8 +29,12 @@ def check_container_updates(paths: BoxPaths) -> HealthCheck:
     orthogonal to platform health and should not trigger platform rollback
     during the platform probation window.
     """
+    interrupted = _interrupted(paths)
     state_dir = paths.container_update_state
     if not state_dir.exists():
+        if interrupted:
+            return HealthCheck(name="container-updates", status="warn",
+                               detail="; ".join(interrupted))
         return HealthCheck(name="container-updates", status="ok", detail="no state yet")
 
     failed: list[str] = []
@@ -54,7 +60,7 @@ def check_container_updates(paths: BoxPaths) -> HealthCheck:
         if ts is not None and ts < threshold:
             stale.append(target)
 
-    problems = []
+    problems = list(interrupted)
     if failed:
         problems.append(f"failed targets: {', '.join(failed)}")
     if stale:
@@ -64,3 +70,18 @@ def check_container_updates(paths: BoxPaths) -> HealthCheck:
     if problems:
         return HealthCheck(name="container-updates", status="warn", detail="; ".join(problems))
     return HealthCheck(name="container-updates", status="ok", detail="all targets recent")
+
+
+def _interrupted(paths: BoxPaths) -> list[str]:
+    """An update whose in-flight record is still there (supply_chain.inflight)."""
+    out = []
+    for target in inflight_targets(paths):
+        try:
+            record = read_inflight(paths, target)
+        except Exception as e:  # noqa: BLE001 — named, never hidden
+            out.append(f"unreadable in-flight record of {target} ({type(e).__name__}: {e})")
+            continue
+        if record is not None:
+            out.append(f"an update of {target} was interrupted at {to_z(record.started_at)}; "
+                       f"the next container-update puts its previous approvals back")
+    return out

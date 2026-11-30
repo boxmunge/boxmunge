@@ -166,5 +166,8 @@ def persist_result(paths: "BoxPaths", target: UpdateTarget, result: dict[str, An
         "last_status": result["status"],
         "current_digests": after,
         "previous_digests": before if changed else existing.get("previous_digests", before),
+        # The digest drift last pushed (container_update._push_drift); a run
+        # that did not look keeps it.
+        "drift": existing.get("drift", []) if result["drift"] is None else result["drift"],
     }
     write_target_state(paths, target.name, state)
