@@ -9,15 +9,19 @@
 
 # Cosign verification pins. The release workflow keyless-signs SHA256SUMS via
 # Sigstore's Fulcio + Rekor. We pin the OIDC issuer and the workflow identity
-# so a signature from any other workflow (or any other repo) is rejected.
-COSIGN_CERT_IDENTITY_REGEXP='^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+# so a signature from any other workflow (or any other repo) is rejected: only
+# release.yml of this repository, run on a tag vX.Y.Z or, for a release
+# candidate, vX.Y.Z-rc.N. Never a branch, a pull request or any other tag.
+# Shims before release candidates pin vX.Y.Z alone, so they refuse a
+# candidate's signature.
+COSIGN_CERT_IDENTITY_REGEXP='^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
 COSIGN_OIDC_ISSUER='https://token.actions.githubusercontent.com'
 
 # verify_release_signature <download_dir>
 #
 # Verifies $download_dir/SHA256SUMS against $download_dir/SHA256SUMS.sig with
 # certificate $download_dir/SHA256SUMS.cert, pinning the certificate identity
-# to this repo's release workflow on a vX.Y.Z tag.
+# to this repo's release workflow on a vX.Y.Z or vX.Y.Z-rc.N tag.
 #
 # Hard-requires cosign on PATH; aborts noisily if missing. Returns 0 on success
 # and non-zero on any failure (cosign missing, signature/cert files missing,

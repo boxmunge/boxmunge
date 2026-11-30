@@ -67,18 +67,22 @@ class TestCheck:
         with pytest.raises(lint.ReleaseLintError, match="pyproject"):
             lint.plan_release("v0.11.1", files["releases"], files["pyproject"])
 
-    @pytest.mark.parametrize("tag", ["0.11.1", "v0.11", "cli-v0.11.1", "v0.11.1-rc.1"])
+    @pytest.mark.parametrize("tag", [
+        "0.11.1", "v0.11", "cli-v0.11.1", "V0.11.1", "v0.11.1rc1", "v0.11.1-rc1",
+        "v0.11.1-rc.0", "v0.11.1-rc.01", "v0.11.1-RC.1", "v0.11.1-beta.1",
+        "v0.11.1-rc.1.1", "v0.11.1-rc.1+build", "v0.11.1+build", "v0.11.1\n",
+        "v0.11.1-rc.1\n", "v00.11.1", "refs/tags/v0.11.1", "vv0.11.1"])
     def test_malformed_tag_fails(self, tmp_path, tag):
         files = write_tree(tmp_path, "0.11.1", [("0.11.1", "feature")])
-        with pytest.raises(lint.ReleaseLintError, match="tag"):
+        with pytest.raises(lint.ReleaseLintError, match="is not vX.Y.Z or vX.Y.Z-rc.N"):
             lint.plan_release(tag, files["releases"], files["pyproject"])
 
     def test_repository_releases_json_lists_pyproject_version(self):
         """Whatever version pyproject.toml declares is recorded in a valid
         releases.json. (The breaking-bumps-minor rule is checked when that
         version is tagged; already-released versions are not re-judged.)"""
-        import tomllib
-        version = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
+        from boxmunge.release_version import final
+        version = final(lint.pyproject_release(REPO / "pyproject.toml"))
         releases = lint._catalog().load_releases(lint.RELEASES_JSON)
         assert version in {r["version"] for r in releases}
 
@@ -278,16 +282,17 @@ class TestCli:
         view.write_text(json.dumps({"name": "v0.11.1", "body": "* [breakfix] x",
                                     "tagName": "v0.11.1", "isDraft": True}))
         proc = _run("verify", "--release-json", str(view), "--class", "feature",
-                    "--breaking", "false")
+                    "--breaking", "false", "--prerelease", "false")
         assert proc.returncode == 1
         assert "breakfix" in proc.stderr
 
     def test_verify_passes(self, tmp_path):
         view = tmp_path / "release.json"
         view.write_text(json.dumps({"name": "v0.11.1 [security]", "body": "[security]",
-                                    "tagName": "v0.11.1", "isDraft": True}))
+                                    "tagName": "v0.11.1", "isDraft": True,
+                                    "isPrerelease": False}))
         proc = _run("verify", "--release-json", str(view), "--class", "security",
-                    "--breaking", "false")
+                    "--breaking", "false", "--prerelease", "false")
         assert proc.returncode == 0, proc.stderr
 
     def test_check_writes_breaking_output(self, tmp_path):
@@ -302,9 +307,10 @@ class TestCli:
 
     def test_verify_checks_breaking(self, tmp_path):
         view = tmp_path / "release.json"
-        view.write_text(json.dumps({"name": "v0.12.0", "body": "Feature release."}))
+        view.write_text(json.dumps({"name": "v0.12.0", "body": "Feature release.",
+                                    "isPrerelease": False}))
         proc = _run("verify", "--release-json", str(view), "--class", "feature",
-                    "--breaking", "true")
+                    "--breaking", "true", "--prerelease", "false")
         assert proc.returncode == 1
         assert "breaking" in proc.stderr
 

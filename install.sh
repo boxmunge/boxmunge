@@ -482,10 +482,13 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_SLOT_UNITS="${BOXMUNGE_ROOT}/env-activ
 # previous release, so the version being installed is the bundle's, and the
 # shim's apply records it.
 # ---------------------------------------------------------------------------
+# Both sources give PEP 440 (0.12.0rc1); config/version and the shim want
+# semver (0.12.0-rc.1), which the bundle's release_version.py maps.
 INSTALLED_VERSION="$(if [[ "${FROM_UPGRADE_SHIM}" -eq 1 ]]; then
-        sed -n 's/^version = "\(.*\)"$/\1/p' "${SCRIPT_DIR}/pyproject.toml" | head -n 1
+        python3 -P "${SCRIPT_DIR}/src/boxmunge/release_version.py" pyproject "${SCRIPT_DIR}/pyproject.toml"
     else
-        "${BOXMUNGE_ROOT}/env-active/bin/pip" show boxmunge-server 2>/dev/null | grep '^Version:' | cut -d' ' -f2
+        python3 -P "${SCRIPT_DIR}/src/boxmunge/release_version.py" semver \
+            "$("${BOXMUNGE_ROOT}/env-active/bin/pip" show boxmunge-server 2>/dev/null | grep '^Version:' | cut -d' ' -f2)"
     fi)" || true
 INSTALLED_VERSION="${INSTALLED_VERSION:-unknown}"
 

@@ -80,16 +80,21 @@ def _version_block() -> str:
     return m.group(0)
 
 
-def _installed_version(tmp: Path, *, from_shim: int) -> tuple[str, str]:
-    """(INSTALLED_VERSION, config/version) with env-active on 0.11.3, a bundle
-    of 0.11.4, and config/version saying 0.11.2 to see whether it is written."""
-    (tmp / "bundle").mkdir()
-    (tmp / "bundle" / "pyproject.toml").write_text('[project]\nname = "boxmunge-server"\nversion = "0.11.4"\n')
+def _installed_version(tmp: Path, *, from_shim: int, bundle: str = "0.11.4",
+                       live: str = "0.11.3") -> tuple[str, str]:
+    """(INSTALLED_VERSION, config/version) with env-active on <live>, a bundle
+    of <bundle> (both PEP 440, as pyproject.toml and pip say them), and
+    config/version saying 0.11.2 to see whether it is written."""
+    (tmp / "bundle" / "src" / "boxmunge").mkdir(parents=True)
+    shutil.copy(REPO / "src" / "boxmunge" / "release_version.py",
+                tmp / "bundle" / "src" / "boxmunge")
+    (tmp / "bundle" / "pyproject.toml").write_text(
+        f'[project]\nname = "boxmunge-server"\nversion = "{bundle}"\n')
     (tmp / "root" / "env-active" / "bin").mkdir(parents=True)
     (tmp / "root" / "config").mkdir()
     (tmp / "root" / "config" / "version").write_text("0.11.2\n")
     pip = tmp / "root" / "env-active" / "bin" / "pip"
-    pip.write_text('#!/bin/sh\necho "Name: boxmunge-server"\necho "Version: 0.11.3"\n')
+    pip.write_text(f'#!/bin/sh\necho "Name: boxmunge-server"\necho "Version: {live}"\n')
     pip.chmod(0o755)
     script = tmp / "run.sh"
     script.write_text(f"set -euo pipefail\nSCRIPT_DIR={tmp / 'bundle'}\nBOXMUNGE_ROOT={tmp / 'root'}\n"
@@ -108,6 +113,22 @@ def test_run_by_the_shim_it_reports_the_bundle_version_not_the_live_one(tmp_path
 
 def test_run_by_hand_it_reports_and_records_the_live_venv(tmp_path: Path) -> None:
     assert _installed_version(tmp_path, from_shim=0) == ("0.11.3", "0.11.3")
+
+
+def test_a_release_candidate_is_reported_and_recorded_in_semver(tmp_path: Path) -> None:
+    """pyproject.toml and pip say 0.12.0rc1; the shim refuses anything but
+    semver in config/version, so install.sh records 0.12.0-rc.1."""
+    (tmp_path / "shim").mkdir()
+    (tmp_path / "hand").mkdir()
+    assert _installed_version(tmp_path / "shim", from_shim=1, bundle="0.12.0rc1") == (
+        "0.12.0-rc.1", "0.11.2")
+    assert _installed_version(tmp_path / "hand", from_shim=0, live="0.12.0rc1") == (
+        "0.12.0-rc.1", "0.12.0-rc.1")
+
+
+def test_a_version_that_is_no_release_is_not_recorded(tmp_path: Path) -> None:
+    assert _installed_version(tmp_path, from_shim=0, live="0.12.0.dev1") == (
+        "unknown", "0.11.2")
 
 
 def test_an_unbuilt_source_shim_is_refused_and_the_old_one_kept(tmp_path: Path) -> None:

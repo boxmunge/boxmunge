@@ -15,6 +15,13 @@ name: Release
 # shim refuses an unsigned release, so publishing one would only put an
 # uninstallable release in front of every box.
 #
+# A tag vX.Y.Z-rc.N is a release candidate: built, signed and published the
+# same way, but as a GitHub pre-release (verified before and after it is
+# published), and never listed in releases.json. Boxes never discover it: the
+# version-check service lists releases.json only, and the GitHub fallback
+# drops pre-releases and any tag but vX.Y.Z. An operator installs it by name
+# (`upgrade --target X.Y.Z-rc.N`).
+#
 # Every `uses:` is pinned to a commit SHA and every pip install is
 # hash-pinned; tests/test_release_pinning.py enforces both.
 
@@ -34,6 +41,7 @@ jobs:
     outputs:
       release_class: ${{ steps.release_class.outputs.class }}
       breaking: ${{ steps.release_class.outputs.breaking }}
+      prerelease: ${{ steps.release_class.outputs.prerelease }}
       title: ${{ steps.release_class.outputs.title }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +61,9 @@ jobs:
         # title and notes preamble (with the [security] or [breakfix] and
         # [breaking] markers that GitHub-fallback boxes read) are generated
         # from that entry, never typed by hand. Its upgrade notes
-        # (upgrade-notes/<version>.json) must exist and compile.
+        # (upgrade-notes/<version>.json) must exist and compile. A release
+        # candidate vX.Y.Z-rc.N (pyproject X.Y.ZrcN) takes X.Y.Z's entry and
+        # notes, and sets the prerelease output.
         run: >-
           python scripts/release-lint.py check
           --tag "$GITHUB_REF_NAME"
@@ -184,24 +194,48 @@ jobs:
           # Created as a draft: drafts are invisible to boxes, so nothing is
           # offered until the text has been verified below.
           draft: true
+          # A release candidate is a GitHub pre-release, which the GitHub
+          # fallback never offers (and verify checks it is one).
+          prerelease: ${{ needs.build.outputs.prerelease }}
 
       - name: Verify the draft classifies as releases.json says
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CLASS: ${{ needs.build.outputs.release_class }}
           RELEASE_BREAKING: ${{ needs.build.outputs.breaking }}
+          RELEASE_PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           # Boxes that fall back to the GitHub API classify by the markers
           # in the title and notes: a wrong title or preamble would make a
           # feature release auto-applied (or a fix stop crossing a breaking
-          # line). The draft must read exactly as releases.json says.
+          # line). The draft must read exactly as releases.json says, and be
+          # a GitHub pre-release exactly when it is a release candidate.
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --json name,body > "$RUNNER_TEMP/release.json"
+            --json name,body,isPrerelease > "$RUNNER_TEMP/release.json"
           python3 scripts/release-lint.py verify \
             --release-json "$RUNNER_TEMP/release.json" --class "$RELEASE_CLASS" \
-            --breaking "$RELEASE_BREAKING"
+            --breaking "$RELEASE_BREAKING" --prerelease "$RELEASE_PRERELEASE"
 
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          RELEASE_PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false \
+            --prerelease="$RELEASE_PRERELEASE"
+
+      - name: Verify the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CLASS: ${{ needs.build.outputs.release_class }}
+          RELEASE_BREAKING: ${{ needs.build.outputs.breaking }}
+          RELEASE_PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          # Publishing must not have changed what boxes read, above all a
+          # release candidate's pre-release flag. A failure here means the
+          # published release must be fixed (or deleted) by hand at once.
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --json name,body,isPrerelease > "$RUNNER_TEMP/published.json"
+          python3 scripts/release-lint.py verify \
+            --release-json "$RUNNER_TEMP/published.json" --class "$RELEASE_CLASS" \
+            --breaking "$RELEASE_BREAKING" --prerelease "$RELEASE_PRERELEASE"

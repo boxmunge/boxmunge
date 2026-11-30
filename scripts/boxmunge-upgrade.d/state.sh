@@ -272,11 +272,16 @@ installed_version() {
 
 # check_policy <version> <mode>: mode is run (timer), target (deploy) or
 # force (operator). Only force may install a blocklisted or older version,
-# and no mode a release from before the hash-pinned MCP requirements. That
-# refusal is about this shim, not the release, so it is never blocklisted.
+# no mode a release from before the hash-pinned MCP requirements, and run
+# never a pre-release (a release candidate is installed by name only).
+# Those refusals are about this shim, not the release, so they are never
+# blocklisted.
 check_policy() {
     local version="$1" mode="$2" installed operator_hint
     require_semver "$version" "requested version"
+    if [[ "$mode" == "run" && "$version" == *-* ]]; then
+        die_logged "Refusing to install the pre-release $version automatically: discovery never offers one, and auto-update installs releases only. To try it, run: upgrade --target $version"
+    fi
     if ! semver_lt "$LAST_RELEASE_WITHOUT_MCP_LOCK" "$version"; then
         die "Bundle $version predates the hash-pinned requirements-mcp.txt every install needs; force-target cannot go below the first release after $LAST_RELEASE_WITHOUT_MCP_LOCK"
     fi
