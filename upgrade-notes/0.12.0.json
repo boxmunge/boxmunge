@@ -236,6 +236,18 @@
    "refs": []
   },
   {
+   "id": "0.12.0-supply-chain-overview",
+   "scope": "box",
+   "when": "before",
+   "kind": "fact",
+   "title": "Supply chain: every registry image runs by a digest this box approved",
+   "change": "From 0.12 every registry image the box runs (Caddy's, each project's, and the FROM bases of each build) runs by a digest the box approved, recorded in state/supply-chain/ledger/<target>.json. The upgrade records what runs now and restarts nothing. prod-deploy, stage and promote approve what they run and are never held. Unattended changes (the nightly container-update, base-image rebuilds, Caddy's update, autofix's upstream catch-up) wait out a first-seen cooldown, 24 hours by default, unless a publisher the box trusts signed the digest. A container running an image the box did not approve is digest drift: it blocks its target's nightly update and is pushed. Every service shows a protection tier. Decisions are audited actions; skip-cooldown, accept-drift and host-wide trust are for the supervisor account only. After the upgrade, read 'agent-help supply-chain' for the whole model; the 0.12.0 supply-chain entries say what to do.",
+   "verify": "After the upgrade, 'agent-help supply-chain' prints the supply-chain topic, and 'supply-chain' lists every project's registry services, each with a protection tier.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
    "id": "0.12.0-protection-tiers",
    "scope": "box",
    "when": "after",
@@ -341,8 +353,8 @@
    "scope": "box",
    "when": "after",
    "kind": "recommended",
-   "title": "Nightly container updates wait out a 24-hour cooldown and pull by digest",
-   "change": "The nightly container-update no longer pulls whatever a tag names. It records when this box first saw each new digest and applies it once security.cooldown_hours (default 24) have passed, so with the nightly timer a new upstream image lands 24 to 48 hours after it was pushed. It pulls <repository>@<digest>, so no tag moves. A digest that fails its health check is never offered again. A registry that cannot be reached fails that target (probe_failed) and changes nothing; digest drift blocks its target and sends a push. Each night ends with one quiet 'Supply chain tonight' push.\nprod-deploy, stage and promote are not held. To change the cooldown, set security: {cooldown_hours: <0-72>} in boxmunge.yml, or security.cooldown_hours in a project's manifest (it wins). 0 turns it off: new digests apply the same night, and the services it would protect show the untrusted tier.",
+   "title": "Unattended image changes wait out a 24-hour cooldown; cooldown_hours: 0 opts out",
+   "change": "A first-seen cooldown now gates unattended changes only: the nightly container-update, base-image rebuilds, Caddy's update and autofix's upstream catch-up. A new digest is recorded when this box first sees it and applied once security.cooldown_hours (default 24) have passed, so with the nightly timer a new upstream image lands 24 to 48 hours after it was pushed. It is pulled as <repository>@<digest>; no tag moves. A digest that fails its health check is never offered again. An unreachable registry fails that target (probe_failed) and changes nothing; digest drift blocks its target and sends a push. Each night ends with one quiet 'Supply chain tonight' push.\nprod-deploy, stage and promote are never held. To change it, set security: {cooldown_hours: <0-72>} in boxmunge.yml, or in a project's manifest (it wins); above 72 is refused. cooldown_hours: 0 opts out: new digests apply the same night, and the services the cooldown would protect show the untrusted tier.",
    "verify": "After the next nightly run, 'log --component container-update' shows each target's plan, and a new upstream digest appears as soaking (with when its cooldown clears) in the 'Supply chain tonight' push and in 'security <project>'. 'health' shows container-updates ok.",
    "files": [],
    "superseded_by": null,
@@ -419,7 +431,7 @@
    "when": "after",
    "kind": "fact",
    "title": "security.update_stance: manual holds every new digest for an approval",
-   "change": "A project's manifest can set security: {update_stance: manual} (project level only; the default is auto, and only the exact words auto and manual are accepted). Under manual, every registry service and every build service's bases are held as if pinned: the nightly container-update still records when it first sees each new digest, but one that has waited out the cooldown is listed as pending in the quiet 'Supply chain tonight' push instead of being applied, and every service shows the pinned tier with the why 'manual update stance'. 'boxmunge supply-chain approve <project> [<service>]' applies the pending digests through the nightly's own path. A digest still in its cooldown is not pending, so approve does not skip the cooldown. Under auto nothing changes. Deploys are never held.",
+   "change": "A project's manifest can set security: {update_stance: manual} (project level only; the default is auto, and only the exact words auto and manual are accepted). Under manual, every registry service and every build service's bases are held as if pinned: the nightly container-update still records when it first sees each new digest, but one that has waited out the cooldown is listed as pending in the quiet 'Supply chain tonight' push instead of being applied, and every service shows the pinned tier with the why 'manual update stance'. 'boxmunge supply-chain approve <project> [<service>]' applies the pending digests through the nightly's own path. A digest still in its cooldown is not pending, so approve does not skip the cooldown. The operator's 'supply-chain skip-cooldown' still applies a digest in its cooldown under manual: only a pin refuses it. Under auto nothing changes. Deploys are never held.",
    "verify": "For a project with update_stance: manual, 'security <project>' shows each registry service pinned with the why 'manual update stance', and after a nightly run that saw a soaked digest, the 'Supply chain tonight' push lists '<project>/<service>: <digest> pending (manual update stance)'.",
    "files": [
     "manifest.yml"
@@ -438,6 +450,18 @@
    "files": [
     "compose.yml"
    ],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-webhooks-not-redirected",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "A webhook receiver that answers with a redirect is now a failed delivery",
+   "change": "Webhook POSTs no longer follow redirects. A receiver that answers 301, 302, 303, 307 or 308 used to be followed (and, for most of them, re-sent as a GET to the new address); now the delivery is reported as failed with 'HTTPError (HTTP 3xx)'. Set each webhook's url in boxmunge.yml to the final address.",
+   "verify": "After the upgrade, a webhook whose url redirects shows 'HTTPError (HTTP 301)' (or the code it answers) in the delivery failure; point the url at the final address and the failure stops.",
+   "files": [],
    "superseded_by": null,
    "refs": []
   },
