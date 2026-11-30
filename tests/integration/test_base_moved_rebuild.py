@@ -5,7 +5,8 @@ daemon and a real registry.
 A build service's base is pushed again under its tag: the nightly records
 the new digest and waits out the cooldown, then builds the installed
 release again on exactly that digest (not a newer one pushed meanwhile)
-through the deploy path, and approves it `how=cooldown`.
+through the deploy path, pulling nothing by tag, and approves it
+`how=cooldown`.
 """
 from __future__ import annotations
 
@@ -55,7 +56,8 @@ def _night(paths, project: str) -> list[str]:
                           compose_files=["compose.yml", "compose.boxmunge.yml"],
                           strategy="leave_broken", has_backup=False, cooldown_hours=24)
     with patch("boxmunge.commands.deploy.caddy_reload"):
-        return rb.rebuild_moved_bases(paths, target)
+        return rb.rebuild_moved_bases(paths, target,
+                                      until=rb._now() + timedelta(hours=3))
 
 
 def test_moved_base_soaks_then_the_installed_release_is_rebuilt_on_it(

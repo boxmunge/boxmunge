@@ -29,11 +29,14 @@ records them in the ledger as approved (`how=deploy` or `promote`).
   base itself (with --pull in a pulling build).
 
 A nightly rebuild (supply_chain.rebuild, commands/rebuild_bases) runs this
-same path inside rebuilding_on: each registry base a pulling build would
-probe is then answered with the digest the rebuild builds on (a moved base
-at the digest the gate passed, every other at its approved digest), not
-the registry's newest, so the rebuild changes only what waited out the
-cooldown. A base it has no answer for refuses the release.
+same path inside rebuilding_on, as a build that does not pull: each tracked
+base is then the digest the rebuild builds on (a moved base at the digest
+the gate passed, every other at its approved digest), pinned as a named
+context, never the registry's newest. An untracked base is never resolved
+unattended: one the local image store has is built from the store, as its
+release was; one it lacks, or one the box cannot check (an ARG with no
+value, a remote Dockerfile, a context that names a registry or URL)
+refuses the release.
 """
 from __future__ import annotations
 
@@ -70,30 +73,15 @@ _REBUILD: ContextVar[Mapping[str, str] | None] = ContextVar("rebuild_bases", def
 
 @contextmanager
 def rebuilding_on(bases: Mapping[str, str]) -> Iterator[None]:
-    """For one rebuild of the installed release: answer each registry base
-    a pulling build resolves from `bases` ({FROM ref: digest}) instead of
-    the registry (module docstring)."""
+    """For one rebuild of the installed release (a build that does not
+    pull): each tracked base is built on its digest in `bases` ({FROM ref:
+    digest}); an untracked base only from the local image store (module
+    docstring)."""
     token = _REBUILD.set(dict(bases))
     try:
         yield
     finally:
         _REBUILD.reset(token)
-
-
-def _base_probe(probe: Probe) -> Probe:
-    answers = _REBUILD.get()
-    if answers is None:
-        return probe
-
-    def answer(ref: str) -> str:
-        if ref not in answers:
-            raise DeployRefused([
-                f"FROM {ref}: a rebuild builds only on the bases the supply-chain ledger "
-                f"tracks, and {ref} is not one (its last release did not pin it), so "
-                f"nothing was built or started. A deploy of the release resolves its "
-                f"bases afresh"])
-        return answers[ref]
-    return answer
 
 
 @dataclass(frozen=True)
@@ -149,6 +137,7 @@ class ReleaseDigests:
 class _Bases:
     """What resolving the release's build bases found."""
     probe: Probe
+    rebuild: Mapping[str, str] | None = None
     probed: dict[str, str] = field(default_factory=dict)
     written: set[tuple[str, str | None]] = field(default_factory=set)
     untracked: dict[str, list[Untracked]] = field(default_factory=dict)
@@ -157,6 +146,15 @@ class _Bases:
 
     def not_tracked(self, service: str, from_ref: str, why: str) -> None:
         self.untracked.setdefault(service, []).append(Untracked(from_ref, why))
+
+    def unattended(self, service: str, from_ref: str, why: str) -> None:
+        """In a rebuild, refuse a base it cannot build without resolving it."""
+        if self.rebuild is not None:
+            raise DeployRefused([
+                f"service {service}: FROM {from_ref} is not tracked ({why}), and a rebuild "
+                f"never resolves an untracked base unattended: it builds one only from this "
+                f"box's local image store, as its release was built. Nothing was built or "
+                f"started"])
 
 
 def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *, pull: bool,
@@ -173,12 +171,15 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
     name. `rerun`: the command that runs this again. Raises DeployRefused
     for an image or base that cannot be identified, DockerError when
     Docker or the registry cannot be asked."""
+    rebuild = _REBUILD.get()
+    if rebuild is not None and pull:
+        raise ValueError("a rebuild resolves its bases without pulling")
     release = target.compose.project_directory or target.compose.cwd
     images: dict[str, tuple[str, str]] = {}
     refs: dict[str, str] = {}
     ids: dict[str, str] = {}
     bases: dict[str, dict[str, tuple[str, str]]] = {}
-    found = _Bases(_base_probe(probe))
+    found = _Bases(probe, rebuild)
     problems: list[str] = []
     for service, svc in sorted(services.items()):
         if svc.get("build") is not None:
@@ -272,6 +273,7 @@ def _bases(service: str, build: Any, release: Path, *, pulling: bool,
            found: _Bases) -> dict[str, tuple[str, str]]:
     text, why = _dockerfile_text(service, build, release)
     if text is None:
+        found.unattended(service, "(all)", why)
         found.not_tracked(service, "(all)", why)
         return {}
     spec = build if isinstance(build, dict) else {}
@@ -286,6 +288,7 @@ def _bases(service: str, build: Any, release: Path, *, pulling: bool,
     recorded: dict[str, tuple[str, str]] = {}
     for line in lines:
         if line.ref is None:
+            found.unattended(service, line.raw, line.why)
             found.not_tracked(service, line.raw, line.why)
         elif line.context is not None:
             _own_context(service, line.ref, line.context, recorded, found)
@@ -308,6 +311,9 @@ def _own_context(service: str, ref: str, value: str, recorded: dict[str, tuple[s
         except ValueError:
             pinned = None
     if pinned is None or pinned.digest is None:
+        if value.startswith(_DOCKER_IMAGE) or "://" in value:
+            found.unattended(service, ref, f"the build's own additional context {value!r} "
+                                           f"names a registry image or a URL")
         found.not_tracked(service, ref, f"it names the build's own additional context "
                                         f"{value!r}, which does not pin a registry digest")
         return
@@ -319,6 +325,13 @@ def _own_context(service: str, ref: str, value: str, recorded: dict[str, tuple[s
 def _registry_base(service: str, ref: str, pulling: bool,
                    recorded: dict[str, tuple[str, str]], found: _Bases) -> None:
     name = _parsed(service, f"FROM {ref}", ref)
+    if found.rebuild is not None and name.digest is None:
+        if ref in found.rebuild:
+            recorded[ref] = (name.repository, found.rebuild[ref])
+            return
+        if docker_containers.local_image(ref) is None:
+            found.unattended(service, ref, "the supply-chain ledger does not track it, and "
+                                           "this box's local image store does not have it")
     if not pulling and docker_containers.local_image(ref) is not None:
         # Built from the store as --no-pull and build.pull: false promise: a
         # named context would make BuildKit fetch it from its registry.

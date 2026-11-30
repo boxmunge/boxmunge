@@ -2,25 +2,39 @@
 """The nightly rebuild of the installed release when an approved base moves.
 
 container-update calls rebuild_after_update for each user project it
-updated (status succeeded or no_change), under the project lock it updated
-under, after the registry services and before the nightly autofix, while
-the autofix window is open. `container_updates.enabled: false` (host or
-project) turns it off with the rest of container-update.
+updated (status succeeded or no_change, a build-only project included),
+under the project lock it updated under, after the registry services and
+before the nightly autofix, while the autofix window is open; no rebuild
+starts once it closed. `container_updates.enabled: false` (host or project)
+turns it off with the rest of container-update. Nothing is rebuilt while
+an install of the project is open.
 
 The gate (supply_chain.gate.plan_bases) probes each tracked base, records
 what it saw and judges it under the project's cooldown. When a base moves
 (supply_chain.rebuild.moved_bases), rebuild_installed_locked runs the full
 deploy path on the INSTALLED release: a bundle project's release in its
 project dir (deploy.redeploy_installed), a git project's installed commit
-SHA (git_deploy.deploy_git_locked), never its ref name. Inside it
-(release_digests.rebuilding_on) the build resolves each tracked base to
-the digest the gate passed, or its approved one: build, the deploy guard's
-scan, user decisions, start, health and the deploy path's own rules on a
-failure. The switch clears the project's autofix pins (a release switch;
-autofix repatches on its next scan). On success the moved bases are
-approved by the gate's `how` (cooldown, verified, skip_cooldown); on a
-failure each moved digest is marked failed, not offered again, and a
-notice says what failed and names the redeploy command.
+SHA (git_deploy.deploy_git_locked), never its ref name. It does not pull
+and skips the DNS preflight (no host changes, so a resolver blip must not
+fail a digest). Inside it (release_digests.rebuilding_on) each tracked
+base is built on the digest the gate passed, or its approved one, and an
+untracked base only from the local image store. Build, the deploy guard's
+scan, user decisions, start and smoke run as for any deploy. The switch
+clears the project's autofix pins (a release switch; autofix repatches on
+its next scan). On success the moved bases are approved by the gate's
+`how` (cooldown, verified, skip_cooldown).
+
+On a failure each moved digest is marked failed and not offered again:
+- before the start: production runs as it did. A git rebuild's install is
+  abandoned while no hook has run; past that it stays open, starts are
+  refused, and an urgent push names the way out.
+- after the start (the smoke test failed): under `container_updates.
+  strategy: rollback_to_previous` the release is rebuilt once more on the
+  bases it ran before and their approvals put back; under `leave_broken`
+  the new bases stay. Either way an urgent push says which.
+
+Pushes for a probe failure or an unexpected error go out once per episode
+(start_alerts), until a night judges the bases again.
 """
 from __future__ import annotations
 
@@ -29,13 +43,17 @@ import re
 import sys
 from collections.abc import Callable, Mapping
 from contextlib import redirect_stderr
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, TextIO
 
+from boxmunge import start_alerts
+from boxmunge.dns_preflight import not_needed
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.release import ReleaseStateError, live_ref
+from boxmunge.release_txn import load_txn, open_install_reason
 from boxmunge.state import StateError
 from boxmunge.supply_chain import rebuild
 from boxmunge.supply_chain.decisions import pinned_services
@@ -49,6 +67,7 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 COMPONENT = "rebuild-bases"
+ROLLBACK = "rollback_to_previous"
 # Container-update statuses after which the bases are judged: the update
 # ran to its end and the project runs its approved release.
 _AFTER = frozenset({"succeeded", "no_change"})
@@ -56,6 +75,10 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 # A log record on stderr (boxmunge.log), not the deploy's own message.
 _LOG_LINE = re.compile(r"\d{4}-\d\d-\d\dT\S+ [A-Z]+ ")
 _WHY_KEPT = 1500
+_NO_DNS = "a rebuild of the installed release changes no host"
+# start_alerts record and reasons for the once-per-episode pushes.
+_EPISODES = ("probe_failed", "not_judged")
+_EPISODE_WITHIN = timedelta(days=3650)
 
 
 def _now() -> datetime:
@@ -76,28 +99,6 @@ class _Tee(io.TextIOBase):
         self.through.flush()
 
 
-def _deploy_installed(paths: BoxPaths, project: str, component: str) -> int:
-    """The deploy path on the installed release: a git project's installed
-    commit (its SHA, never a ref), else the bundle release in place."""
-    from boxmunge.commands.deploy import deploy_eligible, redeploy_installed
-    if not deploy_eligible(project, paths):
-        return 1
-    if not (paths.project_dir(project) / "repo").exists():
-        return redeploy_installed(project, paths, None, False, False, component, pull=True)
-    from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
-    try:
-        sha = live_ref(paths, project)
-    except (ReleaseStateError, StateError) as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
-    if not _SHA.fullmatch(sha):
-        print(f"ERROR: {project}'s installed release is recorded as {sha!r}, not a commit "
-              f"SHA, so the rebuild cannot name the commit that runs", file=sys.stderr)
-        return 1
-    return deploy_git_locked(project, paths, GitDeploy(sha=sha, source="git",
-                                                       component=component, pull=True))
-
-
 def _what_failed(stderr: str, rc: int) -> str:
     """The deploy's own error text, from its first ERROR on, without the
     log records (the log has those), at most _WHY_KEPT characters."""
@@ -109,32 +110,113 @@ def _what_failed(stderr: str, rc: int) -> str:
     return text if len(text) <= _WHY_KEPT else text[:_WHY_KEPT] + " [...]"
 
 
+def _git(paths: BoxPaths, project: str) -> bool:
+    return (paths.project_dir(project) / "repo").exists()
+
+
+def _installed_sha(paths: BoxPaths, project: str) -> str:
+    """The git project's installed commit. Raises ValueError for anything
+    but a commit SHA (the rebuild never names a ref)."""
+    try:
+        sha = live_ref(paths, project)
+    except (ReleaseStateError, StateError) as e:
+        raise ValueError(str(e)) from e
+    if not _SHA.fullmatch(sha):
+        raise ValueError(f"{project}'s installed release is recorded as {sha!r}, not a "
+                         f"commit SHA, so the rebuild cannot name the commit that runs")
+    return sha
+
+
+def _attempt(paths: BoxPaths, project: str, built_on: Mapping[str, str],
+             component: str) -> tuple[int, str]:
+    """One run of the deploy path on the installed release, built on
+    `built_on`: (exit code, what failed)."""
+    from boxmunge.commands.deploy import deploy_eligible, redeploy_installed
+    tee = _Tee(sys.stderr)
+    with rebuilding_on(built_on), not_needed(_NO_DNS), redirect_stderr(tee):
+        if not deploy_eligible(project, paths):
+            rc = 1
+        elif not _git(paths, project):
+            rc = redeploy_installed(project, paths, None, False, False, component, pull=False)
+        else:
+            from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
+            try:
+                sha = _installed_sha(paths, project)
+            except ValueError as e:
+                print(f"ERROR: {e}", file=sys.stderr)
+                rc = 1
+            else:
+                rc = deploy_git_locked(project, paths, GitDeploy(
+                    sha=sha, source="git", component=component, pull=False))
+    return rc, ("" if rc == 0 else _what_failed(tee.kept.getvalue(), rc))
+
+
+def _close_install(paths: BoxPaths, project: str) -> str | None:
+    """After a git rebuild that stopped before its start: abandon its
+    install while no hook has run. None when nothing is left open, else
+    the way out (starts are refused while it is open)."""
+    if not _git(paths, project):
+        return None
+    try:
+        txn = load_txn(paths, project)
+    except ReleaseStateError as e:
+        return (f"An install record of {project} cannot be read ({e}); starts are refused "
+                f"until it is resolved.")
+    if txn is None:
+        return None
+    if txn.data_may_have_changed():
+        return (f"An install of {project} is open; starts are refused. Its pre-deploy hook "
+                f"ran, so data may have changed: run `boxmunge rollback {project}`.")
+    from boxmunge.commands.install_abandon import abandon_locked
+    if abandon_locked(project, paths) == 0:
+        return None
+    return (f"An install of {project} is open; starts are refused. Run `boxmunge "
+            f"prod-deploy {project} --abandon`.")
+
+
 def rebuild_installed_locked(paths: BoxPaths, project: str,
                              bases: Mapping[str, Mapping[str, str]], *,
-                             hows: Mapping[str, Mapping[str, How]],
+                             hows: Mapping[str, Mapping[str, How]], strategy: str,
                              component: str = COMPONENT) -> int:
     """Build and start the installed release again with each base in
     `bases` ({build service: {FROM ref: digest}}) moved, every other
-    tracked base at its approved digest, through the full deploy path
-    (module docstring). `hows` gives the approval of each moved base, by
-    the same keys. The caller holds the project lock. Returns the deploy's
-    exit code (1 also when the rebuild could not run, or did not build on
-    a moved base)."""
+    tracked base at its approved digest (module docstring). `hows` gives
+    the approval of each moved base, by the same keys; `strategy` is the
+    project's container_updates.strategy, for a failure after the start.
+    The caller holds the project lock. Returns the deploy's exit code (1
+    also when the rebuild could not run, or did not build on a moved
+    base)."""
     if {s: set(r) for s, r in bases.items()} != {s: set(r) for s, r in hows.items()}:
         raise ValueError("hows must name exactly the moved bases")
-    try:
-        built_on = rebuild.answers(read_ledger(paths, project), bases)
-    except (StateError, ValueError) as e:
-        return _failed(paths, project, bases, f"the rebuild could not start: {e}", record=False)
     moved = rebuild.moved_text(bases, hows)
+    try:
+        before = read_ledger(paths, project)
+        built_on = rebuild.answers(before, bases)
+    except (StateError, ValueError) as e:
+        return _push(paths, project, f"{project}: base image rebuild not run",
+                     f"{project} was not rebuilt on {moved}: {e}", priority=0)
     print(f"Rebuilding {project} on {moved}...")
     log_operation(component, f"Rebuilding the installed release on {moved}", paths,
                   project=project)
-    tee = _Tee(sys.stderr)
-    with rebuilding_on(built_on), redirect_stderr(tee):
-        rc = _deploy_installed(paths, project, component)
-    if rc != 0:
-        return _failed(paths, project, bases, _what_failed(tee.kept.getvalue(), rc), rc=rc)
+    rc, why = _attempt(paths, project, built_on, component)
+    if rc == 0:
+        return _succeeded(paths, project, bases, hows, moved, component)
+    after = read_ledger(paths, project)
+    if not _started(after, bases):
+        return _not_started(paths, project, bases, moved, why, rc)
+    return _broken(paths, project, before, bases, moved, why, strategy, component)
+
+
+def _started(ledger: Ledger, bases: Mapping[str, Mapping[str, str]]) -> bool:
+    """Whether the failed rebuild got past its start: the switch recorded
+    the new bases (the deploy path records what production runs)."""
+    return any((e := ledger.bases.get(s, {}).get(ref)) is not None
+               and e.approved is not None and e.approved.digest == digest
+               for s, refs in bases.items() for ref, digest in refs.items())
+
+
+def _succeeded(paths: BoxPaths, project: str, bases: Mapping[str, Mapping[str, str]],
+               hows: Mapping[str, Mapping[str, How]], moved: str, component: str) -> int:
     missed: tuple[str, ...] = ()
 
     def approve(ledger: Ledger) -> Ledger:
@@ -143,40 +225,106 @@ def rebuild_installed_locked(paths: BoxPaths, project: str,
         return out
     update_ledger(paths, project, approve)
     if missed:
-        return _failed(paths, project, bases, f"the release did not build on "
-                       f"{', '.join(missed)} (its build takes it from elsewhere)",
-                       record=False)
+        return _push(paths, project, f"{project}: base image rebuild failed",
+                     f"{project} was rebuilt, but not on {', '.join(missed)} (its build "
+                     f"takes that base from elsewhere); that digest is not tried again.",
+                     priority=0)
     log_operation(component, f"Rebuilt the installed release on {moved}", paths,
                   project=project)
     return 0
 
 
-def _failed(paths: BoxPaths, project: str, bases: Mapping[str, Mapping[str, str]],
-            why: str, *, record: bool = True, rc: int = 1) -> int:
-    if record:
-        update_ledger(paths, project, lambda ledger: rebuild.record_failed(ledger, bases))
+def _not_started(paths: BoxPaths, project: str, bases: Mapping[str, Mapping[str, str]],
+                 moved: str, why: str, rc: int) -> int:
+    update_ledger(paths, project, lambda ledger: rebuild.record_failed(ledger, bases))
+    left_open = _close_install(paths, project)
+    head = [left_open] if left_open else []
+    body = "\n".join(head + [
+        f"{project} was not rebuilt on {moved}; production runs as it did. That digest is "
+        f"not tried again: a newer digest of the tag will be, once it has soaked. To build "
+        f"on the tag's current digest now, run `boxmunge {redeploy_or_bare(paths, project)}`.",
+        why])
+    return _push(paths, project, f"{project}: base image rebuild failed", body,
+                 priority=1 if left_open else 0, rc=rc)
+
+
+def _broken(paths: BoxPaths, project: str, before: Ledger,
+            bases: Mapping[str, Mapping[str, str]], moved: str, why: str, strategy: str,
+            component: str) -> int:
+    """The rebuild started and then failed (its smoke test, say): the new
+    bases run. Under rollback_to_previous build once more on the bases it
+    ran before and put their approvals back."""
+    update_ledger(paths, project, lambda ledger: rebuild.record_failed(ledger, bases))
     redeploy = redeploy_or_bare(paths, project)
-    moved = rebuild.moved_text(bases)
-    body = (f"{project} was not rebuilt on {moved}:\n{why}\n"
-            f"That digest is not tried again. Once the cause is fixed, `boxmunge {redeploy}` "
-            f"rebuilds the installed release on each base's current digest.")
-    log_error(COMPONENT, f"Rebuild on {moved} failed: {why}", paths, project=project)
-    notify(paths, f"{project}: base image rebuild failed", body, component=COMPONENT,
-           project=project, priority=0)
+    if strategy != ROLLBACK:
+        return _push(paths, project, f"{project}: rebuilt release is failing", "\n".join([
+            f"{project} now runs on {moved}, which failed its checks after the start "
+            f"(container_updates.strategy: leave_broken keeps it). That digest is not tried "
+            f"again. To go back, run `boxmunge {redeploy}` (it builds on each base's "
+            f"current digest) or `boxmunge rollback {project}`.", why]), priority=1)
+    rc, again = _attempt(paths, project, rebuild.answers(before, {}), component)
+    if rc == 0:
+        update_ledger(paths, project, lambda ledger: _restore(ledger, before, bases))
+        outcome = (f"It was rebuilt on the bases it ran before, and runs them again "
+                   f"(container_updates.strategy: rollback_to_previous).")
+    else:
+        left_open = _close_install(paths, project)
+        outcome = "\n".join(([left_open] if left_open else []) + [
+            f"Rebuilding it on the bases it ran before failed too; run `boxmunge "
+            f"rollback {project}`.", again])
+    return _push(paths, project, f"{project}: rebuilt release failed its checks", "\n".join([
+        f"{project} failed its checks after the start on {moved}; that digest is not tried "
+        f"again.", outcome, why]), priority=1)
+
+
+def _restore(ledger: Ledger, before: Ledger, bases: Mapping[str, Mapping[str, str]]) -> Ledger:
+    """Each moved base's approval as it was before the rebuild, keeping
+    its new digest's failure."""
+    out = {s: dict(refs) for s, refs in ledger.bases.items()}
+    for service, refs in bases.items():
+        for ref, digest in refs.items():
+            was = before.bases[service][ref]
+            entry = out.get(service, {}).get(ref)
+            if entry is not None:
+                out[service][ref] = replace(entry, approved=was.approved, last_failed=digest)
+    return replace(ledger, bases=out)
+
+
+def _push(paths: BoxPaths, project: str, title: str, body: str, *, priority: int,
+          rc: int = 1) -> int:
+    log_error(COMPONENT, f"{title}: {body}", paths, project=project)
+    notify(paths, title, body, component=COMPONENT, project=project, priority=priority)
     return rc
 
 
-def rebuild_moved_bases(paths: BoxPaths, target: UpdateTarget, *,
+def _episode(paths: BoxPaths, project: str, kind: str, title: str, body: str) -> None:
+    """A push once per episode of `kind` (start_alerts), retried next night
+    while it is not delivered."""
+    record = f"{project}.{COMPONENT}"
+    if start_alerts.alerted_recently(paths, record, kind, _now(), _EPISODE_WITHIN):
+        return
+    if notify(paths, title, body, component=COMPONENT, project=project, priority=0):
+        start_alerts.record_or_warn(paths, record, kind, _now(), COMPONENT)
+
+
+def _episode_over(paths: BoxPaths, project: str) -> None:
+    for kind in _EPISODES:
+        start_alerts.forget(paths, f"{project}.{COMPONENT}", kind)
+
+
+def rebuild_moved_bases(paths: BoxPaths, target: UpdateTarget, *, until: datetime,
                         probe: Callable[[str], str] = probe_digest) -> list[str]:
     """Judge the project's tracked bases tonight and rebuild the installed
-    release on those that moved. Returns the nightly digest's lines."""
+    release on those that moved, unless `until` (the nightly window's end)
+    passed first. Returns the nightly digest's lines."""
     project = target.name
-    try:
-        before = read_ledger(paths, project)
-        held = pinned_services(paths, project)
-    except StateError as e:
-        log_error(COMPONENT, f"Bases not judged: {e}", paths, project=project)
-        return [f"bases not judged: {e}"]
+    install = open_install_reason(paths, project)
+    if install is not None:
+        log_warning(COMPONENT, f"Bases not judged: an install is open ({install})", paths,
+                    project=project)
+        return [f"not rebuilt: an install is open ({install})"]
+    before = read_ledger(paths, project)
+    held = pinned_services(paths, project)
     planned, steps = plan_bases(before, now=_now(), hours=target.cooldown_hours,
                                 held=lambda s: s in held, verified=no_publishers_trusted,
                                 probe=probe)
@@ -191,11 +339,12 @@ def rebuild_moved_bases(paths: BoxPaths, target: UpdateTarget, *,
     if failed:
         why = "; ".join(f"{s.service} FROM {s.base}: {s.detail}" for s in failed)
         log_warning(COMPONENT, f"probe_failed, nothing rebuilt: {why}", paths, project=project)
-        notify(paths, f"{project}: base image probe failed",
-               f"The registry could not say which digest each base of {project} names "
-               f"now, so nothing was rebuilt tonight: {why}", component=COMPONENT,
-               project=project, priority=0)
+        _episode(paths, project, "probe_failed", f"{project}: base image probe failed",
+                 f"The registry could not say which digest each base of {project} names "
+                 f"now, so nothing is rebuilt until it can (this push is sent once until "
+                 f"then): {why}")
         return lines
+    _episode_over(paths, project)
     if planned != before:
         update_ledger(paths, project, lambda ledger: _unchanged(paths, project, ledger,
                                                                 before, planned))
@@ -203,9 +352,14 @@ def rebuild_moved_bases(paths: BoxPaths, target: UpdateTarget, *,
     lines += list(moves.held)
     if moves.digests:
         moved = rebuild.moved_text(moves.digests, moves.hows)
-        rc = rebuild_installed_locked(paths, project, moves.digests, hows=moves.hows)
+        if _now() >= until:
+            log_warning(COMPONENT, f"Not rebuilt on {moved}: the nightly window closed at "
+                        f"{until.isoformat()}; the next run rebuilds", paths, project=project)
+            return lines + [f"not rebuilt on {moved}: the nightly window closed"]
+        rc = rebuild_installed_locked(paths, project, moves.digests, hows=moves.hows,
+                                      strategy=target.strategy)
         lines.append(f"rebuilt on {moved}" if rc == 0 else
-                     f"rebuild on {moved} failed; the notice says why")
+                     f"rebuild on {moved} failed; the push says why")
     return lines
 
 
@@ -230,12 +384,12 @@ def rebuild_after_update(paths: BoxPaths, target: UpdateTarget, result: dict[str
                     project=target.name)
         return
     try:
-        lines = rebuild_moved_bases(paths, target)
+        lines = rebuild_moved_bases(paths, target, until=until)
     except Exception as e:  # noqa: BLE001 — reported; the next project goes on
         why = f"{type(e).__name__}: {e}"
         log_error(COMPONENT, f"Bases not judged: {why}", paths, project=target.name)
-        notify(paths, f"{target.name}: base images not judged",
-               f"container-update could not judge or rebuild the bases of {target.name} "
-               f"tonight: {why}", component=COMPONENT, project=target.name, priority=0)
+        _episode(paths, target.name, "not_judged", f"{target.name}: base images not judged",
+                 f"container-update could not judge or rebuild the bases of {target.name} "
+                 f"(this push is sent once until a night judges them): {why}")
         lines = [f"bases not judged: {why}"]
     result.setdefault("notes", []).extend(f"bases: {line}" for line in lines)

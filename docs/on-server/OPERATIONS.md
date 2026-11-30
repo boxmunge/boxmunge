@@ -966,33 +966,50 @@ unattended changes: `prod-deploy`, `stage` and `promote` run the images they nam
 ### When a base image moves
 
 A build service's registry bases (each `FROM` a deploy pinned, recorded in the project's ledger
-under `bases`) are judged by the same nightly run, after the project's registry services and
-before its nightly autofix, while the autofix window is open: each tracked base's tag is asked
-for its digest (no pull), a new digest is recorded with when this box first saw it, and it
-waits out `security.cooldown_hours` like a registry service's. Never judged, so never the
-cause of a rebuild: a base the Dockerfile or the build's own `additional_contexts` pins (it is
-the release's own), a base the last release took from the local image store (`--no-pull`,
-`build: {pull: false}`) and one it could not resolve (an `ARG` with no value, a remote
-context); `security <project>` shows those as "base not tracked". When a rebuild runs, the
-build resolves them as any deploy does (an unresolved base with `--pull`, a `build: {pull:
-false}` one from the store); a base the last release took from the store only because of
-`--no-pull` refuses the rebuild, as it cannot be built on an approved digest: run the redeploy
-command the push names. A probe that fails rebuilds nothing that night and sends a push naming
-the registry's error.
+under `bases`) are judged by the same nightly run, for every project it updated that ran to its
+end (a build-only project too), after the project's registry services and before its nightly
+autofix: each tracked base's tag is asked for its digest (no pull), a new digest is recorded
+with when this box first saw it, and it waits out `security.cooldown_hours` like a registry
+service's. Never judged, so never the cause of a rebuild: a base the Dockerfile or the build's
+own `additional_contexts` pins (it is the release's own), a base the last release took from the
+local image store (`--no-pull`, `build: {pull: false}`) and one it could not resolve (an `ARG`
+with no value, a remote context); `security <project>` shows those as "base not tracked".
+Nothing is judged while an install of the project is open ("bases: not rebuilt: an install is
+open" in the nightly push). A probe that fails rebuilds nothing; its push goes out once, until a
+night judges the bases again.
 
 Once a base's new digest has soaked, the installed release is built again on it, through the
-full deploy path: the build (each other tracked base at its approved digest, not whatever its
-tag names now), the deploy guard's scan, the user decisions, the start, the health and smoke
+deploy path: the build, the deploy guard's scan, the user decisions, the start, the smoke
 checks. It is the release already installed, never a new one: a bundle project's release in
 its project directory, a git project's installed commit SHA (never its ref, which may name a
-newer commit). The switch drops the project's autofix pins, as any release switch does; autofix
-patches the rebuilt image again after its next scan. On success the base is approved
-`how: cooldown` in the ledger, and the "Supply chain tonight" push lists the rebuild. On a
-failure (the build, a known-exploited CVE the deploy guard refuses, the start or the smoke
-test) the deploy path's own rules apply (a refusal before the start leaves the running release
-as it was), the new digest is marked failed and not tried again, and a normal-priority push
-says what failed and names the redeploy command (`prod-deploy <project> --redeploy`, for git
-`prod-deploy <project> --ref <installed SHA>`), which rebuilds on each base's current digest.
+newer commit). The rebuild pulls nothing by tag: each tracked base is built on the digest the
+cooldown passed, every other tracked base on its approved digest, and an untracked base only
+from this box's local image store, as its release was built. An untracked base the store does
+not have, or one the box cannot check (an `ARG` with no value, a remote context), refuses the
+rebuild: run the redeploy command the push names. The rebuild skips the DNS preflight (it
+changes no host, so a resolver blip cannot fail a digest). No new rebuild starts once the
+nightly autofix window has closed; the next night picks it up. The switch drops the project's
+autofix pins, as any release switch does; autofix patches the rebuilt image again after its
+next scan. On success the base is approved `how: cooldown` in the ledger, and the "Supply chain
+tonight" push lists the rebuild.
+
+On a failure the new digest is marked failed and not tried again (a newer digest of the tag
+will be, once it has soaked), and a push says what failed and names the redeploy command
+(`prod-deploy <project> --redeploy`, for git `prod-deploy <project> --ref <installed SHA>`),
+which builds on each base's current digest:
+- Before the start (the build, a known-exploited CVE the deploy guard refuses, a refused user
+  decision): production runs as it did. A git rebuild's install is abandoned at once while its
+  pre-deploy hook has not run. Past the hook it stays open, starts are refused, and an urgent
+  push says so first, naming `rollback <project>` (data may have changed), or
+  `prod-deploy <project> --abandon` when the abandon itself failed.
+- After the start (the smoke test failed): under `container_updates.strategy:
+  rollback_to_previous` the release is rebuilt once more on the bases it ran before and their
+  approvals are put back; under `leave_broken` it keeps running on the new base. An urgent push
+  says which.
+
+No start builds an image (`--pull never --no-build`): if a rebuilt image is later removed from
+the store, the next start of its service is refused and names the redeploy, which, as an
+explicit deploy, resolves each base afresh rather than waiting out the cooldown.
 
 One build resolves each `FROM` ref once, so a ref two build services share moves only when both
 move to the same digest: a pin on one holds it back for both, and the push says so. A pinned
