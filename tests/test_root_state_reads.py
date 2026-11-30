@@ -195,7 +195,7 @@ def _pinned_start(paths: BoxPaths) -> Any:
                                            {"web"}, switching=False)
 
 
-_LEDGER = {"version": 1, "target": P, "bases": {}, "services": {"db": {
+_LEDGER = {"version": 1, "target": P, "bases": {}, "untracked": {}, "services": {"db": {
     "ref": "postgres:16-alpine", "repository": "docker.io/library/postgres",
     "approved": {"digest": "sha256:" + "a" * 64, "how": "deploy", "at": "2026-12-01T03:10:00Z"},
     "image_id": "sha256:" + "b" * 64,

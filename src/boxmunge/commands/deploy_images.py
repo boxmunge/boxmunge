@@ -2,28 +2,33 @@
 """Before a release starts: its images, read, and who each service runs as.
 
 Users depend on the images (Config.User, Config.Volumes), so deploy, stage
-and promote build their images and pull the missing ones first (`--policy
-missing`: what `up` would pull anyway, so a redeploy never updates a
-registry image behind container-update's back), then inspect them, decide
+and promote pull the missing images first (`--policy missing`: what `up`
+would pull anyway, so a redeploy never updates a registry image behind
+container-update's back), resolve the digest of every image and build base
+the release runs (supply_chain.release_digests), render them into the
+overlay the build reads, build, then inspect the images, decide
 each service's user (run_as.effective_user), check what that means for the
 service's data (deploy_checks) and record the decision. Profiled services
 are included: `up <service>` (restore) starts them from the same record.
 
-Builds run with --pull unless the operator passed --no-pull or the command
-is a rollback (deploy_build).
+Bases are probed in a pulling build: unless the operator passed --no-pull
+or the command is a rollback (deploy_build).
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from boxmunge.commands import deploy_checks
-from boxmunge.commands.deploy_build import build_services
+from boxmunge.commands.deploy_build import build_services, local_base_builds
 from boxmunge import docker_containers
 from boxmunge.compose_images import built_image_name, is_platform_image
 from boxmunge.docker_containers import ImageFacts, image_facts
 from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
+from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.release_target import (
     DeployRefused, ReleaseTarget, as_written, compose_users, resolved_services,
 )
@@ -31,11 +36,24 @@ from boxmunge.run_as import (
     SOURCE_MANIFEST, RunAsError, ServiceUser, declared_user, describe, effective_user,
     read_users, write_users,
 )
+from boxmunge.state import StateError
+from boxmunge.supply_chain.ledger import Ledger, read_ledger
+from boxmunge.supply_chain.registry_probe import probe_digest
+from boxmunge.supply_chain.release_digests import Probe, ReleaseDigests, resolve_release_digests
 from boxmunge.user_entries import service_entry
 from boxmunge.userns.offset import RemapError, remap_offset
 
 _BUILD_TIMEOUT = 1800
 CANDIDATE = "boxmunge-candidate"
+# Writes the overlay the build reads with the release's resolved digests.
+Render = Callable[[ReleaseDigests], None]
+
+
+@dataclass(frozen=True)
+class ReleasePrep:
+    """Who each service runs as, and the digests the release runs."""
+    users: dict[str, ServiceUser]
+    digests: ReleaseDigests
 
 
 def candidate_name(compose_project: str, service: str) -> str:
@@ -67,21 +85,30 @@ def _pull_again(target: ReleaseTarget, services: dict[str, dict],
 
 
 def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
-                   refetch: frozenset[str] = frozenset(), *, pull: bool) -> dict[str, str]:
-    """Build (`pull`: with --pull), pull what is missing, and pull `refetch`
-    again under candidate names (returned: {service: ref to decide from})."""
+                   refetch: frozenset[str] = frozenset(), *, pull: bool, ledger: Ledger,
+                   rerun: str, render: Render, probe: Probe = probe_digest,
+                   ) -> tuple[dict[str, str], ReleaseDigests]:
+    """Pull what is missing and `refetch` again under candidate names,
+    resolve the release's digests and bases (`pull`: bases probed), have
+    `render` write them into the overlay `target` builds from, then build.
+    Returns ({service: ref to decide its user from}, the digests).
+    `ledger`, `rerun`: as resolve_release_digests."""
     builds = sorted(n for n, s in services.items() if s.get("build") is not None)
     pulls = sorted(n for n, s in services.items() if s.get("build") is None
                    and isinstance(s.get("image"), str) and not is_platform_image(s["image"]))
     again = sorted(n for n in pulls if n in refetch)
-    if builds:
-        build_services(target, builds, pull=pull)
     decided = _pull_again(target, services, again) if again else {}
     rest = [n for n in pulls if n not in refetch]
     if rest:
         _run([*target.command(), "pull", "--ignore-buildable", "--policy", "missing", *rest],
              cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
-    return decided
+    local = local_base_builds(target) if pull and builds else frozenset()
+    digests = resolve_release_digests(target, services, pull=pull, ledger=ledger, rerun=rerun,
+                                      local_builds=local, decided=decided, probe=probe)
+    render(digests)
+    if builds:
+        build_services(target, builds, pull=pull, unpinned=digests.unpinned_builds)
+    return decided, digests
 
 
 def decide_users(services: dict[str, dict], facts: dict[str, ImageFacts],
@@ -126,26 +153,53 @@ def _log_opt_outs(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, An
                           f"{reason}", paths, project=target.project)
 
 
+def _rerun(paths: BoxPaths, target: ReleaseTarget, component: str) -> str:
+    if target.staging:
+        return f"stage {target.project}"
+    if component == "rollback":
+        return f"rollback {target.project}"
+    return redeploy_or_bare(paths, target.project)
+
+
+def _warn_unresolved(paths: BoxPaths, target: ReleaseTarget, digests: ReleaseDigests,
+                     component: str) -> None:
+    for line in digests.unresolved_bases:
+        warning = (f"{line}; the build resolves that base itself and the supply-chain "
+                   f"ledger does not record it (base not tracked)")
+        print(f"  WARNING: {warning}")
+        log_warning(component, warning, paths, project=target.project)
+
+
 def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, Any], *,
-                          component: str, pull: bool, rollback: bool = False,
-                          refetch: frozenset[str] = frozenset()) -> dict[str, ServiceUser]:
-    """Build/pull, inspect, decide and check every service's user; nothing
-    is recorded (record_release_users does, once the release's configs are
-    written). `pull`: build with --pull (build_and_pull). A rollback keeps
-    what the record decided; one with no record only builds and returns {}.
-    `refetch`: services whose registry image is pulled again (a USER change
-    container-update held back). Raises DeployRefused, DockerError or
-    RunAsError (the record cannot be read)."""
+                          component: str, pull: bool, render: Render, rollback: bool = False,
+                          refetch: frozenset[str] = frozenset()) -> ReleasePrep:
+    """Pull, resolve the digests (`render` writes them into the overlay
+    `target` reads), build, inspect, decide and check every service's user;
+    nothing is recorded (record_release_users does, once the release's
+    configs are written, and the switch approves the digests). `pull`:
+    probe the bases and build with --pull what they leave unpinned
+    (build_and_pull). A rollback keeps what the record decided; one with
+    no record only builds, and decides no users. `refetch`: services whose
+    registry image is pulled again (a USER change container-update held
+    back). Raises DeployRefused, DockerError or RunAsError (the record
+    cannot be read)."""
     carried = read_users(paths, target.project, staging=target.staging) if rollback else None
+    try:
+        ledger = read_ledger(paths, target.project)
+    except StateError as e:
+        raise DeployRefused([str(e)]) from e
     model, services = resolved_services(target)
-    decide_from = build_and_pull(target, services, refetch, pull=pull)
+    decide_from, digests = build_and_pull(target, services, refetch, pull=pull, ledger=ledger,
+                                          rerun=_rerun(paths, target, component),
+                                          render=render)
+    _warn_unresolved(paths, target, digests, component)
     if carried == {}:
         # A rollback of a project whose users no deploy has decided: it
         # goes back to running as its images say, as it did; its next
         # deploy decides.
         print("  No deploy has decided this project's users yet; the restored release "
               "runs its services as their images say until the next deploy.")
-        return {}
+        return ReleasePrep({}, digests)
     facts = {name: image_facts(decide_from.get(name, str(svc.get("image"))))
              for name, svc in services.items()}
     users, warnings = decide_users(as_written(services, compose_users(target)), facts,
@@ -162,7 +216,7 @@ def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict
         log_warning(component, warning, paths, project=target.project)
     if refusals:
         raise DeployRefused(refusals)
-    return users
+    return ReleasePrep(users, digests)
 
 
 def record_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, Any],

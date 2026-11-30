@@ -279,8 +279,9 @@ def test_reconcile_upstream_leaves_autofix_off_alone(box, release, monkeypatch) 
 def test_release_images_are_the_releases_own_without_its_pins(box, monkeypatch) -> None:
     rendered = {}
 
-    def render(paths, manifest, user_compose, users=None, *, installing=False):
-        rendered["installing"] = installing
+    def render(paths, manifest, user_compose, users=None, *, installing=False, digests=None,
+               bases=None):
+        rendered.update(installing=installing, digests=digests, bases=bases)
         return "services: {}\n"
 
     monkeypatch.setattr(up, "load_manifest", lambda path: {"project": P})
@@ -294,7 +295,8 @@ def test_release_images_are_the_releases_own_without_its_pins(box, monkeypatch) 
     with up._release_images(box.paths, P) as release:
         assert release.images == {"web": "example/web:1", "app": None, "worker": None}
         assert release.target.compose.files[0] == "compose.yml"
-    assert rendered == {"installing": True}
+    # Its tags, not the approved digests: the catch-up asks what they name now.
+    assert rendered == {"installing": True, "digests": {}, "bases": {}}
 
 
 def test_pull_upstream_returns_the_new_image(box, monkeypatch) -> None:

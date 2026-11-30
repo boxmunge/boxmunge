@@ -186,7 +186,7 @@ def _text_problems(what: str, text: str, project: str) -> list[str]:
     return problems
 
 
-def _read_dockerfile(where: str, dockerfile: Path) -> tuple[str | None, str | None]:
+def read_dockerfile(where: str, dockerfile: Path) -> tuple[str | None, str | None]:
     """(text, problem) of a local Dockerfile. Root reads it at every start
     check from a tree deploy can write, so it is read at its resolved place
     (local_dockerfile kept that inside the project), walked from / without
@@ -235,7 +235,7 @@ def _build_refs(svc_name: str, build: dict[str, Any], project: str,
             problems += _split_name_problems(f"{where} build.args.{key}", value, project)
             texts.append((f"build.args.{key}", value))
     if dockerfile is not None:
-        text, problem = _read_dockerfile(where, dockerfile)
+        text, problem = read_dockerfile(where, dockerfile)
         texts.append((f"Dockerfile {dockerfile.name}", text))
         problems += [problem] if problem else []
     for what, text in texts:

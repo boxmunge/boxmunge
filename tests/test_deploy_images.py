@@ -9,7 +9,11 @@ from boxmunge.docker_run import DockerError
 from boxmunge.release_target import (
     DeployRefused, ReleaseTarget, production_target, staging_release_target,
 )
+from boxmunge.docker_containers import LocalImage
 from boxmunge.staged_release import ComposeTarget
+from boxmunge.supply_chain import release_digests
+from boxmunge.supply_chain.ledger import Ledger
+from boxmunge.supply_chain.refs import parse_image_ref
 
 S = 1048576
 
@@ -22,7 +26,26 @@ def _calls(monkeypatch) -> list:
     return calls
 
 
+@pytest.fixture(autouse=True)
+def _registry(monkeypatch):
+    """Every registry image the box has records its digest; a base's
+    registry is never asked (its Dockerfile is missing, so it is not
+    tracked, and the build resolves it itself)."""
+    monkeypatch.setattr(release_digests.docker_containers, "local_image", lambda ref: LocalImage(
+        "sha256:" + "9" * 64, (f"{parse_image_ref(ref).repository}@sha256:{'1' * 64}",)))
+
+
+def _build_and_pull(target, services, **kw):
+    def probe(ref: str) -> str:
+        raise AssertionError(f"probed {ref}")
+    return di.build_and_pull(target, services, ledger=Ledger(target.project, {}, {}),
+                             rerun="prod-deploy app --redeploy", render=lambda d: None,
+                             probe=probe, **kw)
+
+
 def _compose(paths, text: str = "services:\n  web:\n    build: .\n") -> None:
+    """A release whose build services have no Dockerfile: their bases are
+    not tracked."""
     pdir = paths.project_dir("app")
     pdir.mkdir(parents=True, exist_ok=True)
     (pdir / "compose.yml").write_text(text)
@@ -30,12 +53,12 @@ def _compose(paths, text: str = "services:\n  web:\n    build: .\n") -> None:
 
 def test_build_and_pull_names_services_and_pulls_only_missing(paths, monkeypatch) -> None:
     calls = _calls(monkeypatch)
-    di.build_and_pull(production_target(paths, "app"), {
+    _build_and_pull(production_target(paths, "app"), {
         "web": {"build": {"context": "."}, "image": "boxmunge.invalid/app/web"},
         "db": {"image": "postgres:16"},
         "side": {"image": "boxmunge.invalid/app/web"},
     }, pull=False)
-    (build, kw), (pull, _) = calls
+    (pull, kw), (build, _) = calls
     assert build[-4:] == ["--profile", "*", "build", "web"]
     assert pull[-5:] == ["pull", "--ignore-buildable", "--policy", "missing", "db"]
     assert "--profile" in pull and kw["cwd"] == paths.project_dir("app")
@@ -44,9 +67,47 @@ def test_build_and_pull_names_services_and_pulls_only_missing(paths, monkeypatch
 def test_a_pulling_build_asks_for_each_base_images_current_digest(paths, monkeypatch) -> None:
     calls = _calls(monkeypatch)
     _compose(paths)
-    di.build_and_pull(production_target(paths, "app"),
+    _build_and_pull(production_target(paths, "app"),
                       {"web": {"build": ".", "image": "boxmunge.invalid/app/web"}}, pull=True)
     assert calls[0][0][-3:] == ["build", "--pull", "web"]
+
+
+def test_a_build_whose_bases_are_pinned_runs_without_pull(paths, monkeypatch) -> None:
+    """The overlay pins its base at the probed digest (rendered before the
+    build), so --pull would only ask again."""
+    calls = _calls(monkeypatch)
+    _compose(paths)
+    (paths.project_dir("app") / "Dockerfile").write_text("FROM python:3.13\n")
+    rendered: list = []
+    di.build_and_pull(production_target(paths, "app"),
+                      {"web": {"build": {"context": str(paths.project_dir("app"))},
+                               "image": "boxmunge.invalid/app/web"}},
+                      pull=True, ledger=Ledger("app", {}, {}), rerun="x",
+                      render=lambda d: rendered.append((d.overlay(), len(calls))),
+                      probe=lambda ref: "sha256:" + "5" * 64)
+    assert rendered == [({"digests": {}, "bases": {"web": {
+        "python:3.13": "docker.io/library/python@sha256:" + "5" * 64}}}, 0)]
+    assert calls[0][0][-2:] == ["build", "web"]
+
+
+def test_a_pinned_build_on_an_untracked_service_context_builds_with_it(paths,
+                                                                       monkeypatch) -> None:
+    """Building `web` builds its `service:` context `tool` too: tool's base
+    is not tracked, so both build together with --pull."""
+    calls = _calls(monkeypatch)
+    pdir = paths.project_dir("app")
+    _compose(paths, "services:\n  tool:\n    build: ./tool\n"
+                    "  web:\n    build:\n      context: ./web\n"
+                    "      additional_contexts: {tools: 'service:tool'}\n")
+    for svc, text in (("tool", "ARG BASE\nFROM ${BASE}\n"), ("web", "FROM python:3.13\n")):
+        (pdir / svc).mkdir()
+        (pdir / svc / "Dockerfile").write_text(text)
+    services = {n: {"build": {"context": str(pdir / n)}, "image": f"boxmunge.invalid/app/{n}"}
+                for n in ("tool", "web")}
+    di.build_and_pull(production_target(paths, "app"), services, pull=True,
+                      ledger=Ledger("app", {}, {}), rerun="x", render=lambda d: None,
+                      probe=lambda ref: "sha256:" + "5" * 64)
+    assert [c[0][-4:] for c in calls] == [["build", "--pull", "tool", "web"]]
 
 
 _UNREADABLE = ("Command failed: docker compose build --pull web\nfailed to solve: "
@@ -64,7 +125,7 @@ def test_an_unreadable_base_registry_fails_naming_no_pull(paths, monkeypatch) ->
     _compose(paths)
     _failing_build(monkeypatch, _UNREADABLE)
     with pytest.raises(DockerError) as e:
-        di.build_and_pull(production_target(paths, "app"),
+        _build_and_pull(production_target(paths, "app"),
                           {"web": {"build": ".", "image": "boxmunge.invalid/app/web"}},
                           pull=True)
     text = str(e.value)
@@ -79,10 +140,10 @@ def test_a_build_that_sets_pull_false_is_built_apart_without_pull(paths, monkeyp
     _compose(paths, "services:\n  web:\n    build: .\n"
                     "  tool:\n    build:\n      context: .\n      pull: false\n")
     services = {n: {"build": ".", "image": f"boxmunge.invalid/app/{n}"} for n in ("web", "tool")}
-    di.build_and_pull(production_target(paths, "app"), services, pull=True)
+    _build_and_pull(production_target(paths, "app"), services, pull=True)
     assert [c[0][-3:] for c in calls] == [["build", "--pull", "web"], ["*", "build", "tool"]]
     calls.clear()
-    di.build_and_pull(production_target(paths, "app"), services, pull=False)
+    _build_and_pull(production_target(paths, "app"), services, pull=False)
     assert [c[0][-3:] for c in calls] == [["build", "tool", "web"]]
 
 
@@ -95,7 +156,7 @@ def test_other_build_failures_are_not_blamed_on_the_pull(paths, monkeypatch, pul
     _compose(paths)
     _failing_build(monkeypatch, message)
     with pytest.raises(DockerError) as e:
-        di.build_and_pull(production_target(paths, "app"),
+        _build_and_pull(production_target(paths, "app"),
                           {"web": {"build": ".", "image": "boxmunge.invalid/app/web"}},
                           pull=pull)
     assert str(e.value) == message
@@ -106,7 +167,7 @@ def test_staging_target_passes_project_directory_and_env_file(tmp_path, monkeypa
     target = ReleaseTarget("app", ComposeTarget(
         cwd=tmp_path / "rel", project_name="app-staging", files=["/s/base.yml", "/s/over.yml"],
         project_directory=tmp_path / "rel", env_file=tmp_path / "rel" / ".env"), staging=True)
-    di.build_and_pull(target, {"db": {"image": "postgres:16"}}, pull=True)
+    _build_and_pull(target, {"db": {"image": "postgres:16"}}, pull=True)
     cmd = calls[0][0]
     assert cmd[cmd.index("--project-directory") + 1] == str(tmp_path / "rel")
     assert cmd[cmd.index("--env-file") + 1] == str(tmp_path / "rel" / ".env")
@@ -171,12 +232,12 @@ def test_a_pull_false_build_on_a_pulling_service_context_is_refused(paths, monke
                     "      additional_contexts: {tools: 'service:tool'}\n")
     services = {n: {"build": ".", "image": f"boxmunge.invalid/app/{n}"} for n in ("web", "tool")}
     with pytest.raises(DeployRefused) as e:
-        di.build_and_pull(production_target(paths, "app"), services, pull=True)
+        _build_and_pull(production_target(paths, "app"), services, pull=True)
     assert calls == []
     text = " ".join(e.value.problems)
     assert "'web'" in text and "'tool'" in text
     assert "pull: false" in text and "--no-pull" in text
-    di.build_and_pull(production_target(paths, "app"), services, pull=False)
+    _build_and_pull(production_target(paths, "app"), services, pull=False)
     assert [c[0][-3:] for c in calls] == [["build", "tool", "web"]]
 
 

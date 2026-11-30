@@ -8,8 +8,11 @@ from boxmunge.identity import check_project_identity, register_project_identity
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import add_project
 from boxmunge.state import read_state
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 from tests.bundle_helpers import manifest_text, place_bundle, tree_snapshot
+
+NO_DIGESTS = ReleaseDigests({}, {})
 
 
 class TestProjectIdentity:
@@ -46,14 +49,17 @@ class TestDeployStatePreservesIdentity:
 
     def test_record_deploy_state_keeps_project_id(self, paths: BoxPaths) -> None:
         register_project_identity("myapp", "01AAA", paths)
-        record_deploy_state(paths, "myapp", "myapp-2026-10-13T100000000000", None)
+        record_deploy_state(paths, "myapp", "myapp-2026-10-13T100000000000", None,
+                            digests=NO_DIGESTS, component="deploy")
         with pytest.raises(ValueError, match="different ID"):
             check_project_identity("myapp", "01BBB", paths)
 
     def test_reverse_collision_survives_deploys(self, paths: BoxPaths) -> None:
         register_project_identity("existing-app", "01AAA", paths)
-        record_deploy_state(paths, "existing-app", "ref1", None)
-        record_deploy_state(paths, "existing-app", "ref2", None)
+        record_deploy_state(paths, "existing-app", "ref1", None, digests=NO_DIGESTS,
+                            component="deploy")
+        record_deploy_state(paths, "existing-app", "ref2", None, digests=NO_DIGESTS,
+                            component="deploy")
         with pytest.raises(ValueError, match="already registered"):
             check_project_identity("new-app", "01AAA", paths)
 

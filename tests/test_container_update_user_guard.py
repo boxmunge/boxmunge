@@ -36,8 +36,9 @@ def test_same_identity_spelled_differently_is_no_drift(paths, monkeypatch) -> No
 def pulled(paths, monkeypatch):
     """postgres:16 was sha256:old; the pull moved it to sha256:new, whose USER is nginx."""
     tags = {"postgres:16": "sha256:" + "0" * 64}
-    monkeypatch.setattr("boxmunge.docker_containers.local_image",
-                        lambda ref: LocalImage(tags[ref], ()) if ref in tags else None)
+    # Each pulled image records its registry digest (its ID stands in for it).
+    monkeypatch.setattr("boxmunge.docker_containers.local_image", lambda ref: LocalImage(
+        tags[ref], (f"docker.io/library/postgres@{tags[ref]}",)) if ref in tags else None)
     monkeypatch.setattr(user_drift, "tag_image", lambda src, ref: tags.__setitem__(ref, src))
     sent = []
     monkeypatch.setattr(user_drift, "notify", lambda p, title, body, **kw: sent.append(body))
@@ -104,8 +105,9 @@ def registry(paths, monkeypatch):
                 tags.pop(ref, None)
     for mod in (di, rc):
         monkeypatch.setattr(mod, "_run", run)
-    monkeypatch.setattr("boxmunge.docker_containers.local_image",
-                        lambda ref: LocalImage(tags[ref], ()) if ref in tags else None)
+    # Each pulled image records its registry digest (its ID stands in for it).
+    monkeypatch.setattr("boxmunge.docker_containers.local_image", lambda ref: LocalImage(
+        tags[ref], (f"docker.io/library/postgres@{tags[ref]}",)) if ref in tags else None)
     def facts(ref):
         return ImageFacts(tags[ref], "nginx" if tags[ref] == NEW else "", ())
     monkeypatch.setattr(di, "image_facts", facts)
@@ -132,10 +134,12 @@ def test_the_deploy_decides_from_the_held_back_image_and_names_it_only_at_the_sw
     from boxmunge.commands.release_config import (
         decide_release_users, generate_release_config, promote_candidates,
     )
-    users = decide_release_users("shop", paths, _manifest(True), "deploy", pull=False).users
+    decision = decide_release_users("shop", paths, _manifest(True), "deploy", pull=False)
+    users = decision.users
     assert users["db"].image_user == "nginx"
     assert registry["postgres:16"] == OLD and registry[CANDIDATE] == NEW
-    generate_release_config("shop", paths, _manifest(True), "deploy", users)
+    generate_release_config("shop", paths, _manifest(True), "deploy", users,
+                            decision.digests)
     assert user_drift.held_back(paths, "shop") == {"db"}  # until the switch
     promote_candidates(paths, "shop")
     assert registry["postgres:16"] == NEW and CANDIDATE not in registry

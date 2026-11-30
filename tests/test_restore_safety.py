@@ -24,6 +24,10 @@ from boxmunge.commands.backup_cmd import list_snapshots
 from boxmunge.commands.restore import run_restore
 from boxmunge.docker_run import DockerError
 from boxmunge.paths import BoxPaths
+from boxmunge.supply_chain.release_digests import ReleaseDigests
+
+NO_DIGESTS = ReleaseDigests({}, {})
+
 
 PROJECT = "myapp"
 SNAPSHOT = f"{PROJECT}-2026-10-11T181604.tar.gz.age"
@@ -311,7 +315,7 @@ class TestPausedRollbackRestore:
                 patch("boxmunge.commands.deploy.smoke_ok", return_value=True), \
                 patch("boxmunge.commands.deploy_handover.prepare_caddy_config"):
             assert replace_release(PROJECT, box.paths, manifest, f"{PROJECT}-v1", None,
-                                   component="rollback", txn=txn) == 0
+                                   component="rollback", txn=txn, digests=NO_DIGESTS) == 0
         assert box.events[-2:] == ["down", "up-all"]
         assert not is_paused(PROJECT, box.paths)
 

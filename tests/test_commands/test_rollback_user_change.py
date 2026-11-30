@@ -55,7 +55,9 @@ def test_prepare_release_users_passes_the_rollback_rerun(paths, monkeypatch) -> 
         return [], []
     monkeypatch.setattr(deploy_images.deploy_checks, "release_problems", release_problems)
     monkeypatch.setattr(deploy_images, "resolved_services", lambda t: ({}, {}))
-    monkeypatch.setattr(deploy_images, "build_and_pull", lambda *a, **k: {})
+    from boxmunge.supply_chain.release_digests import ReleaseDigests
+    monkeypatch.setattr(deploy_images, "build_and_pull",
+                        lambda *a, **k: ({}, ReleaseDigests({}, {})))
     monkeypatch.setattr(deploy_images, "read_users",
                         lambda *a, **k: {"app": ServiceUser("1:1", SOURCE_CHOWN, "root")})
     monkeypatch.setattr(deploy_images, "decide_users", lambda *a: ({}, []))
@@ -63,7 +65,8 @@ def test_prepare_release_users_passes_the_rollback_rerun(paths, monkeypatch) -> 
     monkeypatch.setattr(deploy_images, "compose_users", lambda t: {})
     target = ReleaseTarget("shop", ComposeTarget(paths.project_dir("shop"), "shop", []))
     deploy_images.prepare_release_users(paths, target, {}, component="rollback", pull=False,
-                                        rollback=True)
+                                        rollback=True, render=lambda d: None)
     assert seen["rerun"] == "boxmunge rollback shop"
-    deploy_images.prepare_release_users(paths, target, {}, component="deploy", pull=False)
+    deploy_images.prepare_release_users(paths, target, {}, component="deploy", pull=False,
+                                        render=lambda d: None)
     assert seen["rerun"] is None

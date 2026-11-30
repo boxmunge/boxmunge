@@ -15,9 +15,13 @@ from boxmunge.commands.deploy_images import candidate_name
 from boxmunge.cve.scanner import ScannerError, TrivyNotInstalledError
 from boxmunge.docker_containers import LocalImage
 from boxmunge.release_target import production_target
+from boxmunge.supply_chain.release_digests import ReleaseDigests
+
 from tests.test_commands.cve_helpers import (
     finding, make_box, make_clearance, scan_result, seed_quarantine,
 )
+
+NO_DIGESTS = ReleaseDigests({}, {})
 
 KEV_CVE = "CVE-2026-7777"
 MANIFEST = {"project": "demo", "hosts": ["demo.example.com"], "services": {}}
@@ -260,7 +264,8 @@ def test_replace_release_starts_nothing_unscanned_while_quarantined(box, monkeyp
     started = []
     monkeypatch.setattr(deploy, "_start", lambda *a: started.append(a) or True)
     with pytest.raises(deploy.NotStarted):
-        deploy.replace_release("demo", box.paths, MANIFEST, "demo-r2", None)
+        deploy.replace_release("demo", box.paths, MANIFEST, "demo-r2", None,
+                               digests=NO_DIGESTS)
     assert "were not scanned; nothing was started" in capsys.readouterr().err
     assert started == []
 
@@ -285,7 +290,7 @@ def test_a_refused_switch_puts_the_maintenance_page_back(box, monkeypatch, capsy
     req = deploy_tree.TreeDeploy(tree=None, ref="demo-r2", source="bundle", manifest=MANIFEST,
                                 pull=False)
     assert deploy_tree.switch_and_close("demo", box.paths, req, txn,
-                                        ReleaseDecision({}, clearance)) == 1
+                                        ReleaseDecision({}, NO_DIGESTS, clearance)) == 1
     err = capsys.readouterr().err
     assert "service db would start postgres:17" in err
     assert "its maintenance page is back" in err

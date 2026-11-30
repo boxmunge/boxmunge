@@ -38,7 +38,9 @@ SERVICE_TIER = obj({
     "approved_how": nullable(enum(*HOWS)),
     # The digest whose apply last failed; it is not offered again.
     "last_failed": NULLABLE_STRING,
-    "base_tiers": arr(obj({"ref": STRING, "tier": TIER})),
+    # why: null for a tracked base; "base not tracked: ..." for one the
+    # release could not pin (untrusted).
+    "base_tiers": arr(obj({"ref": STRING, "tier": TIER, "why": NULLABLE_STRING})),
 })
 
 TARGET = obj({"target": STRING, "services": arr(SERVICE_TIER)})

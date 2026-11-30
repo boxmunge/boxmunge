@@ -42,6 +42,7 @@ from boxmunge.source import (
     SourceError, bundle_ref, consume_bundle, resolve_bundle_source,
 )
 from boxmunge.state import read_state
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 
 def _run_deploy_inner(
@@ -210,7 +211,8 @@ def _start_release(
     if rc != 0:
         return rc
     try:
-        generate_release_config(project_name, paths, manifest, component, decision.users)
+        generate_release_config(project_name, paths, manifest, component, decision.users,
+                                decision.digests)
         if decision.clearance is not None:
             require_unchanged(paths, decision.clearance)
     except (OSError, ValueError, DeployRefused) as e:
@@ -223,7 +225,8 @@ def _start_release(
         return 1
     try:
         return replace_release(project_name, paths, manifest, actual_ref, snapshot_name,
-                               component=component, clearance=decision.clearance)
+                               component=component, clearance=decision.clearance,
+                               digests=decision.digests)
     except NotStarted:
         print(f"ERROR: {project_name} was not started ({production_now(paths, project_name)})."
               f" Fix the cause above and deploy again.", file=sys.stderr)
@@ -284,7 +287,8 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
                     actual_ref: str, snapshot_name: str | None,
                     component: str = "deploy", txn: str | None = None,
                     replaced_ref: str | None = None,
-                    clearance: Clearance | None = None) -> int:
+                    clearance: Clearance | None = None, *,
+                    digests: ReleaseDigests) -> int:
     """Start the release in production, route it, smoke-test, record.
 
     From `compose up` on, production runs (or partly runs) this release
@@ -300,7 +304,9 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
     (release_txn), and `replaced_ref` the release it replaced (the
     rollback target; see record_deploy_state). `clearance` is the scan
     that lets a CVE-quarantined project's release start (quarantine_gate);
-    its successful deploy lifts the quarantine.
+    its successful deploy lifts the quarantine. `digests` are what its
+    overlay runs: recording the release approves them (`how=promote` for a
+    promote, else `deploy`; never held by the cooldown).
     """
     if clearance is None and is_quarantined(project_name, paths):
         print(f"ERROR: {project_name} is CVE-quarantined and the images of {actual_ref} "
@@ -326,7 +332,8 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
             rc = _verify(project_name, paths, manifest, component, txn, clearance, actual_ref)
     finally:
         if rc == 0 or not first_deploy:
-            record_deploy_state(paths, project_name, actual_ref, snapshot_name, replaced_ref)
+            record_deploy_state(paths, project_name, actual_ref, snapshot_name, replaced_ref,
+                                digests=digests, component=component)
     if rc != 0:
         if clearance is not None:
             keep_quarantined(paths, project_name)

@@ -15,6 +15,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from boxmunge.commands.git_deploy import prove_disjoint_git
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 from boxmunge.commands.rollback import (
     RollbackTarget, RollbackUnavailable, required_snapshot, restore_rolled_back_data,
     start_rolled_back,
@@ -109,16 +110,19 @@ def roll_back_git(project_name: str, paths: BoxPaths, target: RollbackTarget,
                                          lenient_values=True)
     except IntakeError as e:
         return report_refusal(e)
+    restored: ReleaseDigests | None = None
     if not txn.reached("data_restored"):
-        if target.snapshot and not restore_rolled_back_data(
-                project_name, paths, manifest, target.snapshot, txn):
-            return 1
+        if target.snapshot:
+            restored = restore_rolled_back_data(project_name, paths, manifest,
+                                                target.snapshot, txn)
+            if restored is None:
+                return 1
         advanced = _advance(project_name, paths, txn, "data_restored")
         if advanced is None:
             return 1
         txn = advanced
     crash_point("rollback.data_restored")
-    return start_rolled_back(project_name, paths, manifest, target, txn)
+    return start_rolled_back(project_name, paths, manifest, target, txn, restored=restored)
 
 
 def _advance(project_name: str, paths: BoxPaths, txn: InstallTxn,

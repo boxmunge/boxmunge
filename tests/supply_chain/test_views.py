@@ -85,7 +85,7 @@ def test_fleet_json_schema_stable(box) -> None:
         "floating_tag": False, "approved_digest": A, "approved_how": "deploy",
         "last_failed": None, "base_tiers": []}
     assert worker["tier"] == "built" and worker["base_tiers"] == [
-        {"ref": "python:3.13-alpine", "tier": "cooldown"}]
+        {"ref": "python:3.13-alpine", "tier": "cooldown", "why": None}]
     assert view["counts"] == {"verified": 0, "pinned": 0, "cooldown": 1, "built": 1,
                               "untrusted": 5,
                               "bases": {"verified": 0, "pinned": 0, "cooldown": 1, "built": 0,
@@ -140,8 +140,8 @@ def test_a_patched_service_without_a_ledger_entry_has_an_untrusted_base(box) -> 
     write_patches(box, "shop", patch_record("shop", "web"))
     view = project_view(box, "shop", NOW)
     web = view["services"][0]
-    assert web["tier"] == "built" and web["base_tiers"] == [{"ref": "nginx:1.27",
-                                                             "tier": "untrusted"}]
+    assert web["tier"] == "built" and web["base_tiers"] == [
+        {"ref": "nginx:1.27", "tier": "untrusted", "why": None}]
     from boxmunge.supply_chain.views import tier_counts
     counts = tier_counts([view])
     assert counts["built"] == 1 and counts["bases"]["untrusted"] == 1
@@ -228,3 +228,22 @@ def test_a_missing_compose_file_is_a_supply_chain_fault(box) -> None:
     box.project_compose("shop").unlink()
     with pytest.raises(StateError, match="compose.yml"):
         project_view(box, "shop", NOW)
+
+
+def test_an_untracked_base_is_an_untrusted_base_not_tracked(box) -> None:
+    from boxmunge.supply_chain.ledger import Untracked
+    from boxmunge.supply_chain.views_text import detail_text
+    kept = _entry(ref="python:3.13-alpine")
+    update_ledger(box, "shop", lambda _: Ledger(
+        "shop", {}, {"worker": {"python:3.13-alpine": kept}},
+        {"worker": (Untracked("python:3.13-alpine", "the build takes it from the store"),
+                    Untracked("${BASE}", "the build ARG BASE has no value here"))}))
+    view = project_view(box, "shop", NOW)
+    assert validate(SUMMARY, {"targets": [view], "counts": None, "unreadable": []}) == []
+    worker = next(s for s in view["services"] if s["service"] == "worker")
+    assert worker["tier"] == "built" and worker["base_tiers"] == [
+        {"ref": "python:3.13-alpine", "tier": "untrusted",
+         "why": "base not tracked: the build takes it from the store"},
+        {"ref": "${BASE}", "tier": "untrusted",
+         "why": "base not tracked: the build ARG BASE has no value here"}]
+    assert "base not tracked: the build ARG BASE" in detail_text(worker)

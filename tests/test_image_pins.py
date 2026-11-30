@@ -33,6 +33,10 @@ from boxmunge.image_pins import (
 )
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
+from boxmunge.supply_chain.release_digests import ReleaseDigests
+
+NO_DIGESTS = ReleaseDigests({}, {})
+
 
 NAME = "shop"
 PROD = ["compose.yml", "compose.boxmunge.yml"]
@@ -144,7 +148,7 @@ def test_a_release_being_installed_is_rendered_without_the_pins(box) -> None:
     rollback installs ships its own images."""
     paths, *_ = box
     _record(paths, _pin_doc())
-    prepare_compose_override(paths, MANIFEST, installing=True)
+    prepare_compose_override(paths, MANIFEST, installing=True, digests={}, bases={})
     assert "image" not in _overlay(paths)["services"]["web"]
 
 
@@ -301,7 +305,7 @@ def test_pins_without_the_overlay_are_refused_saying_it_is_missing(box) -> None:
 def test_an_overlay_rendered_without_the_pin_is_refused(box, monkeypatch) -> None:
     paths, _, up, _ = box
     write_pins(paths, NAME, (PIN,))
-    prepare_compose_override(paths, MANIFEST, installing=True)
+    prepare_compose_override(paths, MANIFEST, installing=True, digests={}, bases={})
     _store(monkeypatch, IMAGE_ID)
     with pytest.raises(ComposeRefused, match="generated without the pin"):
         _restart(paths)
@@ -325,7 +329,7 @@ def test_a_switching_start_runs_its_release_whatever_the_pins(box, monkeypatch) 
     before its switch drops them."""
     paths, _, up, _ = box
     write_pins(paths, NAME, (PIN,))
-    prepare_compose_override(paths, MANIFEST, installing=True)
+    prepare_compose_override(paths, MANIFEST, installing=True, digests={}, bases={})
     _store(monkeypatch, None)
     up.reset_mock()
     compose_up_checked(paths, NAME, component="deploy", compose_files=PROD, record=True,
@@ -353,12 +357,12 @@ def test_successful_switch_clears_pins_and_record(box) -> None:
     Docker is not asked: a failing render cannot escape the switch."""
     from boxmunge.commands.deploy_steps import record_deploy_state
     paths, *_ = box
-    record_deploy_state(paths, NAME, "v1", None)
+    record_deploy_state(paths, NAME, "v1", None, digests=NO_DIGESTS, component="deploy")
     write_pins(paths, NAME, (PIN,))
     with patch("boxmunge.compose.prepare_compose_override",
                side_effect=DockerError("docker down")), \
             patch("boxmunge.docker_run.run", side_effect=DockerError("docker down")):
-        record_deploy_state(paths, NAME, "v2", None)
+        record_deploy_state(paths, NAME, "v2", None, digests=NO_DIGESTS, component="deploy")
     assert not os.path.lexists(paths.project_image_pins(NAME))
     assert forget_pins(paths, NAME) is False
 
@@ -446,7 +450,7 @@ def test_only_a_release_install_renders_without_the_pins() -> None:
     # it never writes the project's compose.boxmunge.yml nor starts anything
     # from that render (production is recreated from the real overlay).
     assert installing == ["commands/autofix_upstream.py:_release_images",
-                          "commands/release_config.py:decide_release_users",
+                          "commands/release_config.py:_render_scratch",
                           "commands/release_config.py:generate_release_config",
                           "commands/rollback.py:restore_rolled_back_data"]
 
