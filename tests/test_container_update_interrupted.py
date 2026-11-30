@@ -201,3 +201,26 @@ class TestInterrupted:
         assert "could not be put back" in result["reason"]
         assert "no longer names the image it ran" in result["reason"]
         assert read_inflight(paths, "myapp") is not None
+
+    def test_a_redeploy_of_the_same_digest_supersedes_the_record(
+            self, paths, myapp, monkeypatch):
+        """release_digests keeps an unchanged digest's approval time and
+        changes its how: that deploy's approval is not the record's."""
+        from dataclasses import replace
+
+        from boxmunge.supply_chain.inflight import read_inflight
+        from boxmunge.supply_chain.ledger import update_ledger
+        myapp.publish(WEB_REF, 2)
+        target = _project_target(paths, hours=0)
+        self._interrupt(paths, myapp, monkeypatch, target)
+
+        def redeploy(ledger):
+            web = ledger.services["web"]
+            return replace(ledger, services={**ledger.services, "web": replace(
+                web, approved=replace(web.approved, how="deploy"))})
+        update_ledger(paths, "myapp", redeploy)
+        result = cu.update_target_locked(paths, target)
+        assert not (result["reason"] or "").startswith("interrupted"), result["reason"]
+        assert (_ledger(paths).approved.digest, _ledger(paths).approved.how) == (digest(2),
+                                                                                "deploy")
+        assert read_inflight(paths, "myapp") is None

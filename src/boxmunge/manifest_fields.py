@@ -8,6 +8,7 @@ Used by manifest.validate_manifest.
 
 import re
 import shlex
+from typing import Any
 
 SERVICE_NAME_RE = re.compile(r'^[a-z0-9][a-z0-9\-]{0,62}$')
 
@@ -142,3 +143,19 @@ def backup_type_problem(value: object) -> str | None:
     return (f"backup.type must be a non-empty string such as 'none' or "
             f"'db-dump', got {value!r}. Quote it if it is a YAML keyword "
             f"(\"none\", not none/no/off).")
+
+
+def proxied_hosts_problems(manifest: dict[str, Any]) -> list[str]:
+    """`proxied_hosts` is optional: hosts (each also in `hosts`) behind a CDN
+    that proxies them, so their public records point at the CDN. The DNS
+    preflight skips only their address match for them (dns_preflight)."""
+    if "proxied_hosts" not in manifest:
+        return []
+    proxied = manifest["proxied_hosts"]
+    if not isinstance(proxied, list) or not all(isinstance(h, str) and h for h in proxied):
+        return ["'proxied_hosts' must be a list of hostnames from 'hosts'"]
+    hosts = manifest.get("hosts")
+    known = {h.strip().lower().rstrip(".") for h in hosts
+             if isinstance(h, str)} if isinstance(hosts, list) else set()
+    return [f"proxied host {h!r} is not one of 'hosts'" for h in proxied
+            if h.strip().lower().rstrip(".") not in known]

@@ -39,6 +39,7 @@ from boxmunge.staging_copy_plan import CopyPlan, StagingDataError
 from boxmunge.staging_data import copy_production_data, prepare_destinations
 from boxmunge.staging_isolation import StagingIsolationError
 from boxmunge.staging_prepare import check_staging_storage, write_staging_overlay
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -68,9 +69,10 @@ def _staging_auth(project_name: str, paths: BoxPaths) -> tuple[str, str] | None:
 
 def _decide_users(paths: BoxPaths, project: str, manifest: dict[str, Any], *, pull: bool,
                   ) -> tuple[Clearance | None, dict[str, ServiceUser], dict[str, Any]]:
-    """Build staging's images (`pull`: with --pull), decide and record who
-    each service runs as (deploy_images), and write the slot's overlay
-    with those users. A release carrying a known-exploited CVE is refused
+    """Build staging's images (`pull`: probing their bases), decide and
+    record who each service runs as (deploy_images), and write the slot's
+    overlay with those users and the digests the stage resolved (staging
+    runs them; only production's switch approves digests). A release carrying a known-exploited CVE is refused
     (security_regression_guard). A CVE-quarantined project's staging starts
     only if every image it would start scans clean (quarantine_gate; its clearance
     is returned, to check what the start ran); production stays
@@ -78,10 +80,14 @@ def _decide_users(paths: BoxPaths, project: str, manifest: dict[str, Any], *, pu
     resolved compose.yml, which the overlay was written from."""
     slot = slot_dir(paths, project)
     print("  Building images and deciding who each service runs as...")
+
+    def render(digests: ReleaseDigests) -> None:
+        write_staging_overlay(paths, project, manifest, release_dir(slot), slot, None, digests)
     try:
-        users = deploy_images.prepare_release_users(
+        prep = deploy_images.prepare_release_users(
             paths, staging_release_target(paths, project), manifest, component="stage",
-            pull=pull)
+            pull=pull, render=render)
+        users = prep.users
         security_regression_guard.guard_release(
             paths, staging_release_target(paths, project), manifest)
         clearance = (clear_release(paths, staging_release_target(paths, project), manifest)
@@ -89,7 +95,7 @@ def _decide_users(paths: BoxPaths, project: str, manifest: dict[str, Any], *, pu
     except (RunAsError, ComposeResolveError) as e:
         raise DeployRefused([str(e)]) from e
     user_compose = write_staging_overlay(paths, project, manifest, release_dir(slot), slot,
-                                         users)
+                                         users, prep.digests)
     deploy_images.record_release_users(paths, staging_release_target(paths, project),
                                        manifest, users, component="stage")
     return clearance, users, user_compose

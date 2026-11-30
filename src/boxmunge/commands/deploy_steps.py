@@ -16,6 +16,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.probation import clear_probation_if_active
 from boxmunge.pending_snapshot import KEY as PENDING_SNAPSHOT, age, pending_for_live
 from boxmunge.state import read_state, write_state
+from boxmunge.supply_chain.release_digests import ReleaseDigests, record_release
 
 
 def record_deploy_state(
@@ -24,8 +25,15 @@ def record_deploy_state(
     ref: str,
     snapshot: str | None,
     replaced_ref: str | None = None,
+    *,
+    digests: ReleaseDigests,
+    component: str,
 ) -> None:
-    """Record a deploy in the state file, pushing previous to history.
+    """Record a deploy in the state file, pushing previous to history, and
+    approve the `digests` the release runs in the supply-chain ledger
+    (`how=promote` when `component` is promote, else `deploy`): an
+    explicit deploy, stage, promote or rollback is never held by the
+    cooldown.
 
     ``pre_deploy_snapshot`` is the data as the release in ``history[0]``
     left it, which is what rollback restores with that release. Deploying
@@ -39,7 +47,14 @@ def record_deploy_state(
     with ``snapshot``, so history[0] names it.
 
     Then the image pins of the release before are cleared
-    (clear_release_overrides).
+    (clear_release_overrides), in the same step as the approval: from here
+    on a start runs the approved digests, not a pin.
+
+    The state is written before the ledger. If the ledger write then fails
+    (it raises: StateError, OSError), the state names this release while
+    the ledger still approves the one before, so the next restart is
+    refused by the digest check, naming the redeploy, which records both
+    again. Nothing runs digests the box did not approve.
     """
     state_path = paths.project_deploy_state(project_name)
     current = read_state(state_path)
@@ -76,6 +91,8 @@ def record_deploy_state(
 
     write_state(state_path, new_state)
     clear_release_overrides(paths, project_name)
+    record_release(paths, project_name, digests, "promote" if component == "promote"
+                   else "deploy", datetime.now(timezone.utc))
 
 
 def clear_release_overrides(paths: BoxPaths, project_name: str) -> None:

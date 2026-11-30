@@ -248,6 +248,21 @@
    "refs": []
   },
   {
+   "id": "0.12.0-images-run-by-digest",
+   "scope": "project",
+   "when": "after",
+   "kind": "recommended",
+   "title": "Deploys record the digests they run; an image with no registry digest is refused",
+   "change": "From 0.12, prod-deploy, promote and rollback record the registry digest of every image the release runs, and of each build's FROM bases, as approved in state/supply-chain/ledger/<project>.json, and every later start runs exactly those. A deploy is never held by the cooldown, a first deploy included, and a redeploy still pulls only missing images.\nNew refusal: a deploy of a service whose local image has no registry digest for its repository (loaded with docker load, or built on the box and tagged with a registry name) stops before anything starts. Before the next deploy of such a project, run 'docker pull <image>' for that image, or push it to a registry and name it from there; for a base only this box has, set build: {pull: false}.\nA FROM the box cannot pin (a build ARG with no value, a remote context, a base built from the local image store) is a WARNING, 'base not tracked', and shows untrusted in 'security <project>'.",
+   "verify": "The next deploy of the project succeeds with no 'base not tracked' WARNING you did not expect, and 'security <project>' shows each service's approved digest.",
+   "files": [
+    "compose.yml",
+    "Dockerfile"
+   ],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
    "id": "0.12.0-caddy-by-digest",
    "scope": "box",
    "when": "after",
@@ -260,6 +275,42 @@
    "refs": [
     "#271"
    ]
+  },
+  {
+   "id": "0.12.0-letsencrypt-only",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Let's Encrypt is Caddy's only certificate issuer (no ZeroSSL fallback)",
+   "change": "The upgrade adds 'cert_issuer acme' to caddy/Caddyfile and reloads Caddy. Caddy used to fall back to ZeroSSL, and a ZeroSSL order told to wait could hold a host's issue lock for hours. A host already on a ZeroSSL certificate keeps it, but Caddy cannot renew it now (it renews only from its configured issuers); it gets a Let's Encrypt one at the next Caddy start. The upgrade lists such hosts and caddy-status marks them: once their DNS and CAA allow Let's Encrypt, restart Caddy (sudo docker restart boxmunge-caddy) before they expire. A hand-edited Caddyfile is left as it is and the upgrade says so: add 'cert_issuer acme' to its global options block yourself.",
+   "verify": "'grep cert_issuer /opt/boxmunge/caddy/Caddyfile' prints 'cert_issuer acme', and 'caddy-status' shows every host issued.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-dns-preflight",
+   "scope": "box",
+   "when": "after",
+   "kind": "recommended",
+   "title": "promote, prod-deploy and stage refuse hosts whose DNS does not point at this box",
+   "change": "Before anything changes, promote, prod-deploy (--redeploy too) and stage check each manifest host (stage: staging.<host>) at three public resolvers and every authoritative name server: every A and AAAA must be this box's address, every server must have the records, and CAA must allow letsencrypt.org. Otherwise the command is refused, naming the record and this box's addresses; a server that does not answer refuses too. --dns-pending goes ahead anyway (the site has no valid certificate until DNS is right); --dry-run runs the check. A box behind NAT or on a floating IP lists its public addresses as public_addresses in boxmunge.yml. A host behind a proxying CDN goes in the manifest's proxied_hosts, which skips only the address match.",
+   "verify": "'promote <project> --dry-run' or 'prod-deploy <project> --dry-run' prints 'DNS preflight: ... point only at this box'.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-certificate-visibility",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "caddy-status shows each host's certificate; certs retry; a certificate health alert",
+   "change": "'caddy-status' (and --json) shows each served host as a client sees it: issued (issuer, expiry), obtaining, missing, invalid or unreachable, with the last obtain error. 'certs retry <project>' asks Caddy again for a project's missing certificates: DNS preflight, once per 15 minutes on the box, then a forced Caddy reload, which restarts pending issuance for every name on the box without a certificate (issued sites are untouched). A redeploy never retries a certificate. The health tick probes each production host on 127.0.0.1:443 and alerts once a host has had no valid certificate for 15 minutes, with the DNS check in the alert, and when a certificate has under 14 days left; 'health' has a certificates row.",
+   "verify": "'caddy-status' lists every host as issued, and 'health' shows the certificates check ok.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   },
   {
    "id": "0.12.0-container-update-cooldown",

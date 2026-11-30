@@ -2,6 +2,7 @@
 """The registry probe: the top-level digest of a ref, without a pull."""
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 
@@ -15,33 +16,38 @@ from boxmunge.supply_chain.registry_probe import (
     probe_digest,
 )
 
-D1 = "sha256:" + "c" * 64
 REF = "ghcr.io/org/app:1"
+# An index as the registry serves it; its digest is the sha256 of these bytes.
+INDEX = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
+                    "manifests": []}, indent=3)
+D1 = "sha256:" + hashlib.sha256(INDEX.encode()).hexdigest()
 
 
-def _fake(monkeypatch, *, stdout: str = "", stderr: str = "", code: int = 0) -> list[dict]:
+def _fake(monkeypatch, *, stdout: str | bytes = b"", stderr: str = "",
+          code: int = 0) -> list[dict]:
     calls: list[dict] = []
+    out = stdout.encode() if isinstance(stdout, str) else stdout
 
     def run(cmd, **kwargs):
         calls.append({"cmd": cmd, **kwargs})
-        return subprocess.CompletedProcess(cmd, code, stdout=stdout, stderr=stderr)
+        return subprocess.CompletedProcess(cmd, code, stdout=out, stderr=stderr.encode())
 
     monkeypatch.setattr(registry_probe.docker_run, "run", run)
     return calls
 
 
-def test_probe_parses_imagetools_json(monkeypatch) -> None:
-    calls = _fake(monkeypatch, stdout=json.dumps({
-        "mediaType": "application/vnd.oci.image.index.v1+json", "digest": D1, "size": 1}))
+def test_probe_hashes_the_raw_manifest(monkeypatch) -> None:
+    """One request (--raw): a --format would fetch every platform manifest too."""
+    calls = _fake(monkeypatch, stdout=INDEX)
     assert probe_digest(REF) == D1
-    assert calls == [{"cmd": ["docker", "buildx", "imagetools", "inspect", "--format",
-                              "{{json .Manifest}}", REF],
-                      "capture": True, "check": False, "timeout": PROBE_TIMEOUT_SECONDS}]
+    assert calls == [{"cmd": ["docker", "buildx", "imagetools", "inspect", "--raw", REF],
+                      "capture": True, "check": False, "timeout": PROBE_TIMEOUT_SECONDS,
+                      "text": False}]
     assert PROBE_TIMEOUT_SECONDS == 60
 
 
 def test_probe_passes_its_timeout(monkeypatch) -> None:
-    calls = _fake(monkeypatch, stdout=json.dumps({"digest": D1}))
+    calls = _fake(monkeypatch, stdout=INDEX)
     probe_digest(REF, timeout=5)
     assert calls[0]["timeout"] == 5
 
@@ -74,17 +80,26 @@ def test_probe_without_the_docker_cli_raises_probe_error(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("stdout", [
-    json.dumps({"digest": "md5:x"}), json.dumps({"digest": "sha256:" + "C" * 64}),
-    json.dumps({"mediaType": "x"}), json.dumps(["sha256:" + "c" * 64]), "not json", "",
+    json.dumps({"digest": "sha256:" + "c" * 64}), json.dumps({"mediaType": "x"}),
+    json.dumps({"schemaVersion": "2"}), json.dumps(["sha256:" + "c" * 64]), "not json", "",
+    b"\xff\xfe\x00garbage", b'{"schemaVersion": 2, "x": "\xff"}',
 ])
-def test_probe_rejects_malformed_digest(monkeypatch, stdout: str) -> None:
+def test_probe_rejects_malformed_digest(monkeypatch, stdout: str | bytes) -> None:
     _fake(monkeypatch, stdout=stdout)
     with pytest.raises(ProbeError, match="ghcr.io/org/app:1"):
         probe_digest(REF)
 
 
 def test_probe_refuses_a_platform_ref_without_running_docker(monkeypatch) -> None:
-    calls = _fake(monkeypatch, stdout=json.dumps({"digest": D1}))
+    calls = _fake(monkeypatch, stdout=INDEX)
     with pytest.raises(ValueError):
         probe_digest("boxmunge.invalid/p/s:1")
     assert calls == []
+
+
+def test_the_digest_is_of_the_registrys_bytes_crlf_included(monkeypatch) -> None:
+    """A manifest written with CRLF line ends hashes as sent: no newline is
+    translated on the way."""
+    raw = b'{\r\n "schemaVersion": 2,\r\n "mediaType": "application/vnd.oci.image.index.v1+json"\r\n}'
+    _fake(monkeypatch, stdout=raw)
+    assert probe_digest(REF) == "sha256:" + hashlib.sha256(raw).hexdigest()

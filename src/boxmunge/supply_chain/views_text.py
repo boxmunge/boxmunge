@@ -44,8 +44,9 @@ def detail_text(service: dict[str, Any]) -> str:
         parts.append("no longer declared (not counted)")
     parts.append(service["why"])
     if service["base_tiers"]:
-        parts.append("bases: " + ", ".join(f"{b['ref']} {b['tier']}"
-                                           for b in service["base_tiers"]))
+        parts.append("bases: " + ", ".join(
+            f"{b['ref']} {b['tier']}" + (f" ({b['why']})" if b["why"] else "")
+            for b in service["base_tiers"]))
     if service["floating_tag"]:
         parts.append("floating tag")
     soak = soak_text(service)

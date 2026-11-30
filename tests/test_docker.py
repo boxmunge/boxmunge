@@ -133,6 +133,15 @@ class TestCaddyReloadLock:
         reload_cmd = mock_run.call_args_list[1][0][0]
         assert "validate" in validate_cmd
         assert "reload" in reload_cmd
+        assert "--force" not in reload_cmd
+
+    @patch("boxmunge.docker._run")
+    def test_force_reloads_an_unchanged_config(self, mock_run, tmp_path: Path) -> None:
+        """certs retry: Caddy ignores an unchanged config's reload unless forced."""
+        caddy_dir = tmp_path / "caddy"
+        caddy_dir.mkdir()
+        caddy_reload(caddy_dir, tmp_path / "state", force=True)
+        assert mock_run.call_args_list[1][0][0][-1] == "--force"
 
     def test_concurrent_reloads_serialize(self, tmp_path: Path) -> None:
         """When the lock is held externally, caddy_reload blocks until released.

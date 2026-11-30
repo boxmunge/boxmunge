@@ -54,6 +54,7 @@ from boxmunge.release_txn import (
 )
 from boxmunge.staged_release import sweep_debris
 from boxmunge.staging_isolation import StagingIsolationError, check_install_isolation
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 
 class RollbackUnavailable(Exception):
@@ -337,17 +338,22 @@ def _roll_back_release(project_name: str, paths: BoxPaths, target: RollbackTarge
             return 1
         txn = advance(paths, project_name, txn, "installed")
     crash_point("rollback.installed")
+    restored: ReleaseDigests | None = None
     if not txn.reached("data_restored"):
-        if target.snapshot and not restore_rolled_back_data(
-                project_name, paths, manifest, target.snapshot, txn):
-            return 1
+        if target.snapshot:
+            restored = restore_rolled_back_data(project_name, paths, manifest,
+                                                target.snapshot, txn)
+            if restored is None:
+                return 1
         txn = advance(paths, project_name, txn, "data_restored")
     crash_point("rollback.data_restored")
-    return start_rolled_back(project_name, paths, manifest, target, txn)
+    return start_rolled_back(project_name, paths, manifest, target, txn, restored=restored)
 
 
 def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
-                              snapshot: str, txn: InstallTxn) -> bool:
+                              snapshot: str, txn: InstallTxn) -> ReleaseDigests | None:
+    """Restore the snapshot into the restored release; the digests its
+    restore started it on, or None (reported) when it failed."""
     # restore runs the restored release's compose; give it a matching
     # overlay, and record its files and mounts as a deploy does (it was
     # validated above), before restore checks and starts the backup
@@ -355,28 +361,33 @@ def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
     # record of the release it just replaced, and refuses.
     try:
         # The backup service restores as the user the restored release runs as.
-        users = decide_release_users(project_name, paths, manifest, "rollback",
-                                     pull=False, carry_record=True).users
+        decision = decide_release_users(project_name, paths, manifest, "rollback",
+                                        pull=False, carry_record=True)
         # The backup service is the restored release's: its images get
         # their names now, not at the switch.
         promote_candidates(paths, project_name)
-        prepare_compose_override(paths, manifest, component="rollback", users=users or None,
-                                 installing=True)
+        prepare_compose_override(paths, manifest, component="rollback",
+                                 users=decision.users or None, installing=True,
+                                 **decision.digests.overlay())
         check_start(paths, project_name, component="rollback",
                     compose_files=["compose.yml", "compose.boxmunge.yml"],
                     record=True, deploying=True, txn=txn.id)
     except SecurityRegressionRefused as e:
         _guard_refused(project_name, paths, e)
-        return False
+        return None
     except (ComposeRefused, DeployRefused, DockerError, OSError, ValueError) as e:
         print(f"ERROR: {e}. Rerun 'rollback {project_name}' once the cause is fixed.",
               file=sys.stderr)
-        return False
-    return _restore_data(project_name, paths, snapshot, txn.id)
+        return None
+    return decision.digests if _restore_data(project_name, paths, snapshot, txn.id) else None
 
 
 def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
-                       target: RollbackTarget, txn: InstallTxn) -> int:
+                       target: RollbackTarget, txn: InstallTxn, *,
+                       restored: ReleaseDigests | None) -> int:
+    """Start the restored release. `restored`: the digests this run's data
+    restore started it on (None: no restore ran in this run); the switch
+    runs and approves those, so what production started is what is recorded."""
     print("\n--- Starting the previous release ---")
     if not txn.reached("switching"):
         if not txn.reached("hook_started"):
@@ -388,9 +399,11 @@ def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
                   f"once it is fixed.", file=sys.stderr)
             return rc
     try:
-        users = decide_release_users(project_name, paths, manifest, "rollback",
-                                     pull=False, carry_record=True).users
-        generate_release_config(project_name, paths, manifest, "rollback", users)
+        decision = decide_release_users(project_name, paths, manifest, "rollback",
+                                        pull=False, carry_record=True)
+        digests = restored if restored is not None else decision.digests
+        generate_release_config(project_name, paths, manifest, "rollback", decision.users,
+                                digests)
     except SecurityRegressionRefused as e:
         _guard_refused(project_name, paths, e)
         return 1
@@ -404,9 +417,9 @@ def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
     crash_point("rollback.switching")
     try:
         rc = replace_release(project_name, paths, manifest, target.ref, None,
-                             component="rollback", txn=txn.id)
+                             component="rollback", txn=txn.id, digests=digests)
     except NotStarted:
-        _report_not_started(project_name, paths, target, txn)
+        _report_not_started(project_name, paths, target, txn, digests)
         return 1
     if rc == 0 and target.tree is not None:
         discard_previous_release(paths, project_name)
@@ -429,7 +442,7 @@ def _guard_refused(project_name: str, paths: BoxPaths, e: SecurityRegressionRefu
 
 
 def _report_not_started(project_name: str, paths: BoxPaths, target: RollbackTarget,
-                        txn: InstallTxn) -> None:
+                        txn: InstallTxn, digests: ReleaseDigests) -> None:
     """The switch's start was refused before `compose up`. The install stays
     open for a rerun. If this rollback restored data, the restore started
     the previous release, unless it left the project stopped (paused, or
@@ -438,7 +451,8 @@ def _report_not_started(project_name: str, paths: BoxPaths, target: RollbackTarg
     restored = bool(target.snapshot) and txn.reached("data_restored")
     left_down = is_paused(project_name, paths) or is_monitor_stopped(project_name, paths)
     if restored and not left_down:
-        record_deploy_state(paths, project_name, target.ref, None)
+        record_deploy_state(paths, project_name, target.ref, None, digests=digests,
+                            component="rollback")
         print(f"ERROR: {target.ref} runs on the restored data ({target.snapshot}): the "
               f"restore started it. Its start for the switch was refused, so it was not "
               f"checked or smoke-tested. Rerun 'rollback {project_name}' once the cause "

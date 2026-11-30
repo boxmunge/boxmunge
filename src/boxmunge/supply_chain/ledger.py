@@ -8,7 +8,9 @@ probe has seen for its tag with when this box first saw it (`seen`, the
 cooldown's clock), the digest whose apply last failed (`last_failed`, not
 offered again) and the publisher verification (`verified`). Each build
 service's `FROM` bases have the same record, keyed by the ref the
-Dockerfile names, with no `image_id`.
+Dockerfile names, with no `image_id`. `untracked` lists, per build service,
+each base its last release could not pin (`{"from", "why"}`): it is shown
+untrusted, "base not tracked".
 
 `approved: null` with `image_id` set is "not yet identified": the image
 runs, but the box cannot say which registry digest it is.
@@ -33,7 +35,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
@@ -132,15 +134,37 @@ class Entry:
 
 
 @dataclass(frozen=True)
+class Untracked:
+    """A base of a build service the box does not pin: `from_ref` as its
+    FROM names it (expanded when it could be), and why."""
+
+    from_ref: str
+    why: str
+
+    def __post_init__(self) -> None:
+        for field in ("from_ref", "why"):
+            if not isinstance(getattr(self, field), str) or not getattr(self, field):
+                raise ValueError(f"untracked {field} {getattr(self, field)!r} is not text")
+
+
+@dataclass(frozen=True)
 class Ledger:
     """A target's entries. Treat the mappings as read-only: build a new
-    Ledger to change one (update_ledger writes what `change` returns)."""
+    Ledger to change one (update_ledger writes what `change` returns).
+    `untracked`: per build service, the bases its last release could not
+    pin (supply_chain.release_digests)."""
 
     target: str
     services: Mapping[str, Entry]
     bases: Mapping[str, Mapping[str, Entry]]
+    untracked: Mapping[str, tuple[Untracked, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        for service, items in self.untracked.items():
+            _key(service, "untracked service")
+            if not isinstance(items, tuple) or not all(isinstance(u, Untracked)
+                                                       for u in items):
+                raise ValueError(f"untracked of {service} must be a tuple of Untracked")
         _entries(self.services, "service")
         for service, refs in self.bases.items():
             _key(service, "base service")
@@ -242,7 +266,9 @@ def _write_ledger(paths: BoxPaths, target: str, ledger: Ledger) -> None:
     doc = {"version": LEDGER_VERSION, "target": target,
            "services": {s: _entry_doc(e, base=False) for s, e in ledger.services.items()},
            "bases": {s: {ref: _entry_doc(e, base=True) for ref, e in refs.items()}
-                     for s, refs in ledger.bases.items()}}
+                     for s, refs in ledger.bases.items()},
+           "untracked": {s: [{"from": u.from_ref, "why": u.why} for u in items]
+                         for s, items in ledger.untracked.items()}}
     atomic_write_text(paths.supply_chain_ledger(target), json.dumps(doc, indent=1) + "\n",
                       0o640, refuse_link=True)
 
@@ -273,19 +299,29 @@ def _exact(doc: object, fields: set[str], what: str) -> dict[str, Any]:
 
 
 def _parse(doc: object, target: str) -> Ledger:
-    doc = _exact(doc, {"version", "target", "services", "bases"}, "the record")
+    doc = _exact(doc, {"version", "target", "services", "bases", "untracked"}, "the record")
     if type(doc["version"]) is not int or doc["version"] != LEDGER_VERSION:
         raise ValueError(f"version {doc['version']!r}, expected {LEDGER_VERSION}")
     if doc["target"] != target:
         raise ValueError(f"target {doc['target']!r}, expected {target!r}")
     services = _mapping(doc["services"], "services")
     bases = _mapping(doc["bases"], "bases")
+    untracked = {s: _untracked(items, f"untracked.{s}")
+                 for s, items in _mapping(doc["untracked"], "untracked").items()}
     return Ledger(
         target,
         {s: _parse_entry(e, None, f"services.{s}") for s, e in services.items()},
         {s: {ref: _parse_entry(e, ref, f"bases.{s}.{ref}")
              for ref, e in _mapping(refs, f"bases.{s}").items()}
-         for s, refs in bases.items()})
+         for s, refs in bases.items()},
+        untracked)
+
+
+def _untracked(items: object, where: str) -> tuple[Untracked, ...]:
+    if not isinstance(items, list):
+        raise ValueError(f"{where} must be a list")
+    return tuple(Untracked(**{"from_ref": d["from"], "why": d["why"]})
+                 for d in (_exact(i, {"from", "why"}, where) for i in items))
 
 
 def _mapping(value: object, what: str) -> dict[str, Any]:

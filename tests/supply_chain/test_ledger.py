@@ -10,7 +10,8 @@ import pytest
 from boxmunge.paths import InvalidProjectName
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import (
-    SEEN_KEPT, Approval, Entry, Ledger, Seen, Verification, approve, fail, observe,
+    SEEN_KEPT, Approval, Entry, Ledger, Seen, Untracked, Verification, approve, fail,
+    observe,
     overlay_images, read_ledger, update_ledger,
 )
 
@@ -37,7 +38,8 @@ def _full() -> Ledger:
                 last_failed=_d(3), verified=Verification(_d(1), "postgres", T0))
     base = _entry(ref="python:3.13-alpine", repository="docker.io/library/python",
                   approved=Approval(_d(4), "cooldown", T0), seen=(Seen(_d(4), T0),))
-    return Ledger(target="myapp", services={"db": db}, bases={"web": {base.ref: base}})
+    return Ledger(target="myapp", services={"db": db}, bases={"web": {base.ref: base}},
+                  untracked={"web": (Untracked("${BASE}", "the build ARG BASE has no value"),)})
 
 
 def test_roundtrip_every_field(paths) -> None:
@@ -53,6 +55,8 @@ def test_roundtrip_every_field(paths) -> None:
                               "at": "2026-12-01T03:10:00Z"}
     base = doc["bases"]["web"]["python:3.13-alpine"]
     assert set(base) == {"repository", "approved", "seen", "last_failed", "verified"}
+    assert doc["untracked"] == {"web": [{"from": "${BASE}",
+                                         "why": "the build ARG BASE has no value"}]}
 
 
 def test_no_file_is_an_empty_ledger(paths) -> None:
@@ -86,6 +90,10 @@ def test_missing_field_is_corrupt(paths) -> None:
     lambda d: d["services"]["db"]["approved"].update(at="2026-12-01T03:10:00"),
     lambda d: d["services"]["db"].update(image_id="nope"),
     lambda d: d["bases"]["web"]["python:3.13-alpine"].update(image_id=None),
+    lambda d: d.pop("untracked"),
+    lambda d: d["untracked"]["web"][0].pop("why"),
+    lambda d: d["untracked"]["web"][0].update(why=""),
+    lambda d: d["untracked"].update(web={"from": "x", "why": "y"}),
 ])
 def test_a_record_not_in_shape_is_corrupt(paths, mutate) -> None:
     _put(paths, "myapp", _full())

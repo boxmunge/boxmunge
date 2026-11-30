@@ -163,3 +163,38 @@ def test_the_generated_overlay_runs_the_approved_digest_and_base(registry, tmp_p
         assert _layers(built)[:len(base_layers)] == base_layers
     finally:
         subprocess.run(["docker", "image", "rm", "-f", built, ref, pinned], capture_output=True)
+
+
+def test_the_release_builds_on_the_base_it_resolved_after_the_tag_moved(
+        registry, tmp_path) -> None:
+    """A deploy's build path (deploy_images.build_and_pull): the base is
+    resolved before the build, and the tag moving in between (pushed while
+    the overlay is rendered) does not reach the build. What is recorded is
+    what the image was built on."""
+    from boxmunge.supply_chain.ledger import Ledger
+    from tests.integration.test_build_pull import OVERLAY, _project, render_into
+
+    repository = f"{registry}/boxmunge-ctx/rel{uuid.uuid4().hex[:8]}"
+    ref = f"{repository}:latest"
+    resolved = _push_base(tmp_path, ref, "v1")
+    target, services = _project(tmp_path / "app", {"web": ref})
+    overlay = render_into(target.compose.cwd / OVERLAY)
+
+    def render(digests) -> None:
+        overlay(digests)
+        _push_base(tmp_path, ref, "v2")      # the tag moves before the build runs
+    from boxmunge.commands import deploy_images
+    image = services["web"]["image"]
+    try:
+        _decided, digests = deploy_images.build_and_pull(
+            target, services, pull=True, ledger=Ledger(target.project, {}, {}),
+            rerun="(rerun)", render=render)
+        assert digests.bases == {"web": {ref: (repository, resolved)}}
+        assert digests.unresolved_bases == ()
+        assert _read(image, "/seen") == "v1"
+        _docker("pull", "-q", f"{repository}@{resolved}")
+        base_layers = _layers(f"{repository}@{resolved}")
+        assert _layers(image)[:len(base_layers)] == base_layers
+    finally:
+        subprocess.run(["docker", "image", "rm", "-f", image, ref,
+                        f"{repository}@{resolved}"], capture_output=True)

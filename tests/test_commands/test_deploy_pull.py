@@ -19,9 +19,14 @@ from boxmunge.commands.rollback import run_rollback
 from boxmunge.commands.stage_cmd import run_stage
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import add_project
+from boxmunge.supply_chain.release_digests import ReleaseDigests
+from boxmunge.commands.deploy_images import ReleasePrep
+
 from tests.bundle_helpers import place_bundle
 from tests.stage_helpers import V1, V2, staging_docker_off
 from tests.txn_helpers import docker_off
+
+NO_DIGESTS = ReleaseDigests({}, {})
 
 
 @pytest.fixture
@@ -29,10 +34,10 @@ def builds(monkeypatch) -> list[tuple[str, bool]]:
     """(component, pull) of every build that decides users."""
     seen: list[tuple[str, bool]] = []
 
-    def prepare(paths, target, manifest, *, component, pull, rollback=False,
+    def prepare(paths, target, manifest, *, component, pull, render, rollback=False,
                 refetch=frozenset()):
         seen.append((component, pull))
-        return {}
+        return ReleasePrep({}, NO_DIGESTS)
     monkeypatch.setattr("boxmunge.commands.deploy_images.prepare_release_users", prepare)
     return seen
 

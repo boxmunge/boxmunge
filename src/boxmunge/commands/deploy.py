@@ -23,6 +23,7 @@ from boxmunge.commands.quarantine_gate import (
 )
 from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.cve.quarantine import is_quarantined
+from boxmunge.dns_preflight import release_ready
 from boxmunge.docker import CaddyConfigRejected, caddy_reload, DockerError
 from boxmunge.fileutil import project_lock, LockError
 from boxmunge.identity import register_project_identity
@@ -42,6 +43,7 @@ from boxmunge.source import (
     SourceError, bundle_ref, consume_bundle, resolve_bundle_source,
 )
 from boxmunge.state import read_state
+from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 
 def _run_deploy_inner(
@@ -100,6 +102,8 @@ def _deploy_bundle(
             tree = extract_candidate(bundle_path, workspace)
             manifest = validate_release_tree(tree, project_name, paths, component)
             check_installable(tree, paths.project_dir(project_name))
+            if not release_ready(paths, project_name, manifest, command="prod-deploy"):
+                return 1
             if dry_run:
                 print(f"[DRY RUN] Bundle {bundle_path.name} is valid")
                 print(f"[DRY RUN] Would install it and deploy '{project_name}'")
@@ -147,6 +151,8 @@ def redeploy_installed(
     except ReleaseStateError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
+    if not release_ready(paths, project_name, manifest, command="prod-deploy"):
+        return 1
     if dry_run:
         print(f"[DRY RUN] Would redeploy {project_name} (ref: {actual_ref})")
         return 0
@@ -163,7 +169,7 @@ def _deploy_repo(
     full SHA, and deploy exactly that commit (commands/git_deploy.py)."""
     from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
     from boxmunge.git_slot import (
-        GitRefError, fetch, require_regular_control_files, resolve_ref,
+        GitRefError, fetch, manifest_at, require_regular_control_files, resolve_ref,
     )
     repo_dir = paths.project_dir(project_name) / "repo"
     try:
@@ -172,8 +178,11 @@ def _deploy_repo(
         fetch(repo_dir)
         sha = resolve_ref(repo_dir, wanted)
         require_regular_control_files(repo_dir, sha)
+        target = manifest_at(repo_dir, sha)
     except (ManifestError, GitRefError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    if not release_ready(paths, project_name, target, command="prod-deploy"):
         return 1
     if dry_run:
         print(f"[DRY RUN] Would deploy {project_name} at {wanted} ({sha})")
@@ -210,7 +219,8 @@ def _start_release(
     if rc != 0:
         return rc
     try:
-        generate_release_config(project_name, paths, manifest, component, decision.users)
+        generate_release_config(project_name, paths, manifest, component, decision.users,
+                                decision.digests)
         if decision.clearance is not None:
             require_unchanged(paths, decision.clearance)
     except (OSError, ValueError, DeployRefused) as e:
@@ -223,7 +233,8 @@ def _start_release(
         return 1
     try:
         return replace_release(project_name, paths, manifest, actual_ref, snapshot_name,
-                               component=component, clearance=decision.clearance)
+                               component=component, clearance=decision.clearance,
+                               digests=decision.digests)
     except NotStarted:
         print(f"ERROR: {project_name} was not started ({production_now(paths, project_name)})."
               f" Fix the cause above and deploy again.", file=sys.stderr)
@@ -284,7 +295,8 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
                     actual_ref: str, snapshot_name: str | None,
                     component: str = "deploy", txn: str | None = None,
                     replaced_ref: str | None = None,
-                    clearance: Clearance | None = None) -> int:
+                    clearance: Clearance | None = None, *,
+                    digests: ReleaseDigests) -> int:
     """Start the release in production, route it, smoke-test, record.
 
     From `compose up` on, production runs (or partly runs) this release
@@ -300,7 +312,9 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
     (release_txn), and `replaced_ref` the release it replaced (the
     rollback target; see record_deploy_state). `clearance` is the scan
     that lets a CVE-quarantined project's release start (quarantine_gate);
-    its successful deploy lifts the quarantine.
+    its successful deploy lifts the quarantine. `digests` are what its
+    overlay runs: recording the release approves them (`how=promote` for a
+    promote, else `deploy`; never held by the cooldown).
     """
     if clearance is None and is_quarantined(project_name, paths):
         print(f"ERROR: {project_name} is CVE-quarantined and the images of {actual_ref} "
@@ -326,7 +340,8 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
             rc = _verify(project_name, paths, manifest, component, txn, clearance, actual_ref)
     finally:
         if rc == 0 or not first_deploy:
-            record_deploy_state(paths, project_name, actual_ref, snapshot_name, replaced_ref)
+            record_deploy_state(paths, project_name, actual_ref, snapshot_name, replaced_ref,
+                                digests=digests, component=component)
     if rc != 0:
         if clearance is not None:
             keep_quarantined(paths, project_name)
@@ -481,8 +496,9 @@ def cmd_deploy(args: list[str]) -> None:
     from boxmunge.commands.argv import parse_args, require_project_name, usage_error
     from boxmunge.commands.kev_acceptance import ACCEPT_FLAG, prod_deploy_acceptance
     from boxmunge.commands import security_regression_guard as guard
+    from boxmunge.dns_preflight import FLAG as DNS_PENDING, dns_pending
     others = {"--no-snapshot", "--dry-run", "--no-pull", "--redeploy", ACCEPT_FLAG,
-              guard.OVERRIDE_FLAG}
+              guard.OVERRIDE_FLAG, DNS_PENDING}
     parsed = parse_args("prod-deploy", args, flags=others | {"--abandon"},
                         options={"--ref", guard.REASON_OPTION}, min_positional=1, max_positional=1)
     project = require_project_name("prod-deploy", parsed.positional[0])
@@ -492,7 +508,8 @@ def cmd_deploy(args: list[str]) -> None:
         from boxmunge.commands import install_abandon
         sys.exit(install_abandon.run_abandon(project, BoxPaths()))
     paths, reason = BoxPaths(), guard.override_reason("prod-deploy", parsed)
-    with (prod_deploy_acceptance(paths, project, parsed.has(ACCEPT_FLAG)),
+    with (dns_pending(parsed.has(DNS_PENDING)),
+          prod_deploy_acceptance(paths, project, parsed.has(ACCEPT_FLAG)),
           guard.regression_override(paths, project, reason)):
         sys.exit(run_deploy(project, paths, ref=parsed.get("--ref"),
                             no_snapshot=parsed.has("--no-snapshot"),

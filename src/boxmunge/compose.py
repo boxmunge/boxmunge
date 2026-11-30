@@ -382,10 +382,15 @@ def render_compose_override(paths: BoxPaths, manifest: dict[str, Any],
     or rollback is switching to, which runs its own images, so no pin of
     the release it replaces is rendered (the switch clears them:
     image_pins), and it runs the `digests` and `bases` its caller resolved
-    rather than the ledger's (none given: every service runs its tag)."""
+    rather than the ledger's. An installing render must pass both (empty
+    only for what runs no registry image and builds on no tracked base):
+    without them it would run whatever the tags name now, and the next
+    restart would refuse it (supply_chain.start_check)."""
     project_name = manifest["project"]
     if installing:
-        digests, bases = digests or {}, bases or {}
+        if digests is None or bases is None:
+            raise ValueError("a render of a release being installed must pass the digests "
+                             "and bases it approves; without them it would run tags")
     elif digests is not None or bases is not None:
         raise ValueError("digests and bases are passed only for a release being installed; "
                          "any other render runs the ledger's")

@@ -4,13 +4,15 @@
 decide_release_users builds the release from a scratch overlay whose built
 images carry a candidate tag, so production's image names and files stay
 as they were until the switch, whatever is refused or fails before it; it
-decides and checks every service's user (deploy_images) and records
-nothing. Every release's images are scanned there too, before the hook: for
+resolves the digests the release runs (rendered into that overlay before
+the build, so the build runs on the bases it resolved), decides and checks
+every service's user (deploy_images) and records nothing. Every release's images are scanned there too, before the hook: for
 a known-exploited CVE (security_regression_guard), then, for a
 CVE-quarantined project, by its gate (quarantine_gate); so a refusal leaves
 its install abandonable.
 generate_release_config writes the Caddy site and the overlay with those
-users, then the users record. promote_candidates, at the
+users and digests, then the users record; the switch approves the digests
+(deploy_steps.record_deploy_state). promote_candidates, at the
 switch, moves the built names onto the candidates the users were decided
 from, just before the start, which does not build.
 """
@@ -40,6 +42,11 @@ from boxmunge.pause import awaiting_deploy, is_paused
 from boxmunge.paths import BoxPaths
 from boxmunge.release_target import DeployRefused, production_target
 from boxmunge.run_as import RunAsError, ServiceUser
+from boxmunge.supply_chain.release_digests import ReleaseDigests
+
+# The scratch overlay before the release's digests are resolved: only the
+# pull and the read of its model use it, and they want the tags it names.
+_UNRESOLVED: dict[str, dict] = {"digests": {}, "bases": {}}
 
 
 def _built(user_compose: dict[str, Any], project: str) -> list[str]:
@@ -56,9 +63,20 @@ def _candidate_overlay(text: str, user_compose: dict[str, Any], project: str) ->
     return yaml.safe_dump(doc, sort_keys=False)
 
 
+def _render_scratch(paths: BoxPaths, manifest: dict, user_compose: dict[str, Any],
+                    overlay: Path, approvals: dict[str, Any]) -> None:
+    """The release's overlay, with candidate names and `approvals` (its
+    digests and bases), into the scratch file its build reads."""
+    overlay.write_text(_candidate_overlay(
+        render_compose_override(paths, manifest, user_compose, installing=True, **approvals),
+        user_compose, manifest["project"]))
+
+
 @dataclass(frozen=True)
 class ReleaseDecision:
     users: dict[str, ServiceUser]
+    # What the release runs: rendered into its overlay, approved at its switch.
+    digests: ReleaseDigests
     # Set when the project is CVE-quarantined: the release's images were
     # scanned clean, and its deploy lifts the quarantine (quarantine_gate).
     clearance: Clearance | None = None
@@ -68,6 +86,7 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
                          component: str, previous: dict | None = None, *,
                          pull: bool, carry_record: bool = False) -> ReleaseDecision:
     """Build the release installed in the project dir under candidate tags,
+    on the digests it resolved for it (deploy_images.prepare_release_users),
     and decide and check who each service runs as; nothing is recorded.
     The release's images are then scanned by the deploy guard and, for a
     quarantined project, its gate; its candidates are removed if either
@@ -86,19 +105,20 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
                                          project_name)
         with tempfile.TemporaryDirectory(prefix="boxmunge-users-") as scratch:
             overlay = Path(scratch) / "compose.boxmunge.yml"
-            overlay.write_text(_candidate_overlay(
-                render_compose_override(paths, manifest, user_compose, installing=True),
-                user_compose, project_name))
+            _render_scratch(paths, manifest, user_compose, overlay, _UNRESOLVED)
             target = production_target(paths, project_name, overlay)
-            users = deploy_images.prepare_release_users(
+            prep = deploy_images.prepare_release_users(
                 paths, target, manifest,
                 component=component, pull=pull, rollback=carry_record,
+                render=lambda digests: _render_scratch(paths, manifest, user_compose, overlay,
+                                                       digests.overlay()),
                 refetch=user_drift.held_back(paths, project_name))
             try:
                 security_regression_guard.guard_release(paths, target, manifest)
                 if not is_quarantined(project_name, paths):
-                    return ReleaseDecision(users)
-                return ReleaseDecision(users, clear_release(paths, target, manifest, previous))
+                    return ReleaseDecision(prep.users, prep.digests)
+                return ReleaseDecision(prep.users, prep.digests,
+                                       clear_release(paths, target, manifest, previous))
             except (SecurityRegressionRefused, QuarantineRefused) as refused:
                 try:
                     remove_candidates(project_name)
@@ -111,10 +131,11 @@ def decide_release_users(project_name: str, paths: BoxPaths, manifest: dict,
 
 
 def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
-                            component: str, users: dict[str, ServiceUser]) -> None:
+                            component: str, users: dict[str, ServiceUser],
+                            digests: ReleaseDigests) -> None:
     """Write the release's Caddy site and compose overlay (not yet live)
-    with `users` and none of the replaced release's image pins, then record
-    them. A paused project (awaiting this deploy:
+    with `users`, its `digests` and none of the replaced release's image
+    pins, then record the users (the switch approves the digests). A paused project (awaiting this deploy:
     deploy_handover) keeps its maintenance site until its start has run.
     Raises OSError or ValueError."""
     if is_paused(project_name, paths):
@@ -127,7 +148,7 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
         prepare_caddy_config(paths, manifest)
     print("  Generating compose overlay...")
     prepare_compose_override(paths, manifest, component=component, users=users or None,
-                             installing=True)
+                             installing=True, **digests.overlay())
     deploy_images.record_release_users(paths, production_target(paths, project_name),
                                        manifest, users, component=component)
 

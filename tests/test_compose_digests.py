@@ -112,7 +112,7 @@ def test_installing_render_uses_passed_digests_not_ledger(paths) -> None:
                           {"web": {base.ref: base}}))
     services = yaml.safe_load(render_compose_override(
         paths, MANIFEST, COMPOSE, users={}, installing=True,
-        digests={"db": f"{POSTGRES}@{D2}"}))["services"]
+        digests={"db": f"{POSTGRES}@{D2}"}, bases={}))["services"]
     assert services["db"]["image"] == f"{POSTGRES}@{D2}"
     assert "build" not in services["web"]
 

@@ -126,13 +126,14 @@ class _Release:
 def _release_images(paths: BoxPaths, project: str) -> Iterator[_Release]:
     """The release with its overlay rendered as a release switch renders
     it, without the pins (`installing`), in a scratch file that lasts as
-    long as the context."""
+    long as the context. It renders no digests: the catch-up asks what each
+    tag names upstream now, and nothing starts from this overlay."""
     manifest = load_manifest(paths.project_manifest(project))
     user_compose = load_user_compose(paths.project_dir(project) / "compose.yml", project)
     with tempfile.TemporaryDirectory(prefix="boxmunge-upstream-") as scratch:
         overlay = Path(scratch) / "compose.boxmunge.yml"
         overlay.write_text(render_compose_override(paths, manifest, user_compose,
-                                                   installing=True))
+                                                   installing=True, digests={}, bases={}))
         target = production_target(paths, project, overlay)
         _model, services = resolved_services(target)
         images: dict[str, str | None] = {}

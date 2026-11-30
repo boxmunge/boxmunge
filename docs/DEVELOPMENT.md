@@ -116,7 +116,7 @@ MCP still keep their own tables, so adding a command means touching several plac
 | `/opt/boxmunge/config/` | root:deploy | `boxmunge.yml`, backup key, host secrets, suppressions |
 | `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups, data |
 | `/opt/boxmunge/inbox/` | deploy | uploaded bundles waiting for `stage` or `prod-deploy` |
-| `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, and the unconfigured-alerts log throttle |
+| `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, the certificate watch (`cert-watch.json`) and the box's `certs retry` cooldown (`certs-retry.json`), and the unconfigured-alerts log throttle |
 | `/opt/boxmunge/state/supply-chain/` | deploy | `ledger/<target>.json` (each project's, and `caddy`'s, approved and seen image digests), `decisions/<p>.json` and `decisions/.host.json` (pins, trusted publishers, one-shot cooldown skips and drift acceptances), `inflight/<target>.json` (a container update in progress: the approvals it replaced, so the next run undoes one that was interrupted), `locks/` (their writers' locks) and `trust-notices.json` |
 | `/opt/boxmunge/upgrade-state/` | root:deploy | active venv slot, probation, blocklist |
 | `/opt/boxmunge/logs/boxmunge.log` | deploy, group-writable | structured JSON-lines operational log, written by root and deploy |
@@ -190,7 +190,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `project_yaml.py` | `read_project_bytes` | a project's YAML file (`manifest.yml`, `compose.yml` and the files it includes; the staging base and a release tree's): see below. Cap: 1 MiB | `projects/<p>/` |
 | `health_checks/projects.py` | `_drifted` | `<p>.conf`, compared with the generated site (capped at the size of a site file) | `caddy/sites/` |
 | `commands/diff_cmd.py` | `run_diff` | `<p>.conf` and `compose.boxmunge.yml`, compared (the site cap; 1 MiB) | `caddy/sites/`, `projects/<p>/` |
-| `commands/caddy_status.py` | `run_caddy_status` | each `<p>.conf`'s first line (the site cap) | `caddy/sites/` |
+| `commands/caddy_status.py` | `_sites` | each `<p>.conf`'s first line (the site cap) | `caddy/sites/` |
 | `tui/project_detail.py` | `_caddy_text` | `<p>.conf`, shown (the site cap) | `caddy/sites/` |
 | `compose_up_steps.py` | `sweep_live_scripts` | the generated compose overlay, searched for one string (1 MiB) | `projects/<p>/` |
 | `secrets.py` | `_parse` | a project's `secrets.env`. Cap: 1 MiB | `projects/<p>/` |
@@ -226,7 +226,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `backup.py` | `publish_new` |
 | `bind_sources.py` | `_hash_file`, `_open_in_project` |
 | `caddy.py` | `read_override` |
-| `compose_images.py` | `_read_dockerfile` |
+| `compose_images.py` | `read_dockerfile` |
 | `fileutil.py` | `durable_rename` |
 | `log_rotation.py` | `first_entry_day`, `_archive` |
 | `restore_safety.py` | `verify_plaintext` |
@@ -266,7 +266,8 @@ added again under the same name reuses them. Create a new lock under `state/` wi
 | `state/.registry.lock` | `fileutil.registry_lock` | read, change and save of `projects.txt` | kept for good |
 | `state/.cve-fleet.lock` | `cve.fleet_lock.fleet_lock`: the KEV watch doesn't wait (skips its tick); the fleet `security scan` blocks until it is free; the watch service's 1h `TimeoutStartSec` bounds that | one fleet-wide CVE run at a time; the urgent autofix queue runs outside it, in `boxmunge-autofix.service` (`commands/autofix_urgent.py` takes each project's lock in turn and leaves a busy one for the next run) | kept for good |
 | `state/jobs/<id>.lock` | `api/job_writer.py`, exclusive (blocks; each step is a few small writes), and `JobStore` reads, shared (blocks) | publish, claim, finish and the finishing move of one job's record, and every read of that record | kept with the job's record |
-| `state/.caddy.lock` | `docker.caddy_config_lock` | writing Caddy site config and reloading | kept for good |
+| `state/.caddy.lock` | `docker.caddy_config_lock`, and `bootstrap/caddy-issuer.sh` (a python3 wrapper: no-follow, non-blocking open, a regular file only) for its edit, validate and reload, each docker call capped at 60 s | writing Caddy site config and reloading | kept for good |
+| `state/.certs-retry.lock` | `certs_retry._cooldown_lock` (blocks; a small file's read and write), inside the project lock, never across the reload | read, check and write of the box's `certs retry` cooldown, `state/certs-retry.json` | kept for good |
 | `state/.legacy-stages.lock` | nothing since 0.11.7: `legacy-stage` took it, up to 0.11.6 | (the legacy-stage records) | left on a box where an older release made it |
 | `state/container-updates/.lock` | `commands/container_update_cmd.py` (doesn't wait) | one container-update run at a time | kept for good |
 | `state/supply-chain/locks/<project>.lock` | `supply_chain.decisions.update_decisions` (and its wrappers `add_decision`, `remove_decision`) through `supply_chain.locks.write_lock`, exclusive (blocks; one small file's update; taking it again in the same thread raises), inside the project lock and outside any ledger lock | read, change and save of `decisions/<project>.json` | kept for good, after `project-delete` and `project-forget` too |

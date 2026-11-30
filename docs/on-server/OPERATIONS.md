@@ -150,6 +150,139 @@ ln -sfn repo/manifest.yml /opt/boxmunge/projects/myapp/manifest.yml
 
 ---
 
+## First Launch on a New Hostname
+
+Caddy gets each host's certificate from Let's Encrypt the moment the site is loaded (promote,
+prod-deploy), and Let's Encrypt validates by connecting to the address the public DNS gives for
+the host. So switch DNS first, wait until it resolves to this box everywhere, then promote:
+
+1. Point the host's records at this box: every `A` at its IPv4 address and every `AAAA` at its
+   IPv6 address. Remove any `AAAA` left from the old hosting: Let's Encrypt prefers IPv6, so a
+   stale `AAAA` fails validation even when the `A` is right. If the domain has `CAA` records,
+   one must be `0 issue "letsencrypt.org"`.
+2. Wait until DNS answers with this box. `domain www.example.com` says which project serves the
+   name here; the DNS preflight says whether the world agrees:
+
+   ```
+   promote myapp --dry-run          # or: prod-deploy myapp --dry-run, stage myapp --dry-run
+   ```
+
+3. Promote (or prod-deploy). Within seconds `caddy-status` shows the host `issued`.
+
+### The DNS preflight
+
+`promote`, `prod-deploy` (including `--redeploy`) and `stage` (for the `staging.<host>` names)
+check each manifest host before anything changes, and `--dry-run` runs the same check:
+
+- three public resolvers (Cloudflare, Google, Quad9) and every authoritative name server of the
+  host's zone are asked for its `A` and `AAAA` records, following a `CNAME`. Every address any of
+  them returns must be this box's; the host must resolve at all;
+- the nearest `CAA` records, if any, must let `letsencrypt.org` issue;
+- a server that has no record for the host while another one has (a secondary name server not
+  updated yet, a resolver holding a cached NXDOMAIN) is a refusal naming it: Let's Encrypt
+  validates from several places, and one of them may ask that server;
+- this box's addresses are the public addresses on its network interfaces, or exactly the list
+  `public_addresses` in `boxmunge.yml` when set (for a box behind NAT or on a floating IP). It
+  replaces the interfaces' addresses, so list the IPv6 address too if AAAA records point at it,
+  and quote each one: `public_addresses: ["203.0.113.10", "2001:db8::10"]`;
+- CAA must let `letsencrypt.org` issue with `http-01` or `tls-alpn-01` (a `validationmethods`
+  naming only `dns-01` refuses), and an `accounturi` on it is warned about;
+- the whole check takes at most 20 seconds per host and 60 seconds per command; a resolver that
+  timed out is not asked again in the same check. A check that runs out of time is refused with
+  one line, `DNS check timed out after ...`, naming the servers that timed out.
+  `dns: {resolvers: ["9.9.9.9", "8.8.8.8"]}` in `boxmunge.yml` replaces the three public
+  resolvers, for a provider that blocks one of them. Each address counts as a view of its own,
+  even two of the same operator. A loopback address is refused (it is this box's own cache, not
+  the public view); a private one is accepted with a warning on every check, as the check then
+  sees that resolver's view.
+
+A host that fails is refused, naming the record, what it points at and this box's addresses. A
+server that does not answer is a refusal too, saying which: the check never passes without an
+answer. A wildcard host is not checked (it needs a DNS-01 challenge, which boxmunge does not
+configure), nor is a name Caddy issues from its own local CA (`localhost`, `*.localhost`,
+`*.local`, `*.internal`, `*.home.arpa`, an IP address), nor anything on a box installed with
+`--self-signed-tls`; the output says so.
+
+A host behind a proxying CDN (Cloudflare's orange cloud, say) resolves to the CDN, not to this
+box. List it in the manifest's `proxied_hosts` (each one also in `hosts`):
+
+```yaml
+hosts: [example.com, www.example.com]
+proxied_hosts: [www.example.com]
+```
+
+For those hosts the preflight skips only the match against this box's addresses, and says so on
+every run (`proxied (manifest proxied_hosts): address match not checked`); it still requires
+the host to resolve at every server and checks CAA. Their staging names are treated as proxied
+too. The certificate watch and `caddy-status` keep watching them: the origin still needs a Let's
+Encrypt certificate, which Let's Encrypt validates through the CDN over HTTP-01, so the CDN must
+pass `/.well-known/acme-challenge/` through on plain HTTP (an "always use HTTPS" rule breaks it).
+Never put a CDN's addresses in `public_addresses`: they change, and the setting is box-wide.
+
+`--dns-pending` goes ahead anyway, with the problems printed as warnings. The site is then served
+without a valid certificate until DNS is right. Caddy retries the certificate by itself, after
+1, 2, 2, 5 and 10 minutes and then less often, so it recovers once DNS points here;
+`tls-log myapp` shows each attempt and `certs retry myapp` asks at once. A site that served
+HSTS from its old hosting cannot be clicked through a certificate error in a browser that
+remembers it, so the gap is a hard outage for those visitors.
+
+### When a certificate does not arrive
+
+```
+caddy-status                     # each host: issued, obtaining, missing, invalid, unreachable
+tls-log myapp                    # Caddy's attempts for the project, with each error
+certs retry myapp                # once DNS points here: ask Caddy again now
+```
+
+`caddy-status` shows each served host as a client sees it on `127.0.0.1:443`: `issued` (issuer and
+expiry), `obtaining` (Caddy holds the host's issue lock), `missing` (no certificate yet),
+`invalid` (expired, for another name, untrusted) or `unreachable` (Caddy does not answer). For a
+host without a valid certificate it adds the last obtain error from the project's TLS log (24
+hours) with its time. It reads the lock files' times through `docker exec`, never a certificate or
+key file. `--json` gives the same data. It exits 1 when a host has no valid certificate or
+something could not be read.
+
+`prod-deploy myapp --redeploy` does not retry a certificate: the site config is unchanged, and
+Caddy ignores the reload of an unchanged config, so an obtain that is waiting keeps waiting.
+`certs retry myapp` is the way:
+
+1. it probes the project's hosts; with all of them issued there is nothing to retry;
+2. it runs the DNS preflight on the failing hosts (refused unless `--dns-pending`): retrying while
+   DNS points elsewhere only spends Let's Encrypt's allowance;
+3. it allows one retry per 15 minutes on the whole box, whichever project asks: each forced
+   reload gives every name on the box without a certificate an attempt, and Let's Encrypt
+   allows 5 failed validations per name per hour. A reload that fails does not count;
+4. it forces a Caddy reload (`caddy reload --force`) and watches the hosts for up to 2 minutes,
+   then reports each one issued (issuer, expiry) or still failing with its last error. It exits 0
+   only when every host has a valid certificate.
+
+The forced reload restarts in-flight issuance for every name on this box that has no certificate
+yet, other projects' too (each gets an immediate attempt). Sites that have a certificate are
+untouched: no new issuance, no restart, no dropped connections. The action API runs it as
+`project.certs_retry`; MCP has the `certs` tool.
+
+Let's Encrypt is Caddy's only certificate issuer (`cert_issuer acme` in `caddy/Caddyfile`). With
+a ZeroSSL fallback, an order ZeroSSL told to wait could hold a host's issue lock for hours, past
+the point where DNS was right and Let's Encrypt would have issued.
+
+The health tick probes every production host the same way every 5 minutes. A host with no valid
+certificate (missing, expired, for another name, or no handshake) for more than 15 minutes is
+alerted once per project, priority 1, with the DNS preflight's verdict and these commands, and
+reminded every 24 hours while it lasts; a host that recovers and fails again alerts afresh. When
+no host answers at all, Caddy itself is down: one alert for the box instead. A valid
+certificate with under 14 days left is alerted too (Caddy renews 30 days ahead, so its renewal is
+failing). `health` shows all of it in the `certificates` row (a warning, never an error).
+Without Pushover configured nothing is sent (the `alerts` row says so).
+
+A host that was on a ZeroSSL certificate before Let's Encrypt became the only issuer keeps it,
+but Caddy cannot renew it now: certmagic renews only from its configured issuers' storage. It
+gets a Let's Encrypt certificate when Caddy next starts. The upgrade lists such hosts, and
+`caddy-status` marks them; once their DNS and CAA allow Let's Encrypt, restart Caddy before the
+expiry it shows (as supervisor: `sudo docker restart boxmunge-caddy`).
+The smoke test cannot see this: it runs inside the project's container, without TLS.
+
+---
+
 ## Staging a Project
 
 Staging deploys a project alongside production at `staging.<host>` (each manifest host), allowing verification before promoting.
@@ -365,15 +498,52 @@ Promoting, or deploying, recreates production's containers through Compose: expe
 worth of downtime. A `stage` with `staging.copy_data` stops production for the copy.
 
 `stage`, `prod-deploy` and `promote` build `build:` services on the current digest of each base
-image (`FROM`). A base image that has not changed is not downloaded again, and the build cache
-holds. A base image that cannot be read from its registry (unreachable, rate-limited, credentials
-refused, or no such image) fails the build before anything starts. `--no-pull` builds from the
-base images in the box's local image store (`docker image ls`). A base a pulling build fetched is
-not put there, so `--no-pull` still needs the registry for a base the store does not have. A
-service whose `FROM` names an image only this box has sets `build: {pull: false}` in
-`compose.yml`. `promote` checks the registry too: if a base image moved between `stage` and
-`promote`, production gets a base that staging never ran, so stage again to test it first.
-`rollback` builds from the local image store (CVE_POLICY.md, "Base images and the build cache").
+image (`FROM`). Before the build, the box asks each base's registry which digest its tag names
+now (no pull), and the generated overlay pins the build to exactly that digest (a BuildKit named
+context), so the build runs on the base the box records. A base image that has not changed is not
+downloaded again, and the build cache holds. A base image that cannot be read from its registry
+(unreachable, rate-limited, credentials refused, or no such image) fails the deploy before
+anything is built or started. `--no-pull` builds each base the box's local image store has
+(`docker image ls`) from the store instead, unpinned, and asks the registry only for a base the
+store does not have (a base a pulling build fetched is not put there), which it pins. A service whose `FROM` names an image only this
+box has sets `build: {pull: false}` in `compose.yml`. `promote` checks the registry too: if a base
+image moved between `stage` and `promote`, production gets a base that staging never ran, so stage
+again to test it first. `rollback` builds from the local image store (CVE_POLICY.md, "Base images
+and the build cache").
+
+### What a deploy records: the approved digests
+
+A deploy runs the images its release names at once, and records their digests as approved in
+the project's supply-chain ledger (`state/supply-chain/ledger/<project>.json`): `prod-deploy`,
+`rollback` and the install that resumes one as `deploy`, `promote` as `promote`, and a digest
+the release writes itself (`image: postgres:16@sha256:...`, or a `FROM` with a digest) as
+`compose`. A deploy is never held by the cooldown (`security.cooldown_hours`), a first deploy of a
+new project included: the cooldown holds only unattended changes (the nightly container update,
+the base-image rebuild, autofix catching up with upstream). `stage` runs the digests it resolved
+in staging and approves nothing; the `promote` that follows resolves and approves what it runs.
+
+- A registry service runs `<repository>@<digest>`: the digest its compose file writes, or the
+  one its local image records after the deploy pulled the images that were missing. A redeploy
+  pulls only missing images (`--policy missing`), so it never fetches a tag that moved: that is
+  the nightly container update's job, under the cooldown.
+- An image with no registry digest for its repository (loaded with `docker load`, or built on
+  the box under a registry name) cannot be identified, so the deploy is refused before anything
+  starts. Run `docker pull <image>`, then the deploy again.
+- Each registry base of a build service is recorded as resolved before the build. A `FROM` the
+  box cannot pin is printed as a WARNING and is not recorded (`base not tracked`); the build
+  resolves that base itself, with `--pull` in a pulling deploy. That is a `FROM` with a build
+  ARG that has no value in the build (`FROM ${BASE}` without a default or a `build.args` value),
+  a remote build context, or a base built from the local image store (`--no-pull`, a `rollback`,
+  or `build: {pull: false}`): a pin would make the build fetch it from its registry.
+  The ledger keeps the list (`untracked`), and `security <project>` shows each such base as an
+  untrusted base, "base not tracked", with the reason. A base built from the local image store
+  keeps the entry an earlier deploy recorded for it. A `FROM` that names one of the build's own
+  `build.additional_contexts` is that context: a `docker-image://<image>@<digest>` one is recorded
+  as the release's own digest (`compose`), any other kind (`service:`, a directory, a URL) is not
+  tracked. A pinned build that builds on a not-tracked one through a `service:` context is built
+  with it, with `--pull`.
+- Every later start of the project (a restart, `resume`, an upgrade) runs those approved digests,
+  and refuses an overlay that does not.
 
 A `stage` takes its bundle out of the inbox, as a deploy does. A `prod-deploy` that finds no new
 bundle refuses and says what to run: `promote` for a staged release, or upload the bundle again.
@@ -1070,7 +1240,8 @@ A project with `backup.type: none` rolls back its code only.
 Rollback rebuilds the previous release's `build:` services without `--pull`, so it works when the
 registry cannot be reached, provided each base image is in the box's local image store
 (`docker image ls`; a base that only a pulling build fetched is not, and still needs its
-registry). The rebuild uses that local base, which can be older than the base the release ran on
+registry). The rollback approves the digests the restored release runs, as a deploy does
+("What a deploy records: the approved digests"). The rebuild uses that local base, which can be older than the base the release ran on
 before. Run `prod-deploy <project> --redeploy` afterwards to rebuild the rolled-back release on
 current base images (a git project: `prod-deploy <project> --ref <commit>`). The redeploy checks
 the release as strictly as a new deploy, where the rollback kept the recorded decisions a release
@@ -1565,7 +1736,8 @@ Send a test Pushover notification:
 test-alert
 ```
 
-Show active Caddy sites and TLS certificate expiry dates:
+Show Caddy's container, its sites, and each host's certificate (issuer, expiry, or why there is
+none; see "When a certificate does not arrive"):
 
 ```
 caddy-status
@@ -1822,6 +1994,9 @@ Check which project serves the domain, and its certificate log:
 domain www.example.com
 tls-log myapp --domain www.example.com
 ```
+
+A host without a certificate: see "When a certificate does not arrive" (`certs retry myapp` once
+DNS points here; a redeploy does not retry it).
 
 Check the project's health and routing config:
 
@@ -2843,7 +3018,7 @@ Configure your AI agent (Claude Code, Cursor, etc.) to use boxmunge via MCP:
 The agent discovers the tools automatically: `prod_deploy`, `stage`, `promote`, `unstage`,
 `rollback`, `check`, `backup`, `restore`, `validate`, `secrets`, `upgrade`, `self_test`, `health`,
 `log`, `status`, `inbox`, `agent_help`, `project_add`, `project_delete`, `project_list`,
-`handshake`, `domains`, `domain` and `tls_log`. The deploy shell's other commands (`prod-deploy --abandon`, `data`, `pause`, `resume`,
+`handshake`, `domains`, `domain`, `tls_log` and `certs` (`certs retry`). The deploy shell's other commands (`prod-deploy --abandon`, `data`, `pause`, `resume`,
 `recover`, `security`, `logs`, ...) are not MCP tools.
 
 `restore` and `rollback` replace a project's running state, so they only run when called with

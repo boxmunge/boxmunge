@@ -46,10 +46,12 @@ INFLIGHT_VERSION = 1
 
 @dataclass(frozen=True)
 class Pending:
-    """One service an update changes: the `digest` it applies, and what the
-    ledger held before. `failed`: the digest failed its health check."""
+    """One service an update changes: the `digest` it applies and the `how`
+    it approves it by, and what the ledger held before. `failed`: the
+    digest failed its health check."""
 
     digest: str
+    how: str
     approved: Approval | None
     image_id: str | None
     last_failed: str | None
@@ -63,6 +65,8 @@ class Pending:
                 raise ValueError(f"in-flight {field} {value!r} is not sha256:<64 hex>")
         if self.digest is None:
             raise ValueError("an in-flight service needs the digest it applies")
+        if self.how not in HOWS:
+            raise ValueError(f"in-flight how {self.how!r} is not one of {HOWS}")
         if self.approved is not None and not isinstance(self.approved, Approval):
             raise ValueError(f"in-flight approved {self.approved!r} is not an Approval")
         if not isinstance(self.failed, bool):
@@ -100,7 +104,8 @@ def read_inflight(paths: BoxPaths, target: str) -> InFlight | None:
 def write_inflight(paths: BoxPaths, record: InFlight) -> None:
     doc = {"version": INFLIGHT_VERSION, "target": record.target,
            "started_at": to_z(record.started_at),
-           "services": {svc: {"digest": p.digest, "approved": _approval_doc(p.approved),
+           "services": {svc: {"digest": p.digest, "how": p.how,
+                              "approved": _approval_doc(p.approved),
                               "image_id": p.image_id, "last_failed": p.last_failed,
                               "failed": p.failed}
                         for svc, p in sorted(record.services.items())}}
@@ -138,7 +143,7 @@ def _parse(doc: object, target: str) -> InFlight:
         raise ValueError("services must be an object")
     services = {}
     for svc, entry in doc["services"].items():
-        fields = {"digest", "approved", "image_id", "last_failed", "failed"}
+        fields = {"digest", "how", "approved", "image_id", "last_failed", "failed"}
         if not isinstance(entry, dict) or set(entry) != fields:
             raise ValueError(f"services.{svc} must be exactly {sorted(fields)}")
         a = entry["approved"]
@@ -146,7 +151,7 @@ def _parse(doc: object, target: str) -> InFlight:
                               or a["how"] not in HOWS):
             raise ValueError(f"services.{svc}.approved is not an approval")
         services[svc] = Pending(
-            digest=entry["digest"],
+            digest=entry["digest"], how=entry["how"],
             approved=None if a is None else Approval(
                 a["digest"], a["how"], parse_z(a["at"], f"services.{svc}.approved.at")),
             image_id=entry["image_id"], last_failed=entry["last_failed"],
