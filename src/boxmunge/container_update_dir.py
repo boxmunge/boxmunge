@@ -16,8 +16,10 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from boxmunge import fs_nofollow
 from boxmunge.fs_nofollow import (
     atomic_write_beneath, mkdir_p_deploy, open_dir_beneath, open_regular_nofollow,
+    read_text_nofollow,
 )
 
 if TYPE_CHECKING:
@@ -54,17 +56,17 @@ def open_state_dir(paths: BoxPaths, *, create: bool) -> int | None:
 
 def read_record(paths: BoxPaths, name: str) -> str | None:
     """The text of `name` in the directory, or None when it (or the directory)
-    is missing. Raises OSError (StateDirError, NotPlainFileError for a link)."""
+    is missing. Raises OSError (StateDirError, NotPlainFileError for a link,
+    or past fs_nofollow.READ_LIMIT_BYTES) or UnicodeDecodeError."""
     dir_fd = open_state_dir(paths, create=False)
     if dir_fd is None:
         return None
     try:
-        try:
-            fd = open_regular_nofollow(Path(name), os.O_RDONLY, dir_fd=dir_fd)
-        except FileNotFoundError:
-            return None
-        with os.fdopen(fd, "rb") as f:
-            return f.read().decode("utf-8")
+        # The cap read at call time, as the module holds it.
+        return read_text_nofollow(Path(name), dir_fd=dir_fd,
+                                  limit=fs_nofollow.READ_LIMIT_BYTES)
+    except FileNotFoundError:
+        return None
     finally:
         os.close(dir_fd)
 

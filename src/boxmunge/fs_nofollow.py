@@ -164,13 +164,18 @@ def open_resolved_nofollow(path: Path, flags: int) -> int:
 READ_LIMIT_BYTES = 64 * 1024 * 1024
 
 
-def read_bytes_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int = 1) -> bytes:
+def read_bytes_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int = 1,
+                        dir_fd: int | None = None) -> bytes:
     """A file's bytes, read without following a link (see
     open_regular_nofollow) and refused past ``limit`` bytes. The one way
     root reads a file by name in a directory deploy can write (state/,
-    a project's tree). Raises OSError; a missing file raises
-    FileNotFoundError, as Path.read_bytes does."""
-    with os.fdopen(open_regular_nofollow(path, os.O_RDONLY, links=links), "rb") as f:
+    a project's tree). With ``dir_fd``, ``path`` is a plain name in that
+    open directory (one opened by open_dir_beneath, say). Raises OSError; a
+    missing file raises FileNotFoundError, as Path.read_bytes does."""
+    if dir_fd is not None and (path.is_absolute() or len(path.parts) != 1):
+        raise ValueError(f"{path} is not a plain name in the directory it is read beneath")
+    with os.fdopen(open_regular_nofollow(path, os.O_RDONLY, links=links, dir_fd=dir_fd),
+                   "rb") as f:
         data = f.read(limit + 1)
     if len(data) > limit:
         raise OSError(f"{path} is larger than {limit} bytes; refusing to read it. "
@@ -178,10 +183,11 @@ def read_bytes_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int
     return data
 
 
-def read_text_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int = 1) -> str:
+def read_text_nofollow(path: Path, *, limit: int = READ_LIMIT_BYTES, links: int = 1,
+                       dir_fd: int | None = None) -> str:
     """read_bytes_nofollow, as UTF-8 text. Raises OSError or
     UnicodeDecodeError."""
-    return read_bytes_nofollow(path, limit=limit, links=links).decode("utf-8")
+    return read_bytes_nofollow(path, limit=limit, links=links, dir_fd=dir_fd).decode("utf-8")
 
 
 def read_text_nofollow_or_none(path: Path, *, limit: int = READ_LIMIT_BYTES,

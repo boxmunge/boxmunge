@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from boxmunge import fs_nofollow
 from boxmunge.commands.health_cmd import HealthCheck
+from boxmunge.container_update_dir import open_state_dir
 from boxmunge.fs_nofollow import read_text_nofollow
 from boxmunge.supply_chain.inflight import inflight_targets, read_inflight
 from boxmunge.supply_chain.timestamps import to_z
@@ -31,7 +35,14 @@ def check_container_updates(paths: BoxPaths) -> HealthCheck:
     """
     interrupted = _interrupted(paths)
     state_dir = paths.container_update_state
-    if not state_dir.exists():
+    try:
+        # Deploy owns it, in deploy's state/: listed and read through a
+        # descriptor that refused a link (container_update_dir).
+        dir_fd = open_state_dir(paths, create=False)
+    except OSError as e:
+        return HealthCheck(name="container-updates", status="warn",
+                           detail="; ".join([*interrupted, f"{state_dir}: {e}"]))
+    if dir_fd is None:
         if interrupted:
             return HealthCheck(name="container-updates", status="warn",
                                detail="; ".join(interrupted))
@@ -42,23 +53,28 @@ def check_container_updates(paths: BoxPaths) -> HealthCheck:
     unreadable: list[str] = []
     threshold = datetime.now(timezone.utc) - timedelta(hours=_STALE_THRESHOLD_HOURS)
 
-    for state_file in sorted(state_dir.glob("*.json")):
-        target = state_file.stem
-        try:
-            data = json.loads(read_text_nofollow(state_file))
-            last_check = data.get("last_check")
-            ts = datetime.fromisoformat(last_check) if last_check else None
-            if ts is not None and ts.tzinfo is None:
-                raise ValueError(f"last_check {last_check!r} has no timezone")
-        except (json.JSONDecodeError, OSError, UnicodeDecodeError,
-                AttributeError, TypeError, ValueError) as e:
-            # A state file nobody can read hides whether updates are working.
-            unreadable.append(f"{target} ({type(e).__name__}: {e})")
-            continue
-        if data.get("last_status") == "failed":
-            failed.append(target)
-        if ts is not None and ts < threshold:
-            stale.append(target)
+    try:
+        names = sorted(n for n in os.listdir(dir_fd) if n.endswith(".json"))
+        for name in names:
+            target = name[:-len(".json")]
+            try:
+                data = json.loads(read_text_nofollow(Path(name), dir_fd=dir_fd,
+                                                     limit=fs_nofollow.READ_LIMIT_BYTES))
+                last_check = data.get("last_check")
+                ts = datetime.fromisoformat(last_check) if last_check else None
+                if ts is not None and ts.tzinfo is None:
+                    raise ValueError(f"last_check {last_check!r} has no timezone")
+            except (json.JSONDecodeError, OSError, UnicodeDecodeError,
+                    AttributeError, TypeError, ValueError) as e:
+                # A state file nobody can read hides whether updates are working.
+                unreadable.append(f"{target} ({type(e).__name__}: {e})")
+                continue
+            if data.get("last_status") == "failed":
+                failed.append(target)
+            if ts is not None and ts < threshold:
+                stale.append(target)
+    finally:
+        os.close(dir_fd)
 
     problems = list(interrupted)
     if failed:
