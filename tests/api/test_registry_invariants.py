@@ -35,6 +35,9 @@ RELEASE_ACTIONS = {
 }
 RUNTIME_ACTIONS = {"project.pause", "project.resume", "project.backup", "project.restore",
                    "project.certs_retry"}
+DECISION_ACTIONS = {"supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"}
+# Registered by Task 17 (supply-chain command); Task 17 empties this.
+PENDING_CLI = {"supply_chain.pin", "supply_chain.unpin", "supply_chain.approve"}
 GOVERN_JOBS = {"project.recover", "project.abandon_install"}
 
 
@@ -48,7 +51,7 @@ def _subschemas(schema: dict, path: str = "$"):
 
 def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
-        PHASE_A_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | GOVERN_JOBS)
+        PHASE_A_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS)
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
     assert {a.name for a in observe} == PHASE_A_ACTIONS
     assert not any(a.job or a.locks for a in observe)
@@ -58,7 +61,7 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     """The job worker takes the project lock for the handler, which never
     takes it; the action names the command the operator runs instead."""
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
-    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS
+    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
     assert {a.name for a in govern} == GOVERN_JOBS
     for action in operate + govern:
@@ -78,7 +81,17 @@ def test_every_object_schema_is_closed(action) -> None:
 
 @pytest.mark.parametrize("action", REGISTRY.actions(), ids=lambda a: a.name)
 def test_every_action_cli_names_a_real_command(action) -> None:
+    if action.name in PENDING_CLI:
+        return
     assert action.cli is None or action.cli in cli.COMMANDS
+
+
+def test_pending_cli_hides_only_supply_chain_actions() -> None:
+    """PENDING_CLI may only hold real actions backed by the supply-chain
+    command, which is not registered yet: it cannot hide anything else."""
+    for name in PENDING_CLI:
+        assert REGISTRY.get(name).cli == "supply-chain", name
+    assert "supply-chain" not in cli.COMMANDS, "registered: empty PENDING_CLI"
 
 
 @pytest.mark.parametrize("grant", sorted(Tier, key=lambda t: t.rank), ids=lambda t: t.value)

@@ -246,7 +246,7 @@ In this release no job can be started through the API, so jobs come from the fix
 ## Operate actions and approvals (planned)
 
 Operate actions (stage, promote, unstage, deploy, rollback, pause, resume, backup, restore,
-certs retry) will
+certs retry, and the supply-chain pin, unpin and approve) will
 be served to plugins granted `operate`. Each runs as a job holding the project lock and does what
 its CLI command does, without a dry run. These are defined:
 
@@ -262,6 +262,9 @@ its CLI command does, without a dry run. These are defined:
 | `project.backup` | `project` | `snapshot`, the name of the snapshot it took | `backup` |
 | `project.restore` | `project`, `snapshot`? (the newest when omitted), `no_safety_snapshot`? | nothing | `restore` |
 | `project.certs_retry` | `project`, `dns_pending`? | `hosts` (each `host`, `issued`, the `probe` of what Caddy serves on 127.0.0.1:443, `last_error`) and `all_issued` | `certs retry` |
+| `supply_chain.pin` | `project`, `service`, `reason` | nothing | `supply-chain pin` |
+| `supply_chain.unpin` | `project`, `service` | nothing | `supply-chain unpin` |
+| `supply_chain.approve` | `project`, `service`? (every held service when omitted) | nothing | `supply-chain approve` |
 
 stage, promote and deploy run the DNS preflight first: a host whose A or AAAA records (at any
 public resolver or authoritative server) are not this box's, or whose CAA bars Let's Encrypt,
