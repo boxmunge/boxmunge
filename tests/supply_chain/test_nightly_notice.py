@@ -92,7 +92,8 @@ def test_notice_reports_trust_once_with_untrust_command(paths) -> None:
     (told,) = trust_notices.pending(paths)
     assert told.line() == (
         f"agent:mcp(claude) trusted publisher Example (https://accounts.google.com, "
-        rf"^ci@example\.com$) for myapp because: {LONG.strip()[:300]}.... "
+        rf"^ci@example\.com$) for myapp's images under ghcr.io/example/ because: "
+        f"{LONG.strip()[:300]}.... "
         f"Undo: boxmunge supply-chain untrust myapp {TRUST_ID}")
     alert = trust_alert([told.line()])
     assert alert is not None and alert.body == told.line()
@@ -100,6 +101,9 @@ def test_notice_reports_trust_once_with_untrust_command(paths) -> None:
     # A later event that lands while the push goes out is not marked with it.
     later = trust_notices.notice("untrust", _trust(), "operator:ssh",
                                  CLEARS + timedelta(minutes=1))
+    assert later.line() == (
+        rf"operator:ssh untrusted publisher Example (https://accounts.google.com, "
+        rf"^ci@example\.com$) for myapp's images under ghcr.io/example/, decision {TRUST_ID}")
     trust_notices.append(paths, "myapp", later)
     trust_notices.mark_sent(paths, (told,))
     assert trust_notices.pending(paths) == (later,)
@@ -119,4 +123,5 @@ def test_a_forged_undo_line_cannot_be_injected(paths) -> None:
         _trust(name="Example\nmyapp/web: applied 123456789abc (cooldown)")
     with pytest.raises(ValueError):
         trust_notices.Notice("trust", TRUST_ID, "myapp", "agent:x", "Example",
-                             "https://a.example", "^a$", forged, "2026-12-02T02:10:00Z")
+                             "https://a.example", "^a$", "ghcr.io/a/", forged,
+                             "2026-12-02T02:10:00Z")

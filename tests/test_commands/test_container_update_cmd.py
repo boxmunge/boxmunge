@@ -527,7 +527,7 @@ def _pending_trust(paths, n: int = 1):
     from boxmunge.supply_chain import trust_notices
     event = trust_notices.Notice(
         "trust", "01JDQ8V7Z3K4M5N6P7Q8R9S0T" + "VW"[n - 1], "myapp", "agent:mcp(claude)",
-        "Example", "https://accounts.google.com", r"^ci@example\.com$",
+        "Example", "https://accounts.google.com", r"^ci@example\.com$", "ghcr.io/example/",
         "Checked https://example.org/docs/signing and its release workflow.",
         "2026-12-02T02:10:00Z")
     trust_notices.append(paths, "myapp", event)
