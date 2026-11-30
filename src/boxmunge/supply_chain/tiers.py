@@ -26,8 +26,9 @@ and the cooldown protect it like any other tag.
 `soak` says where the next change stands: `soaked` when a newer digest has
 waited out the cooldown and the next container-update applies it,
 `soaking` while one is still waiting (`clears_at` is when it may apply),
-`pending` when a newer digest waits for a decision because the service is
-pinned, else `none`. A soaked digest is shown before a newer one still
+`pending` when a held service has a soaked digest waiting for `supply-chain
+approve` (a held service's digest still in its cooldown is `soaking`: approve
+does not take it either), else `none`. A soaked digest is shown before a newer one still
 soaking: it is what the next container-update applies.
 """
 from __future__ import annotations
@@ -139,10 +140,9 @@ def _soak(entry: Entry | None, tier: Tier, hours: int,
         return "none", None
     waiting = soaking(entry, now, hours)
     done = newest_soaked(entry, now, hours)
-    if tier is Tier.PINNED:
-        return ("pending", None) if (waiting or done) else ("none", None)
     if done is not None:
-        return "soaked", clears_at(done, hours)
+        # A held service's soaked digest is what approve applies (gate.pick_digest).
+        return ("pending", None) if tier is Tier.PINNED else ("soaked", clears_at(done, hours))
     if waiting is not None:
         return "soaking", clears_at(waiting, hours)
     return "none", None

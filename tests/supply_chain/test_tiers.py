@@ -122,8 +122,15 @@ def test_cooldown_off_has_no_soak() -> None:
     assert (result.soak, result.clears_at) == ("none", None)
 
 
-def test_a_held_service_with_a_new_digest_is_pending() -> None:
+def test_a_held_service_with_a_digest_still_soaking_is_soaking_not_pending() -> None:
     result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1)),)), held="pinned")
+    assert (result.tier, result.soak, result.clears_at) == (
+        Tier.PINNED, "soaking", T0 + timedelta(hours=24))
+
+
+def test_a_held_service_with_a_soaked_digest_is_pending() -> None:
+    result = _derive(_entry(seen=(Seen(B, T0 + timedelta(hours=1)),)), held="pinned",
+                     now=T0 + timedelta(hours=30))
     assert (result.tier, result.soak, result.clears_at) == (Tier.PINNED, "pending", None)
 
 
