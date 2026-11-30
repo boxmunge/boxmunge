@@ -57,11 +57,11 @@ def resolved(monkeypatch) -> list[tuple[str, bool]]:
     calls: list[tuple[str, bool]] = []
 
     def prepare(paths, target, manifest, *, component, pull, render, rollback=False,
-                refetch=frozenset()):
+                refetch=frozenset(), recorded=None):
         release = target.compose.project_directory or target.compose.cwd
         digest = DIGEST[(release / "VERSION").read_text().strip()]
-        digests = ReleaseDigests({"web": (NGINX, digest)}, {}, {"web": "nginx"},
-                                 {"web": _d(9)})
+        digests = recorded or ReleaseDigests({"web": (NGINX, digest)}, {}, {"web": "nginx"},
+                                             {"web": _d(9)})
         render(digests)
         calls.append((component, pull))
         return di.ReleasePrep({}, digests)
@@ -222,42 +222,75 @@ def test_a_rollback_switch_runs_the_digests_its_restore_started(paths, monkeypat
     assert used == [("config", restored), ("switch", restored)]
 
 
-def test_a_redeploy_keeps_the_digest_the_nightly_applied(paths, monkeypatch, capsys) -> None:
-    """The nightly pulled _d(2) by digest and approved it, leaving the tag
-    on the deploy-time _d(1): a redeploy runs and approves _d(2), and the
-    restart after it passes the digest check."""
+@pytest.fixture
+def nightly(paths, monkeypatch):
+    """The real release resolution over a fake image store holding the
+    tag nginx on _d(1); `apply()` is a nightly update that pulls _d(2) by
+    digest and approves it, leaving the tag where it was. Yields
+    (apply, [(component, decide_from, digests, recorded given)])."""
     from boxmunge.supply_chain.ledger import approve, update_ledger
     store = {"nginx": LocalImage(_d(9), (f"{NGINX}@{_d(1)}",))}
     monkeypatch.setattr(release_digests.docker_containers, "local_image", store.get)
     monkeypatch.setattr(di, "_run", lambda cmd, **kw: None)
-    decided: list[dict[str, str]] = []
+    calls: list[tuple[str, dict[str, str], ReleaseDigests, bool]] = []
 
     def prepare(paths, target, manifest, *, component, pull, render, rollback=False,
-                refetch=frozenset()):
+                refetch=frozenset(), recorded=None):
         decide_from, digests = di.build_and_pull(
             target, {"web": {"image": "nginx"}}, pull=pull,
             ledger=read_ledger(paths, P), rerun="prod-deploy myapp --redeploy",
-            render=render, probe=lambda ref: pytest.fail(f"probed {ref}"))
-        decided.append(decide_from)
+            render=render, probe=lambda ref: pytest.fail(f"probed {ref}"),
+            recorded=di._recorded(paths, target, component, recorded))
+        calls.append((component, decide_from, digests, recorded is not None))
         di._report_resolution(paths, target, digests, component)
         return di.ReleasePrep({}, digests)
     monkeypatch.setattr(di, "prepare_release_users", prepare)
+
+    def apply() -> None:
+        store[f"{NGINX}@{_d(2)}"] = LocalImage(_d(8), (f"{NGINX}@{_d(2)}",))
+        update_ledger(paths, P, lambda led: Ledger(P, {"web": approve(
+            led.services["web"], _d(2), "cooldown", led.services["web"].approved.at,
+            _d(8))}, led.bases))
     _bundles(paths)
+    return apply, calls
+
+
+def test_a_redeploy_keeps_the_digest_the_nightly_applied(paths, nightly, capsys) -> None:
+    """The nightly pulled _d(2) by digest and approved it, leaving the tag
+    on the deploy-time _d(1): a redeploy runs and approves _d(2), and the
+    restart after it passes the digest check."""
+    apply, calls = nightly
     with staging_docker_off():
         assert run_deploy(P, paths, ref=V1) == 0
     assert _approved(paths).digest == _d(1)
     assert "service web: resolved from the tag nginx" in capsys.readouterr().out
-    # The nightly: _d(2) pulled by digest, approved; the tag is not moved.
-    store[f"{NGINX}@{_d(2)}"] = LocalImage(_d(8), (f"{NGINX}@{_d(2)}",))
-    update_ledger(paths, P, lambda led: Ledger(P, {"web": approve(
-        led.services["web"], _d(2), "cooldown", led.services["web"].approved.at, _d(8))},
-        led.bases))
+    apply()
     with staging_docker_off():
         assert run_deploy(P, paths, redeploy=True) == 0
     assert _approved(paths).digest == _d(2)
     assert f"service web: keeps the approved {_d(2)[:19]}" in capsys.readouterr().out
     # Its user is decided from the image it runs, not the tag's.
-    assert decided[-1] == {"web": f"{NGINX}@{_d(2)}"}
+    assert calls[-1][1] == {"web": f"{NGINX}@{_d(2)}"}
     assert read_ledger(paths, P).services["web"].image_id == _d(8)
+    assert _overlay_image(paths) == f"{NGINX}@{_d(2)}"
+    _restart(paths)
+
+
+def test_a_rollback_runs_its_recorded_digests_not_the_keep_rule(paths, nightly) -> None:
+    """Deploy V1 (_d(1)), the nightly approves _d(2), deploy V2 (an
+    unchanged ref keeps _d(2)), roll back: the rollback runs the digests
+    the history recorded for V1 when V2 replaced it, which is _d(2), and
+    resolves nothing (no keep-approved Note)."""
+    apply, calls = nightly
+    with staging_docker_off():
+        assert run_deploy(P, paths, ref=V1) == 0
+        apply()
+        assert run_deploy(P, paths, ref=V2) == 0
+        assert _approved(paths).digest == _d(2)
+        assert run_rollback(P, paths, yes=True) == 0
+    component, _decide, digests, given = calls[-1]
+    assert component == "rollback" and given and digests.notes == ()
+    assert digests.images == {"web": (NGINX, _d(2))}
+    assert _approved(paths).digest == _d(2)
     assert _overlay_image(paths) == f"{NGINX}@{_d(2)}"
     _restart(paths)

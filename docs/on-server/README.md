@@ -23,7 +23,7 @@ prod-deploy <p>      deploy directly to production
 prod-deploy <p> --redeploy  deploy the installed release again (no new upload)
 rollback <p>         restore previous deployment
 pause <project>      take offline with maintenance page
-resume <project>     bring back online (pulls latest images first)
+resume <project>     bring back online (on its approved digests)
 recover <project>    restart a project the health monitor stopped (same build)
 project-delete <p>   destructive removal (containers + files + registry)
 data adopt <p> <svc>:<path> <name>  copy an anonymous volume into a named one

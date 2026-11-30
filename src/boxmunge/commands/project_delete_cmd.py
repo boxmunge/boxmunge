@@ -27,6 +27,7 @@ from boxmunge.project_alerts import ALERT_KINDS, alert_state
 from boxmunge.project_registry import is_registered, remove_project as registry_remove
 from boxmunge.staged_release import has_slot, refuse_planted, staging_target
 from boxmunge.start_alerts import record_path
+from boxmunge.supply_chain.forget import forget_supply_chain
 
 
 def project_state_files(paths: BoxPaths, name: str) -> list[Path]:
@@ -62,9 +63,12 @@ def project_state_files(paths: BoxPaths, name: str) -> list[Path]:
 
 
 def remove_project_state(paths: BoxPaths, name: str) -> None:
-    """Delete the per-project files kept outside the project directory."""
+    """Delete the per-project files kept outside the project directory,
+    the supply-chain ones under their own locks (supply_chain.forget).
+    Caller holds the project lock."""
     for state_file in project_state_files(paths, name):
         state_file.unlink(missing_ok=True)
+    forget_supply_chain(paths, name)
     alerts_dir = paths.project_alerts_dir(name)
     if alerts_dir.is_dir():
         alerts_dir.rmdir()  # fails loudly on a record kind ALERT_KINDS lacks
@@ -85,7 +89,7 @@ def run_project_delete(
         print(f"  - Delete {project_dir}, including its local backups")
         print("    (off-site copies made by backup-sync are kept; backup-sync never deletes)")
         print("  - Remove Caddy site config")
-        print("  - Remove health, deploy, pause, quarantine, scan, backup, and update state")
+        print("  - Remove health, deploy, pause, quarantine, scan, backup, update and supply-chain state")
         print("  - Deregister from project allowlist")
         if not confirm("project-delete"):
             return 1

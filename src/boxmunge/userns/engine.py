@@ -28,14 +28,17 @@ from boxmunge.docker_run import run as _run
 from boxmunge.fileutil import project_lock
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
+from boxmunge.cve.autofix_record import remap_patch_records
 from boxmunge.image_pins import remap_image_pins
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.userns import offset as uo
-from boxmunge.userns.bringup import bring_up, quiesce
+from boxmunge.userns.bringup import bring_up, left_down, quiesce, startable
 from boxmunge.userns.steps import _backups, _final, disk_before_downtime
 from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, daemon_answers
 from boxmunge.userns.durable import NotDurable, barrier
-from boxmunge.userns.images import IMAGES_DIR, load_all, save_all
+from boxmunge.userns.images import (
+    IMAGES_DIR, load_all, pull_approved, pull_left_down, save_all,
+)
 from boxmunge.userns.inventory import PROXY_NETWORK, Inventory, take_inventory
 from boxmunge.userns.marker import clear_marker, set_marker
 from boxmunge.userns.journal import (
@@ -179,9 +182,12 @@ def _rebuild(paths: BoxPaths, j: Journal, inv: Inventory, images_dir: Path, save
         j.items["network"] = "created"
         save()
     load_all(inv.images, j, images_dir, save)
-    # The pins name these images by ID; a resume finds them moved already.
-    remap_image_pins(paths, inv.projects,
-                     {i.id: j.image_map[i.id] for i in inv.images if i.id in j.image_map})
+    pull_approved(paths, startable(paths, inv), j, save)
+    # The pins and patch records name these images by ID; a resume finds
+    # them moved already.
+    moved = {i.id: j.image_map[i.id] for i in inv.images if i.id in j.image_map}
+    remap_image_pins(paths, inv.projects, moved)
+    remap_patch_records(paths, inv.projects, moved)
     if j.caddyfile_mode is not None and j.items.get("caddyfile") != "0644":
         set_caddyfile_mode(paths, CADDYFILE_MODE)
         j.items["caddyfile"] = "0644"
@@ -277,6 +283,10 @@ def migrate(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
             timers.restore(j.timers)
             stopped = False
             clear_marker(paths)
+            # After the timers and the marker: a slow registry keeps no
+            # backup off and refuses no project command. Still under the locks.
+            results = pull_left_down(paths, left_down(paths, inv), results, j, save,
+                                     project_prefix="project")
             j.phase, j.failed = "applied", None
             j.applied_at = datetime.now(timezone.utc).isoformat()
             save()

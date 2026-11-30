@@ -47,6 +47,18 @@ def test_forget_drops_the_entry_and_its_state_and_keeps_the_others(tmp_path, cap
     assert "forgotten" in capsys.readouterr().out
 
 
+def test_forget_removes_the_supply_chain_state(tmp_path):
+    paths = _drifted(tmp_path)
+    left = [paths.supply_chain_ledger("gone"), paths.supply_chain_decisions("gone"),
+            paths.supply_chain_inflight("gone")]
+    for path in left + [paths.supply_chain_ledger("alive")]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}\n")
+    assert run_project_forget("gone", paths) == 0
+    assert [p for p in left if p.exists()] == []
+    assert paths.supply_chain_ledger("alive").exists()
+
+
 def test_forget_refuses_while_the_project_directory_exists(tmp_path, capsys):
     paths = _drifted(tmp_path)
     assert run_project_forget("alive", paths) == 1

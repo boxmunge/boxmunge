@@ -202,6 +202,11 @@ _LEDGER = {"version": 1, "target": P, "bases": {}, "untracked": {}, "services": 
     "image_id": "sha256:" + "b" * 64,
     "seen": [{"digest": "sha256:" + "a" * 64, "first_seen": "2026-12-01T03:10:00Z"}],
     "last_failed": None, "verified": None}}}
+_SLOT_DIGESTS = {"version": 1, "pull": True, "digests": {
+    "version": 1, "bases": {}, "written": [], "untracked": {}, "unpinned": [], "local": [],
+    "images": {"db": {
+        "ref": "postgres:16-alpine", "repository": "docker.io/library/postgres",
+        "digest": "sha256:" + "a" * 64, "image_id": "sha256:" + "b" * 64}}}}
 _INFLIGHT = {"version": 1, "target": P, "started_at": "2026-12-01T03:10:00Z", "services": {
     "db": {"digest": "sha256:" + "c" * 64, "how": "cooldown", "approved": _LEDGER["services"]["db"]["approved"],
            "image_id": "sha256:" + "b" * 64, "last_failed": None, "failed": False}}}
@@ -368,6 +373,8 @@ READERS = [
            lambda p: read_ledger(p, P)),
     Reader("supply-chain decisions", lambda p: p.supply_chain_decisions(P), _DECISIONS,
            lambda p: read_decisions(p, P)),
+    Reader("slot image digests", lambda p: staged_release.slot_dir(p, P) / "image-digests.json",
+           _SLOT_DIGESTS, lambda p: staged_release.load_slot_digests(staged_release.slot_dir(p, P))),
     Reader("supply-chain in-flight update", lambda p: p.supply_chain_inflight(P), _INFLIGHT,
            lambda p: read_inflight(p, P)),
     Reader("health backup_freshness", lambda p: p.project_backup_state(P),

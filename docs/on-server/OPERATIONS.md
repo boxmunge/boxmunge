@@ -506,10 +506,18 @@ downloaded again, and the build cache holds. A base image that cannot be read fr
 anything is built or started. `--no-pull` builds each base the box's local image store has
 (`docker image ls`) from the store instead, unpinned, and asks the registry only for a base the
 store does not have (a base a pulling build fetched is not put there), which it pins. A service whose `FROM` names an image only this
-box has sets `build: {pull: false}` in `compose.yml`. `promote` checks the registry too: if a base
-image moved between `stage` and `promote`, production gets a base that staging never ran, so stage
-again to test it first. `rollback` builds from the local image store (CVE_POLICY.md, "Base images
-and the build cache").
+box has sets `build: {pull: false}` in `compose.yml`. `promote` builds on exactly the bases its stage
+pinned (see below), so a base image that moved between `stage` and `promote` changes nothing: stage
+again to test the newer base. A base the stage left unpinned (`base not tracked`, or built from the
+store) is built in the stage's own mode: with `--pull` only if the stage pulled, and never when
+`promote --no-pull` is given. `rollback` builds on the bases its target recorded.
+
+A build without `--pull` (`promote --no-pull`, `promote` of a `stage --no-pull`, and `rollback`)
+needs no registry for a recorded base the local image store holds at that digest under the tag its
+`FROM` names: it is built from the store. A recorded base the store does not hold at that digest
+(a pulling build does not put its bases there) stays pinned, and BuildKit fetches it by that digest
+from its registry; the command prints which, base by base. A target recorded before digests were
+builds from the local image store, as before (CVE_POLICY.md, "Base images and the build cache").
 
 ### What a deploy records: the approved digests
 
@@ -520,7 +528,17 @@ the release writes itself (`image: postgres:16@sha256:...`, or a `FROM` with a d
 `compose`. A deploy is never held by the cooldown (`security.cooldown_hours`), a first deploy of a
 new project included: the cooldown holds only unattended changes (the nightly container update,
 the base-image rebuild, autofix catching up with upstream). `stage` runs the digests it resolved
-in staging and approves nothing; the `promote` that follows resolves and approves what it runs.
+in staging, records them in the slot (`.releases/staged/image-digests.json`) and approves nothing.
+The `promote` that follows runs and approves exactly those digests and bases, and resolves nothing
+again, so a tag that moved since the stage changes nothing (stage again to test the newer image).
+`promote` refuses a slot without that record (staged before boxmunge 0.12, or the file removed)
+and names `stage <project>`.
+
+Each switch also records its release's digests in the deploy state
+(`state/deploy/<project>.json`), and the history entry the next switch adds keeps them. `rollback`
+runs and approves the digests its target ran, not what a tag the releases share names now; its
+plan says so ("Images: the digests it ran"). A target deployed before digests were recorded has
+none, and the plan says its images are read from the box's local image store, as before.
 
 - A registry service runs `<repository>@<digest>`: the digest its compose file writes, or the
   one its local image records after the deploy pulled the images that were missing. A redeploy
@@ -536,10 +554,19 @@ in staging and approves nothing; the `promote` that follows resolves and approve
   A deploy moves a service to another digest when its compose ref changes (a new tag, or a
   digest written in compose.yml); the nightly update moves it under the cooldown's rules. To run
   the image a tag names on the box now instead, write its digest in compose.yml
-  (`image: <ref>@sha256:...`, from `docker image inspect <ref>`) and deploy.
+  (`image: <ref>@sha256:...`, from `docker image inspect <ref>`) and deploy. This applies to a
+  `prod-deploy` and a `stage`, which resolve their digests; a `promote` or `rollback` runs the
+  digests it recorded. On the containerd image store, a kept image must be the one the ledger
+  recorded; any other is confirmed with the registry, as below.
 - An image with no registry digest for its repository (loaded with `docker load`, or built on
   the box under a registry name) cannot be identified, so the deploy is refused before anything
-  starts. Run `docker pull <image>`, then the deploy again.
+  starts. Run `docker pull <image>`, then the deploy again. On Docker's containerd image store
+  (`docker info` shows `io.containerd.snapshotter`), a loaded or built image records a local
+  digest under the registry's name too, so the deploy asks the registry whether it serves that
+  digest (one manifest read, no pull). It does not ask again for a digest the ledger already
+  approves for that same image, so an offline or `--no-pull` redeploy works. If the registry
+  serves another digest, the deploy is refused in the same way. If it cannot be reached
+  (network, rate limit), the deploy is refused saying so: check the network or retry.
 - Each registry base of a build service is recorded as resolved before the build. A `FROM` the
   box cannot pin is printed as a WARNING and is not recorded (`base not tracked`); the build
   resolves that base itself, with `--pull` in a pulling deploy. That is a `FROM` with a build
@@ -814,6 +841,59 @@ floor, the digest the release ships in `caddy/floor/compose.yml` and records in 
 the digest its Caddy runs. A release that moves Caddy to another tag approves that tag's floor.
 Then the seed writes the override. If it cannot (an unreadable ledger, say), the install fails
 with an `ERROR:` naming the file, and the Caddy already running keeps running.
+
+### Grandfathered digests
+
+Before the seed, every install and upgrade runs `boxmunge-server _supply-chain-grandfather` (as
+root). For each running registry service, Caddy's and every project's production, that its
+ledger has no entry for, it records what the container runs. Nothing is pulled, stopped or
+restarted, nothing but Caddy is checked over the network, and it is safe to run again. Each service is recorded in one of these ways:
+
+- On Docker's classic image store, the registry digest the running image carries is recorded as
+  approved (`how: grandfather`). So an upgraded box keeps the Caddy digest it runs on the
+  classic store, and on containerd when Docker Hub confirms it (below); otherwise Caddy moves to
+  the release floor.
+- On the containerd image store, a locally built or loaded image carries a local digest under
+  the registry's name, and only a registry read could tell it apart. So every project's
+  registry service is recorded as not yet identified. Caddy is the one service checked over the
+  network: one read of `docker.io/library/caddy@<digest>` from Docker Hub. If Docker Hub serves
+  that digest, it is approved (`how: grandfather`). If the read fails or returns another digest,
+  Caddy is not yet identified, the seed approves the release floor, and the install prints a
+  `WARNING:` naming why and notes the step.
+- An image with no registry digest for its repository (loaded with `docker load`, or built on
+  the box under a registry name) is recorded as not yet identified, and so is one with several
+  digests and nothing to choose between them. That night's container-update identifies each one
+  recorded as not yet identified.
+- A digest the compose file writes is recorded `how: compose`, as a deploy records it.
+- Build services and autofix-patched images are not registry images and are skipped.
+
+The command lists, each with its reason, every service it did not record (replicas running
+different images, a reference that does not parse, a build under Compose's default
+`<project>-<service>` name): a redeploy identifies them.
+
+An entry it wrote itself (`how: grandfather`) is refreshed to whatever the service now runs,
+whatever moved it: a rollback and a second upgrade, a hand `docker compose up` that pulled a new
+image, or a change of image store. A grandfathered approval was never an operator's or a
+deploy's decision, so it does not hold the service back. Moving the daemon from the classic
+store to the containerd store gives every image a new ID, so on the next run each grandfathered
+project entry drops to not yet identified until the nightly identifies it again (Caddy is
+probed, as above). Any other entry is never changed. One that disagrees with what runs is
+printed as a `WARNING:`, and the next start runs the approved digest.
+
+Run by hand, the command then renders the compose overlay of each project whose ledger it
+changed (under the project's lock; nothing is started), and Caddy's override. A project the
+upgrade would leave alone (an open install, a compose file or override this release refuses) is
+not rendered and is named: redeploy it. Under the upgrade shim, install.sh passes `--no-render`,
+because the shim's `upgrade --apply` regenerates every overlay after the slot swap.
+
+A target it cannot record (Docker cannot be asked, its ledger is corrupt, another operation
+holds the project's lock) is named in an `ERROR:` line, the others are still recorded, and the
+install notes the step as incomplete and carries on. To record it at once, fix the cause and
+run:
+
+```
+sudo boxmunge-server _supply-chain-grandfather
+```
 
 ### Container updates and the cooldown
 
@@ -1332,7 +1412,8 @@ project-delete myapp
 It lists what will go and asks first (`--yes` skips the prompt). In order, it removes the production
 and staging containers and the images boxmunge built for them, the Caddy site configs (then reloads
 Caddy), every piece of per-project state (health, deploy, pause and quarantine markers, CVE scan
-state, staging state, container-update state and alert records), and the project directory
+state, staging state, container-update state, alert records, and the supply-chain ledger, decisions
+and in-progress update record), and the project directory
 (including its local backups). It then removes the name from the allowlist. A project later created
 with the same name starts clean of that state, not paused or quarantined. Off-site copies made by
 `backup-sync` are kept, and so are the project's named Docker volumes: a project later created with
@@ -1703,15 +1784,24 @@ to the previous release with the data the pause's snapshot saved. `resume myapp`
 cause goes away. `--no-start` also takes a pause that did not finish while an install is open (`pause` itself
 is refused then).
 
-`resume` pulls the latest images by default. This is a deliberate safety guarantee: a project that was paused for hours or days should not come back on stale, potentially vulnerable images.
+`resume` starts the digests the project's ledger approved: before the start it pulls each
+registry service as `<repository>@<approved digest>` (never its tag), so the project comes back on
+exactly the images it was approved to run, present again if they were pruned. It fetches no newer
+image: a fix published while the project was paused arrives through the nightly `container-update`,
+after the cooldown (see [Container updates and the cooldown](#container-updates-and-the-cooldown)), or through a deploy. A service
+not yet identified (no approved digest) is not pulled; resume says so, and it starts on its local
+image until `container-update` identifies it.
 
-For emergency overrides (e.g., the registry is unreachable and you need the site up now):
+If the registry is unreachable and you need the site up now:
 
 ```
-boxmunge resume myapp --skip-security-checks   # only if you accept the risk
+boxmunge resume myapp --skip-security-checks
 ```
 
-This brings containers up on whatever images are already cached locally. Do not use it casually -- you are explicitly accepting that the project may be running known-vulnerable code.
+This skips the pull. The start still runs the approved digests, from the local image store (no
+start pulls), so when one of them is not on the box the resume is refused before it starts
+anything: run `resume myapp` without the flag once the registry answers. When a pull fails and
+every approved image is on the box, the error says the flag will resume on them.
 
 ### Caddy maintenance-dir mount
 
@@ -2317,7 +2407,15 @@ its image's root in a project whose users were never decided (add the `security:
 it prints, deploy, then migrate); too little free space for the image tarballs, their import and a
 rollback's tarballs; and a registry that does not answer for an image run by digest: `docker load`
 keeps no digests, so such images are pulled again by digest once their layers are loaded, during the
-downtime. `NOTE:` lines report the prior store and the estimated downtime.
+downtime. So is the approved digest (`<repository>@sha256:...`, never the tag) of every service the
+bring-up starts, and Caddy's, since every start runs it and none pulls. A paused project's are
+left to `resume`, which pulls them; a quarantined or monitor-stopped project's are pulled after the
+bring-up (`security resume` and `recover` pull nothing), and a failure there is reported for that
+project in the migration's final report without stopping the rest. On the classic (graph-driver) store a digest the store still resolves is not pulled, so
+a rollback onto the kept old store needs no registry; on the containerd store every one is pulled,
+since a loaded image there can carry a local digest that identifies nothing. A registry that rate
+limits the pull stops the step with `rate limited by <registry>; wait and run the same command
+again`. `NOTE:` lines report the prior store and the estimated downtime.
 
 `userns-migrate` takes every project lock, runs the checks again, saves every image to
 `/var/lib/boxmunge-userns/images/`, backs up every project (`premigrate`, the last two kept), syncs

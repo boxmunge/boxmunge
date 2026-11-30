@@ -13,10 +13,15 @@ records them in the ledger as approved (`how=deploy` or `promote`).
   has `<repository>@<approved digest>`: the nightly container update
   pulls by digest and never moves the tag, so the tag can name an older
   image than the one approved, and a redeploy must not undo the update.
-  Any other runs the digest its tag's local image records for its
-  repository after the release's pull (`--policy missing`: a redeploy
-  never fetches a moved tag). Each such service gets a Note saying
-  which. A local image with no digest for its
+  The approved digest is the box's own record, so nothing is probed. Any
+  other runs the digest its tag's local image records for its repository
+  after the release's pull (`--policy missing`: a redeploy never fetches
+  a moved tag); on the containerd image store, only once the registry
+  probe confirms it serves that digest (supply_chain.identity), as that
+  store records a local index digest for a loaded or built image too.
+  Each registry service gets a Note saying which. A promote or rollback
+  that runs its recorded digests (commands.deploy_images._run_recorded)
+  resolves nothing here. A local image with no digest for its
   repository (a `docker load`, a build tagged with a registry name) cannot
   be identified, so the release is refused, naming `docker pull`.
 - A build service's registry bases (supply_chain.build_bases) are resolved
@@ -48,7 +53,9 @@ from boxmunge.supply_chain.build_bases import dockerfile_bases
 from boxmunge.supply_chain.ledger import (
     Approval, Entry, How, Ledger, Untracked, approve, update_ledger,
 )
-from boxmunge.supply_chain.refs import ImageName, parse_image_ref, repo_digest_for
+from boxmunge.supply_chain import identity
+from boxmunge.supply_chain.identity import Unconfirmed, registry_identified
+from boxmunge.supply_chain.refs import ImageName, parse_image_ref
 from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 
 if TYPE_CHECKING:
@@ -177,7 +184,7 @@ def resolve_release_digests(target: ReleaseTarget, services: dict[str, dict], *,
             continue
         try:
             repository, digest, image_id, note = _image(
-                service, image, (decided or {}).get(service, image), ledger, rerun)
+                service, image, (decided or {}).get(service, image), ledger, rerun, probe)
         except DeployRefused as e:
             problems += e.problems
             continue
@@ -202,9 +209,12 @@ def _parsed(service: str, what: str, ref: str) -> ImageName:
 
 
 def _image(service: str, image: str, read_from: str, ledger: Ledger,
-           rerun: str) -> tuple[str, str, str, Note | None]:
+           rerun: str, probe: Probe) -> tuple[str, str, str, Note | None]:
     """(repository, digest, image ID, how it was chosen) a registry
-    service runs. The Note is None for a digest compose.yml writes."""
+    service runs; the Note is None for a digest compose.yml writes. On the
+    containerd image store the registry confirms a repo digest read from
+    the tag's image (supply_chain.identity): a local index digest is not
+    an identity. A kept approved digest needs no confirmation."""
     name = _parsed(service, "image", image)
     local = docker_containers.local_image(read_from)
     if local is None:
@@ -221,17 +231,25 @@ def _image(service: str, image: str, read_from: str, ledger: Ledger,
             return name.repository, kept[0], kept[1], note
     approved = (entry.approved.digest if entry is not None and entry.approved is not None
                 and entry.repository == name.repository else None)
+    known = approved if entry is not None and entry.image_id == local.image_id else None
+    mismatch = ""
     try:
-        digest = repo_digest_for(name.repository, local.repo_digests, approved=approved)
+        digest = registry_identified(name.repository, local.repo_digests, approved=approved,
+                                     known=known, probe=probe)
     except ValueError as e:
         raise DeployRefused([f"service {service}: {e}. Run `docker pull {image}`, then "
                              f"`{rerun}`"]) from e
+    except Unconfirmed as e:
+        if e.failed:
+            raise DeployRefused([f"service {service}: {e}. Check the network, or wait out "
+                                 f"the registry's rate limit, then retry: `{rerun}`"]) from e
+        digest, mismatch = None, f" ({e})"
     if digest is None:
         raise DeployRefused([
             f"service {service}: the local image {image} has no registry digest for "
             f"{name.repository} (it was loaded or built on this box under that name), so "
-            f"the box cannot say which image it would run. Run `docker pull {image}`, "
-            f"then `{rerun}`"])
+            f"the box cannot say which image it would run{mismatch}. Run `docker pull "
+            f"{image}`, then `{rerun}`"])
     return name.repository, digest, local.image_id, note
 
 
@@ -241,8 +259,11 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
     """((approved digest, its image ID), Note) when the release keeps the
     ledger's approved digest, else (None, the Note saying why it resolves
     from the tag's image `tagged`). The approved image is the box's own
-    record, so nothing is probed. Raises DockerError when the store names
-    an image that does not record the digest it was asked for."""
+    record, so nothing is probed. On the containerd image store that holds
+    only for the image the ledger recorded (its image ID): any other is
+    left to the tag path, which confirms it with the registry. Raises
+    DockerError when the store names an image that does not record the
+    digest it was asked for."""
     tag = f"resolved from the tag {image}"
     if entry is None or entry.approved is None:
         return None, Note(service, f"{tag} (no approved digest yet)")
@@ -252,7 +273,15 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
         return None, Note(service, f"{tag}: its repository changed from {entry.repository}")
     digest = entry.approved.digest
     want = f"{name.repository}@{digest}"
+
+    def recorded(image_id: str) -> bool:
+        return image_id == entry.image_id or identity.store_kind() == "classic"
+    unrecorded = Note(service, f"{tag}: the image recording the approved {digest[:19]} is "
+                               f"not the one the ledger recorded, so the registry confirms "
+                               f"it (containerd image store)")
     if want in tagged.repo_digests:
+        if not recorded(tagged.image_id):
+            return None, unrecorded
         return (digest, tagged.image_id), Note(service, f"keeps the approved "
                                                         f"{digest[:19]}", kept=True)
     approved = docker_containers.local_image(want)
@@ -263,6 +292,11 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
     if want not in approved.repo_digests:
         raise DockerError(f"service {service}: docker image inspect {want} names image "
                           f"{approved.image_id[:19]}, which does not record that digest")
+    if not recorded(approved.image_id):
+        return None, Note(service, f"{tag}: the approved {digest[:19]} is a local image the "
+                                   f"ledger did not record (containerd image store), so the "
+                                   f"release runs what the tag names and approves it",
+                          warning=True)
     return (digest, approved.image_id), Note(
         service, f"keeps the approved {digest[:19]} (the tag {image} names another local "
                  f"image, {tagged.image_id[:19]}, which the release does not run)", kept=True)

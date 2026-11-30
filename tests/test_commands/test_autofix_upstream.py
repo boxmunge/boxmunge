@@ -204,33 +204,27 @@ def test_the_caller_holds_the_project_lock(box) -> None:
         up.reconcile_pinned_service(box.paths, P, "web", NEW)
 
 
-# reconcile_upstream: the release's own image, pulled, for each pinned service.
+# reconcile_upstream: the approved upstream digest, pulled by digest, for each
+# pinned service.
+
+APPROVED_REF = "docker.io/example/web@sha256:" + "c" * 64
+
 
 @pytest.fixture
 def release(box, monkeypatch):
-    """The release's images without its pins, and the pull."""
-    seen: dict = {"pulled": [], "images": {"web": "example/web:1"}, "drift": {}}
+    """The release's images without its pins (on its approved digests), and
+    the pull."""
+    seen: dict = {"pulled": [], "images": {"web": APPROVED_REF}, "fail": None}
 
-    def pull(paths, project, target, service, ref):
-        seen["pulled"].append((service, ref))
-        if seen["drift"]:
-            raise up.UpstreamFailed(f"held back: {seen['drift'][service]}")
+    def pull(ref):
+        seen["pulled"].append(ref)
+        if seen["fail"]:
+            raise up.UpstreamFailed(seen["fail"])
         return NEW
 
-    monkeypatch.setattr(up, "_release_images", lambda paths, project: _Release(seen["images"]))
-    monkeypatch.setattr(up, "_pull_upstream", pull)
+    monkeypatch.setattr(up, "_release_images", lambda paths, project: seen["images"])
+    monkeypatch.setattr(up, "_pull_approved", pull)
     return seen
-
-
-class _Release:
-    def __init__(self, images) -> None:
-        self.images, self.target = images, object()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc) -> None:
-        return None
 
 
 def _catch_up(box, start_by=None):
@@ -239,9 +233,9 @@ def _catch_up(box, start_by=None):
             box.paths, P, start_by=start_by or datetime.now(timezone.utc) + timedelta(hours=1))
 
 
-def test_reconcile_upstream_pulls_the_release_image_and_switches(box, release) -> None:
+def test_reconcile_upstream_pulls_the_approved_digest_and_switches(box, release) -> None:
     [result] = _catch_up(box)
-    assert release["pulled"] == [("web", "example/web:1")]
+    assert release["pulled"] == [APPROVED_REF]
     assert (result.service, result.outcome, result.cves) == ("web", "switched", (CVE,))
 
 
@@ -251,10 +245,18 @@ def test_reconcile_upstream_skips_a_build_service(box, release) -> None:
     assert release["pulled"] == [] and box.pins == (box.pin,)
 
 
+def test_reconcile_upstream_skips_a_service_not_yet_identified(box, release) -> None:
+    """With no approved digest the release names the tag: nothing judges
+    it, and no tag is pulled."""
+    release["images"] = {"web": "example/web:1"}
+    assert _catch_up(box) == ()
+    assert release["pulled"] == [] and box.pins == (box.pin,)
+
+
 def test_reconcile_upstream_reports_a_failure(box, release) -> None:
-    release["drift"] = {"web": "image user app -> root"}
+    release["fail"] = "docker pull failed (exit 1): unauthorized"
     [result] = _catch_up(box)
-    assert result.outcome is None and "image user app -> root" in result.reason
+    assert result.outcome is None and "unauthorized" in result.reason
     assert box.pins == (box.pin,)
 
 
@@ -276,7 +278,15 @@ def test_reconcile_upstream_leaves_autofix_off_alone(box, release, monkeypatch) 
     assert release["pulled"] == []
 
 
-def test_release_images_are_the_releases_own_without_its_pins(box, monkeypatch) -> None:
+def _approve(paths, digest: str) -> None:
+    from boxmunge.supply_chain.ledger import Approval, Entry, Ledger, update_ledger
+    entry = Entry(ref="example/web:1", repository="docker.io/example/web",
+                  approved=Approval(digest, "cooldown", datetime.now(timezone.utc)),
+                  image_id=None, seen=(), last_failed=None, verified=None)
+    update_ledger(paths, P, lambda old: Ledger(P, {"web": entry}, {}))
+
+
+def test_release_images_are_the_releases_own_on_its_approved_digests(box, monkeypatch) -> None:
     rendered = {}
 
     def render(paths, manifest, user_compose, users=None, *, installing=False, digests=None,
@@ -284,43 +294,70 @@ def test_release_images_are_the_releases_own_without_its_pins(box, monkeypatch) 
         rendered.update(installing=installing, digests=digests, bases=bases)
         return "services: {}\n"
 
+    _approve(box.paths, "sha256:" + "c" * 64)
     monkeypatch.setattr(up, "load_manifest", lambda path: {"project": P})
     monkeypatch.setattr(up, "load_user_compose", lambda path, project: {})
     monkeypatch.setattr(up, "render_compose_override", render)
-    monkeypatch.setattr(up, "resolved_services", lambda target: ({}, {
-        "web": {"image": "example/web:1"},
+    targets = []
+    monkeypatch.setattr(up, "resolved_services", lambda target: targets.append(target) or ({}, {
+        "web": {"image": APPROVED_REF},
         "app": {"image": "boxmunge.invalid/shop/app", "build": {"context": "."}},
         "worker": {"image": "boxmunge.invalid/shop/app"},
     }))
-    with up._release_images(box.paths, P) as release:
-        assert release.images == {"web": "example/web:1", "app": None, "worker": None}
-        assert release.target.compose.files[0] == "compose.yml"
-    # Its tags, not the approved digests: the catch-up asks what they name now.
-    assert rendered == {"installing": True, "digests": {}, "bases": {}}
+    assert up._release_images(box.paths, P) == {"web": APPROVED_REF, "app": None,
+                                                 "worker": None}
+    assert targets[0].compose.files[0] == "compose.yml"
+    # Without the pins, on the ledger's approved digests: never the tags.
+    assert rendered == {"installing": True, "digests": {"web": APPROVED_REF}, "bases": {}}
 
 
-def test_pull_upstream_returns_the_new_image(box, monkeypatch) -> None:
-    images = {"example/web:1": LocalImage(BASE, ())}
-    pulled = []
+def test_autofix_catch_up_never_pulls_a_tag(box, monkeypatch) -> None:
+    from boxmunge.supply_chain import gate
+    argv: list[list[str]] = []
 
-    def pull(cwd, files, *, project_name, services, project_directory, env_file):
-        pulled.append((project_name, services, project_directory, env_file))
-        images["example/web:1"] = LocalImage(NEW, ())
+    def run(cmd, **_kw):
+        argv.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(gate.docker_run, "run", run)
+    monkeypatch.setattr(gate.docker_containers, "local_image",
+                        lambda ref: LocalImage(NEW, (ref,)))
+    monkeypatch.setattr(up, "_release_images", lambda paths, project: {"web": APPROVED_REF})
+    [result] = _catch_up(box)
+    assert result.outcome == "switched"
+    [pull] = [cmd for cmd in argv if cmd[:2] == ["docker", "pull"]]
+    assert pull == ["docker", "pull", APPROVED_REF] and "@sha256:" in pull[2]
+    assert not any("example/web:1" in arg for cmd in argv for arg in cmd)
+    with pytest.raises(ValueError, match="would move the tag"):
+        up._pull_approved("example/web:1")
 
-    monkeypatch.setattr(up, "compose_pull", pull)
-    monkeypatch.setattr(up, "local_image", lambda ref: images.get(ref))
-    seen = {}
-    monkeypatch.setattr(up, "guard_pull", lambda paths, project, refs, before, component:
-                        seen.update(refs=refs, before=before) or {})
-    target = SimpleNamespace(compose=SimpleNamespace(
-        cwd=box.paths.project_dir(P), files=["compose.yml", "/x.yml"],
-        project_directory=None, env_file="/env/shop.env"))
-    assert up._pull_upstream(box.paths, P, target, "web", "example/web:1") == NEW
-    assert pulled == [(P, ["web"], None, "/env/shop.env")]
-    assert seen == {"refs": {"web": "example/web:1"}, "before": {"web": BASE}}
-    monkeypatch.setattr(up, "guard_pull", lambda *a, **k: {"web": "image user app -> root"})
-    with pytest.raises(up.UpstreamFailed, match="held back: image user app -> root"):
-        up._pull_upstream(box.paths, P, target, "web", "example/web:1")
+
+def test_autofix_catch_up_after_gate_moved_approved(box, release, monkeypatch) -> None:
+    """The patch was built on D1 (BASE); the gate later approved D2 (its
+    cooldown passed) without recreating the pinned service. The pin
+    outlives that approval until the catch-up: it judges D2, scans D2's
+    image, and the switch lands production on D2, what it scanned."""
+    scanned: list[dict] = []
+    monkeypatch.setattr(autofix_plan, "scan_images", lambda paths, project, meta, images,
+                        label: scanned.append(dict(images)) or box._scan(paths, project, meta,
+                                                                         images, label))
+    [result] = _catch_up(box)
+    assert release["pulled"] == [APPROVED_REF]
+    assert result.outcome == "switched"
+    assert {"web": NEW} in scanned
+    assert box.recreates == [NEW] and box.running == NEW and box.pins == ()
+
+
+def test_the_approved_digest_the_patch_was_built_on_keeps_the_pin(box, release,
+                                                                  monkeypatch) -> None:
+    """No approval since the patch: the approved digest is still the
+    patch's base, so the pin is kept and nothing is scanned or recreated."""
+    base_ref = "docker.io/example/web@sha256:" + "a" * 64
+    release["images"] = {"web": base_ref}
+    monkeypatch.setattr(up, "_pull_approved",
+                        lambda ref: release["pulled"].append(ref) or BASE)
+    [result] = _catch_up(box)
+    assert release["pulled"] == [base_ref]
+    assert result.outcome == "kept" and box.recreates == [] and box.pins == (box.pin,)
 
 
 # The nightly autofix catches a project up with upstream before patching it.

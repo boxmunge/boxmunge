@@ -153,7 +153,8 @@ taken first (the pre-deploy snapshot of a deploy that ends the pause);
 Usage: boxmunge resume <project> [--skip-security-checks] [--yes]
        boxmunge resume <project> --no-start
 
-Bring a paused project back online (pulls latest images first). Does not
+Bring a paused project back online on its approved digests (pulled by
+digest first; --skip-security-checks skips that pull). Does not
 support --dry-run. --no-start starts nothing: the project stays down behind
 its maintenance page until the next prod-deploy, promote or rollback starts it, which
 ends the pause (for a project resume refuses to start and only a deploy can
@@ -451,6 +452,18 @@ Internal: approve the release floor <floor> (the bundle's
 caddy/floor/compose.yml) for Caddy when nothing is approved for its tag, then
 write caddy/compose.override.yml with the approved digest (install.sh, as
 root, before it starts Caddy).""",
+    "_supply-chain-grandfather": """\
+Usage: boxmunge _supply-chain-grandfather [--no-render]
+
+Internal: record what each running registry service (Caddy's and every
+project's) runs, for each its ledger lacks (install.sh, as root, before the
+Caddy seed). Nothing is pulled, stopped or restarted. A service the box
+cannot identify without the registry stays not yet identified until that
+night's container-update. Then render the overlay of each project whose
+ledger changed (nothing is started).
+
+Options:
+  --no-render   Do not render the overlays (the upgrade shim's apply does)""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

@@ -10,6 +10,16 @@ from boxmunge.compose import ComposeError
 
 from boxmunge.paths import BoxPaths
 from tests.deploy_helpers import mark_deployed
+from tests.test_resume_digests import approve
+
+NGINX = "docker.io/library/nginx@sha256:" + "1" * 64
+# The fake model reads compose.yml alone, without the overlay that runs the
+# approved digest; the start check has its own tests (test_digest_start_paths).
+ANY_RUNS_APPROVED = patch("boxmunge.compose_guard.digest_identity_problem",
+                          lambda *a, **k: None)
+# Every approved image is on the box.
+IMAGES_HERE = patch("boxmunge.commands.resume_cmd.local_image",
+                    lambda ref: object())
 
 
 def _setup_paused(tmp_path: Path, *, with_image_service: bool = True,
@@ -83,7 +93,7 @@ class TestRunResume:
 
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
@@ -96,9 +106,11 @@ class TestRunResume:
         assert rc == 0
         assert not is_paused(name, paths)
 
+    @ANY_RUNS_APPROVED
+    @IMAGES_HERE
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
@@ -106,12 +118,13 @@ class TestRunResume:
         mock_smoke.return_value = (True, "ok")
         from boxmunge.commands.resume_cmd import run_resume
         paths, name = _setup_paused(tmp_path)
+        approve(paths, name, "web", "nginx:1.25", NGINX)
         run_resume(name, paths, yes=True)
-        mock_pull.assert_called_once()
+        mock_pull.assert_called_once_with(NGINX)
 
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
@@ -123,9 +136,11 @@ class TestRunResume:
         assert rc == 0
         mock_pull.assert_not_called()
 
+    @ANY_RUNS_APPROVED
+    @IMAGES_HERE
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
@@ -138,22 +153,26 @@ class TestRunResume:
             "services:\n  web:\n    build: .\n"
             "  worker:\n    image: boxmunge.invalid/myapp/web\n"
             "  cache:\n    image: redis:7\n"))
+        approve(paths, name, "cache", "redis:7", "docker.io/library/redis@sha256:" + "2" * 64)
         assert run_resume(name, paths, yes=True) == 0
-        assert mock_pull.call_args.kwargs["services"] == ["cache"]
+        mock_pull.assert_called_once_with("docker.io/library/redis@sha256:" + "2" * 64)
 
+    @ANY_RUNS_APPROVED
+    @IMAGES_HERE
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
     def test_aborts_on_pull_failure(self, mock_smoke, _reload, _up, mock_pull, _caddy, _override, tmp_path):
-        from boxmunge.docker import DockerError
-        mock_pull.side_effect = DockerError("registry down")
+        from boxmunge.supply_chain.gate import PullError
+        mock_pull.side_effect = PullError("registry down")
         mock_smoke.return_value = (True, "ok")
         from boxmunge.commands.resume_cmd import run_resume
         from boxmunge.pause import is_paused
         paths, name = _setup_paused(tmp_path)
+        approve(paths, name, "web", "nginx:1.25", NGINX)
         rc = run_resume(name, paths, yes=True)
         assert rc == 1
         # Project remains paused (we aborted before swapping Caddy).
@@ -179,7 +198,7 @@ class TestResumeRefusesQuarantined:
     Quarantine lift is owned by `boxmunge security resume`, which re-scans
     first."""
 
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     def test_refuses_quarantined_project(
@@ -205,7 +224,7 @@ class TestResumeRefusesQuarantined:
 class TestSkipSecurityChecks:
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
@@ -218,7 +237,7 @@ class TestSkipSecurityChecks:
 
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
@@ -231,7 +250,7 @@ class TestSkipSecurityChecks:
 
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
@@ -270,14 +289,14 @@ class TestSkipSecurityChecks:
 
 
 class TestResumeValidatesBeforeUp:
-    """A-NEW-1: resume must validate user compose.yml BEFORE compose_pull
+    """A-NEW-1: resume must validate user compose.yml BEFORE the image pull
     and BEFORE compose_up. A hostile compose.yml introduced while paused
     must not start the privileged container before the validator rejects.
     """
 
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
@@ -295,16 +314,18 @@ class TestResumeValidatesBeforeUp:
         rc = run_resume(name, paths, yes=True)
         # Audit H-N2: hardening rejection is exit code 3, not generic 1.
         assert rc == 3
-        # Critical: neither compose_pull nor compose_up may run on a hostile
+        # Critical: neither the pull nor compose_up may run on a hostile
         # compose.yml. Resume must reject before any container action.
         mock_pull.assert_not_called()
         mock_up.assert_not_called()
         # Project remains paused — resume bailed out clean.
         assert is_paused(name, paths)
 
+    @ANY_RUNS_APPROVED
+    @IMAGES_HERE
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
@@ -316,6 +337,7 @@ class TestResumeValidatesBeforeUp:
         from boxmunge.commands.resume_cmd import run_resume
 
         paths, name = _setup_paused(tmp_path)
+        approve(paths, name, "web", "nginx:1.25", NGINX)
 
         order: list[str] = []
         mock_pull.side_effect = lambda *a, **kw: order.append("pull")
@@ -368,7 +390,7 @@ class TestCvePolicyValidatorWiring:
 
     @patch("boxmunge.commands.resume_cmd.prepare_compose_override")
     @patch("boxmunge.commands.resume_cmd.prepare_caddy_config")
-    @patch("boxmunge.commands.resume_cmd.compose_pull")
+    @patch("boxmunge.commands.resume_cmd.pull_by_digest")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.commands.resume_cmd.caddy_reload")
     @patch("boxmunge.commands.resume_cmd.run_smoke")
