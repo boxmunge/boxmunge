@@ -39,7 +39,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal, get_args
 
-from boxmunge.supply_chain.cooldown import clears_at, newest_soaked, soaking
+from boxmunge.supply_chain.cooldown import candidates, clears_at, newest_soaked, soaking
 from boxmunge.supply_chain.ledger import Entry
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.timestamps import utc_aware
@@ -136,8 +136,10 @@ def _tier(entry: Entry | None, *, hours: int, held: str | None, updates_enabled:
 
 def _soak(entry: Entry | None, tier: Tier, hours: int,
           now: datetime) -> tuple[Soak, datetime | None]:
-    if entry is None or entry.approved is None or hours == 0:
+    if entry is None or entry.approved is None:
         return "none", None
+    if hours == 0:   # the gate's pick with the cooldown off: the newest candidate
+        return ("pending", None) if tier is Tier.PINNED and candidates(entry) else ("none", None)
     waiting = soaking(entry, now, hours)
     done = newest_soaked(entry, now, hours)
     if done is not None:
