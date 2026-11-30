@@ -816,7 +816,7 @@ tier too, in the `supply_chain.summary` action. The tier is derived from the dig
 | Tier | Meaning |
 |---|---|
 | `verified` | The approved digest passed its publisher's signature check. |
-| `pinned` | The digest changes only by a decision: a pin, a digest written in compose.yml, or `container_updates.enabled: false`. A newer digest shows as pending. `cooldown_hours: 0` does not change it. |
+| `pinned` | The digest changes only by a decision: a pin, the project's manual update stance, a digest written in compose.yml, or `container_updates.enabled: false`. A newer digest shows as pending, and the why says which hold applies (`pinned` or `manual update stance`). `cooldown_hours: 0` does not change it. |
 | `cooldown` | A new digest waits `security.cooldown_hours` after this box first sees it, then the nightly container-update applies it. |
 | `built` | The box builds the image (a `build:` service, or one autofix patched). Not a problem: each base shows its own tier, and the counts include the bases by tier. |
 | `untrusted` | Nothing protects the next change: the service is not yet identified (no approved digest recorded), its digest drifted, the operator skipped the cooldown or accepted a drift, or `cooldown_hours` is 0 for a service the cooldown would otherwise protect. |
@@ -1056,7 +1056,9 @@ explicit deploy, resolves each base afresh rather than waiting out the cooldown.
 
 One build resolves each `FROM` ref once, so a ref two build services share moves only when both
 move to the same digest: a pin on one holds it back for both, and the push says so. A pinned
-build service's moved base is listed as pending. `container_updates.enabled: false` (in
+build service's moved base is listed as pending (`pending (pinned)`), and so is every build
+service's under `security.update_stance: manual` (`pending (manual update stance)`); nothing is
+rebuilt for it. `container_updates.enabled: false` (in
 `boxmunge.yml`, or a project's manifest) turns the rebuild off with the rest of
 container-update; a dry run (`container-update --dry-run`) does not judge bases.
 
@@ -1123,6 +1125,40 @@ when the drift is exactly what the nightly push reported; a named service is ref
 another one drifts too. Both run inline in your session (never queued) under the project's
 lock, print `... done (ran inline as the supervisor account; never queued)`, and leave the
 service `untrusted` until a later approval replaces the one they made.
+
+### The update stance: auto or manual
+
+`security.update_stance` in a project's manifest (project level only; a service block refuses it)
+is `auto`, the default, or `manual`. Only those two exact words are accepted: `Manual`, `true` or
+an empty value fail manifest validation.
+
+- `auto`: the nightly container-update applies each digest once the cooldown clears it, as above.
+- `manual`: every registry service and every build service's bases are held, as if each were
+  pinned. The nightly still probes and records first sightings, but a digest that would have
+  applied is listed as pending instead (`<project>/<service>: <digest> pending (manual update
+  stance)` in the quiet "Supply chain tonight" push), and nothing is pulled or recreated. Every
+  service shows the `pinned` tier with the why "manual update stance". `boxmunge supply-chain
+  approve <project> [<service>]` applies the pending digests, through the same path as the
+  nightly (pull by digest, backup, recreate, health check, rollback). A digest still in its
+  cooldown is not pending, so approve does not skip the cooldown under `manual` either.
+  The operator's `supply-chain skip-cooldown` still works under `manual`: it is itself an
+  explicit approval, and the way to apply a soaking fix early (a quarantined project's, say).
+
+```yaml
+security:
+  update_stance: manual
+```
+
+A pin on a service under `manual` is shown as `pinned` (the pin names its own decision); unpinning
+it leaves it held by the stance. A deploy, stage or promote is not held by either stance.
+`boxmunge supply-chain approve <project>` with no service approves only the services the project
+declares now; a ledger entry for a service it no longer declares is left alone.
+
+Caddy is not a project and has no stance: it keeps updating unattended after the cooldown, even
+when every project is `manual`.
+
+Autofix still patches the image a service runs under `manual`: it rebuilds that same image with
+fixed OS packages and moves no digest (its upstream catch-up follows only an approved digest).
 
 ---
 

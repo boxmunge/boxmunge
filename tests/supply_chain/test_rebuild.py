@@ -92,11 +92,12 @@ class Box:
             assert run_deploy(P, self.paths, ref=V1) == 0
 
     def night(self, *, hours: int = 24, strategy: str = "leave_broken",
-              until: datetime | None = None) -> tuple[list[str], bool]:
+              until: datetime | None = None, stance: str = "auto",
+              ) -> tuple[list[str], bool]:
         """One nightly judgement; (its digest lines, whether `up` ran). The
         DNS preflight must not run: a rebuild changes no host."""
         target = UpdateTarget(P, self.paths.project_dir(P), ["compose.yml"], strategy,
-                              False, hours)
+                              False, hours, update_stance=stance)
         with staging_docker_off() as docker, \
                 patch("boxmunge.dns_preflight.check_hosts", _unasked):
             lines = rb.rebuild_moved_bases(self.paths, target, probe=self._probe,
@@ -144,6 +145,23 @@ def test_moved_base_soaks_then_rebuilds_installed_release(box) -> None:
     assert read_state(box.paths.project_deploy_state(P))["current_ref"] == f"{P}-{V1}"
     assert any("rebuilt on web FROM python:3.13" in line for line in lines), lines
     assert box.notices == []
+
+
+def test_moved_base_under_manual_is_pending_not_rebuilt(box) -> None:
+    """Under the manual update stance a soaked base is a pending bump: the
+    nightly says so, builds nothing and approves nothing."""
+    box.deploy()
+    box.registry[FROM] = D2
+    box.night(stance="manual")
+    box.now += DAY
+    lines, up = box.night(stance="manual")
+    assert not up and box.built_on == [{FROM: (PY, D1)}]
+    assert box.base().approved.digest == D1
+    assert lines == [f"web FROM {FROM}: {D2.removeprefix('sha256:')[:12]} pending "
+                     f"(manual update stance)"]
+    # Under auto the same soaked digest rebuilds: the stance is the only difference.
+    lines, up = box.night()
+    assert up and box.built_on[-1] == {FROM: (PY, D2)}
 
 
 def test_git_project_rebuilds_installed_sha_not_ref(paths, monkeypatch) -> None:
@@ -228,9 +246,9 @@ def _unasked(*args, **kwargs):
 def test_pinned_base_is_pending() -> None:
     now = datetime(2026, 12, 2, tzinfo=timezone.utc)
     ledger = Ledger(P, {}, {"web": {FROM: _base(D1)}})
-    ledger, _ = plan_bases(ledger, now=now - DAY, hours=24, held=lambda s: s == "web",
+    ledger, _ = plan_bases(ledger, now=now - DAY, hours=24, held=lambda s: "pinned" if s == "web" else None,
                            verified=no_publishers_trusted, probe=lambda ref: D2)
-    _, steps = plan_bases(ledger, now=now, hours=24, held=lambda s: s == "web",
+    _, steps = plan_bases(ledger, now=now, hours=24, held=lambda s: "pinned" if s == "web" else None,
                           verified=no_publishers_trusted, probe=lambda ref: D2)
     (step,) = steps
     assert (step.kind, step.base, step.digest) == (StepKind.PENDING, FROM, D2)
@@ -247,7 +265,7 @@ def test_unresolved_base_never_triggers() -> None:
                     {"web": (Untracked(FROM, "the build takes it from the local store"),
                              Untracked("$BASE", "the build ARG BASE has no value here"))})
     planned, steps = plan_bases(ledger, now=datetime(2026, 12, 2, tzinfo=timezone.utc),
-                                hours=0, held=lambda s: False,
+                                hours=0, held=lambda s: None,
                                 verified=no_publishers_trusted, probe=_unasked)
     assert steps == () and planned == ledger
     assert overlay_bases(ledger) == {}
@@ -267,11 +285,11 @@ def test_rebuild_after_autofix_drops_pins(box) -> None:
 def test_a_ref_another_service_holds_back_moves_for_none() -> None:
     now = datetime(2026, 12, 2, tzinfo=timezone.utc)
     ledger = Ledger(P, {}, {"web": {FROM: _base(D1)}, "worker": {FROM: _base(D1)}})
-    _, steps = plan_bases(ledger, now=now, hours=0, held=lambda s: s == "worker",
+    _, steps = plan_bases(ledger, now=now, hours=0, held=lambda s: "pinned" if s == "worker" else None,
                           verified=no_publishers_trusted, probe=lambda ref: D2)
     moves = moved_bases(steps)
     assert moves.digests == {} and "worker (pending)" in moves.held[0]
-    _, steps = plan_bases(ledger, now=now, hours=0, held=lambda s: False,
+    _, steps = plan_bases(ledger, now=now, hours=0, held=lambda s: None,
                           verified=no_publishers_trusted, probe=lambda ref: D2)
     assert moved_bases(steps).digests == {"web": {FROM: D2}, "worker": {FROM: D2}}
     assert answers(ledger, {"web": {FROM: D2}, "worker": {FROM: D2}}) == {FROM: D2}
@@ -286,7 +304,7 @@ def test_a_base_probe_failure_judges_nothing() -> None:
     def down(ref: str) -> str:
         raise ProbeError("registry unreachable")
     planned, steps = plan_bases(ledger, now=datetime(2026, 12, 2, tzinfo=timezone.utc),
-                                hours=0, held=lambda s: False,
+                                hours=0, held=lambda s: None,
                                 verified=no_publishers_trusted, probe=down)
     assert planned == ledger and [s.kind for s in steps] == [StepKind.PROBE_FAILED]
     assert moved_bases(steps).digests == {}

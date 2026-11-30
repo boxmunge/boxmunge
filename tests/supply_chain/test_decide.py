@@ -42,6 +42,9 @@ class Box:
         "container_updates": {}, "security": {"cooldown_hours": 24}})
     manifest: dict[str, Any] = field(default_factory=lambda: {"project": NAME})
     tags: dict[str, str] = field(default_factory=dict)
+    # The registry services the deployed model declares (container-update's
+    # inventory).
+    declared: frozenset[str] = frozenset({"db", "cache"})
     applied: list[tuple[dict, str]] = field(default_factory=list)
 
 
@@ -54,6 +57,7 @@ def box(paths, monkeypatch) -> Box:
     monkeypatch.setattr("boxmunge.container_update_targets.load_manifest",
                         lambda path: b.manifest)
     monkeypatch.setattr(decide, "drift_texts", lambda paths, project, ledger: ())
+    monkeypatch.setattr(decide, "_declared", lambda target: b.declared)
     monkeypatch.setattr(decide, "_now", lambda: NOW)
 
     def probe(ref: str) -> str:
@@ -333,3 +337,48 @@ def test_approve_refuses_digest_drift(paths, box, monkeypatch, capsys) -> None:
     assert decide.approve_locked(paths, NAME, None, "operator") == 1
     assert "digest drift" in capsys.readouterr().err
     assert box.applied == []
+
+
+def _manual(box: Box) -> None:
+    box.manifest = {"project": NAME,
+                    "security": {"update_stance": "manual", "cooldown_hours": 24}}
+
+
+def test_approve_applies_every_manual_stance_pending_digest(paths, box, capsys) -> None:
+    """Under the manual update stance every registry service is held, with
+    no pin: approve applies what the gate would have, and only that."""
+    _manual(box)
+    _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2)),)),
+            cache=_entry((Seen(D_NEW, NOW - timedelta(hours=2)),), ref=REDIS))
+    box.tags = {PG: D_NEW, REDIS: D_NEW}
+    assert decide.approve_locked(paths, NAME, None, "agent:claude") == 0
+    assert box.applied == [({"db": D_NEW}, "approve")]
+    out = capsys.readouterr().out
+    assert f"Approved {NAME}/db at {D_NEW}; it stays held (manual update stance)." in out
+    assert f"cache: {D_NEW} is in cooldown until 2026-12-04T00:10:00Z" in out
+    # The soaking one is not pending: manual is no way around the cooldown.
+    assert decide.approve_locked(paths, NAME, "cache", "agent:claude") == 1
+    assert box.applied == [({"db": D_NEW}, "approve")]
+
+
+def test_unpin_under_the_manual_stance_says_it_stays_held(paths, box, capsys) -> None:
+    _manual(box)
+    _ledger(paths, db=_entry())
+    _pinned(paths, "db")
+    capsys.readouterr()
+    assert decide.unpin_locked(paths, NAME, "db", "operator") == 0
+    assert "manual update stance" in capsys.readouterr().out
+
+
+def test_approve_all_under_manual_skips_a_service_no_longer_declared(
+        paths, box, capsys) -> None:
+    """A ledger entry the project no longer declares is held by the stance
+    too, but approve-all neither probes nor applies it."""
+    _manual(box)
+    soaked = (Seen(D_NEW, NOW - timedelta(days=2)),)
+    _ledger(paths, db=_entry(soaked), old=_entry(soaked, ref="mysql:8"))
+    box.tags = {PG: D_NEW}   # mysql:8 is not answered: a probe of it would refuse
+    assert decide.approve_locked(paths, NAME, None, "operator") == 0
+    assert box.applied == [({"db": D_NEW}, "approve")]
+    assert [s.digest for s in read_ledger(paths, NAME).services["old"].seen] == [
+        D_OLD, D_NEW]

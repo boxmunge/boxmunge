@@ -16,7 +16,8 @@ CLEARS = datetime(2026, 12, 2, 2, 10, tzinfo=timezone.utc)
 
 
 def _step(service, kind, how=None, clears=None, detail="d"):
-    return Step(service, kind, D2, how, clears, detail)
+    return Step(service, kind, D2, how, clears, detail,
+                held="pinned" if kind is StepKind.PENDING else None)
 
 
 def test_digest_alert_is_quiet_and_omitted_when_empty() -> None:

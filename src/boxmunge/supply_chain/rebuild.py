@@ -6,11 +6,12 @@ nightly like registry services (gate.plan_bases). A base whose new digest
 waited out the cooldown (or is verified, or the cooldown is off) moves:
 the installed release is built again on it, through the full deploy path
 (commands/rebuild_bases.rebuild_installed_locked), never a re-resolved git
-ref. Under a pin the build service's base is pending instead.
+ref. Under a pin or the manual update stance (supply_chain.stance) the
+build service's base is pending instead.
 
 One build resolves each `FROM` ref once (release_digests), so a ref moves
 only when every build service that tracks it moves to the same digest; a
-service that holds it back (pinned, still soaking) keeps it for all, and a
+service that holds it back (held, still soaking) keeps it for all, and a
 note says so.
 
 This module is the pure part: which bases move (moved_bases), the digest
@@ -134,8 +135,8 @@ def record_failed(ledger: Ledger, moves: Bases) -> Ledger:
 
 def base_lines(steps: Iterable[Step]) -> list[str]:
     """The nightly digest's lines for the bases that are soaking, pending
-    behind a pin, or whose probe failed (a rebuild's own lines say what
-    moved)."""
+    behind a pin or the manual update stance (with which), or whose probe
+    failed (a rebuild's own lines say what moved)."""
     lines: list[str] = []
     for step in steps:
         where = f"{step.service} FROM {step.base}"
@@ -144,7 +145,8 @@ def base_lines(steps: Iterable[Step]) -> list[str]:
             lines.append(f"{where}: {_short(step.digest)} soaking, cooldown clears "
                          f"{to_z(step.clears_at)}")
         elif step.kind is StepKind.PENDING:
-            lines.append(f"{where}: {_short(step.digest)} pending (pinned)")
+            assert step.held is not None
+            lines.append(f"{where}: {_short(step.digest)} pending ({step.held})")
         elif step.kind is StepKind.PROBE_FAILED:
             lines.append(f"{where}: probe failed, nothing rebuilt: {step.detail}")
     return lines

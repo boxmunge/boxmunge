@@ -56,7 +56,7 @@ def gbox(paths, request, monkeypatch) -> Box:
 
 def _tier(paths, service: str = "db") -> Tier:
     entry = read_ledger(paths, NAME).services[service]
-    return derive(service, entry, build=False, patched=False, hours=24, held=False,
+    return derive(service, entry, build=False, patched=False, hours=24, held=None,
                   updates_enabled=True, drift=False, now=NOW, bases={}).tier
 
 
@@ -528,3 +528,21 @@ def test_the_quarantine_alert_carries_the_notes_or_says_they_failed(paths, monke
     assert formatted[-1] == ()
     assert sent[-1].body.startswith("body\n\nCould not read what the supply-chain cooldown "
                                     "holds for myapp (bad ledger)")
+
+
+
+def test_skip_cooldown_still_applies_under_the_manual_stance(
+        paths, gbox, monkeypatch) -> None:
+    """manual holds unattended moves only: the operator's skip-cooldown is
+    itself an explicit approval, and the quarantine alert still names the
+    soaking digest it would apply."""
+    gbox.manifest = {"project": NAME,
+                     "security": {"update_stance": "manual", "cooldown_hours": 24}}
+    _ledger(paths, db=_entry((SOAKING,)))
+    monkeypatch.setattr("boxmunge.supply_chain.notes._config", lambda paths: gbox.config)
+    monkeypatch.setattr("boxmunge.supply_chain.notes._now", lambda: NOW)
+    assert [n.service for n in cooldown_notes(paths, NAME)] == ["db"]
+    assert govern.skip_cooldown_locked(paths, NAME, "db", "the fix", "operator") == 0
+    assert gbox.applied == [({"db": D_NEW}, "skip_cooldown")]
+    (decision,) = read_decisions(paths, NAME)
+    assert (decision.kind, decision.service, decision.digest) == ("skip_cooldown", "db", D_NEW)

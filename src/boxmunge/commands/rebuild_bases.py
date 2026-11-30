@@ -58,11 +58,11 @@ from boxmunge.release_txn import (
 )
 from boxmunge.state import StateError
 from boxmunge.supply_chain import rebuild
-from boxmunge.supply_chain.decisions import pinned_services
 from boxmunge.supply_chain.gate import StepKind, no_publishers_trusted, plan_bases
 from boxmunge.supply_chain.ledger import How, Ledger, read_ledger, update_ledger
 from boxmunge.supply_chain.registry_probe import probe_digest
 from boxmunge.supply_chain.release_digests import rebuilding_on
+from boxmunge.supply_chain.stance import held
 
 if TYPE_CHECKING:
     from boxmunge.container_update_targets import UpdateTarget
@@ -357,9 +357,9 @@ def rebuild_moved_bases(paths: BoxPaths, target: UpdateTarget, *, until: datetim
                     project=project)
         return [f"not rebuilt: an install is open ({install})"]
     before = read_ledger(paths, project)
-    held = pinned_services(paths, project)
+    holds = held(paths, project, target.update_stance)
     planned, steps = plan_bases(before, now=_now(), hours=target.cooldown_hours,
-                                held=lambda s: s in held, verified=no_publishers_trusted,
+                                held=holds.why, verified=no_publishers_trusted,
                                 probe=probe)
     if not steps:
         return []
