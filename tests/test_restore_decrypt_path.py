@@ -9,14 +9,11 @@ a private 0700 dir outside every project.
 import os
 import stat
 import subprocess
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 import yaml
 
-from boxmunge import backup
-from boxmunge.backup import BackupError
 from boxmunge.system_container import SystemContainerError
 from boxmunge.commands.restore import run_restore
 from boxmunge.commands.test_restore_cmd import run_test_restore
