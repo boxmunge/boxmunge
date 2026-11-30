@@ -107,12 +107,16 @@ class TestPauseLock:
 def _resume_patches(paths: BoxPaths):
     from boxmunge.commands import resume_cmd
     return [
-        patch.object(resume_cmd, "compose_pull", _Recorder(paths)),
+        patch.object(resume_cmd, "pull_by_digest", _Recorder(paths)),
         patch("boxmunge.compose_guard.compose_up", _Recorder(paths)),
         patch.object(resume_cmd, "caddy_reload", _Recorder(paths)),
         patch.object(resume_cmd, "prepare_caddy_config"),
         patch.object(resume_cmd, "prepare_compose_override"),
         patch.object(resume_cmd, "run_smoke", return_value=(True, "")),
+        # The fake model reads compose.yml without the overlay that runs the
+        # approved digest; the start check has its own tests.
+        patch("boxmunge.compose_guard.digest_identity_problem", lambda *a, **k: None),
+        patch.object(resume_cmd, "local_image", lambda ref: object()),
     ]
 
 
@@ -139,8 +143,10 @@ class TestResumeLock:
         from boxmunge.commands import resume_cmd
         from boxmunge.lifecycle import is_blocked as real_is_blocked
         from boxmunge.pause import write_paused_state
+        from tests.test_resume_digests import NGINX, approve
         paths = _setup(tmp_path)
         write_paused_state(NAME, paths)
+        approve(paths, NAME, "web", "nginx:1.25", NGINX)
         gate = _Recorder(paths)
 
         def recording_is_blocked(name, p):

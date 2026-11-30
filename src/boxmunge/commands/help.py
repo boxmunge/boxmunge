@@ -30,7 +30,7 @@ Project lifecycle:
   prod-deploy <p> --redeploy Deploy the installed release again (no new upload)
   rollback <project>      Restore previous deployment
   pause <project>         Take offline with a styled maintenance page
-  resume <project>        Bring back online (pulls latest images first)
+  resume <project>        Bring back online (on its approved digests)
   recover <project>       Un-stop a health-monitor-stopped prod (same build)
   diff <project>          Preview what a deploy would change
   project-add <name>      Register a project name in the allowlist
@@ -197,7 +197,7 @@ Secrets:  secrets set <project> DB_URL="postgres://..."
           secrets list <project>
 
 Maintenance:  pause <project>   (serves a maintenance page)
-              resume <project>  (pulls latest images first)
+              resume <project>  (on its approved digests)
 
 First moves:  status, doctor, inbox, jobs --running, log --tail 50
 

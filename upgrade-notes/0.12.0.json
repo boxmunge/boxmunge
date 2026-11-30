@@ -337,6 +337,18 @@
    "refs": [
     "#273"
    ]
+  },
+  {
+   "id": "0.12.0-resume-starts-approved-images",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "resume starts the approved digests; the userns migration and autofix catch-up keep them",
+   "change": "resume no longer pulls the newest images. It pulls each service's approved digest as <repository>@<digest>, never its tag, and starts exactly those; newer images arrive through the nightly container-update, after the cooldown. A service not yet identified is not pulled and starts on its local image. --skip-security-checks only skips the pull (for a registry outage), and is refused before the start when an approved image is not on the box.\nThe user-namespace migration and its rollback pull the approved digests again after reloading the images (docker load keeps no digests): during the downtime those of the services it starts and Caddy's, after the bring-up those of quarantined or monitor-stopped projects. A paused project's are left to resume.\nThe autofix upstream catch-up judges the approved digest, not the moving tag, so a patched service moves only after the cooldown approved it, onto the image it scanned.",
+   "verify": "After 'resume <project>', 'sudo docker inspect --format {{.Config.Image}} <container>' prints <repository>@sha256:... for each approved registry service (a service not yet identified prints its tag, and resume named it), and 'security <project>' shows each running its approved digest.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

@@ -178,7 +178,7 @@ class TestResumeAlertOutsideLock:
             sent.append(project_lock_is_held("app", paths))
             return True
 
-        with patch.object(resume_cmd, "compose_pull"), \
+        with patch.object(resume_cmd, "pull_by_digest"), \
              patch("boxmunge.compose_guard.compose_up"), \
              patch.object(resume_cmd, "caddy_reload"), \
              patch.object(resume_cmd, "prepare_caddy_config"), \

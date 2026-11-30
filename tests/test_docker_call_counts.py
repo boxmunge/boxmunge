@@ -94,7 +94,9 @@ def test_resume(deployed) -> None:
         assert run_pause("myapp", deployed, yes=True, no_snapshot=True) == 0
     with docker_calls() as seen:
         assert run_resume("myapp", deployed, yes=True, skip_security_checks=True) == 0
-    _expect(seen, compose_config=3, docker_info=1, other=11)
+    # Without its pull too, the resume reads the services (one compose config
+    # and the project's containers) to refuse an approved image not on the box.
+    _expect(seen, compose_config=4, docker_info=1, other=12)
 
 
 def _restore(box, monkeypatch, while_restoring=lambda: None) -> tuple[int, DockerCalls]:
@@ -158,7 +160,7 @@ def test_a_file_changed_during_resumes_pull_refuses_the_start(deployed, capsys) 
 
     def pull_window(*_a, **_k):
         _rewrite_compose(deployed)
-        return {}
+        return {}, ()
 
     with patch("boxmunge.commands.resume_cmd._services_to_pull", pull_window), \
             docker_calls() as seen:
