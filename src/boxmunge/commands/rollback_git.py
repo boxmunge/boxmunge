@@ -108,7 +108,7 @@ def roll_back_git(project_name: str, paths: BoxPaths, target: RollbackTarget,
     try:
         manifest = validate_release_tree(paths.project_dir(project_name), project_name,
                                          paths, "rollback",
-                                         lenient_values=True)
+                                         lenient_values=True, runs_pre_deploy=True)
     except IntakeError as e:
         return report_refusal(e)
     restored: ReleaseDigests | None = None

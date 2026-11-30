@@ -299,6 +299,7 @@ def validate_user_compose(
     lenient_values: bool = False,
     pre_deploy: str | None = None,
     tolerated: list[str] | None = None,
+    runs_pre_deploy: bool = False,
 ) -> None:
     """Parse compose.yml and reject hostile keys.
 
@@ -341,7 +342,9 @@ def validate_user_compose(
     mount of backups/ or the pre_deploy script, a security_opt off the
     allowlist) does not refuse an installed release: each is printed as a
     WARN and appended to `tolerated`, for the start to log and alert
-    (compose_guard). A deploy, stage or validate refuses it.
+    (compose_guard). A deploy, stage or validate refuses it, and so does
+    an operation that runs the pre_deploy hook next (`runs_pre_deploy`, a
+    rollback) for what that hook runs.
 
     Raises ComposeSecurityError on the first hostile key in a non-off
     service, or if the file cannot be read, parsed, or resolved.
@@ -405,7 +408,7 @@ def validate_user_compose(
                                    f"into words: {e}") from e
     own = own_file_problems(doc, base_dir, paths.project_dir(project_name), read_files,
                             in_place=project_directory is not None, run_files=run_files,
-                            installed=lenient_values)
+                            installed=lenient_values, runs_pre_deploy=runs_pre_deploy)
     isolation += own.refused
     kept: list[str] = list(own.tolerated)
     if isolation:

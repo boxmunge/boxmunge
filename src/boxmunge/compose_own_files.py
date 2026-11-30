@@ -67,6 +67,8 @@ CONTROL_ENTRIES: dict[str, str] = {
 # script: an installed release that mounts one read-write keeps starting,
 # with an alert (installed=True); deploy, stage and validate refuse it.
 _SINCE_0_12 = frozenset({"backups", "repo/boxmunge-scripts"})
+# Among them, what the pre_deploy hook may run.
+_RUN_ENTRIES = frozenset({"repo/boxmunge-scripts"})
 # The directories among them: guarded by these rules, never content-hashed.
 CONTROL_DIRS = frozenset({"security", ".releases", "boxmunge-scripts", "repo/.git",
                           "backups", "repo/boxmunge-scripts"})
@@ -148,6 +150,9 @@ def service_binds(doc: dict[str, Any], base_dir: Path) -> list[tuple[str, str, s
 class Protected(NamedTuple):
     why: str
     tolerated: bool  # an installed release mounting it still starts, alerted
+    # What deploy runs (the pre_deploy script, a commit's scripts): never
+    # tolerated by an operation that runs the pre_deploy hook (rollback).
+    runs: bool = False
 
 
 class BindProblems(NamedTuple):
@@ -161,10 +166,10 @@ def _protected(base_dir: Path, project_dir: Path, read_files: Iterable[Path],
                run_files: Iterable[Path] = ()) -> dict[str, Protected]:
     """Project-relative path of each protected entry, with why."""
     protected: dict[str, Protected] = {}
-    entries = [(base_dir / e, Protected(why, e in _SINCE_0_12))
+    entries = [(base_dir / e, Protected(why, e in _SINCE_0_12, e in _RUN_ENTRIES))
                for e, why in CONTROL_ENTRIES.items()]
     for path, prot in (entries + [(p, Protected(_READ_AS_ROOT, False)) for p in read_files]
-                       + [(p, Protected(_PRE_DEPLOY, True)) for p in run_files]):
+                       + [(p, Protected(_PRE_DEPLOY, True, True)) for p in run_files]):
         for rel in _project_rels(str(path), base_dir, project_dir):
             protected.setdefault(rel, prot)
     return protected
@@ -177,7 +182,7 @@ def _own_file_hits(rels: set[str], protected: dict[str, Protected]) -> list[str]
 
 def _bind_problems(
     binds: list[tuple[str, str, str, bool]], base_dir: Path, project_dir: Path,
-    protected: dict[str, Protected], *, installed: bool,
+    protected: dict[str, Protected], *, installed: bool, runs_pre_deploy: bool = False,
 ) -> BindProblems:
     """`binds`: (user, what, absolute source, read-write), checked against
     the control files and for nesting inside each other."""
@@ -190,7 +195,8 @@ def _bind_problems(
         hits = _own_file_hits(rels, protected)
         if not hits:
             continue
-        strict = [h for h in hits if not protected[h].tolerated]
+        strict = [h for h in hits if not protected[h].tolerated
+                  or (runs_pre_deploy and protected[h].runs)]
         hit = (strict or hits)[0]
         what = "the project directory" if "." in rels else src
         (problems.tolerated if installed and not strict else problems.refused).append(
@@ -222,6 +228,7 @@ def _bind_problems(
 def own_file_problems(
     doc: dict[str, Any], base_dir: Path, project_dir: Path, read_files: Iterable[Path],
     *, in_place: bool = False, run_files: Iterable[Path] = (), installed: bool = False,
+    runs_pre_deploy: bool = False,
 ) -> BindProblems:
     """Every bind mount that would let a container change what boxmunge
     reads, or redirect another mount. `read_files` are the compose, include,
@@ -235,11 +242,12 @@ def own_file_problems(
 
     `installed`: the release is already installed (a start of it, a
     rollback to it): an entry protected since 0.12 is tolerated, not
-    refused."""
+    refused, unless `runs_pre_deploy` (a rollback runs the hook next) and
+    it is something the hook runs."""
     stand_in = project_dir if in_place else base_dir
     protected = _protected(stand_in, project_dir, read_files, run_files)
     return _bind_problems(service_binds(doc, base_dir), stand_in, project_dir, protected,
-                          installed=installed)
+                          installed=installed, runs_pre_deploy=runs_pre_deploy)
 
 
 def container_bind_problems(

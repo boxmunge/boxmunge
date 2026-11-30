@@ -14,7 +14,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from boxmunge.compose_guard import ComposeRefused, compose_up_checked
+from boxmunge.compose_guard import ComposeRefused, check_start, compose_up_checked
 from boxmunge.compose_validate import ComposeSecurityError, validate_user_compose
 from boxmunge.paths import BoxPaths
 
@@ -82,6 +82,20 @@ def test_installed_release_starts_logs_and_alerts_once(box, svc: dict) -> None:
     assert _log(paths).count("runs a compose file 0.12 refuses") == 3
 
 
+def test_a_start_on_an_earlier_check_logs_it_again(box) -> None:
+    """Restore and resume check once and start on that check (unchanged
+    fast path): each of those starts logs the ERROR too."""
+    paths, project_dir, up, sent = box
+    _compose(project_dir, TOLERATED["backups rw"])
+    _start(paths, record=True)
+    checked = check_start(paths, NAME, component="restore", compose_files=["compose.yml"])
+    assert checked.tolerated
+    compose_up_checked(paths, NAME, component="restore", compose_files=["compose.yml"],
+                       earlier=checked)
+    assert _log(paths).count("runs a compose file 0.12 refuses") == 3
+    assert len(sent) == 1
+
+
 @pytest.mark.parametrize("svc", TOLERATED.values(), ids=TOLERATED.keys())
 def test_deploy_refuses_it(box, svc: dict) -> None:
     paths, project_dir, _, _ = box
@@ -120,3 +134,31 @@ def test_a_tolerated_problem_does_not_hide_an_older_one(box) -> None:
     with pytest.raises(ComposeRefused, match="label"):
         _start(paths, record=True)
     up.assert_not_called()
+
+
+class TestWhenTheHookRunsNext:
+    """A rollback runs pre_deploy: what it runs is strict, backups/ is not."""
+
+    def _validate(self, paths: BoxPaths, project_dir: Path, volumes: list) -> list[str]:
+        (project_dir / "tools").mkdir(exist_ok=True)
+        (project_dir / "tools" / "migrate.py").write_text("print()\n")
+        _compose(project_dir, {"volumes": volumes})
+        kept: list[str] = []
+        validate_user_compose(project_dir / "compose.yml", paths, project_name=NAME,
+                              lenient_values=True, runs_pre_deploy=True,
+                              pre_deploy="python3 tools/migrate.py", tolerated=kept)
+        return kept
+
+    def test_the_pre_deploy_script_is_refused(self, box) -> None:
+        paths, project_dir, _, _ = box
+        with pytest.raises(ComposeSecurityError, match="pre_deploy"):
+            self._validate(paths, project_dir, ["./tools:/t"])
+
+    def test_the_commit_scripts_are_refused(self, box) -> None:
+        paths, project_dir, _, _ = box
+        with pytest.raises(ComposeSecurityError, match="repo/boxmunge-scripts"):
+            self._validate(paths, project_dir, ["./repo/boxmunge-scripts:/s"])
+
+    def test_backups_stays_tolerated(self, box) -> None:
+        paths, project_dir, _, _ = box
+        assert self._validate(paths, project_dir, ["./backups:/b"])

@@ -3,11 +3,16 @@
 
 0.12 refuses a read-write mount of backups/, repo/boxmunge-scripts/ or the
 pre_deploy script, and any security_opt off the allowlist (audit
-2026-11-30). Taking a running site down for them is not warranted: the
-exploit path is closed elsewhere (age reads and writes descriptors only).
-So a start of a release already installed goes ahead; each start logs an
-ERROR naming the problem, and the operator gets one alert per episode. The
-next deploy, stage or validate refuses the compose file until it is fixed.
+2026-11-30). Taking a running site down for them is not warranted: age
+reads and writes only descriptors, and the plaintext of a restore lies
+outside every project, so a writable backups/ steers nothing. So a
+compose start of a release already installed goes ahead (compose_guard,
+also on an earlier check's fast path): each logs an ERROR naming the
+problem, and the operator gets one alert per episode; a start with none
+ends the episode. A `docker start` of existing containers only logs.
+What the pre_deploy hook runs is never tolerated by an operation that runs
+the hook (rollback refuses it), and a deploy, stage, promote or validate
+refuses every one of them until the compose file is fixed.
 """
 from __future__ import annotations
 

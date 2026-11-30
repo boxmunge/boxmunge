@@ -234,6 +234,8 @@ def check_start(
         if checked_start.unchanged(earlier, project_name, project_dir, compose_files):
             if held:
                 raise _refused(paths, project_name, component, held[0] + _REDEPLOY)
+            installed_config_alert.report(paths, project_name, component,
+                                          list(earlier.tolerated))
             return earlier
     tolerated: list[str] = []
     try:
@@ -266,7 +268,7 @@ def check_start(
     # The model's problems name every mount the containers would hold.
     installed_config_alert.report(paths, project_name, component, tolerated)
     return checked_start.issue(project_name, compose_files, model, sources, kinds, read_files,
-                               control, walked=walked)
+                               control, walked=walked, tolerated=tolerated)
 
 
 def check_kept_files(paths: BoxPaths, project_name: str, *, component: str) -> None:
