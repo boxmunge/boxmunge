@@ -289,3 +289,24 @@ class TestUnremovableState:
         err = capsys.readouterr().err
         assert "Permission denied" in err and "project-delete" in err
         assert is_registered(NAME, box) and box.project_dir(NAME).exists()
+
+
+@pytest.mark.skipif(__import__("os").getuid() == 0, reason="root can write a 0555 directory")
+def test_unwritable_supply_chain_locks_refuse_before_the_teardown(box, capsys):
+    """forget_supply_chain takes locks under state/supply-chain/locks: one it
+    cannot make there would fail the delete after the containers are down."""
+    record = box.supply_chain_ledger(NAME)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text("{}")
+    locks = box.supply_chain_govern(NAME).parent
+    locks.mkdir(parents=True, exist_ok=True)
+    locks.chmod(0o555)
+    down = MagicMock()
+    try:
+        assert _delete(box, down) == 1
+    finally:
+        locks.chmod(0o755)
+    down.assert_not_called()
+    err = capsys.readouterr().err
+    assert str(locks) in err and "sudo chown -R deploy:deploy" in err
+    assert record.exists() and is_registered(NAME, box)

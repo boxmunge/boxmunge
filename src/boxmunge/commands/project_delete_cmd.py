@@ -86,11 +86,25 @@ def unremovable_files(paths: BoxPaths, name: str) -> list[str]:
                paths.project_caddy_site(name), paths.project_staging_caddy_site(name),
                paths.project_alerts_dir(name)]
     user = pwd.getpwuid(os.geteuid()).pw_name
-    return [f"{f}: {user} cannot remove it, as its directory {f.parent} is not "
-            f"writable by {user}. As the supervisor, remove it (sudo {_rm(f)} {f}) or give "
-            f"the directory to deploy ({fix_command(f.parent)})"
-            for f in removed
-            if os.path.lexists(f) and not os.access(f.parent, os.W_OK | os.X_OK)]
+    blocked = [f"{f}: {user} cannot remove it, as its directory {f.parent} is not "
+               f"writable by {user}. As the supervisor, remove it (sudo {_rm(f)} {f}) or "
+               f"give the directory to deploy ({fix_command(f.parent)})"
+               for f in removed
+               if os.path.lexists(f) and not os.access(f.parent, os.W_OK | os.X_OK)]
+    if any(os.path.lexists(f) for f in supply_chain_files(paths, name)):
+        # forget_supply_chain removes them under locks it may have to make.
+        locks = _nearest_existing(paths.supply_chain_govern(name).parent)
+        if not os.access(locks, os.W_OK | os.X_OK):
+            blocked.append(f"{locks}: {user} cannot make the supply-chain locks the "
+                           f"removal of {name}'s supply-chain records takes there. As the "
+                           f"supervisor, give the directory to deploy ({fix_command(locks)})")
+    return blocked
+
+
+def _nearest_existing(path: Path) -> Path:
+    while not os.path.lexists(path) and path != path.parent:
+        path = path.parent
+    return path
 
 
 def _rm(path: Path) -> str:
