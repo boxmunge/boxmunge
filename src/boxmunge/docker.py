@@ -344,12 +344,15 @@ def caddy_reload(caddy_compose_dir: Path, lock_dir: Path, *, force: bool = False
                 restored, refused,
             )
         commit_sites(caddy_compose_dir)
-        _run(
-            ["docker", "compose", "exec", "caddy", "caddy", "reload",
-             "--config", "/etc/caddy/Caddyfile", *(["--force"] if force else [])],
-            cwd=caddy_compose_dir,
-            timeout=_CADDY_RELOAD_TIMEOUT,
-        )
+        # Literal argvs: the Caddy compose lint checks every word.
+        if force:
+            _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
+                  "--config", "/etc/caddy/Caddyfile", "--force"],
+                 cwd=caddy_compose_dir, timeout=_CADDY_RELOAD_TIMEOUT)
+        else:
+            _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
+                  "--config", "/etc/caddy/Caddyfile"],
+                 cwd=caddy_compose_dir, timeout=_CADDY_RELOAD_TIMEOUT)
 
 
 def caddy_validate(caddy_compose_dir: Path) -> bool:
