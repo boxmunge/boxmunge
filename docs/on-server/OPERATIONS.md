@@ -370,9 +370,9 @@ now (no pull), and the generated overlay pins the build to exactly that digest (
 context), so the build runs on the base the box records. A base image that has not changed is not
 downloaded again, and the build cache holds. A base image that cannot be read from its registry
 (unreachable, rate-limited, credentials refused, or no such image) fails the deploy before
-anything is built or started. `--no-pull` takes each base's digest from the box's local image
-store (`docker image ls`) instead, and asks the registry only for a base the store does not have
-(a base a pulling build fetched is not put there). A service whose `FROM` names an image only this
+anything is built or started. `--no-pull` builds each base the box's local image store has
+(`docker image ls`) from the store instead, unpinned, and asks the registry only for a base the
+store does not have (a base a pulling build fetched is not put there), which it pins. A service whose `FROM` names an image only this
 box has sets `build: {pull: false}` in `compose.yml`. `promote` checks the registry too: if a base
 image moved between `stage` and `promote`, production gets a base that staging never ran, so stage
 again to test it first. `rollback` builds from the local image store (CVE_POLICY.md, "Base images
@@ -400,7 +400,8 @@ in staging and approves nothing; the `promote` that follows resolves and approve
   box cannot pin is printed as a WARNING and is not recorded (`base not tracked`); the build
   resolves that base itself, with `--pull` in a pulling deploy. That is a `FROM` with a build
   ARG that has no value in the build (`FROM ${BASE}` without a default or a `build.args` value),
-  a remote build context, or a local-only base with no registry digest.
+  a remote build context, or a base built from the local image store (`--no-pull`, a `rollback`,
+  or `build: {pull: false}`): a pin would make the build fetch it from its registry.
 - Every later start of the project (a restart, `resume`, an upgrade) runs those approved digests,
   and refuses an overlay that does not.
 

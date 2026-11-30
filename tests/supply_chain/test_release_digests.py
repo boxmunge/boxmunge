@@ -149,11 +149,18 @@ def test_a_probe_failure_names_no_pull(tmp_path, monkeypatch) -> None:
 
 @pytest.mark.parametrize("how", ["no-pull", "pull-false"])
 def test_build_bases_from_local_with_no_pull(tmp_path, monkeypatch, how) -> None:
+    """A base the local store has is built from it, as --no-pull and
+    build.pull: false promise: a named context would fetch it from its
+    registry (and the containerd store gives even a local-only base a
+    digest no registry serves), so it is not tracked, whatever it records."""
     _store(monkeypatch, {"python:3.13": LocalImage(_d(9), (f"{PY}@{_d(6)}",))})
     svc = _build(tmp_path, "FROM python:3.13\n")
     got = (_resolve(tmp_path, {"web": svc}, pull=False) if how == "no-pull"
            else _resolve(tmp_path, {"web": svc}, local_builds=frozenset({"web"})))
-    assert got.bases == {"web": {"python:3.13": (PY, _d(6))}}
+    assert got.bases == {"web": {}} and got.unpinned_builds == {"web"}
+    (line,) = got.unresolved_bases
+    assert line.startswith("service web: FROM python:3.13 is not tracked")
+    assert "local image store" in line
 
 
 def test_a_no_pull_base_the_store_lacks_is_probed(tmp_path, monkeypatch) -> None:
@@ -164,12 +171,14 @@ def test_a_no_pull_base_the_store_lacks_is_probed(tmp_path, monkeypatch) -> None
     assert got.bases == {"web": {"python:3.13": (PY, _d(7))}}
 
 
-def test_a_local_only_base_is_not_tracked(tmp_path, monkeypatch) -> None:
-    _store(monkeypatch, {"mybase:1": LocalImage(_d(9), ())})
-    got = _resolve(tmp_path, {"web": _build(tmp_path, "FROM mybase:1\n")}, pull=False)
-    assert got.bases == {"web": {}} and got.unpinned_builds == {"web"}
-    (line,) = got.unresolved_bases
-    assert line.startswith("service web: FROM mybase:1 is not tracked") and "built or" in line
+def test_a_no_pull_probe_failure_names_docker_pull(tmp_path, monkeypatch) -> None:
+    _store(monkeypatch, {})
+
+    def probe(ref: str) -> str:
+        raise ProbeError("down")
+    with pytest.raises(DockerError, match="docker pull python:3.13"):
+        _resolve(tmp_path, {"web": _build(tmp_path, "FROM python:3.13\n")}, pull=False,
+                 probe=probe)
 
 
 def test_arg_from_reported_unresolved(tmp_path, monkeypatch) -> None:

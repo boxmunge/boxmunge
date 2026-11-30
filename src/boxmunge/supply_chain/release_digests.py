@@ -14,14 +14,16 @@ records them in the ledger as approved (`how=deploy` or `promote`).
   repository (a `docker load`, a build tagged with a registry name) cannot
   be identified, so the release is refused, naming `docker pull`.
 - A build service's registry bases (supply_chain.build_bases) are resolved
-  before its build: by the registry probe in a pulling build; from the
-  local image store with --no-pull or `build: {pull: false}` (and by the
-  probe when the store lacks the base, as BuildKit would ask the registry
-  then). The overlay pins each as a BuildKit named context, so the build
-  runs on exactly the base the ledger records. A base the box cannot pin
-  (an ARG with no value, a remote context, a local base with no registry
-  digest) is `unresolved_bases`: the deploy warns, and the build resolves
-  that base itself (with --pull in a pulling build).
+  before its build by the registry probe, and the overlay pins each as a
+  BuildKit named context, so the build runs on exactly the base the ledger
+  records. With --no-pull or `build: {pull: false}`, a base the local image
+  store has is built from the store, as before: a named context would make
+  BuildKit fetch it from its registry (which --no-pull is for doing
+  without, and which a local-only base is not in), so it is not tracked. A
+  base the store lacks is probed: the build would ask its registry anyway.
+  A base the box cannot pin (that, an ARG with no value, a remote context)
+  is in `unresolved_bases`: the deploy warns, and the build resolves that
+  base itself (with --pull in a pulling build).
 """
 from __future__ import annotations
 
@@ -207,31 +209,15 @@ def _bases(service: str, build: Any, release: Path, *, pulling: bool, probe: Pro
             found[line.ref] = (name.repository, name.digest)
             written.add((service, line.ref))
             continue
-        if pulling:
-            digest = _probe(service, line.ref, probe, probed)
-        else:
-            digest = _local_base(service, line.ref, name, probe, probed)
-        if digest is None:
-            unresolved.append(f"service {service}: FROM {line.ref} is not tracked: the local "
-                              f"image has no registry digest for {name.repository} (built or "
-                              f"loaded on this box)")
+        if not pulling and docker_containers.local_image(line.ref) is not None:
+            unresolved.append(f"service {service}: FROM {line.ref} is not tracked: the build "
+                              f"takes it from this box's local image store (--no-pull or "
+                              f"build.pull: false), and a BuildKit pin would fetch it from "
+                              f"its registry instead")
             continue
+        digest = _probe(service, line.ref, probe, probed, pulling=pulling)
         found[line.ref] = (name.repository, digest)
     return found
-
-
-def _local_base(service: str, ref: str, name: ImageName, probe: Probe,
-                probed: dict[str, str]) -> str | None:
-    """The digest the local image store records for base `ref`, or None
-    when its image records none for its repository. A base the store lacks
-    is probed: the build asks the registry for it then."""
-    local = docker_containers.local_image(ref)
-    if local is None:
-        return _probe(service, ref, probe, probed, pulling=False)
-    try:
-        return repo_digest_for(name.repository, local.repo_digests)
-    except ValueError as e:
-        raise DeployRefused([f"service {service}: base {ref}: {e}"]) from e
 
 
 _PULLING_ADVICE = ("If the registry is only unreachable for now, run the command again with "
