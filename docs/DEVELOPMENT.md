@@ -37,8 +37,10 @@ src/boxmunge/            server package
                          compose_resolve.py; rules in compose_service_rules.py,
                          compose_mounts.py, compose_isolation.py; capability denylist in
                          capabilities.py; names on the shared proxy network (the merged
-                         model, and across projects) in proxy_names.py. A name from a
-                         manifest or compose file passed to docker follows `--`
+                         model, and across projects) in proxy_names.py; network addressing
+                         in compose_addressing.py. Every service name passed to `docker
+                         compose` (exec, run, up, pull, build, logs) follows `--`; image
+                         references are validated to start with a letter or digit
   caddy.py               generates per-project Caddy site config
   backup.py              age encryption, run inside the system container
   fileutil.py            atomic writes and the advisory locks every mutation uses

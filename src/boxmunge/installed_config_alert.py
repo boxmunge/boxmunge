@@ -6,9 +6,11 @@ pre_deploy script, and any security_opt off the allowlist (audit
 2026-11-30). Taking a running site down for them is not warranted: age
 reads and writes only descriptors, and the plaintext of a restore lies
 outside every project, so a writable backups/ steers nothing. The same
-holds for 0.12's network and logging rules (compose_isolation's
-addressing_problems, the logging rule, proxy_names): a release deployed
-before them keeps running as it ran. So a
+holds for 0.12's network, logging and naming rules that steer no traffic
+(compose_addressing's tolerated ones, the logging rule, proxy_names'
+name clashes): a release deployed before them keeps running as it ran.
+What can put a name on the shared network, or take a host route, is
+refused at every start instead (compose_addressing, proxy_names). So a
 compose start of a release already installed goes ahead (compose_guard,
 also on an earlier check's fast path): each logs an ERROR naming the
 problem, and the operator gets one alert per episode; a start with none

@@ -25,7 +25,7 @@ from boxmunge.bundle import check_bundle_contents, extract_bundle
 from boxmunge.compose_own_files import pre_deploy_command
 from boxmunge.compose_validate import ComposeSecurityError, validate_user_compose
 from boxmunge.identity import check_project_identity
-from boxmunge.log import log_error
+from boxmunge.log import log_error, log_warning
 from boxmunge.manifest import (
     ManifestError, at_current_schema, load_manifest_as_written, validate_manifest,
 )
@@ -196,8 +196,9 @@ def check_release_compose(tree: Path, project_name: str, paths: BoxPaths,
 
     Then the names its routed services would hold on boxmunge-proxy, as
     production (or, `staging`, as the staged copy), against every other
-    compose project on the box (proxy_names): with `lenient_values` (an
-    installed release) a clash is printed and added to `tolerated`.
+    compose project on the box (proxy_names): a name it would take is
+    refused, or with `lenient_values` (an installed release) printed and
+    added to `tolerated`; what it shares or owns is warned about.
 
     User compose is checked against silent-floor-defeating keys before any
     overlay exists: compose's multi-file merge would otherwise let a user
@@ -215,17 +216,17 @@ def check_release_compose(tree: Path, project_name: str, paths: BoxPaths,
         runs_pre_deploy=runs_pre_deploy,
         backup_service=_backup_service(manifest),
     )
-    try:
-        clashes = proxy_names.box_name_problems(paths, project_name, manifest,
-                                                staging=staging)
-    except ManifestError as e:
-        clashes = [str(e)]
-    if clashes and not lenient_values:
-        raise ComposeSecurityError(clashes[0])
-    for clash in clashes:
+    names = proxy_names.box_name_check(paths, project_name, manifest, staging=staging)
+    if names.refused and not lenient_values:
+        raise ComposeSecurityError(names.refused[0])
+    for clash in names.refused:
         print(f"  WARN: {clash} (refused from 0.12 at the next deploy)")
     if tolerated is not None:
-        tolerated += clashes
+        tolerated += names.refused
+    if not lenient_values:  # a start does not repeat them
+        for warning in names.warnings:
+            print(f"  WARN: {warning}")
+            log_warning("compose-validate", warning, paths, project=project_name)
 
 
 def scripts_problems(tree: Path, manifest: dict[str, Any]) -> list[str]:

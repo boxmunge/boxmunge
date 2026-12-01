@@ -208,7 +208,7 @@ class ProjectDetailScreen(Screen):
         cmd = compose_command(self.project_name, compose_files)
         cmd.extend(["logs", "--tail=50", "--follow"])
         if service:
-            cmd.append(service)
+            cmd.extend(["--", service])
 
         try:
             process = await asyncio.create_subprocess_exec(

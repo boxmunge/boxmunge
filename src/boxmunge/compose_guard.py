@@ -67,6 +67,12 @@ class ComposeRefused(DockerError):
     """A start refused because the project's files or mounts fail a check."""
 
 
+class _Unstartable(Exception):
+    """The release as installed may not start: a name it would put on the
+    shared proxy network, or (a `strict` start) anything an installed
+    release is only alerted for."""
+
+
 def _refused(paths: BoxPaths, project_name: str, component: str, reason: str,
              *, tampering: bool = True) -> ComposeRefused:
     message = (f"Refused to start {project_name}: {reason.rstrip('.')}. Nothing was started "
@@ -170,10 +176,16 @@ def check_start(
     paths: BoxPaths, project_name: str, *, component: str,
     compose_files: list[str] | None = None, staging: bool = False, record: bool = False,
     deploying: bool = False, txn: str | None = None, regenerated: bool = False,
-    earlier: CheckedStart | None = None,
+    earlier: CheckedStart | None = None, strict: bool = False,
 ) -> CheckedStart:
     """Re-validate the project and check every bind source it would mount.
     Returns what it checked: the resolved model the start runs.
+
+    The model it resolves (compose.yml with the overlay) may put nothing on
+    boxmunge-proxy but the overlay's routed services and aliases
+    (proxy_names.merged_problems): refused at every start. What an installed
+    release is only alerted for (installed_config_alert) is refused too by a
+    `strict` start: a deploy's or promote's start of the release it installs.
 
     `earlier` is what this operation's own check of the same production
     start returned (resume and restore check before they touch a
@@ -223,6 +235,9 @@ def check_start(
         raise ValueError("`regenerated` renews a record: pass record=True with it")
     if earlier is not None and record:
         raise ValueError("a start on an earlier check records nothing: pass one or the other")
+    if strict and not record:
+        raise ValueError("a `strict` start installs a release, which it records: pass "
+                         "record=True with it")
     project_dir = paths.project_dir(project_name)
     record_path = paths.project_bind_record(project_name)
     _refuse_if_install_open(paths, project_name, component, txn)
@@ -252,9 +267,11 @@ def check_start(
                 raise BindSourceError(problems.refused[0] + _REDEPLOY)
         model = compose_resolve.resolve_deployed_config(
             project_dir, compose_files, project_name, all_profiles=True)
-        # Tolerated like the rest of 0.12's rules: the installed release starts.
-        tolerated += proxy_names.merged_problems(
+        # A name on the shared network has no harmless form: never tolerated.
+        refusals = proxy_names.merged_problems(
             model, proxy_names.holder(project_name, manifest, staging=False))
+        if refusals or (strict and tolerated):
+            raise _Unstartable((refusals or tolerated)[0])
         read_files = [*walked, *compose_resolve.model_env_files(model, project_dir)]
         sources = bind_sources.model_sources(model, project_dir)
         if record:
@@ -269,6 +286,10 @@ def check_start(
             bind_sources.check_sources(project_dir, sources, kinds)
             control = bind_sources.check_control(project_dir, read_files, rec["control"],
                                                  redo=redeploy_command(paths, project_name))
+    except _Unstartable as e:
+        raise _refused(paths, project_name, component,
+                       f"{e} Fix compose.yml, then {redeploy_command(paths, project_name)}",
+                       tampering=False) from e
     except (IntakeError, compose_resolve.ComposeResolveError, BindSourceError, OSError) as e:
         raise _refused(paths, project_name, component, str(e)) from e
     # The model's problems name every mount the containers would hold.
@@ -341,7 +362,7 @@ def compose_up_checked(
     deploying: bool = False, switching: bool = False,
     force_recreate: bool = False, services: list[str] | None = None, start: bool = True,
     txn: str | None = None, regenerated: bool = False,
-    earlier: CheckedStart | None = None,
+    earlier: CheckedStart | None = None, strict: bool = False,
 ) -> None:
     """check_start, then `docker compose up` of the model it resolved
     (`start=False`: create without starting, which still mounts nothing yet
@@ -364,12 +385,12 @@ def compose_up_checked(
     `deploying` (recreate every container, as resume does for stale ones)
     is not a switch. A running container whose
     image the local image store no longer has is recreated
-    (compose_up_steps). Raises ComposeRefused, compose_up_steps.ComposeUpFailed once
-    the up has run, or DockerError before it."""
+    (compose_up_steps). `strict`: see check_start. Raises ComposeRefused,
+    compose_up_steps.ComposeUpFailed once the up has run, or DockerError before it."""
     checked = check_start(paths, project_name, component=component,
                           compose_files=compose_files, staging=staging, record=record,
                           deploying=deploying, txn=txn, regenerated=regenerated,
-                          earlier=earlier)
+                          earlier=earlier, strict=strict)
     if staging:
         target = staging_target(paths, project_name)
         where = {"project_dir": target.cwd, "project_directory": target.project_directory,

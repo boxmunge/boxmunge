@@ -20,13 +20,15 @@ import yaml
 
 from boxmunge import compose_references, compose_resolve
 from boxmunge.compose_images import image_warnings
-from boxmunge.compose_isolation import addressing_problems, isolation_problems
+from boxmunge.compose_addressing import network_problems
+from boxmunge.compose_isolation import isolation_problems
 from boxmunge.compose_mounts import has_named_volume
 from boxmunge.compose_own_files import own_file_problems, pre_deploy_files
 from boxmunge.compose_service_rules import namespace_refusals, pull_policy_problem, service_findings
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
 from boxmunge.project_yaml import home_of, load_project_yaml
+from boxmunge.proxy_names import hostname_problems, routed_services
 from boxmunge.published_ports import declared_ports
 from boxmunge.run_as import compose_user_problems, unmappable_users
 from boxmunge.user_entries import entries_missing_from
@@ -415,7 +417,12 @@ def validate_user_compose(
                             installed=lenient_values, runs_pre_deploy=runs_pre_deploy)
     isolation += own.refused
     kept: list[str] = list(own.tolerated)
-    (kept if lenient_values else isolation).extend(addressing_problems(doc))
+    addressing = network_problems(doc)
+    isolation += addressing.refused
+    (kept if lenient_values else isolation).extend(addressing.tolerated)
+    if isinstance(manifest_services, dict):
+        isolation += hostname_problems(services, routed_services(
+            {"services": manifest_services}))
     if isolation:
         raise ComposeSecurityError(isolation[0] + _profile_note(services, isolation[0]))
     remapped = _remapped(paths)

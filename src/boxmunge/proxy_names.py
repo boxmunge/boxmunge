@@ -6,35 +6,37 @@ external network boxmunge-proxy, where Caddy reaches a service by the
 alias the overlay gives it: `<compose project>-<service>` (the compose
 project is `<project>` for production, `<project>-staging` for staging).
 Compose registers more names there than that alias: the service's own name
-and its containers' names (`<compose project>-<service>-<n>`). Two rules
-keep every alias answering for one service only:
+and its containers' names (`<compose project>-<service>-<n>`), and a
+`hostname:` adds one more. These rules keep every alias answering for one
+service only:
 
 - merged_problems, on the model Compose runs (compose.yml merged with the
   overlay): boxmunge-proxy is its only external network, and only the
   services the overlay routes join it, each with exactly the alias the
-  overlay gave it.
-- name_problems, across the box: no name a compose project holds there is
-  another one's alias, nor another of its own services' (production and
-  staging of one project are two compose projects).
+  overlay gave it and no hostname of its own. Refused at every start: a
+  name on the shared network has no harmless form.
+- name_problems, across the box: a compose project may not take a name
+  that is another one's alias, nor another of its own services' (staging
+  and production of one project are two compose projects). The claimant
+  is refused by deploy, stage, promote and validate (an installed one
+  starts, alerted, installed_config_alert); the alias's owner is warned.
 
 A service's own name is shared by every compose project that routes a
 service of that name (`web`, `api`), staging and production of one project
-included: a routed service reaches its siblings on the project's own
-networks by a name no other project holds there (see PROJECT_CONVENTIONS).
-
-Unlike the hardening rules, these are not relaxed by `security.profile: off`.
-A start of an installed release that breaks one goes ahead, logged and
-alerted (installed_config_alert); deploy, stage, promote and validate
-refuse it.
+included: name_problems warns, and a routed service reaches its siblings
+by their network-qualified name (see PROJECT_CONVENTIONS).
+Unlike the hardening rules, none of this is relaxed by `security.profile: off`.
 """
 from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
+from boxmunge.log import log_warning
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import InvalidProjectName, validate_project_name
 from boxmunge.project_inventory import project_dir_names
@@ -45,6 +47,8 @@ if TYPE_CHECKING:
 
 PROXY_NETWORK = "boxmunge-proxy"
 STAGING_SUFFIX = "-staging"
+_WHY = ("Compose gives each routed service its own name and its containers' names "
+        "on that network")
 
 
 def routed_services(manifest: dict[str, Any]) -> tuple[str, ...]:
@@ -83,55 +87,76 @@ def holder(project: str, manifest: dict[str, Any], *, staging: bool) -> Holder:
     return Holder(label, prefix, routed_services(manifest))
 
 
-def name_problems(mine: Holder, others: list[Holder]) -> list[str]:
-    """Each alias of `mine` some other service holds, and each alias of
-    `others` a service of `mine` holds."""
-    problems: list[str] = []
+class NameCheck(NamedTuple):
+    """`refused`: names a compose project would take from another (or from
+    another service of its own). `warnings`: names it owns that another
+    holds, and service names it shares with another compose project."""
+    refused: list[str]
+    warnings: list[str]
+
+
+def name_problems(mine: Holder, others: list[Holder]) -> NameCheck:
+    """Compare the names `mine` holds on boxmunge-proxy with `others`'. The
+    claimant is refused: the side whose service or container name is the
+    other's alias, or, for equal aliases (two projects whose names overlap),
+    the one checked second. The alias's owner is only warned."""
+    check = NameCheck([], [])
     for svc in mine.services:
         alias = mine.alias(svc)
-        other_svc = mine.holder_of(alias, besides=svc)
-        if other_svc is not None:
-            problems.append(
+        own = mine.holder_of(alias, besides=svc)
+        if own is not None:
+            check.refused.append(
                 f"routed service {svc} is reached as {alias} on {PROXY_NETWORK}, a name "
-                f"routed service {other_svc} of the same project also holds there "
-                f"(Compose gives each service its own name and its containers' names on "
-                f"every network it joins). Rename one of the two services.")
+                f"routed service {own} of the same project also holds there ({_WHY}). "
+                f"Rename one of the two services.")
         for other in others:
             held = other.holder_of(alias)
-            if held is not None:
-                problems.append(
-                    f"routed service {svc} is reached as {alias} on {PROXY_NETWORK}, a "
-                    f"name {other.label}'s routed service {held} also holds there, so "
-                    f"either could answer for it. Rename one of the two services.")
+            if held is not None and other.alias(held) == alias:
+                check.refused.append(
+                    f"routed service {svc} would be reached as {alias} on {PROXY_NETWORK}, "
+                    f"which is already {other.label}'s alias for its service {held}. "
+                    f"Rename the service.")
+            elif held is not None:
+                check.warnings.append(
+                    f"routed service {svc} is reached as {alias} on {PROXY_NETWORK}, a name "
+                    f"{other.label}'s routed service {held} also holds there ({_WHY}), so "
+                    f"either may answer for it until that service is renamed.")
     for other in others:
         for other_svc in other.services:
             alias = other.alias(other_svc)
             held = mine.holder_of(alias)
-            if held is not None:
-                problems.append(
-                    f"routed service {held} holds the name {alias} on {PROXY_NETWORK} "
-                    f"(Compose gives each service its own name and its containers' names "
-                    f"there), which is how {other.label}'s service {other_svc} is reached, "
-                    f"so either could answer for it. Rename the service.")
-    return problems
+            if held is not None and mine.alias(held) != alias:
+                check.refused.append(
+                    f"routed service {held} would hold the name {alias} on {PROXY_NETWORK} "
+                    f"({_WHY}), which is how {other.label}'s service {other_svc} is "
+                    f"reached. Rename the service.")
+        shared = sorted(set(mine.services) & set(other.services))
+        if shared:
+            check.warnings.append(
+                f"routed service(s) {', '.join(shared)} share their names with "
+                f"{other.label}'s on {PROXY_NETWORK}: a routed service calling one of them "
+                f"by that bare name may reach {other.label}'s. Call siblings as "
+                f"<service>.{mine.prefix}_default.")
+    return check
 
 
-def _load(path: Path) -> dict[str, Any] | None:
-    """The manifest at `path`, or None when nothing is there."""
+def _load(paths: BoxPaths, path: Path) -> dict[str, Any] | None:
+    """The manifest at `path`; None when nothing is there, or when it cannot
+    be read: that project's names are then not compared (logged), and no
+    other project is refused for it."""
     try:
         return load_manifest(path)
     except ManifestError as e:
-        if not os.path.lexists(path):
-            return None
-        raise ManifestError(f"cannot read {path} to compare the names its routed "
-                            f"services hold on {PROXY_NETWORK}: {e}") from e
+        if os.path.lexists(path):
+            log_warning("proxy-names", f"the names {path}'s routed services hold on "
+                        f"{PROXY_NETWORK} are not compared: {e}", paths)
+        return None
 
 
 def box_holders(paths: BoxPaths, project: str, *, staging: bool) -> list[Holder]:
     """Every other compose project on the box that routes services:
     production of each deployed project and each staged copy, as their
-    manifests stand, except the environment of `project` being checked.
-    Raises ManifestError for a manifest that exists and cannot be read."""
+    manifests stand, except the environment of `project` being checked."""
     holders: list[Holder] = []
     for name in project_dir_names(paths):
         try:
@@ -139,22 +164,34 @@ def box_holders(paths: BoxPaths, project: str, *, staging: bool) -> list[Holder]
         except InvalidProjectName:
             continue  # not a project's directory (doctor reports it)
         if name != project or staging:
-            manifest = _load(paths.project_manifest(name))
+            manifest = _load(paths, paths.project_manifest(name))
             if manifest is not None:
                 holders.append(holder(name, manifest, staging=False))
         if (name != project or not staging) and has_slot(paths, name):
-            manifest = _load(release_dir(slot_dir(paths, name)) / "manifest.yml")
+            manifest = _load(paths, release_dir(slot_dir(paths, name)) / "manifest.yml")
             if manifest is not None:
                 holders.append(holder(name, manifest, staging=True))
     return [h for h in holders if h.services]
 
 
-def box_name_problems(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
-                      staging: bool) -> list[str]:
+def box_name_check(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
+                   staging: bool) -> NameCheck:
     """name_problems of `project`'s production (or staging) with `manifest`,
     against every other compose project on the box."""
     return name_problems(holder(project, manifest, staging=staging),
                          box_holders(paths, project, staging=staging))
+
+
+def hostname_problems(services: Any, routed: Iterable[str]) -> list[str]:
+    """A routed service's `hostname` is one more name on boxmunge-proxy, any
+    name it likes; only its own service name adds nothing."""
+    services = services if isinstance(services, dict) else {}
+    return [f"service {name}: hostname {svc['hostname']!r} would be one more name the "
+            f"routed service holds on {PROXY_NETWORK}, where it could answer for another "
+            f"service. Remove hostname: (the service is reached by its service name)."
+            for name in sorted(set(routed))
+            if isinstance(svc := services.get(name), dict)
+            and svc.get("hostname") not in (None, name)]
 
 
 def merged_problems(model: dict[str, Any], mine: Holder) -> list[str]:
@@ -192,4 +229,4 @@ def merged_problems(model: dict[str, Any], mine: Holder) -> list[str]:
                     f"service {name} has the aliases {sorted(aliases or ())} on "
                     f"{PROXY_NETWORK} in the model the project runs; boxmunge gives it "
                     f"{mine.alias(name)} alone. Remove the other aliases from compose.yml.")
-    return problems
+    return problems + hostname_problems(services, mine.services)

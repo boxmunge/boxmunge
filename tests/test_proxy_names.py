@@ -39,39 +39,50 @@ def _staging(project: str, *routed: str) -> Holder:
 # --- names across compose projects -----------------------------------------
 
 def test_a_service_named_like_another_projects_alias_is_refused() -> None:
-    problems = name_problems(_prod("x", "shop-web"), [_prod("shop", "web")])
-    assert len(problems) == 1 and "shop-web" in problems[0], problems
+    check = name_problems(_prod("x", "shop-web"), [_prod("shop", "web")])
+    assert len(check.refused) == 1 and "shop-web" in check.refused[0], check
 
 
-def test_the_project_owning_the_alias_is_refused_too() -> None:
-    problems = name_problems(_prod("shop", "web"), [_prod("x", "shop-web")])
-    assert len(problems) == 1 and "project x" in problems[0], problems
+def test_the_project_owning_the_alias_is_only_warned() -> None:
+    check = name_problems(_prod("shop", "web"), [_prod("x", "shop-web")])
+    assert check.refused == []
+    assert any("project x" in w and "shop-web" in w for w in check.warnings), check
+
+
+def test_an_alias_another_project_already_has_is_refused() -> None:
+    # Two projects whose names overlap (registered before that was refused).
+    check = name_problems(_prod("my", "app-web"), [_prod("my-app", "web")])
+    assert len(check.refused) == 1 and "already project my-app's alias" in check.refused[0]
 
 
 def test_a_production_service_cannot_hold_its_staging_copys_alias() -> None:
-    problems = name_problems(_prod("shop", "web", "staging-web"), [_staging("shop", "web")])
-    assert any("shop-staging-web" in p for p in problems), problems
+    check = name_problems(_prod("shop", "web", "staging-web"), [_staging("shop", "web")])
+    assert any("shop-staging-web" in p for p in check.refused), check
 
 
 def test_a_staging_service_cannot_hold_productions_alias() -> None:
-    problems = name_problems(_staging("shop", "shop-web"), [_prod("shop", "web")])
-    assert any("shop-web" in p for p in problems), problems
+    check = name_problems(_staging("shop", "shop-web"), [_prod("shop", "web")])
+    assert any("shop-web" in p for p in check.refused), check
 
 
 def test_a_container_name_holding_an_alias_of_the_same_project_is_refused() -> None:
     # Service web's first container is shop-web-1: service web-1's alias.
-    problems = name_problems(_prod("shop", "web", "web-1"), [])
-    assert len(problems) == 1 and "shop-web-1" in problems[0], problems
+    check = name_problems(_prod("shop", "web", "web-1"), [])
+    assert len(check.refused) == 1 and "shop-web-1" in check.refused[0], check
 
 
-def test_common_service_names_in_different_projects_are_fine() -> None:
-    assert name_problems(_prod("shop", "web", "api"),
-                         [_prod("blog", "web", "api"), _staging("shop", "web", "api")]) == []
+def test_common_service_names_in_different_projects_are_warned_not_refused() -> None:
+    check = name_problems(_prod("shop", "web", "api"),
+                          [_prod("blog", "web", "api"), _staging("shop", "web")])
+    assert check.refused == []
+    assert len(check.warnings) == 2, check
+    assert "api, web" in check.warnings[0] and "project blog" in check.warnings[0]
+    assert "<service>.shop_default" in check.warnings[0]
 
 
 def test_internal_services_hold_no_name_there() -> None:
     mine = holder("x", _manifest("x", "web", internal=("shop-web",)), staging=False)
-    assert name_problems(mine, [_prod("shop", "web")]) == []
+    assert name_problems(mine, [_prod("shop", "web")]).refused == []
 
 
 # --- the box's other projects -------------------------------------------------
@@ -84,9 +95,8 @@ def _deployed(paths: BoxPaths, project: str, manifest: dict) -> None:
 
 def test_deploy_validation_compares_with_every_deployed_project(paths: BoxPaths) -> None:
     _deployed(paths, "shop", _manifest("shop", "web"))
-    problems = proxy_names.box_name_problems(paths, "x", _manifest("x", "shop-web"),
-                                             staging=False)
-    assert problems and "project shop" in problems[0], problems
+    check = proxy_names.box_name_check(paths, "x", _manifest("x", "shop-web"), staging=False)
+    assert check.refused and "project shop" in check.refused[0], check
 
 
 def test_a_staged_copy_is_compared_too(paths: BoxPaths) -> None:
@@ -94,15 +104,31 @@ def test_a_staged_copy_is_compared_too(paths: BoxPaths) -> None:
     slot_release = paths.project_releases("shop") / "staged" / "release"
     slot_release.mkdir(parents=True)
     (slot_release / "manifest.yml").write_text(yaml.safe_dump(_manifest("shop", "web")))
-    problems = proxy_names.box_name_problems(paths, "x", _manifest("x", "shop-staging-web"),
-                                             staging=False)
-    assert problems and "staging copy of shop" in problems[0], problems
+    check = proxy_names.box_name_check(paths, "x", _manifest("x", "shop-staging-web"),
+                                       staging=False)
+    assert check.refused and "staging copy of shop" in check.refused[0], check
 
 
 def test_a_projects_own_production_is_not_compared_with_itself(paths: BoxPaths) -> None:
     _deployed(paths, "shop", _manifest("shop", "web", "api"))
-    assert proxy_names.box_name_problems(paths, "shop", _manifest("shop", "web", "api"),
-                                         staging=False) == []
+    assert proxy_names.box_name_check(paths, "shop", _manifest("shop", "web", "api"),
+                                      staging=False) == ([], [])
+
+
+@pytest.mark.parametrize("damage", ["unparsable", "dangling link"])
+def test_an_unreadable_manifest_elsewhere_refuses_nothing_and_is_logged(
+        paths: BoxPaths, damage: str) -> None:
+    paths.logs.mkdir(parents=True, exist_ok=True)
+    broken = paths.project_dir("broken")
+    broken.mkdir(parents=True)
+    if damage == "unparsable":
+        (broken / "manifest.yml").write_text("services: [unclosed\n")
+    else:
+        (broken / "manifest.yml").symlink_to(broken / "repo" / "manifest.yml")
+    _deployed(paths, "shop", _manifest("shop", "web"))
+    check = proxy_names.box_name_check(paths, "x", _manifest("x", "web"), staging=False)
+    assert check.refused == [] and not any("broken" in w for w in check.warnings), check
+    assert "broken/manifest.yml" in paths.log_file.read_text()
 
 
 def _tree(paths: BoxPaths, project: str, manifest: dict) -> Path:
@@ -170,20 +196,61 @@ def _box(paths: BoxPaths) -> Path:
     return _tree(paths, "shop", _manifest("shop", "web", "side"))
 
 
-def test_an_installed_release_whose_merged_model_breaks_it_starts_alerted(
-        paths: BoxPaths) -> None:
-    """The start resolves compose.yml with the overlay; a name it puts on
-    the proxy network beyond the overlay's is alerted, as 0.12's other
-    rules are for an installed release."""
+def _start(paths: BoxPaths, merged: dict, **kw) -> tuple:
     from boxmunge.compose_guard import compose_up_checked
-    _box(paths)
-    merged = _model(web=_on_proxy("shop-web"), side=_on_proxy("blog-web"))
     sent: list[tuple[str, str]] = []
     with patch("boxmunge.compose_guard.compose_up") as up, \
             patch("boxmunge.compose_resolve.resolve_deployed_config", return_value=merged), \
             patch("boxmunge.notify.send_notification",
                   lambda u, t, title, body, priority=0: sent.append((title, body)) or True):
-        compose_up_checked(paths, "shop", component="upgrade", compose_files=["compose.yml"],
-                           record=True)
-    assert up.call_count == 1
-    assert len(sent) == 1 and "service side joins boxmunge-proxy" in sent[0][1], sent
+        try:
+            compose_up_checked(paths, "shop", component="deploy",
+                               compose_files=["compose.yml"], record=True, **kw)
+        finally:
+            calls = up.call_count
+    return calls, sent
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["installed start", "deploy"])
+def test_a_merged_model_with_an_unrouted_service_on_the_proxy_network_is_refused(
+        paths: BoxPaths, strict: bool) -> None:
+    """The start resolves compose.yml with the overlay; a name it puts on
+    the proxy network beyond the overlay's is refused at every start,
+    including a deploy's: the running containers are left as they are."""
+    from boxmunge.compose_guard import ComposeRefused
+    _box(paths)
+    merged = _model(web=_on_proxy("shop-web"), side=_on_proxy("blog-web"))
+    with pytest.raises(ComposeRefused, match="service side joins boxmunge-proxy"):
+        _start(paths, merged, strict=strict)
+
+
+def test_a_deploy_refuses_what_an_installed_release_is_only_alerted_for(
+        paths: BoxPaths) -> None:
+    from boxmunge.compose_guard import ComposeRefused
+    tree = _box(paths)
+    (tree / "compose.yml").write_text(yaml.safe_dump({"services": {
+        "web": {"image": "nginx:1.27", "logging": {"driver": "syslog"}},
+        "side": {"image": "nginx:1.27"}}}))
+    merged = _model(web=_on_proxy("shop-web"), side={})
+    calls, sent = _start(paths, merged)
+    assert calls == 1 and len(sent) == 1 and "logging.driver" in sent[0][1]
+    with pytest.raises(ComposeRefused, match="logging.driver"):
+        _start(paths, merged, strict=True)
+
+
+def test_a_merged_model_hostname_on_a_routed_service_is_refused() -> None:
+    problems = merged_problems(_model(web={**_on_proxy("shop-web"), "hostname": "blog-web"}),
+                               _prod("shop", "web"))
+    assert len(problems) == 1 and "hostname 'blog-web'" in problems[0], problems
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_release_start_passes_on_whether_it_is_strict(strict: bool) -> None:
+    """Deploy and promote start strictly; a rollback does not."""
+    from boxmunge.commands import deploy
+    with patch.object(deploy, "promote_candidates"), \
+            patch.object(deploy.deploy_storage, "prepare_storage"), \
+            patch.object(deploy, "production_target"), \
+            patch.object(deploy, "compose_up_checked") as up:
+        assert deploy._start("shop", BoxPaths(Path("/nonexistent")), "deploy", None, strict)
+    assert up.call_args.kwargs["strict"] is strict

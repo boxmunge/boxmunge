@@ -12,6 +12,7 @@ cannot slip past a check written for `true`.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -302,16 +303,41 @@ def _check_build(svc: dict[str, Any]) -> list[Finding]:
 # Log drivers that keep the output on the box (or drop it), and the options
 # they may take. Every other driver runs in the Docker daemon (root, the
 # host's network namespace) and sends the container's output where its
-# options say.
+# options say. The rotation is capped: the daemon accepts any max-size.
 _LOG_DRIVERS = frozenset({"json-file", "local", "none"})
-_LOG_OPTIONS = frozenset({"max-size", "max-file", "compress"})
+_LOG_OPTIONS = frozenset({"max-size", "max-file", "compress", "tag", "labels",
+                          "labels-regex", "env", "env-regex", "mode", "max-buffer-size"})
+LOG_MAX_SIZE = "50m"
+_LOG_MAX_SIZE_BYTES = 50 * 1024 * 1024
+LOG_MAX_FILES = 10
+_SIZE_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?) ?([kmgtp]?)i?b?", re.IGNORECASE)
 _LOGGING_ADVICE = (
-    "is not a logging setting boxmunge allows: only the json-file, local and "
-    "none drivers, with max-size, max-file and compress. Other drivers are run by "
-    "the Docker daemon on the host and send the output where their options "
-    "say. Remove it, or ship logs from a service of the project (not relaxed "
-    "by profile: off)"
+    "is not a logging setting boxmunge allows: only the json-file, local and none "
+    f"drivers, with max-size (at most {LOG_MAX_SIZE}), max-file (at most "
+    f"{LOG_MAX_FILES}), compress, tag, labels, labels-regex, env, env-regex, mode and "
+    "max-buffer-size. Other drivers are run by the Docker daemon on the host and send "
+    "the output where their options say. Remove it, or ship logs from a service of "
+    "the project (not relaxed by profile: off)"
 )
+
+
+def _size_bytes(value: Any) -> float | None:
+    """A Docker size (`50m`, `10MB`, `1024`), in bytes: binary units, as the
+    log drivers read it. None for anything else."""
+    match = _SIZE_RE.fullmatch(str(value).strip())
+    if match is None:
+        return None
+    return float(match.group(1)) * 1024 ** "_kmgtp".index(match.group(2).lower() or "_")
+
+
+def _log_option_ok(key: str, value: Any) -> bool:
+    if key == "max-size":
+        size = _size_bytes(value)
+        return size is not None and 0 < size <= _LOG_MAX_SIZE_BYTES
+    if key == "max-file":
+        text = str(value).strip()
+        return text.isascii() and text.isdigit() and 1 <= int(text) <= LOG_MAX_FILES
+    return key in _LOG_OPTIONS
 
 
 def _log_finding(key: str, value: Any) -> Finding:
@@ -335,7 +361,7 @@ def _check_logging(svc: dict[str, Any]) -> list[Finding]:
         hits.append(_log_finding("logging.options", options))
     elif options:
         hits += [_log_finding(f"logging.options.{key}", value)
-                 for key, value in options.items() if key not in _LOG_OPTIONS]
+                 for key, value in options.items() if not _log_option_ok(str(key), value)]
     return hits
 
 
