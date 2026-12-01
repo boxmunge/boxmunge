@@ -115,15 +115,15 @@ def test_a_slot_an_open_promote_needs_is_kept_with_staging_stopped(box, monkeypa
     assert not box.project_staging_caddy_site("demo").exists()
 
 
-def test_the_scan_takes_down_a_staging_copy_carrying_a_known_exploited_cve(box, monkeypatch) -> None:
+def test_the_scan_takes_down_a_staging_copy_carrying_a_known_exploited_finding(box, monkeypatch) -> None:
     _stage(box)
     monkeypatch.setattr(security_staging, "load_manifest", lambda path: {"project": "demo"})
     monkeypatch.setattr(security_staging, "exploited_in_release",
-                        lambda paths, target, manifest: ["CVE-2026-1 in openssl"])
+                        lambda paths, target, manifest: ["finding-1 in openssl"])
     with patch.object(security_staging, "notify") as notify:
         judge_staging(box, "demo")
     assert _gone(box)
-    assert "CVE-2026-1" in notify.call_args.args[2]
+    assert "finding-1" in notify.call_args.args[2]
 
 
 def test_the_scan_leaves_a_clean_staging_copy_up(box, monkeypatch) -> None:

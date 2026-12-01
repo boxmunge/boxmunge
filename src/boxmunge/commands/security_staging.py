@@ -31,7 +31,7 @@ COMPONENT = "cve-scan"
 
 def judge_staging(paths: BoxPaths, project: str) -> None:
     """Scan project's staging copy, if it has one, and take it down when it
-    carries a known-exploited CVE. Caller holds the project lock. A copy
+    carries a known-exploited finding. Caller holds the project lock. A copy
     that cannot be judged is reported, not left unmentioned."""
     if not has_slot(paths, project):
         return
@@ -46,13 +46,13 @@ def judge_staging(paths: BoxPaths, project: str) -> None:
     if not lines:
         return
     detail = "\n".join(lines)
-    log_warning(COMPONENT, f"{project}'s staging copy carries a known-exploited CVE",
+    log_warning(COMPONENT, f"{project}'s staging copy carries a known-exploited finding",
                 paths, project=project, detail={"problems": lines})
     if take_down_with_project(project, paths, component=COMPONENT,
-                              why="its images carry a known-exploited CVE"):
+                              why="its images carry a known-exploited finding"):
         outcome = "It was taken down; stage again once the release is fixed."
     else:
         outcome = f"Taking it down failed; run 'unstage {project}'."
     notify(paths, f"{project}: staging taken down",
-           f"{project}'s staging copy carries a known-exploited CVE.\n{detail}\n{outcome}",
+           f"{project}'s staging copy carries a known-exploited finding.\n{detail}\n{outcome}",
            component=COMPONENT, project=project, priority=1)

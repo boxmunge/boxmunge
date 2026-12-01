@@ -2435,7 +2435,7 @@ A refusal keeps the quarantine and names the exits that work:
   `security unsuppress` it).
 
 A quarantine (and `pause`) takes a running staging copy down with production, and the scan
-judges a running staging copy by its own images, taking it down on a known-exploited CVE.
+judges a running staging copy by its own images, taking it down on a known-exploited finding.
 Staging lifts nothing, so a quarantined project's `stage` is not judged
 against the catalog for a lift; the promote is. (The deploy guard judges
 every release, staging included.)

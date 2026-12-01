@@ -341,11 +341,11 @@ unless staging is protected some other way:
 
 A project with no override and no staging credentials is staged as before, unprotected.
 
-A pause or a CVE quarantine takes the project's staging copy down too (`unstage`'s teardown,
+A pause or a quarantine takes the project's staging copy down too (`unstage`'s teardown,
 production's data untouched): staging runs the same code with the same secrets, so it does not stay
 up beside a project that is down. A stage made while the project is quarantined, to test a fix, is
 scanned before it starts and is left up. The scan also looks at a running staging copy: one whose
-images carry a known-exploited CVE is taken down and alerted, and production is not quarantined for
+images carry a known-exploited finding is taken down and alerted, and production is not quarantined for
 it.
 
 After verifying the staging environment:

@@ -296,7 +296,7 @@ def guard_release(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, An
 
 def exploited_in_release(paths: BoxPaths, target: ReleaseTarget,
                          manifest: dict[str, Any]) -> list[str]:
-    """The lines naming each known-exploited CVE in the images ``target``
+    """The lines naming each known-exploited finding in the images ``target``
     runs, judged against today's lists; empty when there is none. A scan
     that could not cover every image names nothing here (it refuses a
     release, but is no reason to stop one that is running)."""
