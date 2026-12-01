@@ -31,7 +31,7 @@ from pathlib import Path
 
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.paths import BoxPaths
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow_or_none, unlink_nofollow
 
 # Share of the scanned projects one CVE (or the run) may newly quarantine
 # before the breaker trips. Never below 2: one project quarantining alone is
@@ -139,7 +139,7 @@ def write_held(
     """
     path = breaker_path(paths)
     if not held:
-        path.unlink(missing_ok=True)
+        unlink_nofollow(path, missing_ok=True)
         return
     doc = {
         "updated_at": datetime.now(timezone.utc).isoformat(),

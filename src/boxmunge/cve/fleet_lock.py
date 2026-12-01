@@ -10,11 +10,10 @@ TimeoutStartSec (1h): systemd kills a stuck tick and the flock goes with it.
 from __future__ import annotations
 
 import fcntl
-import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
-from boxmunge.fileutil import open_shared_lockfile
+from boxmunge.lock_file import LockFile
 from boxmunge.paths import BoxPaths
 
 
@@ -28,21 +27,13 @@ def fleet_lock(paths: BoxPaths, *, wait: bool = False,
     """Hold the fleet lock for the block. With ``wait`` False, raises
     FleetLockBusy if it is held; with ``wait`` True, calls ``on_wait`` once
     and blocks until it is free."""
-    fd = open_shared_lockfile(paths.cve_fleet_lock)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+    with LockFile(paths.cve_fleet_lock) as lock:
+        if not lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
             if not wait:
                 raise FleetLockBusy(
                     f"another CVE run (the nightly scan or the KEV watch) holds "
-                    f"{paths.cve_fleet_lock}") from None
+                    f"{paths.cve_fleet_lock}")
             if on_wait is not None:
                 on_wait()
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
+            lock.acquire(fcntl.LOCK_EX)
+        yield

@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from boxmunge import deploy_dirs, fs_nofollow
+from boxmunge import deploy_dirs, fs_walk
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def fake_root(monkeypatch) -> list[str]:
     """Run as root with a deploy user nothing here owns. Returns the names
     chowned (directory fchowns record the inode)."""
     ids = (os.getuid() + 4242, os.getgid())
-    for module in (deploy_dirs, fs_nofollow):
+    for module in (deploy_dirs, fs_walk):
         monkeypatch.setattr(module, "running_as_root", lambda: True)
         monkeypatch.setattr(module, "deploy_ids", lambda: ids)
     monkeypatch.setattr(os, "getgrouplist", lambda user, gid: [gid])

@@ -52,6 +52,18 @@ def swap_for_link(name: str):
     return patch(name, side_effect=mkstemp)
 
 
+def swap_temp_for_link():
+    """atomic_write_bytes makes its temp beneath the directory's descriptor;
+    deploy replaces it with a link to SECRET as root hands it over."""
+    from boxmunge import fileutil
+    real = fileutil.fchown_deploy
+
+    def fchown_deploy(fd, what):
+        as_deploy("sh", "-c", f'rm -f "{what}" && ln -s {SECRET} "{what}"')
+        real(fd, what)
+    return patch("boxmunge.fileutil.fchown_deploy", side_effect=fchown_deploy)
+
+
 def scenario(name: str) -> str:
     from boxmunge.paths import BoxPaths
     paths = BoxPaths(ROOT)
@@ -74,7 +86,7 @@ def scenario(name: str) -> str:
             pass
     elif name == "atomic-write-swap":
         from boxmunge.fileutil import atomic_write_text
-        with swap_for_link("boxmunge.fileutil.tempfile.mkstemp"):
+        with swap_temp_for_link():
             atomic_write_text(paths.state / "x.json", "{}", mode=0o644)
     elif name == "dump-temp-swap":
 

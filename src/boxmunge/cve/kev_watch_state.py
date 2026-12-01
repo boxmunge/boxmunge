@@ -81,7 +81,6 @@ def write_watch(paths: BoxPaths, state: WatchState) -> None:
                     for p, f in sorted(state.failing.items())},
     }
     try:
-        paths.kev_watch.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(paths.kev_watch, json.dumps(body, indent=2) + "\n")
     except OSError as e:
         raise StateError(f"cannot write the KEV watch record {paths.kev_watch}: {e}") from e

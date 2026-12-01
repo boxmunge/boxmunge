@@ -8,9 +8,11 @@ bundles.
 from __future__ import annotations
 
 import re
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from boxmunge.fs_nofollow import mkdir_p_deploy
+from boxmunge.fs_tree import rename_nofollow
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -96,14 +98,16 @@ def consume_bundle(bundle_path: Path, project_name: str, paths: BoxPaths) -> Non
     consumed_ts = bundle_timestamp(project_name, bundle_path.name)
     if consumed_ts is None:
         raise SourceError(f"{bundle_path.name} is not an inbox bundle of '{project_name}'")
-    paths.inbox_consumed.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(bundle_path), str(paths.inbox_consumed / bundle_path.name))
+    # inbox/ is deploy's: each move is a rename beneath descriptors that refused
+    # a link, never a copy (a move across filesystems fails, loudly).
+    mkdir_p_deploy(paths.inbox_consumed)
+    rename_nofollow(bundle_path, paths.inbox_consumed / bundle_path.name)
 
     for ts, older in _list_bundles_for_project(project_name, paths):
         if ts >= consumed_ts:
             continue
         try:
-            shutil.move(str(older), str(paths.inbox_consumed / older.name))
+            rename_nofollow(older, paths.inbox_consumed / older.name)
         except FileNotFoundError:
             continue  # already consumed by another process
         log_warning(

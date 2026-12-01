@@ -8,6 +8,7 @@ fails CI noisily.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tarfile
@@ -57,12 +58,21 @@ def _read_version(pyproject: Path = REPO_ROOT / "pyproject.toml") -> str:
         return from_pep440(tomllib.load(f)["project"]["version"])
 
 
+def _make_has_eval() -> bool:
+    """GNU make 4 or later: macOS ships GNU make 3.81, which has no --eval."""
+    if shutil.which("make") is None:
+        return False
+    probe = subprocess.run(["make", "--eval", "x: ; @:", "-f", os.devnull, "x"],
+                           capture_output=True, text=True)
+    return probe.returncode == 0
+
+
 @pytest.mark.parametrize("pep440,semver", [("0.12.0", "0.12.0"), ("0.12.0rc1", "0.12.0-rc.1")])
 def test_the_bundle_is_named_in_semver(tmp_path: Path, pep440: str, semver: str) -> None:
     """A release candidate's pyproject says 0.12.0rc1; the Makefile, the
     installer build and this test all name its bundle boxmunge-0.12.0-rc.1."""
-    if shutil.which("make") is None:
-        pytest.skip("make not available")
+    if not _make_has_eval():
+        pytest.skip("needs GNU make 4 or later (make --eval); this make has none or is older")
     (tmp_path / "src" / "boxmunge").mkdir(parents=True)
     shutil.copy(REPO_ROOT / "src" / "boxmunge" / "release_version.py",
                 tmp_path / "src" / "boxmunge")

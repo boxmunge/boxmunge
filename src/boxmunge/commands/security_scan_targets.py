@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge import docker_containers
 from boxmunge.cve.policy import Disposition, ProjectDecision
 from boxmunge.docker_run import DockerError
@@ -35,7 +36,7 @@ def retire_grace_marker(paths: BoxPaths) -> None:
     for name in _RETIRED_GRACE_FILES:
         path = paths.state / name
         try:
-            path.unlink()
+            unlink_nofollow(path)
         except FileNotFoundError:
             continue
         except OSError as e:

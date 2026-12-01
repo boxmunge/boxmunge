@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from boxmunge import docker_containers
 from boxmunge.docker import tag_image
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import read_text_nofollow
+from boxmunge.fs_nofollow import read_text_nofollow, unlink_nofollow
 from boxmunge.notify import notify
 from boxmunge.redeploy_hint import redeploy_command
 from boxmunge.run_as import SOURCE_COMPOSE, RunAsError, identity, read_users
@@ -84,7 +84,7 @@ def clear(paths: BoxPaths, project: str, services: frozenset[str]) -> None:
     if left:
         atomic_write_text(path, json.dumps({"services": sorted(left)}) + "\n")
     else:
-        path.unlink()
+        unlink_nofollow(path, missing_ok=True)
 
 
 def guard_pull(paths: BoxPaths, project: str, refs: dict[str, str],

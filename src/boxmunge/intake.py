@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import shlex
-import shutil
 import stat
 import sys
 from collections.abc import Iterator
@@ -19,6 +18,8 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from boxmunge.fs_nofollow import mkdir_p_deploy
+from boxmunge.fs_tree import mkdir_nofollow, rmdir_nofollow, rmtree_nofollow
 from boxmunge.bundle import check_bundle_contents, extract_bundle
 from boxmunge.compose_own_files import pre_deploy_command
 from boxmunge.compose_validate import ComposeSecurityError, validate_user_compose
@@ -60,17 +61,17 @@ def incoming_workspace(paths: BoxPaths, project_name: str) -> Iterator[Path]:
     created_project = not project_dir.exists()
     created_releases = not releases.exists()
     incoming = releases / "incoming"
-    if incoming.exists():
-        shutil.rmtree(incoming)
-    incoming.mkdir(parents=True)
+    rmtree_nofollow(incoming, missing_ok=True)
+    mkdir_p_deploy(incoming.parent)
+    mkdir_nofollow(incoming)
     try:
         yield incoming
     finally:
-        shutil.rmtree(incoming)
+        rmtree_nofollow(incoming)
         if created_releases and not any(releases.iterdir()):
-            releases.rmdir()
+            rmdir_nofollow(releases)
         if created_project and not any(project_dir.iterdir()):
-            project_dir.rmdir()
+            rmdir_nofollow(project_dir)
 
 
 def extract_candidate(bundle_path: Path, workspace: Path) -> Path:

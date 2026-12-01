@@ -31,6 +31,8 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from boxmunge.fs_tree import rename_nofollow
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.api.audit_seal import (
     SEAL_FIX, SealError, mark_rotating, open_log, own_and_seal, read_unsupported, scan_archives,
     set_append_only, unmark_rotating,
@@ -158,7 +160,7 @@ def _move(fd: int, active: Path, archive: Path, *, attribute: bool) -> None:
         with _step(1, "clear the attribute on the active log"):
             set_append_only(fd, False, where=active)
     with _step(2, f"move to {archive.name}"):
-        os.rename(active, archive)
+        rename_nofollow(active, archive)
 
 
 def _delete(path: Path, *, attribute: bool) -> None:
@@ -172,4 +174,4 @@ def _delete(path: Path, *, attribute: bool) -> None:
             set_append_only(fd, False, where=path)
         finally:
             os.close(fd)
-    os.unlink(path)
+    unlink_nofollow(path)

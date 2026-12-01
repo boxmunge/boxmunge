@@ -27,7 +27,7 @@ import yaml
 from boxmunge import docker
 from boxmunge.compose_mounts import has_env_substitution, host_path_forms, outside_roots
 from boxmunge.compose_references import ComposeSources, env_file_paths, walk_sources
-from boxmunge.fs_nofollow import open_dir_beneath
+from boxmunge.fs_walk import open_dir_beneath
 from boxmunge.project_yaml import load_project_yaml
 
 

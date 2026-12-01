@@ -298,14 +298,14 @@ def test_a_never_backed_up_project_whose_clock_cannot_start_is_held_and_named(
 
 def test_a_temporary_file_that_cannot_be_removed_is_named_not_called_a_flush_failure(
         paths, project, capsys) -> None:
-    unlink = Path.unlink
+    unlink = backup.unlink_nofollow
 
-    def stuck(self, *a, **k):
-        if self.name.startswith(".encrypt-"):
+    def stuck(path, *a, **k):
+        if path.name.startswith(".encrypt-"):
             raise OSError(1, "Operation not permitted")
-        return unlink(self, *a, **k)
+        return unlink(path, *a, **k)
 
-    with patch.object(backup.Path, "unlink", stuck):
+    with patch.object(backup, "unlink_nofollow", stuck):
         with patch.object(backup_cmd, "execute_dump", _dump_works):
             assert run_backup(P, paths) == 1
     err = capsys.readouterr().err

@@ -16,9 +16,8 @@ from pathlib import Path
 from typing import Any, Iterator, TYPE_CHECKING
 
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import (
-    deploy_ids, open_regular_nofollow, read_text_nofollow, running_as_root,
-)
+from boxmunge.fs_nofollow import open_regular_nofollow, read_text_nofollow
+from boxmunge.fs_walk import deploy_ids, running_as_root
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths

@@ -7,7 +7,6 @@ simple and avoids the Docker SDK dependency.
 
 import fcntl
 import logging
-import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,7 +14,7 @@ from typing import Iterator
 
 from boxmunge.caddy_journal import JournalError, commit_sites, restore_sites
 from boxmunge.docker_run import DockerError, run as _run
-from boxmunge.fileutil import open_shared_lockfile
+from boxmunge.lock_file import LockFile
 from boxmunge.paths import (
     RESERVED_PROJECT_NAMES,
     STAGING_SUFFIX,
@@ -288,20 +287,15 @@ def caddy_config_lock(lock_dir: Path) -> Iterator[None]:
     the boxmunge logger so prolonged contention is visible in operations.
     Happy-path waits stay silent.
     """
-    lock_path = lock_dir / ".caddy.lock"
-    fd = open_shared_lockfile(lock_path)
-    try:
+    with LockFile(lock_dir / ".caddy.lock") as lock:
         start = time.monotonic()
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        lock.acquire(fcntl.LOCK_EX)
         elapsed = time.monotonic() - start
         if elapsed >= _CADDY_LOCK_WAIT_WARN_SECONDS:
             logging.getLogger("boxmunge").warning(
                 "caddy reload waited %.1fs for lock", elapsed,
             )
         yield
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
 
 
 def caddy_reload(caddy_compose_dir: Path, lock_dir: Path, *, force: bool = False) -> None:

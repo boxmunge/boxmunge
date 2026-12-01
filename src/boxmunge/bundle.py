@@ -10,14 +10,23 @@ import errno
 import gzip
 import os
 import posixpath
-import shutil
 import tarfile
+import tempfile
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
+
+from boxmunge.fs_nofollow import NotPlainFileError, mkdir_p_deploy, open_regular_nofollow
+from boxmunge.fs_tree import copytree_nofollow, rmtree_nofollow
+
+
+# Where a bundle is expanded before it is installed: disk-backed (/tmp may be
+# a small tmpfs, Debian 13's default) and root's own sticky directory, in
+# which mkdtemp makes an unpredictable 0700 directory nobody else can touch.
+BUNDLE_SCRATCH = Path("/var/tmp")
 
 
 class BundleError(ValueError):
@@ -274,12 +283,22 @@ class Inspection:
 @contextmanager
 def _open_archive(bundle_path: Path) -> Iterator[tarfile.TarFile]:
     """A bundle's archive, opened the one bounded way (_LimitedStream,
-    _CheckedTarInfo). Whatever gzip or tarfile cannot read, here or in the
-    caller's block, is a BundleError."""
-    if not bundle_path.exists():
-        raise BundleError(f"Bundle not found: {bundle_path}")
+    _CheckedTarInfo), from one no-follow, non-blocking open of a plain
+    regular file (open_regular_nofollow): the bundle sits in a directory
+    deploy can write, so a link or FIFO swapped in for it, or for a
+    directory on the way, is refused, and the caller's whole block reads
+    that one descriptor. Whatever gzip or tarfile cannot read, here or in
+    the caller's block, is a BundleError."""
     try:
-        with gzip.open(bundle_path, "rb") as raw:
+        fd = open_regular_nofollow(bundle_path, os.O_RDONLY)
+    except FileNotFoundError:
+        raise BundleError(f"Bundle not found: {bundle_path}") from None
+    except NotPlainFileError as e:
+        raise BundleError(f"Bundle {bundle_path} is not a plain regular file: {e}") from e
+    except OSError as e:
+        raise BundleError(f"Cannot open bundle {bundle_path}: {e}") from e
+    try:
+        with os.fdopen(fd, "rb") as held, gzip.GzipFile(fileobj=held, mode="rb") as raw:
             limited = _LimitedStream(raw)
             with tarfile.open(fileobj=limited, mode="r:", tarinfo=_CheckedTarInfo) as tar:
                 yield tar
@@ -335,33 +354,57 @@ def inspect_bundle(bundle_path: Path) -> Inspection:
 def extract_bundle(bundle_path: Path, dest: Path) -> Path:
     """Extract a tar.gz bundle into dest and return the project directory.
 
+    tarfile writes by path, and dest is deploy's (a project's .releases),
+    where deploy could swap an entry tarfile is about to make. So the
+    bundle is extracted into root-private scratch (mkdtemp in BUNDLE_SCRATCH:
+    0700, nothing of deploy's on the way), checked there, and then copied
+    into dest through descriptors (fs_tree.copytree_nofollow: every entry
+    made O_EXCL|O_NOFOLLOW beneath its directory's descriptor).
+
     Raises BundleError (a ValueError) for anything unsafe or malformed: a
     corrupt archive, one over the size limits, members outside a single
     top-level directory, special files, or links that resolve outside the
     project.
     """
-    with _open_archive(bundle_path) as tar:
-        found = _inspect(tar)
-        # The "data" filter re-checks links against the real filesystem
-        # as it extracts: defence in depth behind _check_members.
-        try:
-            tar.extractall(path=dest, members=found.members, filter="data")
-        except OSError as e:
-            if e.errno in (errno.ENOSPC, errno.EDQUOT):
-                raise BundleError(
-                    f"Out of disk space while extracting {bundle_path.name} "
-                    f"({e.strerror}). Free some space on the server and retry."
-                ) from e
-            raise
+    if not BUNDLE_SCRATCH.is_dir():
+        raise BundleError(f"{BUNDLE_SCRATCH} is missing, so there is nowhere to expand "
+                          f"{bundle_path.name}. Recreate it as root (install -d -m 1777 "
+                          f"{BUNDLE_SCRATCH}) and retry.")
+    scratch = Path(tempfile.mkdtemp(prefix="boxmunge-bundle-", dir=BUNDLE_SCRATCH))
+    try:
+        with _open_archive(bundle_path) as tar:
+            found = _inspect(tar)
+            # The "data" filter re-checks links against the real filesystem
+            # as it extracts: defence in depth behind _check_members.
+            with _disk_full(bundle_path):
+                tar.extractall(path=scratch, members=found.members, filter="data")
+        extracted = scratch / found.top
+        if extracted.is_symlink() or not extracted.is_dir():
+            raise BundleError(
+                f"Bundle must contain exactly one top-level directory; "
+                f"'{found.top}' is not a directory"
+            )
+        check_extracted_links(extracted)
+        mkdir_p_deploy(dest)
+        with _disk_full(bundle_path):
+            copytree_nofollow(extracted, dest / found.top)
+    finally:
+        rmtree_nofollow(scratch)
+    return dest / found.top
 
-    project = dest / found.top
-    if project.is_symlink() or not project.is_dir():
-        raise BundleError(
-            f"Bundle must contain exactly one top-level directory; "
-            f"'{found.top}' is not a directory"
-        )
-    check_extracted_links(project)
-    return project
+
+@contextmanager
+def _disk_full(bundle_path: Path) -> Iterator[None]:
+    """A full disk (or quota) in the block is a BundleError naming it."""
+    try:
+        yield
+    except OSError as e:
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise BundleError(
+                f"Out of disk space while extracting {bundle_path.name} "
+                f"({e.strerror}). Free some space on the server and retry."
+            ) from e
+        raise
 
 
 # Top-level project entries owned by the box, never by a bundle. Each maps to
@@ -432,7 +475,7 @@ def check_bundle_contents(tree: Path) -> list[str]:
         if reason is None:
             continue
         if name in _PLACEHOLDER_DIRS and is_placeholder(entry):
-            shutil.rmtree(entry)
+            rmtree_nofollow(entry)
             notes.append(f"NOTE: ignoring the bundle's empty placeholder {name}/ "
                          f"(the server's {name}/ is kept)")
             continue

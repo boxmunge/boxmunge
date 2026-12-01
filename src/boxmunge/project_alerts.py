@@ -18,7 +18,7 @@ from boxmunge.fileutil import atomic_write_text
 from boxmunge.log import log_error, log_warning
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow_or_none, unlink_nofollow
 
 ALERT_KINDS = ("manifest-schema", "git-layout", "staged-slot", "production-down",
                "autofix-queue", "autofix-stuck", "autofix-unit", "installed-config")
@@ -70,4 +70,4 @@ def alert_once(
 
 def clear_alert(paths: BoxPaths, project: str, kind: str) -> None:
     """Forget a condition that no longer holds, so a recurrence alerts."""
-    alert_state(paths, project, kind).unlink(missing_ok=True)
+    unlink_nofollow(alert_state(paths, project, kind), missing_ok=True)

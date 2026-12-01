@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import errno
 import json
-import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -212,12 +211,12 @@ def test_the_health_tick_sends_what_is_due_and_one_bad_record_does_not_stop_it(
 
 
 def _no_link_for(project: str):
-    link = os.link
+    link = backup.link_nofollow
 
-    def refusing(src, dst, **k):
+    def refusing(src, dst):
         if f"/{project}/" in str(dst):
             raise PermissionError(errno.EPERM, "Operation not permitted")
-        return link(src, dst, **k)
+        return link(src, dst)
     return refusing
 
 
@@ -225,7 +224,7 @@ def test_a_snapshot_the_filesystem_will_not_name_fails_that_backup_alone(
         paths, project, capsys) -> None:
     backed_up_project(paths, "blog")
     alerts = Alerts()
-    with patch.object(backup.os, "link", _no_link_for(P)):
+    with patch.object(backup, "link_nofollow", _no_link_for(P)):
         assert _nightly(paths, alerts, _dump_works) == 1
         assert list(paths.project_backups(P).iterdir()) == []
         capsys.readouterr()

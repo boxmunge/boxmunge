@@ -11,6 +11,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING, Any
 
+from boxmunge.fs_nofollow import mkdir_p_deploy
 from boxmunge.bind_sources import BindSourceError
 from boxmunge.caddy import generate_staging_caddy_config
 from boxmunge.caddy_journal import write_site
@@ -191,7 +192,7 @@ def bring_up_staging(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
     # next reload of every project.
     staging_conf = paths.project_staging_caddy_site(project)
     try:
-        staging_conf.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_p_deploy(staging_conf.parent)
         with caddy_config_lock(paths.state):
             write_site(paths.caddy, staging_conf,
                        generate_staging_caddy_config(manifest, auth=staging_auth))

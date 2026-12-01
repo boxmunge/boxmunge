@@ -19,7 +19,7 @@ import time
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from boxmunge.commands.argv import parse_args, usage_error
-from boxmunge.fs_nofollow import running_as_root
+from boxmunge.fs_walk import running_as_root
 from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
 from boxmunge.state import StateError
 from boxmunge.terminal_text import escape_controls

@@ -1,4 +1,4 @@
-"""Walks that follow no link at any depth (fs_nofollow.open_dir_beneath,
+"""Walks that follow no link at any depth (fs_walk.open_dir_beneath,
 open_resolved_nofollow). O_NOFOLLOW on a path checks its last component
 only; these walk one component at a time from a directory descriptor."""
 from __future__ import annotations
@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from boxmunge.fs_nofollow import open_dir_beneath, open_resolved_nofollow
+from boxmunge.fs_nofollow import open_resolved_nofollow
+from boxmunge.fs_walk import open_dir_beneath
 
 
 def test_a_real_path_opens(tmp_path: Path) -> None:

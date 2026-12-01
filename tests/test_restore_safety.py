@@ -169,7 +169,7 @@ class TestVerifiedBeforeStop:
         assert box.leftovers() == []
 
     def test_unwritable_scratch_dir_leaves_prod_alone(self, box):
-        with patch("boxmunge.backup.tempfile.mkstemp",
+        with patch("boxmunge.backup.mkstemp_beneath",
                    side_effect=PermissionError(13, "Permission denied")):
             assert _restore(box) == 1
         assert box.events == []

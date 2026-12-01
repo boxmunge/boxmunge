@@ -77,12 +77,12 @@ def test_supply_chain_state_goes_under_its_locks(paths, monkeypatch) -> None:
                  paths.supply_chain_inflight("myapp")):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}\n")
-    real_unlink = type(paths.root).unlink
+    real_unlink = forget.unlink_nofollow
 
-    def unlink(self, missing_ok=False):
-        events.append(f"rm {self.parent.name}/{self.name}")
-        real_unlink(self, missing_ok=missing_ok)
-    monkeypatch.setattr(type(paths.root), "unlink", unlink)
+    def unlink(path, *, missing_ok=False):
+        events.append(f"rm {path.parent.name}/{path.name}")
+        real_unlink(path, missing_ok=missing_ok)
+    monkeypatch.setattr(forget, "unlink_nofollow", unlink)
     forget.forget_supply_chain(paths, "myapp")
     assert events == ["lock myapp.lock", "rm decisions/myapp.json",
                       "lock myapp.ledger.lock", "rm ledger/myapp.json",

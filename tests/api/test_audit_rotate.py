@@ -56,7 +56,7 @@ def test_rotate_adopts_a_file_a_writer_created_mid_rotation(sealed, attr, monkey
 
     def rename_then_writer_creates(src, dst, *a, **k):
         real_rename(src, dst, *a, **k)
-        if str(src) != str(sealed.audit_log):
+        if str(src) != sealed.audit_log.name:   # renamed beneath logs/'s descriptor
             return
         with open(sealed.audit_log, "w") as f:
             f.write('{"outcome":"refused"}\n')
@@ -82,8 +82,9 @@ def test_rotate_keeps_12_archives(sealed, attr, monkeypatch) -> None:
     real_unlink = os.unlink
 
     def unlink(path, *a, **k):
-        if os.path.dirname(path) == str(sealed.logs):
-            assert not attr.append_only(path), f"{path} unlinked while append-only"
+        if os.fstat(k["dir_fd"]).st_ino == sealed.logs.stat().st_ino:
+            full = sealed.logs / path
+            assert not attr.append_only(full), f"{full} unlinked while append-only"
             cleared.append(1)
         real_unlink(path, *a, **k)
 
@@ -220,7 +221,7 @@ def test_health_warns_while_a_rotation_has_the_log_moved_aside(sealed, attr, mon
 
     def rename_then_health(src, dst, *a, **k):
         real_rename(src, dst, *a, **k)
-        if str(src) == str(sealed.audit_log):
+        if str(src) == sealed.audit_log.name:   # renamed beneath logs/'s descriptor
             seen.append(check_audit_log(sealed))
 
     monkeypatch.setattr(audit_rotate.os, "rename", rename_then_health)

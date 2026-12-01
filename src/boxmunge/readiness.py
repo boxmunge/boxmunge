@@ -37,6 +37,7 @@ from boxmunge.compose_version import MIN_COMPOSE_VERSION, UPGRADE_COMMAND, compo
 from boxmunge.deploy_dirs import fix_command
 from boxmunge.deployed_inventory import InventoryError, started_images
 from boxmunge.docker_run import DockerError
+from boxmunge.fs_walk import linked_tree_names
 from boxmunge.log import no_log_file
 from boxmunge.manifest import ManifestError, load_manifest_as_written
 from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
@@ -51,6 +52,7 @@ from boxmunge.version import FALLBACK_VERSION, get_build_version, parse_version_
 
 UPGRADE_FLOOR = "box.upgrade_floor"
 COMPOSE_VERSION = "box.compose_version"
+LINKED_TREE = "box.linked_tree"
 DRY_RUN = "box.dry_run"
 DOCKER = "box.docker"
 VALIDATE = "project.validate"
@@ -122,6 +124,19 @@ def _floor(paths: BoxPaths, installed: str | None) -> list[Finding]:
                    f"as root, write the release this box runs into {record} as X.Y.Z alone "
                    f"(`/opt/boxmunge/env-active/bin/boxmunge-server --version` prints it "
                    f"after the word boxmunge), {_RECHECK}")]
+
+
+def _linked_trees(paths: BoxPaths) -> list[Finding]:
+    """state/ or projects/ as a symlink: this release refuses one there, as
+    the upgrade shim already does, so the box is told before anything
+    changes."""
+    return [_block(LINKED_TREE,
+                   f"{tree} is a symlink (to {os.readlink(tree)}); boxmunge no longer "
+                   f"follows a link there, and the upgrade itself cannot",
+                   f"as root, bind-mount the real directory there instead (replace the link "
+                   f"with an empty directory, add a bind entry for it to /etc/fstab, and "
+                   f"mount it), {_RECHECK}")
+            for tree in (paths.root / name for name in linked_tree_names(paths.root))]
 
 
 def _compose_version() -> list[Finding]:
@@ -306,7 +321,8 @@ def _settled(paths: BoxPaths, name: str) -> ProjectReadiness | None:
 def _evaluate(paths: BoxPaths) -> Readiness:
     installed = _installed(paths)
     box = (_box_rule(UPGRADE_FLOOR, lambda: _floor(paths, installed))
-           + _box_rule(COMPOSE_VERSION, _compose_version))
+           + _box_rule(COMPOSE_VERSION, _compose_version)
+           + _box_rule(LINKED_TREE, lambda: _linked_trees(paths)))
     docker = _Docker()
     try:
         unenterable = _unenterable(paths)

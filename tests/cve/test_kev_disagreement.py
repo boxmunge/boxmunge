@@ -16,7 +16,6 @@ import errno
 import json
 import urllib.error
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from boxmunge import fileutil
 from boxmunge.commands import security_actions, security_kev, security_scan_core
@@ -164,13 +163,13 @@ def test_a_failed_history_write_after_the_cache_leaves_the_last_history(
     paths = BoxPaths(root=tmp_path)
     _cache_from_cisa(paths)
     before = paths.kev_sources.read_text()
-    real_rename = fileutil.durable_rename
+    real_rename = fileutil.os.rename
 
-    def full_disk(tmp: Path, dest: Path) -> None:
-        if dest == paths.kev_sources:
+    def full_disk(src, dst, **kw) -> None:
+        if dst == paths.kev_sources.name:
             raise OSError(errno.ENOSPC, "No space left on device")
-        real_rename(tmp, dest)
-    monkeypatch.setattr(fileutil, "durable_rename", full_disk)
+        real_rename(src, dst, **kw)
+    monkeypatch.setattr(fileutil.os, "rename", full_disk)
     moved_on = (NOW - timedelta(hours=1)).isoformat()
     _serve(monkeypatch, {OWN: _feed(_ids() + NEW, moved_on)})
     result = refresh_from(paths, SOURCES)
@@ -179,7 +178,7 @@ def test_a_failed_history_write_after_the_cache_leaves_the_last_history(
     assert paths.kev_sources.read_text() == before
     assert sorted(p.name for p in paths.kev_sources.parent.iterdir()) == sorted(
         [paths.kev_catalog.name, paths.kev_sources.name])   # no temp left
-    monkeypatch.setattr(fileutil, "durable_rename", real_rename)
+    monkeypatch.setattr(fileutil.os, "rename", real_rename)
     _serve(monkeypatch, {OWN: _feed(_ids(), LAGGED_AT), CISA: _feed(_ids() + NEW, NOW.isoformat())})
     result = refresh_from(paths, SOURCES)
     assert result.source == CISA

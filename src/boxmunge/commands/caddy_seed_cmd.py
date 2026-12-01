@@ -8,7 +8,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from boxmunge.fs_nofollow import running_as_root
+from boxmunge.fs_walk import running_as_root
 from boxmunge.log import log_error, log_operation
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError

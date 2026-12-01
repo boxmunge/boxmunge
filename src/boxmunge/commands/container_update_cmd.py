@@ -21,10 +21,8 @@ from boxmunge.container_update import (
 )
 from boxmunge.container_update_targets import UpdateTarget, build_targets
 from boxmunge.fileutil import LockError, project_lock
-from boxmunge.container_update_dir import (
-    StateDirError, check_run_lock, open_run_lock, open_state_dir,
-)
 from boxmunge.lifecycle import BlockReason, is_blocked
+from boxmunge.lock_file import open_root_lock
 from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.notify import notify
 from boxmunge.pause import pause_incomplete
@@ -273,24 +271,17 @@ def run_container_update(
         log_warning("container-update", refusal, paths)
         return 1
     nightly_until = None if dry_run else window_end()
-    # Step 0: Lock
-    # state/ and the directory are deploy's: both are reached through a
-    # descriptor that refused a link, never by path (container_update_dir).
+    # Step 0: Lock. Only root runs container-update, so its lock is root's
+    # alone, in upgrade-root/: no other user can swap it under the flock.
     try:
-        dir_fd = open_state_dir(paths, create=True)
-        assert dir_fd is not None
-        try:
-            lock_file = os.fdopen(open_run_lock(dir_fd), "w")
-        except BaseException:
-            os.close(dir_fd)
-            raise
+        lock_fd = open_root_lock(paths, paths.container_update_lock)
     except OSError as e:
         print(f"ERROR: container-update cannot take its lock: {e}", file=sys.stderr)
         log_error("container-update", f"Cannot take the run lock: {e}", paths)
         return 1
     try:
         try:
-            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             log_operation("container-update", "Skipped: another container-update is in progress", paths)
             print("Another container-update is in progress, skipping.")
@@ -299,12 +290,6 @@ def run_container_update(
             if nightly_until is not None:
                 nightly_digest(paths, [], (), only=only, until=nightly_until)
             return 0
-        try:
-            check_run_lock(dir_fd, lock_file.fileno(), paths)
-        except StateDirError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            log_error("container-update", str(e), paths)
-            return 1
 
         # Step 1: Probation gate (unless --force)
         if not force and paths.probation.exists():
@@ -329,12 +314,8 @@ def run_container_update(
         return rc
 
     finally:
-        try:
-            fcntl.flock(lock_file, fcntl.LOCK_UN)
-        except OSError:
-            pass
-        lock_file.close()
-        os.close(dir_fd)
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
 
 
 @dataclass

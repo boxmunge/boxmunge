@@ -34,7 +34,9 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_tree import rename_nofollow
+from boxmunge.lock_file import LockFile
+from boxmunge.fs_nofollow import open_regular_nofollow, unlink_nofollow
 
 ARCHIVE_DAYS = 90
 
@@ -80,15 +82,14 @@ def _lock_path(active: Path) -> Path:
     return active.with_name(f".{active.name}.lock")
 
 
-def _open_lock(path: Path) -> int:
-    """Open the rotation lock, readable only by its owner and the deploy group.
+def _share_lock(fd: int, _path: Path) -> None:
+    """The rotation lock is readable only by its owner and the deploy group.
 
     The logs dir and the log itself are world-readable, and flock needs only
     a read-only descriptor, so locking either would let any local user stall
-    every boxmunge write. Not fileutil.open_shared_lockfile: its best-effort
+    every boxmunge write. Not lock_file.share_with_deploy: its best-effort
     chown logs a warning on failure, which would re-enter this handler.
     """
-    fd = open_regular_nofollow(path, os.O_CREAT | os.O_RDWR, 0o660)
     try:
         st = os.fstat(fd)
         try:
@@ -102,7 +103,6 @@ def _open_lock(path: Path) -> int:
     except OSError:
         # Not the owner (deploy opening root's lock): root set it up.
         pass
-    return fd
 
 
 @contextmanager
@@ -113,24 +113,17 @@ def _rotation_locked(active: Path) -> Iterator[None]:
     lock stays held, the entry is reported as lost instead.
     """
     path = _lock_path(active)
-    fd = _open_lock(path)
-    try:
+    with LockFile(path, create_dir=False, setup=_share_lock) as lock:
         deadline = time.monotonic() + _LOCK_WAIT_SECONDS
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"{path} has been held for over {_LOCK_WAIT_SECONDS:.0f}s, so "
-                        f"this log entry was not written; `fuser -v {path}` shows "
-                        "the holder"
-                    ) from None
-                time.sleep(0.01)
+        while not lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"{path} has been held for over {_LOCK_WAIT_SECONDS:.0f}s, so "
+                    f"this log entry was not written; `fuser -v {path}` shows "
+                    "the holder"
+                )
+            time.sleep(0.01)
         yield
-    finally:
-        os.close(fd)
 
 
 def first_entry_day(active: Path) -> date | None:
@@ -161,11 +154,11 @@ def _archive(active: Path, day: date, keep: int) -> None:
         src = os.fdopen(open_regular_nofollow(active, os.O_RDONLY), "rb")
         with src, os.fdopen(open_regular_nofollow(target, os.O_WRONLY | os.O_APPEND), "ab") as dst:
             shutil.copyfileobj(src, dst)
-        os.unlink(active)
+        unlink_nofollow(active)
     else:
-        os.rename(active, target)
+        rename_nofollow(active, target)
     for _, old in _archives(active)[:-keep]:
-        old.unlink()
+        unlink_nofollow(old)
 
 
 class SharedLogFileHandler(logging.handlers.WatchedFileHandler):

@@ -9,10 +9,10 @@ so rollback is the way back.
 """
 from __future__ import annotations
 
-import os
 import sys
 from typing import TYPE_CHECKING
 
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.commands import release_config
 from boxmunge.data_dirs import ReleaseStateError, log_kept, set_aside_announcer
 from boxmunge.docker_run import DockerError
@@ -47,8 +47,7 @@ def _put_code_back(project_name: str, paths: BoxPaths, txn: InstallTxn) -> None:
         for entry in live_code_entries(project_dir):
             _remove(entry)
         live = paths.project_releases(project_name) / "live.json"
-        if os.path.lexists(live):
-            live.unlink()
+        unlink_nofollow(live, missing_ok=True)
         fsync_dir(live.parent)
         fsync_dir(project_dir)
         return

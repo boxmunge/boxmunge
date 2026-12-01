@@ -21,7 +21,7 @@ from boxmunge.compose import load_user_compose, prepare_compose_override, render
 from boxmunge.compose_guard import check_start
 from boxmunge.cve.quarantine import QuarantineError, is_quarantined, read_quarantine_state
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow, unlink_nofollow
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION
 from boxmunge.pause import is_paused, read_paused_state
 from boxmunge.paths import BoxPaths
@@ -82,7 +82,7 @@ def _put_back(kept: dict[Path, bytes | None]) -> None:
             if _unchanged(path, content):
                 continue
             if content is None:
-                path.unlink(missing_ok=True)
+                unlink_nofollow(path, missing_ok=True)
             else:
                 atomic_write_bytes(path, content)
     except OSError as e:

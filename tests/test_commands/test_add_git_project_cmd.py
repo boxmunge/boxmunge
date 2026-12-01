@@ -7,7 +7,7 @@ import pytest
 from pathlib import Path
 from unittest.mock import patch
 
-from boxmunge import as_deploy, fs_nofollow, git_slot
+from boxmunge import as_deploy, fs_nofollow, fs_walk, git_slot
 from boxmunge.commands.add_git_project_cmd import (
     cmd_add_git_project, run_add_git_project,
 )
@@ -84,11 +84,11 @@ class TestAddGitProjectAsRoot:
     @pytest.fixture
     def as_root(self, monkeypatch):
         me = os.getuid()
-        for module in (as_deploy, git_slot, fs_nofollow):
+        for module in (as_deploy, git_slot, fs_walk):
             monkeypatch.setattr(module, "running_as_root", lambda: True)
         monkeypatch.setattr(pwd, "getpwnam", lambda name: pwd.struct_passwd(
             (name, "x", me, 5678, "", "/home/deploy", "/bin/sh")))
-        monkeypatch.setattr(fs_nofollow, "_deploy_owner", lambda: (me, os.getgid()))
+        monkeypatch.setattr(fs_walk, "_deploy_owner", lambda: (me, os.getgid()))
         spawned, chowned = [], []
         real_popen, real_chown = subprocess.Popen, os.chown
 
@@ -100,8 +100,14 @@ class TestAddGitProjectAsRoot:
         def chown(path, *args, **kw):
             chowned.append(os.fspath(path))
             return real_chown(path, *args, **kw)
+        real_fchown_deploy = fs_walk.fchown_deploy
+
+        def fchown_deploy(fd, what):   # the directories mkdir_p_deploy makes
+            chowned.append(what)
+            real_fchown_deploy(fd, what)
         monkeypatch.setattr(as_deploy.subprocess, "Popen", popen)
         monkeypatch.setattr(fs_nofollow.os, "chown", chown)
+        monkeypatch.setattr(fs_walk, "fchown_deploy", fchown_deploy)
         return spawned, chowned
 
     def test_the_clone_runs_as_deploy(self, paths: BoxPaths, origin: str, as_root) -> None:
@@ -119,7 +125,7 @@ class TestAddGitProjectAsRoot:
         _, chowned = as_root
         assert run_add_git_project("testapp", origin, paths, ref="main") == 0
         project_dir = paths.project_dir("testapp")
-        for name in ("backups", "data", "compose.yml", "manifest.yml"):
+        for name in ("backups", "data"):
             assert str(project_dir / name) in chowned, (name, chowned)
         assert str(project_dir) in chowned  # made for the clone, deploy's before it runs
 

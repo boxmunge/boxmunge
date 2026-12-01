@@ -182,11 +182,11 @@ def test_the_cooldown_is_claimed_under_a_box_wide_lock(paths, monkeypatch, reloa
     import fcntl
     import os
     import threading
-    from boxmunge.fileutil import open_shared_lockfile
+    from boxmunge.lock_file import LockFile
     live(paths, "shop", ["example.com"])
     probes(monkeypatch, {"example.com"})
     monkeypatch.setattr(certs_retry, "read_caddy_runtime_log", lambda minutes: "")
-    fd = open_shared_lockfile(paths.certs_retry_lock)
+    fd = LockFile(paths.certs_retry_lock).fd
     fcntl.flock(fd, fcntl.LOCK_EX)
     worker = threading.Thread(target=lambda: _retry(paths))
     worker.start()

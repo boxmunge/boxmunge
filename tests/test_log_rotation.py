@@ -261,7 +261,7 @@ def test_a_held_rotation_lock_loses_the_entry_loudly_instead_of_hanging(
         paths: BoxPaths, capsys) -> None:
     handler = SharedLogFileHandler(paths.log_file)
     handler.setFormatter(_JsonFormatter())
-    os.close(log_rotation._open_lock(paths.logs / ".boxmunge.log.lock"))
+    log_rotation.LockFile(paths.logs / ".boxmunge.log.lock").close()
     holder = _Holder(paths.logs / ".boxmunge.log.lock")
     try:
         with patch.object(log_rotation, "_LOCK_WAIT_SECONDS", 0.5):

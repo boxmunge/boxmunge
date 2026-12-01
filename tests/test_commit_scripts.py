@@ -117,7 +117,7 @@ def test_a_bundle_refresh_never_writes_through_a_planted_link(tmp_path) -> None:
 
 def _someone_else_owns_everything(monkeypatch) -> None:
     """As the deploy user, over a directory Docker made as root."""
-    monkeypatch.setattr("boxmunge.fs_nofollow.running_as_root", lambda: False)
+    monkeypatch.setattr("boxmunge.fs_walk.running_as_root", lambda: False)
     monkeypatch.setattr("boxmunge.fs_nofollow.os.geteuid", lambda: os.getuid() + 4242)
 
 

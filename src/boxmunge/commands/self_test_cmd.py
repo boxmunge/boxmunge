@@ -13,7 +13,6 @@ teardown. Only the canary's name is ever touched.
 """
 
 import json
-import shutil
 import subprocess
 import sys
 import time
@@ -21,6 +20,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from boxmunge.fileutil import atomic_write_text
+from boxmunge.fs_tree import copytree_nofollow, rmtree_nofollow
 from boxmunge.docker_run import docker_env
 from boxmunge.log import log_operation, log_error
 from boxmunge.paths import BoxPaths
@@ -221,7 +222,7 @@ def _teardown_canary(project_dir: Path) -> None:
             cwd=project_dir, check=False, capture_output=True, timeout=60,
             env=docker_env(),
         )
-        shutil.rmtree(project_dir, ignore_errors=True)
+        rmtree_nofollow(project_dir, missing_ok=True)
 
 
 def _reset_canary_state(paths: BoxPaths) -> str | None:
@@ -280,10 +281,9 @@ def run_self_test(paths: BoxPaths, as_json: bool = False) -> int:
     passed = False
     try:
         # Setup: copy canary to project dir
-        if project_dir.exists():
-            shutil.rmtree(project_dir)
-        shutil.copytree(canary_src, project_dir)
-        (project_dir / ".env").write_text(f"CANARY_PORT={CANARY_PORT}\n")
+        rmtree_nofollow(project_dir, missing_ok=True)
+        copytree_nofollow(canary_src, project_dir)
+        atomic_write_text(project_dir / ".env", f"CANARY_PORT={CANARY_PORT}\n", 0o644)
 
         steps = [
             lambda: _step_deploy(report, project_dir),

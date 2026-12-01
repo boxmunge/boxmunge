@@ -16,7 +16,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from boxmunge.data_dirs import ReleaseStateError
-from boxmunge.fileutil import LockError, fsync_dir, project_lock
+from boxmunge.fileutil import LockError, durable_unlink, project_lock
 from boxmunge.log import log_operation
 from boxmunge.release_keep import discard_superseded, rescue_superseded
 from boxmunge.release_txn import close_txn, load_txn, options_text, stale_reason, txn_path
@@ -36,8 +36,7 @@ def drop_locked(project_name: str, paths: BoxPaths) -> int:
     except ReleaseStateError as e:
         rescue_superseded(paths, project_name)
         discard_superseded(paths, project_name)
-        path.unlink()
-        fsync_dir(path.parent)
+        durable_unlink(path)
         print(f"{project_name}: dropped the unreadable install record ({e}).")
         log_operation("deploy", f"Dropped an unreadable install record: {e}", paths,
                       project=project_name)

@@ -22,13 +22,13 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from boxmunge.fs_tree import clear_dir_nofollow, remove_nofollow
 from boxmunge.bundle import (
     BOX_OWNED_ENTRIES, BOXMUNGE_ENTRIES, BundleError, is_placeholder,
 )
@@ -37,11 +37,14 @@ from boxmunge.data_dirs import (
     has_record, holds_data, record_path, save_record,
     refuse_container_owned, start_record, warn_retained,
 )
-from boxmunge.fileutil import atomic_write_text, discard_dir, fsync_dir, sync_entries
+from boxmunge.fileutil import (
+    atomic_write_text, discard_dir, durable_unlink, sync_entries,
+)
 from boxmunge.fs_nofollow import (
-    chmod_nofollow, chown_tree_deploy, clear_dir_nofollow, copy_entry_nofollow, mkdir_p_deploy,
+    chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy,
     open_writable_dir, read_text_nofollow_or_none,
 )
+from boxmunge.fs_walk import open_dir_path
 from boxmunge.staged_release import SLOT, release_dir
 
 if TYPE_CHECKING:
@@ -202,10 +205,7 @@ def _check(tree: Path, dirs: DataDirs) -> None:
 
 def _remove(path: Path) -> None:
     """Remove a file, link or directory without following links."""
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path)
-    elif path.exists() or path.is_symlink():
-        path.unlink()
+    remove_nofollow(path)
 
 
 def _copy_entry(src: Path, dest: Path) -> None:
@@ -214,7 +214,14 @@ def _copy_entry(src: Path, dest: Path) -> None:
     dest must not exist and must have src's name."""
     if src.name != dest.name:
         raise ValueError(f"cannot copy {src} to {dest}: the names differ")
-    with _dir_fd(src.parent) as src_fd, _dir_fd(dest.parent) as dest_fd:
+    with _dir_fd(dest.parent) as dest_fd:
+        copy_entry_into(src, dest_fd)
+
+
+def copy_entry_into(src: Path, dest_fd: int) -> None:
+    """_copy_entry into a directory the caller holds open (and keeps for
+    what it does next), under src's name."""
+    with _dir_fd(src.parent) as src_fd:
         copy_entry_nofollow(src_fd, src.name, dest_fd)
 
 
@@ -229,7 +236,7 @@ def _refresh_dir_in_place(src_dir: Path, dest_dir: Path) -> None:
     with _dir_fd(src_dir) as src_fd, _dir_fd(dest_dir.parent) as parent:
         dest_fd = open_writable_dir(parent, dest_dir.name, dest_dir, dest_dir.parent.name)
         try:
-            clear_dir_nofollow(dest_fd)
+            clear_dir_nofollow(dest_fd, dest_dir)
             for name in sorted(os.listdir(src_fd)):
                 copy_entry_nofollow(src_fd, name, dest_fd)
         finally:
@@ -238,8 +245,9 @@ def _refresh_dir_in_place(src_dir: Path, dest_dir: Path) -> None:
 
 @contextmanager
 def _dir_fd(path: Path) -> Iterator[int]:
-    """A descriptor of the directory ``path``, refusing a link at its name."""
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    """A descriptor of the directory ``path``, reached by open_dir_path: no
+    link deploy could have planted, at its name or on the way, is followed."""
+    fd = open_dir_path(path)
     try:
         yield fd
     finally:
@@ -436,8 +444,7 @@ def discard_previous_release(paths: BoxPaths, project_name: str) -> None:
     _ensure_record(paths.project_dir(project_name))
     meta = _previous_meta(paths, project_name)
     if os.path.lexists(meta):
-        meta.unlink()
-        fsync_dir(meta.parent)
+        durable_unlink(meta)
     discard_dir(previous_dir(paths, project_name))
 
 

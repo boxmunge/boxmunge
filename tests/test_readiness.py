@@ -85,6 +85,17 @@ def test_box_compose_version(box, recorder) -> None:
     assert "apt-get install --only-upgrade docker-compose-plugin" in finding.remedy
 
 
+@pytest.mark.parametrize("tree", ["state", "projects"])
+def test_box_linked_tree(box, tmp_path, tree) -> None:
+    """F09: a link at state/ or projects/ blocks before anything changes."""
+    real = tmp_path / f"real-{tree}"
+    (box.root / tree).rename(real)
+    (box.root / tree).symlink_to(real)
+    finding = _only(evaluate(box), "box.linked_tree")
+    assert finding.severity == "block" and str(box.root / tree) in finding.message
+    assert "bind-mount" in finding.remedy
+
+
 def test_box_dry_run(box) -> None:
     """Whatever fails `upgrade --dry-run` blocks: the check is never laxer."""
     add_project(box, "alpha")

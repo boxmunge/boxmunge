@@ -11,10 +11,11 @@ clean.
 
 import os
 import pwd
-import shutil
 import sys
 from pathlib import Path
 
+from boxmunge.fs_tree import rmdir_nofollow, rmtree_nofollow
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.commands.confirm import confirm
 from boxmunge.built_images import remove_built_images
 from boxmunge import docker_containers
@@ -69,11 +70,12 @@ def remove_project_state(paths: BoxPaths, name: str) -> None:
     the supply-chain ones under their own locks (supply_chain.forget).
     Caller holds the project lock."""
     for state_file in project_state_files(paths, name):
-        state_file.unlink(missing_ok=True)
+        unlink_nofollow(state_file, missing_ok=True)
     forget_supply_chain(paths, name)
-    alerts_dir = paths.project_alerts_dir(name)
-    if alerts_dir.is_dir():
-        alerts_dir.rmdir()  # fails loudly on a record kind ALERT_KINDS lacks
+    try:   # fails loudly on a record kind ALERT_KINDS lacks
+        rmdir_nofollow(paths.project_alerts_dir(name))
+    except FileNotFoundError:
+        pass
 
 
 def unremovable_files(paths: BoxPaths, name: str) -> list[str]:
@@ -207,8 +209,8 @@ def _remove_project_dir(project_name: str, project_dir: Path) -> None:
             empty_under(f"{project_name}-delete", project_dir, path.relative_to(project_dir))
             # Still the container user's, and often 0700: deploy cannot list
             # it, which rmtree would, but may remove it from its own parent.
-            os.rmdir(path)
-    shutil.rmtree(project_dir)
+            rmdir_nofollow(path)
+    rmtree_nofollow(project_dir)
 
 
 def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
@@ -249,8 +251,8 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
     removed_site = False
     for site in (paths.project_caddy_site(project_name),
                  paths.project_staging_caddy_site(project_name)):
-        if site.exists():
-            site.unlink()
+        if os.path.lexists(site):
+            unlink_nofollow(site)
             removed_site = True
     if removed_site:
         try:

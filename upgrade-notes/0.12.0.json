@@ -517,6 +517,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-root-state-no-links",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Root refuses linked directories under state/ and projects/; container-update's lock moves",
+   "change": "Root's timers and commands now reach every file under /opt/boxmunge/state and /opt/boxmunge/projects one directory at a time and never follow a link deploy could have planted. A directory inside state/ or inside a project (projects/<p>/.releases, say) replaced by a link now fails loudly, naming the path: put the real directory back. state and projects themselves may no longer be symlinks either (the upgrade has refused a linked state since 0.11.9), and upgrade-check blocks such a box before anything changes: to keep one on another disk, bind-mount it in place instead. Links made by root above them (/opt/boxmunge itself) keep working.\ncontainer-update's run lock moves from state/container-updates/.lock to upgrade-root/container-update.lock, root's alone; the old file is left unused. Find a running container-update with: sudo lslocks | grep container-update.lock.",
+   "verify": "'ls -ld /opt/boxmunge/state /opt/boxmunge/projects' shows two directories, not links. Once container-update has run after the upgrade, 'sudo ls -l /opt/boxmunge/upgrade-root/container-update.lock' shows a file owned by root.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

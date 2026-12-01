@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Iterator
 
+from boxmunge.fs_tree import rename_nofollow
 from boxmunge.bind_mounts import BindMountError, bind_mounted_dirs
 from boxmunge.bundle import BOX_OWNED_ENTRIES, BOXMUNGE_ENTRIES, is_placeholder
 from boxmunge.fileutil import atomic_write_text
@@ -269,9 +270,9 @@ def _move_contents(entry: Path, dest: Path) -> None:
         # Move the contents, not the directory: a running container's
         # read-only bind mount resolves to the directory's inode.
         for child in sorted(entry.iterdir()):
-            child.rename(dest / child.name)
+            rename_nofollow(child, dest / child.name)
     else:
-        entry.rename(dest / entry.name)
+        rename_nofollow(entry, dest / entry.name)
 
 
 class ContainerOwnedEntryError(ReleaseStateError):

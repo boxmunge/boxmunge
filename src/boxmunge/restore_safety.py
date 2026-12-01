@@ -14,6 +14,7 @@ import tarfile
 import zlib
 from pathlib import Path
 
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.backup import BackupError, BackupKind, backup_filename, encrypt_file
 from boxmunge.backup_dump import execute_dump
 from boxmunge.paths import BoxPaths
@@ -100,5 +101,5 @@ def take_safety_snapshot(
     except (BackupError, FileNotFoundError) as e:
         raise RestoreError(f"pre-restore safety snapshot failed: {e}") from e
     finally:
-        raw.unlink(missing_ok=True)
+        unlink_nofollow(raw, missing_ok=True)
     return out

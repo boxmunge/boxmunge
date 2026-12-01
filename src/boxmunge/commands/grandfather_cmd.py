@@ -28,7 +28,7 @@ from boxmunge.commands.upgrade_steps import (
 from boxmunge.compose_errors import ComposeError
 from boxmunge.compose import prepare_compose_override
 from boxmunge.fileutil import LockError, project_lock
-from boxmunge.fs_nofollow import running_as_root
+from boxmunge.fs_walk import running_as_root
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import BoxPaths

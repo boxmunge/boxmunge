@@ -2310,12 +2310,12 @@ def test_scan_skips_locked_project_and_logs(monkeypatch, tmp_path, capsys) -> No
     other projects."""
     import fcntl
     from boxmunge.commands.security_actions import cmd_security_scan
-    from boxmunge.fileutil import open_shared_lockfile
+    from boxmunge.lock_file import LockFile
     paths = _scan_paths(tmp_path)
     _wire_clean_scan(monkeypatch, paths)
     # Hold the lock externally, simulating a concurrent op.
     lock_path = paths.project_lock_file("demo")
-    fd = open_shared_lockfile(lock_path)
+    fd = LockFile(lock_path).fd
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         rc = cmd_security_scan([], paths)
@@ -2336,7 +2336,7 @@ def test_resume_returns_lock_error_when_held(monkeypatch, tmp_path, capsys) -> N
     import fcntl
     import json as _json
     from boxmunge.commands.security_resume import cmd_security_resume
-    from boxmunge.fileutil import open_shared_lockfile
+    from boxmunge.lock_file import LockFile
     paths = _scan_paths(tmp_path)
     # Mark the project as quarantined first so the resume gets past the
     # is_quarantined guard.
@@ -2354,7 +2354,7 @@ def test_resume_returns_lock_error_when_held(monkeypatch, tmp_path, capsys) -> N
         "boxmunge.commands.security_resume.refresh_db", lambda: None,
     )
     lock_path = paths.project_lock_file("demo")
-    fd = open_shared_lockfile(lock_path)
+    fd = LockFile(lock_path).fd
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         rc = cmd_security_resume(["demo"], paths)
@@ -2377,7 +2377,7 @@ def test_resume_lift_section_holds_project_lock(monkeypatch, tmp_path) -> None:
     import json as _json
     import os as _os
     from boxmunge.commands.security_resume import cmd_security_resume
-    from boxmunge.fileutil import open_shared_lockfile
+    from boxmunge.lock_file import LockFile
     paths = _scan_paths(tmp_path)
     qfile = paths.project_quarantine_state("demo")
     qfile.parent.mkdir(parents=True, exist_ok=True)
@@ -2411,7 +2411,7 @@ def test_resume_lift_section_holds_project_lock(monkeypatch, tmp_path) -> None:
     def assert_lock_held(*args, **kwargs):
         # Try to grab the lock non-blocking — should fail because the
         # caller (cmd_security_resume) is supposed to be holding it.
-        fd = open_shared_lockfile(paths.project_lock_file("demo"))
+        fd = LockFile(paths.project_lock_file("demo")).fd
         try:
             _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
             lock_holds.append("acquired")  # bug if we get here

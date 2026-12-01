@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from boxmunge.fs_nofollow import mkdir_p_deploy
 from boxmunge import built_images, compose_resolve
 from boxmunge.bind_sources import OVERLAY, refresh_control_hash
 from boxmunge.compose_approved import apply_approved
@@ -433,7 +434,7 @@ def prepare_compose_override(
     project_name = manifest["project"]
     project_dir = paths.project_dir(project_name)
     override_path = paths.project_compose_override(project_name)
-    override_path.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_p_deploy(override_path.parent)
 
     user_compose = load_user_compose(project_dir / "compose.yml", project_name)
     content = render_compose_override(paths, manifest, user_compose, users,

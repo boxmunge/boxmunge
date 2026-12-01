@@ -143,12 +143,15 @@ class TestChownForSystemContainer:
     def _chown_calls(self, paths, target, owners):
         from boxmunge import backup
         calls = []
-        def owner(p, **_):
-            return self._stat_with(*owners.get(str(p), (0, 0)))
+        def owner(p, *, dir_fd=None, **_):
+            # The target is stat'd and chowned by name beneath its directory.
+            return self._stat_with(*owners.get(str(target if dir_fd is not None else p),
+                                               (0, 0)))
 
-        def chown(p, u, g, *, follow_symlinks=True):
+        def chown(p, u, g, *, dir_fd=None, follow_symlinks=True):
             assert follow_symlinks is False, "a swapped-in symlink must not be followed"
-            calls.append((str(p), u, g))
+            assert dir_fd is not None, "chowned beneath its directory's descriptor"
+            calls.append((str(target), u, g))
         with patch("boxmunge.backup.os.stat", side_effect=owner), \
              patch("boxmunge.backup.os.lstat", side_effect=owner), \
              patch("boxmunge.backup.os.chown", side_effect=chown):

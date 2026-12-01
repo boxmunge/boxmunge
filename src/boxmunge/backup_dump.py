@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import os
 import subprocess
-import tempfile
 from pathlib import Path
 
 import boxmunge.backup as _backup
+from boxmunge.fs_tree import mkdir_nofollow, mkstemp_beneath
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.backup import BACKUP_CMD_TIMEOUT, BackupError
 from boxmunge.backup_offline import run_offline
 from boxmunge.paths import BoxPaths
@@ -39,11 +40,10 @@ def execute_dump(
     project_dir = paths.project_dir(project_name)
     backups_dir = paths.project_backups(project_name)
     if not backups_dir.exists():
-        backups_dir.mkdir()
+        mkdir_nofollow(backups_dir)
         # Created as root by a root-run backup, it would lock deploy out.
         _backup.chown_for_system_container(backups_dir, paths)
-    fd, raw_path_str = tempfile.mkstemp(dir=backups_dir, prefix=DUMP_PREFIX, suffix=".tar.gz")
-    raw_path = Path(raw_path_str)
+    fd, raw_path = mkstemp_beneath(backups_dir, prefix=DUMP_PREFIX, suffix=".tar.gz")
     handed_off = False
     try:
         # Written and chowned through mkstemp's descriptor, never reopened by
@@ -90,7 +90,7 @@ def execute_dump(
         return raw_path
     finally:
         if not handed_off:
-            raw_path.unlink(missing_ok=True)
+            unlink_nofollow(raw_path, missing_ok=True)
 
 
 def remove_stale_dumps(paths: BoxPaths, project_name: str) -> list[Path]:
@@ -100,5 +100,5 @@ def remove_stale_dumps(paths: BoxPaths, project_name: str) -> list[Path]:
         return []
     stale = sorted(p for p in backups_dir.glob(f"{DUMP_PREFIX}*") if p.is_file())
     for p in stale:
-        p.unlink()
+        unlink_nofollow(p)
     return stale

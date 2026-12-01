@@ -15,10 +15,15 @@ from typing import TYPE_CHECKING
 
 from boxmunge.data_dirs import naming_set_aside, set_aside_announcer
 from boxmunge.fileutil import (
-    atomic_write_text, discard_dir, durable_rename, durable_rename_dir, fsync_dir, sync_tree,
+    atomic_write_text, discard_dir, durable_rename, durable_rename_dir, durable_unlink, fsync_dir, sync_tree,
 )
-from boxmunge.fs_nofollow import chown_tree_deploy, mkdir_p_deploy, read_text_nofollow
-from boxmunge.release import _copy_entry, _ensure_record, live_code_entries, previous_meta_text
+from boxmunge.fs_nofollow import (
+    chown_open_tree_deploy, mkdir_p_deploy, read_text_nofollow, unlink_nofollow,
+)
+from boxmunge.fs_walk import open_dir_path
+from boxmunge.release import (
+    _ensure_record, copy_entry_into, live_code_entries, previous_meta_text,
+)
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -55,9 +60,15 @@ def keep_previous_release_txn(paths: BoxPaths, project: str, txn: InstallTxn,
     project_dir = paths.project_dir(project)
     discard_dir(building)
     mkdir_p_deploy(building)
-    for entry in live_code_entries(project_dir, release_tree):
-        _copy_entry(entry, building / entry.name)
-    chown_tree_deploy(building)  # deploy discards or reinstates it later
+    # One descriptor for the copy and the chown: .releases swapped for a
+    # link meanwhile leads nowhere.
+    dest = open_dir_path(building)
+    try:
+        for entry in live_code_entries(project_dir, release_tree):
+            copy_entry_into(entry, dest)
+        chown_open_tree_deploy(dest, str(building))  # deploy discards or reinstates it later
+    finally:
+        os.close(dest)
     copies = _ensure_record(project_dir, release_tree,
                             set_aside_announcer(paths, project, "deploy"))
     with naming_set_aside(copies):
@@ -81,11 +92,10 @@ def restore_superseded(paths: BoxPaths, project: str, txn: InstallTxn) -> None:
     elif not txn.had_previous:
         discard_dir(prev)  # there was no previous/ before: only the keep made this one
     if os.path.lexists(sup_meta):
-        if os.path.lexists(prev_meta):
-            prev_meta.unlink()
+        unlink_nofollow(prev_meta, missing_ok=True)
         durable_rename(sup_meta, prev_meta)
-    elif txn.previous_before is None and os.path.lexists(prev_meta):
-        prev_meta.unlink()
+    elif txn.previous_before is None:
+        unlink_nofollow(prev_meta, missing_ok=True)
         fsync_dir(prev_meta.parent)
 
 
@@ -104,8 +114,7 @@ def discard_superseded(paths: BoxPaths, project: str) -> None:
     sup_dir, sup_meta = superseded_paths(paths, project)
     discard_dir(sup_dir)
     if os.path.lexists(sup_meta):
-        sup_meta.unlink()
-        fsync_dir(sup_meta.parent)
+        durable_unlink(sup_meta)
 
 
 def ensure_kept_pairing(paths: BoxPaths, project: str, txn: InstallTxn) -> None:

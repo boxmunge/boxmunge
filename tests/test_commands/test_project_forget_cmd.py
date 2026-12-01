@@ -10,7 +10,8 @@ import pytest
 
 from boxmunge.commands import project_forget_cmd
 from boxmunge.commands.project_forget_cmd import cmd_project_forget, run_project_forget
-from boxmunge.fileutil import LockError, open_shared_lockfile, project_lock
+from boxmunge.fileutil import LockError, project_lock
+from boxmunge.lock_file import LockFile
 from boxmunge.project_registry import (
     add_project, forget_advice, is_registered, missing_among, read_registry,
 )
@@ -103,7 +104,7 @@ def _lock_files(paths):
 
 def _try_lock(path) -> int:
     """A new opener's exclusive, non-blocking flock; raises OSError if held."""
-    fd = open_shared_lockfile(path)
+    fd = LockFile(path).fd
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -119,7 +120,7 @@ def test_a_lock_opened_before_forget_and_taken_after_it_still_excludes(tmp_path,
     the same inode, and so be refused."""
     paths = _drifted(tmp_path)
     lock = _lock_files(paths)[which]
-    early = open_shared_lockfile(lock)
+    early = LockFile(lock).fd
     try:
         assert run_project_forget("gone", paths) == 0
         fcntl.flock(early, fcntl.LOCK_EX | fcntl.LOCK_NB)

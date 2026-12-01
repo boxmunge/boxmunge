@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.compose import generate_staging_compose_override, load_user_compose
 from boxmunge.compose_mounts import (
     file_entries, has_env_substitution, path_within, project_rel,
@@ -184,7 +185,7 @@ def precheck_candidate(paths: BoxPaths, project: str, manifest: dict[str, Any],
             f"to production with prod-deploy {project} --ref <the bundle or git "
             f"ref you staged>.")
     check_dir = workspace / "staging-check"
-    check_dir.mkdir()
+    mkdir_nofollow(check_dir)
     user_compose = write_staging_files(paths, project, manifest, tree, check_dir)
     validate_staging_base(paths, project, manifest, check_dir, tree)
     with resolving():

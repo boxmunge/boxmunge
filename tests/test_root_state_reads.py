@@ -17,7 +17,9 @@ read helper in src/ is exercised by a row here or named there."""
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shutil
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,7 +31,7 @@ from unittest.mock import patch
 import pytest
 
 from boxmunge import (
-    bind_mounts, bind_sources, compose_up_steps, data_dirs, fs_nofollow, image_pins,
+    bind_mounts, bind_sources, compose_up_steps, data_dirs, fs_nofollow, fs_walk, image_pins,
     overlay_users, pause, release, release_txn, run_as, staged_release,
     upgrade_state, user_drift,
 )
@@ -78,10 +80,40 @@ def _refused(outcome: Outcome, _paths: BoxPaths) -> bool:
     return outcome[0] == "raised"
 
 
-def _logged_unreadable(outcome: Outcome, paths: BoxPaths, value: Any) -> bool:
+class _Logged(logging.Handler):
+    """Every boxmunge log message of the running test, as emitted. Read
+    from here, not from the shared log file, whose handler drops a write it
+    cannot make under load rather than fail its caller."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+    def has(self, text: str) -> bool:
+        return any(text in m for m in self.messages)
+
+
+_LOGGED = _Logged()
+
+
+@pytest.fixture(autouse=True)
+def _capture_log_messages():
+    _LOGGED.messages.clear()
+    logger = logging.getLogger("boxmunge")
+    logger.addHandler(_LOGGED)
+    try:
+        yield
+    finally:
+        logger.removeHandler(_LOGGED)
+
+
+def _logged_unreadable(outcome: Outcome, _paths: BoxPaths, value: Any) -> bool:
     """An alert throttle: a record it cannot read means "not alerted yet"
     (the alert goes out and the record is rewritten), said in the log."""
-    return outcome == ("value", value) and "unreadable" in paths.log_file.read_text()
+    return outcome == ("value", value) and _LOGGED.has("unreadable")
 
 
 @dataclass(frozen=True)
@@ -365,7 +397,7 @@ READERS = [
            lambda p: _jobs(p).get(JOB_ID)),
     # An unreadable record is kept and logged, never pruned as if it were old.
     Reader("job retention", lambda p: p.jobs_dir / f"{JOB_ID}.json", JOB, _prune_oldest,
-           dangling=lambda o, p: o == ("value", []) and str(p.jobs_dir) in p.log_file.read_text()),
+           dangling=lambda o, p: o == ("value", []) and _LOGGED.has(str(p.jobs_dir))),
     Reader("job events", lambda p: p.jobs_dir / f"{JOB_ID}.events.jsonl", JOB_EVENT,
            lambda p: _jobs(p).events(JOB_ID)),
     Reader("job event log", lambda p: p.jobs_dir / f"{JOB_ID}.events.jsonl", JOB_EVENT,
@@ -583,3 +615,114 @@ def test_a_refused_start_is_recorded_over_a_link(paths, tmp_path) -> None:
     assert not path.is_symlink() and not (tmp_path / "gone.json").exists()
     assert start_alerts.alerted_recently(paths, P, "r", NOW)
 
+
+
+# A link swapped in for a directory on the way (state/health, projects/<p>),
+# not for the name itself. fs_nofollow follows a link only in a directory
+# that only root or the caller's own user can change (_trusted_dir); these
+# tests run as an ordinary user, whose own tmp directories that rule
+# trusts, so `as_root` holds them to root's rule: only uid 0's.
+
+@pytest.fixture
+def as_root(monkeypatch) -> None:
+    monkeypatch.setattr(fs_walk, "_trusted_dir",
+                        lambda st: st.st_uid == 0 and not st.st_mode & 0o022)
+
+
+def _swap_top_dir(paths: BoxPaths, path: Path, tmp_path: Path) -> bool:
+    """Move the directory below state/ or projects/ that holds ``path`` out
+    of the tree and leave a link to it in its place, as deploy can. False
+    for a file directly in state/ (its directory is in root's /opt/boxmunge)."""
+    rel = path.relative_to(paths.root).parts
+    if len(rel) < 3:
+        return False
+    top = paths.root / rel[0] / rel[1]
+    moved = tmp_path / "moved"
+    os.replace(top, moved)
+    top.symlink_to(moved)
+    return True
+
+
+def _link(directory: Path, outside: Path) -> None:
+    """Put a link to ``outside`` where ``directory`` is (or would be)."""
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    if directory.is_dir() and not directory.is_symlink():
+        shutil.rmtree(directory)
+    directory.symlink_to(outside)
+
+
+def test_a_link_for_a_directory_on_the_way_is_not_read_through(
+        paths, tmp_path, reader, as_root) -> None:
+    path = reader.path(paths)
+    _write(path, reader.record)
+    baseline = _outcome(lambda: reader.read(paths))
+    if not _swap_top_dir(paths, path, tmp_path):
+        pytest.skip("a file directly in state/")
+    assert _outcome(lambda: reader.read(paths)) != baseline
+
+
+@pytest.mark.parametrize("name", ["health", "deploy", "scans", "kev", "cve", "start-refused",
+                                  "project-alerts", "secrets-locks", "backup",
+                                  "container-updates", "supply-chain", "autofix"])
+def test_no_write_goes_through_a_linked_state_directory(paths, tmp_path, as_root, name) -> None:
+    """atomic_write_text into each deploy-writable state/ directory: one
+    swapped for a link is refused, and nothing is made where it points."""
+    from boxmunge.fileutil import atomic_write_text
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _link(paths.state / name, outside)
+    for target in (paths.state / name / "x.json", paths.state / name / "sub" / "x.json"):
+        with pytest.raises(OSError):
+            atomic_write_text(target, "{}")
+    assert list(outside.iterdir()) == []
+
+
+def test_a_root_writer_of_state_refuses_a_linked_directory(paths, tmp_path, as_root) -> None:
+    from boxmunge.state import write_state
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _link(paths.deploy_state, outside)
+    with pytest.raises(OSError):
+        write_state(paths.project_deploy_state(P), {"current_ref": "v1"})
+    assert list(outside.iterdir()) == []
+
+
+def test_an_unlink_does_not_go_through_a_linked_directory(paths, tmp_path, as_root) -> None:
+    """Clearing an alert throttle, a quarantine or a pause removes a name in
+    state/; with its directory swapped for a link, the file it points at stays."""
+    from boxmunge.project_alerts import clear_alert
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    kept = [outside / "production-down", paths.project_quarantine_state(P),
+            paths.project_paused_state(P)]
+    kept = [outside / f.name for f in kept]
+    for f in kept:
+        f.write_text("keep")
+    _link(paths.state / "project-alerts" / P, outside)
+    _link(paths.deploy_state, outside)
+    for clear in (lambda: clear_alert(paths, P, "production-down"),
+                  lambda: quarantine.clear_quarantine_state(P, paths),
+                  lambda: pause.clear_paused_state(P, paths)):
+        with pytest.raises(OSError):
+            clear()
+    assert all(f.read_text() == "keep" for f in kept)
+
+
+def test_mkdir_p_deploy_does_not_go_through_a_link(paths, tmp_path, as_root) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _link(paths.state / "kev", outside)
+    with pytest.raises(OSError):
+        fs_nofollow.mkdir_p_deploy(paths.state / "kev" / "made")
+    assert list(outside.iterdir()) == []
+
+
+def test_a_link_in_a_directory_only_this_user_can_change_is_followed(paths, tmp_path) -> None:
+    """Without `as_root`, the caller's own directories are trusted: a link
+    its own user made (the deploy shell's, in its own tree) is followed."""
+    from boxmunge.fileutil import atomic_write_text
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _link(paths.health_state, outside)
+    atomic_write_text(paths.state / "health" / "x.json", "{}")
+    assert (outside / "x.json").read_text() == "{}"

@@ -50,8 +50,13 @@ class _Recorder:
         self.events: list[tuple[str, str]] = []
         self._dirs = {"queue": paths.jobs_queue, "jobs": paths.jobs_dir}
 
-    def _where(self, path) -> str:
+    def _where(self, path, dir_fd: int | None = None) -> str:
         path = Path(path)
+        if dir_fd is not None:   # a name beneath a directory's descriptor
+            where = self._dir_name(dir_fd)
+            if where in ("queue/", "jobs/"):
+                return f"{where}{'tmp' if path.name.endswith('.tmp') else path.name}"
+            return str(path)
         for name, directory in self._dirs.items():
             if path.parent == directory:
                 return f"{name}/{'tmp' if path.name.endswith('.tmp') else path.name}"
@@ -73,16 +78,16 @@ class _Recorder:
             self.events.append(("fsync", self._dir_name(fd)))
             real["fsync"](fd)
 
-        def link(src, dst):
-            self.events.append(("link", self._where(dst)))
-            real["link"](src, dst)
+        def link(src, dst, **kw):
+            self.events.append(("link", self._where(dst, kw.get("dst_dir_fd"))))
+            real["link"](src, dst, **kw)
 
-        def rename(src, dst):
-            self.events.append(("rename", self._where(dst)))
-            real["rename"](src, dst)
+        def rename(src, dst, **kw):
+            self.events.append(("rename", self._where(dst, kw.get("dst_dir_fd"))))
+            real["rename"](src, dst, **kw)
 
         def unlink(path, *args, **kwargs):
-            self.events.append(("unlink", self._where(path)))
+            self.events.append(("unlink", self._where(path, kwargs.get("dir_fd"))))
             real["unlink"](path, *args, **kwargs)
 
         self._patches = [patch.object(os, "fsync", fsync), patch.object(os, "link", link),
@@ -171,7 +176,7 @@ def test_publish_whose_link_cannot_be_withdrawn_says_the_job_is_queued(paths) ->
     real_unlink = os.unlink
 
     def unlink(path, *args, **kwargs):
-        if Path(path) == _queued(paths):
+        if Path(path).name == _queued(paths).name:   # beneath queue/'s descriptor
             raise OSError(30, "Read-only file system")
         real_unlink(path, *args, **kwargs)
 

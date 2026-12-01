@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.fileutil import atomic_write_text, fsync_dir
-from boxmunge.fs_nofollow import read_bytes_nofollow, read_text_nofollow
+from boxmunge.fs_nofollow import read_bytes_nofollow, read_text_nofollow, unlink_nofollow
 from boxmunge.git_slot import GitRefError, head_sha, is_full_sha
 from boxmunge.release import live_meta_text
 from boxmunge.release_keep import discard_superseded, kept_previous_text, superseded_paths
@@ -239,8 +239,7 @@ def close_txn(paths: BoxPaths, project: str, txn: InstallTxn) -> None:
     """The install is over: drop the superseded previous release and the record."""
     discard_superseded(paths, project)
     path = txn_path(paths, project)
-    if os.path.lexists(path):
-        path.unlink()
+    unlink_nofollow(path, missing_ok=True)
     fsync_dir(path.parent)
 
 

@@ -29,6 +29,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from boxmunge.fs_tree import rmdir_nofollow
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.bundle import BOX_OWNED_ENTRIES
 from boxmunge.compose_mounts import bind_entries, project_rel
 from boxmunge.data_dirs import ReleaseStateError, holds_data
@@ -128,9 +130,9 @@ def _remove(project_name: str, path: Path) -> None:
             occupied = True  # a copy of production data, owned by a container user
         if occupied:
             empty_dir(f"{staging_compose_project(project_name)}-cleanup", path)
-        path.rmdir()
-    elif os.path.lexists(path):
-        path.unlink()
+        rmdir_nofollow(path)
+    else:
+        unlink_nofollow(path, missing_ok=True)
 
 
 def remove_retired_staging_data(paths: BoxPaths, project_name: str,

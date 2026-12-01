@@ -31,6 +31,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.state import StateError
 
@@ -186,8 +187,8 @@ def remove_site(caddy_dir: Path, site_path: Path) -> None:
     cannot make Caddy's config invalid, so nothing needs journaling.
     """
     site, entry = _entry_site(caddy_dir, site_path)
-    site.unlink(missing_ok=True)
-    entry.unlink(missing_ok=True)
+    unlink_nofollow(site, missing_ok=True)
+    unlink_nofollow(entry, missing_ok=True)
 
 
 def restore_sites(caddy_dir: Path) -> list[str]:
@@ -213,11 +214,11 @@ def restore_sites(caddy_dir: Path) -> list[str]:
             continue
         if current == record["written"]:
             if record["previous"] is None:
-                site.unlink(missing_ok=True)
+                unlink_nofollow(site, missing_ok=True)
             else:
                 atomic_write_text(site, record["previous"], mode=SITE_MODE)
             restored.append(site.name)
-        entry.unlink()
+        unlink_nofollow(entry)
     if refused:
         raise JournalError("\n".join(refused), restored)
     return restored
@@ -229,4 +230,4 @@ def commit_sites(caddy_dir: Path) -> None:
     if not journal.exists():
         return
     for entry in journal.glob(f"*{_ENTRY_SUFFIX}"):
-        entry.unlink()
+        unlink_nofollow(entry)

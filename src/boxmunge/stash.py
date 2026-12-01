@@ -12,6 +12,7 @@ import io
 import json
 import os
 import pwd
+import stat
 import tarfile
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
@@ -20,7 +21,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_tree import mkdir_nofollow
+from boxmunge.fs_nofollow import (
+    READ_LIMIT_BYTES, NotPlainFileError, mkdir_p_deploy, open_regular_nofollow,
+    unlink_nofollow,
+)
 from boxmunge.git_layout import LINKED_FILES, links_into_repo
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
@@ -66,7 +71,10 @@ def _git_link(path: Path) -> bool:
 
 
 def _stash_set(paths: BoxPaths) -> list[tuple[Path, str]]:
-    """(path, arcname) of every file to stash, all regular files.
+    """(path, arcname) of every file to stash, all regular files: root's
+    config/ files first, then the deploy-writable ones (state/deploy,
+    projects/), each kept under its own arcname prefix (config/ is restored
+    root-owned, the rest deploy's). Only names: _add opens each.
 
     Raises StashError, before anything is written, naming every other
     symlink: a stash holds only file contents, so a rollback could not put
@@ -144,21 +152,25 @@ def create_stash(paths: BoxPaths) -> CreatedStash:
             f"remove it as root (sudo rm -- '{archive_path}'), then retry. "
             f"Nothing has been changed.") from None
     raw = os.fdopen(fd, "w+b")
-    with raw:
-        os.fchmod(raw.fileno(), 0o600)
-        with tarfile.open(fileobj=raw, mode="w:gz") as tar:
-            for path, arcname in members:
-                tar.add(path, arcname=arcname)
+    try:
+        with raw:
+            os.fchmod(raw.fileno(), 0o600)
+            with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+                for path, arcname in members:
+                    _add(tar, path, arcname)
 
-            # Schema-version marker — must be last so partial archives lack it
-            # and are refused by restore_stash.
-            meta_bytes = json.dumps(_meta_payload(paths), indent=2).encode()
-            meta_info = tarfile.TarInfo(name=META_FILENAME)
-            meta_info.size = len(meta_bytes)
-            tar.addfile(meta_info, io.BytesIO(meta_bytes))
-        raw.seek(0)
-        digest = hashlib.file_digest(raw, "sha256")
-        size = raw.tell()
+                # Schema-version marker — must be last so partial archives lack it
+                # and are refused by restore_stash.
+                meta_bytes = json.dumps(_meta_payload(paths), indent=2).encode()
+                meta_info = tarfile.TarInfo(name=META_FILENAME)
+                meta_info.size = len(meta_bytes)
+                tar.addfile(meta_info, io.BytesIO(meta_bytes))
+            raw.seek(0)
+            digest = hashlib.file_digest(raw, "sha256")
+            size = raw.tell()
+    except BaseException:
+        unlink_nofollow(archive_path, missing_ok=True)   # a partial archive is no stash
+        raise
 
     log_operation(
         "stash",
@@ -167,6 +179,34 @@ def create_stash(paths: BoxPaths) -> CreatedStash:
         detail={"format_version": STASH_FORMAT_VERSION},
     )
     return CreatedStash(archive_path, size, digest.hexdigest())
+
+
+def _add(tar: tarfile.TarFile, path: Path, arcname: str) -> None:
+    """Add one input from a single no-follow, non-blocking open of a plain
+    regular file (its directory reached by open_dir_path): a link, FIFO or
+    hard link swapped in since _stash_set, or a link for a directory on the
+    way, is refused. Metadata comes from that descriptor and the bytes from
+    it, bounded by READ_LIMIT_BYTES; a file past that, or one whose size
+    changes while it is read, fails the stash loudly. Raises StashError."""
+    try:
+        fd = open_regular_nofollow(path, os.O_RDONLY)
+    except (NotPlainFileError, OSError) as e:
+        raise StashError(f"Cannot stash {path}: {e}. Nothing has been changed.") from e
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if st.st_size > READ_LIMIT_BYTES:
+            raise StashError(f"Cannot stash {path}: it is {st.st_size} bytes, over the "
+                             f"{READ_LIMIT_BYTES}-byte limit for a stashed file. Nothing "
+                             f"has been changed.")
+        data = f.read(READ_LIMIT_BYTES + 1)
+    if len(data) != st.st_size:
+        raise StashError(f"Cannot stash {path}: its size changed while it was read "
+                         f"({st.st_size} bytes, then {len(data)}). Retry once nothing is "
+                         f"writing it. Nothing has been changed.")
+    info = tarfile.TarInfo(arcname)
+    info.size, info.mtime, info.mode = st.st_size, int(st.st_mtime), stat.S_IMODE(st.st_mode)
+    info.uid, info.gid = st.st_uid, st.st_gid
+    tar.addfile(info, io.BytesIO(data))
 
 
 def list_stashes(paths: BoxPaths) -> list[Path]:
@@ -185,7 +225,7 @@ def prune_stashes(paths: BoxPaths, keep: int = 3) -> list[Path]:
     stashes = list_stashes(paths)
     to_prune = stashes[keep:]
     for stash in to_prune:
-        stash.unlink()
+        unlink_nofollow(stash)
     return to_prune
 
 
@@ -307,6 +347,20 @@ def _open_archive(archive: Path) -> BinaryIO:
     return os.fdopen(fd, "rb")
 
 
+def _mkdirs_root_owned(top: Path):
+    """mkdir -p below ``top`` (root's config/), each directory made beneath
+    its parent's descriptor and left root's, as config/ is."""
+    def make(path: Path) -> None:
+        here = top
+        for part in path.relative_to(top).parts:
+            here = here / part
+            try:
+                mkdir_nofollow(here)
+            except FileExistsError:
+                pass
+    return make
+
+
 def restore_stash(paths: BoxPaths, archive: Path | None = None) -> Path:
     """Restore platform state from a stash archive.
 
@@ -323,10 +377,6 @@ def restore_stash(paths: BoxPaths, archive: Path | None = None) -> Path:
             raise FileNotFoundError("No stashes available to restore")
         archive = stashes[0]
 
-    config_root = paths.config.resolve()
-    deploy_root = paths.deploy_state.resolve()
-    projects_root = paths.projects.resolve()
-
     with _open_archive(archive) as raw, tarfile.open(fileobj=raw, mode="r:gz") as tar:
         _validate(tar, archive)
 
@@ -336,13 +386,13 @@ def restore_stash(paths: BoxPaths, archive: Path | None = None) -> Path:
 
             if member.name.startswith("config/"):
                 target = paths.config / member.name.removeprefix("config/")
-                expected_root = config_root
+                make_dirs = _mkdirs_root_owned(paths.config)
             elif member.name.startswith("state/deploy/"):
                 target = paths.deploy_state / member.name.removeprefix("state/deploy/")
-                expected_root = deploy_root
+                make_dirs = mkdir_p_deploy
             elif member.name.startswith("projects/"):
                 target = paths.projects / member.name.removeprefix("projects/")
-                expected_root = projects_root
+                make_dirs = mkdir_p_deploy
             else:
                 continue
 
@@ -355,23 +405,14 @@ def restore_stash(paths: BoxPaths, archive: Path | None = None) -> Path:
                     f"refusing to extract member {member.name!r}: {e}"
                 ) from e
 
-            # Resolve-and-contain: ensure the final target is within an
-            # expected root. Use parent.resolve() because target itself may
-            # not yet exist; the parent's resolved path tells us what the
-            # final location will be.
-            target.parent.mkdir(parents=True, exist_ok=True)
-            resolved = (target.parent.resolve() / target.name)
-            try:
-                resolved.relative_to(expected_root)
-            except ValueError as e:
-                raise StashError(
-                    f"refusing to extract member {member.name!r}: "
-                    f"resolves outside expected directories"
-                ) from e
-
+            # Every directory is reached and made one component at a time
+            # without following a link deploy planted (open_dir_path), and the
+            # file is written beneath its directory's descriptor
+            # (atomic_write_bytes): nothing lands outside its tree.
             if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
+                make_dirs(target)
                 continue
+            make_dirs(target.parent)
             # A stash made while an older upgrade had replaced the link with
             # a file must not undo the operator's re-link.
             if member.name.startswith("projects/") and _git_link(target):

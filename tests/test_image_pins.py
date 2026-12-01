@@ -594,6 +594,8 @@ def test_first_write_leaves_the_directory_deploy_owned(paths: BoxPaths) -> None:
 
     from boxmunge.image_pins import _write
     chowned: list[str] = []
-    with patch("boxmunge.fs_nofollow._chown_deploy", side_effect=chowned.append):
+    with patch("boxmunge.fs_walk.fchown_deploy",
+               side_effect=lambda fd, what: chowned.append(what)), \
+            patch("boxmunge.fs_walk._deploy_owner", return_value=(os.getuid(), os.getgid())):
         _write(paths.project_image_pins(NAME), (PIN,))
     assert str(paths.project_image_pins(NAME).parent) in chowned
