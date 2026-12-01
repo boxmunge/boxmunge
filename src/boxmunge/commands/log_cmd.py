@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.log import MESSAGE_LIMIT
 from boxmunge.log_rotation import log_files
 from boxmunge.paths import BoxPaths
+from boxmunge.safe_text import clean, line
 
 
 @dataclass
@@ -144,12 +146,12 @@ def query_log(
 
 def _format_human(entry: dict[str, Any]) -> str:
     """Format a log entry for human reading."""
-    ts = entry.get("ts", "")[:19]
-    level = entry.get("level", "info").upper()
+    ts = line(str(entry.get("ts", "")), 19)
+    level = line(str(entry.get("level", "info")), 10).upper()
     component = entry.get("component", "")
     project = entry.get("project")
-    msg = entry.get("msg", "")
-    scope = f"{component}:{project}" if project else component
+    msg = line(str(entry.get("msg", "")), MESSAGE_LIMIT)
+    scope = line(f"{component}:{project}" if project else component, 200)
     return f"{ts} {level:5s} {scope} {msg}"
 
 
@@ -195,7 +197,7 @@ def run_log(
                                               project_name=project)
                 if output:
                     print(f"\n--- Container logs for {project} ---")
-                    print(output)
+                    print(clean(output, None))
             except DockerError as e:
                 print(f"WARN: Could not fetch container logs: {e}",
                       file=sys.stderr)

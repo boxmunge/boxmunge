@@ -8,6 +8,8 @@ import urllib.request
 import urllib.error
 import urllib.parse
 
+from boxmunge.safe_text import clean, line
+
 _LOGGER = logging.getLogger("boxmunge")
 
 PUSHOVER_API_URL = "https://api.pushover.net/1/messages.json"
@@ -61,14 +63,17 @@ def send_notification(
     message: str,
     priority: int = 0,
 ) -> bool:
-    """Send a Pushover notification. Returns True on success."""
+    """Send a Pushover notification. Returns True on success. Whatever the
+    alert quotes (a container's message, a remote answer) is cleaned here: a
+    push shows one text, and a forged line or control character in it would
+    pass for boxmunge's own."""
     if not user_key or not app_token:
         return False
 
     return _post_pushover({
         "user": user_key,
         "token": app_token,
-        "title": _fit(title, TITLE_LIMIT, "..."),
-        "message": _fit(message, MESSAGE_LIMIT, _TRUNCATED),
+        "title": line(title, TITLE_LIMIT),
+        "message": _fit(clean(message, None), MESSAGE_LIMIT, _TRUNCATED),
         "priority": priority,
     })

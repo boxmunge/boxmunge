@@ -19,6 +19,7 @@ other project's domains are known (wildcard_trusted).
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -111,10 +112,13 @@ def project_entry(index: list[ProjectDomains], project: str) -> ProjectDomains |
     return next((p for p in index if p.project == project), None)
 
 
+_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?")
+
+
 def _under_wildcard(name: str, wildcard: str) -> bool:
     """Whether *name* is one label below `*.<parent>` (both normalised)."""
     label, dot, parent = name.partition(".")
-    return bool(dot) and label not in ("", "*") and parent == wildcard[2:]
+    return bool(dot) and _HOST_LABEL.fullmatch(label) is not None and parent == wildcard[2:]
 
 
 def lookup(index: list[ProjectDomains], name: str) -> list[Match]:

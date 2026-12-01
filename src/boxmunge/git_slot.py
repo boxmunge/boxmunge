@@ -31,6 +31,7 @@ from boxmunge.fs_nofollow import (
     chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy,
 )
 from boxmunge.fs_walk import open_dir_path, running_as_root
+from boxmunge.safe_text import without_credentials
 
 GIT_TIMEOUT = 300
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
@@ -141,7 +142,9 @@ def clone(url: str, dest: Path, ref: str | None = None) -> None:
                   dest.parent, timeout=GIT_TIMEOUT)
     if result.returncode != 0:
         hint = _fetch_hint(dest, result.stderr) if _REMOTE_AUTH.search(result.stderr) else ""
-        raise GitRefError(f"git clone of {url} failed: {result.stderr.strip()}{hint}")
+        shown = without_credentials(url)
+        raise GitRefError(f"git clone of {shown} failed: "
+                          f"{result.stderr.strip().replace(url, shown)}{hint}")
 
 
 # git's own words for a file it cannot write in the repository, and for a

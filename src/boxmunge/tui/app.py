@@ -5,6 +5,7 @@ import asyncio
 from textual.app import App
 
 from boxmunge.paths import BoxPaths
+from boxmunge.safe_text import tui
 from boxmunge.tui.confirm import ConfirmScreen
 from boxmunge.tui.dashboard import DashboardScreen
 from boxmunge.tui.project_detail import ProjectDetailScreen
@@ -49,7 +50,7 @@ class BoxmungeApp(App):
 
             self.notify(f"Running {action} for {project_name}...")
             outcome = await asyncio.to_thread(run_action, action, project_name, self.paths)
-            self.notify(outcome.message, severity="information" if outcome.ok else "error",
+            self.notify(tui(outcome.message), severity="information" if outcome.ok else "error",
                         timeout=5 if outcome.ok else 30)
             for screen in self.screen_stack:
                 if isinstance(screen, DashboardScreen):

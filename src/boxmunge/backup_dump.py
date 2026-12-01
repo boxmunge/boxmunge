@@ -20,6 +20,7 @@ from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.backup import BACKUP_CMD_TIMEOUT, BackupError
 from boxmunge.backup_offline import run_offline
 from boxmunge.paths import BoxPaths
+from boxmunge.safe_text import clean
 from boxmunge.service_exec import ServiceCommandTimeout, run_in_service
 
 DUMP_PREFIX = ".dump-"
@@ -80,7 +81,7 @@ def execute_dump(
                 raise BackupError(f"Dump command could not run: {e}") from e
             if result.returncode != 0:
                 stderr = result.stderr.decode("utf-8", errors="replace") if result.stderr else ""
-                raise BackupError(f"Dump command failed: {stderr}")
+                raise BackupError(f"Dump command failed: {clean(stderr)}")
             # The caller encrypts and removes the dump by name, so the name
             # must still be the file written here.
             written, named = os.fstat(outf.fileno()), os.lstat(raw_path)

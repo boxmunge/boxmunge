@@ -18,6 +18,7 @@ from boxmunge.intake import scripts_problems
 from boxmunge.log import log_operation
 from boxmunge.manifest import load_manifest_as_written, validate_manifest, ManifestError
 from boxmunge.project_registry import add_project, check_new_name, is_registered
+from boxmunge.safe_text import without_credentials
 from boxmunge.state import StateError
 
 if TYPE_CHECKING:
@@ -42,7 +43,8 @@ def run_add_git_project(
         return 1
 
     repo_dir = project_dir / "repo"
-    print(f"Cloning {repo_url}...")
+    shown_url = without_credentials(repo_url)   # a URL may carry a password: never shown or logged
+    print(f"Cloning {shown_url}...")
     try:
         clone(repo_url, repo_dir, ref or None)
     except GitRefError as e:
@@ -99,12 +101,12 @@ def run_add_git_project(
     try:
         add_project(name, paths)
     except (ValueError, StateError, OSError) as e:
-        print(f"ERROR: Project '{name}' was created from {repo_url} but not registered: "
+        print(f"ERROR: Project '{name}' was created from {shown_url} but not registered: "
               f"{e}\n  Fix that, then run: project-add {name}", file=sys.stderr)
         return 1
 
-    log_operation("add-git-project", f"Added git project from {repo_url}", paths, project=name)
-    print(f"Project '{name}' created from {repo_url}.")
+    log_operation("add-git-project", f"Added git project from {shown_url}", paths, project=name)
+    print(f"Project '{name}' created from {shown_url}.")
     if (repo_dir / "project.env.example").exists():
         print(f"  NOTE: the repository has a project.env.example, which boxmunge does not "
               f"copy: a git project's configuration is set on the box. Set each value "
