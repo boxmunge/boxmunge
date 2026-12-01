@@ -414,6 +414,22 @@ def writable_binds_held(project_name: str) -> list[HeldBind]:
     of the compose project, `compose run` one-offs included. Raises
     DockerError when Docker cannot be asked or reports a state it does not
     name."""
+    try:
+        return _writable_binds(project_name)
+    except DockerError as first:
+        # A container can go between `ps` and `inspect` (a one-off that
+        # ended): list again, once.
+        try:
+            return _writable_binds(project_name)
+        except DockerError as e:
+            raise DockerError(
+                f"listing the read-write mounts of {project_name}'s containers failed "
+                f"twice: {e} (the first attempt: {first}). A container removed between "
+                f"its listing and its inspection fails one attempt; two mean Docker "
+                f"cannot be asked") from e
+
+
+def _writable_binds(project_name: str) -> list[HeldBind]:
     listed = _run(["docker", "ps", "-a", "--no-trunc", *compose_project_filter(project_name),
                    "--format", "{{.ID}}"], capture=True)
     ids = listed.stdout.split()

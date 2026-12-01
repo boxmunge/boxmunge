@@ -309,3 +309,28 @@ def test_writable_binds_held_refuses_a_state_it_does_not_name(daemon):
 
 def test_writable_binds_held_of_a_project_without_containers_is_empty(daemon):
     assert writable_binds_held("demo") == []
+
+
+def _inspect_fails(daemon, monkeypatch, times):
+    real, failed = docker_containers._run, []
+
+    def run(cmd, capture=False, check=True, **kwargs):
+        if cmd[:3] == ["docker", "container", "inspect"] and len(failed) < times:
+            failed.append(cmd)
+            raise DockerError("Error: No such container: abc")
+        return real(cmd, capture=capture, check=check, **kwargs)
+    monkeypatch.setattr(docker_containers, "_run", run)
+
+
+def test_writable_binds_held_lists_again_once_when_a_container_goes_meanwhile(
+        daemon, monkeypatch):
+    daemon["containers"] = [_with_mounts("demo-web-1", "web", "running", [_bind("/p/t")])]
+    _inspect_fails(daemon, monkeypatch, times=1)
+    assert [b.source for b in writable_binds_held("demo")] == ["/p/t"]
+
+
+def test_writable_binds_held_fails_naming_both_attempts(daemon, monkeypatch):
+    daemon["containers"] = [_with_mounts("demo-web-1", "web", "running", [_bind("/p/t")])]
+    _inspect_fails(daemon, monkeypatch, times=2)
+    with pytest.raises(DockerError, match="failed twice.*removed between its listing"):
+        writable_binds_held("demo")

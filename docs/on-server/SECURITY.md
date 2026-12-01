@@ -313,13 +313,13 @@ or the files boxmunge itself reads from the project directory. They apply to eve
 
 These rules judge the release being installed. Its predecessor's containers keep running until its
 `compose up`, after its image build and `pre_deploy` hook, so a deploy, promote or rollback is also
-refused, before the build and the hook, while a running container of the project (or of its staging)
+refused, before it installs anything, while a running container of the project (or of its staging)
 holds a read-write mount over anything above that the host runs or reads in that window: the
-`pre_deploy` script and what it names, a compose or env file, a control entry, the root of a build
-input, and, when `pre_deploy` is set, the release's code. The message names the container. Release
-in two steps (first stop mounting that path read-write, then ship the code there), or stop the
-container and run the deploy or rollback again (PROJECT_CONVENTIONS.md, "Bind-mounted
-directories").
+`pre_deploy` script and what it names, a compose or env file, a control entry, a bind source or
+secrets/configs file inside the mount, the root of a build input, and, when `pre_deploy` is set,
+the release's code. The message names the container and the command. Release in two steps (first
+stop mounting that path read-write, then ship the code there), or stop the named container, then
+run the same command again (PROJECT_CONVENTIONS.md, "Bind-mounted directories").
 
 ### Built image names
 

@@ -14,11 +14,12 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+from boxmunge.commands.deploy_window import candidate_commit_writes
 from boxmunge.commands.git_deploy import prove_disjoint_git
 from boxmunge.supply_chain.release_digests import ReleaseDigests
 from boxmunge.commands.rollback import (
     RollbackTarget, RollbackUnavailable, recorded_digests, required_snapshot,
-    restore_rolled_back_data, start_rolled_back,
+    restore_rolled_back_data, start_rolled_back, window_refused,
 )
 from boxmunge.crashpoint import crash_point
 from boxmunge.data_dirs import ReleaseStateError
@@ -69,6 +70,9 @@ def roll_back_git(project_name: str, paths: BoxPaths, target: RollbackTarget,
     repo = paths.project_dir(project_name) / "repo"
     if not prove_disjoint_git(project_name, paths, target.ref,
                               advice="Unstage first, or deploy a fix."):
+        return 1
+    if window_refused(project_name, paths, current, target.ref,
+                      lambda: candidate_commit_writes(paths, project_name, target.ref)):
         return 1
     txn = current
     if txn is None or txn.source != "rollback":

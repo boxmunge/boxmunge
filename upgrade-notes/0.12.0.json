@@ -536,7 +536,7 @@
    "when": "after",
    "kind": "fact",
    "title": "A release is refused while a running container can write files the host runs",
-   "change": "A deploy, promote or rollback is refused, before its image build and pre_deploy hook, while a running container of the project (or of its staging) has a writable bind mount over files the host will run or read before that container is replaced: the pre_deploy script, a compose, include or env file, a build input, or, when pre_deploy is set, the release's code. The message names the service and container. Ordinary deploys, whose running containers mount only their data, are unaffected.\nTo turn a read-write directory into code, release in two steps: first stop mounting it read-write, then ship the code. Or stop the named container and run the deploy or rollback again; rollback does not stop it for you.",
+   "change": "A deploy, promote or rollback is refused, before it installs or checks out anything, while a running container of the project (or of its staging) has a writable bind mount over files the host will run or read before that container is replaced: the pre_deploy script, a compose, include or env file, a bind source or secrets file inside the mount, a build input, or, when pre_deploy is set, the release's code. The message names the service, the container and the command. Ordinary deploys, whose running containers mount only their data, are unaffected.\nStop the named container, then run the same command again; boxmunge never stops it. Or, to turn a read-write directory into code, release in two steps: first stop mounting it read-write, then ship the code.",
    "verify": "Each project deploys as before; a refusal names the container to stop.",
    "files": [
     "compose.yml",

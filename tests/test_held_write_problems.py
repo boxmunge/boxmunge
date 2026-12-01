@@ -23,12 +23,12 @@ def _held(*rels: str) -> list[tuple[str, str, str]]:
 
 
 def _hits(held, doc, *, read_files=(), run_files=(), code_rels=()) -> list[str]:
-    return [w.hit for w in held_write_problems(held, doc, P, read_files, run_files,
+    return [w.hit for w in held_write_problems(held, doc, P, P, read_files, run_files,
                                                code_rels)]
 
 
 def test_running_rw_bind_over_pre_deploy_script_is_refused() -> None:
-    found = held_write_problems(_held("tools"), _model(["./tools:/tools:ro"]), P, [],
+    found = held_write_problems(_held("tools"), _model(["./tools:/tools:ro"]), P, P, [],
                                 [P / "tools/migrate.sh"], ["tools"])
     assert [(w.service, w.container, w.source, w.hit) for w in found] == [
         ("web", "myapp-web-1", str(P / "tools"), "tools/migrate.sh")]
@@ -75,5 +75,24 @@ def test_running_rw_bind_of_commit_scripts_is_refused_and_of_backups_left_alone(
 
 
 def test_running_rw_bind_outside_the_project_is_not_judged_here() -> None:
-    assert held_write_problems([("web", "c", "/elsewhere/x")], _model(), P, [],
+    assert held_write_problems([("web", "c", "/elsewhere/x")], _model(), P, P, [],
                                [P / "tools/migrate.sh"]) == []
+
+
+def test_running_rw_bind_holding_a_bind_source_of_the_release_is_refused() -> None:
+    """The nesting rule across the two releases: a source inside the mount."""
+    assert _hits(_held("conf"), _model(["./conf/sub:/x:ro"])) == ["conf/sub"]
+    secrets = {**_model(), "secrets": {"s": {"file": "./conf/s.txt"}}}
+    assert _hits(_held("conf"), secrets) == ["conf/s.txt"]
+
+
+def test_running_rw_bind_of_the_same_path_mounted_read_only_is_allowed() -> None:
+    """Not inside it: what the old container writes there, the new one reads."""
+    assert _hits(_held("conf"), _model(["./conf:/x:ro"])) == []
+
+
+def test_a_release_not_installed_yet_is_judged_from_its_tree() -> None:
+    tree = Path("/srv/bm/scratch/release")
+    found = held_write_problems(_held("tools"), _model(["./tools/x:/x:ro"]), tree, P,
+                                [tree / "compose.yml"], [tree / "tools/migrate.sh"])
+    assert [w.hit for w in found] == ["tools/migrate.sh"]
