@@ -526,7 +526,8 @@ ships is running before anyone has rebuilt the image. It is on by default.
 
 It patches OS packages only, from the image's own distro repositories, and
 only in an image it can patch: one with a shell and `apk` or `apt`/`dpkg`,
-and a user it can switch back to after the upgrade. A distroless or
+and a user it can switch back to after the upgrade, and that declares no
+`ONBUILD` build triggers (a patch build would run them). A distroless or
 `scratch` image has no package manager, and a language package (pip, npm,
 gems, Go modules) is never patched; for those the scans alert as before
 and the fix is a rebuild.
@@ -561,7 +562,8 @@ lock:
    exact image the service runs, by digest, with only those packages
    upgraded, and checked: it must be built on that image, and every package
    must be at least its fixed version by the distro's own version
-   ordering. The build copies nothing in and uses no layer cache. A
+   ordering. The build copies nothing in (an image that declares `ONBUILD` triggers is
+   refused, not patched) and uses no layer cache. A
    service that already runs a patched image is patched again from the
    image its patch was built from, keeping the earlier patch's packages:
    a patch is never built on a patch.
