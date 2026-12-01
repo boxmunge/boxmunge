@@ -335,7 +335,7 @@ unless staging is protected some other way:
   staging site, read under the same rules as `caddy.override.conf` (a regular file of at most 1 MB
   inside the project, operator-placed, never shipped in a bundle), and counts as the protection.
   Name `staging.<host>` in it and proxy to the `<project>-staging-<service>` aliases;
-- or pass `--public-staging` (the `public_staging` API and MCP parameter) to stage it publicly on
+- or pass `--public-staging` (the `public_staging` API parameter, govern tier; the MCP stage tool has none) to stage it publicly on
   purpose.
 
 A project with no override and no staging credentials is staged as before, unprotected.

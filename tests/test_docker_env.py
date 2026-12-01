@@ -44,6 +44,7 @@ NOT_DOCKER = {
     ("bounded_run.py", "run_bounded", "?"): "the caller's argv and env; service_exec passes docker_env()",
     ("commands/autofix_queue_cmd.py", "start_autofix_unit", "systemctl"): "starts the autofix unit without waiting",
     ("commands/auto_update_cmd.py", "run_auto_update", "?"): "execs the upgrade shim, whose boxmunge-server scrubs its own docker calls",
+    ("cdn_trust.py", "apply", "systemctl"): "reloads CrowdSec after its allowlist changes; never talks to Docker",
     ("commands/doctor.py", "run_doctor", "systemctl"): "reads timer state",
     ("commands/logs.py", "_show_host_logs", "journalctl"): "reads the journal",
     ("commands/upgrade_check_cmd.py", "_check", "?"): "sudo to the upgrade shim's check verb",

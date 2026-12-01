@@ -80,12 +80,11 @@ def _tool_prod_deploy(project: str, ref: str | None = None, dry_run: bool = Fals
 
 def _tool_stage(project: str, ref: str | None = None,
                 dry_run: bool = False, no_pull: bool = False,
-                dns_pending: bool = False, public_staging: bool = False) -> dict:
+                dns_pending: bool = False) -> dict:
     from boxmunge.commands.stage_cmd import run_stage
     paths = _get_paths()
     return capture_tool_call(_with_dns_pending(dns_pending, lambda: run_stage(
-        project, paths, ref=ref, dry_run=dry_run, pull=not no_pull,
-        public_staging=public_staging)))
+        project, paths, ref=ref, dry_run=dry_run, pull=not no_pull)))
 
 
 def _tool_promote(project: str, dry_run: bool = False, no_pull: bool = False,

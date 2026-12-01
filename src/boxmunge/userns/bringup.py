@@ -27,7 +27,7 @@ from boxmunge.compose_guard import (
     ComposeRefused, check_kept_files, compose_up_checked, compose_up_platform,
 )
 from boxmunge.data_helper import HELPER_IMAGE
-from boxmunge.docker import caddy_reload
+from boxmunge.docker import caddy_reload, compose_project_filter
 from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.cve.quarantine import QuarantineError
@@ -80,7 +80,7 @@ def _stop_running(project: str) -> None:
     the project's own compose project; its `-staging` one has nothing on the
     old daemon (the preflight refuses a staged release, and a stage made
     during the soak goes with the remapped daemon's containers)."""
-    running = _run(["docker", "ps", "--filter", f"label=com.docker.compose.project={project}",
+    running = _run(["docker", "ps", *compose_project_filter(project),
                     "--format", "{{.Names}}"], capture=True).stdout.split()
     if running:
         _run(["docker", "stop", "-t", str(_STOP_TIMEOUT), *running], capture=True, timeout=900)

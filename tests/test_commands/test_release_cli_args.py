@@ -71,7 +71,7 @@ def test_stage_options_reach_the_command(no_run, monkeypatch) -> None:
     assert _main(["stage", "myapp", "--ref", "x", "--dry-run"], monkeypatch) == 0
     name, args, kwargs = no_run[0]
     assert (name, args[0]) == ("run_stage", "myapp")
-    assert kwargs == {"ref": "x", "dry_run": True, "pull": True}
+    assert kwargs == {"ref": "x", "dry_run": True, "pull": True, "public_staging": False}
 
 
 def test_import_is_not_a_command() -> None:
