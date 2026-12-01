@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Seeing the visitor behind a CDN: Caddy's trusted proxies and CrowdSec's allowlist.
+
+A host in a manifest's `proxied_hosts` is reached through a CDN, so the
+address Caddy sees on the connection is the CDN's, not the visitor's.
+Unless Caddy is told which addresses are the CDN's and which header carries
+the visitor's, CrowdSec judges (and can ban) the CDN's address, which every
+visitor of every site behind that CDN shares.
+
+boxmunge.yml's optional `cdn` block names both (default off):
+
+    cdn:
+      trusted_proxies: ["198.51.100.0/24", "2001:db8::/32"]   # the CDN's ranges
+      client_ip_header: X-Client-IP                           # its visitor header
+
+`apply` writes them into the Caddyfile's global options (between marker
+comments, in place: the container bind-mounts the file) as `servers {
+trusted_proxies static ... client_ip_headers ... }`, validates and loads
+the result (putting the old file back if Caddy refuses it), and writes a
+CrowdSec allowlist of the same ranges so the CDN's addresses are never
+banned whatever a request carries. CrowdSec's parser reads Caddy's
+`request.client_ip`, which is the visitor once Caddy trusts the CDN and the
+connection's address when it does not.
+"""
+from __future__ import annotations
+
+import ipaddress
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from boxmunge.config import ConfigError, load_config
+from boxmunge.config_values import cdn_problem
+from boxmunge.docker import CaddyConfigRejected, DockerError, caddy_config_lock, caddy_reload
+from boxmunge.manifest import load_manifest
+from boxmunge.project_registry import load_registered_projects
+
+if TYPE_CHECKING:
+    from boxmunge.paths import BoxPaths
+
+BEGIN = "    # >>> boxmunge cdn trust (from boxmunge.yml 'cdn'; managed, do not edit)"
+END = "    # <<< boxmunge cdn trust"
+ALLOWLIST = Path("/etc/crowdsec/parsers/s02-enrich/boxmunge-cdn-allowlist.yaml")
+EXIT_SHAPE = 3   # the Caddyfile has no global options block this can edit
+
+
+class CdnTrustError(Exception):
+    """The CDN trust settings could not be applied; the message says why."""
+
+
+class CaddyfileShape(CdnTrustError):
+    """The Caddyfile is not the shape install writes (a `{` line, options,
+    a `}` line): it is left as it is."""
+
+
+@dataclass(frozen=True)
+class CdnTrust:
+    ranges: tuple[str, ...]
+    header: str
+
+
+def cdn_trust(config: dict[str, Any]) -> CdnTrust | None:
+    """The `cdn` settings, or None when the block is absent (off)."""
+    if "cdn" not in config:
+        return None
+    problem = cdn_problem(config["cdn"])
+    if problem is not None:
+        raise CdnTrustError(f"'cdn' in boxmunge.yml must be {problem}")
+    block = config["cdn"]
+    ranges = tuple(dict.fromkeys(
+        str(ipaddress.ip_network(r, strict=False)) for r in block["trusted_proxies"]))
+    return CdnTrust(ranges, block["client_ip_header"])
+
+
+def trust_region(trust: CdnTrust) -> list[str]:
+    return [BEGIN, "    servers {",
+            f"        trusted_proxies static {' '.join(trust.ranges)}",
+            f"        client_ip_headers {trust.header}",
+            "    }", END]
+
+
+def _global_block(lines: list[str]) -> tuple[int, int]:
+    """(index of the `{` line, index of its closing `}` line)."""
+    if not lines or lines[0].strip() != "{":
+        raise CaddyfileShape("it does not start with a global options block ('{' on the first line)")
+    for i, line in enumerate(lines[1:], 1):
+        if line.rstrip() == "}":
+            return 0, i
+    raise CaddyfileShape("its global options block has no closing '}' line")
+
+
+def _region(lines: list[str]) -> tuple[int, int] | None:
+    """(first, last) index of the managed region, or None."""
+    if BEGIN not in lines:
+        return None
+    first = lines.index(BEGIN)
+    if END not in lines[first:]:
+        raise CaddyfileShape("it has the start of boxmunge's cdn trust lines but not their end")
+    return first, lines.index(END, first)
+
+
+def with_trust(text: str, trust: CdnTrust | None) -> str:
+    """The Caddyfile text with the managed region as `trust` says: replaced,
+    added before the global block's end, or removed."""
+    lines = text.split("\n")
+    existing = _region(lines)
+    if existing is not None:
+        del lines[existing[0]:existing[1] + 1]
+    if trust is not None:
+        _, close = _global_block(lines)
+        lines[close:close] = trust_region(trust)
+    return "\n".join(lines)
+
+
+def caddyfile_trust(text: str) -> list[str] | None:
+    """The managed lines the Caddyfile holds now, or None when it has none."""
+    lines = text.split("\n")
+    region = _region(lines)
+    return None if region is None else lines[region[0]:region[1] + 1]
+
+
+def allowlist_text(trust: CdnTrust) -> str:
+    cidrs = "\n".join(f'    - "{r}"' for r in trust.ranges)
+    return ("# Managed by boxmunge (boxmunge.yml 'cdn'); rewritten by _caddy-trust-apply.\n"
+            "name: boxmunge/cdn-allowlist\n"
+            'description: "Never ban the CDN\'s own addresses (boxmunge.yml cdn)"\n'
+            "whitelist:\n"
+            '  reason: "boxmunge: CDN edge address"\n'
+            f"  cidr:\n{cidrs}\n")
+
+
+def _write_in_place(path: Path, text: str) -> None:
+    with open(path, "r+", encoding="utf-8") as f:
+        f.seek(0)
+        f.write(text)
+        f.truncate()
+
+
+def _apply_caddyfile(paths: BoxPaths, trust: CdnTrust | None) -> bool:
+    """Put the managed region in the Caddyfile; True when it changed. Caddy
+    refusing the result puts the old file back."""
+    old = paths.caddyfile.read_text(encoding="utf-8")
+    new = with_trust(old, trust)
+    if new == old:
+        return False
+    with caddy_config_lock(paths.state):
+        _write_in_place(paths.caddyfile, new)
+    try:
+        caddy_reload(paths.caddy, paths.state)
+    except CaddyConfigRejected as e:
+        with caddy_config_lock(paths.state):
+            _write_in_place(paths.caddyfile, old)
+        raise CdnTrustError(f"Caddy refused the new global options, so the Caddyfile was "
+                            f"left as it was: {e}") from e
+    except DockerError as e:
+        print(f"  WARN: {e} The Caddyfile is changed; Caddy loads it when it starts.")
+    return True
+
+
+def _apply_allowlist(trust: CdnTrust | None, path: Path) -> bool:
+    """Write (or remove) the CrowdSec allowlist; True when it changed. Only
+    on a box with CrowdSec installed (its parsers directory exists)."""
+    if not path.parent.is_dir():
+        return False
+    if trust is None:
+        if not path.exists():
+            return False
+        path.unlink()
+        return True
+    text = allowlist_text(trust)
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return False
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    return True
+
+
+def apply(paths: BoxPaths, *, allowlist: Path = ALLOWLIST) -> list[str]:
+    """Make Caddy and CrowdSec follow boxmunge.yml's `cdn` block. Returns
+    what changed. Raises CdnTrustError (CaddyfileShape: left as it is)."""
+    try:
+        trust = cdn_trust(load_config(paths, reads=("cdn",)))
+    except ConfigError as e:
+        raise CdnTrustError(str(e)) from e
+    changed = []
+    try:
+        if _apply_caddyfile(paths, trust):
+            changed.append("the Caddyfile's global options")
+    except CaddyfileShape as e:
+        hint = (f" Add these lines to its global options by hand: "
+                f"{' / '.join(line.strip() for line in trust_region(trust)[1:5])}"
+                if trust is not None else "")
+        raise CaddyfileShape(f"{paths.caddyfile} was not changed: {e}.{hint}") from e
+    except OSError as e:
+        raise CdnTrustError(f"cannot write {paths.caddyfile}: {e}") from e
+    try:
+        if _apply_allowlist(trust, allowlist):
+            changed.append("CrowdSec's CDN allowlist")
+            subprocess.run(["systemctl", "reload", "crowdsec"], check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise CdnTrustError(f"CrowdSec's allowlist {allowlist} was not applied: {e}") from e
+    return changed
+
+
+def proxied_hosts(paths: BoxPaths) -> dict[str, list[str]]:
+    """project -> its manifest's proxied_hosts, for the projects that have
+    any. A manifest that cannot be read raises ManifestError."""
+    found: dict[str, list[str]] = {}
+    for project in sorted(load_registered_projects(paths)):
+        manifest_path = paths.project_manifest(project)
+        if not manifest_path.exists():
+            continue
+        hosts = load_manifest(manifest_path).get("proxied_hosts") or []
+        if hosts:
+            found[project] = [h for h in hosts if isinstance(h, str)]
+    return found
+

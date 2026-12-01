@@ -758,4 +758,11 @@ Use this only when necessary. Projects using `caddy.override.conf`:
 - Will not benefit from future improvements to boxmunge's Caddy generation.
 - Must ensure their override remains valid Caddyfile syntax -- boxmunge will refuse to reload Caddy with an invalid config, put back the site config Caddy last accepted, and fail the operation.
 
+Staging never uses `caddy.override.conf`: the generated staging site has none of its access rules.
+`stage` therefore refuses a project that has one unless staging is protected (`STAGING_AUTH_USER`
+and `STAGING_AUTH_PASS`, or an operator-written `caddy.staging.override.conf`, used verbatim for
+`staging.<host>` and read under the same rules), or `--public-staging` is given
+(OPERATIONS.md, "Staging a Project"). A bundle that carries `caddy.staging.override.conf` is refused
+like `caddy.override.conf`.
+
 When in doubt, request a manifest feature rather than reaching for the override.

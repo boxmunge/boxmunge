@@ -55,6 +55,8 @@ YAML
 # headers, which boxmunge's Caddy does not (a client sets them, at any length:
 # see caddy.py). This parser reads the bounded fields Caddy does log, the
 # User-Agent among them, into what the hub's HTTP enricher and scenarios use.
+# The source is Caddy's client_ip: the connection's address, or, for a CDN that
+# boxmunge.yml's `cdn` block names (_caddy-trust-apply), the visitor's.
 # Its type is boxmunge's own, so the hub parser never sees these lines.
 write_parser() {
     install -d -m 755 "$(dirname "${PARSER}")"
@@ -70,7 +72,7 @@ statics:
   - meta: service
     value: http
   - meta: source_ip
-    expression: JsonExtract(evt.Line.Raw, "request.remote_ip")
+    expression: JsonExtract(evt.Line.Raw, "request.client_ip")
   - meta: http_status
     expression: JsonExtract(evt.Line.Raw, "status")
   - meta: http_path

@@ -505,6 +505,14 @@ ledger changed (nothing is started).
 
 Options:
   --no-render   Do not render the overlays (the upgrade shim's apply does)""",
+    "_caddy-trust-apply": """\
+Usage: boxmunge _caddy-trust-apply
+
+Internal: make Caddy and CrowdSec follow the `cdn` block of boxmunge.yml
+(trusted_proxies and client_ip_header; OPERATIONS.md): the Caddyfile's trusted
+proxies, and a CrowdSec allowlist of the CDN's ranges. Run by install.sh, as
+root; run it again after editing the block. Exit 3: the Caddyfile has no
+global options block it can edit.""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

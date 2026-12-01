@@ -117,7 +117,7 @@ def test_boxmunge_parser_feeds_the_hub_http_scenarios() -> None:
     statics = {(s.get("meta") or s.get("parsed") or s.get("target"), s.get("expression"))
                for s in doc["statics"]}
     assert ("http_user_agent", 'JsonExtract(evt.Line.Raw, "user_agent")') in statics
-    assert ("source_ip", 'JsonExtract(evt.Line.Raw, "request.remote_ip")') in statics
+    assert ("source_ip", 'JsonExtract(evt.Line.Raw, "request.client_ip")') in statics
     assert ("evt.Parsed.request", 'JsonExtract(evt.Line.Raw, "request.uri")') in statics
     keys = {s.get("meta") or s.get("parsed") for s in doc["statics"]}
     # http-bad-user-agent reads evt.Parsed, the other scenarios evt.Meta.

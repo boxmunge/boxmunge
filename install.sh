@@ -374,6 +374,24 @@ refresh_caddy_issuer() {
 }
 refresh_caddy_issuer
 
+# Caddy's trusted proxies and CrowdSec's allowlist follow boxmunge.yml's `cdn`
+# block (a CDN's ranges and visitor header; none unless set). Before CrowdSec's
+# own step below, which restarts it on what is written. Never fatal: a box
+# without the block changes nothing.
+apply_cdn_trust() {
+    local venv rc=0
+    venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \
+        && "${venv}/bin/boxmunge-server" _caddy-trust-apply || rc=$?
+    case "${rc}" in
+        0) ;;
+        3) note_incomplete "the cdn block of boxmunge.yml was not applied: the Caddyfile's" \
+               "global options block could not be edited (see above)" ;;
+        *) note_incomplete "the cdn block of boxmunge.yml was not applied (see above); fix the" \
+               "cause and run: sudo boxmunge-server _caddy-trust-apply" ;;
+    esac
+}
+apply_cdn_trust
+
 # CrowdSec reads Caddy's stdout through Docker; verified after the restart.
 if command -v cscli >/dev/null 2>&1; then
     BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"

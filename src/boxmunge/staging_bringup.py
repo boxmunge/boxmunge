@@ -41,6 +41,7 @@ from boxmunge.staging_copy_owner import give_copies
 from boxmunge.staging_copy_plan import CopyPlan, StagingDataError
 from boxmunge.staging_data import copy_production_data, prepare_destinations
 from boxmunge.staging_isolation import StagingIsolationError
+from boxmunge.staging_access import StagingAccess
 from boxmunge.staging_prepare import check_staging_storage, write_staging_overlay
 from boxmunge.state import StateError
 from boxmunge.supply_chain.release_digests import ReleaseDigests
@@ -55,21 +56,6 @@ STORAGE_ERRORS = (BindSourceError, ComposeError, ComposeSecurityError, OSError,
 # ... and the release's own refusal to start, found once its images are built.
 BRING_UP_ERRORS = (*STORAGE_ERRORS, DeployRefused, DockerError, RunAsError,
                    ComposeResolveError, RemapError)
-
-
-def _staging_auth(project_name: str, paths: BoxPaths) -> tuple[str, str] | None:
-    """(user, bcrypt hash) from STAGING_AUTH_USER/PASS, or None if unset."""
-    from boxmunge.secrets import SecretsFile, get_internal_key
-    # boxmunge's own keys (Caddy basic auth), not the app's.
-    secrets = SecretsFile.project(paths, project_name)
-    auth_user = get_internal_key(secrets, "STAGING_AUTH_USER")
-    auth_pass = get_internal_key(secrets, "STAGING_AUTH_PASS")
-    if not (auth_user and auth_pass):
-        return None
-    import bcrypt
-    hashed = bcrypt.hashpw(auth_pass.encode(), bcrypt.gensalt()).decode()
-    print(f"  Staging auth enabled for user '{auth_user}'")
-    return auth_user, hashed
 
 
 def _decide_users(paths: BoxPaths, project: str, manifest: dict[str, Any], *, pull: bool,
@@ -177,16 +163,12 @@ def _reload_caddy(paths: BoxPaths, project: str) -> bool:
 
 
 def bring_up_staging(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
-                     pull: bool) -> int:
-    """Run staging from the slot. Returns 0, or 1 with the failure reported
-    (the caller tears the stage down)."""
+                     pull: bool, access: StagingAccess) -> int:
+    """Run staging from the slot, its site protected as `access` decided.
+    Returns 0, or 1 with the failure reported (the caller tears the stage
+    down)."""
     release = release_dir(slot_dir(paths, project))
     print(f"Staging {project}...")
-    try:
-        staging_auth = _staging_auth(project, paths)
-    except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
     # Journaled like production's site: if Caddy rejects it, the reload
     # restores the last accepted config instead of leaving it to break the
     # next reload of every project.
@@ -195,7 +177,8 @@ def bring_up_staging(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
         mkdir_p_deploy(staging_conf.parent)
         with caddy_config_lock(paths.state):
             write_site(paths.caddy, staging_conf,
-                       generate_staging_caddy_config(manifest, auth=staging_auth))
+                       access.override if access.override is not None
+                       else generate_staging_caddy_config(manifest, auth=access.auth))
         clearance = _prepare_storage(paths, project, manifest, pull=pull)
     except DeployRefused as e:
         print(f"  ERROR: Staging cannot start as it is:\n{e}", file=sys.stderr)

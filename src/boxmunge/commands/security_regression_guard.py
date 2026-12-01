@@ -68,6 +68,9 @@ FIX_IN_REPO = ("Fix it in the repo: bump the base image, or upgrade the package 
                "Dockerfile, then deploy again. " + DEPLOY_ANYWAY)
 
 
+EXPLOITED_HEADER = "This release carries a known-exploited CVE"
+
+
 class SecurityRegressionRefused(DeployRefused):
     """The release carries a known-exploited CVE (or could not be shown not
     to); nothing was started. ``reasons`` are the problems without the
@@ -237,7 +240,7 @@ def _problems(paths: BoxPaths, target: ReleaseTarget,
     if stale is not None:
         problems += _catalog_lines(paths, project, kev, stale)
     header = None if not cves else (
-        "This release carries a known-exploited CVE" if exploited
+        EXPLOITED_HEADER if exploited
         else "This release brings back a CVE autofix patched")
     return problems, header
 
@@ -289,3 +292,13 @@ def guard_release(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, An
              f"started in {where}:", *problems],
             FIX_IN_REPO if header else DEPLOY_ANYWAY)
     _let_through(paths, override, project, where, component, problems)
+
+
+def exploited_in_release(paths: BoxPaths, target: ReleaseTarget,
+                         manifest: dict[str, Any]) -> list[str]:
+    """The lines naming each known-exploited CVE in the images ``target``
+    runs, judged against today's lists; empty when there is none. A scan
+    that could not cover every image names nothing here (it refuses a
+    release, but is no reason to stop one that is running)."""
+    problems, header = _problems(paths, target, manifest)
+    return problems if header == EXPLOITED_HEADER else []

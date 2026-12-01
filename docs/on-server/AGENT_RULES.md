@@ -142,7 +142,9 @@ secrets set --host SMTP_PASSWORD=supersecretvalue
 ```
 
 To put staging behind HTTP basic auth, set the project secrets `STAGING_AUTH_USER` and
-`STAGING_AUTH_PASS` before `stage`. Like every project secret, they also reach the containers.
+`STAGING_AUTH_PASS` before `stage`; both or neither (one alone refuses the stage). Like every
+project secret, they also reach the containers. A project with a `caddy.override.conf` is refused by
+`stage` unless staging has these or a `caddy.staging.override.conf`, or `--public-staging` is given.
 
 ---
 

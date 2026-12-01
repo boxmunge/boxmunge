@@ -6,6 +6,7 @@ import sys
 
 from boxmunge.commands import pause_snapshot
 from boxmunge.commands.confirm import confirm
+from boxmunge.commands.unstage_cmd import take_down_with_project
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.docker import compose_stop, caddy_reload, DockerError
 from boxmunge.fileutil import LockError, atomic_write_text, project_lock
@@ -180,6 +181,9 @@ def pause_locked(project_name: str, paths: BoxPaths, reason: str | None,
         return _pause_incomplete(
             project_name, paths, f"its restart policies could not be disabled: "
             f"{e}; a Docker restart may start `restart: always` services")
+    if not take_down_with_project(project_name, paths, component="pause",
+                                  why="the project is paused"):
+        return _pause_incomplete(project_name, paths, "its staging copy could not be taken down")
     mark_pause_complete(project_name, paths)
 
     log_operation("pause", "Project paused", paths,

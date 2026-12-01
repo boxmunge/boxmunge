@@ -125,6 +125,19 @@ MCP still keep their own tables, so adding a command means touching several plac
 
 `src/boxmunge/paths.py` is the source of truth for every path.
 
+## Staging protection and holds
+
+`staging_access.staging_access` decides, before `stage` changes anything, how staging is protected
+(basic auth from `STAGING_AUTH_*`, an operator's `caddy.staging.override.conf` read through
+`caddy.read_override`, or `--public-staging`) and `stage_cmd` passes the result to `bring_up_staging`
+and `_announce`. A quarantine landing (`cve.quarantine._complete_action`), a `pause` and the scan
+(`commands/security_staging.judge_staging`) take a running staging copy down through
+`unstage_cmd.take_down_with_project`, which holds the project lock's caller to the same rules as
+`unstage`. The userns bring-up stops what a held project has running on the daemon now answering
+(`userns/bringup._keep_down`). `cdn_trust` writes boxmunge.yml's `cdn` block into the Caddyfile's
+global options and CrowdSec's allowlist (`_caddy-trust-apply`); `health_checks/cdn_trust` reports
+it.
+
 ## Reader and lock inventory
 
 The `deploy` user can put anything at a name under `state/`, `projects/<p>/`, `inbox/` or

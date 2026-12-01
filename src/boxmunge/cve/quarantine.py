@@ -357,6 +357,16 @@ def _complete_action(
     # 5. Hold the stop across a Docker daemon restart or reboot (B-19).
     state = _pin_restart_policies(project_name, paths, state)
 
+    # 6. A staging copy runs the same release and secrets: it goes down with
+    # production. Only as the quarantine lands: a stage made afterwards is
+    # scanned before it starts (quarantine_gate) and is how a fix is tested.
+    if state.get("action_complete") is not True:
+        from boxmunge.commands.unstage_cmd import take_down_with_project
+        if not take_down_with_project(project_name, paths, component="cve-scan",
+                                      why="the project is quarantined"):
+            raise QuarantineError(
+                f"Failed to take staging down for {project_name!r}; see the errors above")
+
     if state.get("action_complete") is not True:
         state = {**state, "action_complete": True}
     _write_record(project_name, paths, state)
@@ -382,6 +392,16 @@ def _pin_restart_policies(
             f"Failed to disable restart policies for {project_name!r}: {e}",
         ) from e
     return {**state, "restart_policies": saved}
+
+
+def hold_restart_policies(project_name: str, paths: BoxPaths) -> None:
+    """Hold the quarantined project's containers at restart policy "no"
+    again (the daemon now answering may not be the one that was held).
+    Raises QuarantineError."""
+    state = read_quarantine_state(project_name, paths)
+    if state is None:
+        raise QuarantineError(f"{project_name!r} has no quarantine record to hold for")
+    _pin_restart_policies(project_name, paths, state)
 
 
 def _restore_restart_policies(project_name: str, state: dict[str, Any],

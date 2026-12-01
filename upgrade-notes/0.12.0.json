@@ -529,6 +529,42 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-staging-protection",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "stage refuses a project with a caddy.override.conf unless staging is protected",
+   "change": "Staging never used caddy.override.conf, so its access rules did not apply to staging.<host>. 'stage' now refuses a project that has one, changing nothing, unless staging has both STAGING_AUTH_USER and STAGING_AUTH_PASS, or a caddy.staging.override.conf (used verbatim for the staging site, placed on the server like caddy.override.conf), or --public-staging is given. Setting only one of the two credentials, or leaving one empty, now refuses every stage of that project. 'stage' prints whether staging is protected next to its URLs. A project with neither an override nor credentials stages as before.",
+   "verify": "Run 'stage <project> --dry-run' for a project with a caddy.override.conf: it is refused with the ways forward, or, with credentials set, it succeeds.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-quarantine-takes-staging-down",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "A quarantine or pause takes the project's staging copy down; the scan checks it",
+   "change": "A CVE quarantine or a 'pause' now also tears down the project's staging copy (as 'unstage' does; production's data is untouched), where before it stayed up at staging.<host>. Stage again once the project runs. A stage made while the project is quarantined, to test a fix, is left up. The nightly scan now also looks at a running staging copy and takes it down, with an alert, when its images carry a known-exploited CVE. 'userns-rollback' no longer restarts the old containers of a paused or quarantined project.",
+   "verify": "After a 'pause', 'unstage <project>' reports no staging found; 'docker ps' lists no <project>-staging containers.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-cdn-trusted-proxies",
+   "scope": "box",
+   "when": "after",
+   "kind": "recommended",
+   "title": "Hosts behind a CDN: set the cdn block so CrowdSec sees visitors, not the CDN",
+   "change": "CrowdSec now takes the source address from Caddy's client_ip. For a host in a manifest's proxied_hosts that is the CDN's address until boxmunge.yml names the CDN: add cdn: {trusted_proxies: [<the CDN's ranges, quoted>], client_ip_header: <its visitor header>} and run 'sudo boxmunge-server _caddy-trust-apply' (install and upgrade run it too). It writes Caddy's trusted proxies and a CrowdSec allowlist of those ranges. 'health' (cdn-trust) and 'doctor' warn while a project has proxied_hosts and no cdn block. Boxes without proxied_hosts change nothing.",
+   "verify": "'health' shows cdn-trust ok.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

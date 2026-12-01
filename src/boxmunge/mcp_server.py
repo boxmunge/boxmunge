@@ -92,6 +92,10 @@ _TOOL_DEFS: list[dict[str, Any]] = [
                 "dns_pending": {"type": "boolean", "description": "Go ahead although "
                                 "the hosts do not all point at this box yet (the site has "
                                 "no valid certificate until they do)"},
+                "public_staging": {"type": "boolean", "description": "Stage although the "
+                                   "project's caddy.override.conf has access rules staging "
+                                   "does not use and staging has no credentials or override "
+                                   "of its own"},
             },
             "required": ["project"],
         },

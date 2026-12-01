@@ -42,7 +42,14 @@ def box(paths, monkeypatch):
         paths.project_dir(p).mkdir(parents=True)
         paths.project_manifest(p).write_text(f"project: {p}\nhosts: [{p}.example.com]\n")
     events = []
-    monkeypatch.setattr(bu, "_run", lambda cmd, capture=False, timeout=None: None)
+
+    def run(cmd, capture=False, timeout=None):
+        if cmd[:2] == ["docker", "ps"]:  # what the daemon now answering runs
+            return type("R", (), {"stdout": "held-app-1\n" if "=held" in cmd[3] else ""})()
+        if cmd[:2] == ["docker", "stop"]:
+            events.append(("stopped", *cmd[4:]))
+    monkeypatch.setattr(bu, "_run", run)
+    monkeypatch.setattr(bu, "hold_pause_policies", lambda p, paths: events.append(("hold", p)))
     monkeypatch.setattr(bu, "compose_up_platform",
                         lambda d, f, stack, build: events.append(("platform", stack, build)))
     monkeypatch.setattr(bu, "connect", lambda paths: events.append(("connect",)))
@@ -80,6 +87,16 @@ def test_bring_up_routes_healthy_projects_and_keeps_failures_on_maintenance(path
     assert "maintenance" in paths.project_caddy_site("bad").read_text()
     assert not paths.project_caddy_site("held").exists()  # pause's own page stays
     assert len(saved) == 3
+
+
+def test_a_held_project_is_stopped_again_and_held_on_the_daemon_now_answering(
+        paths, box) -> None:
+    """After a rollback the old daemon has restarted every restart-policy
+    container of its root, a paused project's included."""
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert [e for e in box if e[0] in ("hold", "stopped")] == [
+        ("hold", "held"), ("stopped", "held-app-1")]
 
 
 @pytest.mark.parametrize("record", ["project_paused_state", "project_quarantine_state"])

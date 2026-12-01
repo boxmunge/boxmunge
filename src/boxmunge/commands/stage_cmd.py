@@ -49,6 +49,8 @@ from boxmunge.staged_release import (
 )
 from boxmunge.state import StateError
 from boxmunge.staging_bringup import STORAGE_ERRORS, bring_up_staging
+from boxmunge.staging_access import FLAG as PUBLIC_STAGING
+from boxmunge.staging_access import StagingAccess, StagingAccessError, staging_access
 from boxmunge.staging_copies import slot_made
 from boxmunge.staging_prepare import precheck_candidate
 
@@ -231,13 +233,29 @@ def _retire_previous(project: str, paths: BoxPaths) -> bool:
     return True
 
 
+def _decide_access(project: str, paths: BoxPaths, public_staging: bool,
+                   ) -> StagingAccess | None:
+    """Staging's protection, decided before anything changes, or None with
+    why it must not be staged as it is."""
+    try:
+        return staging_access(paths, project, public_staging=public_staging)
+    except StagingAccessError as e:
+        print(f"ERROR: {e}\nNothing was changed.", file=sys.stderr)
+        log_error("stage", f"Stage refused: {e}", paths, project=project)
+        return None
+
+
 def stage_locked(project: str, paths: BoxPaths, ref: str | None = None,
-                 dry_run: bool = False, pull: bool = True) -> int:
+                 dry_run: bool = False, pull: bool = True,
+                 public_staging: bool = False) -> int:
     """The stage core. Caller holds the project lock; never takes it. A dry
     run changes nothing, so it leaves crash debris and a stopped production
     for the real stage (or the health tick) to clear. `pull`: build with
     --pull, so the stage tests the base images' current digests."""
     if not _eligible(project, paths):
+        return 1
+    access = _decide_access(project, paths, public_staging)
+    if access is None:
         return 1
     if not dry_run and not _clear_leftovers(project, paths):
         return 1
@@ -251,7 +269,7 @@ def stage_locked(project: str, paths: BoxPaths, ref: str | None = None,
     # From the swap on, any failure tears the whole stage down (D16).
     ready: StagedRelease | None = None
     try:
-        rc = (bring_up_staging(paths, project, manifest, pull=pull)
+        rc = (bring_up_staging(paths, project, manifest, pull=pull, access=access)
               if _swap(project, paths) else 1)
         if rc == 0:
             ready = _mark_ready(project, paths)
@@ -265,7 +283,7 @@ def stage_locked(project: str, paths: BoxPaths, ref: str | None = None,
                 print(f"ERROR: Cleanup after the failed stage was incomplete; "
                       f"run 'unstage {project}'.", file=sys.stderr)
     if ready:
-        _announce(project, paths, ready, manifest, bundle_path)
+        _announce(project, paths, ready, manifest, bundle_path, access)
     return rc
 
 
@@ -299,13 +317,14 @@ def _mark_ready(project: str, paths: BoxPaths) -> StagedRelease | None:
 
 
 def _announce(project: str, paths: BoxPaths, meta: StagedRelease, manifest: dict[str, Any],
-              bundle_path: Path | None) -> None:
+              bundle_path: Path | None, access: StagingAccess) -> None:
     register_project_identity(project, manifest.get("id", ""), paths)
     if bundle_path is not None:
         consume_bundle(bundle_path, project, paths)
     print("  Staged at:")
     for host in manifest.get("hosts", []):
         print(f"    https://staging.{host}")
+    print(f"  Staging is {access.describe()}.")
     print(f"  Run 'promote {project}' to go live, or 'unstage {project}' to tear down.")
     log_operation("stage", f"Staged {meta.ref}", paths, project=project,
                   detail={"ref": meta.ref, "id": meta.id})
@@ -314,11 +333,11 @@ def _announce(project: str, paths: BoxPaths, meta: StagedRelease, manifest: dict
 
 
 def run_stage(project_name: str, paths: BoxPaths, ref: str | None = None,
-              dry_run: bool = False, pull: bool = True) -> int:
+              dry_run: bool = False, pull: bool = True, public_staging: bool = False) -> int:
     """stage: take the project lock and stage. Returns 0 on success, 1 on failure."""
     try:
         with project_lock(project_name, paths):
-            return stage_locked(project_name, paths, ref, dry_run, pull)
+            return stage_locked(project_name, paths, ref, dry_run, pull, public_staging)
     except LockError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -332,7 +351,7 @@ def cmd_stage(args: list[str]) -> None:
     from boxmunge.dns_preflight import FLAG as DNS_PENDING, dns_pending
     from boxmunge.paths import BoxPaths
     parsed = parse_args(
-        "stage", args, flags={"--dry-run", "--no-pull", OVERRIDE_FLAG, DNS_PENDING},
+        "stage", args, flags={"--dry-run", "--no-pull", OVERRIDE_FLAG, DNS_PENDING, PUBLIC_STAGING},
         options={"--ref", REASON_OPTION}, min_positional=1, max_positional=1,
     )
     project = require_project_name("stage", parsed.positional[0])
@@ -340,4 +359,5 @@ def cmd_stage(args: list[str]) -> None:
     with (dns_pending(parsed.has(DNS_PENDING)),
           regression_override(paths, project, override_reason("stage", parsed))):
         sys.exit(run_stage(project, paths, ref=parsed.get("--ref"),
-                           dry_run=parsed.has("--dry-run"), pull=not parsed.has("--no-pull")))
+                           dry_run=parsed.has("--dry-run"), pull=not parsed.has("--no-pull"),
+                           public_staging=parsed.has(PUBLIC_STAGING)))
