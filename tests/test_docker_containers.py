@@ -311,13 +311,28 @@ def test_writable_binds_held_of_a_project_without_containers_is_empty(daemon):
     assert writable_binds_held("demo") == []
 
 
-def _inspect_fails(daemon, monkeypatch, times):
+def test_writable_binds_held_does_not_list_again_for_an_unknown_state(daemon):
+    daemon["containers"] = [_with_mounts("demo-web-1", "web", "zombie", [])]
+    with pytest.raises(DockerError, match="state 'zombie'"):
+        writable_binds_held("demo")
+    assert len(daemon["calls"]) == 2
+
+
+def test_writable_binds_held_does_not_list_again_after_a_timeout(daemon, monkeypatch):
+    daemon["containers"] = [_with_mounts("demo-web-1", "web", "running", [_bind("/p/t")])]
+    _inspect_fails(daemon, monkeypatch, times=1, error="docker container inspect timed out")
+    with pytest.raises(DockerError, match="timed out"):
+        writable_binds_held("demo")
+    assert len(daemon["calls"]) == 1  # the ps; the failed inspect never reached it
+
+
+def _inspect_fails(daemon, monkeypatch, times, error="Error: No such container: abc"):
     real, failed = docker_containers._run, []
 
     def run(cmd, capture=False, check=True, **kwargs):
         if cmd[:3] == ["docker", "container", "inspect"] and len(failed) < times:
             failed.append(cmd)
-            raise DockerError("Error: No such container: abc")
+            raise DockerError(error)
         return real(cmd, capture=capture, check=check, **kwargs)
     monkeypatch.setattr(docker_containers, "_run", run)
 

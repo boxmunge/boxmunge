@@ -229,15 +229,18 @@ def advance(paths: BoxPaths, project: str, txn: InstallTxn, phase: str) -> Insta
 def rewind_install(paths: BoxPaths, project: str, txn: InstallTxn) -> InstallTxn:
     """Back to before `installed` (a rollback's to `committed`), so the next
     run installs the release's files again rather than trusting the ones on
-    disk: something other than the install could have changed them. Only
-    before the hook has started; a phase before `installed` is left as is."""
-    if txn.abandoning or txn.reached("hook_started"):
+    disk: something other than the install could have changed them. After
+    its hook started, `touched` keeps that the hook may have changed data
+    (no abandon, as after a superseded attempt's hook). Not once it reached
+    `switching`; a phase before `installed` is left as is."""
+    if txn.abandoning or txn.reached("switching"):
         raise ReleaseStateError(f"install of {txn.ref} at {txn.phase} cannot be installed "
                                 f"again")
     if not txn.reached("installed"):
         return txn
+    touched = txn.touched or ("hook_started" if txn.reached("hook_started") else "")
     phase = "committed" if txn.source == "rollback" else "previous_kept"
-    new = replace(txn, phase=phase, expect=current_expect(paths, project))
+    new = replace(txn, phase=phase, touched=touched, expect=current_expect(paths, project))
     _write(paths, project, new)
     return new
 

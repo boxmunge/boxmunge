@@ -418,7 +418,10 @@ def writable_binds_held(project_name: str) -> list[HeldBind]:
         return _writable_binds(project_name)
     except DockerError as first:
         # A container can go between `ps` and `inspect` (a one-off that
-        # ended): list again, once.
+        # ended): list again, once. Anything else is not retried.
+        if not any(gone in str(first).lower() for gone in ("no such container",
+                                                           "no such object")):
+            raise
         try:
             return _writable_binds(project_name)
         except DockerError as e:

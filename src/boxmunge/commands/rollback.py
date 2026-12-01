@@ -14,15 +14,15 @@ half-done rollback (audit C-02).
 
 import os
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from boxmunge.commands.deploy_steps import record_deploy_state
-from boxmunge.commands.deploy_tree import candidate_refused
 from boxmunge.commands.deploy_window import (
-    candidate_tree_writes, installed_writes, refusal,
+    WINDOW_ERRORS, candidate_tree_writes, installed_writes, refuse_before_install, refusal,
+    window_failed,
 )
+from boxmunge.commands.deploy_window_git import installed_leftovers, leftover_refusal
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.commands.confirm import confirm
 from boxmunge.commands.deploy import (
@@ -37,8 +37,6 @@ from boxmunge.commands.security_regression_guard import (
 )
 from boxmunge.compose import prepare_compose_override
 from boxmunge.compose_guard import ComposeRefused, check_start
-from boxmunge.compose_own_files import HeldWrite
-from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.crashpoint import crash_point
 from boxmunge.docker_run import DockerError
 from boxmunge.data_dirs import log_kept, set_aside_announcer
@@ -363,9 +361,14 @@ def _roll_back_release(project_name: str, paths: BoxPaths, target: RollbackTarge
     except (StagingIsolationError, OSError) as e:
         print(f"ERROR: {e}\n  Nothing was changed.", file=sys.stderr)
         return 1
-    if window_refused(project_name, paths, current, target.ref,
-                      lambda: candidate_tree_writes(paths, project_name, tree, manifest)):
-        return 1
+    try:
+        found = candidate_tree_writes(paths, project_name, tree, manifest)
+    except WINDOW_ERRORS as e:
+        return window_failed(f"rollback {project_name}", e)
+    if found:
+        return refuse_before_install(project_name, paths, "rollback", current, refusal(
+            f"The rollback to {target.ref}", f"rollback {project_name}", found,
+            two_steps=False))
     txn = current
     if txn is None or txn.source != "rollback":
         try:
@@ -439,30 +442,28 @@ def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
     return decision.digests if _restore_data(project_name, paths, snapshot, txn.id) else None
 
 
-def window_refused(project_name: str, paths: BoxPaths, txn: InstallTxn | None, ref: str,
-                   writes: Callable[[], list[HeldWrite]]) -> bool:
-    """deploy_tree.candidate_refused for a rollback to `ref`, judged before
-    its files are installed: a rollback does not stop the container."""
-    return candidate_refused(project_name, paths, "rollback", txn, f"The rollback to {ref}",
-                             f"rollback {project_name}", writes, two_steps=False)
-
-
 def _installed_refused(project_name: str, paths: BoxPaths, manifest: dict,
-                       txn: InstallTxn) -> bool:
+                       txn: InstallTxn, retired: tuple[str, ...]) -> bool:
     """Whether a live container can change the restored release's files
     before its hook (one may have started again since the check before the
-    install); reported, and the rollback sent back to install them again."""
+    install), or a git checkout kept files a container could have written
+    (deploy_window_git); reported, and the rollback sent back to install
+    its files again."""
     command = f"rollback {project_name}"
+    what = f"The rollback to {txn.ref}"
     try:
         found = installed_writes(paths, project_name, manifest)
-    except (ComposeResolveError, DockerError, ManifestError, OSError, ValueError) as e:
+        leftovers = [] if found else installed_leftovers(paths, project_name, retired)
+    except WINDOW_ERRORS as e:
         message = (f"Checking the running containers' read-write mounts failed: {e}. "
                    f"Run '{command}' again once the cause is fixed.")
     else:
-        if not found:
+        if not found and not leftovers:
             return False
-        message = refusal(f"The rollback to {txn.ref}", command, found, installed=True,
-                          two_steps=False)
+        message = (refusal(what, command, found, installed=True, two_steps=False,
+                           hook_ran=txn.reached("hook_started")) if found else
+                   leftover_refusal(what, command, paths.project_dir(project_name) / "repo",
+                                    leftovers, retired))
     try:
         rewind_install(paths, project_name, txn)
     except (OSError, ReleaseStateError) as e:
@@ -474,14 +475,13 @@ def _installed_refused(project_name: str, paths: BoxPaths, manifest: dict,
 
 def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
                        target: RollbackTarget, txn: InstallTxn, *,
-                       restored: ReleaseDigests | None) -> int:
+                       restored: ReleaseDigests | None, retired: tuple[str, ...] = ()) -> int:
     """Start the restored release. `restored`: the digests this run's data
     restore started it on (None: no restore ran in this run); the switch
     runs and approves those, so what production started is what is recorded."""
     print("\n--- Starting the previous release ---")
     if not txn.reached("switching"):
-        if not txn.reached("hook_started") and _installed_refused(
-                project_name, paths, manifest, txn):
+        if _installed_refused(project_name, paths, manifest, txn, retired):
             return 1
         if not txn.reached("hook_started"):
             txn = advance(paths, project_name, txn, "hook_started")

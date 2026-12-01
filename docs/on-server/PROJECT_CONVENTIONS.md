@@ -110,7 +110,17 @@ command again (the message names it: `prod-deploy <project> --ref <ref>`, `promo
 `rollback <project>`); boxmunge never stops it for you. The check runs again just before the
 hook: a container that started again meanwhile refuses the install there, and the next run installs
 the release's files again rather than running what is on disk (a bundle deploy then needs its
-bundle uploaded again).
+bundle uploaded again; after its hook already ran, the install can no longer be abandoned: upload
+it again, deploy another release, or roll back).
+
+For a git project two releases are not enough on their own: a checkout replaces tracked files only,
+and keeps untracked and ignored files (a `repo/lib/json.py` left where `python3 repo/lib/migrate.py`
+would import it). So a deploy, promote or rollback is also refused, before the checkout and again
+before the hook, while a `repo/` directory the replaced release mounted read-write, and the incoming
+one does not, holds files the commit does not have. The message names them; boxmunge never deletes
+them, since that directory held data. Review them, then remove what does not belong (`git -C
+<project>/repo clean -ndx -- <dir>` lists what `git -C <project>/repo clean -fdx -- <dir>` removes)
+and run the command again.
 
 ---
 
