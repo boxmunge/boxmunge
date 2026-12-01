@@ -87,12 +87,14 @@ def pre_deploy_command(manifest: dict[str, Any]) -> str | None:
 # What separates the words of a shell command passed as one argument
 # (`sh -c 'cd ops && ./migrate.sh'`); its code is not parsed further.
 _SHELL_BREAKS = re.compile(r"[\s;&|()<>`'\"]+")
+# `NAME=value`: an environment assignment, whose value alone may be a path.
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def _hook_words(hook: str) -> list[tuple[bool, str]]:
     """(is the program, word) for each word a pre_deploy command could name
-    a project path with: each word, the value of a `--opt=value` or
-    `VAR=value` word, each word of an argument holding shell code, and the
+    a project path with: each word (but a `VAR=value` one), the value of a
+    `--opt=value` or `VAR=value` word, each word of an argument holding shell code, and the
     top package of `-m pkg.mod`. A word starting with `-` is an option, not
     a path."""
     words = []
@@ -100,7 +102,7 @@ def _hook_words(hook: str) -> list[tuple[bool, str]]:
     for i, word in enumerate(split):
         parts = _SHELL_BREAKS.split(word) if any(c.isspace() for c in word) else [word]
         for part in parts:
-            if part and not part.startswith("-"):
+            if part and not part.startswith("-") and not _ASSIGNMENT.match(part):
                 words.append((i == 0 and part == word, part))
             if "=" in part:
                 words.append((False, part.split("=", 1)[1]))

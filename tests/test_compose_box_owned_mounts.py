@@ -181,6 +181,13 @@ def test_pre_deploy_first_file_argument_directory_is_protected(tmp_path) -> None
         "tools/migrate.py", "tools"]
 
 
+def test_pre_deploy_assignment_word_is_judged_by_its_value_alone(tmp_path) -> None:
+    """`OPS=ops/x.sh` is not itself a path: its value takes the first-file slot."""
+    bundle, project = tmp_path / "bundle", tmp_path / "projects" / "myapp"
+    assert _files("env OPS=ops/x.sh ./run.sh", bundle, project) == [
+        "ops/x.sh", "ops", "run.sh"]
+
+
 def test_pre_deploy_module_package_is_protected(tmp_path) -> None:
     bundle, project = tmp_path / "bundle", tmp_path / "projects" / "myapp"
     (bundle / "pkg").mkdir(parents=True)
