@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The names each compose project holds on the shared boxmunge-proxy network.
+
+Every project's routed services, and each staging copy's, join the one
+external network boxmunge-proxy, where Caddy reaches a service by the
+alias the overlay gives it: `<compose project>-<service>` (the compose
+project is `<project>` for production, `<project>-staging` for staging).
+Compose registers more names there than that alias: the service's own name
+and its containers' names (`<compose project>-<service>-<n>`). Two rules
+keep every alias answering for one service only:
+
+- merged_problems, on the model Compose runs (compose.yml merged with the
+  overlay): boxmunge-proxy is its only external network, and only the
+  services the overlay routes join it, each with exactly the alias the
+  overlay gave it.
+- name_problems, across the box: no name a compose project holds there is
+  another one's alias, nor another of its own services' (production and
+  staging of one project are two compose projects).
+
+A service's own name is shared by every compose project that routes a
+service of that name (`web`, `api`), staging and production of one project
+included: a routed service reaches its siblings on the project's own
+networks by a name no other project holds there (see PROJECT_CONVENTIONS).
+
+Unlike the hardening rules, these are not relaxed by `security.profile: off`.
+A start of an installed release that breaks one goes ahead, logged and
+alerted (installed_config_alert); deploy, stage, promote and validate
+refuse it.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from boxmunge.manifest import ManifestError, load_manifest
+from boxmunge.paths import InvalidProjectName, validate_project_name
+from boxmunge.project_inventory import project_dir_names
+from boxmunge.staged_release import has_slot, release_dir, slot_dir
+
+if TYPE_CHECKING:
+    from boxmunge.paths import BoxPaths
+
+PROXY_NETWORK = "boxmunge-proxy"
+STAGING_SUFFIX = "-staging"
+
+
+def routed_services(manifest: dict[str, Any]) -> tuple[str, ...]:
+    """The manifest services the overlay attaches to boxmunge-proxy."""
+    services = manifest.get("services")
+    return tuple(sorted(str(name) for name, svc in services.items()
+                        if isinstance(svc, dict) and svc.get("routes"))
+                 ) if isinstance(services, dict) else ()
+
+
+@dataclass(frozen=True)
+class Holder:
+    """One compose project on boxmunge-proxy: `label` names it in messages,
+    `prefix` is its compose project name, `services` its routed services."""
+    label: str
+    prefix: str
+    services: tuple[str, ...]
+
+    def alias(self, service: str) -> str:
+        return f"{self.prefix}-{service}"
+
+    def holds(self, service: str, name: str) -> bool:
+        """Compose gives `service` this name on the network: its alias, its
+        own name, or one of its containers' names."""
+        stem = f"{self.prefix}-{service}-"
+        return name in (service, self.alias(service)) or (
+            name.startswith(stem) and re.fullmatch(r"[0-9]+", name[len(stem):]) is not None)
+
+    def holder_of(self, name: str, *, besides: str | None = None) -> str | None:
+        return next((s for s in self.services if s != besides and self.holds(s, name)), None)
+
+
+def holder(project: str, manifest: dict[str, Any], *, staging: bool) -> Holder:
+    label = f"the staging copy of {project}" if staging else f"project {project}"
+    prefix = project + STAGING_SUFFIX if staging else project
+    return Holder(label, prefix, routed_services(manifest))
+
+
+def name_problems(mine: Holder, others: list[Holder]) -> list[str]:
+    """Each alias of `mine` some other service holds, and each alias of
+    `others` a service of `mine` holds."""
+    problems: list[str] = []
+    for svc in mine.services:
+        alias = mine.alias(svc)
+        other_svc = mine.holder_of(alias, besides=svc)
+        if other_svc is not None:
+            problems.append(
+                f"routed service {svc} is reached as {alias} on {PROXY_NETWORK}, a name "
+                f"routed service {other_svc} of the same project also holds there "
+                f"(Compose gives each service its own name and its containers' names on "
+                f"every network it joins). Rename one of the two services.")
+        for other in others:
+            held = other.holder_of(alias)
+            if held is not None:
+                problems.append(
+                    f"routed service {svc} is reached as {alias} on {PROXY_NETWORK}, a "
+                    f"name {other.label}'s routed service {held} also holds there, so "
+                    f"either could answer for it. Rename one of the two services.")
+    for other in others:
+        for other_svc in other.services:
+            alias = other.alias(other_svc)
+            held = mine.holder_of(alias)
+            if held is not None:
+                problems.append(
+                    f"routed service {held} holds the name {alias} on {PROXY_NETWORK} "
+                    f"(Compose gives each service its own name and its containers' names "
+                    f"there), which is how {other.label}'s service {other_svc} is reached, "
+                    f"so either could answer for it. Rename the service.")
+    return problems
+
+
+def _load(path: Path) -> dict[str, Any] | None:
+    """The manifest at `path`, or None when nothing is there."""
+    try:
+        return load_manifest(path)
+    except ManifestError as e:
+        if not os.path.lexists(path):
+            return None
+        raise ManifestError(f"cannot read {path} to compare the names its routed "
+                            f"services hold on {PROXY_NETWORK}: {e}") from e
+
+
+def box_holders(paths: BoxPaths, project: str, *, staging: bool) -> list[Holder]:
+    """Every other compose project on the box that routes services:
+    production of each deployed project and each staged copy, as their
+    manifests stand, except the environment of `project` being checked.
+    Raises ManifestError for a manifest that exists and cannot be read."""
+    holders: list[Holder] = []
+    for name in project_dir_names(paths):
+        try:
+            validate_project_name(name)
+        except InvalidProjectName:
+            continue  # not a project's directory (doctor reports it)
+        if name != project or staging:
+            manifest = _load(paths.project_manifest(name))
+            if manifest is not None:
+                holders.append(holder(name, manifest, staging=False))
+        if (name != project or not staging) and has_slot(paths, name):
+            manifest = _load(release_dir(slot_dir(paths, name)) / "manifest.yml")
+            if manifest is not None:
+                holders.append(holder(name, manifest, staging=True))
+    return [h for h in holders if h.services]
+
+
+def box_name_problems(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
+                      staging: bool) -> list[str]:
+    """name_problems of `project`'s production (or staging) with `manifest`,
+    against every other compose project on the box."""
+    return name_problems(holder(project, manifest, staging=staging),
+                         box_holders(paths, project, staging=staging))
+
+
+def merged_problems(model: dict[str, Any], mine: Holder) -> list[str]:
+    """What the merged model Compose runs places on boxmunge-proxy beyond
+    the overlay's aliases for `mine`'s routed services, or on any other
+    external network."""
+    problems: list[str] = []
+    networks = model.get("networks")
+    proxy_keys: set[str] = set()
+    for key, decl in (networks.items() if isinstance(networks, dict) else ()):
+        decl = decl if isinstance(decl, dict) else {}
+        if not decl.get("external"):
+            continue
+        if key == PROXY_NETWORK and decl.get("name", PROXY_NETWORK) == PROXY_NETWORK:
+            proxy_keys.add(key)
+            continue
+        problems.append(
+            f"network {key!r} (named {decl.get('name', key)!r}) is external in the model "
+            f"the project runs; only {PROXY_NETWORK}, which boxmunge attaches, may be. "
+            f"Remove it from compose.yml.")
+    services = model.get("services")
+    for name, svc in (services.items() if isinstance(services, dict) else ()):
+        joined = svc.get("networks") if isinstance(svc, dict) else None
+        for net, cfg in (joined.items() if isinstance(joined, dict) else ()):
+            if net not in proxy_keys:
+                continue
+            aliases = cfg.get("aliases") if isinstance(cfg, dict) else None
+            if name not in mine.services:
+                problems.append(
+                    f"service {name} joins {PROXY_NETWORK} in the model the project runs, "
+                    f"but boxmunge routes no such service. Remove {PROXY_NETWORK} from "
+                    f"its networks in compose.yml.")
+            elif set(aliases or ()) != {mine.alias(name)}:
+                problems.append(
+                    f"service {name} has the aliases {sorted(aliases or ())} on "
+                    f"{PROXY_NETWORK} in the model the project runs; boxmunge gives it "
+                    f"{mine.alias(name)} alone. Remove the other aliases from compose.yml.")
+    return problems

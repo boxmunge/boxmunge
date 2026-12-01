@@ -15,7 +15,9 @@ containers (`provider`, `models`), nor name its containers itself
 attached by boxmunge's overlay for routed services; a compose file may
 not join it itself, by `networks:` or by `network_mode`, nor join another
 container's pid or ipc namespace. Images it builds stay in its own image
-namespace (see compose_images).
+namespace (see compose_images). Its networks take their addresses from
+Docker's own pools and the bridge's defaults: no ipam ranges, fixed
+addresses or driver_opts (since 0.12: addressing_problems).
 
 Unlike the hardening rules, these are not relaxed by `security.profile:
 off`: opting a service out of container hardening does not entitle it to
@@ -23,6 +25,7 @@ another project's network or data.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +34,11 @@ from boxmunge.compose_images import image_problems
 from boxmunge.compose_mounts import host_path_forms, outside_roots
 
 PROXY_NETWORK = "boxmunge-proxy"
+# A service name reaches docker's argv (exec, up, pull, logs, run), so it
+# starts with a letter or digit, never '-'.
+_SERVICE_START_RE = re.compile(r"[A-Za-z0-9]")
+# A service's per-network keys that place it at a fixed address.
+_ADDRESS_KEYS = ("ipv4_address", "ipv6_address", "link_local_ips")
 _ALLOWED_NETWORK_DRIVERS = frozenset({"bridge"})
 _ALLOWED_VOLUME_DRIVERS = frozenset({"local"})
 
@@ -215,8 +223,10 @@ def _check_service(
     if container_name:
         problems.append(container_name)
     # Declared networks are all project-local (_check_networks refuses
-    # external ones), so a service joining only those, with any aliases,
-    # cannot place a name on a network another project shares.
+    # external ones, addressing_problems the proxy network's own key), so a
+    # service joining only those, with any aliases, cannot place a name on a
+    # network another project shares. The deployed model is checked as well
+    # (proxy_names.merged_problems).
     for net in _service_networks(svc):
         if net != "default" and net not in declared:
             problems.append(
@@ -259,6 +269,57 @@ def _check_service(
     return problems
 
 
+def _ipam_problem(key: str, ipam: Any) -> str | None:
+    """`ipam: {}` (what Compose writes for every network) and the default
+    driver say nothing; any range, gateway or option is the release's."""
+    if ipam is None or (isinstance(ipam, dict) and not any(
+            value for k, value in ipam.items() if not (k == "driver" and value == "default"))):
+        return None
+    return (f"top-level network {key!r} sets ipam (its subnet, gateway, address ranges "
+            f"or IPAM driver), which can claim addresses outside the box's Docker pools "
+            f"and take the host's own routes to them. Remove ipam:; Docker allocates "
+            f"the network's addresses itself.")
+
+
+def addressing_problems(doc: dict[str, Any]) -> list[str]:
+    """Network settings refused since 0.12: a top-level network keyed
+    boxmunge-proxy (the deployed model merges it with the overlay's
+    declaration into the shared network), ipam, network driver_opts, and a
+    service's fixed addresses. An installed release that has one keeps
+    starting, alerted (compose_validate's lenient_values); deploy, stage,
+    promote and validate refuse it."""
+    problems: list[str] = []
+    networks = doc.get("networks")
+    for key, decl in (networks.items() if isinstance(networks, dict) else ()):
+        decl = {} if decl is None else decl
+        if not isinstance(decl, dict):
+            continue  # _check_networks refuses it
+        if key == PROXY_NETWORK and not decl.get("external"):
+            problems.append(
+                f"top-level network {PROXY_NETWORK!r} is the name of the network "
+                f"boxmunge shares between projects, and the deployed project merges "
+                f"this declaration into it. Remove it; boxmunge attaches routed "
+                f"services to {PROXY_NETWORK} itself.")
+        ipam = _ipam_problem(key, decl.get("ipam"))
+        if ipam:
+            problems.append(ipam)
+        if decl.get("driver_opts"):
+            problems.append(
+                f"top-level network {key!r} sets driver_opts, which change how its "
+                f"bridge reaches the host's networks. Remove them.")
+    services = doc.get("services")
+    for name, svc in (services.items() if isinstance(services, dict) else ()):
+        for net, cfg in (_service_networks(svc).items() if isinstance(svc, dict) else ()):
+            keys = [k for k in (*_ADDRESS_KEYS, "driver_opts")
+                    if isinstance(cfg, dict) and cfg.get(k)]
+            if keys:
+                problems.append(
+                    f"service {name}: network {net!r} sets {', '.join(keys)}, which fixes "
+                    f"the container's address on it. Remove {', '.join(keys)}; Docker "
+                    f"assigns the address.")
+    return problems
+
+
 def isolation_problems(
     doc: dict[str, Any], project: str, base_dir: Path, roots: tuple[Path, ...],
 ) -> list[str]:
@@ -271,6 +332,10 @@ def isolation_problems(
     declared = set(networks) if isinstance(networks, dict) else set()
     services = doc.get("services") or {}
     for svc_name, svc in services.items():
+        if not _SERVICE_START_RE.match(str(svc_name)):
+            problems.append(
+                f"service {svc_name!r}: a service name must start with a letter or digit; "
+                f"boxmunge passes it to docker compose commands. Rename the service.")
         if isinstance(svc, dict):
             problems += _check_service(svc_name, svc, declared, project, base_dir, roots)
     if isinstance(services, dict):

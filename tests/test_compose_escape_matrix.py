@@ -304,6 +304,15 @@ F09_REJECTED = {
         {"networks": {"boxmunge-proxy": _EXT}},
         "boxmunge attaches routed services",
     ),
+    "declare the proxy network's key as a local network": (
+        {"networks": {"boxmunge-proxy": {"aliases": ["projb-web"]}, "default": {}}},
+        {"networks": {"boxmunge-proxy": {}}},
+        "shares between projects",
+    ),
+    "a compose-only service on a local proxy-network key": (
+        {"networks": ["boxmunge-proxy"]}, {"networks": {"boxmunge-proxy": None}},
+        "shares between projects",
+    ),
     "rename own network onto another's": (
         {"networks": ["backend"]}, {"networks": {"backend": {"name": "projb_default"}}},
         "name:",

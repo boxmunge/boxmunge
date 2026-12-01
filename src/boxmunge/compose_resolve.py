@@ -232,7 +232,8 @@ def resolve_compose_config(compose_path: Path, project_name: str, *,
 
     Fails closed: a service the literal files declare (with their includes)
     but the model lacks would go unchecked and unhardened, for example on a
-    Compose that ignored `--profile '*'`."""
+    Compose that ignored `--profile '*'`; and a service the model has that
+    no literal file declares came from a file the walk did not read."""
     cwd = project_directory or compose_path.parent
     files = [str(compose_path)] if project_directory else [compose_path.name]
     extra = {"project_directory": project_directory} if project_directory else {}
@@ -257,8 +258,20 @@ def resolve_compose_config(compose_path: Path, project_name: str, *,
     if unwalked:
         raise ComposeResolveError(unwalked[0])
     resolved = model.get("services")
-    missing = _declared_services(sources) - {
-        str(name) for name in (resolved if isinstance(resolved, dict) else ())}
+    declared = _declared_services(sources)
+    in_model = {str(name) for name in (resolved if isinstance(resolved, dict) else ())}
+    # A walk with fewer roots than validation's (the overlay's, of a release
+    # elsewhere) stops at a file in the project directory; validation, whose
+    # walk has both roots, has compared the services that file declares.
+    unread = set() if sources.outside else in_model - declared
+    if unread:
+        raise ComposeResolveError(
+            f"`docker compose config` resolved service(s) {', '.join(sorted(unread))}, "
+            f"which no compose file boxmunge read declares, so the files Compose read "
+            f"are not the ones checked. Declare every service in compose.yml or a file "
+            f"it includes, by a path without '$'."
+        )
+    missing = declared - in_model
     if missing:
         raise ComposeResolveError(
             f"`docker compose config` left out service(s) {', '.join(sorted(missing))}, "

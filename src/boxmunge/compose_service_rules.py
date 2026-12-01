@@ -299,6 +299,46 @@ def _check_build(svc: dict[str, Any]) -> list[Finding]:
     return hits
 
 
+# Log drivers that keep the output on the box (or drop it), and the options
+# they may take. Every other driver runs in the Docker daemon (root, the
+# host's network namespace) and sends the container's output where its
+# options say.
+_LOG_DRIVERS = frozenset({"json-file", "local", "none"})
+_LOG_OPTIONS = frozenset({"max-size", "max-file", "compress"})
+_LOGGING_ADVICE = (
+    "is not a logging setting boxmunge allows: only the json-file, local and "
+    "none drivers, with max-size, max-file and compress. Other drivers are run by "
+    "the Docker daemon on the host and send the output where their options "
+    "say. Remove it, or ship logs from a service of the project (not relaxed "
+    "by profile: off)"
+)
+
+
+def _log_finding(key: str, value: Any) -> Finding:
+    """Refused since 0.12 under every profile: an installed release keeps
+    starting, alerted, until its next deploy."""
+    return Finding(key, repr(value), _LOGGING_ADVICE, relaxable=False, tolerated=True)
+
+
+def _check_logging(svc: dict[str, Any]) -> list[Finding]:
+    logging = svc.get("logging")
+    if logging is None:
+        return []
+    if not isinstance(logging, dict):
+        return [_log_finding("logging", logging)]
+    hits: list[Finding] = []
+    driver = logging.get("driver")
+    if driver is not None and driver not in _LOG_DRIVERS:
+        hits.append(_log_finding("logging.driver", driver))
+    options = logging.get("options")
+    if options is not None and not isinstance(options, dict):
+        hits.append(_log_finding("logging.options", options))
+    elif options:
+        hits += [_log_finding(f"logging.options.{key}", value)
+                 for key, value in options.items() if key not in _LOG_OPTIONS]
+    return hits
+
+
 # What a start may do with a service's image: use the local one, or (a
 # deploy's pull of a missing one aside) nothing else.
 _START_PULL_POLICIES = frozenset({"missing", "if_not_present", "never"})
@@ -323,7 +363,7 @@ def pull_policy_problem(svc_name: str, svc: dict[str, Any]) -> str | None:
 _RULES = (
     _check_strict_bools, _check_namespaces, _check_devices, _check_daemon_access,
     _check_hooks, _check_cgroup_parent, _check_security_opt, _check_cap_add,
-    _check_build,
+    _check_build, _check_logging,
 )
 
 

@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 
 
 from boxmunge import bind_sources, chown_hold, checked_start, compose_references
-from boxmunge import compose_resolve
+from boxmunge import compose_resolve, proxy_names
 from boxmunge import docker_containers, host_config_alert, installed_config_alert, start_alerts
 from boxmunge import compose_up_steps as up_steps
 from boxmunge.bind_sources import BindSourceError
@@ -133,7 +133,8 @@ def _check_staging(paths: BoxPaths, project_name: str, *, component: str,
     target = staging_target(paths, project_name)
     release = target.cwd
     try:
-        validate_release_tree(release, project_name, paths, component)
+        manifest = validate_release_tree(release, project_name, paths, component,
+                                         staging=True)
         _, read_files = compose_references.walk_references(release / "compose.yml", (release,))
         read_files = [*read_files, *(Path(f) for f in target.files)]
         model = compose_resolve.resolve_deployed_config(
@@ -142,6 +143,8 @@ def _check_staging(paths: BoxPaths, project_name: str, *, component: str,
         read_files += compose_resolve.model_env_files(model, target.project_directory or release)
         problems = separation_problems(model, project_dir, release,
                                        foreign_copies(project_dir, meta.made))
+        problems += proxy_names.merged_problems(
+            model, proxy_names.holder(project_name, manifest, staging=True))
         if problems:
             raise BindSourceError(problems[0])
         sources = bind_sources.model_sources(model, project_dir)
@@ -239,8 +242,8 @@ def check_start(
             return earlier
     tolerated: list[str] = []
     try:
-        validate_release_tree(project_dir, project_name, paths, component,
-                              lenient_values=True, tolerated=tolerated)
+        manifest = validate_release_tree(project_dir, project_name, paths, component,
+                                         lenient_values=True, tolerated=tolerated)
         _, walked = compose_references.walk_references(
             project_dir / compose_files[0], (project_dir,))
         if not deploying:
@@ -249,6 +252,9 @@ def check_start(
                 raise BindSourceError(problems.refused[0] + _REDEPLOY)
         model = compose_resolve.resolve_deployed_config(
             project_dir, compose_files, project_name, all_profiles=True)
+        # Tolerated like the rest of 0.12's rules: the installed release starts.
+        tolerated += proxy_names.merged_problems(
+            model, proxy_names.holder(project_name, manifest, staging=False))
         read_files = [*walked, *compose_resolve.model_env_files(model, project_dir)]
         sources = bind_sources.model_sources(model, project_dir)
         if record:

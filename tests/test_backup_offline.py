@@ -43,7 +43,7 @@ def test_the_dump_runs_once_offline_as_the_service_without_starting_it(paths, ru
     cmd = run["cmd"]
     tail = cmd[cmd.index("run"):]
     assert tail[:6] == ["run", "--rm", "--no-deps", "-T", "--pull", "never"]
-    assert tail[-5:] == ["--entrypoint", "sh", "app", "-c", "sqlite3 /d/db .dump"]
+    assert tail[-6:] == ["--entrypoint", "sh", "--", "app", "-c", "sqlite3 /d/db .dump"]
     assert "-u" not in tail and "--user" not in tail      # the service's own user
     assert "network_mode: none" in run["overlay"]
     assert "networks: !reset null" in run["overlay"] and "ports: !reset []" in run["overlay"]

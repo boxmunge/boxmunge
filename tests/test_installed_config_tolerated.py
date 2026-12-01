@@ -63,7 +63,20 @@ TOLERATED = {
     "backups rw": {"volumes": ["./backups:/app/backups"]},
     "apparmor profile": {"security_opt": ["apparmor=runc"]},
     "writable cgroups": {"security_opt": ["writable-cgroups=true"]},
+    "syslog log driver": {"logging": {"driver": "syslog"}},
 }
+
+
+def test_an_installed_release_with_network_ipam_starts_alerted(box) -> None:
+    paths, project_dir, up, sent = box
+    (project_dir / "compose.yml").write_text(yaml.safe_dump({
+        "services": {"web": {"image": "nginx:1.27", "networks": ["inner"]}},
+        "networks": {"inner": {"ipam": {"config": [{"subnet": "10.77.0.0/24"}]}}}}))
+    _start(paths, record=True)
+    assert up.call_count == 1
+    assert len(sent) == 1 and "ipam" in sent[0][1]
+    with pytest.raises(ComposeSecurityError, match="ipam"):
+        validate_user_compose(project_dir / "compose.yml", paths, project_name=NAME)
 
 
 @pytest.mark.parametrize("svc", TOLERATED.values(), ids=TOLERATED.keys())
@@ -78,7 +91,7 @@ def test_installed_release_starts_logs_and_alerts_once(box, svc: dict) -> None:
     title, body = sent[0]
     assert "before its next deploy" in title
     assert "redeploy" in body
-    assert ("backups" in body) or ("security_opt" in body)
+    assert any(key in body for key in ("backups", "security_opt", "logging"))
     assert _log(paths).count("runs a compose file 0.12 refuses") == 3
 
 

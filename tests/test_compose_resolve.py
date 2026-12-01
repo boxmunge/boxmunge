@@ -171,7 +171,8 @@ def test_references_inside_project_accepted(paths: BoxPaths) -> None:
 # ---------------------------------------------------------------------------
 
 def test_overlay_reads_services_from_resolved_model(paths: BoxPaths, monkeypatch) -> None:
-    compose = _project(paths, {"compose.yml": {"include": ["parts/db.yml"], "services": {}},
+    compose = _project(paths, {"compose.yml": {"include": ["parts/db.yml"],
+                                               "services": {"web": {"image": "nginx"}}},
                                "parts/db.yml": {"services": {"db": {"image": "postgres"}}}})
     resolved = _resolved_service()
     resolved["services"]["db"] = {"image": "postgres"}
@@ -326,7 +327,43 @@ def test_a_release_elsewhere_may_name_a_file_in_the_project_directory(
     release.mkdir()
     (release / "compose.yml").write_text(named.format(live=live))
     resolved = _resolved_service()
-    resolved["services"]["db"] = {"image": "x"}
+    if named.startswith("include"):
+        resolved["services"]["db"] = {"image": "x"}
     _resolved_as(monkeypatch, resolved)
     _validate(release / "compose.yml", paths)
     assert "web" in load_user_compose(release / "compose.yml", "myapp")["services"]
+
+
+def test_a_service_the_model_has_and_no_read_file_declares_is_refused(
+        paths: BoxPaths, monkeypatch) -> None:
+    """Compose read a file the reference walk did not: what was checked and
+    hashed is not what runs."""
+    compose = _project(paths, {"compose.yml": {"services": {"web": {"image": "nginx"}}}})
+    resolved = _resolved_service()
+    resolved["services"]["hidden"] = {"image": "alpine"}
+    _resolved_as(monkeypatch, resolved)
+    with pytest.raises(ComposeSecurityError, match="hidden, which no compose file"):
+        _validate(compose, paths)
+
+
+@pytest.mark.parametrize("compose", [
+    {"include": ["inc$$/c.yml"], "services": {"web": {"image": "nginx"}}},
+    {"services": {"web": {"image": "nginx", "env_file": "lab$$.env"}}},
+    {"services": {"web": {"image": "nginx", "label_file": "lab$$"}}},
+    {"services": {"web": {"image": "nginx", "extends": {"file": "b$$/x.yml", "service": "x"}}}},
+], ids=["include", "env_file", "label_file", "extends"])
+def test_a_file_reference_with_a_double_dollar_is_refused(
+        paths: BoxPaths, compose: dict) -> None:
+    """Compose turns `$$` into `$`, so the literal path is not the file it reads."""
+    path = _project(paths, {"compose.yml": compose, "inc$$/c.yml": {"services": {}},
+                            "lab$$.env": "A=1\n", "lab$$": "a=1\n",
+                            "b$$/x.yml": {"services": {"x": {"image": "nginx"}}}})
+    with pytest.raises(ComposeSecurityError, match="holds a '\\$'"):
+        _validate(path, paths)
+
+
+def test_a_bind_source_with_a_double_dollar_is_refused(paths: BoxPaths) -> None:
+    path = _project(paths, {"compose.yml": {"services": {"web": {
+        "image": "nginx", "volumes": ["./inc$$/store:/data:ro"]}}}})
+    with pytest.raises(ComposeSecurityError, match="has a '\\$' in its volumes"):
+        _validate(path, paths)

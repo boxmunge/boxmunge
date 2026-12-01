@@ -36,7 +36,9 @@ src/boxmunge/            server package
   compose_validate.py    rejects unsafe user compose files, checked on the resolved model from
                          compose_resolve.py; rules in compose_service_rules.py,
                          compose_mounts.py, compose_isolation.py; capability denylist in
-                         capabilities.py
+                         capabilities.py; names on the shared proxy network (the merged
+                         model, and across projects) in proxy_names.py. A name from a
+                         manifest or compose file passed to docker follows `--`
   caddy.py               generates per-project Caddy site config
   backup.py              age encryption, run inside the system container
   fileutil.py            atomic writes and the advisory locks every mutation uses

@@ -20,7 +20,7 @@ import yaml
 
 from boxmunge import compose_references, compose_resolve
 from boxmunge.compose_images import image_warnings
-from boxmunge.compose_isolation import isolation_problems
+from boxmunge.compose_isolation import addressing_problems, isolation_problems
 from boxmunge.compose_mounts import has_named_volume
 from boxmunge.compose_own_files import own_file_problems, pre_deploy_files
 from boxmunge.compose_service_rules import namespace_refusals, pull_policy_problem, service_findings
@@ -300,6 +300,7 @@ def validate_user_compose(
     pre_deploy: str | None = None,
     tolerated: list[str] | None = None,
     runs_pre_deploy: bool = False,
+    backup_service: str | None = None,
 ) -> None:
     """Parse compose.yml and reject hostile keys.
 
@@ -345,6 +346,9 @@ def validate_user_compose(
     (compose_guard). A deploy, stage or validate refuses it, and so does
     an operation that runs the pre_deploy hook next (`runs_pre_deploy`, a
     rollback) for what that hook runs.
+
+    `backup_service`: the manifest's backup.service, which must be a service
+    of the model (an installed release's is only warned about).
 
     Raises ComposeSecurityError on the first hostile key in a non-off
     service, or if the file cannot be read, parsed, or resolved.
@@ -411,6 +415,7 @@ def validate_user_compose(
                             installed=lenient_values, runs_pre_deploy=runs_pre_deploy)
     isolation += own.refused
     kept: list[str] = list(own.tolerated)
+    (kept if lenient_values else isolation).extend(addressing_problems(doc))
     if isolation:
         raise ComposeSecurityError(isolation[0] + _profile_note(services, isolation[0]))
     remapped = _remapped(paths)
@@ -436,6 +441,13 @@ def validate_user_compose(
                 f"security.published_ports names service {entry['service']!r}, "
                 f"which compose.yml does not define. Fix the service name."
             )
+    if backup_service is not None and backup_service not in services:
+        problem = (f"backup.service names service {backup_service!r}, which compose.yml "
+                   f"does not define, so no backup could run. Fix the service name")
+        if not lenient_values:
+            raise ComposeSecurityError(problem + ".")
+        print(f"  WARN: {problem}.")
+        log_warning("compose-validate", problem, paths, project=project_name)
 
     # Compose-only services (not in the manifest) inherit the project-level
     # profile, exactly as the overlay generator resolves them.
@@ -458,10 +470,14 @@ def validate_user_compose(
 
         if svc_name in off:
             fixed = [f for f in findings if not f.relaxable]
-            if fixed:
-                message = f"service {svc_name}: {fixed[0].key} = {fixed[0].value} {fixed[0].advice}"
+            strict = [f for f in fixed if not (lenient_values and f.tolerated)]
+            if strict:
+                message = f"service {svc_name}: {strict[0].key} = {strict[0].value} {strict[0].advice}"
                 raise ComposeSecurityError(message + _profile_note(services, message))
+            kept += [f"service {svc_name}: {f.key} = {f.value} {f.advice}" for f in fixed]
             for f in findings:
+                if f in fixed:
+                    continue
                 log_warning(
                     "compose-validate",
                     f"hostile compose key {f.key} on service {svc_name} "

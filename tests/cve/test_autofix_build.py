@@ -67,7 +67,8 @@ class FakeDocker:
             pkgs = cmd[cmd.index("-c") + 3::2]
             return _done(cmd, out="".join(f"{p}\t9.9-1\t{self.verdicts}\n" for p in pkgs))
         if cmd[1] == "tag":
-            self.images[cmd[3]] = self.images[cmd[2]]
+            assert cmd[2] == "--"
+            self.images[cmd[4]] = self.images[cmd[3]]
             return _done(cmd)
         if verb == ["image", "rm"]:
             if cmd[3] in self.fail_rm:
