@@ -18,7 +18,7 @@ from tests.bundle_helpers import place_bundle
 from tests.git_helpers import commit, git
 from tests.git_project_helpers import git_manifest, git_project
 from tests.stage_helpers import staging_docker_off
-from tests.txn_helpers import docker_off, hook_manifest
+from tests.txn_helpers import crash_at, docker_off, hook_manifest
 
 V1, V2 = "2026-10-16T090000000000", "2026-10-16T100000000000"
 HOOK = "tools/migrate.sh"
@@ -108,7 +108,8 @@ def test_git_deploy_refuses_files_left_in_a_formerly_writable_dir(
     assert load_txn(paths, "myapp") is None
     err = capsys.readouterr().err
     assert "repo/lib/json.py" in err
-    assert f"git -C {pdir / 'repo'} clean -fdx -- lib" in err
+    assert f"git -C {pdir / 'repo'} clean -fdx -- ':(literal)lib'" in err
+    assert "move them out of repo/" in err and "as the deploy user" in err
     assert (pdir / "repo/lib/json.py").exists()  # never deleted
     (pdir / "repo/lib/json.py").unlink()  # the operator reviewed and removed it
     with staging_docker_off(), \
@@ -143,3 +144,54 @@ def test_git_files_left_after_the_first_check_refuse_the_hook(paths, tmp_path, c
     hook.assert_not_called()
     assert load_txn(paths, "myapp").phase == "previous_kept"
     assert "repo/lib/json.py" in capsys.readouterr().err
+
+
+SPACED = ("services:\n  web:\n    image: nginx\n    volumes:\n"
+          "      - './repo/my data:/d'\n")
+
+
+def _spaced_v1(paths, tmp_path):
+    return git_project(paths, tmp_path, compose=SPACED, files={"my data/.keep": ""})
+
+
+def test_git_files_left_without_a_hook_are_left_to_the_release(paths, tmp_path) -> None:
+    """No hook: the host runs nothing from repo/ before the switch."""
+    pdir, work = _spaced_v1(paths, tmp_path)
+    (pdir / "repo/my data/user-upload.jpg").write_text("jpg\n")
+    commit(work, {"compose.yml": "services:\n  web:\n    image: nginx\n"}, "v2")
+    with staging_docker_off():
+        assert run_deploy("myapp", paths) == 0
+    assert (pdir / "repo/my data/user-upload.jpg").exists()
+
+
+def test_git_leftover_refusal_quotes_a_directory_with_a_space(
+        paths, tmp_path, capsys) -> None:
+    pdir, work = _spaced_v1(paths, tmp_path)
+    (pdir / "repo/my data/user-upload.jpg").write_text("jpg\n")
+    _git_v2(work, tmp_path, compose="services:\n  web:\n    image: nginx\n")
+    with staging_docker_off(), \
+            patch("boxmunge.commands.deploy_tree.run_pre_deploy_hook") as hook:
+        assert run_deploy("myapp", paths) == 1
+    hook.assert_not_called()
+    err = capsys.readouterr().err
+    assert "repo/my data/user-upload.jpg" in err
+    assert "clean -fdx -- ':(literal)my data'" in err
+    assert "move them out of repo/" in err
+
+
+def test_a_writer_found_on_resuming_at_the_switch_is_reported_plainly(
+        paths, held, capsys) -> None:
+    add_project("myapp", paths)
+    place_bundle(paths, timestamp=V1)
+    with docker_off():
+        assert run_deploy("myapp", paths, ref=V1) == 0
+    place_bundle(paths, timestamp=V2, files={"manifest.yml": hook_manifest(HOOK), **SCRIPT})
+    assert crash_at("txn.switching", lambda: _deploy(paths)) == 137
+    assert load_txn(paths, "myapp").phase == "switching"
+    capsys.readouterr()
+    held.append("tools")
+    code, seen = _deploy(paths)
+    assert code == 1 and not seen
+    err = capsys.readouterr().err
+    assert "reached its switch" in err and "failed" not in err
+    assert load_txn(paths, "myapp").phase == "switching"

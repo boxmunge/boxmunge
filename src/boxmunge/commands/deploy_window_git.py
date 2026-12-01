@@ -13,6 +13,7 @@ removed them; boxmunge never deletes them (that directory held data).
 """
 from __future__ import annotations
 
+import shlex
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -28,7 +29,10 @@ from boxmunge.compose_own_files import HeldWrite, writable_sources
 from boxmunge.compose_resolve import resolve_compose_config
 from boxmunge.fs_nofollow import chmod_nofollow
 from boxmunge.fs_tree import mkdir_nofollow, rmtree_nofollow
-from boxmunge.git_slot import head_sha, materialise, tracked_files, untracked_files
+from boxmunge.compose_own_files import pre_deploy_command
+from boxmunge.git_slot import (
+    has_untracked, head_sha, manifest_at, materialise, tracked_files, untracked_files,
+)
 from boxmunge.manifest import load_manifest
 from boxmunge.staging_copies import slot_made
 
@@ -78,7 +82,7 @@ def _retired(paths: BoxPaths, project_name: str, replaced: str | None) -> tuple[
     """What the replaced release (commit `replaced`) mounted read-write in
     repo/, when the work tree holds any untracked file at all."""
     repo = paths.project_dir(project_name) / "repo"
-    if replaced is None or not untracked_files(repo):
+    if replaced is None or not has_untracked(repo):
         return ()
     if head_sha(repo) == replaced:
         return tuple(sorted(_repo_writable(paths, project_name,
@@ -97,16 +101,19 @@ def _leftovers(paths: BoxPaths, project_name: str, tree: Path,
 
 
 def candidate_commit_window(paths: BoxPaths, project_name: str, sha: str,
-                            candidate: Path | None, replaced: str | None) -> CommitWindow:
+                            candidate: Path | None, replaced: str | None, *,
+                            hooked: bool) -> CommitWindow:
     """Commit `sha` judged before it is checked out: against the live
     containers' read-write mounts (deploy_window), and for untracked files
     left in what `replaced` (the release whose containers run) mounted
-    read-write. A scratch checkout is made only when one is needed. Raises
-    as deploy_window's checks do."""
+    read-write, when it has a pre_deploy hook (`hooked`; without one the
+    host runs nothing from repo/, and the image build reads it inside the
+    builder). A scratch checkout is made only when one is needed. Raises as
+    deploy_window's checks do."""
     project_dir = paths.project_dir(project_name)
     repo = project_dir / "repo"
     held = held_binds(project_name)
-    retired = _retired(paths, project_name, replaced)
+    retired = _retired(paths, project_name, replaced) if hooked else ()
     found = untracked_files(repo, list(retired)) if retired else []
     if not held and not found:
         return CommitWindow([], [], retired)
@@ -141,15 +148,18 @@ def leftover_refusal(what: str, command: str, repo: Path, leftovers: list[str],
     """Why `what` is refused for `leftovers`, and the commands that list
     and remove them, for the operator to run."""
     dirs = [r for r in retired if any(path_within(f, r) for f in leftovers)]
+    git = f"git -C {shlex.quote(str(repo))} clean"
+    spec = " ".join(shlex.quote(f":(literal){d}") for d in dirs)
     more = f" and {len(leftovers) - _SHOWN} more" if len(leftovers) > _SHOWN else ""
     shown = ", ".join(f"repo/{f}" for f in leftovers[:_SHOWN]) + more
-    spec = " ".join(dirs)
     return (f"{what} would run with files its commit does not have, in directories of "
             f"repo/ the release it replaces mounted read-write, where a container could "
-            f"write them: {shown}. A checkout keeps untracked and ignored files, and "
-            f"boxmunge does not delete them (that directory held data). Review them, then "
-            f"remove what does not belong: `git -C {repo} clean -ndx -- {spec}` lists what "
-            f"`git -C {repo} clean -fdx -- {spec}` would remove. Then run '{command}' again.")
+            f"write them, and its pre_deploy hook runs from repo/: {shown}. A checkout "
+            f"keeps untracked and ignored files, and boxmunge does not delete them (that "
+            f"directory held data). Review them, then move them out of repo/ or remove "
+            f"what does not belong; as the deploy user (git refuses, as root, a repository "
+            f"another user owns), `{git} -ndx -- {spec}` lists what `{git} -fdx -- {spec}` "
+            f"would remove. Then run '{command}' again.")
 
 
 def commit_refused(paths: BoxPaths, project_name: str, component: str,
@@ -162,7 +172,10 @@ def commit_refused(paths: BoxPaths, project_name: str, component: str,
     repo = paths.project_dir(project_name) / "repo"
     try:
         replaced = txn.replaced_ref if txn is not None else head_sha(repo)
-        window = candidate_commit_window(paths, project_name, sha, candidate, replaced)
+        manifest = (load_manifest(candidate / "manifest.yml") if candidate is not None
+                    else manifest_at(repo, sha))
+        window = candidate_commit_window(paths, project_name, sha, candidate, replaced,
+                                         hooked=pre_deploy_command(manifest) is not None)
     except WINDOW_ERRORS as e:
         return window_failed(command, e), ()
     if window.writes:

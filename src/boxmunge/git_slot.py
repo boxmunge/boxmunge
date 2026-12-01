@@ -227,6 +227,17 @@ def tracked_files(repo: Path, sha: str) -> list[str]:
     return [name for name in result.stdout.split("\0") if name]
 
 
+def has_untracked(repo: Path) -> bool:
+    """Whether the work tree holds any file the index does not track,
+    ignored ones included (an untracked directory is listed once)."""
+    result = _git(["ls-files", "-z", "--others", "--directory", "--no-empty-directory"],
+                  repo)
+    if result.returncode != 0:
+        raise GitRefError(f"cannot list the untracked files of {repo}: "
+                          f"{result.stderr.strip()}")
+    return bool(result.stdout.strip("\0"))
+
+
 def untracked_files(repo: Path, rels: list[str] | None = None) -> list[str]:
     """Every file in the work tree that the index does not track, ignored
     ones included, relative to the repository: under `rels` (relative to

@@ -124,7 +124,7 @@ def _installed_refused(project_name: str, paths: BoxPaths, req: TreeDeploy,
     deploy_window_git): the exit code of a refusal (reported, the install
     sent back to install its files again), or None."""
     command = command_for(project_name, req.source, req.ref)
-    hook_ran = txn.reached("hook_started")
+    hook_ran, switched = txn.reached("hook_started"), txn.reached("switching")
     try:
         found = installed_writes(paths, project_name, req.manifest)
         leftovers = [] if found else installed_leftovers(paths, project_name, req.retired)
@@ -133,7 +133,8 @@ def _installed_refused(project_name: str, paths: BoxPaths, req: TreeDeploy,
     else:
         if not found and not leftovers:
             return None
-        message = (refusal(req.ref, command, found, installed=True, hook_ran=hook_ran)
+        message = (refusal(req.ref, command, found, installed=True, hook_ran=hook_ran,
+                           switched=switched)
                    if found else leftover_refusal(
                        req.ref, command, paths.project_dir(project_name) / "repo",
                        leftovers, req.retired))
@@ -141,6 +142,9 @@ def _installed_refused(project_name: str, paths: BoxPaths, req: TreeDeploy,
         log_error(req.component, message, paths, project=project_name)
         why = ("a running container can change what it runs (above)" if found else
                "files its commit does not have lie where a container could write (above)")
+    if switched:  # past what installing again can undo
+        return report_left_open(project_name, paths, txn, req,
+                                why + "; it reached its switch, so it is not installed again")
     try:
         txn = rewind_install(paths, project_name, txn)
         why += ("; its hook ran before, so its files are not run again until they are "

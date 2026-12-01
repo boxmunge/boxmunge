@@ -116,14 +116,21 @@ def _lines(writes: list[HeldWrite]) -> str:
 
 
 def refusal(what: str, command: str, writes: list[HeldWrite], *,
-            installed: bool = False, hook_ran: bool = False, two_steps: bool = True) -> str:
+            installed: bool = False, hook_ran: bool = False, switched: bool = False,
+            two_steps: bool = True) -> str:
     """Why `what` (a release, a rollback) is refused, and the way out:
     stop the named containers, then `command` again. `installed`: its files
-    are in place already; `hook_ran`: its pre_deploy hook ran from them."""
+    are in place already; `hook_ran`: its pre_deploy hook ran from them;
+    `switched`: it reached its switch, where it cannot be installed again."""
     stop = "docker stop " + " ".join(dict.fromkeys(w.container for w in writes))
     head = (f"{what} would have the host run or read files that a running container can "
             f"change; the running containers are replaced only at its `compose up`, after "
             f"its image build and pre_deploy hook:\n{_lines(writes)}\n")
+    if switched:
+        return (head + f"It reached its switch (its hook ran, and its containers may have "
+                f"started), so it is not installed again. boxmunge does not stop the "
+                f"container itself: stop it (`{stop}`), then deploy another release or "
+                f"roll back.")
     if hook_ran:
         return (head + f"Its pre_deploy hook already ran from files that container could "
                 f"write, so the files on disk are not run again: the next run installs "

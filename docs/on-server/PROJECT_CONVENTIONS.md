@@ -115,12 +115,14 @@ it again, deploy another release, or roll back).
 
 For a git project two releases are not enough on their own: a checkout replaces tracked files only,
 and keeps untracked and ignored files (a `repo/lib/json.py` left where `python3 repo/lib/migrate.py`
-would import it). So a deploy, promote or rollback is also refused, before the checkout and again
-before the hook, while a `repo/` directory the replaced release mounted read-write, and the incoming
-one does not, holds files the commit does not have. The message names them; boxmunge never deletes
-them, since that directory held data. Review them, then remove what does not belong (`git -C
-<project>/repo clean -ndx -- <dir>` lists what `git -C <project>/repo clean -fdx -- <dir>` removes)
-and run the command again.
+would import it). So when the incoming release sets `pre_deploy`, a deploy, promote or rollback is
+also refused, before the checkout and again before the hook, while a `repo/` directory the replaced
+release mounted read-write, and the incoming one does not, holds files the commit does not have
+(without a hook the host runs nothing from `repo/`). The message names them; boxmunge never deletes
+them, since that directory held data. Review them, then move them out of `repo/` or remove what does
+not belong, as the deploy user (git refuses, as root, a repository another user owns): `git -C
+<project>/repo clean -ndx -- ':(literal)<dir>'` lists what the same command with `-fdx` removes (the
+message gives it, quoted). Then run the command again.
 
 ---
 
