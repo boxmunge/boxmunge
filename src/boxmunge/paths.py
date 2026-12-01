@@ -242,6 +242,10 @@ class BoxPaths:
         name = _checked(name)
         return self.projects / name / "caddy.override.conf"
 
+    def project_staging_caddy_override(self, name: str) -> Path:
+        name = _checked(name)
+        return self.projects / name / "caddy.staging.override.conf"
+
     def project_caddy_site(self, name: str) -> Path:
         name = _checked(name)
         return self.caddy_sites / f"{name}.conf"

@@ -215,10 +215,16 @@ def scan_one_project(
     if kev is None:
         kev = load_kev(paths)
     with project_lock(project, paths):
-        return scan_one_project_locked(
-            paths, project, audit_only=audit_only, kev=kev, defer_new=defer_new,
-            scanned=scanned, alerts=alerts, clock=clock,
-        )
+        try:
+            return scan_one_project_locked(
+                paths, project, audit_only=audit_only, kev=kev, defer_new=defer_new,
+                scanned=scanned, alerts=alerts, clock=clock,
+            )
+        finally:
+            # Also when the scan raised: staging is judged by its own images.
+            if not audit_only:
+                from boxmunge.commands.security_staging import judge_staging
+                judge_staging(paths, project)
 
 
 def _scan_targets(

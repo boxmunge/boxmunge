@@ -226,6 +226,30 @@ without a valid certificate until DNS is right. Caddy retries the certificate by
 HSTS from its old hosting cannot be clicked through a certificate error in a browser that
 remembers it, so the gap is a hard outage for those visitors.
 
+### Hosts behind a CDN: client addresses and CrowdSec
+
+Behind a proxying CDN the address Caddy sees on the connection is the CDN's, so CrowdSec would judge
+and could ban an address every visitor of every proxied host shares. `health` (`cdn-trust`) and
+`doctor` warn while a project has `proxied_hosts` and no `cdn` block. Set it in `boxmunge.yml` (off
+unless set):
+
+```yaml
+cdn:
+  trusted_proxies: ["198.51.100.0/24", "2001:db8::/32"]   # the CDN's published ranges
+  client_ip_header: X-Client-IP                           # the header it puts the visitor in
+```
+
+Ranges shorter than /8 (IPv4) or /16 (IPv6), such as `0.0.0.0/0`, are refused. Take both from
+your CDN's documentation and keep the ranges current: they are box-wide, and a
+request from outside them is never believed about its header. Then run
+`sudo boxmunge-server _caddy-trust-apply` (install and upgrade run it too). It writes
+`servers { trusted_proxies static ...; client_ip_headers ... }` into the Caddyfile's global options
+between marker comments (with `trusted_proxies_strict`, so a header carrying several addresses
+cannot let a client pick its own; validated, and put back if Caddy refuses it), and a CrowdSec allowlist of
+the same ranges so the CDN's addresses are never banned. CrowdSec's parser reads Caddy's
+`client_ip`, which is the visitor for a request from a trusted range and the connection's address
+otherwise. Remove the block and run the command again to take it all out.
+
 ### When a certificate does not arrive
 
 ```
@@ -297,6 +321,33 @@ stage myapp
 `extends: file:`: it rewrites bind mounts to `-staging` copies only in
 `compose.yml` itself, so those services would share production's data. Move
 the services into `compose.yml` to stage them.
+
+Staging is served at `staging.<host>` with the project's secrets, so it is protected before it
+goes up, and `stage` says which way next to the URLs (`Staging is protected by ...` or `Staging is
+NOT protected`). Staging never uses `caddy.override.conf`, so the access rules an override holds do
+not apply to it. A project that has an override is therefore refused by `stage`, changing nothing,
+unless staging is protected some other way:
+
+- set both `STAGING_AUTH_USER` and `STAGING_AUTH_PASS` (`secrets set myapp ...`): the generated
+  staging site then asks for that basic-auth login. Setting only one of them, or leaving one empty,
+  refuses every `stage` of the project, with or without an override;
+- or write `caddy.staging.override.conf` in the project directory: it is used verbatim as the
+  staging site, read under the same rules as `caddy.override.conf` (a regular file of at most 1 MB
+  inside the project, operator-placed, never shipped in a bundle), and counts as the protection.
+  Name `staging.<host>` in it and proxy to the `<project>-staging-<service>` aliases;
+- or pass `--public-staging` (the `public_staging` API parameter, govern tier; the MCP stage tool has none) to stage it publicly on
+  purpose.
+
+A project with no override and no staging credentials is staged as before, unprotected.
+
+A pause or a quarantine takes the project's staging copy down too (`unstage`'s teardown,
+production's data untouched): staging runs the same code with the same secrets, so it does not stay
+up beside a project that is down. A stage made while the project is quarantined, to test a fix, is
+scanned before it starts and is left up. The scan also looks at a running staging copy: one whose
+images carry a known-exploited finding is taken down and alerted, and production is not quarantined for
+it. A copy staged with `--allow-security-regression` is judged like any other: the scan still
+takes it down. A copy the scan cannot judge (scanner failure, an image gone) is left up and
+alerted once per cause.
 
 After verifying the staging environment:
 

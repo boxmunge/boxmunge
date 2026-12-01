@@ -225,6 +225,13 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
     else:
         check("Docker userns remap", userns.status == "ok", userns.detail)
 
+    from boxmunge.health_checks.cdn_trust import check_cdn_trust
+    cdn = check_cdn_trust(paths)
+    if cdn.status == "ok":
+        check("CDN trust", True, cdn.detail)
+    else:
+        warn("CDN trust", cdn.detail)
+
     if docker_available:
         from boxmunge.health_checks.service_users import GUIDE, pending_declarations
         pending, unchecked = pending_declarations(paths)

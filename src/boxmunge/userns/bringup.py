@@ -10,7 +10,9 @@ project that fails stays on the maintenance page and is journalled
 `failed`; the others carry on. Nothing rolls back by itself. Every step is
 repeated harmlessly by a resumed run: a journalled `up` is never redone.
 A paused or quarantined project, and one the health monitor stopped, stays
-down: starting it would undo a deliberate stop.
+down: starting it would undo a deliberate stop, and what the daemon now
+answering already started of it (a rolled-back daemon restarts its
+restart-policy containers) is stopped again.
 """
 from __future__ import annotations
 
@@ -25,13 +27,15 @@ from boxmunge.compose_guard import (
     ComposeRefused, check_kept_files, compose_up_checked, compose_up_platform,
 )
 from boxmunge.data_helper import HELPER_IMAGE
-from boxmunge.docker import caddy_reload
+from boxmunge.docker import caddy_reload, compose_project_filter
 from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.cve.quarantine import QuarantineError
-from boxmunge.lifecycle import lifecycle_block
+from boxmunge.cve.quarantine import hold_restart_policies as hold_quarantine_policies
+from boxmunge.lifecycle import BlockReason, lifecycle_block
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import BoxPaths
+from boxmunge.pause import hold_restart_policies as hold_pause_policies
 from boxmunge.pause import render_maintenance_caddy_config
 from boxmunge.state import StateError
 from boxmunge.supply_chain.caddy_digest import COMPOSE_FILES
@@ -65,6 +69,30 @@ def quiesce(inv: Inventory) -> list[str]:
             _run(["docker", "stop", "-t", str(_STOP_TIMEOUT), *names], capture=True, timeout=900)
             stopped += names
     return stopped
+
+
+def _stop_running(project: str) -> None:
+    """Stop what runs of a project left down, on the daemon answering now: a
+    daemon that starts (the old one, after a rollback) restarts every stopped
+    `restart: always` container of its root, the held project's included.
+    Done before anything that can fail (_hold_policies, the overlay), so a
+    held project ends up stopped whatever else goes wrong. The label names
+    the project's own compose project; its `-staging` one has nothing on the
+    old daemon (the preflight refuses a staged release, and a stage made
+    during the soak goes with the remapped daemon's containers)."""
+    running = _run(["docker", "ps", *compose_project_filter(project),
+                    "--format", "{{.Names}}"], capture=True).stdout.split()
+    if running:
+        _run(["docker", "stop", "-t", str(_STOP_TIMEOUT), *running], capture=True, timeout=900)
+
+
+def _hold_policies(paths: BoxPaths, project: str, why: str) -> None:
+    """A paused or quarantined project's restart policies held again, so a
+    later start of the daemon leaves it down too."""
+    if why == BlockReason.QUARANTINED.value:
+        hold_quarantine_policies(project, paths)
+    elif why == BlockReason.PAUSED.value:
+        hold_pause_policies(project, paths)
 
 
 def _maintenance(paths: BoxPaths, project: str) -> None:
@@ -213,19 +241,28 @@ def bring_up(paths: BoxPaths, inv: Inventory, journal: Journal, save: Callable[[
         if journal.items.get(key) == "up":
             continue
         try:
+            # Stopping is the safe direction: what a project left down (or one
+            # whose record cannot be read) has running goes down whatever else
+            # is wrong with it.
+            if p in held or p in unreadable:
+                _stop_running(p)  # first: a failure below leaves it stopped
+                if p in held:
+                    _hold_policies(paths, p, held[p])
+                    if p not in refused:
+                        prepare_compose_override(
+                            paths, load_manifest(paths.project_manifest(p)),
+                            component=component)
             if p in refused:
                 journal.items[key] = f"failed: {refused[p]}"
             elif p in held:
-                prepare_compose_override(paths, load_manifest(paths.project_manifest(p)),
-                                         component=component)
                 journal.items[key] = f"left {held[p]}"
             elif p in untouched:
                 journal.items[key] = "already running"
             else:
                 _project(paths, p, todo[p], component)
                 journal.items[key] = "up"
-        except (BringUpError, ComposeError, DockerError, ManifestError,
-                SystemContainerError, OSError) as e:
+        except (BringUpError, ComposeError, DockerError, ManifestError, QuarantineError,
+                StateError, SystemContainerError, OSError) as e:
             journal.items[key] = f"failed: {e}"
         save()
     return {p: journal.items[f"{prefix}:{p}"] for p in projects}

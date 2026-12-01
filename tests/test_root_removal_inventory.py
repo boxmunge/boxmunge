@@ -79,7 +79,11 @@ _HTTP = "an HTTP opener's open(request), not a file"
 _SOCKET = ("the private 0700 directory and the socket the server stages in its runtime "
            "directory, and their modes")
 
+_ROOT_CONF = ("a file in a directory only root writes (caddy/ is root:deploy 0750, "
+              "/etc/crowdsec is root's): no link on the way")
+
 ALLOWED: dict[str, tuple[int, str]] = {
+    "cdn_trust.py:_apply_allowlist": (2, _ROOT_CONF),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
     "manual_update.py:record_manual": (1, _DIRECT_CHILD),
     "upgrade_state.py:clear_probation": (1, _DIRECT_CHILD),
@@ -101,6 +105,8 @@ ALLOWED: dict[str, tuple[int, str]] = {
 }
 
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
+    "cdn_trust.py:_apply_allowlist": (2, _ROOT_CONF),
+    "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),
     "stash.py:create_stash": (1, "stashes/, made in root's /opt/boxmunge: no link on the way"),

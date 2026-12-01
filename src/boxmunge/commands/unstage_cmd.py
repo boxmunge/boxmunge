@@ -144,6 +144,35 @@ def _refuse_if_promoting(project: str, paths: BoxPaths) -> bool:
     return reason is not None
 
 
+def take_down_with_project(project: str, paths: BoxPaths, *, component: str,
+                           why: str) -> str | None:
+    """A quarantine or a pause takes the project's staging copy down with
+    production: it runs the same release's code with the same secrets, and
+    would keep serving at staging.<host>. Caller holds the lock. None when
+    no staging is left (or there was none); else the cause, said loudly too,
+    when a step failed. A slot an open promote still needs is kept, staging
+    stopped and unrouted."""
+    if not staging_exists(project, paths) and not slot_debris(paths, project):
+        return None
+    print(f"  Taking staging for '{project}' down: {why}.")
+    needed = promote_needs_slot(project, paths)
+    try:
+        if needed is None:
+            done = teardown_staging_locked(project, paths, component=component)
+        else:
+            print(f"  WARN: {needed} The slot is kept; staging is stopped.", file=sys.stderr)
+            done = _take_down(project, paths, component)
+    except (OSError, SlotError) as e:
+        print(f"ERROR: Taking staging down failed: {e}", file=sys.stderr)
+        log_error(component, f"Taking staging down failed: {e}", paths, project=project)
+        return str(e)
+    if not done:
+        return (f"a step of the teardown failed (the errors are in 'log --component "
+                f"{component}')")
+    log_operation(component, f"Staging taken down: {why}", paths, project=project)
+    return None
+
+
 def unstage_locked(project: str, paths: BoxPaths, dry_run: bool = False) -> int:
     """The unstage core. Caller holds the project lock; never takes it."""
     refusal = migration_refusal(f"Unstaging '{project}'", paths)

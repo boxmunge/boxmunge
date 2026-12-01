@@ -40,7 +40,7 @@ from boxmunge.commands.rollback import run_rollback
 from boxmunge.commands.stage_cmd import run_stage
 from boxmunge.commands.unstage_cmd import run_unstage
 from boxmunge.commands.upgrade_steps import restart_projects
-from boxmunge.staged_release import release_dir, slot_dir, staging_target
+from boxmunge.staged_release import has_slot, release_dir, slot_dir, staging_target
 from boxmunge.staging_isolation import production_model, staging_model
 from tests.bundle_helpers import place_bundle, tree_snapshot
 from tests.integration.docker_images import docker
@@ -317,12 +317,15 @@ def test_upgrade_restart_uses_production_files(paths, staged) -> None:
     _production_is_v1(paths, project, staging)
 
 
-def test_pause_and_resume_use_production_files(paths, staged) -> None:
+def test_pause_takes_staging_down_and_resume_uses_production_files(paths, staged) -> None:
     project, staging = staged
     assert run_pause(project, paths, yes=True) == 0
-    assert running(project) == [] and len(running(f"{project}-staging")) == 1
+    # Staging runs the same code and secrets, so it goes down with the project.
+    assert running(project) == [] and running(f"{project}-staging") == []
+    assert containers(f"{project}-staging") == {} and not has_slot(paths, project)
     assert run_resume(project, paths, yes=True, skip_security_checks=True) == 0
-    _production_is_v1(paths, project, staging)
+    assert runs(_live(project), "v1")
+    assert working_dir(_live(project)) == str(paths.project_dir(project))
 
 
 def test_check_smoke_and_backup_dump_use_production_files(paths, staged) -> None:

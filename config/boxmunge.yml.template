@@ -90,6 +90,15 @@ version_check:
 # Never list a CDN's addresses: mark such hosts proxied_hosts in the manifest.
 # public_addresses: ["203.0.113.10", "2001:db8::10"]
 #
+# Optional: a CDN in front of hosts the manifests list in proxied_hosts. Without
+# it Caddy and CrowdSec see the CDN's address instead of the visitor's, and a ban
+# on it would shut out every visitor. Give the CDN's published address ranges and
+# the request header it puts the visitor's address in, both, quoted; then run
+# `sudo boxmunge-server _caddy-trust-apply` (install and upgrade run it too).
+# cdn:
+#   trusted_proxies: ["198.51.100.0/24", "2001:db8::/32"]
+#   client_ip_header: X-Client-IP
+#
 # Optional: the resolvers the DNS preflight asks instead of Cloudflare, Google
 # and Quad9 (for a provider that blocks one of them). Quote each one. Each
 # address is a view of its own. A loopback address (this box's own cache) is

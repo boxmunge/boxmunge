@@ -125,7 +125,9 @@ def test_deploy_defaults_match_the_cli(paths, monkeypatch) -> None:
 
 @pytest.mark.parametrize("name, params, kwargs", [
     ("project.stage", {"ref": V2, "no_pull": True},
-     {"ref": V2, "dry_run": False, "pull": False}),
+     {"ref": V2, "dry_run": False, "pull": False, "public_staging": False}),
+    ("project.stage", {"public_staging": True},
+     {"ref": None, "dry_run": False, "pull": True, "public_staging": True}),
     ("project.promote", {"no_pull": True}, {"dry_run": False, "pull": False}),
     ("project.unstage", {}, {"dry_run": False}),
     ("project.rollback", {}, {}),

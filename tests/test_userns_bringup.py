@@ -42,7 +42,14 @@ def box(paths, monkeypatch):
         paths.project_dir(p).mkdir(parents=True)
         paths.project_manifest(p).write_text(f"project: {p}\nhosts: [{p}.example.com]\n")
     events = []
-    monkeypatch.setattr(bu, "_run", lambda cmd, capture=False, timeout=None: None)
+
+    def run(cmd, capture=False, timeout=None):
+        if cmd[:2] == ["docker", "ps"]:  # what the daemon now answering runs
+            return type("R", (), {"stdout": "held-app-1\n" if "=held" in cmd[3] else ""})()
+        if cmd[:2] == ["docker", "stop"]:
+            events.append(("stopped", *cmd[4:]))
+    monkeypatch.setattr(bu, "_run", run)
+    monkeypatch.setattr(bu, "hold_pause_policies", lambda p, paths: events.append(("hold", p)))
     monkeypatch.setattr(bu, "compose_up_platform",
                         lambda d, f, stack, build: events.append(("platform", stack, build)))
     monkeypatch.setattr(bu, "connect", lambda paths: events.append(("connect",)))
@@ -80,6 +87,64 @@ def test_bring_up_routes_healthy_projects_and_keeps_failures_on_maintenance(path
     assert "maintenance" in paths.project_caddy_site("bad").read_text()
     assert not paths.project_caddy_site("held").exists()  # pause's own page stays
     assert len(saved) == 3
+
+
+def test_a_held_project_is_stopped_again_and_held_on_the_daemon_now_answering(
+        paths, box) -> None:
+    """After a rollback the old daemon has restarted every restart-policy
+    container of its root, a paused project's included."""
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert [e for e in box if e[0] in ("hold", "stopped")] == [
+        ("stopped", "held-app-1"), ("hold", "held")]
+
+
+def test_a_held_project_whose_control_files_changed_is_still_stopped(
+        paths, box, monkeypatch) -> None:
+    monkeypatch.setattr(bu, "_changed_since_deploy",
+                        lambda paths, projects, journal, prefix, component:
+                        {"held": "compose.yml changed since its deploy"})
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert results["held"].startswith("failed: compose.yml changed")
+    assert [e for e in box if e[0] in ("hold", "stopped")] == [
+        ("stopped", "held-app-1"), ("hold", "held")]
+    assert ("overlay", "held") not in box
+
+
+def test_a_held_project_is_stopped_even_when_holding_its_policies_fails(
+        paths, box, monkeypatch) -> None:
+    def broken(p, paths):
+        raise bu.QuarantineError("no record")
+    monkeypatch.setattr(bu, "hold_pause_policies", broken)
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert results["held"] == "failed: no record"
+    assert ("stopped", "held-app-1") in box
+
+
+def test_a_held_project_is_stopped_even_when_its_overlay_cannot_be_rendered(
+        paths, box, monkeypatch) -> None:
+    def broken(paths, manifest, component):
+        if manifest["project"] == "held":
+            raise bu.ComposeError("cannot render")
+    monkeypatch.setattr(bu, "prepare_compose_override", broken)
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert results["held"] == "failed: cannot render"
+    assert ("stopped", "held-app-1") in box
+
+
+@pytest.mark.parametrize("record", ["project_paused_state", "project_quarantine_state"])
+def test_a_project_whose_record_cannot_be_read_is_stopped_not_held(
+        paths, box, monkeypatch, tmp_path, record) -> None:
+    from boxmunge.lifecycle import lifecycle_block
+    monkeypatch.setattr(bu, "lifecycle_block", lifecycle_block)
+    getattr(paths, record)("held").symlink_to(tmp_path / "gone.json")
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert results["held"].startswith("failed: ")
+    assert [e for e in box if e[0] in ("hold", "stopped")] == [("stopped", "held-app-1")]
 
 
 @pytest.mark.parametrize("record", ["project_paused_state", "project_quarantine_state"])
@@ -238,6 +303,9 @@ def test_a_project_whose_files_changed_since_its_deploy_is_left_as_it_was(
     results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-migrate")
     for p in ("good", "held"):
         assert results[p] == f"failed: control file manifest.yml changed ({p})"
-        assert not any(len(e) > 1 and e[1] == p for e in events), events
+        # Nothing is regenerated from the changed files; a held project is
+        # still stopped, which needs none of them.
+        assert not any(len(e) > 1 and e[1] == p and e[0] not in ("hold", "stopped")
+                       for e in events), events
         assert not paths.project_caddy_site(p).exists()
     assert ("route", "bad") not in events and results["bad"] == "failed: container exited"

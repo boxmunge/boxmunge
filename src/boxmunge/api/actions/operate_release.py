@@ -38,6 +38,12 @@ DNS_PENDING = {
                    "site has no valid certificate until they do, and Caddy keeps "
                    "retrying (--dns-pending).",
 }
+PUBLIC_STAGING = {
+    **BOOLEAN, "x-tier": "govern",
+    "description": "Stage although the project's caddy.override.conf has access rules "
+                   "staging does not use and staging has no credentials or override of "
+                   "its own (--public-staging).",
+}
 ACCEPT_STALE_KEV = {
     **BOOLEAN, "x-tier": "govern",
     "description": "Deploy although there is no usable CISA KEV catalog; logged and "
@@ -50,7 +56,8 @@ def _stage(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     with dns_pending(params.get("dns_pending", False)), regression_allowed(ctx.paths, params):
         run_core("stage", lambda: stage_locked(
             project, ctx.paths, ref=params.get("ref"), dry_run=False,
-            pull=not params.get("no_pull", False)))
+            pull=not params.get("no_pull", False),
+            public_staging=params.get("public_staging", False)))
     slot = load_slot(ctx.paths, project)
     if slot is None:
         raise RuntimeError(f"stage of {project} exited 0 but left no staged release")
@@ -92,6 +99,7 @@ ACTIONS = (
     operate_job(
         "project.stage", "Stage a release beside production for testing (stage).",
         params={"ref": RELEASE_REF, "no_pull": NO_PULL, "dns_pending": DNS_PENDING,
+                "public_staging": PUBLIC_STAGING,
                 "allow_security_regression": ALLOW_REGRESSION},
         result=obj({"ref": STRING, "id": STRING}), handler=_stage, cli="stage",
     ),

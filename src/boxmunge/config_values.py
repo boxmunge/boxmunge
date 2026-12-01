@@ -15,6 +15,7 @@ setting, what it must be and the kind of thing found.
 from __future__ import annotations
 
 import ipaddress
+import re
 from typing import Any, Callable, Iterable, NamedTuple
 
 from boxmunge.manifest_fields import VALID_STRATEGIES
@@ -160,6 +161,41 @@ def dns_problem(value: Any) -> str | None:
     return None
 
 
+V4_MAPPED = ipaddress.ip_network("::ffff:0:0/96")
+MIN_PREFIX = {4: 8, 6: 16}   # the shortest prefix a trusted range may have
+HEADER_NAME = re.compile(r"[A-Za-z0-9]+(-[A-Za-z0-9]+)*")
+
+
+def cdn_problem(value: Any) -> str | None:
+    """`cdn` is optional: {trusted_proxies: [CIDR, ...], client_ip_header: NAME},
+    the address ranges of the CDN in front of proxied_hosts and the request
+    header it puts the visitor's address in (cdn_trust). Both or neither.
+    None when it is that, else what it must be and the kind found."""
+    example = '{trusted_proxies: ["198.51.100.0/24", "2001:db8::/32"], client_ip_header: X-Client-IP}'
+    if not isinstance(value, dict) or set(value) != {"trusted_proxies", "client_ip_header"}:
+        return f"a mapping of trusted_proxies and client_ip_header, e.g. {example}, found {found(value)}"
+    ranges, header = value["trusted_proxies"], value["client_ip_header"]
+    if not isinstance(ranges, list) or not ranges:
+        return f"{example}: trusted_proxies must be a non-empty list of quoted CIDR ranges"
+    for item in ranges:
+        try:
+            network = ipaddress.ip_network(item if isinstance(item, str) else "", strict=False)
+        except ValueError:
+            return f"{example}: trusted_proxies holds an entry that is not an address range"
+        floor = MIN_PREFIX[network.version]
+        if network.prefixlen < floor:
+            return (f"{example}: trusted_proxies must name the CDN's own ranges; an IPv"
+                    f"{network.version} range shorter than /{floor} (such as 0.0.0.0/0 or "
+                    f"::/0) would trust nearly every address")
+        if network.version == 6 and network.overlaps(V4_MAPPED):
+            return (f"{example}: trusted_proxies must name the CDN's own ranges; an IPv6 "
+                    f"range that covers IPv4-mapped addresses (::ffff:0:0/96) would trust "
+                    f"every IPv4 address")
+    if not isinstance(header, str) or not HEADER_NAME.fullmatch(header):
+        return f"{example}: client_ip_header must be a header name (letters, digits, hyphens)"
+    return None
+
+
 TOP_LEVEL: dict[str, Check] = {
     "hostname": _text,
     "admin_email": _text,
@@ -215,6 +251,10 @@ def value_problems(config: dict[str, Any], where: object) -> list[Problem]:
         wrong = dns_problem(config["dns"])
         if wrong is not None:
             problems.append(Problem("dns", f"'dns' in {where} must be {wrong}"))
+    if "cdn" in config:
+        wrong = cdn_problem(config["cdn"])
+        if wrong is not None:
+            problems.append(Problem("cdn", f"'cdn' in {where} must be {wrong}"))
     if "webhooks" in config:
         problems += [Problem(name, f"'{name}' in {where} must be {must_be}, found {kind}")
                      for name, must_be, kind in hook_problems(config["webhooks"])]

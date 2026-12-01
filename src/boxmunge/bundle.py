@@ -421,6 +421,9 @@ BOX_OWNED_ENTRIES: dict[str, str] = {
     "caddy.override.conf": "it replaces the generated Caddy config verbatim, so "
                            "only an operator may place it, directly on the "
                            "server",
+    "caddy.staging.override.conf": "it replaces the generated staging Caddy config "
+                                   "verbatim, so only an operator may place it, "
+                                   "directly on the server",
 }
 
 # Entries boxmunge itself creates in a project directory.

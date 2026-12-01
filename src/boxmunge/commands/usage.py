@@ -59,7 +59,7 @@ Usage: boxmunge add-git-project <name> <repo-url> [--ref REF]
 Register a git-backed project.""",
     "stage": """\
 Usage: boxmunge stage <project> [--ref REF] [--no-pull] [--dry-run] [--dns-pending]
-                     [--allow-security-regression --reason TEXT]
+                     [--public-staging] [--allow-security-regression --reason TEXT]
 
 Deploy alongside production on the staging hostname for verification.
 Build services are built on their base images' current registry digests;
@@ -69,7 +69,9 @@ known-exploited CVE (CISA or EU KEV; under paranoid, VulnCheck's too) is
 refused: fix it in the repo. --allow-security-regression --reason "<why>"
 deploys it anyway; the reason is logged and alerted.
 The DNS preflight checks the staging hosts (staging.<host>) first; see
-`help promote`.""",
+`help promote`. Staging never uses caddy.override.conf: a project that has one
+is refused unless staging has STAGING_AUTH_USER and STAGING_AUTH_PASS (both),
+or a caddy.staging.override.conf, or --public-staging says it may be public.""",
     "promote": """\
 Usage: boxmunge promote <project> [--no-pull] [--dry-run] [--dns-pending]
                        [--allow-security-regression --reason TEXT]
@@ -505,6 +507,14 @@ ledger changed (nothing is started).
 
 Options:
   --no-render   Do not render the overlays (the upgrade shim's apply does)""",
+    "_caddy-trust-apply": """\
+Usage: boxmunge _caddy-trust-apply
+
+Internal: make Caddy and CrowdSec follow the `cdn` block of boxmunge.yml
+(trusted_proxies and client_ip_header; OPERATIONS.md): the Caddyfile's trusted
+proxies, and a CrowdSec allowlist of the CDN's ranges. Run by install.sh, as
+root; run it again after editing the block. Exit 3: the Caddyfile has no
+global options block it can edit.""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

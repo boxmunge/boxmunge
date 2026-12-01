@@ -272,8 +272,11 @@ def test_recover_still_refuses_a_running_project(paths, capsys) -> None:
 def test_pause_takes_over_the_stop(paths, fake_containers) -> None:
     _stopped(paths, fake_containers)
     with patch("boxmunge.commands.pause_cmd.compose_stop"), \
-            patch("boxmunge.commands.pause_cmd.caddy_reload"):
+            patch("boxmunge.commands.pause_cmd.caddy_reload"), \
+            patch("boxmunge.commands.pause_cmd.take_down_with_project",
+                  return_value=None) as take_down:
         assert pause_locked("myapp", paths, reason="maintenance") == 0
+    assert take_down.call_args.args == ("myapp", paths)  # staging goes down with it
     assert load_slot(paths, "myapp").production_stopped is None
 
 
@@ -289,6 +292,7 @@ def test_pause_with_an_unreadable_slot_still_pauses(paths, capsys) -> None:
     prod_and_stage(paths)
     _break_slot(paths)
     with patch("boxmunge.commands.pause_cmd.compose_stop"), \
-            patch("boxmunge.commands.pause_cmd.caddy_reload"):
+            patch("boxmunge.commands.pause_cmd.caddy_reload"), \
+            patch("boxmunge.commands.pause_cmd.take_down_with_project", return_value=None):
         assert pause_locked("myapp", paths, reason="maintenance") == 0
     assert "staged slot could not be read" in capsys.readouterr().err
