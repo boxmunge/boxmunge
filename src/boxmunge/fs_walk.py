@@ -33,9 +33,12 @@ _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 # As the kernel's own bound on links followed in one path lookup.
 MAX_LINKS = 40
 
-# A link in place of these is refused, never followed, though only root
-# can make one: the upgrade shim opens state no-follow, so Python agrees.
-NO_LINK_TREES = frozenset({str(DEFAULT_ROOT / "state"), str(DEFAULT_ROOT / "projects")})
+# A link at one of these names directly in the box root is refused, never
+# followed, though only root can make one: the upgrade shim opens state
+# no-follow, so Python agrees. The box root is recognised by its identity,
+# not its path, so a link above it (/opt itself) cannot hide one.
+BOX_ROOT = DEFAULT_ROOT
+NO_LINK_NAMES = frozenset({"state", "projects"})
 
 
 def running_as_root() -> bool:
@@ -101,8 +104,8 @@ def open_dir_path(path: Path, *, create: bool = False) -> int:
     target the same way (absolute from /, relative from the link's
     directory), so every component of the target is held to the same rule.
     A link deploy could have planted is refused (ELOOP or ENOTDIR), as is a
-    target with ``..``, more than MAX_LINKS links, and a link at a
-    NO_LINK_TREES name. With ``create``, a missing component is made, as
+    target with ``..``, more than MAX_LINKS links, and a link named in
+    NO_LINK_NAMES directly in the box root. With ``create``, a missing component is made, as
     mkdir -p does, and given to deploy when root makes it. Raises OSError."""
     pending = deque(Path(os.path.abspath(path)).parts[1:])
     fd = os.open("/", _DIR_FLAGS)
@@ -154,7 +157,7 @@ def _link_target(fd: int, part: str, where: Path, links: int) -> str:
     if links > MAX_LINKS:
         raise OSError(errno.ELOOP, f"{where}: more than {MAX_LINKS} links on the way; "
                       f"refusing to follow them")
-    if str(where) in NO_LINK_TREES:
+    if part in NO_LINK_NAMES and _is_box_root(fd):
         raise OSError(errno.ELOOP, f"{where} is a symlink, and boxmunge does not follow one "
                       f"there (the upgrade cannot either). To keep it on another disk, "
                       f"bind-mount the real directory at {where} instead (an fstab bind "
@@ -170,26 +173,59 @@ def _link_target(fd: int, part: str, where: Path, links: int) -> str:
     return target
 
 
+def _is_box_root(fd: int) -> bool:
+    """Whether the open directory ``fd`` is the box root, however it was
+    reached (BOX_ROOT itself may sit below a link)."""
+    try:
+        root = os.stat(BOX_ROOT)
+    except FileNotFoundError:
+        return False
+    st = os.fstat(fd)
+    return (st.st_dev, st.st_ino) == (root.st_dev, root.st_ino)
+
+
 def _make_child(fd: int, part: str, where: Path) -> int | None:
-    """Make directory ``part`` in ``fd`` and open it. Root hands it to
-    deploy by publishing it (_publish); anyone else just makes it, and
-    opens whatever is there once it exists, theirs or another process's."""
-    owner = _deploy_owner()
-    if owner is not None:
-        made = _publish(fd, part, where)
-        if made is not None:
-            return made
-    else:
-        try:
-            os.mkdir(part, 0o777, dir_fd=fd)
-        except FileExistsError:
-            pass   # another process made it first
-        except OSError as e:
-            raise _named(e, where) from e
-    return _open_child(fd, part, where, create=False)
+    """Make directory ``part`` in ``fd`` and open it (whatever is there
+    once it exists, a trusted link included, through the walk's rules)."""
+    made = _make(fd, part, where)
+    return made if made is not None else _open_child(fd, part, where, create=False)
 
 
-def _publish(fd: int, part: str, where: Path) -> int | None:
+def _make(fd: int, part: str, where: Path, mode: int = 0o777) -> int | None:
+    """Root hands a new directory to deploy by publishing it (_publish),
+    returning its descriptor; anyone else just makes it. None when the
+    caller is to open what is there (its own, or another process's)."""
+    if _deploy_owner() is not None:
+        return _publish(fd, part, where, mode)
+    try:
+        os.mkdir(part, mode, dir_fd=fd)
+    except FileExistsError:
+        pass   # another process made it first
+    except OSError as e:
+        raise _named(e, where) from e
+    return None
+
+
+def open_or_make_beneath(dir_fd: int, part: str, where: Path, mode: int = 0o777) -> int:
+    """A descriptor of directory ``part`` in the open ``dir_fd``, made if
+    missing (published to deploy when root makes it, as open_dir_path
+    does). No link is followed, trusted or not. Raises OSError."""
+    try:
+        return os.open(part, _DIR_FLAGS, dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise _named(e, where) from e
+    made = _make(dir_fd, part, where, mode)
+    if made is not None:
+        return made
+    try:
+        return os.open(part, _DIR_FLAGS, dir_fd=dir_fd)
+    except OSError as e:
+        raise _named(e, where) from e
+
+
+def _publish(fd: int, part: str, where: Path, mode: int = 0o777) -> int | None:
     """Make ``part`` for deploy: a new directory under a private name,
     opened no-follow, checked to be this user's and empty (so nothing
     swapped in for it is handed over), given to deploy through the
@@ -197,7 +233,7 @@ def _publish(fd: int, part: str, where: Path) -> int | None:
     when another process published ``part`` first: the caller opens it."""
     temp = f".{part}.{os.urandom(8).hex()}.new"
     try:
-        os.mkdir(temp, 0o777, dir_fd=fd)
+        os.mkdir(temp, mode, dir_fd=fd)
         new = os.open(temp, _DIR_FLAGS, dir_fd=fd)
     except OSError as e:
         raise _named(e, where.parent / temp) from e

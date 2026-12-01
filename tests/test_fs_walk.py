@@ -117,18 +117,35 @@ def test_link_expansion_is_bounded(tmp_path, trust) -> None:
         fs_walk.open_dir_path(box / "a")
 
 
-def test_state_or_projects_may_not_be_a_link(tmp_path, trust, monkeypatch) -> None:
+@pytest.mark.parametrize("name", ["state", "projects"])
+@pytest.mark.parametrize("via", ["the real path", "a linked ancestor"])
+def test_state_or_projects_may_not_be_a_link(tmp_path, trust, monkeypatch, name, via) -> None:
     """F09: the upgrade shim opens state no-follow, so Python refuses the
-    layout too, naming the fix."""
-    box = tmp_path / "box"
+    layout too, naming the fix. The box root is known by identity, so it
+    is refused however the root is reached: here BOX_ROOT is opt/boxmunge
+    with opt itself a link (as /opt -> /srv/opt would be)."""
+    real_opt = tmp_path / "real-opt"
+    box = real_opt / "boxmunge"
     (tmp_path / "elsewhere").mkdir()
-    box.mkdir()
-    trust(box)
-    (box / "state").symlink_to(tmp_path / "elsewhere")
-    monkeypatch.setattr(fs_walk, "NO_LINK_TREES", frozenset({str(box / "state")}))
+    box.mkdir(parents=True)
+    (tmp_path / "opt").symlink_to(real_opt)
+    trust(tmp_path, real_opt, box)
+    (box / name).symlink_to(tmp_path / "elsewhere")
+    monkeypatch.setattr(fs_walk, "BOX_ROOT", tmp_path / "opt" / "boxmunge")
+    start = box if via == "the real path" else tmp_path / "opt" / "boxmunge"
     with pytest.raises(OSError, match="bind-mount the real directory"):
-        fs_walk.open_dir_path(box / "state" / "health", create=True)
+        fs_walk.open_dir_path(start / name / "health", create=True)
     assert list((tmp_path / "elsewhere").iterdir()) == []
+
+
+def test_a_link_named_state_elsewhere_is_followed(tmp_path, trust, monkeypatch) -> None:
+    other = tmp_path / "other"
+    (tmp_path / "real").mkdir()
+    other.mkdir()
+    trust(other)
+    (other / "state").symlink_to(tmp_path / "real")
+    monkeypatch.setattr(fs_walk, "BOX_ROOT", tmp_path / "box")
+    os.close(fs_walk.open_dir_path(other / "state"))
 
 
 # F07: publish-by-rename.
@@ -302,3 +319,53 @@ def test_chmod_refuses_a_hard_link_and_a_fifo(tmp_path) -> None:
             fs_nofollow.chmod_nofollow(tmp_path / "tree" / name, add=0o755)
     assert sentinel.stat().st_mode & 0o777 == 0o600
     assert (tmp_path / "tree" / "pipe.sh").stat().st_mode & 0o777 == 0o600
+
+
+# The macOS openat(O_CREAT) workaround (fs_nofollow._openat).
+
+@pytest.mark.parametrize("platform, calls", [("linux", 1), ("darwin", 3)])
+def test_the_create_race_retry_is_macos_only(tmp_path, monkeypatch, platform, calls) -> None:
+    dir_fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    made: list[str] = []
+
+    def enoent(name, flags, mode=0o777, *, dir_fd=None):
+        made.append(name)
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory", name)
+    monkeypatch.setattr(fs_nofollow.sys, "platform", platform)
+    monkeypatch.setattr(fs_nofollow.os, "open", enoent)
+    try:
+        with pytest.raises(FileNotFoundError):
+            fs_nofollow._openat("x.lock", os.O_CREAT | os.O_RDWR, 0o600, dir_fd)
+    finally:
+        monkeypatch.undo()
+        os.close(dir_fd)
+    assert len(made) == calls
+
+
+# staging_placeholders: placeholders root makes are published, not chowned
+# after the fact.
+
+def test_placeholders_are_published_to_deploy(tmp_path, handing_over) -> None:
+    from boxmunge.staging_placeholders import _on_host
+    assert _on_host(tmp_path, ["data-staging", "db"], is_file=False)
+    made = [tmp_path / "data-staging", tmp_path / "data-staging" / "db"]
+    assert handing_over == [os.stat(p).st_ino for p in made]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["data-staging"]
+
+
+def test_a_placeholder_swapped_before_its_handover_is_refused(tmp_path, handing_over,
+                                                             monkeypatch) -> None:
+    from boxmunge.staging_placeholders import _on_host
+    real_mkdir = os.mkdir
+
+    def mkdir_then_fill(name, mode=0o777, *, dir_fd=None):
+        real_mkdir(name, mode, dir_fd=dir_fd)
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY, dir_fd=dir_fd)
+        try:
+            os.close(os.open("planted", os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=fd))
+        finally:
+            os.close(fd)
+    monkeypatch.setattr(fs_walk.os, "mkdir", mkdir_then_fill)
+    with pytest.raises(OSError, match="replaced between its mkdir and its open"):
+        _on_host(tmp_path, ["data-staging"], is_file=False)
+    assert handing_over == [] and not (tmp_path / "data-staging").exists()

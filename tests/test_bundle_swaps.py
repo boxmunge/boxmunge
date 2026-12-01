@@ -126,9 +126,12 @@ def test_a_top_directory_planted_as_a_link_is_refused(tmp_path, victim) -> None:
 
 
 def test_extraction_scratch_is_root_private_and_removed(tmp_path, monkeypatch) -> None:
+    """Disk-backed /var/tmp, never a tmpfs /tmp, and never deploy's tree."""
     calls = [n for n in ast.walk(ast.parse(inspect.getsource(bundle.extract_bundle)))
              if isinstance(n, ast.Call) and ast.unparse(n.func) == "tempfile.mkdtemp"]
-    assert calls and all(k.arg != "dir" for c in calls for k in c.keywords)
+    assert calls and all(ast.unparse(k.value) == "BUNDLE_SCRATCH"
+                         for c in calls for k in c.keywords if k.arg == "dir")
+    assert bundle.BUNDLE_SCRATCH == Path("/var/tmp")
     made = []
     real = bundle.tempfile.mkdtemp
     monkeypatch.setattr(bundle.tempfile, "mkdtemp",
@@ -136,3 +139,11 @@ def test_extraction_scratch_is_root_private_and_removed(tmp_path, monkeypatch) -
     tree = extract_bundle(_bundle(tmp_path / "b.tar.gz"), tmp_path / "out")
     assert (tree / "app" / "main.py").read_text() == "print()\n"
     assert made and not os.path.exists(made[0])
+    assert Path(made[0]).parent.resolve() == Path("/var/tmp").resolve()
+
+
+def test_a_missing_scratch_directory_is_refused(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(bundle, "BUNDLE_SCRATCH", tmp_path / "var-tmp")
+    with pytest.raises(BundleError, match="var-tmp is missing"):
+        extract_bundle(_bundle(tmp_path / "b.tar.gz"), tmp_path / "out")
+    assert not (tmp_path / "out").exists()

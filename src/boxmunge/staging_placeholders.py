@@ -29,10 +29,7 @@ from pathlib import Path
 
 from boxmunge.data_helper import run_helper
 from boxmunge.docker import staging_compose_project
-from boxmunge.fs_walk import open_dir_path
-
-_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-
+from boxmunge.fs_walk import open_dir_path, open_or_make_beneath
 
 def _owner() -> tuple[int, int]:
     """Who the placeholders belong to: deploy when root runs boxmunge (and
@@ -52,17 +49,14 @@ def _on_host(project_dir: Path, parts: list[str], is_file: bool) -> bool:
     owner, root = _owner(), os.getuid() == 0
     fd = open_dir_path(project_dir)
     try:
+        where = project_dir
         for part in parts[:-1] if is_file else parts:
-            try:
-                os.mkdir(part, 0o755, dir_fd=fd)
-                made = True
-            except FileExistsError:
-                made = False
-            child = os.open(part, _DIR, dir_fd=fd)
+            where = where / part
+            # Made by publish-by-rename when root hands it to deploy: no
+            # window in which a swapped-in directory could be chowned.
+            child = open_or_make_beneath(fd, part, where, 0o755)
             os.close(fd)
             fd = child
-            if made and root:
-                os.fchown(fd, *owner)
         if is_file:
             try:
                 leaf = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL

@@ -143,8 +143,9 @@ caller's own user) can change; it then walks the link's *target* the same way (a
 from `/`, a relative one from the link's directory), so every component of the target is held to
 the same rule. To root, a link anywhere under a `deploy`-writable directory is refused, whether it
 is on the path or on a trusted link's target. A target with `..` is refused, as is a chain of more
-than 40 links, and a link at `/opt/boxmunge/state` or `/opt/boxmunge/projects` at all
-(`fs_walk.NO_LINK_TREES`: the upgrade shim opens `state` no-follow, so Python agrees; bind-mount
+than 40 links, and a link named `state` or `projects` directly in the box root at all
+(`fs_walk.NO_LINK_NAMES`; the box root is recognised by its identity, so a link above it, `/opt`
+say, cannot hide one. The upgrade shim opens `state` no-follow, so Python agrees; bind-mount
 instead, and the `box.linked_tree` readiness rule blocks an upgrade of a box with such a link).
 Every directory descriptor root acts beneath comes from that walk (`open_dir_path`,
 `parent_and_name`, `open_dir_beneath`, or `descend` below a descriptor already held); none is
@@ -154,6 +155,8 @@ descriptor for all of them. Directories root makes for deploy (`open_dir_path(cr
 and empty through a descriptor, given to deploy, then renamed into place without replacing anything
 (`fs_walk.rename_noreplace`: `renameat2(RENAME_NOREPLACE)` on Linux). An honest concurrent maker
 of the same name wins, and the loser opens the winner; nothing swapped in is ever handed over.
+Staging's placeholders use the same publish step (`fs_walk.open_or_make_beneath`, which follows
+no link at all).
 The same holds for root's writes and removals: `fileutil.atomic_write_bytes` (and
 `atomic_write_text`, `state.write_state`), `fs_nofollow.mkdir_p_deploy` and
 `fs_nofollow.unlink_nofollow` act relative to that directory's descriptor, never by path.
@@ -171,7 +174,9 @@ made `O_EXCL|O_NOFOLLOW` beneath a descriptor), and `mkstemp_beneath`, `rename_n
 of `shutil.move` (which falls back to a copy that follows a link at the destination when the move
 crosses filesystems; a rename across them fails instead). A library that only takes a path writes
 into root-private scratch, never into a directory `deploy` can write: a bundle is extracted into
-`tempfile.mkdtemp()` (0700, no `dir=`) and installed from there with `copytree_nofollow`. Scratch
+`tempfile.mkdtemp(dir=bundle.BUNDLE_SCRATCH)` (`/var/tmp`: disk-backed, where `/tmp` may be a small
+tmpfs; the 0700 directory mkdtemp makes in that sticky directory is root's alone; a missing
+`/var/tmp` is refused, naming the fix) and installed from there with `copytree_nofollow`. Scratch
 that root writes and then hands to another tool (the isolation check's compose files) is
 root-private the same way. Inputs are read the same way: an archive (a bundle, a stash's live
 files) is opened once with `open_regular_nofollow` and its stream handed to `gzip`/`tarfile`

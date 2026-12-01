@@ -77,19 +77,21 @@ def _open_regular(name: str, flags: int, mode: int, dir_fd: int, links: int,
     return fd
 
 
-# macOS's openat(2) with O_CREAT (and no O_EXCL) can fail ENOENT when
-# another thread creates the same name at that moment, in a directory that
-# still exists; at once again it succeeds. Linux never does this.
-_CREATE_RACE_TRIES = 3 if sys.platform == "darwin" else 1
-
-
 def _openat(name: str, flags: int, mode: int, dir_fd: int) -> int:
-    for attempt in range(_CREATE_RACE_TRIES):
+    """os.open beneath ``dir_fd``. A workaround for a macOS (XNU) kernel bug:
+    openat(2) with O_CREAT and no O_EXCL fails ENOENT, in a directory that
+    still exists, when another thread creates the same name at that moment
+    (two threads opening one lock file); at once again it succeeds. So on
+    macOS only, that ENOENT is retried, at most twice. It must never be
+    extended to Linux (production): there ENOENT under O_CREAT means the
+    directory is gone, and must surface at once."""
+    tries = 3 if sys.platform == "darwin" else 1
+    for attempt in range(tries):
         try:
             return os.open(name, flags, mode, dir_fd=dir_fd)
         except FileNotFoundError:
-            if attempt == _CREATE_RACE_TRIES - 1 or not flags & os.O_CREAT \
-                    or flags & os.O_EXCL or os.fstat(dir_fd).st_nlink == 0:
+            if attempt == tries - 1 or not flags & os.O_CREAT or flags & os.O_EXCL \
+                    or os.fstat(dir_fd).st_nlink == 0:
                 raise
     raise AssertionError("unreachable")
 

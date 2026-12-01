@@ -108,8 +108,10 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "commands/autofix_upstream.py:_release_images": (1, _PRIVATE_TMP),
     "backup_offline.py:run_offline": (1, _PRIVATE_TMP),
     "commands/release_config.py:_render_scratch": (1, _PRIVATE_TMP),
-    "bundle.py:extract_bundle": (1, "tarfile's extractall into " + _PRIVATE_TMP
-                                    + "; the tree is then installed by copytree_nofollow"),
+    "bundle.py:extract_bundle": (2, "mkdtemp in /var/tmp (root's sticky directory: an "
+                                    "unpredictable 0700 directory no other user can rename "
+                                    "or enter), and tarfile's extractall into it; the tree "
+                                    "is then installed by copytree_nofollow"),
     "fs_nofollow.py:_chmod_beneath": (1, "chmod of /proc/self/fd/<n>: the O_PATH descriptor "
                                          "just opened no-follow and checked"),
 }

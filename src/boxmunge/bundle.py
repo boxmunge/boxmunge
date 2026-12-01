@@ -23,6 +23,12 @@ from boxmunge.fs_nofollow import NotPlainFileError, mkdir_p_deploy, open_regular
 from boxmunge.fs_tree import copytree_nofollow, rmtree_nofollow
 
 
+# Where a bundle is expanded before it is installed: disk-backed (/tmp may be
+# a small tmpfs, Debian 13's default) and root's own sticky directory, in
+# which mkdtemp makes an unpredictable 0700 directory nobody else can touch.
+BUNDLE_SCRATCH = Path("/var/tmp")
+
+
 class BundleError(ValueError):
     """A bundle is malformed or carries content a deploy must not install."""
 
@@ -350,7 +356,7 @@ def extract_bundle(bundle_path: Path, dest: Path) -> Path:
 
     tarfile writes by path, and dest is deploy's (a project's .releases),
     where deploy could swap an entry tarfile is about to make. So the
-    bundle is extracted into root-private scratch (tempfile with no dir=:
+    bundle is extracted into root-private scratch (mkdtemp in BUNDLE_SCRATCH:
     0700, nothing of deploy's on the way), checked there, and then copied
     into dest through descriptors (fs_tree.copytree_nofollow: every entry
     made O_EXCL|O_NOFOLLOW beneath its directory's descriptor).
@@ -360,7 +366,11 @@ def extract_bundle(bundle_path: Path, dest: Path) -> Path:
     top-level directory, special files, or links that resolve outside the
     project.
     """
-    scratch = Path(tempfile.mkdtemp(prefix="boxmunge-bundle-"))
+    if not BUNDLE_SCRATCH.is_dir():
+        raise BundleError(f"{BUNDLE_SCRATCH} is missing, so there is nowhere to expand "
+                          f"{bundle_path.name}. Recreate it as root (install -d -m 1777 "
+                          f"{BUNDLE_SCRATCH}) and retry.")
+    scratch = Path(tempfile.mkdtemp(prefix="boxmunge-bundle-", dir=BUNDLE_SCRATCH))
     try:
         with _open_archive(bundle_path) as tar:
             found = _inspect(tar)
