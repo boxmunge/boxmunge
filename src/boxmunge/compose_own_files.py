@@ -263,3 +263,59 @@ def container_bind_problems(
     protected = _protected(project_dir, project_dir, read_files)
     binds = [("an existing container", "bind source", src, rw) for src, rw in container_binds]
     return _bind_problems(binds, project_dir, project_dir, protected, installed=True)
+
+
+_RELEASE_CODE = "release code, which the deploy.pre_deploy hook may run"
+
+
+class HeldWrite(NamedTuple):
+    """A read-write bind mount a live container holds over what a release
+    about to run has the host run or read."""
+    service: str
+    container: str
+    source: str
+    hit: str  # the project-relative entry it holds or lies inside
+    why: str
+
+
+def held_write_problems(
+    held: Iterable[tuple[str, str, str]], doc: dict[str, Any], project_dir: Path,
+    read_files: Iterable[Path], run_files: Iterable[Path], code_rels: Iterable[str] = (),
+) -> list[HeldWrite]:
+    """The read-write bind mounts in `held` ((service, container, absolute
+    source) for the project's live containers) through which a container of
+    the replaced release could change what the installed release (`doc`,
+    its resolved model) has the host read or run before its own containers
+    replace them: its compose and env files (`read_files`), what its
+    pre_deploy hook runs (`run_files`), a control entry (but one only
+    tolerated since 0.12 that the hook does not run), the root of a build
+    input, and `code_rels` (its project-relative code, given when it has a
+    hook). A source `doc` mounts read-write too is the same mount before and
+    after: own_file_problems judges it."""
+    binds = service_binds(doc, project_dir)
+    kept = {rel for _user, _what, src, rw in binds if rw
+            for rel in _project_rels(src, project_dir, project_dir)}
+    protected = {rel: prot for rel, prot
+                 in _protected(project_dir, project_dir, read_files, run_files).items()
+                 if prot.runs or not prot.tolerated}
+    for rel in code_rels:
+        protected.setdefault(rel, Protected(_RELEASE_CODE, False, True))
+    # A build input lying inside the mount, not one holding it: the builder
+    # follows a link at an input's root (the nesting rule's reason), and a
+    # release's own data mounts lie inside its `build: .` context.
+    inputs = {rel: f"the {what}, which the release's image build reads"
+              for _user, what, src, _rw in binds if what != "bind source"
+              for rel in _project_rels(src, project_dir, project_dir)}
+    found = []
+    for service, container, source in held:
+        rels = _project_rels(source, project_dir, project_dir)
+        if not rels or rels & kept:
+            continue
+        # A named file before the code around it: the more telling one.
+        hits = [(h, protected[h].why) for h in sorted(
+            _own_file_hits(rels, protected), key=lambda h: protected[h].why == _RELEASE_CODE)]
+        hits += [(i, why) for i, why in sorted(inputs.items())
+                 if any(_within(i, r) for r in rels)]
+        if hits:
+            found.append(HeldWrite(service, container, source, *hits[0]))
+    return found

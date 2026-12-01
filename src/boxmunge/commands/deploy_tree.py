@@ -23,12 +23,14 @@ from typing import TYPE_CHECKING, Callable
 
 from boxmunge.commands.deploy import NotStarted, replace_release, run_pre_deploy_hook
 from boxmunge.commands.deploy_steps import snapshot_live_release
+from boxmunge.commands.deploy_window import deploy_refusal, held_writes
 from boxmunge.commands.release_config import (
     ReleaseDecision, decide_release_users, generate_release_config,
 )
 from boxmunge.commands.quarantine_gate import (
     keep_quarantined, manifest_in_force, require_unchanged,
 )
+from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.crashpoint import crash_point
 from boxmunge.docker_run import DockerError
 from boxmunge.data_dirs import ReleaseStateError, SetAsideError, log_kept, set_aside_announcer
@@ -195,7 +197,20 @@ def _install(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: InstallTx
 def _decide(project_name: str, paths: BoxPaths, req: TreeDeploy,
             txn: InstallTxn) -> ReleaseDecision | int:
     """The release's users (and, for a quarantined project, its scan's
-    clearance), or the exit code of a refusal (reported)."""
+    clearance), or the exit code of a refusal (reported). First of all, no
+    live container may be able to change what the release runs
+    (deploy_window)."""
+    try:
+        writes = held_writes(paths, project_name, req.manifest)
+    except (DockerError, ComposeResolveError, OSError, ValueError) as e:
+        return report_left_open(project_name, paths, txn, req,
+                                f"checking its running containers' mounts failed: {e}")
+    if writes:
+        refusal = deploy_refusal(req.ref, writes)
+        print(f"ERROR: {refusal}", file=sys.stderr)
+        log_error(req.component, refusal, paths, project=project_name)
+        return report_left_open(project_name, paths, txn, req, "a running container can "
+                                "change what it runs (above); nothing of it has run")
     try:
         return decide_release_users(project_name, paths, req.manifest, req.component,
                                     req.previous_manifest, pull=req.pull,

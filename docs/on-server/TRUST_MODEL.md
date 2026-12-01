@@ -148,6 +148,19 @@ What closes them:
   the install itself starts production. A start that fails the check
   does not happen: it is logged, alerted at high priority, and the
   running containers are left as they are.
+- A deploy, promote or rollback installs the release's files, builds its
+  images and runs its `pre_deploy` hook while the release it replaces
+  keeps running; `compose up` replaces those containers last. Validation
+  judges the incoming release's mounts, so before the build and the hook
+  boxmunge also lists the read-write bind mounts the project's running
+  containers (production's and staging's) hold. One over a file the host
+  runs or reads in that window (the hook's script, a compose or env file,
+  a build input, a control entry, and, when a hook is set, the release's
+  code) refuses the release, naming the container. A mount the incoming
+  release keeps read-write at the same path is left to validation. The
+  refusal stops nothing: release in two steps (first stop mounting the
+  path read-write), or stop the container and run the deploy or rollback
+  again.
 
 What remains:
 

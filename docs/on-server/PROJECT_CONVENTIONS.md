@@ -97,6 +97,16 @@ never touch `.releases/retained/`. If a deploy is refused because a kept release
 directory read-write that is code now, write `data-dirs.json` yourself listing only the directories
 that really hold data (`{"version": 1, "data_dirs": ["uploads"]}`, or an empty list) and deploy again.
 
+**Turning a read-write directory into code takes two releases.** The running release's containers
+keep running through a deploy's image build and its `pre_deploy` hook, until `compose up` replaces
+them. So a deploy, promote or rollback is refused, before its build and hook and naming the
+container, while a running container of the project holds a read-write mount over something the
+host runs or reads in that window: the `pre_deploy` script and what it names, a compose, include or
+env file, a build context or Dockerfile, and, when `pre_deploy` is set, the release's code (a git
+project's tracked files). First deploy a release that no longer mounts the directory read-write,
+then the one that ships code there. Or stop the container (`docker stop <container>`, as the message
+says) and run the deploy or rollback again; a rollback never stops it for you.
+
 ---
 
 ## Manifest Format

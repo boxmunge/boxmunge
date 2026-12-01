@@ -218,6 +218,15 @@ def head_sha(repo: Path) -> str:
     return sha
 
 
+def tracked_files(repo: Path, sha: str) -> list[str]:
+    """Every path `sha` tracks, relative to the repository."""
+    _require_full_sha(sha, "list the files of")
+    result = _git(["ls-tree", "-r", "-z", "--name-only", "--end-of-options", sha], repo)
+    if result.returncode != 0:
+        raise GitRefError(f"cannot list the files of {sha}: {result.stderr.strip()}")
+    return [name for name in result.stdout.split("\0") if name]
+
+
 def _require_full_sha(sha: str, what: str) -> None:
     if not _FULL_SHA.fullmatch(sha or ""):
         raise GitRefError(f"refusing to {what} {sha!r}: not a full SHA")

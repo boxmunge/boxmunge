@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from boxmunge.commands.deploy_steps import record_deploy_state
+from boxmunge.commands.deploy_window import held_writes, rollback_refusal
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.commands.confirm import confirm
 from boxmunge.commands.deploy import (
@@ -32,6 +33,7 @@ from boxmunge.commands.security_regression_guard import (
 )
 from boxmunge.compose import prepare_compose_override
 from boxmunge.compose_guard import ComposeRefused, check_start
+from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.crashpoint import crash_point
 from boxmunge.docker_run import DockerError
 from boxmunge.data_dirs import log_kept, set_aside_announcer
@@ -406,6 +408,8 @@ def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
     # validated above), before restore checks and starts the backup
     # service. Otherwise that check compares the old release with the
     # record of the release it just replaced, and refuses.
+    if _held_writes_refuse(project_name, paths, manifest):
+        return None
     try:
         # The backup service restores as the user the restored release runs as.
         decision = decide_release_users(project_name, paths, manifest, "rollback",
@@ -429,6 +433,24 @@ def restore_rolled_back_data(project_name: str, paths: BoxPaths, manifest: dict,
     return decision.digests if _restore_data(project_name, paths, snapshot, txn.id) else None
 
 
+def _held_writes_refuse(project_name: str, paths: BoxPaths, manifest: dict) -> bool:
+    """Whether a live container can change what the restored release runs
+    or reads before its build and hook (deploy_window), reported; so does
+    a failure to tell. The container is the operator's to stop."""
+    try:
+        writes = held_writes(paths, project_name, manifest)
+    except (ComposeResolveError, DockerError, OSError, ValueError) as e:
+        print(f"ERROR: Checking the running containers' mounts failed: {e}. Rerun "
+              f"'rollback {project_name}' once the cause is fixed.", file=sys.stderr)
+        return True
+    if not writes:
+        return False
+    refusal = rollback_refusal(project_name, writes)
+    print(f"ERROR: {refusal}", file=sys.stderr)
+    log_error("rollback", refusal, paths, project=project_name)
+    return True
+
+
 def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
                        target: RollbackTarget, txn: InstallTxn, *,
                        restored: ReleaseDigests | None) -> int:
@@ -437,6 +459,8 @@ def start_rolled_back(project_name: str, paths: BoxPaths, manifest: dict,
     runs and approves those, so what production started is what is recorded."""
     print("\n--- Starting the previous release ---")
     if not txn.reached("switching"):
+        if _held_writes_refuse(project_name, paths, manifest):
+            return 1
         if not txn.reached("hook_started"):
             txn = advance(paths, project_name, txn, "hook_started")
         crash_point("rollback.hook_started")

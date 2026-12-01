@@ -237,6 +237,9 @@ def fake_containers(request, monkeypatch) -> FakeContainers:
         # off the integration tier there are none unless a test says otherwise.
         monkeypatch.setattr("boxmunge.docker_containers.container_bind_sources",
                             lambda project_name: [])
+        # ... and the read-write ones its live containers hold (deploy_window).
+        monkeypatch.setattr("boxmunge.docker_containers.writable_binds_held",
+                            lambda project_name: [])
         # ... and whether a running container's image has gone from the store.
         monkeypatch.setattr("boxmunge.docker_containers.running_without_image",
                             lambda project_name: {})

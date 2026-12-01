@@ -270,3 +270,42 @@ def test_a_docker_paused_container_still_runs_its_image(daemon):
     paused["State"]["Paused"] = True
     daemon["containers"] = [paused]
     assert project_containers("demo")[0].running
+
+
+writable_binds_held = docker_containers.writable_binds_held
+
+
+def _with_mounts(name, service, status, mounts):
+    doc = _container(name, service, running=status == "running")
+    doc["State"]["Status"] = status
+    doc["Mounts"] = mounts
+    return doc
+
+
+def _bind(source, rw=True):
+    return {"Type": "bind", "Source": source, "Destination": "/x", "RW": rw}
+
+
+def test_writable_binds_held_lists_live_containers_read_write_binds(daemon):
+    daemon["containers"] = [
+        _with_mounts("demo-web-1", "web", "running",
+                     [_bind("/p/tools"), _bind("/p/conf", rw=False),
+                      {"Type": "volume", "Name": "v", "RW": True}]),
+        _with_mounts("demo-worker-1", "worker", "restarting", [_bind("/p/cache")]),
+        _with_mounts("demo-old-1", "old", "exited", [_bind("/p/old")]),
+        _with_mounts("demo-new-1", "new", "created", [_bind("/p/new")]),
+    ]
+    assert writable_binds_held("demo") == [
+        docker_containers.HeldBind("web", "demo-web-1", "/p/tools"),
+        docker_containers.HeldBind("worker", "demo-worker-1", "/p/cache")]
+    assert "label=com.docker.compose.project=demo" in daemon["calls"][0]
+
+
+def test_writable_binds_held_refuses_a_state_it_does_not_name(daemon):
+    daemon["containers"] = [_with_mounts("demo-web-1", "web", "zombie", [])]
+    with pytest.raises(DockerError, match="demo-web-1: docker reports state 'zombie'"):
+        writable_binds_held("demo")
+
+
+def test_writable_binds_held_of_a_project_without_containers_is_empty(daemon):
+    assert writable_binds_held("demo") == []
