@@ -512,7 +512,7 @@
    "when": "after",
    "kind": "recommended",
    "title": "A read-write mount of what pre_deploy runs is recognised in more forms",
-   "change": "The rule that refuses a read-write bind mount of what deploy.pre_deploy runs now also reads an absolute path into the project, the value of a --opt=value or VAR=value word, a directory argument (make -C ops, npm --prefix app), the paths in a sh -c '...' argument, a path not there yet, and the directory the program lies in. A directory argument under ./data (./seed.sh data) stays input. A project whose hook names a directory it also mounts read-write is refused at its next deploy, stage or validate: mount it read-only and write under ./data instead.",
+   "change": "The rule that refuses a read-write bind mount of what deploy.pre_deploy runs now also reads an absolute path into the project, the value of a --opt=value or VAR=value word, a directory argument (make -C ops, npm --prefix app, one that exists only on the server), the paths in a sh -c '...' argument, a path not there yet, the directory of the program and of the first file argument, and the package of python3 -m pkg.mod. A directory argument under ./data (./seed.sh data) stays input. A project whose hook names a directory it also mounts read-write is refused at its next deploy, stage or validate: mount it read-only and write under ./data instead.",
    "verify": "'validate <project>' passes for each project with a deploy.pre_deploy hook.",
    "files": [
     "compose.yml",

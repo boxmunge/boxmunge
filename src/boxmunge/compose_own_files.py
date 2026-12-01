@@ -92,16 +92,20 @@ _SHELL_BREAKS = re.compile(r"[\s;&|()<>`'\"]+")
 def _hook_words(hook: str) -> list[tuple[bool, str]]:
     """(is the program, word) for each word a pre_deploy command could name
     a project path with: each word, the value of a `--opt=value` or
-    `VAR=value` word, and each word of an argument holding shell code. A
-    word starting with `-` is an option, not a path."""
+    `VAR=value` word, each word of an argument holding shell code, and the
+    top package of `-m pkg.mod`. A word starting with `-` is an option, not
+    a path."""
     words = []
-    for i, word in enumerate(shlex.split(hook)):
+    split = shlex.split(hook)
+    for i, word in enumerate(split):
         parts = _SHELL_BREAKS.split(word) if any(c.isspace() for c in word) else [word]
         for part in parts:
             if part and not part.startswith("-"):
                 words.append((i == 0 and part == word, part))
             if "=" in part:
                 words.append((False, part.split("=", 1)[1]))
+        if i > 0 and split[i - 1] == "-m":
+            words.append((False, word.split(".", 1)[0]))
     return words
 
 
@@ -109,47 +113,58 @@ def _under_data(rel: str) -> bool:
     return path_within(rel, "data")
 
 
-def _is_dir(path: Path) -> bool | None:
-    """Whether `path` is a directory; None when nothing is there."""
-    try:
-        return stat.S_ISDIR(os.lstat(path).st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        return None
+def _kind(rel: str, dirs: tuple[Path, ...]) -> bool | None:
+    """Whether `rel` is a directory in the first of `dirs` that has it;
+    None when none does."""
+    for base in dirs:
+        try:
+            return stat.S_ISDIR(os.lstat(base / rel).st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return None
 
 
 def pre_deploy_files(hook: str | None, base_dir: Path,
                      project_dir: Path | None = None) -> list[Path]:
     """The project paths a ``deploy.pre_deploy`` command (run without a
     shell from the project directory) runs or reads code from, under
-    ``base_dir``: every word (_hook_words) naming a path in the project,
-    whether a file, a directory (`make -C ops`) or nothing yet, and the
-    program's own directory. A word is a path when it contains `/` or names
-    something under ``base_dir``; an absolute one counts when it lies in
-    ``base_dir`` or ``project_dir`` (the project directory a bundle under
-    intake will be installed in; by default ``base_dir``). A bare program is
-    looked up on PATH. Under data/, the box-owned entry a container writes
-    and absent from a bundle, only an existing file counts: a directory
-    argument there (`./seed.sh data`) is input, not code. The project
-    directory itself is never one. Raises ValueError when shlex cannot
-    split the command."""
+    ``base_dir``: its program when that is a path, every word
+    (_hook_words) naming a path in the project, whether a file, a directory
+    (`make -C ops`) or nothing yet, and the directory of the program and of
+    the first argument naming a file (`python3 tools/migrate.py`: what they
+    import lies beside them). A word is a path when it contains `/` or
+    names something in ``base_dir`` or ``project_dir``; an absolute one
+    counts when it lies in either. ``project_dir`` is the project directory
+    a bundle under intake will be installed in (by default ``base_dir``):
+    looking in both judges a bundle as its installed release is judged. A
+    bare program is looked up on PATH. Under data/, the box-owned entry a
+    container writes, an argument counts only as an existing file: a
+    directory argument there (`./seed.sh data`) is input, not code. The
+    project directory itself is never one. Raises ValueError when shlex
+    cannot split the command."""
     if not hook:
         return []
+    dirs = tuple(dict.fromkeys((base_dir, project_dir or base_dir)))
     rels: list[str] = []
+    beside_file = False
     for program, word in _hook_words(hook):
         if os.path.isabs(word):
             found = sorted(_project_rels(word, base_dir, project_dir or base_dir))
-        elif "/" in word or (not program and _is_dir(base_dir / word) is not None):
+        elif "/" in word or (not program and _kind(word, dirs) is not None):
             found = [os.path.normpath(word)]
         else:
             continue  # a bare program, or an ordinary argument
         for rel in found:
-            if rel == "." or rel.startswith(".." + os.sep) or rel == "..":
+            if rel in (".", "..") or rel.startswith(".." + os.sep):
                 continue
-            if _under_data(rel) and _is_dir(base_dir / rel) is not False:
+            kind = _kind(rel, dirs)
+            if not program and _under_data(rel) and kind is not False:
                 continue
             rels.append(rel)
+            first_file = not program and kind is not True and not beside_file
+            beside_file = beside_file or first_file
             parent = os.path.dirname(rel)
-            if program and parent and not _under_data(parent):
+            if (program or first_file) and parent and not _under_data(parent):
                 rels.append(parent)
     return [base_dir / rel for rel in dict.fromkeys(rels)]
 

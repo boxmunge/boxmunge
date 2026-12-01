@@ -163,3 +163,36 @@ def test_existing_containers_holding_backups_rw_are_tolerated(paths: BoxPaths) -
     assert [p for p in problems.tolerated if "backups" in p]
     assert [p for p in problems.refused if "compose.yml" in p]
     assert not [p for p in problems.refused if "rewrite backups" in p]
+
+
+def _files(hook: str, base, project) -> list[str]:
+    from boxmunge.compose_own_files import pre_deploy_files
+    return [str(p.relative_to(base)) for p in pre_deploy_files(hook, base, project)]
+
+
+def test_pre_deploy_program_under_data_is_always_protected(tmp_path) -> None:
+    bundle, project = tmp_path / "bundle", tmp_path / "projects" / "myapp"
+    assert _files("./data/x.sh", bundle, project) == ["data/x.sh"]
+
+
+def test_pre_deploy_first_file_argument_directory_is_protected(tmp_path) -> None:
+    bundle, project = tmp_path / "bundle", tmp_path / "projects" / "myapp"
+    assert _files("python3 tools/migrate.py data/in.csv", bundle, project) == [
+        "tools/migrate.py", "tools"]
+
+
+def test_pre_deploy_module_package_is_protected(tmp_path) -> None:
+    bundle, project = tmp_path / "bundle", tmp_path / "projects" / "myapp"
+    (bundle / "pkg").mkdir(parents=True)
+    assert _files("python3 -m pkg.migrate", bundle, project) == ["pkg"]
+
+
+def test_pre_deploy_intake_and_installed_judge_a_directory_argument_alike(tmp_path) -> None:
+    """`uploads` is on the server, not in the bundle: both judgements protect it."""
+    bundle, project = tmp_path / "bundle", tmp_path / "projects" / "myapp"
+    bundle.mkdir()
+    (bundle / "seed.sh").write_text("#!/bin/sh\n")
+    (project / "uploads").mkdir(parents=True)
+    (project / "seed.sh").write_text("#!/bin/sh\n")
+    assert _files("./seed.sh uploads", bundle, project) == ["seed.sh", "uploads"]
+    assert _files("./seed.sh uploads", project, project) == ["seed.sh", "uploads"]
