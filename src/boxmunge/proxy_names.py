@@ -20,6 +20,9 @@ project's service, so:
   and production of one project are two compose projects). The claimant
   is refused by deploy, stage, promote and validate (an installed one
   starts, alerted, installed_config_alert); the alias's owner is warned.
+  Each is compared with every deployed production; no staged release is
+  read (production never depends on one), so names beginning
+  `<project>-staging-` are reserved to staging copies instead.
 
 A service's own name is shared by every compose project that routes a
 service of that name (`web`, `api`), staging and production of one project
@@ -41,7 +44,6 @@ from boxmunge.log import log_warning
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import InvalidProjectName, validate_project_name
 from boxmunge.project_inventory import project_dir_names
-from boxmunge.staged_release import has_slot, release_dir, slot_dir
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -165,33 +167,61 @@ def _load(paths: BoxPaths, path: Path) -> dict[str, Any] | None:
         return None
 
 
-def box_holders(paths: BoxPaths, project: str, *, staging: bool) -> list[Holder]:
-    """Every other compose project on the box that routes services:
-    production of each deployed project and each staged copy, as their
-    manifests stand, except the environment of `project` being checked."""
-    holders: list[Holder] = []
+def _deployed(paths: BoxPaths) -> list[str]:
+    names = []
     for name in project_dir_names(paths):
         try:
             validate_project_name(name)
         except InvalidProjectName:
             continue  # not a project's directory (doctor reports it)
+        names.append(name)
+    return names
+
+
+def box_holders(paths: BoxPaths, project: str, *, staging: bool) -> list[Holder]:
+    """Production of every deployed project that routes services, as its
+    manifest stands, except `project`'s own when that is the one checked.
+    No staged release is read: a staged manifest is the slot's alone, and
+    what production does never depends on it; staging's names are kept
+    apart by staging_namespace_problems instead."""
+    holders = []
+    for name in _deployed(paths):
         if name != project or staging:
             manifest = _load(paths, paths.project_manifest(name))
             if manifest is not None:
                 holders.append(holder(name, manifest, staging=False))
-        if (name != project or not staging) and has_slot(paths, name):
-            manifest = _load(paths, release_dir(slot_dir(paths, name)) / "manifest.yml")
-            if manifest is not None:
-                holders.append(holder(name, manifest, staging=True))
     return [h for h in holders if h.services]
+
+
+def staging_namespace_problems(mine: Holder, projects: Iterable[str]) -> list[str]:
+    """Names `<project>-staging-...` are each project's staging copy's
+    aliases. No routed service's own name may begin so, nor a production
+    alias (a service named `staging-...`), whatever is staged now."""
+    problems = []
+    for svc in mine.services:
+        names = [svc] if mine.prefix.endswith(STAGING_SUFFIX) else [svc, mine.alias(svc)]
+        for name in names:
+            owner = next((q for q in sorted(projects) if name.startswith(f"{q}-staging-")),
+                         None)
+            if owner is not None:
+                problems.append(
+                    f"routed service {svc} would hold the name {name} on {PROXY_NETWORK}; "
+                    f"names beginning {owner}-staging- are the aliases of {owner}'s staging "
+                    f"copy, and names on the shared proxy network must be unique to one "
+                    f"project. Rename the service.")
+                break
+    return problems
 
 
 def box_name_check(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
                    staging: bool) -> NameCheck:
     """name_problems of `project`'s production (or staging) with `manifest`,
-    against every other compose project on the box."""
-    return name_problems(holder(project, manifest, staging=staging),
-                         box_holders(paths, project, staging=staging))
+    against every deployed project's production, and the staging namespace
+    rule against every deployed project."""
+    mine = holder(project, manifest, staging=staging)
+    check = name_problems(mine, box_holders(paths, project, staging=staging))
+    check.refused.extend(staging_namespace_problems(mine, {project, *_deployed(paths)}))
+    return check
 
 
 def hostname_problems(services: Any, routed: Iterable[str]) -> list[str]:

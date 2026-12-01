@@ -105,14 +105,29 @@ def test_deploy_validation_compares_with_every_deployed_project(paths: BoxPaths)
     assert check.refused and "project shop" in check.refused[0], check
 
 
-def test_a_staged_copy_is_compared_too(paths: BoxPaths) -> None:
+def test_names_of_a_staging_copy_are_reserved_without_reading_a_slot(paths: BoxPaths) -> None:
+    """No staged release is read: whatever is staged, `<project>-staging-`
+    names belong to that project's staging copy."""
     _deployed(paths, "shop", _manifest("shop", "web"))
     slot_release = paths.project_releases("shop") / "staged" / "release"
     slot_release.mkdir(parents=True)
-    (slot_release / "manifest.yml").write_text(yaml.safe_dump(_manifest("shop", "web")))
+    (slot_release / "manifest.yml").write_text("services: [unreadable\n")
     check = proxy_names.box_name_check(paths, "x", _manifest("x", "shop-staging-web"),
                                        staging=False)
-    assert check.refused and "staging copy of shop" in check.refused[0], check
+    assert check.refused and "shop-staging- are the aliases" in check.refused[0], check
+    assert "unreadable" not in paths.log_file.read_text() if paths.log_file.exists() else True
+
+
+@pytest.mark.parametrize("staging,services,refused", [
+    (False, ("web", "staging-web"), True),   # its alias would be shop-staging-web
+    (True, ("web",), False),                  # staging's own aliases
+    (True, ("shop-staging-x",), True),        # its own name in that namespace
+], ids=["production service named staging-", "staging aliases", "staging service name"])
+def test_a_projects_own_staging_namespace(paths: BoxPaths, staging: bool, services: tuple,
+                                          refused: bool) -> None:
+    check = proxy_names.box_name_check(paths, "shop", _manifest("shop", *services),
+                                       staging=staging)
+    assert bool(check.refused) is refused, check
 
 
 def test_a_projects_own_production_is_not_compared_with_itself(paths: BoxPaths) -> None:
