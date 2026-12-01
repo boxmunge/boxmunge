@@ -24,6 +24,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from boxmunge.bind_sources import DIR, FILE, BindSourceError, source_kind
 from boxmunge.compose_images import built_image_name
 from boxmunge.docker import COMPOSE_PROJECT_LABEL, check_compose_project_name
 from boxmunge.docker_run import DockerError, run as _run
@@ -97,20 +98,39 @@ def empty_dir(label: str, path: Path) -> None:
     run_helper(label, ["-v", f"{path}:/x"], EMPTY_X)
 
 
-def empty_under(label: str, root: Path, rel: Path) -> None:
-    """Empty `root`/`rel`, where `root` is a directory no container can
-    write (the project directory) and `rel` may lie in data containers
-    write. Docker resolves a -v source's links on the host as root, so only
-    `root` is mounted; `rel` is reached inside the helper, whose own
-    namespace is all a link there can lead to, and a link on the way is
-    refused."""
+def _checked_source(root: Path, rel: Path, *, allow_file: bool = False) -> str:
+    """The host path of `root`/`rel`, walked from `root` without following
+    links, so it can be mounted: Docker follows links in a -v source as
+    root. Raises BindSourceError for a link on the way, a missing component
+    or a source that is not a directory (a regular file too, with
+    `allow_file`).
+
+    The walk checks the path and Docker mounts it afterwards, so this is
+    only as strong as the caller's guarantee that nothing writable can swap
+    a component in between. project_delete has it (it refuses while any
+    container of the project exists). data_cmd and chown_staging rely on
+    having stopped the service and on writable_by_a_container(below=True),
+    which do not cover another running service sharing the same source;
+    staging_copy_owner works on stores no container has started on."""
     if rel.is_absolute() or not rel.parts or ".." in rel.parts or str(rel) == ".":
         raise ValueError(f"{rel} is not a path inside {root}")
-    target = shlex.quote(f"/p/{rel.as_posix()}")
-    run_helper(label, ["-v", f"{root}:/p"],
-               f't={target} && [ "$(readlink -f "$t")" = "$t" ] '
-               f'|| {{ echo "$t is reached through a symlink; not emptied" >&2; exit 3; }}; '
-               f'rm -rf "$t"/* "$t"/.[!.]* "$t"/..?* && [ -z "$(ls -A "$t")" ]')
+    kind = source_kind(root, rel.as_posix(), create=False)
+    if kind != DIR and not (allow_file and kind == FILE):
+        raise BindSourceError(f"{rel} under {root} is not a directory"
+                              + (" or file" if allow_file else ""))
+    return f"{root}/{rel.as_posix()}"
+
+
+def empty_under(label: str, root: Path, rel: Path) -> None:
+    """Empty `root`/`rel`, where `root` is a directory no container can
+    write (the project directory) and `rel` a directory of data containers
+    write. Only that directory is mounted, at /x, once checked to be
+    reached without a link; a link inside it can lead only within it."""
+    try:
+        source = _checked_source(root, rel)
+    except BindSourceError as e:
+        raise BindSourceError(f"{e}: only a directory can be emptied") from e
+    run_helper(label, ["-v", f"{source}:/x"], EMPTY_X)
 
 
 def _under(root: Path, rel: Path) -> str:
@@ -127,8 +147,8 @@ _NO_LINKS = ('[ "$(readlink -f "$d")" = "$d" ] '
 
 def mkdir_under(label: str, root: Path, rel: Path, ids: tuple[int, int] | None) -> None:
     """Make `root`/`rel` (its parent exists) and give it to `ids`, reached
-    inside the helper with only `root` mounted, as empty_under does: a link
-    on the way is refused, and could only lead within the helper anyway.
+    inside the helper with only `root` mounted: a link on the way is
+    refused, and could only lead within the helper anyway.
     The helper must be able to write the parent (an unremapped box)."""
     t = _under(root, rel)
     chown = f' && chown {ids[0]}:{ids[1]} "$t"' if ids else ""
@@ -138,12 +158,11 @@ def mkdir_under(label: str, root: Path, rel: Path, ids: tuple[int, int] | None) 
 
 
 def chown_under(label: str, root: Path, rel: Path, ids: tuple[int, int]) -> None:
-    """chown -R -h `root`/`rel` to `ids`, reached as mkdir_under reaches it:
-    links on the way are refused, and links inside are changed themselves."""
-    t = _under(root, rel)
-    run_helper(label, ["-v", f"{root}:/p"],
-               f't={t}; d="$t"; ' + _NO_LINKS.format(what="$t")
-               + f'; chown -R -h {ids[0]}:{ids[1]} "$t"')
+    """chown -R -h `root`/`rel` to `ids`, mounting only that directory (see
+    empty_under); links inside it are changed themselves, not followed. A
+    single file bind is mounted as that file."""
+    run_helper(label, ["-v", f"{_checked_source(root, rel, allow_file=True)}:/x"],
+               f"chown -R -h {ids[0]}:{ids[1]} /x")
 
 
 def copy_into_volume(label: str, src: str, dst: str) -> None:

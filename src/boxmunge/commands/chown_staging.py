@@ -16,7 +16,6 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from boxmunge.bind_sources import source_kind
 from boxmunge.bundle import STAGING_SUFFIX
 from boxmunge.commands.deploy_checks import (
     persistent, service_mounts, store_id, writable_by_a_container,
@@ -120,7 +119,7 @@ def staging_copies(paths: BoxPaths, project: str, service: str,
 def chown_staging_copies(paths: BoxPaths, project: str, copies: list[StagingCopy],
                          ids: tuple[int, int]) -> list[str]:
     """Give each copy to `ids`, reached as production's binds are (no link
-    on the way, only the project dir mounted). Returns what was changed."""
+    on the way, only that directory mounted). Returns what was changed."""
     project_dir = paths.project_dir(project)
     done = []
     for c in copies:
@@ -132,7 +131,6 @@ def chown_staging_copies(paths: BoxPaths, project: str, copies: list[StagingCopy
                     f"staging's copy {c.where} lies inside {holder}, which a container of "
                     f"{project} mounts read-write; give {holder} itself to "
                     f"{ids[0]}:{ids[1]}, or stop mounting it read-write")
-            source_kind(project_dir, c.where, create=False)
             chown_under(f"{project}-chown", project_dir, Path(c.where), ids)
         else:
             run_helper(f"{project}-chown", volume(c.where, "/x"),

@@ -23,6 +23,21 @@ def _plan(project_dir) -> CopyPlan:
     ])
 
 
+def test_a_copy_the_walk_refuses_is_a_deploy_refusal(paths, monkeypatch) -> None:
+    import pytest
+    from boxmunge import staging_bringup
+    from boxmunge.bind_sources import BindSourceError
+    from boxmunge.release_target import DeployRefused
+
+    def refuse(*a):
+        raise BindSourceError("data-staging is a symlink")
+    monkeypatch.setattr(staging_bringup, "give_copies", refuse)
+    monkeypatch.setattr(staging_bringup, "resolved_services", lambda t: ({}, {}))
+    monkeypatch.setattr(staging_bringup, "staging_release_target", lambda p, n: None)
+    with pytest.raises(DeployRefused, match="symlink"):
+        staging_bringup._give_and_check_owners(paths, "shop", _plan(paths.project_dir("shop")), {})
+
+
 def test_each_copy_goes_to_the_user_that_writes_it(paths, monkeypatch) -> None:
     project_dir = paths.project_dir("shop")
     calls = []
