@@ -32,10 +32,12 @@ class FakeDocker:
 
     def __init__(self, *, user: str = "app", labels: dict | None = None,
                  verdicts: str = "ok", tags: list[str] | None = None,
-                 probe_rc: int = 0, probe_out: str = "apt\n") -> None:
+                 probe_rc: int = 0, probe_out: str = "apt\n",
+                 on_build: list[str] | None = None) -> None:
         self.images: dict[str, dict] = {}
         base = {"Id": _BASE_ID, "RepoTags": tags or [], "RepoDigests": [_PULLED],
-                "Config": {"User": user, "Labels": labels}, "RootFS": {"Layers": _LAYERS}}
+                "Config": {"User": user, "Labels": labels, "OnBuild": on_build},
+                "RootFS": {"Layers": _LAYERS}}
         for ref in (_BASE_ID, _PULLED):
             self.images[ref] = base
         self.verdicts, self.probe_rc, self.probe_out = verdicts, probe_rc, probe_out
@@ -305,6 +307,20 @@ def test_probe_user_that_cannot_be_restored(fake) -> None:
     fake(user="$APP_USER")
     result = probe(_PULLED)
     assert isinstance(result, NotPatchable) and "$APP_USER" in result.reason
+
+
+def test_probe_refuses_image_with_build_triggers(fake) -> None:
+    f = fake(on_build=["COPY . /app"])
+    result = probe(_PULLED)
+    assert isinstance(result, NotPatchable) and "ONBUILD" in result.reason
+    assert not any(c[1] == "run" for c in f.calls)
+
+
+def test_build_patched_refuses_base_with_build_triggers(fake) -> None:
+    f = fake(on_build=["RUN make"])
+    with pytest.raises(PatchBuildError, match="ONBUILD"):
+        build_patched("shop", "web", _PULLED, {"curl": "8"}, _APT)
+    assert not any(c[1] == "build" for c in f.calls)
 
 
 def test_probe_docker_failure_is_noisy(fake) -> None:

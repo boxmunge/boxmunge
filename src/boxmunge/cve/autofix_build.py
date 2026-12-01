@@ -52,6 +52,8 @@ if TYPE_CHECKING:
 # it is a patched image, which is never patched again.
 BASE_LABEL = "boxmunge.autofix.base"
 _NO_SHELL = "no shell or package manager in the image"
+_ON_BUILD = ("the image declares build triggers (ONBUILD), which a patch build "
+             "would run")
 _PROBE_TIMEOUT = 60
 # Debian and Alpine package names: lower case (Alpine allows upper),
 # digits and + . _ -, never a leading '-' that a package manager would
@@ -157,7 +159,10 @@ def _in_image(image: str, script: str, *args: str) -> list[str]:
 def probe(image_ref: str) -> Patchability:
     """Whether the local image `image_ref` can be patched. Raises
     DockerError when Docker cannot inspect or run it."""
-    user = (_image_doc(image_ref).get("Config") or {}).get("User") or ""
+    config = _image_doc(image_ref).get("Config") or {}
+    if config.get("OnBuild"):
+        return NotPatchable(_ON_BUILD)
+    user = config.get("User") or ""
     result = _run(_in_image(image_ref, _PROBE_SCRIPT), capture=True, check=False,
                   timeout=_PROBE_TIMEOUT)
     if result.returncode in (126, 127):   # docker run: the shell cannot be run
@@ -334,6 +339,8 @@ def build_patched(project: str, service: str, base_ref_at_digest: str,
                               f"patch is built from exactly the image the service runs")
     doc = _image_doc(base_ref_at_digest)
     _refuse_patched_base(base_ref_at_digest, doc)
+    if (doc.get("Config") or {}).get("OnBuild"):
+        raise PatchBuildError(f"{base_ref_at_digest}: {_ON_BUILD}")
     if ((doc.get("Config") or {}).get("User") or "") != patchability.user:
         raise PatchBuildError(f"the probe found user {patchability.user!r}, but "
                               f"{base_ref_at_digest} runs as "
