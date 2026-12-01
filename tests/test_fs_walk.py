@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from boxmunge import fileutil, fs_nofollow, fs_tree, fs_walk
+from boxmunge.paths import BoxPaths
 
 
 @pytest.fixture
@@ -122,7 +123,7 @@ def test_link_expansion_is_bounded(tmp_path, trust) -> None:
 def test_state_or_projects_may_not_be_a_link(tmp_path, trust, monkeypatch, name, via) -> None:
     """F09: the upgrade shim opens state no-follow, so Python refuses the
     layout too, naming the fix. The box root is known by identity, so it
-    is refused however the root is reached: here BOX_ROOT is opt/boxmunge
+    is refused however the root is reached: here the box root is opt/boxmunge
     with opt itself a link (as /opt -> /srv/opt would be)."""
     real_opt = tmp_path / "real-opt"
     box = real_opt / "boxmunge"
@@ -131,10 +132,25 @@ def test_state_or_projects_may_not_be_a_link(tmp_path, trust, monkeypatch, name,
     (tmp_path / "opt").symlink_to(real_opt)
     trust(tmp_path, real_opt, box)
     (box / name).symlink_to(tmp_path / "elsewhere")
-    monkeypatch.setattr(fs_walk, "BOX_ROOT", tmp_path / "opt" / "boxmunge")
+    BoxPaths(root=tmp_path / "opt" / "boxmunge")
     start = box if via == "the real path" else tmp_path / "opt" / "boxmunge"
     with pytest.raises(OSError, match="bind-mount the real directory"):
         fs_walk.open_dir_path(start / name / "health", create=True)
+    assert list((tmp_path / "elsewhere").iterdir()) == []
+
+
+def test_a_non_default_box_root_is_judged_like_the_readiness_rule(tmp_path, trust) -> None:
+    """The walk refuses the link at the same BoxPaths root that
+    box.linked_tree reads, not only the default /opt/boxmunge."""
+    from boxmunge.readiness import _linked_trees
+    paths = BoxPaths(root=tmp_path / "bm")
+    (tmp_path / "elsewhere").mkdir()
+    paths.root.mkdir()
+    trust(paths.root)
+    paths.state.symlink_to(tmp_path / "elsewhere")
+    assert [f.id for f in _linked_trees(paths)] == ["box.linked_tree"]
+    with pytest.raises(OSError, match="bind-mount the real directory"):
+        fileutil.atomic_write_text(paths.health_state / "p.json", "x")
     assert list((tmp_path / "elsewhere").iterdir()) == []
 
 
@@ -144,7 +160,6 @@ def test_a_link_named_state_elsewhere_is_followed(tmp_path, trust, monkeypatch) 
     other.mkdir()
     trust(other)
     (other / "state").symlink_to(tmp_path / "real")
-    monkeypatch.setattr(fs_walk, "BOX_ROOT", tmp_path / "box")
     os.close(fs_walk.open_dir_path(other / "state"))
 
 
@@ -301,7 +316,7 @@ def test_a_link_swapped_in_for_a_subdirectory_is_not_followed(tmp_path, monkeypa
 def test_the_remover_is_depth_bounded(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(fs_tree, "MAX_DEPTH", 2)
     (tmp_path / "t" / "1" / "2" / "3" / "4").mkdir(parents=True)
-    with pytest.raises(OSError, match="directories deep"):
+    with pytest.raises(OSError, match=r"the limit, fs_tree.MAX_DEPTH.*rm -rf"):
         fs_tree.rmtree_nofollow(tmp_path / "t")
 
 
@@ -369,3 +384,14 @@ def test_a_placeholder_swapped_before_its_handover_is_refused(tmp_path, handing_
     with pytest.raises(OSError, match="replaced between its mkdir and its open"):
         _on_host(tmp_path, ["data-staging"], is_file=False)
     assert handing_over == [] and not (tmp_path / "data-staging").exists()
+
+
+def test_a_vanished_temp_does_not_mask_the_publish_error(tmp_path, handing_over,
+                                                         monkeypatch) -> None:
+    def gone_then_fail(dir_fd, src, dst):
+        os.rmdir(src, dir_fd=dir_fd)
+        raise OSError(errno.EIO, "Input/output error")
+    monkeypatch.setattr(fs_walk, "rename_noreplace", gone_then_fail)
+    with pytest.raises(OSError) as e:
+        fs_nofollow.mkdir_p_deploy(tmp_path / "made")
+    assert e.value.errno == errno.EIO

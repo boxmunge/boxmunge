@@ -71,12 +71,23 @@ def _checked(name: str) -> str:
 
 DEFAULT_ROOT = Path("/opt/boxmunge")
 
+# Every box root a BoxPaths was made for in this process: fs_walk refuses a
+# link at state/ or projects/ directly in any of them, so the walk and the
+# readiness rule (box.linked_tree) judge the same root, default or not.
+_BOX_ROOTS: set[Path] = {DEFAULT_ROOT}
+
+
+def box_roots() -> frozenset[Path]:
+    """The box roots BoxPaths has been made for (see _BOX_ROOTS)."""
+    return frozenset(_BOX_ROOTS)
+
 
 class BoxPaths:
     """Resolve all boxmunge paths from a root directory."""
 
     def __init__(self, root: Path = DEFAULT_ROOT) -> None:
         self.root = root
+        _BOX_ROOTS.add(Path(root))
         self.bin = root / "bin"
         self.config = root / "config"
         self.config_file = self.config / "boxmunge.yml"

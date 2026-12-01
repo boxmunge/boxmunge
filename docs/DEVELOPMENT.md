@@ -144,8 +144,8 @@ from `/`, a relative one from the link's directory), so every component of the t
 the same rule. To root, a link anywhere under a `deploy`-writable directory is refused, whether it
 is on the path or on a trusted link's target. A target with `..` is refused, as is a chain of more
 than 40 links, and a link named `state` or `projects` directly in the box root at all
-(`fs_walk.NO_LINK_NAMES`; the box root is recognised by its identity, so a link above it, `/opt`
-say, cannot hide one. The upgrade shim opens `state` no-follow, so Python agrees; bind-mount
+(`fs_walk.NO_LINK_NAMES`; a box root is any root a `BoxPaths` was made for, the same root the
+readiness rule reads, recognised by its identity, so a link above it, `/opt` say, cannot hide one. The upgrade shim opens `state` no-follow, so Python agrees; bind-mount
 instead, and the `box.linked_tree` readiness rule blocks an upgrade of a box with such a link).
 Every directory descriptor root acts beneath comes from that walk (`open_dir_path`,
 `parent_and_name`, `open_dir_beneath`, or `descend` below a descriptor already held); none is
@@ -189,7 +189,11 @@ where it takes two paths); every way to make or write a name (copy, move, link, 
 `write_text`/`write_bytes`, an `open` with a write mode or write flags, `tempfile` given `dir=`,
 chmod/chown/utime/truncate, mkfifo/mknod, a tar or zip extract); directory anchors (`os.open`
 with `O_DIRECTORY` or `O_PATH` and no `dir_fd`); and archive inputs (`gzip.open`,
-`tarfile.open`, `zipfile.ZipFile` and the like given a path, and `tar.add`). Each has an
+`tarfile.open`, `zipfile.ZipFile` and the like given a path, and `tar.add`), plus a coarse fifth:
+any argv list starting with `rm`, `mv`, `cp`, `ln`, `chmod`, `chown`, `install`, `mkdir` or
+`tar`. The rules (`tests/root_inventory_rules.py`) see through aliases (`from os import unlink as
+rm`, `getattr(os, "unlink")`), count a descriptor keyword set to `None` as by path, and count
+`os.open` flags not spelt out as `os.O_*` constants. Each has an
 allowlist that names the call sites (`module:function`), their count and why each is safe; a new
 one fails until it is converted or justified there. Only "nothing at the name" reads as
 no record: use `read_text_nofollow_or_none` for that, never `Path.exists()`, which follows a link.

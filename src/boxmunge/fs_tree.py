@@ -63,8 +63,9 @@ def rmtree_beneath(dir_fd: int, name: str, path: Path) -> None:
 
 def _remove_dir(parent: int, name: str, path: Path, depth: int) -> None:
     if depth > MAX_DEPTH:
-        raise OSError(errno.ELOOP, f"{path} is more than {MAX_DEPTH} directories deep; "
-                      f"refusing to remove it")
+        raise OSError(errno.ELOOP, f"{path} is more than {MAX_DEPTH} directories deep (the "
+                      f"limit, fs_tree.MAX_DEPTH); refusing to remove it. Find what made it "
+                      f"so deep, then remove it by hand as root (rm -rf -- '{path}')")
     try:
         fd = os.open(name, _DIR_FLAGS | os.O_NONBLOCK, dir_fd=parent)
     except OSError as e:
