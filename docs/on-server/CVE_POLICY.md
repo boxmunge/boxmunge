@@ -562,9 +562,9 @@ lock:
    exact image the service runs, by digest, with only those packages
    upgraded, and checked: it must be built on that image, and every package
    must be at least its fixed version by the distro's own version
-   ordering. The build copies nothing in (an image that declares `ONBUILD` triggers is
-   refused, not patched) and uses no layer cache. A
-   service that already runs a patched image is patched again from the
+   ordering. The build copies nothing in (an image that declares `ONBUILD`
+   triggers is refused, not patched) and uses no layer cache. A service
+   that already runs a patched image is patched again from the
    image its patch was built from, keeping the earlier patch's packages:
    a patch is never built on a patch.
 3. **Scan the patched images.** The patch fails if a CVE it was for is

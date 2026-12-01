@@ -396,8 +396,9 @@ def build_image(dockerfile: str, tag: str) -> None:
     an image built outside Compose (autofix's patch layer), with no build
     context, so the Dockerfile can copy nothing in and there is no file on
     disk to swap. The caller must have refused a base that declares ONBUILD
-    triggers: the builder would run them after FROM. No layer cache, so every RUN fetches from its mirrors
-    afresh; output is kept for the error."""
+    triggers, which the builder would run after FROM. No layer cache, so
+    every RUN fetches from its mirrors afresh; output is kept for the
+    error."""
     _run(["docker", "build", "--no-cache", "-t", tag, "-"], capture=True,
          input=dockerfile, timeout=_IMAGE_BUILD_TIMEOUT)
 
