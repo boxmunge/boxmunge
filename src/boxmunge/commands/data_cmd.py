@@ -36,7 +36,7 @@ import re
 import sys
 
 from boxmunge import chown_hold
-from boxmunge.bind_sources import BindSourceError, project_rel, source_kind
+from boxmunge.bind_sources import BindSourceError, project_rel
 from boxmunge.commands.chown_snapshot import SnapshotRefused, snapshot_first
 from boxmunge.commands.chown_staging import (
     StagingChownRefused, chown_staging_copies, staging_copies,
@@ -213,7 +213,6 @@ def _chown_mount(paths: BoxPaths, project: str, model: dict, m, ids: tuple[int, 
                             f"{project} mounts read-write; give {holder} itself to "
                             f"{ids[0]}:{ids[1]}, or stop mounting it read-write")
         rel = project_rel(str(m.source), project_dir)
-        source_kind(project_dir, rel, create=False)
         chown_under(f"{project}-chown", project_dir, Path(rel), ids)
         return True
     name = volume_name(model, project, str(m.source))

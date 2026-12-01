@@ -107,6 +107,14 @@ def test_chown_under_mounts_only_the_tree_it_changes(monkeypatch, tmp_path) -> N
     assert run[-1] == "chown -R -h 10001:10002 /x"
 
 
+def test_a_source_that_is_not_a_directory_is_refused(monkeypatch, tmp_path) -> None:
+    docker = _Docker(monkeypatch)
+    (tmp_path / "f").write_text("x")
+    with pytest.raises(BindSourceError, match="not a directory"):
+        data_helper.empty_under("x", tmp_path, Path("f"))
+    assert docker.calls == []
+
+
 def test_chown_under_refuses_a_source_reached_through_a_link(monkeypatch, tmp_path) -> None:
     docker = _Docker(monkeypatch)
     (tmp_path / "elsewhere").mkdir()

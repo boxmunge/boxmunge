@@ -24,7 +24,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from boxmunge.bind_sources import source_kind
+from boxmunge.bind_sources import DIR, BindSourceError, source_kind
 from boxmunge.compose_images import built_image_name
 from boxmunge.docker import COMPOSE_PROJECT_LABEL, check_compose_project_name
 from boxmunge.docker_run import DockerError, run as _run
@@ -100,17 +100,27 @@ def empty_dir(label: str, path: Path) -> None:
 
 def _checked_source(root: Path, rel: Path) -> str:
     """The host path of `root`/`rel`, walked from `root` without following
-    links (BindSourceError on one), so it can be mounted: Docker follows
-    links in a -v source as root."""
+    links, so it can be mounted: Docker follows links in a -v source as
+    root. Raises BindSourceError for a link on the way, a missing component
+    or a source that is not a directory.
+
+    The walk checks the path and Docker mounts it afterwards, so this is
+    only as strong as the caller's guarantee that nothing writable can swap
+    a component in between. project_delete has it (it refuses while any
+    container of the project exists). data_cmd and chown_staging rely on
+    having stopped the service and on writable_by_a_container(below=True),
+    which do not cover another running service sharing the same source;
+    staging_copy_owner works on stores no container has started on."""
     if rel.is_absolute() or not rel.parts or ".." in rel.parts or str(rel) == ".":
         raise ValueError(f"{rel} is not a path inside {root}")
-    source_kind(root, rel.as_posix(), create=False)
+    if source_kind(root, rel.as_posix(), create=False) != DIR:
+        raise BindSourceError(f"{rel} under {root} is not a directory")
     return f"{root}/{rel.as_posix()}"
 
 
 def empty_under(label: str, root: Path, rel: Path) -> None:
     """Empty `root`/`rel`, where `root` is a directory no container can
-    write (the project directory) and `rel` may lie in data containers
+    write (the project directory) and `rel` a directory of data containers
     write. Only that directory is mounted, at /x, once checked to be
     reached without a link; a link inside it can lead only within it."""
     run_helper(label, ["-v", f"{_checked_source(root, rel)}:/x"], EMPTY_X)
@@ -130,8 +140,8 @@ _NO_LINKS = ('[ "$(readlink -f "$d")" = "$d" ] '
 
 def mkdir_under(label: str, root: Path, rel: Path, ids: tuple[int, int] | None) -> None:
     """Make `root`/`rel` (its parent exists) and give it to `ids`, reached
-    inside the helper with only `root` mounted, as empty_under does: a link
-    on the way is refused, and could only lead within the helper anyway.
+    inside the helper with only `root` mounted: a link on the way is
+    refused, and could only lead within the helper anyway.
     The helper must be able to write the parent (an unremapped box)."""
     t = _under(root, rel)
     chown = f' && chown {ids[0]}:{ids[1]} "$t"' if ids else ""

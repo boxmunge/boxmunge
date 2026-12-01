@@ -14,6 +14,7 @@ import pwd
 import sys
 from pathlib import Path
 
+from boxmunge.bind_sources import BindSourceError
 from boxmunge.fs_tree import rmdir_nofollow, rmtree_nofollow
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.commands.confirm import confirm
@@ -278,7 +279,7 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
     if project_dir.exists():
         try:
             _remove_project_dir(project_name, project_dir)
-        except (ContainersLeft, DockerError, OSError) as e:
+        except (ContainersLeft, DockerError, OSError, BindSourceError) as e:
             print(f"ERROR: Could not remove {project_dir}: {e}\n  The project is still "
                   f"registered. Fix the cause and run project-delete again.",
                   file=sys.stderr)
