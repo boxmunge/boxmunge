@@ -109,6 +109,15 @@ MCP still keep their own tables, so adding a command means touching several plac
   under a mount of `boxmunge-system` (`projects/`, the backup key, `config/rclone/`), not `/tmp`;
   anything else raises before the tool runs.
 
+- **Clean text that is not boxmunge's own** with `safe_text` before it is shown. Output of a
+  container, hook or script, a TLS client's server name, a remote answer and a file the deploy user
+  can write can hold escape sequences, bidirectional characters or forged lines. `safe_text.line`
+  (one bounded line) and `safe_text.clean` (multi-line, bounded) go on the untrusted part of a
+  message; `safe_text.tui` also escapes Textual markup for a console widget. The log writer, the
+  push sender and the MCP result already clean everything they carry. Never quote a remote
+  answer's content in an error: name the field and the expected form.
+  `safe_text.without_credentials` strips a URL's user name and password before it is logged.
+
 ## Where state lives on a server
 
 | Path | Owner | Contents |

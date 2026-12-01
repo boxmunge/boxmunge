@@ -18,6 +18,7 @@ from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.manifest import load_manifest, ManifestError
 from boxmunge.paths import BoxPaths
 from boxmunge.project_yaml import read_project_bytes
+from boxmunge.safe_text import clean, tui
 from boxmunge.state import read_state
 from boxmunge.tui.data import (
     load_project_backups,
@@ -25,6 +26,8 @@ from boxmunge.tui.data import (
     relative_time,
 )
 
+# A file shown whole (the manifest, a Caddy site) is cut here.
+FILE_LIMIT = 64 * 1024
 
 STATUS_DISPLAY = {
     "ok": "[#4ade80]● OK[/]",
@@ -104,7 +107,7 @@ class ProjectDetailScreen(Screen):
         header = self.query_one(ProjectHeader)
         header.update(
             f"[bold #7ec8e3]{self.project_name}[/]  {status_text}  "
-            f"ref: {ref}  deployed: {deployed}"
+            f"ref: {tui(str(ref))}  deployed: {deployed}"
         )
 
     def _load_overview(self) -> None:
@@ -113,7 +116,8 @@ class ProjectDetailScreen(Screen):
         table.add_columns("SERVICE", "TYPE", "PORT", "HEALTH", "ROUTE")
         for svc in services:
             health_str = svc.docker_health or "-"
-            table.add_row(svc.name, svc.svc_type, str(svc.port), health_str, svc.route)
+            table.add_row(*(tui(str(cell)) for cell in (
+                svc.name, svc.svc_type, svc.port, health_str, svc.route)))
 
         self._log_services = [svc.name for svc in services]
 
@@ -125,7 +129,7 @@ class ProjectDetailScreen(Screen):
         if consecutive > 0:
             parts.append(f"Consecutive failures: {consecutive}")
         if health.get("failure_reason"):
-            parts.append(f"Reason: {health['failure_reason']}")
+            parts.append(f"Reason: {tui(str(health['failure_reason']))}")
         if health.get("last_success"):
             parts.append(f"Last OK: {relative_time(health['last_success'])}")
 
@@ -135,7 +139,8 @@ class ProjectDetailScreen(Screen):
         deploy = read_state(self.paths.project_deploy_state(self.project_name))
         history = deploy.get("history", [])[:5]
         if history:
-            lines = [f"  {h['ref']}  {relative_time(h.get('deployed_at', ''))}" for h in history]
+            lines = [f"  {tui(str(h['ref']))}  {relative_time(h.get('deployed_at', ''))}"
+                     for h in history]
             hist_text = "Deploy history:\n" + "\n".join(lines)
         else:
             hist_text = "No deploy history"
@@ -148,7 +153,7 @@ class ProjectDetailScreen(Screen):
         table.add_columns("SNAPSHOT", "SIZE", "DATE")
         for b in backups:
             size = f"{b.size_bytes / 1024:.1f}KB" if b.size_bytes < 1048576 else f"{b.size_bytes / 1048576:.1f}MB"
-            table.add_row(b.filename, size, relative_time(b.modified))
+            table.add_row(tui(b.filename), size, relative_time(b.modified))
 
         try:
             manifest = load_manifest(self.paths.project_manifest(self.project_name))
@@ -158,9 +163,9 @@ class ProjectDetailScreen(Screen):
                 f"Retention: {backup_conf.get('retention', 7)}",
             ]
             if backup_conf.get("dump_command"):
-                info_parts.append(f"Dump: {backup_conf['dump_command']}")
+                info_parts.append(f"Dump: {tui(str(backup_conf['dump_command']))}")
             if backup_conf.get("restore_command"):
-                info_parts.append(f"Restore: {backup_conf['restore_command']}")
+                info_parts.append(f"Restore: {tui(str(backup_conf['restore_command']))}")
         except ManifestError:
             info_parts = ["Could not load manifest"]
 
@@ -170,11 +175,11 @@ class ProjectDetailScreen(Screen):
         manifest_path = self.paths.project_manifest(self.project_name)
         try:  # a git project's is a link into repo/, followed only inside the project
             content = read_project_bytes(manifest_path, manifest_path.parent).decode("utf-8")
-            shown = f"[bold]manifest.yml[/]\n\n{content}"
+            shown = f"[bold]manifest.yml[/]\n\n{tui(content, FILE_LIMIT)}"
         except FileNotFoundError:
             shown = "manifest.yml not found"
         except (OSError, UnicodeDecodeError) as e:
-            shown = f"[bold]manifest.yml[/] (refused)\n\n{e}"
+            shown = f"[bold]manifest.yml[/] (refused)\n\n{tui(str(e))}"
         self.query_one("#manifest-view", Static).update(shown)
 
         self.query_one("#caddy-view", Static).update(self._caddy_text())
@@ -183,16 +188,16 @@ class ProjectDetailScreen(Screen):
         try:
             override = read_override(self.paths.project_caddy_override(self.project_name))
         except OSError as e:
-            return f"[bold]caddy.override.conf[/] (refused)\n\n{e}"
+            return f"[bold]caddy.override.conf[/] (refused)\n\n{tui(str(e))}"
         if override is not None:
-            return f"[bold]caddy.override.conf[/] (custom override active)\n\n{override}"
+            return f"[bold]caddy.override.conf[/] (custom override active)\n\n{tui(override, FILE_LIMIT)}"
         try:  # deploy can write caddy/sites/: no link followed, no FIFO waited on
             site = read_text_nofollow_or_none(
                 self.paths.project_caddy_site(self.project_name), limit=MAX_SITE_BYTES)
         except (OSError, UnicodeDecodeError) as e:
-            return f"[bold]Generated Caddy config[/] (refused)\n\n{e}"
+            return f"[bold]Generated Caddy config[/] (refused)\n\n{tui(str(e))}"
         if site is not None:
-            return f"[bold]Generated Caddy config[/]\n\n{site}"
+            return f"[bold]Generated Caddy config[/]\n\n{tui(site, FILE_LIMIT)}"
         return "No Caddy config generated yet"
 
     async def _tail_logs(self, service: str | None = None) -> None:
@@ -218,12 +223,12 @@ class ProjectDetailScreen(Screen):
                 env=docker_env(),
             )
         except OSError as e:
-            log_widget.write(f"cannot run {' '.join(cmd[:2])}: {e}")
+            log_widget.write(clean(f"cannot run {' '.join(cmd[:2])}: {e}"))
             return
         self._log_process = process
         try:
             while line := await process.stdout.readline():
-                log_widget.write(line.decode("utf-8", errors="replace").rstrip())
+                log_widget.write(clean(line.decode("utf-8", errors="replace").rstrip()))
         finally:
             # `logs --follow` never ends by itself: a tab switch, a filter
             # change or leaving the screen must not leave it running.

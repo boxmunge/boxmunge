@@ -34,6 +34,7 @@ from boxmunge.intake import (
 from boxmunge.lifecycle import refuse_if_blocked
 from boxmunge.log import log_operation, log_error
 from boxmunge.manifest import load_manifest, ManifestError
+from boxmunge.safe_text import clean, line
 from boxmunge.paths import BoxPaths
 from boxmunge.release import ReleaseStateError, live_ref, previous_dir
 from boxmunge.release_target import DeployRefused, production_target
@@ -264,7 +265,7 @@ def run_pre_deploy_hook(project_name: str, paths: BoxPaths, manifest: dict) -> i
         print(f"  ERROR: Pre-deploy cannot run: the project directory {project_dir} "
               "does not exist.", file=sys.stderr)
         return 1
-    print(f"  Running pre-deploy: {pre_deploy}")
+    print(f"  Running pre-deploy: {line(pre_deploy, 300)}")
     try:
         run_as_deploy(shlex.split(pre_deploy), project_dir, supplementary_groups=True)
     except NoDeployUser as e:
@@ -272,7 +273,7 @@ def run_pre_deploy_hook(project_name: str, paths: BoxPaths, manifest: dict) -> i
               "does), or deploy as deploy through its shell.", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as e:
-        print(f"  ERROR: Pre-deploy failed: {e.stderr}", file=sys.stderr)
+        print(f"  ERROR: Pre-deploy failed: {clean(e.stderr or '')}", file=sys.stderr)
         return 1
     except OSError as e:
         reason = "not found" if isinstance(e, FileNotFoundError) else (

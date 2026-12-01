@@ -7,7 +7,9 @@ import pytest
 
 from boxmunge import backup_offline
 from boxmunge.backup import BackupError
+from boxmunge.bounded_run import OutputError
 from boxmunge.compose_guard import ComposeRefused
+from boxmunge.service_exec import OUTPUT_BUDGET, OUTPUT_KEEP
 
 
 @pytest.fixture
@@ -25,13 +27,16 @@ def run(paths, monkeypatch):
                         lambda cmd, **k: seen["removed"].append(cmd[-1]))
 
     def fake_run(cmd, **kwargs):
+        assert kwargs["keep"] == OUTPUT_KEEP and kwargs["budget"] == OUTPUT_BUDGET
+        if seen.get("output"):
+            raise OutputError(cmd, "wrote more than 16777216 bytes on stderr")
         seen["cmd"], seen["stdin"] = cmd, kwargs.get("stdin")
         seen["overlay"] = open(cmd[cmd.index("-f", cmd.index("compose.boxmunge.yml")) + 1]
                                ).read()
         if seen.get("timeout"):
             raise subprocess.TimeoutExpired(cmd, 1)
         return subprocess.CompletedProcess(cmd, 0, b"dump", b"")
-    monkeypatch.setattr(backup_offline.subprocess, "run", fake_run)
+    monkeypatch.setattr(backup_offline, "run_bounded", fake_run)
     return seen
 
 
@@ -116,3 +121,10 @@ def test_a_one_off_on_the_approved_digest_runs(paths, run, monkeypatch) -> None:
                         lambda *a, **k: {"services": {"app": {"image": approved}}})
     backup_offline.run_offline(paths, "shop", "app", "dump", timeout=10, component="c")
     assert "cmd" in run
+
+
+def test_a_dump_that_writes_too_much_is_stopped_and_its_one_off_removed(paths, run) -> None:
+    run["output"] = True
+    with pytest.raises(BackupError, match="output could not be collected.*one-off container"):
+        backup_offline.run_offline(paths, "shop", "app", "dump", timeout=10, component="c")
+    assert len(run["removed"]) == 1

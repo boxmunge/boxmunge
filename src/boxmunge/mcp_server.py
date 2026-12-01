@@ -11,6 +11,7 @@ import sys
 from typing import Any, BinaryIO, Callable
 
 from boxmunge.mcp_args import argument_problem
+from boxmunge.safe_text import clean, clean_json
 from boxmunge.mcp_tools import (
     _tool_agent_help,
     _tool_backup,
@@ -545,7 +546,9 @@ def call_tool(name: str, arguments: dict | None) -> dict:
         if why:
             code = forbidden_exit_code(why)
             return {"success": False, "exit_code": code, "data": {}, "messages": [f"ERROR: {why}"]}
-    return _handler(name)(**arguments)
+    # Whatever a tool relays (container, hook or remote text included) reaches
+    # the agent as plain, bounded text.
+    return clean_json(_handler(name)(**arguments))
 
 
 # ---------------------------------------------------------------------------
@@ -618,7 +621,7 @@ def create_mcp_server() -> Any:
             result = call_tool(params.name, params.arguments)
         except Exception as e:
             return CallToolResult(
-                content=[TextContent(type="text", text=str(e) or type(e).__name__)],
+                content=[TextContent(type="text", text=clean(str(e)) or type(e).__name__)],
                 is_error=True)
         return CallToolResult(content=[TextContent(type="text",
                                                    text=json.dumps(result, default=str))])

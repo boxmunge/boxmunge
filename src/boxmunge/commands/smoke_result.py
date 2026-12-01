@@ -14,6 +14,10 @@ from __future__ import annotations
 import shlex
 from dataclasses import dataclass
 
+from boxmunge.safe_text import line
+
+SMOKE_MESSAGE_LIMIT = 300
+
 
 @dataclass
 class SmokeResult:
@@ -68,7 +72,7 @@ def parse_smoke_stderr(stderr: str) -> str:
     if not lines:
         return "Smoke check failed (no detail provided)"
     if len(lines) == 1:
-        return lines[0]
+        return line(lines[0], SMOKE_MESSAGE_LIMIT)
     return "Manual failure analysis required (smoke script produced multiple lines)"
 
 

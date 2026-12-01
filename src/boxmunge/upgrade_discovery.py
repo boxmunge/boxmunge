@@ -46,7 +46,9 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -55,9 +57,10 @@ from boxmunge.http_read import read_within
 from boxmunge.paths import BoxPaths
 from boxmunge.version_check_url import version_check_base
 from boxmunge.release_selection import (
-    AUTO_CLASSES, GITHUB_REPO, MODE_CLASSES, MODES, VERSION_RE, github_check_response, newer,
-    parse_github_releases,
+    AUTO_CLASSES, GITHUB_REPO, MODE_CLASSES, MODES, RELEASE_PAGE_PREFIX, VERSION_RE,
+    github_check_response, newer, parse_github_releases,
 )
+from boxmunge.safe_text import line
 from boxmunge.upgrade_state import UpgradeStateError, is_blocklisted
 from boxmunge.version_check_optout import OFF, version_checks_off
 from boxmunge.version import read_installed_version, parse_version_string
@@ -69,6 +72,8 @@ RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases"
 # answer is a few hundred bytes, GitHub's release list a few hundred KiB.
 ENDPOINT_MAX_BYTES = 64 * 1024
 GITHUB_MAX_BYTES = 8 * 1024 * 1024
+_DETAIL_LIMIT = 300   # what an error message may carry of text from outside
+_HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?", re.IGNORECASE)
 _READ_DEADLINE = 60  # seconds for a whole body; the socket timeout bounds each read
 
 
@@ -95,6 +100,13 @@ class _RedirectTracker(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _host_of(url: str) -> str:
+    """The host of a redirect target when it is a plain hostname, else a
+    description: the answer's own text is not repeated."""
+    host = urllib.parse.urlsplit(url).hostname
+    return host if host and _HOSTNAME.fullmatch(host) else "an address that is not a hostname"
+
+
 def _check_endpoint(current: str) -> Any:
     """The decoded /v1/check answer.
 
@@ -111,18 +123,20 @@ def _check_endpoint(current: str) -> Any:
     try:
         resp = urllib.request.build_opener(tracker).open(req, timeout=10)
     except urllib.error.HTTPError as e:  # an answer, not an outage
-        raise EndpointContractError(f"it answered HTTP {e.code} ({e.reason})") from e
+        raise EndpointContractError(f"it answered HTTP {e.code}") from e
     except http.client.HTTPException as e:
-        raise EndpointContractError(f"its HTTP response is malformed ({e!r})") from e
+        raise EndpointContractError(f"its HTTP response is malformed ({type(e).__name__})") from e
     except OSError as e:
         if tracker.redirected_to is None:
             raise
         raise EndpointContractError(
-            f"it redirected to {tracker.redirected_to}, which could not be reached ({e})") from e
+            f"it redirected to {_host_of(tracker.redirected_to)}, which could not be reached "
+            f"({line(str(e), _DETAIL_LIMIT)})") from e
     try:
         raw = _read_capped(resp, ENDPOINT_MAX_BYTES)
     except (OSError, http.client.HTTPException) as e:
-        raise EndpointContractError(f"its answer broke off while being read ({e!r})") from e
+        why = line(str(e), _DETAIL_LIMIT) if isinstance(e, OSError) else type(e).__name__
+        raise EndpointContractError(f"its answer broke off while being read ({why})") from e
     try:
         return json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
@@ -138,6 +152,13 @@ def _read_capped(resp: Any, limit: int) -> bytes:
     return raw
 
 
+def _require_release_page(field: str, url: str, version: str) -> None:
+    """The offer's link is the release's own page in this repository: the
+    link goes into alerts, and text from the answer is not shown as it came."""
+    if url != f"{RELEASE_PAGE_PREFIX}tag/v{version}":
+        raise EndpointContractError(f"'{field}' links to a page that is not its release page")
+
+
 def _endpoint_candidate(result: dict[str, Any], mode: str) -> dict[str, Any] | None:
     """Read the field for this mode from a /v1/check response, strictly."""
     offer = result[mode]
@@ -149,9 +170,11 @@ def _endpoint_candidate(result: dict[str, Any], mode: str) -> dict[str, Any] | N
     if not isinstance(version, str) or not isinstance(url, str):
         raise EndpointContractError(f"'{mode}' lacks a version or url")
     if not VERSION_RE.fullmatch(version):
-        raise EndpointContractError(f"'{mode}' offers {version[:40]!r}, not an X.Y.Z release")
+        raise EndpointContractError(f"'{mode}' offers a version that is not X.Y.Z")
     if cls not in MODE_CLASSES[mode]:
-        raise EndpointContractError(f"'{mode}' offers a release of class {cls!r}")
+        raise EndpointContractError(
+            f"'{mode}' offers a release whose class is not one of {sorted(MODE_CLASSES[mode])}")
+    _require_release_page(mode, url, version)
     return {"version": version, "url": url, "class": cls}
 
 
@@ -167,8 +190,10 @@ def _endpoint_blocked(blocked: Any) -> dict[str, Any] | None:
         raise EndpointContractError("'blocked' lacks an X.Y.Z version")
     if not isinstance(url, str):
         raise EndpointContractError("'blocked' lacks a url")
+    _require_release_page("blocked", url, version)
     if cls not in AUTO_CLASSES:
-        raise EndpointContractError(f"'blocked' names a release of class {cls!r}")
+        raise EndpointContractError(
+            f"'blocked' names a release whose class is not one of {sorted(AUTO_CLASSES)}")
     if not isinstance(reason, dict) or len(reason) != 1:
         raise EndpointContractError("'blocked' reason must name exactly one cause")
     if "breaking_release" in reason:
@@ -179,7 +204,7 @@ def _endpoint_blocked(blocked: Any) -> dict[str, Any] | None:
         if type(reason["major"]) is not int:
             raise EndpointContractError("'blocked' major is not an integer")
     else:
-        raise EndpointContractError(f"'blocked' has unknown reason {sorted(reason)}")
+        raise EndpointContractError("'blocked' has a reason this box does not know")
     return {"version": version, "url": url, "class": cls, "reason": dict(reason)}
 
 
@@ -301,14 +326,17 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
     try:
         candidate, blocked, held, manual = _read_endpoint(_check_endpoint(current), mode, current)
     except EndpointContractError as e:
-        return {"action": "error", "message": _unusable_answer(e), "endpoint_error": str(e)}
+        return {"action": "error", "message": _unusable_answer(e),
+                "endpoint_error": line(str(e), _DETAIL_LIMIT)}
     except OSError as e:  # no answer at all: the service is unreachable
-        meta = {"source": "github", "endpoint_error": str(e)}
+        why = line(str(e), _DETAIL_LIMIT)
+        meta = {"source": "github", "endpoint_error": why}
         try:
             candidate, blocked, held, manual = _read_endpoint(_check_github(current), mode, current)
         except _SOURCE_ERRORS as gh:
-            return {"action": "error", "endpoint_error": str(e),
-                    "message": f"Cannot use boxmunge.dev ({e}) or GitHub ({gh})"}
+            return {"action": "error", "endpoint_error": why,
+                    "message": f"Cannot use boxmunge.dev ({why}) or GitHub "
+                               f"({line(str(gh), _DETAIL_LIMIT)})"}
     meta = {"current_version": current, "blocked": blocked, "manual": manual, **meta}
     if held:
         meta["held"] = held
@@ -349,6 +377,6 @@ def _on_prerelease(current: str) -> str:
 
 def _unusable_answer(error: EndpointContractError) -> str:
     return (f"The version-check service at {version_check_base()} gave an answer this "
-            f"box cannot use: {error}. GitHub is not asked instead: its holds can lag "
+            f"box cannot use: {line(str(error), _DETAIL_LIMIT)}. GitHub is not asked instead: its holds can lag "
             "the releases the service has held as broken. Nothing is installed; "
             "auto-update retries on its next check, or run `boxmunge upgrade` again later.")
