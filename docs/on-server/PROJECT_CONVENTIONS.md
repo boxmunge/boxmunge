@@ -99,13 +99,18 @@ that really hold data (`{"version": 1, "data_dirs": ["uploads"]}`, or an empty l
 
 **Turning a read-write directory into code takes two releases.** The running release's containers
 keep running through a deploy's image build and its `pre_deploy` hook, until `compose up` replaces
-them. So a deploy, promote or rollback is refused, before its build and hook and naming the
-container, while a running container of the project holds a read-write mount over something the
-host runs or reads in that window: the `pre_deploy` script and what it names, a compose, include or
-env file, a build context or Dockerfile, and, when `pre_deploy` is set, the release's code (a git
-project's tracked files). First deploy a release that no longer mounts the directory read-write,
-then the one that ships code there. Or stop the container (`docker stop <container>`, as the message
-says) and run the deploy or rollback again; a rollback never stops it for you.
+them. So a deploy, promote or rollback is refused, before it installs or checks out anything and
+naming the container, while a running container of the project holds a read-write mount over
+something the host runs or reads in that window: the `pre_deploy` script and what it names, a
+compose, include or env file, a bind source, secrets or configs file inside that mount, a build
+context or Dockerfile, and, when `pre_deploy` is set, the release's code (a git project's tracked
+files). First deploy a release that no longer mounts the directory read-write, then the one that
+ships code there. Or stop the named container (`docker stop <container>`), then run the same
+command again (the message names it: `prod-deploy <project> --ref <ref>`, `promote <project>` or
+`rollback <project>`); boxmunge never stops it for you. The check runs again just before the
+hook: a container that started again meanwhile refuses the install there, and the next run installs
+the release's files again rather than running what is on disk (a bundle deploy then needs its
+bundle uploaded again).
 
 ---
 

@@ -331,33 +331,40 @@ class HeldWrite(NamedTuple):
 
 
 def held_write_problems(
-    held: Iterable[tuple[str, str, str]], doc: dict[str, Any], project_dir: Path,
-    read_files: Iterable[Path], run_files: Iterable[Path], code_rels: Iterable[str] = (),
+    held: Iterable[tuple[str, str, str]], doc: dict[str, Any], base_dir: Path,
+    project_dir: Path, read_files: Iterable[Path], run_files: Iterable[Path],
+    code_rels: Iterable[str] = (),
 ) -> list[HeldWrite]:
     """The read-write bind mounts in `held` ((service, container, absolute
     source) for the project's live containers) through which a container of
-    the replaced release could change what the installed release (`doc`,
-    its resolved model) has the host read or run before its own containers
-    replace them: its compose and env files (`read_files`), what its
-    pre_deploy hook runs (`run_files`), a control entry (but one only
-    tolerated since 0.12 that the hook does not run), the root of a build
-    input, and `code_rels` (its project-relative code, given when it has a
-    hook). A source `doc` mounts read-write too is the same mount before and
-    after: own_file_problems judges it."""
-    binds = service_binds(doc, project_dir)
+    the replaced release could change what the release in `base_dir` (`doc`,
+    its resolved model; `base_dir` is the project directory once it is
+    installed) has the host read or run before its own containers replace
+    them: its compose and env files (`read_files`), what its pre_deploy hook
+    runs (`run_files`), a control entry (but one only tolerated since 0.12
+    that the hook does not run), the root of a build input, a bind source
+    or secrets/configs file inside the mount (the nesting rule, across the
+    two releases), and `code_rels` (its project-relative code, given when it
+    has a hook). A source `doc` mounts read-write too is the same mount
+    before and after: own_file_problems judges it."""
+    binds = service_binds(doc, base_dir)
     kept = {rel for _user, _what, src, rw in binds if rw
-            for rel in _project_rels(src, project_dir, project_dir)}
+            for rel in _project_rels(src, base_dir, project_dir)}
     protected = {rel: prot for rel, prot
-                 in _protected(project_dir, project_dir, read_files, run_files).items()
+                 in _protected(base_dir, project_dir, read_files, run_files).items()
                  if prot.runs or not prot.tolerated}
     for rel in code_rels:
         protected.setdefault(rel, Protected(_RELEASE_CODE, False, True))
-    # A build input lying inside the mount, not one holding it: the builder
-    # follows a link at an input's root (the nesting rule's reason), and a
-    # release's own data mounts lie inside its `build: .` context.
-    inputs = {rel: f"the {what}, which the release's image build reads"
-              for _user, what, src, _rw in binds if what != "bind source"
-              for rel in _project_rels(src, project_dir, project_dir)}
+    # (rel, why, at the mount itself too). A build input's root at or inside
+    # the mount: the builder follows a link there, and a release's own data
+    # mounts lie inside its `build: .` context. A bind source or file strictly
+    # inside it: Docker follows a link there when it starts the container.
+    nested = [(rel, f"the {what} of {user}, which the release's image build reads"
+               if what != "bind source" else
+               f"a {what} of {user}, which Docker follows through a link when it starts "
+               f"the container", what != "bind source")
+              for user, what, src, _rw in binds
+              for rel in _project_rels(src, base_dir, project_dir)]
     found = []
     for service, container, source in held:
         rels = _project_rels(source, project_dir, project_dir)
@@ -367,8 +374,8 @@ def held_write_problems(
         # A named file before the code around it: the more telling one.
         told = [h for h in own if protected[h].why != _RELEASE_CODE] or own
         hits = [(_named(told), protected[_named(told)].why)] if told else []
-        hits += [(i, why) for i, why in sorted(inputs.items())
-                 if any(_within(i, r) for r in rels)]
+        hits += sorted((rel, why) for rel, why, at in nested
+                       if any(_within(rel, r) and (at or rel != r) for r in rels))
         if hits:
             found.append(HeldWrite(service, container, source, *hits[0]))
     return found
