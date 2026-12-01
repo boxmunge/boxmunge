@@ -166,10 +166,13 @@ What closes them:
   back to install its files again (after a hook already ran too, which
   then also keeps it from being abandoned), so files a container was
   found able to change are not run before they are installed again. A
-  git checkout keeps untracked and ignored files: any left in a repo/
-  directory the replaced release mounted read-write, and the incoming one
-  does not, refuse the install, named, until the operator has reviewed
-  and removed them; boxmunge never deletes them.
+  git checkout keeps untracked and ignored files: when the incoming
+  release has a `pre_deploy` hook, any left in a repo/ directory the
+  replaced release mounted read-write, and the incoming one does not,
+  refuse the install, named, until the operator has reviewed and moved
+  or removed them; boxmunge never deletes them. Resuming at the switch
+  (hook run, containers perhaps started) with such a writer is refused
+  too, and only another release or a rollback goes on from there.
 
 What remains:
 
