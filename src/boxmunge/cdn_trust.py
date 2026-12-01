@@ -33,7 +33,9 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.config import ConfigError, load_config
 from boxmunge.config_values import cdn_problem
-from boxmunge.docker import CaddyConfigRejected, DockerError, caddy_config_lock, caddy_reload
+from boxmunge.docker import (
+    CaddyConfigRejected, DockerError, caddy_config_lock, caddy_reload_locked,
+)
 from boxmunge.manifest import load_manifest
 from boxmunge.project_registry import load_registered_projects
 
@@ -77,6 +79,7 @@ def cdn_trust(config: dict[str, Any]) -> CdnTrust | None:
 def trust_region(trust: CdnTrust) -> list[str]:
     return [BEGIN, "    servers {",
             f"        trusted_proxies static {' '.join(trust.ranges)}",
+            "        trusted_proxies_strict",
             f"        client_ip_headers {trust.header}",
             "    }", END]
 
@@ -93,6 +96,9 @@ def _global_block(lines: list[str]) -> tuple[int, int]:
 
 def _region(lines: list[str]) -> tuple[int, int] | None:
     """(first, last) index of the managed region, or None."""
+    if lines.count(BEGIN) > 1 or lines.count(END) > 1:
+        raise CaddyfileShape("it has boxmunge's cdn trust lines more than once; remove all "
+                             "but one pair (or all of them) by hand")
     if BEGIN not in lines:
         return None
     first = lines.index(BEGIN)
@@ -145,17 +151,17 @@ def _apply_caddyfile(paths: BoxPaths, trust: CdnTrust | None) -> bool:
     new = with_trust(old, trust)
     if new == old:
         return False
+    # One lock over the edit and the reload: no site write can slip between.
     with caddy_config_lock(paths.state):
         _write_in_place(paths.caddyfile, new)
-    try:
-        caddy_reload(paths.caddy, paths.state)
-    except CaddyConfigRejected as e:
-        with caddy_config_lock(paths.state):
+        try:
+            caddy_reload_locked(paths.caddy)
+        except CaddyConfigRejected as e:
             _write_in_place(paths.caddyfile, old)
-        raise CdnTrustError(f"Caddy refused the new global options, so the Caddyfile was "
-                            f"left as it was: {e}") from e
-    except DockerError as e:
-        print(f"  WARN: {e} The Caddyfile is changed; Caddy loads it when it starts.")
+            raise CdnTrustError(f"Caddy refused the new global options, so the Caddyfile was "
+                                f"left as it was: {e}") from e
+        except DockerError as e:
+            print(f"  WARN: {e} The Caddyfile is changed; Caddy loads it when it starts.")
     return True
 
 
@@ -192,7 +198,7 @@ def apply(paths: BoxPaths, *, allowlist: Path = ALLOWLIST) -> list[str]:
             changed.append("the Caddyfile's global options")
     except CaddyfileShape as e:
         hint = (f" Add these lines to its global options by hand: "
-                f"{' / '.join(line.strip() for line in trust_region(trust)[1:5])}"
+                f"{' / '.join(line.strip() for line in trust_region(trust)[1:6])}"
                 if trust is not None else "")
         raise CaddyfileShape(f"{paths.caddyfile} was not changed: {e}.{hint}") from e
     except OSError as e:

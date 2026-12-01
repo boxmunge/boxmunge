@@ -145,3 +145,20 @@ def test_agent_help_dry_run_list_matches_the_shell() -> None:
 def test_bundle_help_suggests_only_shell_commands() -> None:
     suggested = set(re.findall(r'deploy@<host> "([a-z][a-z-]*)', BUNDLE_HELP))
     assert suggested and suggested <= shell.ALLOWED_COMMANDS
+
+
+def test_stage_usage_names_exactly_the_flags_and_options_stage_accepts(monkeypatch) -> None:
+    """Both ways: every flag in usage is accepted, and every one accepted is in usage."""
+    import pytest
+
+    from boxmunge.commands import argv, stage_cmd
+    seen = {}
+
+    def capture(command, args, *, flags=(), options=(), **kw):
+        seen["accepted"] = set(flags) | set(options)
+        raise SystemExit(0)
+    monkeypatch.setattr(argv, "parse_args", capture)
+    with pytest.raises(SystemExit):
+        stage_cmd.cmd_stage(["x"])
+    in_usage = set(re.findall(r"--[a-z][a-z-]*", USAGE["stage"].split("\n\n")[0]))
+    assert in_usage == seen["accepted"]

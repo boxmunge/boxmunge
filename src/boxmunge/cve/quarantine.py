@@ -362,10 +362,12 @@ def _complete_action(
     # scanned before it starts (quarantine_gate) and is how a fix is tested.
     if state.get("action_complete") is not True:
         from boxmunge.commands.unstage_cmd import take_down_with_project
-        if not take_down_with_project(project_name, paths, component="cve-scan",
-                                      why="the project is quarantined"):
+        cause = take_down_with_project(project_name, paths, component="cve-scan",
+                                       why="the project is quarantined")
+        if cause is not None:
             raise QuarantineError(
-                f"Failed to take staging down for {project_name!r}; see the errors above")
+                f"Failed to take staging down for {project_name!r}: {cause}. Run "
+                f"'unstage {project_name}' to finish it; the next scan tries again")
 
     if state.get("action_complete") is not True:
         state = {**state, "action_complete": True}

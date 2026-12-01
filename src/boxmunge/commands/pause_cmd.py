@@ -181,9 +181,12 @@ def pause_locked(project_name: str, paths: BoxPaths, reason: str | None,
         return _pause_incomplete(
             project_name, paths, f"its restart policies could not be disabled: "
             f"{e}; a Docker restart may start `restart: always` services")
-    if not take_down_with_project(project_name, paths, component="pause",
-                                  why="the project is paused"):
-        return _pause_incomplete(project_name, paths, "its staging copy could not be taken down")
+    cause = take_down_with_project(project_name, paths, component="pause",
+                                   why="the project is paused")
+    if cause is not None:
+        return _pause_incomplete(
+            project_name, paths, f"its staging copy could not be taken down: {cause}; "
+            f"run 'unstage {project_name}'")
     mark_pause_complete(project_name, paths)
 
     log_operation("pause", "Project paused", paths,

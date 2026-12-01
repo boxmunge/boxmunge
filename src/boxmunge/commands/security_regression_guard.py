@@ -295,10 +295,10 @@ def guard_release(paths: BoxPaths, target: ReleaseTarget, manifest: dict[str, An
 
 
 def exploited_in_release(paths: BoxPaths, target: ReleaseTarget,
-                         manifest: dict[str, Any]) -> list[str]:
-    """The lines naming each known-exploited finding in the images ``target``
-    runs, judged against today's lists; empty when there is none. A scan
-    that could not cover every image names nothing here (it refuses a
-    release, but is no reason to stop one that is running)."""
+                         manifest: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """(the lines naming each known-exploited finding in the images
+    ``target`` runs, judged against today's lists; what kept them from being
+    judged). A scan that could not cover every image refuses a release but
+    is no reason to stop one that is running, so it is the second list."""
     problems, header = _problems(paths, target, manifest)
-    return problems if header == EXPLOITED_HEADER else []
+    return (problems, []) if header == EXPLOITED_HEADER else ([], problems)

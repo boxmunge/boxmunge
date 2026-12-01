@@ -548,7 +548,7 @@
    "when": "after",
    "kind": "fact",
    "title": "A quarantine or pause takes the project's staging copy down; the scan checks it",
-   "change": "A quarantine or a 'pause' now also tears down the project's staging copy (as 'unstage' does; production's data is untouched), where before it stayed up at staging.<host>. Stage again once the project runs. A stage made while the project is quarantined, to test a fix, is left up. The nightly scan now also looks at a running staging copy and takes it down, with an alert, when its images carry a known-exploited finding. 'userns-rollback' no longer restarts the old containers of a paused or quarantined project.",
+   "change": "A quarantine or a 'pause' now also tears down the project's staging copy (as 'unstage' does; production's data is untouched), where before it stayed up at staging.<host>. Stage again once the project runs. A stage made while the project is quarantined, to test a fix, is left up. The nightly scan now also looks at a running staging copy and takes it down, with an alert, when its images carry a known-exploited finding. 'userns-rollback' stops again the old containers of a paused or quarantined project that the old daemon had restarted.",
    "verify": "After a 'pause', 'unstage <project>' reports no staging found; 'docker ps' lists no <project>-staging containers.",
    "files": [],
    "superseded_by": null,

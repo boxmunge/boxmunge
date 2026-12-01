@@ -319,34 +319,40 @@ def caddy_reload(caddy_compose_dir: Path, lock_dir: Path, *, force: bool = False
     place, and a plain DockerError is raised.
     """
     with caddy_config_lock(lock_dir):
-        if not caddy_validate(caddy_compose_dir):
-            if not container_running(_CADDY_CONTAINER):
-                raise DockerError(
-                    "Caddy is not running, so the new site config could not "
-                    "be validated or loaded. Start Caddy and run `doctor`."
-                )
-            refused = ""
-            try:
-                restored = restore_sites(caddy_compose_dir)
-            except JournalError as e:
-                restored, refused = e.restored, str(e)
-            raise CaddyConfigRejected(
-                "Caddy config validation failed — reload aborted to prevent "
-                "downtime. Restored the last accepted site config for: "
-                f"{', '.join(restored) or '(none journaled)'}."
-                + (f" Refused to restore from:\n{refused}" if refused else ""),
-                restored, refused,
+        caddy_reload_locked(caddy_compose_dir, force=force)
+
+
+def caddy_reload_locked(caddy_compose_dir: Path, *, force: bool = False) -> None:
+    """caddy_reload for a caller that already holds caddy_config_lock, which
+    must also cover whatever the caller wrote that this reload loads."""
+    if not caddy_validate(caddy_compose_dir):
+        if not container_running(_CADDY_CONTAINER):
+            raise DockerError(
+                "Caddy is not running, so the new site config could not "
+                "be validated or loaded. Start Caddy and run `doctor`."
             )
-        commit_sites(caddy_compose_dir)
-        # Literal argvs: the Caddy compose lint checks every word.
-        if force:
-            _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
-                  "--config", "/etc/caddy/Caddyfile", "--force"],
-                 cwd=caddy_compose_dir, timeout=_CADDY_RELOAD_TIMEOUT)
-        else:
-            _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
-                  "--config", "/etc/caddy/Caddyfile"],
-                 cwd=caddy_compose_dir, timeout=_CADDY_RELOAD_TIMEOUT)
+        refused = ""
+        try:
+            restored = restore_sites(caddy_compose_dir)
+        except JournalError as e:
+            restored, refused = e.restored, str(e)
+        raise CaddyConfigRejected(
+            "Caddy config validation failed — reload aborted to prevent "
+            "downtime. Restored the last accepted site config for: "
+            f"{', '.join(restored) or '(none journaled)'}."
+            + (f" Refused to restore from:\n{refused}" if refused else ""),
+            restored, refused,
+        )
+    commit_sites(caddy_compose_dir)
+    # Literal argvs: the Caddy compose lint checks every word.
+    if force:
+        _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
+              "--config", "/etc/caddy/Caddyfile", "--force"],
+             cwd=caddy_compose_dir, timeout=_CADDY_RELOAD_TIMEOUT)
+    else:
+        _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
+              "--config", "/etc/caddy/Caddyfile"],
+             cwd=caddy_compose_dir, timeout=_CADDY_RELOAD_TIMEOUT)
 
 
 def caddy_validate(caddy_compose_dir: Path) -> bool:

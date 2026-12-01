@@ -21,7 +21,8 @@ from boxmunge.paths import BoxPaths
 from boxmunge.fs_nofollow import read_text_nofollow_or_none, unlink_nofollow
 
 ALERT_KINDS = ("manifest-schema", "git-layout", "staged-slot", "production-down",
-               "autofix-queue", "autofix-stuck", "autofix-unit", "installed-config")
+               "autofix-queue", "autofix-stuck", "autofix-unit", "installed-config",
+               "staging-scan", "staging-down")
 
 
 def alert_state(paths: BoxPaths, project: str, kind: str) -> Path:

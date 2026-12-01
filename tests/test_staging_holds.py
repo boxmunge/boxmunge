@@ -2,7 +2,6 @@
 and the scan judges a running staging copy by its own images."""
 from __future__ import annotations
 
-from unittest.mock import patch
 
 import pytest
 
@@ -68,7 +67,7 @@ def test_a_quarantine_that_cannot_take_staging_down_stays_incomplete(box, monkey
     def refuse(*a, **k):
         raise DockerError("no")
     monkeypatch.setattr("boxmunge.commands.unstage_cmd.compose_down", refuse)
-    with pytest.raises(QuarantineError, match="staging"):
+    with pytest.raises(QuarantineError, match="staging.*no|unstage demo|teardown"):
         _fire(box)
     assert not quarantine_action_complete("demo", box)
     assert has_slot(box, "demo")
@@ -101,7 +100,7 @@ def test_a_pause_that_cannot_take_staging_down_is_incomplete(box, monkeypatch) -
 
 
 def test_nothing_staged_is_nothing_to_take_down(box) -> None:
-    assert take_down_with_project("demo", box, component="pause", why="x") is True
+    assert take_down_with_project("demo", box, component="pause", why="x") is None
     assert box.down == []
 
 
@@ -109,29 +108,91 @@ def test_a_slot_an_open_promote_needs_is_kept_with_staging_stopped(box, monkeypa
     _stage(box)
     monkeypatch.setattr("boxmunge.commands.unstage_cmd.promote_needs_slot",
                         lambda project, paths: "demo is being promoted.")
-    assert take_down_with_project("demo", box, component="pause", why="x") is True
+    assert take_down_with_project("demo", box, component="pause", why="x") is None
     assert has_slot(box, "demo")
     assert box.down == ["demo-staging"]
     assert not box.project_staging_caddy_site("demo").exists()
 
 
-def test_the_scan_takes_down_a_staging_copy_carrying_a_known_exploited_finding(box, monkeypatch) -> None:
-    _stage(box)
+@pytest.fixture
+def alerts(monkeypatch):
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr("boxmunge.project_alerts.notify",
+                        lambda paths, title, body, **k: sent.append((title, body)) or True)
+    return sent
+
+
+def _judged(monkeypatch, verdict) -> None:
     monkeypatch.setattr(security_staging, "load_manifest", lambda path: {"project": "demo"})
     monkeypatch.setattr(security_staging, "exploited_in_release",
-                        lambda paths, target, manifest: ["finding-1 in openssl"])
-    with patch.object(security_staging, "notify") as notify:
-        judge_staging(box, "demo")
-    assert _gone(box)
-    assert "finding-1" in notify.call_args.args[2]
+                        lambda paths, target, manifest: verdict)
 
 
-def test_the_scan_leaves_a_clean_staging_copy_up(box, monkeypatch) -> None:
+def test_the_scan_takes_down_a_staging_copy_carrying_a_known_exploited_finding(
+        box, monkeypatch, alerts) -> None:
     _stage(box)
-    monkeypatch.setattr(security_staging, "load_manifest", lambda path: {"project": "demo"})
-    monkeypatch.setattr(security_staging, "exploited_in_release", lambda *a: [])
+    _judged(monkeypatch, (["finding-1 in openssl"], []))
+    judge_staging(box, "demo")
+    assert _gone(box)
+    assert "finding-1" in alerts[0][1]
+
+
+def test_the_scan_leaves_a_clean_staging_copy_up(box, monkeypatch, alerts) -> None:
+    _stage(box)
+    _judged(monkeypatch, ([], []))
+    judge_staging(box, "demo")
+    assert has_slot(box, "demo") and box.down == [] and alerts == []
+
+
+def test_a_staging_copy_the_scan_cannot_judge_is_left_up_and_reported_once(
+        box, monkeypatch, alerts, capsys) -> None:
+    _stage(box)
+    _judged(monkeypatch, ([], ["The scan of the release's images failed: trivy missing"]))
+    judge_staging(box, "demo")
     judge_staging(box, "demo")
     assert has_slot(box, "demo") and box.down == []
+    assert len(alerts) == 1 and "trivy missing" in alerts[0][1]
+    assert "could not be scanned" in capsys.readouterr().err
+
+
+def test_a_scan_error_is_reported_not_swallowed(box, monkeypatch, alerts) -> None:
+    _stage(box)
+    monkeypatch.setattr(security_staging, "load_manifest", lambda path: {"project": "demo"})
+
+    def broken(*a):
+        raise DockerError("image pruned")
+    monkeypatch.setattr(security_staging, "exploited_in_release", broken)
+    judge_staging(box, "demo")
+    assert has_slot(box, "demo") and "image pruned" in alerts[0][1]
+
+
+def test_a_slot_kept_for_an_open_promote_does_not_alert_on_every_scan(
+        box, monkeypatch, alerts) -> None:
+    _stage(box)
+    monkeypatch.setattr("boxmunge.commands.unstage_cmd.promote_needs_slot",
+                        lambda project, paths: "demo is being promoted.")
+    _judged(monkeypatch, (["finding-1 in openssl"], []))
+    judge_staging(box, "demo")
+    judge_staging(box, "demo")
+    assert has_slot(box, "demo") and len(alerts) == 1
+
+
+def test_a_failed_take_down_names_its_cause_in_the_alert_and_unstage(
+        box, monkeypatch, alerts) -> None:
+    _stage(box)
+    monkeypatch.setattr("boxmunge.commands.unstage_cmd.compose_down",
+                        lambda *a, **k: (_ for _ in ()).throw(DockerError("busy")))
+    _judged(monkeypatch, (["finding-1 in openssl"], []))
+    judge_staging(box, "demo")
+    assert "Taking it down failed" in alerts[0][1] and "unstage demo" in alerts[0][1]
+
+
+def test_a_failed_take_down_returns_its_cause(box, monkeypatch) -> None:
+    _stage(box)
+    monkeypatch.setattr("boxmunge.commands.unstage_cmd.compose_down",
+                        lambda *a, **k: (_ for _ in ()).throw(DockerError("busy")))
+    cause = take_down_with_project("demo", box, component="pause", why="x")
+    assert cause is not None and "teardown" in cause
 
 
 def test_the_scan_of_a_project_with_no_staging_does_nothing(box, monkeypatch) -> None:

@@ -99,6 +99,31 @@ def test_a_held_project_is_stopped_again_and_held_on_the_daemon_now_answering(
         ("hold", "held"), ("stopped", "held-app-1")]
 
 
+def test_a_held_project_whose_control_files_changed_is_still_stopped(
+        paths, box, monkeypatch) -> None:
+    monkeypatch.setattr(bu, "_changed_since_deploy",
+                        lambda paths, projects, journal, prefix, component:
+                        {"held": "compose.yml changed since its deploy"})
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert results["held"].startswith("failed: compose.yml changed")
+    assert [e for e in box if e[0] in ("hold", "stopped")] == [
+        ("hold", "held"), ("stopped", "held-app-1")]
+    assert ("overlay", "held") not in box
+
+
+@pytest.mark.parametrize("record", ["project_paused_state", "project_quarantine_state"])
+def test_a_project_whose_record_cannot_be_read_is_stopped_not_held(
+        paths, box, monkeypatch, tmp_path, record) -> None:
+    from boxmunge.lifecycle import lifecycle_block
+    monkeypatch.setattr(bu, "lifecycle_block", lifecycle_block)
+    getattr(paths, record)("held").symlink_to(tmp_path / "gone.json")
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert results["held"].startswith("failed: ")
+    assert [e for e in box if e[0] in ("hold", "stopped")] == [("stopped", "held-app-1")]
+
+
 @pytest.mark.parametrize("record", ["project_paused_state", "project_quarantine_state"])
 def test_an_unreadable_lifecycle_record_fails_that_project_only(
         paths, box, monkeypatch, tmp_path, record) -> None:
@@ -255,6 +280,9 @@ def test_a_project_whose_files_changed_since_its_deploy_is_left_as_it_was(
     results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-migrate")
     for p in ("good", "held"):
         assert results[p] == f"failed: control file manifest.yml changed ({p})"
-        assert not any(len(e) > 1 and e[1] == p for e in events), events
+        # Nothing is regenerated from the changed files; a held project is
+        # still stopped, which needs none of them.
+        assert not any(len(e) > 1 and e[1] == p and e[0] not in ("hold", "stopped")
+                       for e in events), events
         assert not paths.project_caddy_site(p).exists()
     assert ("route", "bad") not in events and results["bad"] == "failed: container exited"

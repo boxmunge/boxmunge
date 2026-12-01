@@ -71,12 +71,16 @@ def quiesce(inv: Inventory) -> list[str]:
     return stopped
 
 
-def _keep_down(paths: BoxPaths, project: str, why: str) -> None:
+def _keep_down(paths: BoxPaths, project: str, why: str | None) -> None:
     """Stop what runs of a project left down, on the daemon answering now: a
     daemon that starts (the old one, after a rollback) restarts every stopped
     `restart: always` container of its root, the held project's included. A
     paused or quarantined project's restart policies are held again first,
-    so a later start of the daemon leaves it down too."""
+    so a later start of the daemon leaves it down too. ``why`` None (a record
+    that cannot be read): stopped only. The label names the project's own
+    compose project; its `-staging` one has nothing on the old daemon (the
+    preflight refuses a staged release, and a stage made during the soak
+    goes with the remapped daemon's containers)."""
     if why == BlockReason.QUARANTINED.value:
         hold_quarantine_policies(project, paths)
     elif why == BlockReason.PAUSED.value:
@@ -233,12 +237,17 @@ def bring_up(paths: BoxPaths, inv: Inventory, journal: Journal, save: Callable[[
         if journal.items.get(key) == "up":
             continue
         try:
+            # Stopping is the safe direction: what a project left down (or one
+            # whose record cannot be read) has running goes down whatever else
+            # is wrong with it.
+            if p in held or p in unreadable:
+                if p in held and p not in refused:
+                    prepare_compose_override(
+                        paths, load_manifest(paths.project_manifest(p)), component=component)
+                _keep_down(paths, p, held.get(p))
             if p in refused:
                 journal.items[key] = f"failed: {refused[p]}"
             elif p in held:
-                prepare_compose_override(paths, load_manifest(paths.project_manifest(p)),
-                                         component=component)
-                _keep_down(paths, p, held[p])
                 journal.items[key] = f"left {held[p]}"
             elif p in untouched:
                 journal.items[key] = "already running"

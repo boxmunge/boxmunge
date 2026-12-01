@@ -59,7 +59,7 @@ Usage: boxmunge add-git-project <name> <repo-url> [--ref REF]
 Register a git-backed project.""",
     "stage": """\
 Usage: boxmunge stage <project> [--ref REF] [--no-pull] [--dry-run] [--dns-pending]
-                     [--allow-security-regression --reason TEXT]
+                     [--public-staging] [--allow-security-regression --reason TEXT]
 
 Deploy alongside production on the staging hostname for verification.
 Build services are built on their base images' current registry digests;
@@ -69,7 +69,9 @@ known-exploited CVE (CISA or EU KEV; under paranoid, VulnCheck's too) is
 refused: fix it in the repo. --allow-security-regression --reason "<why>"
 deploys it anyway; the reason is logged and alerted.
 The DNS preflight checks the staging hosts (staging.<host>) first; see
-`help promote`.""",
+`help promote`. Staging never uses caddy.override.conf: a project that has one
+is refused unless staging has STAGING_AUTH_USER and STAGING_AUTH_PASS (both),
+or a caddy.staging.override.conf, or --public-staging says it may be public.""",
     "promote": """\
 Usage: boxmunge promote <project> [--no-pull] [--dry-run] [--dns-pending]
                        [--allow-security-regression --reason TEXT]

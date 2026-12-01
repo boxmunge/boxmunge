@@ -161,6 +161,7 @@ def dns_problem(value: Any) -> str | None:
     return None
 
 
+MIN_PREFIX = {4: 8, 6: 16}   # the shortest prefix a trusted range may have
 HEADER_NAME = re.compile(r"[A-Za-z0-9]+(-[A-Za-z0-9]+)*")
 
 
@@ -177,9 +178,14 @@ def cdn_problem(value: Any) -> str | None:
         return f"{example}: trusted_proxies must be a non-empty list of quoted CIDR ranges"
     for item in ranges:
         try:
-            ipaddress.ip_network(item if isinstance(item, str) else "", strict=False)
+            network = ipaddress.ip_network(item if isinstance(item, str) else "", strict=False)
         except ValueError:
             return f"{example}: trusted_proxies holds an entry that is not an address range"
+        floor = MIN_PREFIX[network.version]
+        if network.prefixlen < floor:
+            return (f"{example}: trusted_proxies must name the CDN's own ranges; an IPv"
+                    f"{network.version} range shorter than /{floor} (such as 0.0.0.0/0 or "
+                    f"::/0) would trust nearly every address")
     if not isinstance(header, str) or not HEADER_NAME.fullmatch(header):
         return f"{example}: client_ip_header must be a header name (letters, digits, hyphens)"
     return None

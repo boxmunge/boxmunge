@@ -50,5 +50,8 @@ def check_cdn_trust(paths: BoxPaths) -> HealthCheck:
     if held != cdn_trust.trust_region(trust):
         return HealthCheck(NAME, "warn", f"boxmunge.yml's 'cdn' block is not in the Caddyfile "
                                          f"yet; run: {APPLY}")
+    if cdn_trust.ALLOWLIST.parent.is_dir() and not cdn_trust.ALLOWLIST.exists():
+        return HealthCheck(NAME, "warn", f"CrowdSec is installed but its CDN allowlist is "
+                                         f"missing; run: {APPLY}")
     return HealthCheck(NAME, "ok", f"Caddy trusts {len(trust.ranges)} CDN range(s) and reads "
                                    f"the visitor from {trust.header}")

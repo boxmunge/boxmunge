@@ -239,17 +239,16 @@ cdn:
   client_ip_header: X-Client-IP                           # the header it puts the visitor in
 ```
 
-Take both from your CDN's documentation and keep the ranges current: they are box-wide, and a
+Ranges shorter than /8 (IPv4) or /16 (IPv6), such as `0.0.0.0/0`, are refused. Take both from
+your CDN's documentation and keep the ranges current: they are box-wide, and a
 request from outside them is never believed about its header. Then run
 `sudo boxmunge-server _caddy-trust-apply` (install and upgrade run it too). It writes
 `servers { trusted_proxies static ...; client_ip_headers ... }` into the Caddyfile's global options
-between marker comments (validated, and put back if Caddy refuses it), and a CrowdSec allowlist of
+between marker comments (with `trusted_proxies_strict`, so a header carrying several addresses
+cannot let a client pick its own; validated, and put back if Caddy refuses it), and a CrowdSec allowlist of
 the same ranges so the CDN's addresses are never banned. CrowdSec's parser reads Caddy's
 `client_ip`, which is the visitor for a request from a trusted range and the connection's address
 otherwise. Remove the block and run the command again to take it all out.
-
-Known limitation: for visitors connecting over IPv6, the address CrowdSec sees may not be the
-visitor's. This is still being looked into; nothing here changes it.
 
 ### When a certificate does not arrive
 
@@ -346,7 +345,9 @@ production's data untouched): staging runs the same code with the same secrets, 
 up beside a project that is down. A stage made while the project is quarantined, to test a fix, is
 scanned before it starts and is left up. The scan also looks at a running staging copy: one whose
 images carry a known-exploited finding is taken down and alerted, and production is not quarantined for
-it.
+it. A copy staged with `--allow-security-regression` is judged like any other: the scan still
+takes it down. A copy the scan cannot judge (scanner failure, an image gone) is left up and
+alerted once per cause.
 
 After verifying the staging environment:
 

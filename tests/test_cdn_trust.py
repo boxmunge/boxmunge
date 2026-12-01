@@ -24,7 +24,7 @@ def box(paths, monkeypatch):
     paths.caddy.mkdir(parents=True, exist_ok=True)
     paths.caddyfile.write_text(CADDYFILE)
     reloads = []
-    monkeypatch.setattr(cdn_trust, "caddy_reload", lambda *a: reloads.append(a))
+    monkeypatch.setattr(cdn_trust, "caddy_reload_locked", lambda *a: reloads.append(a))
     monkeypatch.setattr(cdn_trust.subprocess, "run", lambda *a, **k: reloads.append(("crowdsec",)))
     paths.reloads = reloads
     paths.allowlist = paths.root / "crowdsec" / "allowlist.yaml"
@@ -73,7 +73,7 @@ def test_a_caddyfile_caddy_refuses_is_put_back(box, monkeypatch) -> None:
 
     def refuse(*a):
         raise CaddyConfigRejected("bad", [], "")
-    monkeypatch.setattr(cdn_trust, "caddy_reload", refuse)
+    monkeypatch.setattr(cdn_trust, "caddy_reload_locked", refuse)
     with pytest.raises(cdn_trust.CdnTrustError, match="left as it was"):
         cdn_trust.apply(box, allowlist=box.allowlist)
     assert box.caddyfile.read_text() == CADDYFILE
@@ -86,6 +86,65 @@ def test_a_caddyfile_without_a_global_block_is_left_as_it_is_and_reported(box) -
     with pytest.raises(cdn_trust.CaddyfileShape, match="by hand"):
         cdn_trust.apply(box, allowlist=box.allowlist)
     assert box.caddyfile.read_text() == "example.com {\n}\n"
+
+
+def test_the_generated_block_ignores_a_client_chosen_entry_of_a_multi_value_header(box) -> None:
+    _config(box, cdn=CDN)
+    cdn_trust.apply(box, allowlist=box.allowlist)
+    lines = [line.strip() for line in box.caddyfile.read_text().splitlines()]
+    assert lines.index("trusted_proxies_strict") == lines.index(
+        "trusted_proxies static 198.51.100.0/24 2001:db8::/32") + 1
+
+
+def test_the_edit_and_the_reload_happen_under_one_hold_of_the_caddy_lock(box, monkeypatch) -> None:
+    from contextlib import contextmanager
+    held = []
+
+    @contextmanager
+    def lock(_dir):
+        held.append("in")
+        yield
+        held.append("out")
+    monkeypatch.setattr(cdn_trust, "caddy_config_lock", lock)
+    monkeypatch.setattr(cdn_trust, "caddy_reload_locked", lambda *a: held.append("reload"))
+    _config(box, cdn=CDN)
+    cdn_trust.apply(box, allowlist=box.allowlist)
+    assert held == ["in", "reload", "out"]
+
+
+def test_a_caddyfile_with_the_managed_lines_twice_is_an_error_not_half_edited(box) -> None:
+    _config(box, cdn=CDN)
+    cdn_trust.apply(box, allowlist=box.allowlist)
+    twice = box.caddyfile.read_text().replace(
+        "}\n\nimport", "\n".join(cdn_trust.trust_region(cdn_trust.cdn_trust({"cdn": CDN}))) +
+        "\n}\n\nimport", 1)
+    box.caddyfile.write_text(twice)
+    with pytest.raises(cdn_trust.CaddyfileShape, match="more than once"):
+        cdn_trust.apply(box, allowlist=box.allowlist)
+    assert box.caddyfile.read_text() == twice
+
+
+@pytest.mark.parametrize("rng", ["0.0.0.0/0", "::/0", "1.0.0.0/7", "2001::/15"])
+def test_a_range_that_trusts_nearly_everyone_is_refused(rng) -> None:
+    problem = cdn_problem({"trusted_proxies": [rng], "client_ip_header": "X-Client-IP"})
+    assert problem is not None and "shorter than" in problem
+
+
+def test_the_shortest_allowed_ranges_are_accepted() -> None:
+    assert cdn_problem({"trusted_proxies": ["10.0.0.0/8", "2001::/16"],
+                        "client_ip_header": "X-Client-IP"}) is None
+
+
+def test_health_warns_when_crowdsec_is_installed_but_the_allowlist_is_missing(
+        box, monkeypatch) -> None:
+    _config(box, cdn=CDN)
+    _proxied_project(box)
+    cdn_trust.apply(box, allowlist=box.allowlist)
+    monkeypatch.setattr(cdn_trust, "ALLOWLIST", box.allowlist)
+    assert check_cdn_trust(box).status == "ok"
+    box.allowlist.unlink()
+    check = check_cdn_trust(box)
+    assert check.status == "warn" and "allowlist" in check.detail
 
 
 @pytest.mark.parametrize("value", [
