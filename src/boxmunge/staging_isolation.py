@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from boxmunge.fileutil import atomic_write_text
 from boxmunge.compose import generate_compose_override, load_user_compose, production_env_files
 from boxmunge.compose_build import is_local_ref
 from boxmunge.compose_mounts import BindEntry, bind_entries, path_within, project_rel
@@ -276,7 +277,10 @@ def _without_read_files(compose: Path, dest: Path) -> Path:
         if isinstance(svc, dict):
             svc.pop("env_file", None)
             svc.pop("label_file", None)
-    dest.write_text(yaml.safe_dump(doc, default_flow_style=False, sort_keys=False))
+    # A new name, never written through a link there (the check's scratch
+    # can be in a directory deploy writes: staging_prepare's workspace).
+    atomic_write_text(dest, yaml.safe_dump(doc, default_flow_style=False, sort_keys=False),
+                      refuse_link=True)
     return dest
 
 
@@ -306,9 +310,9 @@ def candidate_model(paths: BoxPaths, project: str, tree: Path, manifest: dict[st
     if user_compose is None:
         user_compose = load_user_compose(tree / "compose.yml", project)
     overlay = scratch / "compose.boxmunge.candidate.yml"
-    overlay.write_text(generate_compose_override(
+    atomic_write_text(overlay, generate_compose_override(
         manifest, env_files=production_env_files(paths, project) or None,
-        user_compose=user_compose))
+        user_compose=user_compose), refuse_link=True)
     compose = _without_read_files(tree / "compose.yml", scratch / "compose.candidate.yml")
     env = tree / ".env"
     project_dir = paths.project_dir(project)
@@ -339,14 +343,14 @@ def check_isolation(paths: BoxPaths, project: str, staging: dict[str, Any],
 def check_install_isolation(paths: BoxPaths, project: str, tree: Path,
                             manifest: dict[str, Any]) -> None:
     """D8: a production install while a release is staged must share nothing
-    with the slot's staging. Raises StagingIsolationError. The scratch lies
-    in .releases/ as ``.isolation-*``: a kill leaves it for
-    staged_release.sweep_debris, which deploy and rollback run under the lock."""
+    with the slot's staging. Raises StagingIsolationError. The scratch is
+    root-private, in this user's tmp, never in the deploy-writable .releases/."""
     if not has_slot(paths, project):
         return
-    releases = paths.project_releases(project)
     with resolving():
-        with tempfile.TemporaryDirectory(dir=releases, prefix=".isolation-") as scratch:
+        # Root-private scratch (0700, in this user's tmp): deploy can neither
+        # swap it for its own directory nor change the overlay compose reads.
+        with tempfile.TemporaryDirectory(prefix="boxmunge-isolation-") as scratch:
             candidate = candidate_model(paths, project, tree, manifest, Path(scratch))
         staging = staging_model(staging_target(paths, project))
     check_isolation(paths, project, staging, [("production after this install", candidate)])

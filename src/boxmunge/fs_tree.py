@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from boxmunge.fs_nofollow import copy_entry_nofollow, parent_and_name
+from boxmunge.fs_nofollow import copy_entry_nofollow, open_dir_path, parent_and_name
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -112,6 +112,48 @@ def rename_nofollow(src: Path, dest: Path) -> None:
             os.rename(src_name, dest_name, src_dir_fd=src_fd, dst_dir_fd=dest_fd)
         except OSError as e:
             raise OSError(e.errno, f"cannot rename {src} to {dest}: {e.strerror}") from e
+
+
+def mkstemp_beneath(directory: Path, *, prefix: str = "", suffix: str = "",
+                    mode: int = 0o600) -> tuple[int, Path]:
+    """tempfile.mkstemp in ``directory``, the directory reached by
+    open_dir_path and the file made beneath it with O_EXCL|O_NOFOLLOW: a
+    link swapped in for any directory on the way, or planted at the name,
+    is refused. Returns (an open read-write descriptor, its path)."""
+    dir_fd = open_dir_path(directory)
+    try:
+        for _ in range(100):
+            name = f"{prefix}{os.urandom(6).hex()}{suffix}"
+            try:
+                fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                             | os.O_CLOEXEC, mode, dir_fd=dir_fd)
+            except FileExistsError:
+                continue
+            return fd, directory / name
+        raise FileExistsError(errno.EEXIST, f"no free temporary name in {directory}")
+    finally:
+        os.close(dir_fd)
+
+
+@contextmanager
+def working_in(directory: Path) -> Iterator[None]:
+    """Make ``directory`` (reached by open_dir_path) the working directory for
+    the block, then go back: for a library that only takes a path (tarfile's
+    extractall), given "." so every name it makes is beneath the directory
+    opened, whatever is swapped in for a directory above it meanwhile. It
+    changes the process's working directory, so only for single-threaded
+    callers (the CLI's commands)."""
+    target = open_dir_path(directory)
+    back = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fchdir(target)
+        try:
+            yield
+        finally:
+            os.fchdir(back)
+    finally:
+        os.close(back)
+        os.close(target)
 
 
 def mkdir_nofollow(path: Path, mode: int = 0o777) -> None:

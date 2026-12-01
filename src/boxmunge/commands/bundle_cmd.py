@@ -5,6 +5,7 @@ import tarfile
 from datetime import datetime, timezone
 from pathlib import Path
 import yaml
+from boxmunge.fileutil import atomic_write_text
 from boxmunge.manifest import load_manifest_as_written, validate_manifest, ManifestError
 from boxmunge.ulid import generate_ulid
 
@@ -90,7 +91,8 @@ def run_bundle(project_dir_str: str, output: str | None = None,
         ulid = generate_ulid()
         # Insert id at the top of the manifest (convention: id is first field)
         manifest = {"id": ulid, **manifest}
-        manifest_path.write_text(yaml.dump(manifest, default_flow_style=False, sort_keys=False))
+        atomic_write_text(manifest_path,
+                          yaml.dump(manifest, default_flow_style=False, sort_keys=False))
         print(f"  Generated ULID: {ulid}")
 
     errors, warnings = validate_manifest(manifest, project_name)

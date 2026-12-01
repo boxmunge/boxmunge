@@ -18,7 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-from boxmunge.fs_tree import rmtree_nofollow
+from boxmunge.fs_nofollow import mkdir_p_deploy
+from boxmunge.fs_tree import rmtree_nofollow, working_in
 
 
 class BundleError(ValueError):
@@ -346,7 +347,11 @@ def extract_bundle(bundle_path: Path, dest: Path) -> Path:
         # The "data" filter re-checks links against the real filesystem
         # as it extracts: defence in depth behind _check_members.
         try:
-            tar.extractall(path=dest, members=found.members, filter="data")
+            # Beneath a descriptor of dest: a link swapped in for a directory
+            # above it (.releases, the project dir) takes nothing elsewhere.
+            mkdir_p_deploy(dest)   # extractall made a missing dest
+            with working_in(dest):
+                tar.extractall(path=".", members=found.members, filter="data")
         except OSError as e:
             if e.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise BundleError(

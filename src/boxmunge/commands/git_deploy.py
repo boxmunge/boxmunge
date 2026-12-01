@@ -14,13 +14,13 @@ of the commit, or from the git slot itself when promoting it.
 """
 from __future__ import annotations
 
-import os
 import sys
 import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from boxmunge.fs_nofollow import chmod_nofollow
 from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.commands.deploy_steps import snapshot_live_release
 from boxmunge.commands.deploy_tree import TreeDeploy, report_left_open, switch_and_close
@@ -102,16 +102,18 @@ def prove_disjoint_git(project_name: str, paths: BoxPaths, sha: str,
                        candidate: Path | None = None, *, advice: str) -> bool:
     """D8 for a git install while a release is staged: the commit's
     production model must share nothing with the slot's staging. The
-    scratch clone lies in .releases/ as ``.isolation-*`` (swept as debris)."""
+    scratch clone is root-private, in this user's tmp, not in .releases/."""
     if not has_slot(paths, project_name):
         return True
     try:
         if candidate is not None:
             _prove(paths, project_name, candidate)
         else:
-            with tempfile.TemporaryDirectory(dir=paths.project_releases(project_name),
-                                             prefix=".isolation-") as scratch:
-                os.chmod(scratch, 0o755)  # made 0700; as root, git runs as deploy below it
+            # Root-private scratch, not .releases/: deploy cannot rename it
+            # away and put its own in its place (/tmp is sticky, and it is ours).
+            with tempfile.TemporaryDirectory(prefix="boxmunge-isolation-") as scratch:
+                # made 0700; as root, git runs as deploy below it
+                chmod_nofollow(Path(scratch), 0o755)
                 release = Path(scratch) / "release"
                 mkdir_nofollow(release)
                 materialise(paths.project_dir(project_name), sha, release,

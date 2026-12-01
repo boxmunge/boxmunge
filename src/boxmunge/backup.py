@@ -16,14 +16,13 @@ import os
 import re
 import secrets
 import stat
-import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from boxmunge.fs_tree import link_nofollow
+from boxmunge.fs_tree import beneath, link_nofollow, mkstemp_beneath
 from boxmunge.fileutil import fsync_dir
 from boxmunge.fs_nofollow import (
     NotPlainFileError, chmod_nofollow, mkdir_p_deploy, open_regular_nofollow, unlink_nofollow,
@@ -106,9 +105,10 @@ def chown_for_system_container(path: Path, paths: BoxPaths) -> None:
     in after creation is re-owned itself, never followed.
     """
     uid, gid = platform_owner(paths)
-    st = os.lstat(path)
-    if (st.st_uid, st.st_gid) != (uid, gid):
-        os.chown(path, uid, gid, follow_symlinks=False)
+    with beneath(path) as (dir_fd, name):
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        if (st.st_uid, st.st_gid) != (uid, gid):
+            os.chown(name, uid, gid, dir_fd=dir_fd, follow_symlinks=False)
 
 
 def fchown_for_system_container(fd: int, paths: BoxPaths) -> None:
@@ -319,10 +319,8 @@ def encrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
     with _system_tools(paths) as tools:
         in_fd = _open_for_age(input_path, os.O_RDONLY, "dump")
         try:
-            fd, tmp_path_str = tempfile.mkstemp(
-                dir=output_path.parent, prefix=".encrypt-", suffix=".tmp"
-            )
-            tmp_path = Path(tmp_path_str)
+            fd, tmp_path = mkstemp_beneath(output_path.parent, prefix=".encrypt-",
+                                           suffix=".tmp")
             try:
                 try:
                     # The snapshot is deploy's whoever runs the backup (rclone
@@ -390,9 +388,9 @@ def decrypted_snapshot(snapshot_path: Path, paths: BoxPaths) -> Iterator[int]:
     if not os.path.lexists(paths.restore_scratch):
         mkdir_p_deploy(paths.restore_scratch)
         chmod_nofollow(paths.restore_scratch, 0o700)
-    fd, name = tempfile.mkstemp(dir=paths.restore_scratch, prefix="restore-")
+    fd, name = mkstemp_beneath(paths.restore_scratch, prefix="restore-")
     try:
-        unlink_nofollow(Path(name))
+        unlink_nofollow(name)
         decrypt_file(snapshot_path, fd, paths)
         os.lseek(fd, 0, os.SEEK_SET)
         yield fd

@@ -34,12 +34,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from boxmunge.fs_tree import link_nofollow, rename_nofollow
+from boxmunge.fs_tree import link_nofollow, mkstemp_beneath, rename_nofollow
 from boxmunge.api.jobs import (
     JOB_ID_PATTERN, JOB_SCHEMA, TERMINAL_STATES, is_mid_move, read_record_text, worker_problems,
 )
@@ -295,8 +294,8 @@ def _replace(paths: BoxPaths, target: Path, record: dict[str, Any]) -> None:
 def _write_temp(paths: BoxPaths, record: dict[str, Any]) -> Path:
     """*record* in a synced, deploy-owned 0640 temp file in state/jobs/."""
     mkdir_p_deploy(paths.jobs_dir)
-    fd, name = tempfile.mkstemp(dir=paths.jobs_dir, prefix=f".{record['id']}.", suffix=".tmp")
-    tmp = Path(name)
+    fd, tmp = mkstemp_beneath(paths.jobs_dir, prefix=f".{record['id']}.", suffix=".tmp")
+    name = str(tmp)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(json.dumps(record, sort_keys=True).encode("utf-8"))

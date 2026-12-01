@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import open_regular_nofollow, unlink_nofollow
+from boxmunge.fs_tree import mkdir_nofollow
+from boxmunge.fs_nofollow import mkdir_p_deploy, open_regular_nofollow, unlink_nofollow
 from boxmunge.git_layout import LINKED_FILES, links_into_repo
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
@@ -307,6 +308,20 @@ def _open_archive(archive: Path) -> BinaryIO:
     return os.fdopen(fd, "rb")
 
 
+def _mkdirs_root_owned(top: Path):
+    """mkdir -p below ``top`` (root's config/), each directory made beneath
+    its parent's descriptor and left root's, as config/ is."""
+    def make(path: Path) -> None:
+        here = top
+        for part in path.relative_to(top).parts:
+            here = here / part
+            try:
+                mkdir_nofollow(here)
+            except FileExistsError:
+                pass
+    return make
+
+
 def restore_stash(paths: BoxPaths, archive: Path | None = None) -> Path:
     """Restore platform state from a stash archive.
 
@@ -323,10 +338,6 @@ def restore_stash(paths: BoxPaths, archive: Path | None = None) -> Path:
             raise FileNotFoundError("No stashes available to restore")
         archive = stashes[0]
 
-    config_root = paths.config.resolve()
-    deploy_root = paths.deploy_state.resolve()
-    projects_root = paths.projects.resolve()
-
     with _open_archive(archive) as raw, tarfile.open(fileobj=raw, mode="r:gz") as tar:
         _validate(tar, archive)
 
@@ -336,13 +347,13 @@ def restore_stash(paths: BoxPaths, archive: Path | None = None) -> Path:
 
             if member.name.startswith("config/"):
                 target = paths.config / member.name.removeprefix("config/")
-                expected_root = config_root
+                make_dirs = _mkdirs_root_owned(paths.config)
             elif member.name.startswith("state/deploy/"):
                 target = paths.deploy_state / member.name.removeprefix("state/deploy/")
-                expected_root = deploy_root
+                make_dirs = mkdir_p_deploy
             elif member.name.startswith("projects/"):
                 target = paths.projects / member.name.removeprefix("projects/")
-                expected_root = projects_root
+                make_dirs = mkdir_p_deploy
             else:
                 continue
 
@@ -355,23 +366,14 @@ def restore_stash(paths: BoxPaths, archive: Path | None = None) -> Path:
                     f"refusing to extract member {member.name!r}: {e}"
                 ) from e
 
-            # Resolve-and-contain: ensure the final target is within an
-            # expected root. Use parent.resolve() because target itself may
-            # not yet exist; the parent's resolved path tells us what the
-            # final location will be.
-            target.parent.mkdir(parents=True, exist_ok=True)
-            resolved = (target.parent.resolve() / target.name)
-            try:
-                resolved.relative_to(expected_root)
-            except ValueError as e:
-                raise StashError(
-                    f"refusing to extract member {member.name!r}: "
-                    f"resolves outside expected directories"
-                ) from e
-
+            # Every directory is reached and made one component at a time
+            # without following a link deploy planted (open_dir_path), and the
+            # file is written beneath its directory's descriptor
+            # (atomic_write_bytes): nothing lands outside its tree.
             if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
+                make_dirs(target)
                 continue
+            make_dirs(target.parent)
             # A stash made while an older upgrade had replaced the link with
             # a file must not undo the operator's re-link.
             if member.name.startswith("projects/") and _git_link(target):

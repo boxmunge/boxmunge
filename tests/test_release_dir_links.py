@@ -225,3 +225,69 @@ def test_rmtree_needs_python_3_12(tmp_path, monkeypatch) -> None:
     with pytest.raises(OSError, match="needs Python 3.12"):
         fs_tree.rmtree_nofollow(tmp_path / "d")
     assert (tmp_path / "d").is_dir()
+
+
+def test_the_isolation_check_writes_through_no_planted_link(tmp_path) -> None:
+    """The review's case: the check's scratch holds compose.candidate.yml as
+    a link to a root file. The write is refused; the file is untouched."""
+    from boxmunge.staging_isolation import _without_read_files
+    compose = tmp_path / "compose.yml"
+    compose.write_text("services:\n  web:\n    image: nginx\n    env_file: x.env\n")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    victim = tmp_path / "authorized_keys"
+    victim.write_text("keep")
+    (scratch / "compose.candidate.yml").symlink_to(victim)
+    with pytest.raises(OSError, match="symlink"):
+        _without_read_files(compose, scratch / "compose.candidate.yml")
+    assert victim.read_text() == "keep"
+
+
+@pytest.mark.parametrize("module, attr", [("boxmunge.staging_isolation", "check_install_isolation"),
+                                          ("boxmunge.commands.git_deploy", "prove_disjoint_git")])
+def test_isolation_scratch_is_root_private(module, attr) -> None:
+    """Neither scratch is made in the deploy-writable .releases/: no dir=."""
+    import ast
+    import importlib
+    import inspect
+    source = inspect.getsource(getattr(importlib.import_module(module), attr))
+    calls = [n for n in ast.walk(ast.parse(source.strip() if source.startswith(" ") else source))
+             if isinstance(n, ast.Call) and ast.unparse(n.func) == "tempfile.TemporaryDirectory"]
+    assert calls and all(k.arg != "dir" for c in calls for k in c.keywords)
+
+
+def test_mkstemp_beneath_refuses_a_linked_directory(paths, tmp_path, as_root) -> None:
+    outside = _outside(tmp_path)
+    before = _snapshot(outside)
+    _link(paths.project_dir(P) / "backups", outside)
+    with pytest.raises(OSError):
+        fs_tree.mkstemp_beneath(paths.project_dir(P) / "backups", prefix=".encrypt-")
+    assert _snapshot(outside) == before
+
+
+def test_mkstemp_beneath_makes_a_new_private_file(tmp_path) -> None:
+    fd, path = fs_tree.mkstemp_beneath(tmp_path, prefix=".t-", suffix=".tmp")
+    os.close(fd)
+    assert path.parent == tmp_path and path.name.startswith(".t-") and path.name.endswith(".tmp")
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_bundle_is_extracted_beneath_its_destination(paths, tmp_path, as_root) -> None:
+    """working_in: a linked directory above the destination is refused, and
+    nothing is extracted where the link points."""
+    import io
+    import tarfile
+    from boxmunge.bundle import BundleError, extract_bundle
+    bundle = tmp_path / "b.tar.gz"
+    with tarfile.open(bundle, "w:gz") as tar:
+        data = b"project: myapp\\n"
+        info = tarfile.TarInfo(f"{P}/manifest.yml")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    outside = tmp_path / "outside"
+    (outside / "incoming").mkdir(parents=True)
+    _link(paths.project_releases(P), outside)
+    cwd = os.getcwd()
+    with pytest.raises(BundleError, match="Not a directory|Too many levels"):
+        extract_bundle(bundle, paths.project_releases(P) / "incoming")
+    assert os.getcwd() == cwd and list((outside / "incoming").iterdir()) == []

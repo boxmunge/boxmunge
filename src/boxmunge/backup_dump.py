@@ -12,11 +12,10 @@ from __future__ import annotations
 
 import os
 import subprocess
-import tempfile
 from pathlib import Path
 
 import boxmunge.backup as _backup
-from boxmunge.fs_tree import mkdir_nofollow
+from boxmunge.fs_tree import mkdir_nofollow, mkstemp_beneath
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.backup import BACKUP_CMD_TIMEOUT, BackupError
 from boxmunge.backup_offline import run_offline
@@ -44,8 +43,7 @@ def execute_dump(
         mkdir_nofollow(backups_dir)
         # Created as root by a root-run backup, it would lock deploy out.
         _backup.chown_for_system_container(backups_dir, paths)
-    fd, raw_path_str = tempfile.mkstemp(dir=backups_dir, prefix=DUMP_PREFIX, suffix=".tar.gz")
-    raw_path = Path(raw_path_str)
+    fd, raw_path = mkstemp_beneath(backups_dir, prefix=DUMP_PREFIX, suffix=".tar.gz")
     handed_off = False
     try:
         # Written and chowned through mkstemp's descriptor, never reopened by
