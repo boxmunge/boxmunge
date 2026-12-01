@@ -163,11 +163,20 @@ What closes them:
   mounting the path read-write), or stop the named container, then run
   the same command again. The check runs again before a resumed install's
   build and just before the hook; a refusal there sends the open install
-  back to install its files again, so what a container may have changed
-  on disk is never run.
+  back to install its files again (after a hook already ran too, which
+  then also keeps it from being abandoned), so files a container was
+  found able to change are not run before they are installed again. A
+  git checkout keeps untracked and ignored files: any left in a repo/
+  directory the replaced release mounted read-write, and the incoming one
+  does not, refuse the install, named, until the operator has reviewed
+  and removed them; boxmunge never deletes them.
 
 What remains:
 
+- A container that could write a path and was stopped before boxmunge
+  looked leaves no trace for these checks beyond the leftovers of a git
+  checkout above; a bundle's code is always installed again, but a file
+  it changed in a data directory the hook reads stays.
 - Docker itself restarts containers (restart policies, a daemon restart,
   a reboot) without any boxmunge check. With no bind source inside a
   read-write one, a container cannot redirect its own mounts, but the

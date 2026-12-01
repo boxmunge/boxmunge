@@ -19,7 +19,7 @@ what is on disk.
 """
 from __future__ import annotations
 
-import tempfile
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -29,27 +29,34 @@ from boxmunge.compose_own_files import (
     HeldWrite, held_write_problems, pre_deploy_command, pre_deploy_files,
 )
 from boxmunge.compose_references import walk_references
-from boxmunge.compose_resolve import model_env_files, resolve_compose_config
-from boxmunge.fs_nofollow import chmod_nofollow
-from boxmunge.fs_tree import mkdir_nofollow
-from boxmunge.git_slot import head_sha, materialise, tracked_files
-from boxmunge.manifest import load_manifest
+from boxmunge.compose_resolve import (
+    ComposeResolveError, model_env_files, resolve_compose_config,
+)
+from boxmunge.data_dirs import ReleaseStateError
+from boxmunge.docker_run import DockerError
+from boxmunge.git_slot import head_sha, tracked_files
+from boxmunge.log import log_error
+from boxmunge.manifest import ManifestError
 from boxmunge.release import live_code_entries, project_data_dirs
-from boxmunge.staging_copies import slot_made
+from boxmunge.release_txn import InstallTxn, rewind_install
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 Held = list[tuple[str, str, str]]
+# What a check of the window raises when it cannot tell (see below).
+WINDOW_ERRORS = (DockerError, ComposeResolveError, ManifestError, OSError, ValueError)
 
 
-def _held(project_name: str) -> Held:
+def held_binds(project_name: str) -> Held:
+    """(service, container, source) of each read-write bind mount the live
+    containers of production and staging hold."""
     return [(b.service, b.container, b.source)
             for compose_project in (project_name, f"{project_name}-staging")
             for b in docker_containers.writable_binds_held(compose_project)]
 
 
-def _judge(paths: BoxPaths, project_name: str, held: Held, tree: Path,
+def judge(paths: BoxPaths, project_name: str, held: Held, tree: Path,
            manifest: dict[str, Any], code: Callable[[], list[str]]) -> list[HeldWrite]:
     """`held` against the release in `tree` (laid out as the project
     directory, which it may be); `code` its project-relative code."""
@@ -71,18 +78,18 @@ def installed_writes(paths: BoxPaths, project_name: str,
                      manifest: dict[str, Any]) -> list[HeldWrite]:
     """What a live container could change of the release installed in the
     project directory."""
-    held = _held(project_name)
+    held = held_binds(project_name)
     if not held:
         return []
     project_dir = paths.project_dir(project_name)
-    return _judge(paths, project_name, held, project_dir, manifest,
+    return judge(paths, project_name, held, project_dir, manifest,
                   lambda: _installed_code(project_dir))
 
 
 def candidate_tree_writes(paths: BoxPaths, project_name: str, tree: Path,
                           manifest: dict[str, Any]) -> list[HeldWrite]:
     """The same for a bundle-shaped release `tree` before it is installed."""
-    held = _held(project_name)
+    held = held_binds(project_name)
     if not held:
         return []
     project_dir = paths.project_dir(project_name)
@@ -90,32 +97,7 @@ def candidate_tree_writes(paths: BoxPaths, project_name: str, tree: Path,
     def code() -> list[str]:
         state = project_data_dirs(project_dir, tree).box_state()
         return sorted(e.name for e in tree.iterdir() if e.name not in state)
-    return _judge(paths, project_name, held, tree, manifest, code)
-
-
-def candidate_commit_writes(paths: BoxPaths, project_name: str, sha: str,
-                            candidate: Path | None = None) -> list[HeldWrite]:
-    """The same for commit `sha` of a git project before it is checked out:
-    from `candidate` (the commit already materialised), or a scratch clone
-    made only when a live container holds a read-write mount."""
-    held = _held(project_name)
-    if not held:
-        return []
-    project_dir = paths.project_dir(project_name)
-
-    def code() -> list[str]:
-        return [f"repo/{name}" for name in tracked_files(project_dir / "repo", sha)]
-    if candidate is not None:
-        return _judge(paths, project_name, held, candidate,
-                      load_manifest(candidate / "manifest.yml"), code)
-    # Root-private scratch, as the isolation proof's (git_deploy.prove_disjoint_git).
-    with tempfile.TemporaryDirectory(prefix="boxmunge-window-") as scratch:
-        chmod_nofollow(Path(scratch), 0o755)  # made 0700; as root, git runs as deploy
-        release = Path(scratch) / "release"
-        mkdir_nofollow(release)
-        materialise(project_dir, sha, release, made=slot_made(paths, project_name))
-        return _judge(paths, project_name, held, release,
-                      load_manifest(release / "manifest.yml"), code)
+    return judge(paths, project_name, held, tree, manifest, code)
 
 
 def _installed_code(project_dir: Path) -> list[str]:
@@ -134,16 +116,48 @@ def _lines(writes: list[HeldWrite]) -> str:
 
 
 def refusal(what: str, command: str, writes: list[HeldWrite], *,
-            installed: bool = False, two_steps: bool = True) -> str:
+            installed: bool = False, hook_ran: bool = False, two_steps: bool = True) -> str:
     """Why `what` (a release, a rollback) is refused, and the way out:
-    stop the named containers, then `command` again."""
+    stop the named containers, then `command` again. `installed`: its files
+    are in place already; `hook_ran`: its pre_deploy hook ran from them."""
     stop = "docker stop " + " ".join(dict.fromkeys(w.container for w in writes))
+    head = (f"{what} would have the host run or read files that a running container can "
+            f"change; the running containers are replaced only at its `compose up`, after "
+            f"its image build and pre_deploy hook:\n{_lines(writes)}\n")
+    if hook_ran:
+        return (head + f"Its pre_deploy hook already ran from files that container could "
+                f"write, so the files on disk are not run again: the next run installs "
+                f"them first. boxmunge does not stop the container itself: stop it "
+                f"(`{stop}`), then either run '{command}' again with the release still "
+                f"available to install (upload a bundle again), deploy another release, "
+                f"or roll back.")
     done = ("Its files were installed while that container could write them, so the "
             "next run installs them again. " if installed else "Nothing was installed. ")
     steps = (" Or release it in two steps: first a release that no longer mounts that "
              "path read-write, then this one." if two_steps else "")
-    return (f"{what} would have the host run or read files that a running container can "
-            f"change; the running containers are replaced only at its `compose up`, after "
-            f"its image build and pre_deploy hook:\n{_lines(writes)}\n{done}boxmunge does "
-            f"not stop the container itself: stop it (`{stop}`), then run '{command}' "
-            f"again.{steps}")
+    return (head + f"{done}boxmunge does not stop the container itself: stop it "
+            f"(`{stop}`), then run '{command}' again.{steps}")
+
+
+def window_failed(command: str, e: Exception) -> int:
+    """A check before the install could not tell (WINDOW_ERRORS): reported."""
+    print(f"ERROR: Checking the running containers' read-write mounts failed: {e}. "
+          f"Nothing was installed; run '{command}' again once the cause is fixed.",
+          file=sys.stderr)
+    return 1
+
+
+def refuse_before_install(project_name: str, paths: BoxPaths, component: str,
+                          txn: InstallTxn | None, message: str) -> int:
+    """Report a refusal judged before anything of the release is installed.
+    An open install whose files are in place (`txn`, before `switching`) is
+    sent back to install them again (release_txn.rewind_install): a writer
+    found now could have changed them."""
+    try:
+        if txn is not None and not txn.reached("switching"):
+            rewind_install(paths, project_name, txn)
+    except (OSError, ReleaseStateError) as e:
+        message += f" Recording that the open install must install its files again failed: {e}."
+    print(f"ERROR: {message}", file=sys.stderr)
+    log_error(component, message, paths, project=project_name)
+    return 1

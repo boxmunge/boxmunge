@@ -124,6 +124,9 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "commands/autofix_upstream.py:_release_images": (1, _PRIVATE_TMP),
     "backup_offline.py:run_offline": (1, _PRIVATE_TMP),
     "commands/release_config.py:_render_scratch": (1, _PRIVATE_TMP),
+    "commands/deploy_window_git.py:commit_tree": (1, "mkdtemp in /var/tmp, as "
+                                                  "bundle.extract_bundle's; the commit is "
+                                                  "materialised below it by descriptors"),
     "bundle.py:extract_bundle": (2, "mkdtemp in /var/tmp (root's sticky directory: an "
                                     "unpredictable 0700 directory no other user can rename "
                                     "or enter), and tarfile's extractall into it; the tree "

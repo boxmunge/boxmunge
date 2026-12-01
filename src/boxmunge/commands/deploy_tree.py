@@ -24,22 +24,21 @@ from typing import TYPE_CHECKING, Callable
 from boxmunge.commands.deploy import NotStarted, replace_release, run_pre_deploy_hook
 from boxmunge.commands.deploy_steps import snapshot_live_release
 from boxmunge.commands.deploy_window import (
-    candidate_tree_writes, installed_writes, refusal,
+    WINDOW_ERRORS, candidate_tree_writes, installed_writes, refuse_before_install, refusal,
+    window_failed,
 )
+from boxmunge.commands.deploy_window_git import installed_leftovers, leftover_refusal
 from boxmunge.commands.release_config import (
     ReleaseDecision, decide_release_users, generate_release_config,
 )
 from boxmunge.commands.quarantine_gate import (
     keep_quarantined, manifest_in_force, require_unchanged,
 )
-from boxmunge.compose_own_files import HeldWrite
-from boxmunge.compose_resolve import ComposeResolveError
 from boxmunge.crashpoint import crash_point
 from boxmunge.docker_run import DockerError
 from boxmunge.data_dirs import ReleaseStateError, SetAsideError, log_kept, set_aside_announcer
 from boxmunge.intake import IntakeError, report_refusal, validate_release_tree
 from boxmunge.log import log_error
-from boxmunge.manifest import ManifestError
 from boxmunge.release import (
     install_release, live_ref, load_previous_release, mark_live, sync_release_code,
 )
@@ -81,6 +80,9 @@ class TreeDeploy:
     # before this run installed anything (deploy_window): the build needs no
     # second look, only the hook.
     checked: bool = False
+    # A git install's repo/ directories the replaced release mounted
+    # read-write (deploy_window_git): untracked files there refuse the hook.
+    retired: tuple[str, ...] = ()
 
 
 def deploy_tree_locked(project_name: str, paths: BoxPaths, req: TreeDeploy) -> int:
@@ -99,11 +101,14 @@ def deploy_tree_locked(project_name: str, paths: BoxPaths, req: TreeDeploy) -> i
             print(f"ERROR: {start_refusal(paths, project_name, txn, stale)}.", file=sys.stderr)
             return 1
     if req.tree is not None:
-        if candidate_refused(project_name, paths, req.component, txn, req.ref,
-                             command_for(project_name, req.source, req.ref),
-                             lambda: candidate_tree_writes(paths, project_name, req.tree,
-                                                           req.manifest)):
-            return 1
+        command = command_for(project_name, req.source, req.ref)
+        try:
+            found = candidate_tree_writes(paths, project_name, req.tree, req.manifest)
+        except WINDOW_ERRORS as e:
+            return window_failed(command, e)
+        if found:
+            return refuse_before_install(project_name, paths, req.component, txn,
+                                         refusal(req.ref, command, found))
         req = replace(req, checked=True)
     if txn is not None:
         if (txn.source, txn.ref, txn.staged_id) == (req.source, req.ref, req.staged_id):
@@ -112,56 +117,35 @@ def deploy_tree_locked(project_name: str, paths: BoxPaths, req: TreeDeploy) -> i
     return _fresh(project_name, paths, req)
 
 
-def candidate_refused(project_name: str, paths: BoxPaths, component: str,
-                      txn: InstallTxn | None, what: str, command: str,
-                      writes: Callable[[], list[HeldWrite]], *, two_steps: bool = True
-                      ) -> bool:
-    """Whether a live container can change what `what` (the release, named)
-    would have the host run (deploy_window), judged before anything of it is
-    installed; reported. An open install that has installed its files is
-    sent back to install them again (release_txn.rewind_install)."""
-    try:
-        found = writes()
-    except (DockerError, ComposeResolveError, ManifestError, OSError, ValueError) as e:
-        print(f"ERROR: Checking the running containers' read-write mounts failed: {e}. "
-              f"Nothing was installed; run '{command}' again once the cause is fixed.",
-              file=sys.stderr)
-        return True
-    if not found:
-        return False
-    message = refusal(what, command, found, two_steps=two_steps)
-    try:
-        if txn is not None and not txn.reached("hook_started"):
-            rewind_install(paths, project_name, txn)
-    except (OSError, ReleaseStateError) as e:
-        message += f" Recording that the open install must install its files again failed: {e}."
-    print(f"ERROR: {message}", file=sys.stderr)
-    log_error(component, message, paths, project=project_name)
-    return True
-
-
 def _installed_refused(project_name: str, paths: BoxPaths, req: TreeDeploy,
                        txn: InstallTxn) -> int | None:
-    """installed_writes for the release in the project directory, before
-    its build or hook: the exit code of a refusal (reported), the install
-    sent back to install its files again, or None."""
+    """The release in the project directory judged again, before its build
+    or hook (deploy_window; and a git checkout's leftovers,
+    deploy_window_git): the exit code of a refusal (reported, the install
+    sent back to install its files again), or None."""
     command = command_for(project_name, req.source, req.ref)
+    hook_ran = txn.reached("hook_started")
     try:
         found = installed_writes(paths, project_name, req.manifest)
-    except (DockerError, ComposeResolveError, ManifestError, OSError, ValueError) as e:
-        found, why = [], f"checking its running containers' read-write mounts failed: {e}"
+        leftovers = [] if found else installed_leftovers(paths, project_name, req.retired)
+    except WINDOW_ERRORS as e:
+        why = f"checking its running containers' read-write mounts failed: {e}"
     else:
-        if not found:
+        if not found and not leftovers:
             return None
-        why = "a running container can change what it runs (above)"
-        message = refusal(req.ref, command, found, installed=True)
+        message = (refusal(req.ref, command, found, installed=True, hook_ran=hook_ran)
+                   if found else leftover_refusal(
+                       req.ref, command, paths.project_dir(project_name) / "repo",
+                       leftovers, req.retired))
         print(f"ERROR: {message}", file=sys.stderr)
         log_error(req.component, message, paths, project=project_name)
-    if txn.reached("hook_started"):
-        return report_left_open(project_name, paths, txn, req, why + "; its hook ran before")
+        why = ("a running container can change what it runs (above)" if found else
+               "files its commit does not have lie where a container could write (above)")
     try:
         txn = rewind_install(paths, project_name, txn)
-        why += "; its files are installed again on the next run"
+        why += ("; its hook ran before, so its files are not run again until they are "
+                "installed again" if hook_ran else
+                "; its files are installed again on the next run")
     except (OSError, ReleaseStateError) as e:
         why += f"; recording that its files must be installed again failed: {e}"
     return report_left_open(project_name, paths, txn, req, why)

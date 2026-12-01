@@ -284,6 +284,13 @@ class HeldWrite(NamedTuple):
     why: str
 
 
+def writable_sources(doc: dict[str, Any], base_dir: Path, project_dir: Path) -> set[str]:
+    """Project-relative path of every source the model in `base_dir` (the
+    project directory once installed) mounts read-write."""
+    return {rel for _user, _what, src, rw in service_binds(doc, base_dir) if rw
+            for rel in _project_rels(src, base_dir, project_dir)}
+
+
 def held_write_problems(
     held: Iterable[tuple[str, str, str]], doc: dict[str, Any], base_dir: Path,
     project_dir: Path, read_files: Iterable[Path], run_files: Iterable[Path],
@@ -302,8 +309,7 @@ def held_write_problems(
     has a hook). A source `doc` mounts read-write too is the same mount
     before and after: own_file_problems judges it."""
     binds = service_binds(doc, base_dir)
-    kept = {rel for _user, _what, src, rw in binds if rw
-            for rel in _project_rels(src, base_dir, project_dir)}
+    kept = writable_sources(doc, base_dir, project_dir)
     protected = {rel: prot for rel, prot
                  in _protected(base_dir, project_dir, read_files, run_files).items()
                  if prot.runs or not prot.tolerated}

@@ -201,7 +201,7 @@ def test_git_files_changed_after_a_late_refusal_are_checked_out_again(
         seen.append((pdir / "repo/lib/util.py").read_text())
         return 0
     with staging_docker_off(), \
-            patch("boxmunge.commands.git_deploy.candidate_commit_writes", return_value=[]), \
+            patch("boxmunge.commands.git_deploy.commit_refused", return_value=(None, ())), \
             patch("boxmunge.commands.deploy_tree.run_pre_deploy_hook", run_hook):
         assert run_deploy("myapp", paths) == 1
     assert not seen and load_txn(paths, "myapp").phase == "previous_kept"
