@@ -12,6 +12,7 @@ cannot slip past a check written for `true`.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -299,6 +300,72 @@ def _check_build(svc: dict[str, Any]) -> list[Finding]:
     return hits
 
 
+# Log drivers that keep the output on the box (or drop it), and the options
+# they may take. Every other driver runs in the Docker daemon (root, the
+# host's network namespace) and sends the container's output where its
+# options say. The rotation is capped: the daemon accepts any max-size.
+_LOG_DRIVERS = frozenset({"json-file", "local", "none"})
+_LOG_OPTIONS = frozenset({"max-size", "max-file", "compress", "tag", "labels",
+                          "labels-regex", "env", "env-regex", "mode", "max-buffer-size"})
+LOG_MAX_SIZE = "50m"
+_LOG_MAX_SIZE_BYTES = 50_000_000
+LOG_MAX_FILES = 10
+_SIZE_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?) ?([kmgtp]?)i?b?", re.IGNORECASE)
+_LOGGING_ADVICE = (
+    "is not a logging setting boxmunge allows: only the json-file, local and none "
+    f"drivers, with max-size (at most {LOG_MAX_SIZE}), max-file (at most "
+    f"{LOG_MAX_FILES}), compress, tag, labels, labels-regex, env, env-regex, mode and "
+    "max-buffer-size. Other drivers are run by the Docker daemon on the host and send "
+    "the output where their options say. Remove it, or ship logs from a service of "
+    "the project (not relaxed by profile: off)"
+)
+
+
+def _size_bytes(value: Any) -> float | None:
+    """A Docker size (`50m`, `10MB`, `1024`), in bytes, read as Docker reads a
+    log driver's max-size: decimal units (50m is 50,000,000). None for
+    anything else."""
+    match = _SIZE_RE.fullmatch(str(value).strip())
+    if match is None:
+        return None
+    return float(match.group(1)) * 1000 ** "_kmgtp".index(match.group(2).lower() or "_")
+
+
+def _log_option_ok(key: str, value: Any) -> bool:
+    if key == "max-size":
+        size = _size_bytes(value)
+        return size is not None and 0 < size <= _LOG_MAX_SIZE_BYTES
+    if key == "max-file":
+        text = str(value).strip()
+        return text.isascii() and text.isdigit() and 1 <= int(text) <= LOG_MAX_FILES
+    return key in _LOG_OPTIONS
+
+
+def _log_finding(key: str, value: Any) -> Finding:
+    """Refused since 0.12 under every profile: an installed release keeps
+    starting, alerted, until its next deploy."""
+    return Finding(key, repr(value), _LOGGING_ADVICE, relaxable=False, tolerated=True)
+
+
+def _check_logging(svc: dict[str, Any]) -> list[Finding]:
+    logging = svc.get("logging")
+    if logging is None:
+        return []
+    if not isinstance(logging, dict):
+        return [_log_finding("logging", logging)]
+    hits: list[Finding] = []
+    driver = logging.get("driver")
+    if driver is not None and driver not in _LOG_DRIVERS:
+        hits.append(_log_finding("logging.driver", driver))
+    options = logging.get("options")
+    if options is not None and not isinstance(options, dict):
+        hits.append(_log_finding("logging.options", options))
+    elif options:
+        hits += [_log_finding(f"logging.options.{key}", value)
+                 for key, value in options.items() if not _log_option_ok(str(key), value)]
+    return hits
+
+
 # What a start may do with a service's image: use the local one, or (a
 # deploy's pull of a missing one aside) nothing else.
 _START_PULL_POLICIES = frozenset({"missing", "if_not_present", "never"})
@@ -323,7 +390,7 @@ def pull_policy_problem(svc_name: str, svc: dict[str, Any]) -> str | None:
 _RULES = (
     _check_strict_bools, _check_namespaces, _check_devices, _check_daemon_access,
     _check_hooks, _check_cgroup_parent, _check_security_opt, _check_cap_add,
-    _check_build,
+    _check_build, _check_logging,
 )
 
 

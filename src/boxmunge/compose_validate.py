@@ -20,6 +20,7 @@ import yaml
 
 from boxmunge import compose_references, compose_resolve
 from boxmunge.compose_images import image_warnings
+from boxmunge.compose_addressing import network_problems
 from boxmunge.compose_isolation import isolation_problems
 from boxmunge.compose_mounts import has_named_volume
 from boxmunge.compose_own_files import own_file_problems, pre_deploy_files
@@ -27,6 +28,7 @@ from boxmunge.compose_service_rules import namespace_refusals, pull_policy_probl
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
 from boxmunge.project_yaml import home_of, load_project_yaml
+from boxmunge.proxy_names import hostname_problems, routed_services
 from boxmunge.published_ports import declared_ports
 from boxmunge.run_as import compose_user_problems, unmappable_users
 from boxmunge.user_entries import entries_missing_from
@@ -40,6 +42,12 @@ from boxmunge.userns import offset as userns_offset
 
 class ComposeSecurityError(Exception):
     """Raised when a user compose.yml declares a key that defeats hardening."""
+
+
+class StandingRefusal(ComposeSecurityError):
+    """A rule the release breaks as deployed, refused at every start (names on
+    the shared proxy network, a public ipam range): the fix is a redeploy of
+    a fixed compose.yml, not a sign the files changed."""
 
 
 # ---------------------------------------------------------------------------
@@ -300,6 +308,7 @@ def validate_user_compose(
     pre_deploy: str | None = None,
     tolerated: list[str] | None = None,
     runs_pre_deploy: bool = False,
+    backup_service: str | None = None,
 ) -> None:
     """Parse compose.yml and reject hostile keys.
 
@@ -345,6 +354,9 @@ def validate_user_compose(
     (compose_guard). A deploy, stage or validate refuses it, and so does
     an operation that runs the pre_deploy hook next (`runs_pre_deploy`, a
     rollback) for what that hook runs.
+
+    `backup_service`: the manifest's backup.service, which must be a service
+    of the model (an installed release's is only warned about).
 
     Raises ComposeSecurityError on the first hostile key in a non-off
     service, or if the file cannot be read, parsed, or resolved.
@@ -411,8 +423,16 @@ def validate_user_compose(
                             installed=lenient_values, runs_pre_deploy=runs_pre_deploy)
     isolation += own.refused
     kept: list[str] = list(own.tolerated)
+    addressing = network_problems(doc)
+    (kept if lenient_values else isolation).extend(addressing.tolerated)
     if isolation:
         raise ComposeSecurityError(isolation[0] + _profile_note(services, isolation[0]))
+    standing = list(addressing.refused)
+    if isinstance(manifest_services, dict):
+        standing += hostname_problems(services, routed_services(
+            {"services": manifest_services}))
+    if standing:
+        raise StandingRefusal(standing[0])
     remapped = _remapped(paths)
     # `user_entries`: the manifest's user-only entries (user_entries.py).
     user_problems = entries_missing_from(user_entries, services)
@@ -436,6 +456,13 @@ def validate_user_compose(
                 f"security.published_ports names service {entry['service']!r}, "
                 f"which compose.yml does not define. Fix the service name."
             )
+    if backup_service is not None and backup_service not in services:
+        problem = (f"backup.service names service {backup_service!r}, which compose.yml "
+                   f"does not define, so no backup could run. Fix the service name")
+        if not lenient_values:
+            raise ComposeSecurityError(problem + ".")
+        print(f"  WARN: {problem}.")
+        log_warning("compose-validate", problem, paths, project=project_name)
 
     # Compose-only services (not in the manifest) inherit the project-level
     # profile, exactly as the overlay generator resolves them.
@@ -458,10 +485,14 @@ def validate_user_compose(
 
         if svc_name in off:
             fixed = [f for f in findings if not f.relaxable]
-            if fixed:
-                message = f"service {svc_name}: {fixed[0].key} = {fixed[0].value} {fixed[0].advice}"
+            strict = [f for f in fixed if not (lenient_values and f.tolerated)]
+            if strict:
+                message = f"service {svc_name}: {strict[0].key} = {strict[0].value} {strict[0].advice}"
                 raise ComposeSecurityError(message + _profile_note(services, message))
+            kept += [f"service {svc_name}: {f.key} = {f.value} {f.advice}" for f in fixed]
             for f in findings:
+                if f in fixed:
+                    continue
                 log_warning(
                     "compose-validate",
                     f"hostile compose key {f.key} on service {svc_name} "

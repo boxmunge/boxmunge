@@ -34,6 +34,7 @@ from boxmunge.intake import (
 from boxmunge.lifecycle import refuse_if_blocked
 from boxmunge.log import log_operation, log_error
 from boxmunge.manifest import load_manifest, ManifestError
+from boxmunge.safe_text import clean, line
 from boxmunge.paths import BoxPaths
 from boxmunge.release import ReleaseStateError, live_ref, previous_dir
 from boxmunge.release_target import DeployRefused, production_target
@@ -234,7 +235,7 @@ def _start_release(
     try:
         return replace_release(project_name, paths, manifest, actual_ref, snapshot_name,
                                component=component, clearance=decision.clearance,
-                               digests=decision.digests)
+                               digests=decision.digests, strict=True)
     except NotStarted:
         print(f"ERROR: {project_name} was not started ({production_now(paths, project_name)})."
               f" Fix the cause above and deploy again.", file=sys.stderr)
@@ -264,7 +265,7 @@ def run_pre_deploy_hook(project_name: str, paths: BoxPaths, manifest: dict) -> i
         print(f"  ERROR: Pre-deploy cannot run: the project directory {project_dir} "
               "does not exist.", file=sys.stderr)
         return 1
-    print(f"  Running pre-deploy: {pre_deploy}")
+    print(f"  Running pre-deploy: {line(pre_deploy, 300)}")
     try:
         run_as_deploy(shlex.split(pre_deploy), project_dir, supplementary_groups=True)
     except NoDeployUser as e:
@@ -272,7 +273,7 @@ def run_pre_deploy_hook(project_name: str, paths: BoxPaths, manifest: dict) -> i
               "does), or deploy as deploy through its shell.", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as e:
-        print(f"  ERROR: Pre-deploy failed: {e.stderr}", file=sys.stderr)
+        print(f"  ERROR: Pre-deploy failed: {clean(e.stderr or '')}", file=sys.stderr)
         return 1
     except OSError as e:
         reason = "not found" if isinstance(e, FileNotFoundError) else (
@@ -296,7 +297,7 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
                     component: str = "deploy", txn: str | None = None,
                     replaced_ref: str | None = None,
                     clearance: Clearance | None = None, *,
-                    digests: ReleaseDigests) -> int:
+                    digests: ReleaseDigests, strict: bool = False) -> int:
     """Start the release in production, route it, smoke-test, record.
 
     From `compose up` on, production runs (or partly runs) this release
@@ -314,7 +315,9 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
     that lets a CVE-quarantined project's release start (quarantine_gate);
     its successful deploy lifts the quarantine. `digests` are what its
     overlay runs: recording the release approves them (`how=promote` for a
-    promote, else `deploy`; never held by the cooldown).
+    promote, else `deploy`; never held by the cooldown). `strict` (deploy and
+    promote, not rollback): its start refuses what an installed release is
+    only alerted for (compose_guard.check_start).
     """
     if clearance is None and is_quarantined(project_name, paths):
         print(f"ERROR: {project_name} is CVE-quarantined and the images of {actual_ref} "
@@ -323,7 +326,7 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
     first_deploy = "current_ref" not in read_state(paths.project_deploy_state(project_name))
     handover = deploy_handover.pending(paths, project_name)
     try:
-        started = _start(project_name, paths, component, txn)
+        started = _start(project_name, paths, component, txn, strict)
     except NotStarted:
         if handover:
             deploy_handover.not_started(project_name)
@@ -356,7 +359,8 @@ def replace_release(project_name: str, paths: BoxPaths, manifest: dict,
     return 0
 
 
-def _start(project_name: str, paths: BoxPaths, component: str, txn: str | None) -> bool:
+def _start(project_name: str, paths: BoxPaths, component: str, txn: str | None,
+           strict: bool) -> bool:
     """Start the containers. True: started; False: `compose up` ran and
     failed (production may partly run the release). Raises NotStarted for
     anything before the up."""
@@ -369,7 +373,8 @@ def _start(project_name: str, paths: BoxPaths, component: str, txn: str | None) 
         # builds nothing.
         compose_up_checked(paths, project_name, component=component,
                            compose_files=["compose.yml", "compose.boxmunge.yml"],
-                           record=True, deploying=True, switching=True, txn=txn)
+                           record=True, deploying=True, switching=True, txn=txn,
+                           strict=strict)
     except ComposeUpFailed as e:
         print(f"  ERROR: {e}", file=sys.stderr)
         log_error("deploy", f"Deploy failed: container start: {e}", paths, project=project_name)

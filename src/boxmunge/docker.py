@@ -130,7 +130,8 @@ def compose_up(
         cmd.extend(["--pull", "never", "--no-build"])
     if force_recreate:
         cmd.append("--force-recreate")
-    cmd.extend(services or [])
+    if services:
+        cmd.extend(["--", *services])  # names from the manifest, never options
     _run(cmd, cwd=project_dir, timeout=_COMPOSE_UP_TIMEOUT)
 
 
@@ -193,7 +194,7 @@ def compose_logs(
     if follow:
         cmd.append("--follow")
     if service:
-        cmd.append(service)
+        cmd.extend(["--", service])
     _run(cmd, cwd=project_dir)
 
 
@@ -212,7 +213,7 @@ def compose_logs_capture(
                           project_directory=project_directory, env_file=env_file)
     cmd.extend(["logs", f"--tail={tail}", "--no-color"])
     if service:
-        cmd.append(service)
+        cmd.extend(["--", service])
     result = _run(cmd, cwd=project_dir, capture=True)
     return result.stdout
 
@@ -387,7 +388,7 @@ def compose_pull(
         raise ValueError("compose_pull needs at least one service to pull")
     cmd = compose_command(project_name, compose_files,
                           project_directory=project_directory, env_file=env_file)
-    cmd.extend(["pull", "--ignore-buildable", *services])
+    cmd.extend(["pull", "--ignore-buildable", "--", *services])
     _run(cmd, cwd=project_dir, timeout=_COMPOSE_UP_TIMEOUT)
 
 
@@ -395,8 +396,10 @@ def build_image(dockerfile: str, tag: str) -> None:
     """Run `docker build --no-cache -t <tag> -` with `dockerfile` on stdin:
     an image built outside Compose (autofix's patch layer), with no build
     context, so the Dockerfile can copy nothing in and there is no file on
-    disk to swap. No layer cache, so every RUN fetches from its mirrors
-    afresh; output is kept for the error."""
+    disk to swap. The caller must have refused a base that declares ONBUILD
+    triggers, which the builder would run after FROM. No layer cache, so
+    every RUN fetches from its mirrors afresh; output is kept for the
+    error."""
     _run(["docker", "build", "--no-cache", "-t", tag, "-"], capture=True,
          input=dockerfile, timeout=_IMAGE_BUILD_TIMEOUT)
 
@@ -408,7 +411,7 @@ def tag_image(source: str, target: str) -> None:
     A bare registry digest is not one: Docker looks a bare "sha256:..." up
     as an image ID, and a manifest digest is a different value.
     """
-    _run(["docker", "tag", source, target])
+    _run(["docker", "tag", "--", source, target])
 
 
 def container_running(container_name: str) -> bool:

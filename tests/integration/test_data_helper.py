@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from boxmunge import data_helper
+from boxmunge.bind_sources import BindSourceError
 from tests.integration.conftest import skip_no_docker
 from tests.integration.docker_images import BUSYBOX, ensure_busybox
 
@@ -65,8 +66,8 @@ def test_the_helper_cannot_write_its_rootfs(helper_image) -> None:
 
 def test_a_link_in_container_data_cannot_redirect_the_emptying(helper_image, tmp_path) -> None:
     """A container swaps its data directory for a link out of the project:
-    the helper reaches it inside its own namespace and refuses it, and
-    nothing outside the project is touched."""
+    it is refused before anything is mounted, and nothing outside the
+    project is touched."""
     victim = tmp_path / "victim"
     victim.mkdir()
     (victim / "keep").write_text("not the project's")
@@ -75,7 +76,7 @@ def test_a_link_in_container_data_cannot_redirect_the_emptying(helper_image, tmp
     for target in ("../../../victim", str(victim)):
         (project / "data" / "pg").unlink(missing_ok=True)
         (project / "data" / "pg").symlink_to(target)
-        with pytest.raises(data_helper.DockerError, match="through a symlink"):
+        with pytest.raises(BindSourceError, match="symlink"):
             data_helper.empty_under("it", project, Path("data/pg"))
         assert (victim / "keep").read_text() == "not the project's"
 
@@ -109,7 +110,7 @@ def test_mkdir_under_refuses_a_planted_link_on_the_way(helper_image, tmp_path) -
 
 def test_chown_under_refuses_a_planted_link_and_gives_the_rest(helper_image, tmp_path) -> None:
     project, sibling = _project_with_link(tmp_path)
-    with pytest.raises(data_helper.DockerError, match="through a symlink"):
+    with pytest.raises(BindSourceError, match="symlink"):
         data_helper.chown_under("it", project, Path("data/uploads"), (10001, 10001))
     real = project / "uploads"
     real.mkdir()

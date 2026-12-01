@@ -151,7 +151,7 @@ def _intake_bundle(project: str, paths: BoxPaths, ref: str | None,
     try:
         with incoming_workspace(paths, project) as workspace:
             tree = extract_candidate(bundle_path, workspace)
-            manifest = validate_release_tree(tree, project, paths, "stage")
+            manifest = validate_release_tree(tree, project, paths, "stage", staging=True)
             check_installable(tree, project_dir)
             if not _precheck(project, paths, manifest, tree, workspace):
                 return 1
@@ -186,7 +186,7 @@ def _intake_git(project: str, paths: BoxPaths, ref: str | None,
             tree = workspace / "release"
             mkdir_nofollow(tree)
             warnings = materialise(project_dir, sha, tree, made=slot_made(paths, project))
-            manifest = validate_release_tree(tree, project, paths, "stage")
+            manifest = validate_release_tree(tree, project, paths, "stage", staging=True)
             if not _precheck(project, paths, manifest, tree, workspace):
                 return 1
             for warning in warnings:

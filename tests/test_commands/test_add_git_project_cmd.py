@@ -50,6 +50,22 @@ class TestRunAddGitProject:
         assert (project_dir / "manifest.yml").resolve() == \
             (project_dir / "repo" / "manifest.yml").resolve()
 
+    def test_a_url_with_a_password_is_not_printed_or_logged(
+            self, paths: BoxPaths, origin: str, capsys) -> None:
+        from boxmunge.commands import add_git_project_cmd
+        _reset_logger()
+        paths.logs.mkdir(parents=True, exist_ok=True)
+        with patch.object(add_git_project_cmd, "clone",
+                          lambda url, dest, ref: git_slot.clone(origin, dest, ref)):
+            assert run_add_git_project(
+                "testapp", "https://user:secret@example.org/r.git", paths, ref="main") == 0
+        out = capsys.readouterr()
+        assert "secret" not in out.out + out.err
+        assert "https://example.org/r.git" in out.out
+        assert "secret" not in paths.log_file.read_text()
+        assert "https://example.org/r.git" in paths.log_file.read_text()
+        _reset_logger()
+
     def test_records_deploy_state(self, paths: BoxPaths, origin: str) -> None:
         run_add_git_project("testapp", origin, paths, ref="main")
         state = read_state(paths.project_deploy_state("testapp"))

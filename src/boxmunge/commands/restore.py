@@ -48,6 +48,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.probation import clear_probation_if_active
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.release_txn import load_txn, refuse_if_install_open
+from boxmunge.safe_text import clean
 from boxmunge.restore_safety import RestoreError, take_safety_snapshot, verify_plaintext
 from boxmunge.service_exec import ServiceCommandTimeout, run_in_service
 from boxmunge.snapshot_pairings import prune_unpaired
@@ -288,7 +289,7 @@ def _safety_snapshot(project_name: str, paths: BoxPaths, dump_command: str,
     except subprocess.CalledProcessError as e:
         _stop_all(project_dir, compose_files, project_name)
         raise RestoreError(f"could not start {service} for the safety snapshot: "
-                           f"{e.stderr or e}") from e
+                           f"{clean(str(e.stderr or e))}") from e
     except BaseException:
         _stop_all(project_dir, compose_files, project_name)
         raise
@@ -429,7 +430,7 @@ def _run_restore_command(
         except ServiceCommandTimeout as e:
             raise RestoreError(f"restore_command {e}") from e
     if result.returncode != 0:
-        raise RestoreError(f"restore_command failed: {result.stderr.strip()}")
+        raise RestoreError(f"restore_command failed: {clean(result.stderr.strip())}")
 
 
 def _up(paths: BoxPaths, project_name: str, compose_files: list[str], canary: bool,

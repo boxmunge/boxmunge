@@ -190,7 +190,7 @@ def test_redeploy_does_not_fetch_a_moved_tag(paths, monkeypatch) -> None:
         ledger=read_ledger(paths, P), rerun="prod-deploy myapp --redeploy",
         render=rendered.append, probe=probe)
     (pull,) = calls
-    assert pull[-5:] == ["pull", "--ignore-buildable", "--policy", "missing", "web"]
+    assert pull[-6:] == ["pull", "--ignore-buildable", "--policy", "missing", "--", "web"]
     assert digests.images == {"web": (NGINX, _d(1))} and rendered == [digests]
 
 

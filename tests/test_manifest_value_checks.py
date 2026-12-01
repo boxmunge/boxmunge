@@ -39,6 +39,12 @@ PROBLEMS = {
     "type": (_manifest(backup={"type": False, "dump_command": "d", "restore_command": "r"}), "backup.type must be a non-empty string"),
     "retention": (_manifest(backup={"type": "none", "retention": "7"}), "backup.retention"),
     "retention-zero": (_manifest(backup={"type": "none", "retention": 0}), "backup.retention"),
+    "backup-service-option": (_manifest(backup={"type": "db-dump", "service": "--privileged",
+                                                "dump_command": "d", "restore_command": "r"}),
+                              "backup.service must be a compose service name"),
+    "backup-service-type": (_manifest(backup={"type": "db-dump", "service": ["db"],
+                                              "dump_command": "d", "restore_command": "r"}),
+                            "backup.service must be a compose service name"),
 }
 
 
@@ -60,7 +66,8 @@ def test_an_upgrade_only_warns(key) -> None:
 def test_valid_values_pass() -> None:
     manifest = _manifest(
         container_updates={"strategy": "rollback_to_previous"},
-        backup={"type": "db-dump", "retention": 14, "dump_command": "d", "restore_command": "r"},
+        backup={"type": "db-dump", "retention": 14, "dump_command": "d", "restore_command": "r",
+                "service": "my_db.1"},
     )
     errors, _ = validate_manifest(manifest, "shop")
     assert errors == []

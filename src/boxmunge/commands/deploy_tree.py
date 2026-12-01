@@ -329,7 +329,7 @@ def switch_and_close(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: I
         rc = replace_release(project_name, paths, req.manifest, req.ref, txn.snapshot or None,
                              component=req.component, txn=txn.id,
                              replaced_ref=txn.replaced_ref, clearance=decision.clearance,
-                             digests=decision.digests)
+                             digests=decision.digests, strict=True)
     except NotStarted as e:
         return report_left_open(project_name, paths, txn, req,
                                 f"its start stopped before `compose up` ran: {e}")

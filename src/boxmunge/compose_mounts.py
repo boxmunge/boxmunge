@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import os
 import posixpath
-import re
 from pathlib import Path
 from typing import Any, Iterable, Iterator, NamedTuple
 
@@ -37,7 +36,6 @@ _SYSTEM_DENIED_PATHS: tuple[str, ...] = (
     "/usr", "/bin", "/sbin", "/lib", "/lib64",
 )
 
-_ENV_SUBSTITUTION_RE = re.compile(r"\$\w|\$\{")
 
 # Long-syntax mount types whose source is checked (bind) or is not a host
 # path. `npipe` and `cluster` name host or cluster resources by other means.
@@ -140,9 +138,11 @@ def bind_entries(model: dict[str, Any], base_dir: Path) -> Iterator[BindEntry]:
 
 
 def has_env_substitution(src: str) -> bool:
-    """True if the source contains Compose variable substitution anywhere
-    (`$VAR` or `${VAR}`), which cannot be verified statically."""
-    return bool(_ENV_SUBSTITUTION_RE.search(src))
+    """True if the path holds a `$` anywhere. Compose interpolates every
+    `$` in it before use: `$VAR` and `${VAR}` substitute, and `$$` becomes
+    `$`, so a path with any `$` is not the path Compose reads, and cannot
+    be checked as written."""
+    return "$" in src
 
 
 def _normalise(path: str) -> str:
@@ -276,9 +276,9 @@ def check_volumes(
         if has_env_substitution(src):
             hits.append((
                 str(entry),
-                "has a '$' in its volumes: source after Compose's "
-                "substitution, so the host path cannot be verified; write "
-                "it literally",
+                "has a '$' in its volumes: source, which Compose "
+                "interpolates ($$ becomes $), so the host path cannot be "
+                "verified; use a path without '$'",
                 True,
             ))
             continue

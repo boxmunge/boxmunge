@@ -150,6 +150,19 @@ class TestContainerOwnedData:
         assert seen == [("myapp-delete", pdir, Path("pgdata"), ["PG_VERSION"])]
         assert not pdir.exists()
 
+    def test_a_data_directory_reached_through_a_link_keeps_the_project(
+            self, box, monkeypatch, capsys):
+        from boxmunge.bind_sources import BindSourceError
+        from boxmunge.commands import project_delete_cmd as pd
+        monkeypatch.setattr(pd, "container_owned_dirs", lambda root: [root / "pgdata"])
+
+        def empty(label, root, rel):
+            raise BindSourceError("pgdata is a symlink")
+        monkeypatch.setattr(pd, "empty_under", empty)
+        assert _delete(box, MagicMock()) == 1
+        assert box.project_dir(NAME).exists() and is_registered(NAME, box)
+        assert "is a symlink" in capsys.readouterr().err
+
     def test_a_failed_helper_keeps_the_project_for_a_retry(self, box, monkeypatch, capsys):
         from boxmunge.commands import project_delete_cmd as pd
         pdir = box.project_dir(NAME)

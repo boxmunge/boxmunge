@@ -10,6 +10,7 @@ from boxmunge.tui.data import (
     relative_time,
 )
 from boxmunge.paths import BoxPaths
+from boxmunge.safe_text import tui
 
 
 STATUS_DISPLAY = {
@@ -68,7 +69,7 @@ class DashboardScreen(Screen):
                 status_text,
                 relative_time(p.last_check),
                 relative_time(p.deployed_at),
-                p.current_ref or "-",
+                tui(p.current_ref or "-"),
                 key=p.name,
             )
 
@@ -76,9 +77,9 @@ class DashboardScreen(Screen):
         caddy_status = "running" if host.caddy_running else "stopped"
         bar = self.query_one(HostBar)
         bar.update(
-            f"{host.hostname} │ Disk: {host.disk_free_gb}GB free │ "
+            f"{tui(host.hostname)} │ Disk: {host.disk_free_gb}GB free │ "
             f"Caddy: {caddy_status}"
-            + (f"\nboxmunge.yml: {host.config_error}" if host.config_error else "")
+            + (f"\nboxmunge.yml: {tui(str(host.config_error))}" if host.config_error else "")
         )
 
     def on_data_table_row_highlighted(

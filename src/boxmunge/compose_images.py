@@ -38,6 +38,10 @@ DOCKERFILE_LIMIT_BYTES = 1024 * 1024
 
 # A Docker repository path component.
 _COMPONENT_RE = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
+# Every Docker image reference starts with a registry host or a repository
+# path component, so with a letter or digit; a reference reaches docker's
+# argv (inspect, tag, rm), where one starting with '-' would be an option.
+_REF_START_RE = re.compile(r"[A-Za-z0-9]")
 # `sha256:<hex>` or a bare hex string: the daemon resolves either to a local
 # image by ID (or ID prefix), whoever built it.
 _IMAGE_ID_RE = re.compile(r"(?:sha256:)?[0-9a-f]+", re.IGNORECASE)
@@ -124,6 +128,12 @@ def _own_owners(project: str) -> frozenset[str]:
 def _ref_problem(what: str, ref: str, project: str) -> str | None:
     """Advice if `ref` names another project's built image or an image ID."""
     ref = ref.strip()
+    if not _REF_START_RE.match(ref):
+        return (
+            f"{what} {ref!r} is not an image reference: Docker's start with a "
+            f"letter or digit (a registry host or repository name). Name the image "
+            f"by its repository and tag."
+        )
     if _IMAGE_ID_RE.fullmatch(ref):
         return (
             f"{what} {ref!r} is an image ID, which can name any image on the "

@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from boxmunge.domain_index import ProjectDomains, normalise, serves
+from boxmunge.safe_text import clean, line
 
 # Fields that carry certificate names (certmagic, acmez, caddytls).
 DOMAIN_FIELDS = ("identifier", "identifiers", "domain", "domains", "names", "subjects",
@@ -44,6 +45,7 @@ URL_WITHHELD = "(url withheld)"
 EMAIL_WITHHELD = "(email withheld)"
 ENTRIES_MAX = 500
 TEXT_MAX = 2000
+LABEL_MAX = 80   # a level or a logger name
 CUT = " (cut)"
 # Caddy's default ACME CAs (Let's Encrypt, its staging CA, ZeroSSL) and
 # their certmagic issuer keys, which errors name outside URLs.
@@ -77,6 +79,8 @@ def host_tokens(text: str) -> list[str]:
 
 
 def _cut(text: str) -> str:
+    """*text* without control characters, cut at TEXT_MAX."""
+    text = clean(text, None)
     return text if len(text) <= TEXT_MAX else text[:TEXT_MAX] + CUT
 
 
@@ -157,8 +161,8 @@ def _view(entry: dict[str, Any], names: list[str], owner: _Owner) -> dict[str, A
     return {
         "ts": datetime.fromtimestamp(entry["ts"], timezone.utc).isoformat().replace(
             "+00:00", "Z"),
-        "level": entry["level"],
-        "logger": entry["logger"],
+        "level": line(entry["level"], LABEL_MAX),
+        "logger": line(entry["logger"], LABEL_MAX),
         "msg": owner.text(entry["msg"]),
         "domains": names,
         "error": owner.text(entry.get("error")),

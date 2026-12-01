@@ -204,7 +204,7 @@ class TestEndpointContract:
     def test_offer_of_wrong_class_is_rejected(self, mock_open, tmp_path):
         bad = _endpoint(breakfix=_offer("0.3.3", "feature"))
         mock_open.side_effect = [bad, _github([])]
-        self._refused(mock_open, tmp_path, "breakfix", "feature")
+        self._refused(mock_open, tmp_path, "breakfix", "class is not one of")
 
     @patch("urllib.request.OpenerDirector.open")
     def test_non_object_response_is_rejected(self, mock_open, tmp_path):
@@ -275,7 +275,7 @@ class TestBrokenAnswers:
             result = discover_update(_setup(tmp_path), mode="security")
         server.server_close()
         assert result["action"] == "error"
-        assert "redirected to http://127.0.0.1:9/v1/check" in result["message"]
+        assert "redirected to 127.0.0.1, which could not be reached" in result["message"]
         github.assert_not_called()
 
 
