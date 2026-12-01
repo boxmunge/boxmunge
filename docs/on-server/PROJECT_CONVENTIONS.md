@@ -409,7 +409,9 @@ next deploy decides.
 - Use `restart: unless-stopped` on all long-running services.
 - **Not** include boxmunge networking (`boxmunge-proxy`). boxmunge injects that via the generated overlay.
 - **Not** publish ports (`ports:`). Caddy is the only ingress; declare an unavoidable host port under the manifest's `security.published_ports` instead.
-- **Not** set `container_name`. Compose names each container `<project>-<service>-<n>`; services reach each other by service name.
+- **Not** set `container_name`. Compose names each container `<project>-<service>-<n>`; services reach each other by service name. A routed service also sits on the shared `boxmunge-proxy` network, where other projects' routed services (and the project's own staging copy) may share a service name: from a routed service, reach siblings by the network-qualified name `<service>.<project>_default` (TRUST_MODEL.md, "What We Don't Isolate").
+- **Not** give a routed service a name equal to another routed service's alias (`<project>-<service>`): names on the shared proxy network must be unique to one project, so deploy refuses it.
+- **Not** set `ipam`, `driver_opts` (but `com.docker.network.driver.mtu`) or fixed addresses (`ipv4_address`, ...) on networks, nor `hostname` on a routed service, nor a `logging` driver other than `json-file`, `local` or `none` (rotation at most `max-size: 50m`, `max-file: 10`).
 - Keep bind mounts, `secrets`/`configs` files, and build contexts inside the project directory, and declare only the project's own networks and volumes (aliases on those are fine). The full list is in SECURITY.md, "What `compose.yml` may not do".
 - Mount the project directory, and anything boxmunge reads from it (`compose.yml`, `manifest.yml`, `.env`, `.releases/`, ...), read-only only; give the container a data subdirectory such as `./data` to write. Do not nest one bind mount inside another read-write one.
 - **Not** set a top-level `name:`. boxmunge runs every compose command with `-p <project>` (`-p <project>-staging` for staging), and rejects a `name:` line so a compose file can never address another project's containers or volumes.

@@ -114,7 +114,7 @@ def run_offline(paths: BoxPaths, project: str, service: str, command: str, *,
         overlay.write_text(_scratch_overlay(service, pinned))
         cmd = [*compose_command(project, [*PROD_FILES, str(overlay)]),
                "run", "--rm", "--no-deps", "-T", "--pull", "never", "--name", name,
-               "--entrypoint", "sh", service, "-c", command]
+               "--entrypoint", "sh", "--", service, "-c", command]
         try:
             return run_bounded(cmd, cwd=project_dir, timeout=timeout, env=docker_env(),
                                stdin=subprocess.DEVNULL, keep=OUTPUT_KEEP,

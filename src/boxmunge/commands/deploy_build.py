@@ -137,7 +137,7 @@ def _with_dependents(target: ReleaseTarget, unpinned: frozenset[str]) -> frozens
 
 def _compose_build(target: ReleaseTarget, builds: list[str], *, pull: bool) -> None:
     try:
-        _run([*target.command(), "build", *(["--pull"] if pull else []), *builds],
+        _run([*target.command(), "build", *(["--pull"] if pull else []), "--", *builds],
              cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
     except DockerError as e:
         if pull and _BASE_UNREADABLE in str(e):

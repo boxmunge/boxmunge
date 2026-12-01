@@ -160,10 +160,11 @@ def _service_exec(project_dir: Path, project_name: str, service: str,
 
     `compose_file` names the compose file of the release the containers run
     when it is not the project dir's (during an open install); paths in it
-    still resolve against the project dir."""
+    still resolve against the project dir. `--` ends exec's options: the
+    service name comes from the manifest and is never read as one."""
     files = (["-f", "compose.yml"] if compose_file is None else
              ["--project-directory", str(project_dir), "-f", str(compose_file)])
-    return ["docker", "compose", *files, "-p", project_name, "exec", "-T", service]
+    return ["docker", "compose", *files, "-p", project_name, "exec", "-T", "--", service]
 
 
 def _stop(exec_into: list[str], pid_name: str, cwd: Path | None = None) -> Stop:
