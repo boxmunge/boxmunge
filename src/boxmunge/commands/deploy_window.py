@@ -67,7 +67,7 @@ def judge(paths: BoxPaths, project_name: str, held: Held, tree: Path,
     hook = pre_deploy_command(manifest)
     return held_write_problems(
         held, model, tree, project_dir, [*read_files, *model_env_files(model, tree)],
-        pre_deploy_files(hook, tree), code() if hook else [])
+        pre_deploy_files(hook, tree, project_dir), code() if hook else [])
 
 
 # Each raises DockerError, ComposeResolveError, ManifestError, OSError or
