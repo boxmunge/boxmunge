@@ -120,7 +120,7 @@ def staging_copies(paths: BoxPaths, project: str, service: str,
 def chown_staging_copies(paths: BoxPaths, project: str, copies: list[StagingCopy],
                          ids: tuple[int, int]) -> list[str]:
     """Give each copy to `ids`, reached as production's binds are (no link
-    on the way, only the project dir mounted). Returns what was changed."""
+    on the way, only that directory mounted). Returns what was changed."""
     project_dir = paths.project_dir(project)
     done = []
     for c in copies:

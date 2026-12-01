@@ -193,9 +193,8 @@ def _containers_left(project_name: str) -> list[str]:
 def _remove_project_dir(project_name: str, project_dir: Path) -> None:
     """Containers' data belongs to their users (S+N on a remapped box); the
     helper empties it so the rest can be removed as deploy. The helper
-    mounts only the project directory, which no container can write, so a
-    link a container planted in its data leads nowhere outside the project
-    (data_helper.empty_under); and it is not used at all while any of the
+    mounts only the directory it empties, once checked to lie below no
+    link (data_helper.empty_under); and it is not used at all while any of the
     project's containers exists to plant one."""
     owned = container_owned_dirs(project_dir)
     if owned:

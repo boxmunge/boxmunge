@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from boxmunge import data_helper
+from boxmunge.bind_sources import BindSourceError
 from boxmunge.data_helper import HELPER_IMAGE, HelperError, helper_argv
 from boxmunge.docker_run import DockerError
 
@@ -88,19 +89,31 @@ def test_volume_is_empty_refuses_to_guess_on_other_failures(monkeypatch) -> None
         data_helper.volume_is_empty("x", "myapp_data")
 
 
-def test_empty_under_mounts_the_root_and_resolves_inside_the_helper(monkeypatch,
-                                                                    tmp_path) -> None:
-    """The daemon follows links in a -v host path as root; the project
-    directory itself is one no container can write, so it is the mount, and
-    the walk below it happens inside the helper's own namespace."""
+def test_empty_under_mounts_only_the_tree_it_changes(monkeypatch, tmp_path) -> None:
     docker = _Docker(monkeypatch)
+    (tmp_path / "data" / "my pg").mkdir(parents=True)
     data_helper.empty_under("x", tmp_path, Path("data/my pg"))
     run = docker.calls[0]
-    assert run[run.index("-v") + 1] == f"{tmp_path}:/p"
-    script = run[-1]
-    assert script.startswith("t='/p/data/my pg' && ")
-    assert '[ "$(readlink -f "$t")" = "$t" ]' in script
-    assert '"$t"/.[!.]*' in script and 'ls -A "$t"' in script
+    assert run[run.index("-v") + 1] == f"{tmp_path}/data/my pg:/x"
+    assert run[-1] == data_helper.EMPTY_X
+
+
+def test_chown_under_mounts_only_the_tree_it_changes(monkeypatch, tmp_path) -> None:
+    docker = _Docker(monkeypatch)
+    (tmp_path / "data" / "uploads").mkdir(parents=True)
+    data_helper.chown_under("x", tmp_path, Path("data/uploads"), (10001, 10002))
+    run = docker.calls[0]
+    assert run[run.index("-v") + 1] == f"{tmp_path}/data/uploads:/x"
+    assert run[-1] == "chown -R -h 10001:10002 /x"
+
+
+def test_chown_under_refuses_a_source_reached_through_a_link(monkeypatch, tmp_path) -> None:
+    docker = _Docker(monkeypatch)
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "data").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(BindSourceError, match="symlink"):
+        data_helper.chown_under("x", tmp_path, Path("data"), (1, 1))
+    assert docker.calls == []
 
 
 @pytest.mark.parametrize("rel", ["", ".", "../other", "/etc", "data/../../x"])
@@ -108,6 +121,8 @@ def test_empty_under_refuses_paths_outside_the_root(monkeypatch, tmp_path, rel) 
     docker = _Docker(monkeypatch)
     with pytest.raises(ValueError):
         data_helper.empty_under("x", tmp_path, Path(rel))
+    with pytest.raises(ValueError):
+        data_helper.chown_under("x", tmp_path, Path(rel), (1, 1))
     assert docker.calls == []
 
 

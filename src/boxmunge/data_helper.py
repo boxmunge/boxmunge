@@ -24,6 +24,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from boxmunge.bind_sources import source_kind
 from boxmunge.compose_images import built_image_name
 from boxmunge.docker import COMPOSE_PROJECT_LABEL, check_compose_project_name
 from boxmunge.docker_run import DockerError, run as _run
@@ -97,20 +98,22 @@ def empty_dir(label: str, path: Path) -> None:
     run_helper(label, ["-v", f"{path}:/x"], EMPTY_X)
 
 
+def _checked_source(root: Path, rel: Path) -> str:
+    """The host path of `root`/`rel`, walked from `root` without following
+    links (BindSourceError on one), so it can be mounted: Docker follows
+    links in a -v source as root."""
+    if rel.is_absolute() or not rel.parts or ".." in rel.parts or str(rel) == ".":
+        raise ValueError(f"{rel} is not a path inside {root}")
+    source_kind(root, rel.as_posix(), create=False)
+    return f"{root}/{rel.as_posix()}"
+
+
 def empty_under(label: str, root: Path, rel: Path) -> None:
     """Empty `root`/`rel`, where `root` is a directory no container can
     write (the project directory) and `rel` may lie in data containers
-    write. Docker resolves a -v source's links on the host as root, so only
-    `root` is mounted; `rel` is reached inside the helper, whose own
-    namespace is all a link there can lead to, and a link on the way is
-    refused."""
-    if rel.is_absolute() or not rel.parts or ".." in rel.parts or str(rel) == ".":
-        raise ValueError(f"{rel} is not a path inside {root}")
-    target = shlex.quote(f"/p/{rel.as_posix()}")
-    run_helper(label, ["-v", f"{root}:/p"],
-               f't={target} && [ "$(readlink -f "$t")" = "$t" ] '
-               f'|| {{ echo "$t is reached through a symlink; not emptied" >&2; exit 3; }}; '
-               f'rm -rf "$t"/* "$t"/.[!.]* "$t"/..?* && [ -z "$(ls -A "$t")" ]')
+    write. Only that directory is mounted, at /x, once checked to be
+    reached without a link; a link inside it can lead only within it."""
+    run_helper(label, ["-v", f"{_checked_source(root, rel)}:/x"], EMPTY_X)
 
 
 def _under(root: Path, rel: Path) -> str:
@@ -138,12 +141,10 @@ def mkdir_under(label: str, root: Path, rel: Path, ids: tuple[int, int] | None) 
 
 
 def chown_under(label: str, root: Path, rel: Path, ids: tuple[int, int]) -> None:
-    """chown -R -h `root`/`rel` to `ids`, reached as mkdir_under reaches it:
-    links on the way are refused, and links inside are changed themselves."""
-    t = _under(root, rel)
-    run_helper(label, ["-v", f"{root}:/p"],
-               f't={t}; d="$t"; ' + _NO_LINKS.format(what="$t")
-               + f'; chown -R -h {ids[0]}:{ids[1]} "$t"')
+    """chown -R -h `root`/`rel` to `ids`, mounting only that directory (see
+    empty_under); links inside it are changed themselves, not followed."""
+    run_helper(label, ["-v", f"{_checked_source(root, rel)}:/x"],
+               f"chown -R -h {ids[0]}:{ids[1]} /x")
 
 
 def copy_into_volume(label: str, src: str, dst: str) -> None:

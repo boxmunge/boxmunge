@@ -200,8 +200,8 @@ def run_data_adopt(paths: BoxPaths, project: str, service: str, path: str, name:
 def _chown_mount(paths: BoxPaths, project: str, model: dict, m, ids: tuple[int, int]) -> bool:
     """Give one persistent mount to `ids`; False when it does not exist yet
     (mounting it would create it, unlabelled or root-owned). A bind is
-    reached inside the helper with only the project dir mounted, so a link
-    a container planted on the way leads nowhere on the host."""
+    reached by mounting only that directory, once checked
+    to lie below no link."""
     print(f"  Giving {m.source} to {ids[0]}:{ids[1]}...")
     if m.kind == "bind":
         project_dir = paths.project_dir(project)
