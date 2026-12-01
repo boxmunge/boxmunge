@@ -29,12 +29,14 @@ from pathlib import Path
 from typing import Any
 
 from boxmunge.backup import BackupError
+from boxmunge.bounded_run import OutputError, run_bounded
 from boxmunge.compose_guard import check_start
 from boxmunge.compose_resolve import ComposeResolveError, resolve_deployed_config
 from boxmunge.docker import compose_command
 from boxmunge.docker_containers import absent_images, project_containers
 from boxmunge.docker_run import DockerError, docker_env, run as _run
 from boxmunge.paths import BoxPaths
+from boxmunge.service_exec import OUTPUT_BUDGET, OUTPUT_KEEP
 from boxmunge.supply_chain.start_check import digest_identity_problem
 
 PROD_FILES = ["compose.yml", "compose.boxmunge.yml"]
@@ -112,10 +114,18 @@ def run_offline(paths: BoxPaths, project: str, service: str, command: str, *,
         overlay.write_text(_scratch_overlay(service, pinned))
         cmd = [*compose_command(project, [*PROD_FILES, str(overlay)]),
                "run", "--rm", "--no-deps", "-T", "--pull", "never", "--name", name,
-               "--entrypoint", "sh", service, "-c", command]
+               "--entrypoint", "sh", "--", service, "-c", command]
         try:
-            return subprocess.run(cmd, cwd=project_dir, timeout=timeout, env=docker_env(),
-                                  stdin=subprocess.DEVNULL, **run_kwargs)
+            return run_bounded(cmd, cwd=project_dir, timeout=timeout, env=docker_env(),
+                               stdin=subprocess.DEVNULL, keep=OUTPUT_KEEP,
+                               budget=OUTPUT_BUDGET, **run_kwargs)
+        except OutputError as e:
+            left = _remove(name)
+            raise BackupError(
+                f"the dump's output could not be collected ({e.reason}); "
+                + (f"its one-off container {name} was removed" if left is None else
+                   f"removing its one-off container {name} FAILED ({left}): remove it "
+                   f"with `docker rm -f {name}`")) from e
         except subprocess.TimeoutExpired as e:
             left = _remove(name)
             raise BackupError(

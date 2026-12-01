@@ -186,7 +186,7 @@ def test_build_and_pull_with_recorded_digests_resolves_nothing(paths, monkeypatc
     """The recorded digests are rendered before the pull, so a missing
     image is fetched by its digest, never by its moved tag."""
     events: list = []
-    monkeypatch.setattr(di, "_run", lambda cmd, **kw: events.append(("run", cmd[-5:])))
+    monkeypatch.setattr(di, "_run", lambda cmd, **kw: events.append(("run", cmd[-6:])))
     monkeypatch.setattr(di, "resolve_release_digests",
                         lambda *a, **k: pytest.fail("resolved again"))
     _project(paths)
@@ -198,7 +198,7 @@ def test_build_and_pull_with_recorded_digests_resolves_nothing(paths, monkeypatc
     assert digests == _rd(2)
     assert decided == {"web": f"{NGINX}@{_d(2)}"}
     assert events == [("render", _rd(2)),
-                      ("run", ["pull", "--ignore-buildable", "--policy", "missing", "web"])]
+                      ("run", ["pull", "--ignore-buildable", "--policy", "missing", "--", "web"])]
 
 
 def test_recorded_digests_that_do_not_cover_the_release_are_refused(paths, monkeypatch) -> None:

@@ -51,7 +51,7 @@ class TestComposePull:
         compose_pull(Path("/projects/myapp"), project_name="myapp", services=["db", "cache"])
         cmd = mock_run.call_args[0][0]
         assert cmd[:2] == ["docker", "compose"]
-        assert cmd[cmd.index("pull"):] == ["pull", "--ignore-buildable", "db", "cache"]
+        assert cmd[cmd.index("pull"):] == ["pull", "--ignore-buildable", "--", "db", "cache"]
 
     def test_refuses_an_empty_service_list(self):
         with pytest.raises(ValueError, match="at least one service"):
@@ -73,7 +73,7 @@ class TestTagImage:
     def test_tags_image(self, mock_run):
         tag_image("sha256:abc123", "caddy:2-alpine")
         cmd = mock_run.call_args[0][0]
-        assert cmd == ["docker", "tag", "sha256:abc123", "caddy:2-alpine"]
+        assert cmd == ["docker", "tag", "--", "sha256:abc123", "caddy:2-alpine"]
 
 
 class TestContainerRunning:

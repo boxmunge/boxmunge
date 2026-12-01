@@ -63,7 +63,43 @@ TOLERATED = {
     "backups rw": {"volumes": ["./backups:/app/backups"]},
     "apparmor profile": {"security_opt": ["apparmor=runc"]},
     "writable cgroups": {"security_opt": ["writable-cgroups=true"]},
+    "syslog log driver": {"logging": {"driver": "syslog"}},
 }
+
+
+STANDING = {
+    "hostname on a routed service": {"services": {"web": {
+        "image": "nginx:1.27", "hostname": "other-web"}}},
+    "proxy network key": {"services": {"web": {"image": "nginx:1.27"}},
+                          "networks": {"boxmunge-proxy": {}}},
+    "public ipam": {"services": {"web": {"image": "nginx:1.27", "networks": ["inner"]}},
+                    "networks": {"inner": {"ipam": {"config": [{"subnet": "1.1.1.0/24"}]}}}},
+}
+
+
+@pytest.mark.parametrize("doc", STANDING.values(), ids=STANDING.keys())
+def test_a_rule_refused_at_every_start_says_how_to_fix_it(box, doc: dict) -> None:
+    """Not a change to the files: the alert names the fix, with no hint of
+    a container changing them."""
+    paths, project_dir, up, sent = box
+    (project_dir / "compose.yml").write_text(yaml.safe_dump(doc))
+    with pytest.raises(ComposeRefused, match="Fix compose.yml, then"):
+        _start(paths, record=True)
+    up.assert_not_called()
+    assert len(sent) == 1
+    assert "Fix compose.yml, then" in sent[0][1] and "tampered" not in sent[0][1]
+
+
+def test_an_installed_release_with_network_ipam_starts_alerted(box) -> None:
+    paths, project_dir, up, sent = box
+    (project_dir / "compose.yml").write_text(yaml.safe_dump({
+        "services": {"web": {"image": "nginx:1.27", "networks": ["inner"]}},
+        "networks": {"inner": {"ipam": {"config": [{"subnet": "10.77.0.0/24"}]}}}}))
+    _start(paths, record=True)
+    assert up.call_count == 1
+    assert len(sent) == 1 and "ipam" in sent[0][1]
+    with pytest.raises(ComposeSecurityError, match="ipam"):
+        validate_user_compose(project_dir / "compose.yml", paths, project_name=NAME)
 
 
 @pytest.mark.parametrize("svc", TOLERATED.values(), ids=TOLERATED.keys())
@@ -78,7 +114,7 @@ def test_installed_release_starts_logs_and_alerts_once(box, svc: dict) -> None:
     title, body = sent[0]
     assert "before its next deploy" in title
     assert "redeploy" in body
-    assert ("backups" in body) or ("security_opt" in body)
+    assert any(key in body for key in ("backups", "security_opt", "logging"))
     assert _log(paths).count("runs a compose file 0.12 refuses") == 3
 
 

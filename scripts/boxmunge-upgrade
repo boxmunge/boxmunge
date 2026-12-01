@@ -423,7 +423,8 @@ print("\x1f".join(words), message or "(no message given)", sep="\n")')" \
             exit 0
             ;;
         error)
-            die "Discovery error: $msg"
+            # The message is text the service sent: no control characters (escape sequences), at most 500.
+            die "Discovery error: $(printf '%s' "${msg:0:500}" | LC_ALL=C tr -d '\000-\010\013-\037\177')"
             ;;
         *)
             die "Unknown action from _discover-update: $action"

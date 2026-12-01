@@ -559,6 +559,21 @@
    ],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-compose-network-logging-refusals",
+   "scope": "project",
+   "when": "before",
+   "kind": "recommended",
+   "title": "Network addressing, log drivers, proxy-network names and '$' in file paths refused at deploy",
+   "change": "Deploy, stage, promote and validate now refuse: ipam, network driver_opts (but the MTU), ipv4_address, ipv6_address, link_local_ips; a logging driver but json-file, local or none, an unknown log option, max-size over 50m or max-file over 10; a service name not starting with a letter or digit; a routed service whose name or container names equal another routed service's alias (here or in staging); a backup.service compose lacks. An installed release with one keeps starting, with an ERROR and one alert.\nNames on the shared proxy network must be unique to one project, so these are refused at every start too: a top-level network keyed boxmunge-proxy, an unrouted service or an extra alias on it, hostname on a routed service. So are an ipam address outside 10/8, 172.16/12, 192.168/16 or fc00::/7, and a '$' in an include, extends, env_file, label_file or bind path. A backup.service that is not a service name fails its backups. Check these before upgrading.",
+   "verify": "'validate <project>' passes for each project, and no '<project>: compose.yml must be fixed before its next deploy' alert arrives after the upgrade (or, once one does, after the fixed release is deployed).",
+   "files": [
+    "compose.yml",
+    "manifest.yml"
+   ],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

@@ -33,6 +33,7 @@ from typing import Any, NamedTuple
 
 from boxmunge.bounded_run import OutputError, run_bounded
 from boxmunge.docker_run import docker_env
+from boxmunge.safe_text import line
 
 _LOGGER = logging.getLogger("boxmunge")
 
@@ -159,10 +160,11 @@ def _service_exec(project_dir: Path, project_name: str, service: str,
 
     `compose_file` names the compose file of the release the containers run
     when it is not the project dir's (during an open install); paths in it
-    still resolve against the project dir."""
+    still resolve against the project dir. `--` ends exec's options: the
+    service name comes from the manifest and is never read as one."""
     files = (["-f", "compose.yml"] if compose_file is None else
              ["--project-directory", str(project_dir), "-f", str(compose_file)])
-    return ["docker", "compose", *files, "-p", project_name, "exec", "-T", service]
+    return ["docker", "compose", *files, "-p", project_name, "exec", "-T", "--", service]
 
 
 def _stop(exec_into: list[str], pid_name: str, cwd: Path | None = None) -> Stop:
@@ -186,7 +188,7 @@ def _stop(exec_into: list[str], pid_name: str, cwd: Path | None = None) -> Stop:
         return Stop(None, f"docker could not be run ({e.strerror or type(e).__name__})")
     group, *rest = result.stdout.split() or [""]
     if result.returncode != 0 or not group.isdigit() or rest not in ([], ["unreaped"]):
-        return Stop(None, result.stderr.strip() or f"exit {result.returncode}")
+        return Stop(None, line(result.stderr, 300) or f"exit {result.returncode}")
     return Stop(group, None, unreaped=bool(rest))
 
 

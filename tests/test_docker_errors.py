@@ -87,4 +87,4 @@ def test_compose_pull_ignores_buildable_services():
     with patch("boxmunge.docker._run") as run:
         compose_pull(Path("/projects/myapp"), project_name="myapp", services=["db"])
     cmd = run.call_args[0][0]
-    assert cmd[cmd.index("pull"):] == ["pull", "--ignore-buildable", "db"]
+    assert cmd[cmd.index("pull"):] == ["pull", "--ignore-buildable", "--", "db"]

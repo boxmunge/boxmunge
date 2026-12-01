@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from boxmunge import docker_containers
+from boxmunge import data_helper, docker_containers
 from boxmunge.backup import BackupError
 from boxmunge import chown_hold
 from boxmunge.commands import backup_cmd, chown_snapshot, data_cmd
@@ -79,9 +79,21 @@ def test_a_bind_reached_through_a_link_is_refused(paths, monkeypatch, tmp_path) 
     project_dir, calls = _setup(paths, monkeypatch)
     (project_dir / "uploads").rmdir()
     (project_dir / "uploads").symlink_to(tmp_path)
+    monkeypatch.setattr(data_cmd, "chown_under", data_helper.chown_under)
+    monkeypatch.setattr(data_helper, "run_helper", lambda *a, **k: pytest.fail("mounted"))
     with pytest.raises(BindSourceError, match="symlink"):
         data_cmd.chown_locked(paths, "shop", "app", (10001, 10001))
     assert [c for c in calls if isinstance(c, tuple) and c[0] != "hold"] == []
+
+
+def test_a_bind_refused_by_the_walk_is_reported_without_a_traceback(
+        paths, monkeypatch, tmp_path, capsys) -> None:
+    project_dir, _calls = _setup(paths, monkeypatch)
+    (project_dir / "uploads").rmdir()
+    (project_dir / "uploads").symlink_to(tmp_path)
+    monkeypatch.setattr(data_cmd, "chown_under", data_helper.chown_under)
+    assert data_cmd.run_data_chown(paths, "shop", "app", "10001:10001") == 1
+    assert "symlink" in capsys.readouterr().err
 
 
 def test_a_service_without_data_is_refused(paths, monkeypatch, capsys) -> None:

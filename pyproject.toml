@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tui = ["textual>=0.50"]
+tui = ["textual>=2.0"]
 mcp = ["mcp>=2.3"]
 
 [project.scripts]

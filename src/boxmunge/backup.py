@@ -27,6 +27,7 @@ from boxmunge.fileutil import fsync_dir
 from boxmunge.fs_nofollow import (
     NotPlainFileError, chmod_nofollow, mkdir_p_deploy, open_regular_nofollow, unlink_nofollow,
 )
+from boxmunge.manifest_fields import backup_service_problem
 from boxmunge.paths import BoxPaths
 from boxmunge.system_container import (
     SystemContainerError, SystemTools, connect, platform_owner,
@@ -58,10 +59,16 @@ def resolve_backup_service(manifest: dict[str, Any]) -> str:
 
     The backup service is a *compose* service and may legitimately be a
     backend (e.g. ``db``) that is absent from the manifest's ``services``
-    block, so this does NOT cross-check it against ``services``.
+    block, so this does NOT cross-check it against ``services``. It must
+    be a compose service name, though (manifest_fields): it is passed to
+    `docker compose`, and a release deployed before that rule may hold
+    anything there.
     """
     backup_conf = manifest.get("backup", {}) or {}
     explicit = backup_conf.get("service")
+    problem = backup_service_problem(explicit)
+    if problem:
+        raise BackupError(problem)
     if explicit:
         return explicit
     services = manifest.get("services", {}) or {}
