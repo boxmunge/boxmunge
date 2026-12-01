@@ -24,7 +24,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from boxmunge.bind_sources import DIR, BindSourceError, source_kind
+from boxmunge.bind_sources import DIR, FILE, BindSourceError, source_kind
 from boxmunge.compose_images import built_image_name
 from boxmunge.docker import COMPOSE_PROJECT_LABEL, check_compose_project_name
 from boxmunge.docker_run import DockerError, run as _run
@@ -98,11 +98,12 @@ def empty_dir(label: str, path: Path) -> None:
     run_helper(label, ["-v", f"{path}:/x"], EMPTY_X)
 
 
-def _checked_source(root: Path, rel: Path) -> str:
+def _checked_source(root: Path, rel: Path, *, allow_file: bool = False) -> str:
     """The host path of `root`/`rel`, walked from `root` without following
     links, so it can be mounted: Docker follows links in a -v source as
     root. Raises BindSourceError for a link on the way, a missing component
-    or a source that is not a directory.
+    or a source that is not a directory (a regular file too, with
+    `allow_file`).
 
     The walk checks the path and Docker mounts it afterwards, so this is
     only as strong as the caller's guarantee that nothing writable can swap
@@ -113,8 +114,10 @@ def _checked_source(root: Path, rel: Path) -> str:
     staging_copy_owner works on stores no container has started on."""
     if rel.is_absolute() or not rel.parts or ".." in rel.parts or str(rel) == ".":
         raise ValueError(f"{rel} is not a path inside {root}")
-    if source_kind(root, rel.as_posix(), create=False) != DIR:
-        raise BindSourceError(f"{rel} under {root} is not a directory")
+    kind = source_kind(root, rel.as_posix(), create=False)
+    if kind != DIR and not (allow_file and kind == FILE):
+        raise BindSourceError(f"{rel} under {root} is not a directory"
+                              + (" or file" if allow_file else ""))
     return f"{root}/{rel.as_posix()}"
 
 
@@ -123,7 +126,11 @@ def empty_under(label: str, root: Path, rel: Path) -> None:
     write (the project directory) and `rel` a directory of data containers
     write. Only that directory is mounted, at /x, once checked to be
     reached without a link; a link inside it can lead only within it."""
-    run_helper(label, ["-v", f"{_checked_source(root, rel)}:/x"], EMPTY_X)
+    try:
+        source = _checked_source(root, rel)
+    except BindSourceError as e:
+        raise BindSourceError(f"{e}: only a directory can be emptied") from e
+    run_helper(label, ["-v", f"{source}:/x"], EMPTY_X)
 
 
 def _under(root: Path, rel: Path) -> str:
@@ -152,8 +159,9 @@ def mkdir_under(label: str, root: Path, rel: Path, ids: tuple[int, int] | None) 
 
 def chown_under(label: str, root: Path, rel: Path, ids: tuple[int, int]) -> None:
     """chown -R -h `root`/`rel` to `ids`, mounting only that directory (see
-    empty_under); links inside it are changed themselves, not followed."""
-    run_helper(label, ["-v", f"{_checked_source(root, rel)}:/x"],
+    empty_under); links inside it are changed themselves, not followed. A
+    single file bind is mounted as that file."""
+    run_helper(label, ["-v", f"{_checked_source(root, rel, allow_file=True)}:/x"],
                f"chown -R -h {ids[0]}:{ids[1]} /x")
 
 

@@ -110,9 +110,18 @@ def test_chown_under_mounts_only_the_tree_it_changes(monkeypatch, tmp_path) -> N
 def test_a_source_that_is_not_a_directory_is_refused(monkeypatch, tmp_path) -> None:
     docker = _Docker(monkeypatch)
     (tmp_path / "f").write_text("x")
-    with pytest.raises(BindSourceError, match="not a directory"):
+    with pytest.raises(BindSourceError, match="only a directory can be emptied"):
         data_helper.empty_under("x", tmp_path, Path("f"))
     assert docker.calls == []
+
+
+def test_chown_under_mounts_a_file_bind_as_that_file(monkeypatch, tmp_path) -> None:
+    docker = _Docker(monkeypatch)
+    (tmp_path / "conf").mkdir()
+    (tmp_path / "conf" / "app.toml").write_text("x")
+    data_helper.chown_under("x", tmp_path, Path("conf/app.toml"), (10001, 10001))
+    run = docker.calls[0]
+    assert run[run.index("-v") + 1] == f"{tmp_path}/conf/app.toml:/x"
 
 
 def test_chown_under_refuses_a_source_reached_through_a_link(monkeypatch, tmp_path) -> None:
