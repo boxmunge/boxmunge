@@ -301,4 +301,8 @@ def exploited_in_release(paths: BoxPaths, target: ReleaseTarget,
     judged). A scan that could not cover every image refuses a release but
     is no reason to stop one that is running, so it is the second list."""
     problems, header = _problems(paths, target, manifest)
-    return (problems, []) if header == EXPLOITED_HEADER else ([], problems)
+    if header == EXPLOITED_HEADER:
+        return problems, []
+    # Only a release that brings back what autofix patched: nothing to stop
+    # a running copy for.
+    return ([], []) if header is not None else ([], problems)

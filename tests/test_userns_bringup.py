@@ -96,7 +96,7 @@ def test_a_held_project_is_stopped_again_and_held_on_the_daemon_now_answering(
     j = Journal(FORWARD, "rebuilt", 1048576)
     bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
     assert [e for e in box if e[0] in ("hold", "stopped")] == [
-        ("hold", "held"), ("stopped", "held-app-1")]
+        ("stopped", "held-app-1"), ("hold", "held")]
 
 
 def test_a_held_project_whose_control_files_changed_is_still_stopped(
@@ -108,8 +108,31 @@ def test_a_held_project_whose_control_files_changed_is_still_stopped(
     results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
     assert results["held"].startswith("failed: compose.yml changed")
     assert [e for e in box if e[0] in ("hold", "stopped")] == [
-        ("hold", "held"), ("stopped", "held-app-1")]
+        ("stopped", "held-app-1"), ("hold", "held")]
     assert ("overlay", "held") not in box
+
+
+def test_a_held_project_is_stopped_even_when_holding_its_policies_fails(
+        paths, box, monkeypatch) -> None:
+    def broken(p, paths):
+        raise bu.QuarantineError("no record")
+    monkeypatch.setattr(bu, "hold_pause_policies", broken)
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert results["held"] == "failed: no record"
+    assert ("stopped", "held-app-1") in box
+
+
+def test_a_held_project_is_stopped_even_when_its_overlay_cannot_be_rendered(
+        paths, box, monkeypatch) -> None:
+    def broken(paths, manifest, component):
+        if manifest["project"] == "held":
+            raise bu.ComposeError("cannot render")
+    monkeypatch.setattr(bu, "prepare_compose_override", broken)
+    j = Journal(FORWARD, "rebuilt", 1048576)
+    results = bu.bring_up(paths, _inv(), j, lambda: None, component="userns-rollback")
+    assert results["held"] == "failed: cannot render"
+    assert ("stopped", "held-app-1") in box
 
 
 @pytest.mark.parametrize("record", ["project_paused_state", "project_quarantine_state"])

@@ -147,12 +147,12 @@ def _write_in_place(path: Path, text: str) -> None:
 def _apply_caddyfile(paths: BoxPaths, trust: CdnTrust | None) -> bool:
     """Put the managed region in the Caddyfile; True when it changed. Caddy
     refusing the result puts the old file back."""
-    old = paths.caddyfile.read_text(encoding="utf-8")
-    new = with_trust(old, trust)
-    if new == old:
-        return False
-    # One lock over the edit and the reload: no site write can slip between.
+    # One lock over the read, the edit and the reload: no site write can slip between.
     with caddy_config_lock(paths.state):
+        old = paths.caddyfile.read_text(encoding="utf-8")
+        new = with_trust(old, trust)
+        if new == old:
+            return False
         _write_in_place(paths.caddyfile, new)
         try:
             caddy_reload_locked(paths.caddy)
@@ -162,7 +162,7 @@ def _apply_caddyfile(paths: BoxPaths, trust: CdnTrust | None) -> bool:
                                 f"left as it was: {e}") from e
         except DockerError as e:
             print(f"  WARN: {e} The Caddyfile is changed; Caddy loads it when it starts.")
-    return True
+        return True
 
 
 def _apply_allowlist(trust: CdnTrust | None, path: Path) -> bool:

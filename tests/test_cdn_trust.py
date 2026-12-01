@@ -197,3 +197,15 @@ def test_crowdsec_reads_the_client_address_caddy_settled_on() -> None:
     from pathlib import Path
     script = (Path(__file__).resolve().parents[1] / "bootstrap" / "crowdsec-acquis.sh").read_text()
     assert 'meta: source_ip\n    expression: JsonExtract(evt.Line.Raw, "request.client_ip")' in script
+
+
+@pytest.mark.parametrize("rng", ["::ffff:0:0/96", "::ffff:0:0/95", "::/16", "::/0", "::/8"])
+def test_a_v6_range_covering_the_v4_mapped_addresses_is_refused(rng) -> None:
+    problem = cdn_problem({"trusted_proxies": [rng], "client_ip_header": "X-Client-IP"})
+    assert problem is not None and ("IPv4-mapped" in problem or "shorter than" in problem)
+
+
+def test_real_cdn_ranges_are_accepted() -> None:
+    ranges = ["173.245.48.0/20", "103.21.244.0/22", "104.16.0.0/13", "172.64.0.0/13",
+              "2400:cb00::/32", "2606:4700::/32", "2a06:98c0::/29", "2c0f:f248::/32"]
+    assert cdn_problem({"trusted_proxies": ranges, "client_ip_header": "CF-Connecting-IP"}) is None

@@ -2,7 +2,6 @@
 and the scan judges a running staging copy by its own images."""
 from __future__ import annotations
 
-
 import pytest
 
 from boxmunge.commands import security_staging
@@ -215,3 +214,20 @@ def test_holding_the_policies_of_a_project_with_no_quarantine_record_is_an_error
     from boxmunge.cve.quarantine import hold_restart_policies
     with pytest.raises(QuarantineError, match="no quarantine record"):
         hold_restart_policies("demo", box)
+
+
+def test_the_unjudged_alert_is_keyed_by_cause_not_by_changing_text(
+        box, monkeypatch, alerts) -> None:
+    _stage(box)
+    _judged(monkeypatch, ([], ["scan failed after 31s"]))
+    judge_staging(box, "demo")
+    _judged(monkeypatch, ([], ["scan failed after 47s"]))
+    judge_staging(box, "demo")
+    assert len(alerts) == 1
+
+
+def test_a_release_that_only_brings_back_a_patched_finding_is_not_unjudged(monkeypatch) -> None:
+    from boxmunge.commands import security_regression_guard as guard
+    monkeypatch.setattr(guard, "_problems",
+                        lambda *a: (["a patched finding"], "This release brings back x"))
+    assert guard.exploited_in_release(None, None, {}) == ([], [])

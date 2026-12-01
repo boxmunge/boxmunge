@@ -324,7 +324,8 @@ def caddy_reload(caddy_compose_dir: Path, lock_dir: Path, *, force: bool = False
 
 def caddy_reload_locked(caddy_compose_dir: Path, *, force: bool = False) -> None:
     """caddy_reload for a caller that already holds caddy_config_lock, which
-    must also cover whatever the caller wrote that this reload loads."""
+    must also cover whatever the caller wrote that this reload loads. Never
+    nest: the lock is not re-entrant, so caddy_reload from inside it hangs."""
     if not caddy_validate(caddy_compose_dir):
         if not container_running(_CADDY_CONTAINER):
             raise DockerError(

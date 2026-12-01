@@ -33,12 +33,13 @@ if TYPE_CHECKING:
 COMPONENT = "cve-scan"
 
 
-def _unjudged(paths: BoxPaths, project: str, why: str) -> None:
+def _unjudged(paths: BoxPaths, project: str, cause: str, why: str) -> None:
+    """``cause`` is the stable kind (the alert's dedup key); ``why`` the text."""
     message = (f"{project}'s staging copy could not be scanned, so boxmunge cannot show it "
                f"carries no known-exploited finding: {why}. It was left up; unstage "
                f"{project} if it is not needed.")
     print(f"  WARN: {message}", file=sys.stderr)
-    alert_once(paths, project, "staging-scan", {"why": why},
+    alert_once(paths, project, "staging-scan", {"cause": cause},
                title=f"{project}: staging could not be scanned", message=message,
                component=COMPONENT, priority=0)
 
@@ -57,10 +58,10 @@ def judge_staging(paths: BoxPaths, project: str) -> None:
     except (ManifestError, SlotError, StateError, OSError, DockerError) as e:
         log_error(COMPONENT, f"{project}'s staging copy could not be scanned: {e}", paths,
                   project=project)
-        _unjudged(paths, project, str(e))
+        _unjudged(paths, project, type(e).__name__, str(e))
         return
     if unjudged:
-        _unjudged(paths, project, " ".join(unjudged))
+        _unjudged(paths, project, "scan-incomplete", " ".join(unjudged))
         return
     clear_alert(paths, project, "staging-scan")
     if not lines:
