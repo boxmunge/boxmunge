@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from boxmunge.git_slot import SUBMODULE_WARN, GitRefError, materialise
+from boxmunge.git_slot import SUBMODULE_WARN, GitRefError, checkout_detached, materialise
 from tests.git_helpers import commit, git, origin_with
 
 
@@ -55,6 +55,19 @@ def test_materialise_checks_out_the_sha_in_an_independent_clone(project, tmp_pat
     assert not (release / "repo" / ".git" / "objects" / "info" / "alternates").exists()
     assert not (release / "repo" / ".git" / "hooks").exists()
     assert (release / "repo" / "secret").read_text() == "s"           # export-ignore present
+
+
+def test_checkout_detached_discards_local_edits_to_tracked_files(project) -> None:
+    pdir, work = project
+    repo = pdir / "repo"
+    target = _push(pdir, work, {"compose.yml": "services: {web: {image: nginx}}\n"})
+    (repo / "secret").write_text("edited locally")       # not changed by the target
+    (repo / "compose.yml").write_text("edited locally")  # changed by the target
+    checkout_detached(repo, target)
+    assert git("rev-parse", "HEAD", cwd=repo) == target
+    assert (repo / "secret").read_text() == "s"
+    assert (repo / "compose.yml").read_text() == "services: {web: {image: nginx}}\n"
+    assert git("status", "--porcelain", cwd=repo) == ""
 
 
 def test_project_entries_copied_and_links_made_relative(project, tmp_path) -> None:

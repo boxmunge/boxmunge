@@ -226,7 +226,7 @@ def _require_full_sha(sha: str, what: str) -> None:
 def checkout_detached(repo: Path, sha: str) -> None:
     """Check out `sha` with HEAD detached; the repository's hooks never run."""
     _require_full_sha(sha, "check out")
-    result = _git(["checkout", "-q", "--detach", "--no-recurse-submodules",
+    result = _git(["checkout", "-q", "-f", "--detach", "--no-recurse-submodules",
                    "--end-of-options", sha], repo,
                   timeout=GIT_TIMEOUT)
     if result.returncode != 0:
