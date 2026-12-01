@@ -149,14 +149,15 @@ def test_reception_reads_the_archive_once_and_only_forward(tmp_path, paths, monk
     the start again."""
     opened: list[str] = []
     backward: list[tuple[int, int]] = []
-    real_open, real_seek = gzip.open, bundle._LimitedStream.seek
+    real_open, real_seek = bundle.open_regular_nofollow, bundle._LimitedStream.seek
 
     def seek(self, offset: int, whence: int = 0) -> int:
         if whence != 0 or offset < self.tell():
             backward.append((self.tell(), offset))
         return real_seek(self, offset, whence)
 
-    monkeypatch.setattr(bundle.gzip, "open", lambda *a, **k: opened.append("x") or real_open(*a, **k))
+    monkeypatch.setattr(bundle, "open_regular_nofollow",
+                        lambda *a, **k: opened.append("x") or real_open(*a, **k))
     monkeypatch.setattr(bundle._LimitedStream, "seek", seek)
     monkeypatch.setattr(tarfile, "is_tarfile", lambda *_a: pytest.fail("a second open"))
     monkeypatch.setattr(tarfile.TarFile, "getmembers", lambda *_a: pytest.fail("unbounded read"))

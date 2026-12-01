@@ -13,7 +13,7 @@ import sys
 from boxmunge import docker_containers
 from boxmunge.commands.project_delete_cmd import remove_project_state
 from boxmunge.docker import DockerError
-from boxmunge.fs_nofollow import running_as_root
+from boxmunge.fs_walk import running_as_root
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lifecycle import migration_refusal
 from boxmunge.log import log_operation

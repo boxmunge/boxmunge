@@ -12,6 +12,7 @@ import io
 import json
 import os
 import pwd
+import stat
 import tarfile
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
@@ -21,7 +22,10 @@ from typing import BinaryIO
 
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_tree import mkdir_nofollow
-from boxmunge.fs_nofollow import mkdir_p_deploy, open_regular_nofollow, unlink_nofollow
+from boxmunge.fs_nofollow import (
+    READ_LIMIT_BYTES, NotPlainFileError, mkdir_p_deploy, open_regular_nofollow,
+    unlink_nofollow,
+)
 from boxmunge.git_layout import LINKED_FILES, links_into_repo
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
@@ -67,7 +71,10 @@ def _git_link(path: Path) -> bool:
 
 
 def _stash_set(paths: BoxPaths) -> list[tuple[Path, str]]:
-    """(path, arcname) of every file to stash, all regular files.
+    """(path, arcname) of every file to stash, all regular files: root's
+    config/ files first, then the deploy-writable ones (state/deploy,
+    projects/), each kept under its own arcname prefix (config/ is restored
+    root-owned, the rest deploy's). Only names: _add opens each.
 
     Raises StashError, before anything is written, naming every other
     symlink: a stash holds only file contents, so a rollback could not put
@@ -145,21 +152,25 @@ def create_stash(paths: BoxPaths) -> CreatedStash:
             f"remove it as root (sudo rm -- '{archive_path}'), then retry. "
             f"Nothing has been changed.") from None
     raw = os.fdopen(fd, "w+b")
-    with raw:
-        os.fchmod(raw.fileno(), 0o600)
-        with tarfile.open(fileobj=raw, mode="w:gz") as tar:
-            for path, arcname in members:
-                tar.add(path, arcname=arcname)
+    try:
+        with raw:
+            os.fchmod(raw.fileno(), 0o600)
+            with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+                for path, arcname in members:
+                    _add(tar, path, arcname)
 
-            # Schema-version marker — must be last so partial archives lack it
-            # and are refused by restore_stash.
-            meta_bytes = json.dumps(_meta_payload(paths), indent=2).encode()
-            meta_info = tarfile.TarInfo(name=META_FILENAME)
-            meta_info.size = len(meta_bytes)
-            tar.addfile(meta_info, io.BytesIO(meta_bytes))
-        raw.seek(0)
-        digest = hashlib.file_digest(raw, "sha256")
-        size = raw.tell()
+                # Schema-version marker — must be last so partial archives lack it
+                # and are refused by restore_stash.
+                meta_bytes = json.dumps(_meta_payload(paths), indent=2).encode()
+                meta_info = tarfile.TarInfo(name=META_FILENAME)
+                meta_info.size = len(meta_bytes)
+                tar.addfile(meta_info, io.BytesIO(meta_bytes))
+            raw.seek(0)
+            digest = hashlib.file_digest(raw, "sha256")
+            size = raw.tell()
+    except BaseException:
+        unlink_nofollow(archive_path, missing_ok=True)   # a partial archive is no stash
+        raise
 
     log_operation(
         "stash",
@@ -168,6 +179,34 @@ def create_stash(paths: BoxPaths) -> CreatedStash:
         detail={"format_version": STASH_FORMAT_VERSION},
     )
     return CreatedStash(archive_path, size, digest.hexdigest())
+
+
+def _add(tar: tarfile.TarFile, path: Path, arcname: str) -> None:
+    """Add one input from a single no-follow, non-blocking open of a plain
+    regular file (its directory reached by open_dir_path): a link, FIFO or
+    hard link swapped in since _stash_set, or a link for a directory on the
+    way, is refused. Metadata comes from that descriptor and the bytes from
+    it, bounded by READ_LIMIT_BYTES; a file past that, or one whose size
+    changes while it is read, fails the stash loudly. Raises StashError."""
+    try:
+        fd = open_regular_nofollow(path, os.O_RDONLY)
+    except (NotPlainFileError, OSError) as e:
+        raise StashError(f"Cannot stash {path}: {e}. Nothing has been changed.") from e
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if st.st_size > READ_LIMIT_BYTES:
+            raise StashError(f"Cannot stash {path}: it is {st.st_size} bytes, over the "
+                             f"{READ_LIMIT_BYTES}-byte limit for a stashed file. Nothing "
+                             f"has been changed.")
+        data = f.read(READ_LIMIT_BYTES + 1)
+    if len(data) != st.st_size:
+        raise StashError(f"Cannot stash {path}: its size changed while it was read "
+                         f"({st.st_size} bytes, then {len(data)}). Retry once nothing is "
+                         f"writing it. Nothing has been changed.")
+    info = tarfile.TarInfo(arcname)
+    info.size, info.mtime, info.mode = st.st_size, int(st.st_mtime), stat.S_IMODE(st.st_mode)
+    info.uid, info.gid = st.st_uid, st.st_gid
+    tar.addfile(info, io.BytesIO(data))
 
 
 def list_stashes(paths: BoxPaths) -> list[Path]:

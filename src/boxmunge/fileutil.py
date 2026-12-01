@@ -56,9 +56,8 @@ import time
 from typing import TYPE_CHECKING, Callable, Iterator
 
 from boxmunge.lock_holder import lock_holder
-from boxmunge.fs_nofollow import (
-    fchown_deploy, open_dir_path, open_regular_nofollow, parent_and_name,
-)
+from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_walk import fchown_deploy, open_dir_path, parent_and_name
 from boxmunge.fs_tree import (
     beneath, lstat_beneath, open_dir_beneath_nofollow, rmtree_beneath,
 )
@@ -153,7 +152,7 @@ def atomic_write_bytes(
     """Write bytes to path atomically and durably via temp file + rename.
 
     Creates parent directories if needed (as mkdir_p_deploy does). The
-    directory is opened once, by fs_nofollow.open_dir_path, so a link
+    directory is opened once, by fs_walk.open_dir_path, so a link
     swapped in for any directory on the way (state/health, say) is refused
     rather than followed, and the temp, its rename and the sync all happen
     relative to that descriptor. Mode and ownership (``owner``, or deploy

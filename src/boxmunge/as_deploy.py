@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from boxmunge.fs_nofollow import running_as_root
+from boxmunge.fs_walk import running_as_root
 
 # Variables the shell passes on to the commands it runs. Anything else an SSH
 # client got through (BASH_ENV, ENV, PYTHONPATH...) could run code in one of

@@ -7,7 +7,7 @@ process's open and its flock, so a second process opening the name locks a
 different inode and both proceed. Two kinds of lock live here:
 
 - Shared locks (`LockFile`), taken by root and by the deploy user. The
-  directory is opened by fs_nofollow.open_dir_path (no link deploy planted
+  directory is opened by fs_walk.open_dir_path (no link deploy planted
   on the way is followed), the file beneath it without following a link,
   and after every flock the name must still be the file locked; if not, the
   file is opened again and locked again, a few times, then the take fails
@@ -27,7 +27,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from boxmunge.fs_nofollow import fchown_deploy, open_dir_path, open_regular_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_walk import fchown_deploy, open_dir_path
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -137,17 +138,20 @@ def _root_lock_dir(paths: BoxPaths) -> int:
     """upgrade-root/, made 0700 if missing, refused unless this user's and
     closed to every other user."""
     where = paths.upgrade_root
+    parent = open_dir_path(where.parent)
     try:
-        os.mkdir(where, 0o700)
-    except FileExistsError:
-        pass
-    try:
-        fd = os.open(where, _DIR_FLAGS)
+        try:
+            os.mkdir(where.name, 0o700, dir_fd=parent)
+        except FileExistsError:
+            pass
+        fd = os.open(where.name, _DIR_FLAGS, dir_fd=parent)
     except OSError as e:
         raise RootLockDirError(e.errno, f"{where} cannot be opened as a directory "
                                f"({e.strerror}); refusing to keep root-only locks there. "
                                f"Remove it if it is a link, then run the command "
                                f"again") from e
+    finally:
+        os.close(parent)
     st = os.fstat(fd)
     if st.st_uid != os.geteuid() or st.st_mode & 0o077:
         os.close(fd)

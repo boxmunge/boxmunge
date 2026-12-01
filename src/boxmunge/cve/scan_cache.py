@@ -36,7 +36,8 @@ from boxmunge.cve.scanner import (
     AttackVector, Finding, PkgClass, ScanResult, Severity, VulnStatus,
 )
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import open_dir_path, read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_walk import open_dir_path
 from boxmunge.log import log_operation, log_warning
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError

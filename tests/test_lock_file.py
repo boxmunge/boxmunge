@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from boxmunge import fs_nofollow
+from boxmunge import fs_walk
 from boxmunge.fileutil import exclusive_lock, project_lock
 from boxmunge.lock_file import SWAP_RETRIES, LockFile, LockSwappedError
 from boxmunge.paths import BoxPaths
@@ -89,7 +89,7 @@ def test_a_project_lock_swapped_every_time_runs_nothing(tmp_path) -> None:
 def test_a_linked_lock_directory_is_refused_as_root(tmp_path, monkeypatch) -> None:
     """state/secrets-locks swapped for a link: root's open is refused and
     makes no lock file (nor any directory) where the link points."""
-    monkeypatch.setattr(fs_nofollow, "_trusted_dir",
+    monkeypatch.setattr(fs_walk, "_trusted_dir",
                         lambda st: st.st_uid == 0 and not st.st_mode & 0o022)
     paths = BoxPaths(root=tmp_path / "bm")
     paths.state.mkdir(parents=True)

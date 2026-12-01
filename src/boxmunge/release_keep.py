@@ -18,9 +18,12 @@ from boxmunge.fileutil import (
     atomic_write_text, discard_dir, durable_rename, durable_rename_dir, durable_unlink, fsync_dir, sync_tree,
 )
 from boxmunge.fs_nofollow import (
-    chown_tree_deploy, mkdir_p_deploy, read_text_nofollow, unlink_nofollow,
+    chown_open_tree_deploy, mkdir_p_deploy, read_text_nofollow, unlink_nofollow,
 )
-from boxmunge.release import _copy_entry, _ensure_record, live_code_entries, previous_meta_text
+from boxmunge.fs_walk import open_dir_path
+from boxmunge.release import (
+    _ensure_record, copy_entry_into, live_code_entries, previous_meta_text,
+)
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -57,9 +60,15 @@ def keep_previous_release_txn(paths: BoxPaths, project: str, txn: InstallTxn,
     project_dir = paths.project_dir(project)
     discard_dir(building)
     mkdir_p_deploy(building)
-    for entry in live_code_entries(project_dir, release_tree):
-        _copy_entry(entry, building / entry.name)
-    chown_tree_deploy(building)  # deploy discards or reinstates it later
+    # One descriptor for the copy and the chown: .releases swapped for a
+    # link meanwhile leads nowhere.
+    dest = open_dir_path(building)
+    try:
+        for entry in live_code_entries(project_dir, release_tree):
+            copy_entry_into(entry, dest)
+        chown_open_tree_deploy(dest, str(building))  # deploy discards or reinstates it later
+    finally:
+        os.close(dest)
     copies = _ensure_record(project_dir, release_tree,
                             set_aside_announcer(paths, project, "deploy"))
     with naming_set_aside(copies):

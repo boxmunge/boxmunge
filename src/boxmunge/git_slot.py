@@ -28,8 +28,9 @@ from typing import Any
 from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.as_deploy import NoDeployUser, deploy_account, run_as_deploy
 from boxmunge.fs_nofollow import (
-    chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy, running_as_root,
+    chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy,
 )
+from boxmunge.fs_walk import open_dir_path, running_as_root
 
 GIT_TIMEOUT = 300
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
@@ -409,9 +410,9 @@ def copy_project_entries(project_dir: Path, release: Path) -> None:
     from boxmunge.release import project_data_dirs
     state = project_data_dirs(project_dir, with_staged=False).box_state()
     repo = os.path.normpath(project_dir / "repo")
-    src = os.open(project_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    src = open_dir_path(project_dir)
     try:
-        dest = os.open(release, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        dest = open_dir_path(release)
         try:
             for name in sorted(os.listdir(src)):
                 if name in state or name.endswith(STAGING_SUFFIX):

@@ -24,10 +24,9 @@ import stat
 from pathlib import Path
 
 from boxmunge.data_dirs import ReleaseStateError
-from boxmunge.fs_nofollow import (
-    chown_open_tree_deploy, clear_dir_nofollow, copy_entry_nofollow, open_dir_beneath,
-    open_writable_dir,
-)
+from boxmunge.fs_nofollow import chown_open_tree_deploy, copy_entry_nofollow, open_writable_dir
+from boxmunge.fs_tree import clear_dir_nofollow
+from boxmunge.fs_walk import descend, open_dir_path
 
 SCRIPTS = "boxmunge-scripts"
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -77,38 +76,41 @@ def install_commit_scripts(tree: Path) -> None:
     links = script_links(src_path)
     if links:
         raise ReleaseStateError(links_refusal(links, "the checked-out commit"))
-    src = open_dir_beneath(tree, ["repo", SCRIPTS])
+    # One descriptor of the tree for both sides: an ancestor swapped for a
+    # link meanwhile (.releases, say) redirects neither.
+    top = open_dir_path(tree)
     try:
-        dest = _open_dest(tree)
+        src = descend(top, ["repo", SCRIPTS], tree)
         try:
-            clear_dir_nofollow(dest)
-            _copy_tree(src, dest, SCRIPTS)
-            chown_open_tree_deploy(dest, str(tree / SCRIPTS))
+            dest = _open_dest(top, tree)
+            try:
+                clear_dir_nofollow(dest, tree / SCRIPTS)
+                _copy_tree(src, dest, SCRIPTS)
+                chown_open_tree_deploy(dest, str(tree / SCRIPTS))
+            finally:
+                os.close(dest)
         finally:
-            os.close(dest)
+            os.close(src)
     finally:
-        os.close(src)
+        os.close(top)
 
 
-def _open_dest(tree: Path) -> int:
+def _open_dest(top: int, tree: Path) -> int:
     """``tree/boxmunge-scripts`` opened as a directory: the existing one
     (never replaced, so its inode stays, unless it is an empty one this
     user cannot write: fs_nofollow.open_writable_dir), or a new one where
-    nothing or a non-directory (a link, a file) was."""
-    top = os.open(tree, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    nothing or a non-directory (a link, a file) was. ``top`` is the open
+    ``tree``."""
     try:
-        try:
-            return open_writable_dir(top, SCRIPTS, tree / SCRIPTS, tree.name)
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            if e.errno not in (errno.ELOOP, errno.ENOTDIR):
-                raise
-            os.unlink(SCRIPTS, dir_fd=top)  # a link or a file at the name
-        os.mkdir(SCRIPTS, 0o755, dir_fd=top)
-        return os.open(SCRIPTS, _DIR_FLAGS, dir_fd=top)
-    finally:
-        os.close(top)
+        return open_writable_dir(top, SCRIPTS, tree / SCRIPTS, tree.name)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        if e.errno not in (errno.ELOOP, errno.ENOTDIR):
+            raise
+        os.unlink(SCRIPTS, dir_fd=top)  # a link or a file at the name
+    os.mkdir(SCRIPTS, 0o755, dir_fd=top)
+    return os.open(SCRIPTS, _DIR_FLAGS, dir_fd=top)
 
 
 def _copy_tree(src: int, dest: int, label: str) -> None:

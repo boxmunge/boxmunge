@@ -29,7 +29,8 @@ from boxmunge import compose_mounts
 from boxmunge.compose_mounts import bind_entries
 from boxmunge.compose_own_files import CONTROL_DIRS, CONTROL_ENTRIES
 from boxmunge.fileutil import atomic_write_text
-from boxmunge.fs_nofollow import open_dir_beneath, open_regular_nofollow, read_text_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow, read_text_nofollow
+from boxmunge.fs_walk import open_dir_beneath, open_dir_path
 
 DIR = "dir"
 FILE = "file"
@@ -97,7 +98,7 @@ def source_kind(project_dir: Path, rel: str, *, create: bool) -> str:
     if rel == ".":
         return DIR
     parts = rel.split("/")
-    fd = os.open(project_dir, os.O_RDONLY | os.O_DIRECTORY)
+    fd = open_dir_path(project_dir)
     try:
         for i, part in enumerate(parts):
             shown = "/".join(parts[:i + 1])

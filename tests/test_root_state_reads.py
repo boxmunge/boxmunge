@@ -31,7 +31,7 @@ from unittest.mock import patch
 import pytest
 
 from boxmunge import (
-    bind_mounts, bind_sources, compose_up_steps, data_dirs, fs_nofollow, image_pins,
+    bind_mounts, bind_sources, compose_up_steps, data_dirs, fs_nofollow, fs_walk, image_pins,
     overlay_users, pause, release, release_txn, run_as, staged_release,
     upgrade_state, user_drift,
 )
@@ -625,7 +625,7 @@ def test_a_refused_start_is_recorded_over_a_link(paths, tmp_path) -> None:
 
 @pytest.fixture
 def as_root(monkeypatch) -> None:
-    monkeypatch.setattr(fs_nofollow, "_trusted_dir",
+    monkeypatch.setattr(fs_walk, "_trusted_dir",
                         lambda st: st.st_uid == 0 and not st.st_mode & 0o022)
 
 

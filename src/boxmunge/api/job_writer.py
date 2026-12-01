@@ -47,7 +47,8 @@ from boxmunge.api.timefmt import format_utc
 from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.crashpoint import crash_point
 from boxmunge.fileutil import durable_link, durable_unlink, exclusive_lock, fsync_dir
-from boxmunge.fs_nofollow import fchown_deploy, mkdir_p_deploy, open_dir_beneath, unlink_nofollow
+from boxmunge.fs_nofollow import mkdir_p_deploy, unlink_nofollow
+from boxmunge.fs_walk import fchown_deploy, open_dir_beneath
 from boxmunge.log import log_error
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError

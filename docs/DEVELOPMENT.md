@@ -137,29 +137,56 @@ those names from timers (health, scan, auto-update), so every such read goes thr
 `read_text_nofollow_or_none`, `read_text_nofollow` and `read_bytes_nofollow` open without following
 a link, never wait on a FIFO, and refuse a file past their cap. `deploy` can also swap a link in for
 a *directory* on the way (`state/health`, `projects/<p>`), so every by-path helper reaches the
-file's directory through `fs_nofollow.open_dir_path`: it walks from `/` and follows a link only
-where it sits in a directory that only root (or the caller's own user) can change, so to root a link
-anywhere under a `deploy`-writable directory is refused. The same holds for root's writes and
-removals: `fileutil.atomic_write_bytes` (and `atomic_write_text`, `state.write_state`),
-`fs_nofollow.mkdir_p_deploy` and `fs_nofollow.unlink_nofollow` act relative to that directory's
-descriptor, never by path. Removing, renaming and syncing do too: `fs_tree` (`rmtree_nofollow`,
-`remove_nofollow`, `rmdir_nofollow`, `rename_nofollow`) and the `fileutil` helpers built on it
+file's directory through `fs_walk.open_dir_path`. It walks from `/` one component at a time, each
+opened `O_NOFOLLOW`, and follows a link only where it sits in a directory that only root (or the
+caller's own user) can change; it then walks the link's *target* the same way (an absolute target
+from `/`, a relative one from the link's directory), so every component of the target is held to
+the same rule. To root, a link anywhere under a `deploy`-writable directory is refused, whether it
+is on the path or on a trusted link's target. A target with `..` is refused, as is a chain of more
+than 40 links, and a link at `/opt/boxmunge/state` or `/opt/boxmunge/projects` at all
+(`fs_walk.NO_LINK_TREES`: the upgrade shim opens `state` no-follow, so Python agrees; bind-mount
+instead, and the `box.linked_tree` readiness rule blocks an upgrade of a box with such a link).
+Every directory descriptor root acts beneath comes from that walk (`open_dir_path`,
+`parent_and_name`, `open_dir_beneath`, or `descend` below a descriptor already held); none is
+opened by path. An operation with several steps (copy then chown, check then clear) keeps one
+descriptor for all of them. Directories root makes for deploy (`open_dir_path(create=True)`,
+`mkdir_p_deploy`) are published by rename: made under a private name, checked to be root's own
+and empty through a descriptor, given to deploy, then renamed into place without replacing anything
+(`fs_walk.rename_noreplace`: `renameat2(RENAME_NOREPLACE)` on Linux). An honest concurrent maker
+of the same name wins, and the loser opens the winner; nothing swapped in is ever handed over.
+The same holds for root's writes and removals: `fileutil.atomic_write_bytes` (and
+`atomic_write_text`, `state.write_state`), `fs_nofollow.mkdir_p_deploy` and
+`fs_nofollow.unlink_nofollow` act relative to that directory's descriptor, never by path.
+Removing, renaming and syncing do too: `fs_tree` (`rmtree_nofollow`, `remove_nofollow`,
+`rmdir_nofollow`, `rename_nofollow`, `clear_dir_nofollow`) and the `fileutil` helpers built on it
 (`durable_rename`, `durable_link`, `durable_unlink`, `durable_rename_dir`, `discard_dir`,
-`sync_tree`, `fsync_dir`), and `fs_nofollow.chmod_nofollow`. Making names does too:
-`fs_tree.mkdir_nofollow`, `link_nofollow`, `symlink_nofollow`, `copytree_nofollow`, and
-`mkstemp_beneath`, `working_in` (for a library that only takes a path, such as tarfile's
-`extractall`), `rename_nofollow` in place of `shutil.move` (which falls back to a copy that follows a link at the
-destination when the move crosses filesystems; a rename across them fails instead).
-Scratch that root writes and then hands to another tool (the isolation check's compose files) is
-root-private: `tempfile` with no `dir=`, never a directory `deploy` can rename.
-`tests/test_root_removal_inventory.py` counts every removal or rename by path left in `src/`
-(`Path.unlink`, `os.rename`, `shutil.rmtree` and the like, without a `dir_fd`), and every way to
-make or write a name by path (copy, move, link, symlink, mkdir, `write_text`/`write_bytes`, an
-`open` with a write mode or write flags, `tempfile` given `dir=`, chmod/chown/utime/truncate,
-mkfifo/mknod, a tar or zip extract), against two allowlists that say, per module, why each is
-safe; a new one fails until it is converted or justified there. `fs_tree`'s rmtree needs Python
-3.12 or later and refuses to run on 3.11, whose rmtree can block on a FIFO swapped in for a
-subdirectory. Only "nothing at the name" reads as
+`sync_tree`, `fsync_dir`). `fs_tree`'s remover is boxmunge's own, on every Python: each directory
+is opened `O_DIRECTORY|O_NOFOLLOW|O_NONBLOCK` beneath its parent's descriptor and checked by
+`fstat`, entries are `unlinkat`ed, and the depth is bounded (`MAX_DEPTH`). `fs_nofollow.chmod_nofollow`
+changes only a directory or a regular file with no other hard link, checked and changed through one
+`O_PATH` descriptor on Linux (root refuses elsewhere); `chown_tree_deploy` reaches its top through
+the walk and re-owns no link and no file with another link. Making names does too:
+`fs_tree.mkdir_nofollow`, `link_nofollow`, `symlink_nofollow`, `copytree_nofollow` (every entry
+made `O_EXCL|O_NOFOLLOW` beneath a descriptor), and `mkstemp_beneath`, `rename_nofollow` in place
+of `shutil.move` (which falls back to a copy that follows a link at the destination when the move
+crosses filesystems; a rename across them fails instead). A library that only takes a path writes
+into root-private scratch, never into a directory `deploy` can write: a bundle is extracted into
+`tempfile.mkdtemp()` (0700, no `dir=`) and installed from there with `copytree_nofollow`. Scratch
+that root writes and then hands to another tool (the isolation check's compose files) is
+root-private the same way. Inputs are read the same way: an archive (a bundle, a stash's live
+files) is opened once with `open_regular_nofollow` and its stream handed to `gzip`/`tarfile`
+(`GzipFile(fileobj=)`, `addfile` from the held descriptor, bounded by `READ_LIMIT_BYTES`), never
+by giving the library a path.
+`tests/test_root_removal_inventory.py` scans `src/` (the `fs_*` helpers included) for four kinds
+of by-path call: removals and renames (`Path.unlink`, `os.rename`, `shutil.rmtree` and the like;
+a call counts as beneath a descriptor only with `dir_fd`, or both `src_dir_fd` and `dst_dir_fd`
+where it takes two paths); every way to make or write a name (copy, move, link, symlink, mkdir,
+`write_text`/`write_bytes`, an `open` with a write mode or write flags, `tempfile` given `dir=`,
+chmod/chown/utime/truncate, mkfifo/mknod, a tar or zip extract); directory anchors (`os.open`
+with `O_DIRECTORY` or `O_PATH` and no `dir_fd`); and archive inputs (`gzip.open`,
+`tarfile.open`, `zipfile.ZipFile` and the like given a path, and `tar.add`). Each has an
+allowlist that names the call sites (`module:function`), their count and why each is safe; a new
+one fails until it is converted or justified there. Only "nothing at the name" reads as
 no record: use `read_text_nofollow_or_none` for that, never `Path.exists()`, which follows a link.
 Most JSON state is read through `state.read_state`, which wraps the helper; its callers aren't
 listed.
@@ -256,7 +283,8 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `compose_images.py` | `read_dockerfile` |
 | `fileutil.py` | `durable_rename`, `_sync_entry` |
 | `log_rotation.py` | `first_entry_day`, `_archive` |
-| `stash.py` | `_open_archive` |
+| `bundle.py` | `_open_archive` |
+| `stash.py` | `_open_archive`, `_add` |
 | `commands/log_cmd.py` | `parse_log_file` |
 | `commands/stage_cmd.py` | `_sha256` |
 | `commands/upgrade_offline.py` | `_read` |
@@ -285,7 +313,7 @@ added again under the same name reuses them.
 There are two kinds, and every new lock is one of them:
 
 - **Shared** (root and `deploy` both take it): `lock_file.LockFile`, or `fileutil.exclusive_lock`
-  and `shared_lock` around it. The directory is reached by `fs_nofollow.open_dir_path`, so a link
+  and `shared_lock` around it. The directory is reached by `fs_walk.open_dir_path`, so a link
   `deploy` swapped in for any directory on the way is refused, not followed; the file is opened
   beneath it without following a link (mode 0660, group `deploy`). After every `flock` the name
   must still be the file locked: if `deploy` replaced or removed it between the open and the lock,

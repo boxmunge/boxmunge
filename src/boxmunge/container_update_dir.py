@@ -17,9 +17,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from boxmunge import fs_nofollow
-from boxmunge.fs_nofollow import (
-    atomic_write_beneath, mkdir_p_deploy, open_dir_beneath, read_text_nofollow,
-)
+from boxmunge.fs_nofollow import atomic_write_beneath, mkdir_p_deploy, read_text_nofollow
+from boxmunge.fs_walk import open_dir_beneath
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths

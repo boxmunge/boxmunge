@@ -4,6 +4,7 @@ with one warning 48 hours before (cve.fix_grace)."""
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -221,7 +222,8 @@ def test_first_write_leaves_the_directory_deploy_owned(paths: BoxPaths) -> None:
     """Root writing first must not leave state/cve/fix_grace root-owned."""
     from unittest.mock import patch
     chowned: list[str] = []
-    with patch("boxmunge.fs_nofollow.fchown_deploy",
-               side_effect=lambda fd, what: chowned.append(what)):
+    with patch("boxmunge.fs_walk.fchown_deploy",
+               side_effect=lambda fd, what: chowned.append(what)), \
+            patch("boxmunge.fs_walk._deploy_owner", return_value=(os.getuid(), os.getgid())):
         _run(paths, T0, _fixable())
     assert str(paths.project_fix_grace(P).parent) in chowned

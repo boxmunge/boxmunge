@@ -1,27 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
 """Removing, renaming and syncing names in directories deploy can write.
 
-Every call reaches the name's directory by fs_nofollow.open_dir_path (no
+Every call reaches the name's directory by fs_walk.open_dir_path (no
 link deploy swapped in for a directory on the way is followed) and acts
-relative to that descriptor: unlinkat, renameat, a descriptor-relative
-rmtree that never follows a link (shutil's, which Python implements with
-directory descriptors where the platform allows; refused elsewhere). A
-link at the name itself is removed or renamed, never followed.
+relative to that descriptor: unlinkat, renameat, and our own recursive
+remover, which opens each directory beneath its parent's descriptor with
+O_NOFOLLOW|O_NONBLOCK and so never follows a link nor blocks on a FIFO
+swapped in mid-removal. A link at the name itself is removed or renamed,
+never followed.
 """
 from __future__ import annotations
 
 import errno
 import os
-import shutil
 import stat
-import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from boxmunge.fs_nofollow import copy_entry_nofollow, open_dir_path, parent_and_name
+from boxmunge.fs_nofollow import copy_entry_nofollow
+from boxmunge.fs_walk import _DIR_FLAGS, open_dir_path, parent_and_name
 
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# Deeper than any project tree, and well inside Python's recursion limit:
+# a deeper one is refused, not removed by halves.
+MAX_DEPTH = 256
 
 
 @contextmanager
@@ -50,22 +52,57 @@ def rmtree_beneath(dir_fd: int, name: str, path: Path) -> None:
     """Remove the directory ``name`` in ``dir_fd`` and everything in it,
     through directory descriptors only (no link in the tree is followed).
     A link or a file at the name is refused: it is not the directory."""
-    if sys.version_info < (3, 12):
-        # 3.11's descriptor-relative rmtree opens each subdirectory without
-        # O_NONBLOCK, so a FIFO swapped in for one would hang root. Fail closed.
-        raise OSError(errno.ENOTSUP, f"removing {path} needs Python 3.12 or later (this "
-                      f"is {sys.version.split()[0]}): its rmtree can block on a FIFO "
-                      f"swapped in mid-removal. Upgrade the Python boxmunge runs on")
-    if not shutil.rmtree.avoids_symlink_attacks:
-        raise OSError(errno.ENOTSUP, f"this platform's rmtree can follow links; refusing "
-                      f"to remove {path}")
     st = lstat_beneath(dir_fd, name)
     if st is None:
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
     if not stat.S_ISDIR(st.st_mode):
         raise OSError(errno.ENOTDIR, f"{path} is not a directory (a link?); refusing to "
                       f"remove it as one")
-    shutil.rmtree(name, dir_fd=dir_fd)
+    _remove_dir(dir_fd, name, path, 0)
+
+
+def _remove_dir(parent: int, name: str, path: Path, depth: int) -> None:
+    if depth > MAX_DEPTH:
+        raise OSError(errno.ELOOP, f"{path} is more than {MAX_DEPTH} directories deep; "
+                      f"refusing to remove it")
+    try:
+        fd = os.open(name, _DIR_FLAGS | os.O_NONBLOCK, dir_fd=parent)
+    except OSError as e:
+        raise _named(e, path) from e
+    try:
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.ENOTDIR, f"{path} is not a directory; refusing to remove it")
+        _clear(fd, path, depth)
+    finally:
+        os.close(fd)
+    try:
+        os.rmdir(name, dir_fd=parent)
+    except OSError as e:
+        raise _named(e, path) from e
+
+
+def _clear(fd: int, path: Path, depth: int) -> None:
+    for entry in os.listdir(fd):
+        st = lstat_beneath(fd, entry)
+        if st is None:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            _remove_dir(fd, entry, path / entry, depth + 1)
+            continue
+        try:
+            os.unlink(entry, dir_fd=fd)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise _named(e, path / entry) from e
+
+
+def clear_dir_nofollow(fd: int, path: Path) -> None:
+    """Remove everything in the open directory ``fd`` (``path``, for
+    messages), keeping the directory itself (its inode, so a bind mount of
+    it survives). Entries are reached through ``fd`` and never followed: a
+    link is removed, not its target."""
+    _clear(fd, path, 0)
 
 
 def rmtree_nofollow(path: Path, *, missing_ok: bool = False) -> None:
@@ -133,27 +170,6 @@ def mkstemp_beneath(directory: Path, *, prefix: str = "", suffix: str = "",
         raise FileExistsError(errno.EEXIST, f"no free temporary name in {directory}")
     finally:
         os.close(dir_fd)
-
-
-@contextmanager
-def working_in(directory: Path) -> Iterator[None]:
-    """Make ``directory`` (reached by open_dir_path) the working directory for
-    the block, then go back: for a library that only takes a path (tarfile's
-    extractall), given "." so every name it makes is beneath the directory
-    opened, whatever is swapped in for a directory above it meanwhile. It
-    changes the process's working directory, so only for single-threaded
-    callers (the CLI's commands)."""
-    target = open_dir_path(directory)
-    back = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        os.fchdir(target)
-        try:
-            yield
-        finally:
-            os.fchdir(back)
-    finally:
-        os.close(back)
-        os.close(target)
 
 
 def mkdir_nofollow(path: Path, mode: int = 0o777) -> None:

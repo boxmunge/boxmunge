@@ -9,7 +9,7 @@ import stat
 
 import pytest
 
-from boxmunge import fileutil, fs_nofollow, lock_file
+from boxmunge import fileutil, fs_walk, lock_file
 from boxmunge.api import invoke as invoke_mod
 from boxmunge.api import job_writer
 from boxmunge.api.audit import AuditLog
@@ -224,11 +224,11 @@ def test_job_actions_without_a_runner_are_still_refused(shop) -> None:
 def test_publish_as_root_leaves_deploy_owned_files(shop, monkeypatch) -> None:
     """Review focus 5: an operator running the publish as root must leave
     every file it creates deploy-owned and deploy-readable."""
-    monkeypatch.setattr(fs_nofollow, "running_as_root", lambda: True)
-    monkeypatch.setattr(fs_nofollow, "deploy_ids", lambda: (os.getuid(), os.getgid()))
+    monkeypatch.setattr(fs_walk, "running_as_root", lambda: True)
+    monkeypatch.setattr(fs_walk, "deploy_ids", lambda: (os.getuid(), os.getgid()))
     files: list[tuple[str, int]] = []
     dirs: list[str] = []
-    real_fchown = fs_nofollow.fchown_deploy
+    real_fchown = fs_walk.fchown_deploy
 
     def fchown(fd, what):
         if stat.S_ISDIR(os.fstat(fd).st_mode):
@@ -237,7 +237,7 @@ def test_publish_as_root_leaves_deploy_owned_files(shop, monkeypatch) -> None:
             files.append((what, os.fstat(fd).st_ino))
         real_fchown(fd, what)
 
-    for module in (job_writer, fileutil, lock_file, fs_nofollow):
+    for module in (job_writer, fileutil, lock_file, fs_walk):
         monkeypatch.setattr(module, "fchown_deploy", fchown)
 
     record = _invoker(shop).invoke("project.stage", {"project": "shop"}, OPERATOR).data

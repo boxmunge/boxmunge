@@ -20,7 +20,8 @@ from typing import Any
 from boxmunge.api.jobs import EVENT_SCHEMA
 from boxmunge.api.schema import validate
 from boxmunge.api.timefmt import format_utc
-from boxmunge.fs_nofollow import fchown_deploy, open_regular_nofollow, read_text_nofollow_or_none
+from boxmunge.fs_nofollow import open_regular_nofollow, read_text_nofollow_or_none
+from boxmunge.fs_walk import fchown_deploy
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 

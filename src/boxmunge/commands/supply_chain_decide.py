@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Callable, NoReturn
 
 from boxmunge.commands import supply_chain_trust as trust_args
 from boxmunge.commands.argv import parse_args, require_project_name, usage_error
-from boxmunge.fs_nofollow import running_as_root
+from boxmunge.fs_walk import running_as_root
 
 if TYPE_CHECKING:
     from boxmunge.api.principal import Principal

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from boxmunge.api.audit_rotate import rotate
 from boxmunge.api.audit_seal import SealError, read_unsupported, seal
-from boxmunge.fs_nofollow import running_as_root
+from boxmunge.fs_walk import running_as_root
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths

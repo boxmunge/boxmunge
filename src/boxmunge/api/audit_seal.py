@@ -35,9 +35,8 @@ from typing import TYPE_CHECKING
 
 from boxmunge.api.audit import AUDIT_MODE
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import (
-    NotPlainFileError, deploy_ids, open_regular_nofollow, running_as_root, unlink_nofollow,
-)
+from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow, unlink_nofollow
+from boxmunge.fs_walk import deploy_ids, running_as_root
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths

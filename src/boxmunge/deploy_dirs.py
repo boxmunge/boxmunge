@@ -19,7 +19,8 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from boxmunge.fs_nofollow import deploy_ids, mkdir_p_deploy, running_as_root
+from boxmunge.fs_nofollow import mkdir_p_deploy
+from boxmunge.fs_walk import deploy_ids, open_dir_path, running_as_root
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -89,7 +90,7 @@ def reown_state_dirs(paths: BoxPaths) -> list[str]:
     if not running_as_root() or ids is None:
         return []
     problems: list[str] = []
-    state_fd = os.open(paths.state, _DIR_FLAGS)
+    state_fd = open_dir_path(paths.state)
     try:
         for name in REOWNED_STATE_DIRS:
             problems += _reown_dir(state_fd, paths.state / name, ids)

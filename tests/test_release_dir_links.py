@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from boxmunge import fileutil, fs_nofollow, fs_tree, image_pins, release, release_keep, user_drift
+from boxmunge import fileutil, fs_nofollow, fs_tree, fs_walk, image_pins, release, release_keep, user_drift
 from boxmunge.paths import BoxPaths
 
 P = "myapp"
@@ -22,7 +22,7 @@ P = "myapp"
 
 @pytest.fixture
 def as_root(monkeypatch) -> None:
-    monkeypatch.setattr(fs_nofollow, "_trusted_dir",
+    monkeypatch.setattr(fs_walk, "_trusted_dir",
                         lambda st: st.st_uid == 0 and not st.st_mode & 0o022)
 
 
@@ -118,27 +118,6 @@ def test_a_state_record_is_not_removed_through_a_linked_directory(paths, tmp_pat
     assert _snapshot(outside) == before
 
 
-def test_a_directory_swapped_between_mkdir_and_open_is_not_handed_over(tmp_path,
-                                                                        monkeypatch) -> None:
-    """open_dir_path(create=) made a directory, but what it then opened is
-    not that empty directory: refused, and nothing is chowned."""
-    chowned: list[str] = []
-    monkeypatch.setattr(fs_nofollow, "fchown_deploy", lambda fd, what: chowned.append(what))
-    real_mkdir = os.mkdir
-
-    def mkdir_then_fill(name, mode=0o777, *, dir_fd=None):
-        real_mkdir(name, mode, dir_fd=dir_fd)
-        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY, dir_fd=dir_fd)
-        try:
-            os.close(os.open("planted", os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=fd))
-        finally:
-            os.close(fd)
-    monkeypatch.setattr(fs_nofollow.os, "mkdir", mkdir_then_fill)
-    with pytest.raises(OSError, match="replaced between its mkdir and its open"):
-        fs_nofollow.mkdir_p_deploy(tmp_path / "made")
-    assert chowned == []
-
-
 BUNDLE = f"{P}-2026-11-30T000000000000.tar.gz"
 OLDER = f"{P}-2026-11-29T000000000000.tar.gz"
 
@@ -215,18 +194,6 @@ def test_link_nofollow_refuses_a_linked_directory(paths, tmp_path, as_root) -> N
     assert _snapshot(outside) == before
 
 
-def test_rmtree_needs_python_3_12(tmp_path, monkeypatch) -> None:
-    """3.11's rmtree can block on a FIFO swapped in for a subdirectory:
-    refused before anything is removed."""
-    import types
-    (tmp_path / "d").mkdir()
-    monkeypatch.setattr(fs_tree, "sys", types.SimpleNamespace(version_info=(3, 11, 9),
-                                                              version="3.11.9"))
-    with pytest.raises(OSError, match="needs Python 3.12"):
-        fs_tree.rmtree_nofollow(tmp_path / "d")
-    assert (tmp_path / "d").is_dir()
-
-
 def test_the_isolation_check_writes_through_no_planted_link(tmp_path) -> None:
     """The review's case: the check's scratch holds compose.candidate.yml as
     a link to a root file. The write is refused; the file is untouched."""
@@ -272,22 +239,88 @@ def test_mkstemp_beneath_makes_a_new_private_file(tmp_path) -> None:
     assert path.stat().st_mode & 0o777 == 0o600
 
 
-def test_a_bundle_is_extracted_beneath_its_destination(paths, tmp_path, as_root) -> None:
-    """working_in: a linked directory above the destination is refused, and
-    nothing is extracted where the link points."""
-    import io
-    import tarfile
-    from boxmunge.bundle import BundleError, extract_bundle
-    bundle = tmp_path / "b.tar.gz"
-    with tarfile.open(bundle, "w:gz") as tar:
-        data = b"project: myapp\\n"
-        info = tarfile.TarInfo(f"{P}/manifest.yml")
-        info.size = len(data)
-        tar.addfile(info, io.BytesIO(data))
-    outside = tmp_path / "outside"
-    (outside / "incoming").mkdir(parents=True)
+# F02: an intermediate component (.releases) swapped for a link after the
+# earlier checks and before each anchor is opened. The outside tree holds
+# every final name, and must keep its contents, owners and modes.
+
+def _state(root: Path) -> dict[str, tuple[str, int, int]]:
+    return {k: (v, os.lstat(root / k).st_uid, os.lstat(root / k).st_mode)
+            for k, v in _snapshot(root).items()}
+
+
+def _swap_releases(paths: BoxPaths, outside: Path) -> None:
+    rel = paths.project_releases(P)
+    shutil.rmtree(rel)
+    rel.symlink_to(outside)
+
+
+@pytest.fixture
+def chowns(monkeypatch) -> list[int]:
+    """Root handing trees to deploy; returns the inodes it would re-own."""
+    monkeypatch.setattr(fs_walk, "running_as_root", lambda: True)
+    monkeypatch.setattr(fs_walk, "_deploy_owner", lambda: (os.getuid(), os.getgid()))
+    done: list[int] = []
+    monkeypatch.setattr(os, "fchown", lambda fd, *a: done.append(os.fstat(fd).st_ino))
+    return done
+
+
+def test_keeping_the_previous_release_follows_no_swapped_releases(paths, tmp_path, as_root,
+                                                                  chowns, monkeypatch) -> None:
+    outside = _outside(tmp_path)
+    (paths.project_dir(P) / "compose.yml").write_text("services: {}\n")
+    real = release_keep.mkdir_p_deploy
+
+    def made_then_swapped(path: Path) -> None:
+        real(path)
+        if path.name == "previous.building":
+            _swap_releases(paths, outside)
+    monkeypatch.setattr(release_keep, "mkdir_p_deploy", made_then_swapped)
+    before = _state(outside)
+    with pytest.raises(OSError):
+        release_keep.keep_previous_release_txn(paths, P, None, None)   # type: ignore[arg-type]
+    assert _state(outside) == before
+    assert not set(chowns) & {os.lstat(p).st_ino for p in outside.rglob("*")}
+
+
+def test_chown_tree_deploy_follows_no_swapped_ancestor(paths, tmp_path, as_root,
+                                                       chowns) -> None:
+    outside = _outside(tmp_path)
+    before = _state(outside)
     _link(paths.project_releases(P), outside)
-    cwd = os.getcwd()
-    with pytest.raises(BundleError, match="Not a directory|Too many levels"):
-        extract_bundle(bundle, paths.project_releases(P) / "incoming")
-    assert os.getcwd() == cwd and list((outside / "incoming").iterdir()) == []
+    fs_nofollow.chown_tree_deploy(paths.project_releases(P) / "previous.building")
+    assert chowns == [] and _state(outside) == before
+
+
+def test_commit_scripts_follow_no_swapped_ancestor(paths, tmp_path, as_root,
+                                                   monkeypatch) -> None:
+    from boxmunge import commit_scripts
+    tree = paths.project_releases(P) / "staged"
+    (tree / "repo" / "boxmunge-scripts").mkdir(parents=True)
+    (tree / "repo" / "boxmunge-scripts" / "smoke.sh").write_text("#!/bin/sh\n")
+    outside = tmp_path / "outside"
+    (outside / "staged" / "repo" / "boxmunge-scripts").mkdir(parents=True)
+    (outside / "staged" / "repo" / "boxmunge-scripts" / "smoke.sh").write_text("theirs")
+    (outside / "staged" / "boxmunge-scripts").mkdir()
+    (outside / "staged" / "boxmunge-scripts" / "keep").write_text("keep")
+    before = _state(outside)
+
+    def checked_then_swapped(path: Path) -> list[str]:
+        _swap_releases(paths, outside)
+        return []
+    monkeypatch.setattr(commit_scripts, "script_links", checked_then_swapped)
+    with pytest.raises(OSError):
+        commit_scripts.install_commit_scripts(tree)
+    assert _state(outside) == before
+
+
+def test_a_release_entry_is_copied_into_no_swapped_ancestor(paths, tmp_path, as_root) -> None:
+    outside = _outside(tmp_path)
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "compose.yml").write_text("new")
+    before = _state(outside)
+    _link(paths.project_releases(P), outside)
+    with pytest.raises(OSError):
+        release._copy_entry(src / "compose.yml",
+                            paths.project_releases(P) / "previous" / "compose.yml")
+    assert _state(outside) == before

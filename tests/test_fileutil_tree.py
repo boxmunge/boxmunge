@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from boxmunge import fileutil, fs_nofollow
+from boxmunge import fileutil, fs_nofollow, fs_walk
 from boxmunge.fileutil import discard_dir, durable_rename_dir, sync_tree
 
 
@@ -112,8 +112,8 @@ class _Swap:
     def __init__(self, monkeypatch) -> None:
         self.inodes: set[int] = set()
         real_stat, real_fstat = os.stat, os.fstat
-        monkeypatch.setattr(fs_nofollow, "running_as_root", lambda: True)
-        monkeypatch.setattr(fs_nofollow, "_deploy_owner", lambda: (os.getuid(), os.getgid()))
+        monkeypatch.setattr(fs_walk, "running_as_root", lambda: True)
+        monkeypatch.setattr(fs_walk, "_deploy_owner", lambda: (os.getuid(), os.getgid()))
 
         def chown(path, uid, gid, *, dir_fd=None, follow_symlinks=True):
             st = real_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
@@ -158,14 +158,25 @@ def _link_in(place: Path, target: Path, aside: Path) -> None:
     os.symlink(target, place)
 
 
-def test_chown_tree_deploy_of_a_link_reowns_only_the_link(tmp_path, monkeypatch) -> None:
+def test_chown_tree_deploy_of_a_link_reowns_nothing(tmp_path, monkeypatch) -> None:
     """A planted top-level link (pdir/x -> /etc) must never hand its target
-    to deploy."""
+    to deploy; the link itself is left alone (owning it grants nothing)."""
     outside = _outside(tmp_path)
     os.symlink(outside, tmp_path / "x")
     rec = _Swap(monkeypatch)
     fs_nofollow.chown_tree_deploy(tmp_path / "x")
-    assert rec.inodes == {os.lstat(tmp_path / "x").st_ino}
+    assert rec.inodes == set()
+
+
+def test_chown_tree_deploy_of_a_hard_linked_file_reowns_nothing(tmp_path, monkeypatch) -> None:
+    """The non-directory case: a file sharing its inode with one outside
+    (F02) is not re-owned."""
+    outside = _outside(tmp_path)
+    victim = next(p for p in outside.rglob("*") if p.is_file())
+    os.link(victim, tmp_path / "x")
+    rec = _Swap(monkeypatch)
+    fs_nofollow.chown_tree_deploy(tmp_path / "x")
+    assert rec.inodes == set()
 
 
 def test_chown_tree_deploy_never_descends_a_nested_link(tmp_path, monkeypatch) -> None:
@@ -213,7 +224,7 @@ def test_chown_tree_deploy_of_a_file_reowns_it(tmp_path, monkeypatch) -> None:
 def test_chown_tree_deploy_is_silent_when_not_root(tmp_path, monkeypatch) -> None:
     (tmp_path / "d").mkdir()
     rec = _Swap(monkeypatch)
-    monkeypatch.setattr(fs_nofollow, "running_as_root", lambda: False)
+    monkeypatch.setattr(fs_walk, "running_as_root", lambda: False)
     fs_nofollow.chown_tree_deploy(tmp_path / "d")
     assert rec.inodes == set()
 

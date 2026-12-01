@@ -28,7 +28,8 @@ from boxmunge.api.schema import (
 from boxmunge.api.timefmt import NULLABLE_TIMESTAMP, TIMESTAMP
 from boxmunge.api.worker_identity import PROC, WORKER_SCHEMA, WorkerIdentity, is_alive
 from boxmunge.fileutil import shared_lock
-from boxmunge.fs_nofollow import open_dir_beneath, read_text_nofollow_or_none
+from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fs_walk import open_dir_beneath
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 

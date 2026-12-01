@@ -9,7 +9,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from boxmunge.fs_nofollow import running_as_root
+from boxmunge.fs_walk import running_as_root
 
 if TYPE_CHECKING:
     from boxmunge.api.principal import Principal

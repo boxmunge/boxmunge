@@ -99,9 +99,9 @@ class TestMkdirPDeploy:
         existing.mkdir()
         chowned: list[str] = []
         with patch(
-            "boxmunge.fs_nofollow.fchown_deploy",
+            "boxmunge.fs_walk.fchown_deploy",
             side_effect=lambda fd, what: chowned.append(os.fstat(fd).st_ino),
-        ):
+        ), patch("boxmunge.fs_walk._deploy_owner", return_value=(os.getuid(), os.getgid())):
             mkdir_p_deploy(existing / "b" / "c")
         assert existing.stat().st_ino not in chowned, (
             "pre-existing dir must not be chowned"
@@ -114,7 +114,7 @@ class TestMkdirPDeploy:
         target.mkdir()
         chowned: list[str] = []
         with patch(
-            "boxmunge.fs_nofollow.fchown_deploy",
+            "boxmunge.fs_walk.fchown_deploy",
             side_effect=lambda fd, what: chowned.append(what),
         ):
             mkdir_p_deploy(target)
@@ -134,12 +134,20 @@ class TestMkdirPDeploy:
             raise FileExistsError
 
         with patch("boxmunge.fs_nofollow.os.mkdir", racing_mkdir), patch(
-            "boxmunge.fs_nofollow.fchown_deploy",
+            "boxmunge.fs_walk.fchown_deploy",
             side_effect=lambda fd, what: chowned.append(what),
         ):
             mkdir_p_deploy(target)
         assert target.is_dir()
         assert chowned == []
+
+
+def _fchown(target: Path, fchown_deploy) -> None:
+    fd = os.open(target, os.O_RDONLY)
+    try:
+        fchown_deploy(fd, str(target))
+    finally:
+        os.close(fd)
 
 
 class TestAtomicWriteText:
@@ -363,23 +371,23 @@ class TestChownDeployErrorClass:
 
     def test_no_deploy_user_silent(self, tmp_path: Path) -> None:
         import logging as _l
-        from boxmunge.fs_nofollow import _chown_deploy
+        from boxmunge.fs_walk import fchown_deploy
         target = tmp_path / "f"
         target.write_text("x")
         h, records = self._captured_records()
         _l.getLogger("boxmunge").addHandler(h)
         try:
             with patch("boxmunge.fs_nofollow.os.getuid", return_value=0), \
-                 patch("boxmunge.fs_nofollow.pwd.getpwnam",
+                 patch("boxmunge.fs_walk.pwd.getpwnam",
                        side_effect=KeyError("deploy")):
-                _chown_deploy(str(target))
+                _fchown(target, fchown_deploy)
         finally:
             _l.getLogger("boxmunge").removeHandler(h)
         assert records == []
 
     def test_oserror_logs_warning(self, tmp_path: Path) -> None:
         import logging as _l
-        from boxmunge.fs_nofollow import _chown_deploy
+        from boxmunge.fs_walk import fchown_deploy
         target = tmp_path / "f"
         target.write_text("x")
 
@@ -391,10 +399,10 @@ class TestChownDeployErrorClass:
         _l.getLogger("boxmunge").addHandler(h)
         try:
             with patch("boxmunge.fs_nofollow.os.getuid", return_value=0), \
-                 patch("boxmunge.fs_nofollow.pwd.getpwnam", return_value=_PW), \
-                 patch("boxmunge.fs_nofollow.os.chown",
+                 patch("boxmunge.fs_walk.pwd.getpwnam", return_value=_PW), \
+                 patch("boxmunge.fs_walk.os.fchown",
                        side_effect=OSError("EPERM")):
-                _chown_deploy(str(target))
+                _fchown(target, fchown_deploy)
         finally:
             _l.getLogger("boxmunge").removeHandler(h)
         # OSError must surface in the boxmunge logger (forensic trail).
@@ -405,14 +413,14 @@ class TestChownDeployErrorClass:
 
     def test_non_root_silent_no_log(self, tmp_path: Path) -> None:
         import logging as _l
-        from boxmunge.fs_nofollow import _chown_deploy
+        from boxmunge.fs_walk import fchown_deploy
         target = tmp_path / "f"
         target.write_text("x")
         h, records = self._captured_records()
         _l.getLogger("boxmunge").addHandler(h)
         try:
             with patch("boxmunge.fs_nofollow.os.getuid", return_value=1000):
-                _chown_deploy(str(target))
+                _fchown(target, fchown_deploy)
         finally:
             _l.getLogger("boxmunge").removeHandler(h)
         assert records == []

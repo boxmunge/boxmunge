@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from boxmunge.fileutil import LinkedTargetError, atomic_write_bytes
-from boxmunge.fs_nofollow import deploy_ids, running_as_root
+from boxmunge.fs_walk import deploy_ids, running_as_root
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import (
     Entry, Ledger, approve, observe, overlay_images, read_ledger, update_ledger,

@@ -29,6 +29,7 @@ from pathlib import Path
 
 from boxmunge.data_helper import run_helper
 from boxmunge.docker import staging_compose_project
+from boxmunge.fs_walk import open_dir_path
 
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -49,7 +50,7 @@ def _on_host(project_dir: Path, parts: list[str], is_file: bool) -> bool:
     """Make ``parts`` under the project dir; False if a directory on the way
     is not writable by the calling user."""
     owner, root = _owner(), os.getuid() == 0
-    fd = os.open(project_dir, _DIR)
+    fd = open_dir_path(project_dir)
     try:
         for part in parts[:-1] if is_file else parts:
             try:

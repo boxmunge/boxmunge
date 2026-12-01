@@ -13,79 +13,18 @@ import errno
 import fcntl
 import logging
 import os
-import shutil
-import pwd
 import stat
-from collections.abc import Sequence
+import sys
 from pathlib import Path
+
+from boxmunge import fs_walk
+from boxmunge.fs_walk import _DIR_FLAGS, _named, open_dir_beneath, open_dir_path, parent_and_name
 
 
 class NotPlainFileError(OSError):
     """open_regular_nofollow refused the name: a link, a FIFO or socket, or
     a file with another hard link. Something put it there; it is not a
     failure to read a real file."""
-
-
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-
-
-def running_as_root() -> bool:
-    """Whether boxmunge runs as root. The real uid: boxmunge is never
-    installed setuid, so it equals the effective one (root by login or
-    sudo), and every root-only path here and in git_slot asks this."""
-    return os.getuid() == 0
-
-
-def deploy_ids() -> tuple[int, int] | None:
-    """deploy's (uid, gid), or None when there is no deploy user (bootstrap
-    not done yet, or a dev/test machine). Whoever asks."""
-    try:
-        pw = pwd.getpwnam("deploy")
-    except KeyError:
-        return None
-    return pw.pw_uid, pw.pw_gid
-
-
-def _deploy_owner() -> tuple[int, int] | None:
-    """deploy's (uid, gid) when running as root and deploy exists, else None:
-    with no deploy user there is nothing to hand ownership to."""
-    return deploy_ids() if running_as_root() else None
-
-
-def _warn_chown(what: str, e: OSError) -> None:
-    # Audit I-NEW-1 / C-NEW-4: perms drift, ENOSPC, EROFS, EIO and races
-    # are logged for a forensic trail but do not raise; the caller uses
-    # this best-effort and a real perms problem resurfaces where the file
-    # is needed.
-    logging.getLogger("boxmunge").warning("chown(%s, deploy) failed: %s", what, e)
-
-
-def _chown_deploy(path: str) -> None:
-    """Best-effort chown to the deploy user when running as root.
-
-    Never follows a symlink: these paths sit in directories the deploy user
-    can write, so deploy could swap the entry for a link between our
-    creating it and this call. On a link, only the link itself is
-    re-owned, which grants nothing.
-    """
-    owner = _deploy_owner()
-    if owner is None:
-        return
-    try:
-        os.chown(path, *owner, follow_symlinks=False)
-    except OSError as e:
-        _warn_chown(path, e)
-
-
-def fchown_deploy(fd: int, what: str) -> None:
-    """Best-effort chown of an open descriptor to deploy (see _chown_deploy)."""
-    owner = _deploy_owner()
-    if owner is None:
-        return
-    try:
-        os.fchown(fd, *owner)
-    except OSError as e:
-        _warn_chown(what, e)
 
 
 def open_regular_nofollow(path: Path, flags: int, mode: int = 0o600, *,
@@ -119,8 +58,7 @@ def open_regular_nofollow(path: Path, flags: int, mode: int = 0o600, *,
 def _open_regular(name: str, flags: int, mode: int, dir_fd: int, links: int,
                   path: Path) -> int:
     try:
-        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, mode,
-                     dir_fd=dir_fd)
+        fd = _openat(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, mode, dir_fd)
     except OSError as e:
         # ENXIO: a write-only open of a FIFO (or socket) nobody reads.
         for code, what in ((errno.ELOOP, "a symlink"), (errno.ENXIO, "a FIFO or socket")):
@@ -139,105 +77,21 @@ def _open_regular(name: str, flags: int, mode: int, dir_fd: int, links: int,
     return fd
 
 
-def open_dir_beneath(root: Path, parts: Sequence[str]) -> int:
-    """A descriptor of the directory ``root/parts...``, reached one
-    component at a time with O_NOFOLLOW: no component below ``root`` may be
-    a link, so one swapped in at any depth is refused (ELOOP or ENOTDIR),
-    not followed. Raises OSError."""
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        for part in parts:
-            if part in ("", ".", "..") or "/" in part:
-                raise OSError(errno.EINVAL, f"{root}: {'/'.join(parts)} is not a plain "
-                              f"relative path")
-            child = os.open(part, _DIR_FLAGS, dir_fd=fd)
-            os.close(fd)
-            fd = child
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
+# macOS's openat(2) with O_CREAT (and no O_EXCL) can fail ENOENT when
+# another thread creates the same name at that moment, in a directory that
+# still exists; at once again it succeeds. Linux never does this.
+_CREATE_RACE_TRIES = 3 if sys.platform == "darwin" else 1
 
 
-def _named(e: OSError, path: Path | str) -> OSError:
-    """``e`` again (the same OSError subclass), naming ``path`` rather than
-    the bare name a call relative to a descriptor reports."""
-    return OSError(e.errno, e.strerror, str(path))
-
-
-def _trusted_dir(st: os.stat_result) -> bool:
-    """A directory only root or this process's own user can change: a link
-    in it was put there by one of them. Anything else (to root, every
-    directory deploy owns or can write) may hold a link planted to redirect us."""
-    return st.st_uid in (0, os.geteuid()) and not st.st_mode & 0o022
-
-
-def open_dir_path(path: Path, *, create: bool = False) -> int:
-    """A descriptor of the directory at ``path``, reached one component at a
-    time from /. A component is followed if it is a link only where it sits
-    in a directory _trusted_dir trusts; anywhere else a link is refused
-    (ELOOP or ENOTDIR), so a link deploy swaps in for state/health, say,
-    never takes root's write elsewhere. With ``create``, a missing component
-    is made, as mkdir -p does, and given to deploy when root makes it.
-    Raises OSError."""
-    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    here = Path("/")
-    try:
-        for part in Path(os.path.abspath(path)).parts[1:]:
-            here = here / part
-            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
-            if not _trusted_dir(os.fstat(fd)):
-                flags |= os.O_NOFOLLOW
-            try:
-                child, made = _open_child(fd, part, flags, create)
-            except OSError as e:
-                raise _named(e, here) from e
-            os.close(fd)
-            fd = child
-            if made:
-                fchown_deploy(fd, str(here))
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
-
-
-def _open_child(fd: int, part: str, flags: int, create: bool) -> tuple[int, bool]:
-    """(a descriptor of directory ``part`` in ``fd``, whether it was made)."""
-    try:
-        return os.open(part, flags, dir_fd=fd), False
-    except FileNotFoundError:
-        if not create:
-            raise
-    try:
-        os.mkdir(part, 0o777, dir_fd=fd)
-        made = True
-    except FileExistsError:
-        made = False   # another process made it first: it owns it
-    child = os.open(part, flags | os.O_NOFOLLOW, dir_fd=fd)
-    if made:
-        _check_made(child, part)
-    return child, made
-
-
-def _check_made(fd: int, part: str) -> None:
-    """The directory just opened is the empty one this process made, not one
-    a writer of its parent swapped in between the mkdir and the open (which
-    would then be handed to deploy). Closes ``fd`` and raises OSError if not."""
-    st = os.fstat(fd)
-    if st.st_uid != os.geteuid() or os.listdir(fd):
-        os.close(fd)
-        raise OSError(errno.EEXIST, f"{part} was replaced between its mkdir and its open "
-                      f"(owner uid {st.st_uid}, or not empty); refusing to use it")
-
-
-def parent_and_name(path: Path) -> tuple[int, str]:
-    """open_dir_path of ``path``'s directory, and the name in it. The caller
-    closes the descriptor."""
-    name = Path(os.path.abspath(path)).name
-    if not name:
-        raise OSError(errno.EINVAL, f"{path} names no file")
-    return open_dir_path(Path(os.path.abspath(path)).parent), name
+def _openat(name: str, flags: int, mode: int, dir_fd: int) -> int:
+    for attempt in range(_CREATE_RACE_TRIES):
+        try:
+            return os.open(name, flags, mode, dir_fd=dir_fd)
+        except FileNotFoundError:
+            if attempt == _CREATE_RACE_TRIES - 1 or not flags & os.O_CREAT \
+                    or flags & os.O_EXCL or os.fstat(dir_fd).st_nlink == 0:
+                raise
+    raise AssertionError("unreachable")
 
 
 def unlink_nofollow(path: Path, *, missing_ok: bool = False) -> None:
@@ -354,10 +208,12 @@ def chmod_nofollow(path: Path, mode: int | None = None, add: int = 0) -> None:
     """chmod that refuses a symlink rather than following it, at the name or
     for any directory on the way (the directory is reached by open_dir_path).
 
-    Sets ``mode``, or adds ``add`` to the current bits. Linux has no lchmod,
-    so the file is pinned with an O_PATH descriptor (which needs no read
-    permission, so a 0000 file of the caller's own still works) and chmod'd
-    through its /proc/self/fd entry. Elsewhere lchmod does the same job.
+    Sets ``mode``, or adds ``add`` to the current bits, of a directory or of
+    a regular file with no other hard link (one may share its inode with a
+    file outside the tree); anything else is refused. The checks and the
+    chmod are about one pinned inode: on Linux an O_PATH descriptor (which
+    needs no read permission and opens nothing, so not a FIFO or device
+    either), chmod'd through its /proc/self/fd entry.
     """
     parent, name = parent_and_name(path)
     try:
@@ -371,19 +227,29 @@ def _chmod_beneath(parent: int, name: str, path: Path, mode: int | None, add: in
     if o_path is not None:
         fd = os.open(name, o_path | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
         try:
-            st = os.fstat(fd)
-            if stat.S_ISLNK(st.st_mode):
-                raise OSError(f"{path} is a symlink; refusing to chmod through it")
-            new = mode if mode is not None else stat.S_IMODE(st.st_mode) | add
-            os.chmod(f"/proc/self/fd/{fd}", new)
+            os.chmod(f"/proc/self/fd/{fd}", _chmod_mode(os.fstat(fd), path, mode, add))
         finally:
             os.close(fd)
         return
+    if os.geteuid() == 0:
+        raise OSError(errno.ENOTSUP, f"this platform has no O_PATH, so root cannot pin "
+                      f"{path} to check and chmod the same file; refusing to chmod it")
+    # Not root (a development machine): this user can chmod only its own files
+    # anyway, so the check and the no-follow chmod by name need no pinning.
     st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    os.chmod(name, _chmod_mode(st, path, mode, add), dir_fd=parent, follow_symlinks=False)
+
+
+def _chmod_mode(st: os.stat_result, path: Path, mode: int | None, add: int) -> int:
+    """The new mode for the entry ``st`` describes, or OSError unless it is
+    a directory or a regular file with no other link."""
     if stat.S_ISLNK(st.st_mode):
-        raise OSError(f"{path} is a symlink; refusing to chmod through it")
-    new = mode if mode is not None else stat.S_IMODE(st.st_mode) | add
-    os.chmod(name, new, dir_fd=parent, follow_symlinks=False)
+        raise OSError(errno.ELOOP, f"{path} is a symlink; refusing to chmod through it")
+    if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode) and st.st_nlink == 1):
+        raise NotPlainFileError(
+            errno.EPERM, f"{path} is not a directory or a plain regular file (mode "
+            f"{oct(st.st_mode)}, {st.st_nlink} links); refusing to chmod it")
+    return mode if mode is not None else stat.S_IMODE(st.st_mode) | add
 
 
 def mkdir_p_deploy(path: Path) -> None:
@@ -411,27 +277,39 @@ def chown_tree_deploy(path: Path) -> None:
 
     For trees a root-run path (upgrade) copies that the deploy shell must
     later replace. Deploy can swap any entry for a link while this runs, so
-    nothing is reached by name: the top is opened without following a link
-    (a link or a file there is re-owned itself, which grants nothing), the
-    walk goes through directory descriptors (os.fwalk refuses a directory
-    swapped for a link), and each entry is re-owned relative to its
-    directory without following a link. Same best-effort rules as
-    ``_chown_deploy``.
+    nothing is reached by name: the directory holding ``path`` is reached by
+    open_dir_path, the top is opened beneath it without following a link
+    (a file there is re-owned through its own descriptor, as _chown_entry
+    does, and a link is left alone), the walk goes through directory
+    descriptors (os.fwalk refuses a directory swapped for a link), and each
+    entry is re-owned relative to its directory without following a link.
     """
-    if not running_as_root() or _deploy_owner() is None:
+    owner = fs_walk._deploy_owner()
+    if not fs_walk.running_as_root() or owner is None:
         return
     try:
-        top = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        parent, name = parent_and_name(path)
     except OSError as e:
-        if e.errno in (errno.ELOOP, errno.ENOTDIR):
-            _chown_deploy(str(path))  # a link or a file: re-own just that
-        else:
-            _warn_chown(str(path), e)
+        fs_walk._warn_chown(str(path), e)
         return
     try:
-        chown_open_tree_deploy(top, str(path))
+        try:
+            top = os.open(name, _DIR_FLAGS, dir_fd=parent)
+        except OSError as e:
+            if e.errno not in (errno.ELOOP, errno.ENOTDIR):
+                fs_walk._warn_chown(str(path), e)
+                return
+            try:
+                _chown_entry(name, parent, str(path), owner)
+            except OSError as e2:
+                fs_walk._warn_chown(str(path), e2)
+            return
+        try:
+            chown_open_tree_deploy(top, str(path))
+        finally:
+            os.close(top)
     finally:
-        os.close(top)
+        os.close(parent)
 
 
 def chown_open_tree_deploy(top: int, label: str) -> None:
@@ -442,20 +320,20 @@ def chown_open_tree_deploy(top: int, label: str) -> None:
     A file with other links is skipped with a warning, always: its inode may
     be shared with a file outside the tree, which deploy must not gain.
     """
-    owner = _deploy_owner()
+    owner = fs_walk._deploy_owner()
     if owner is None:
         return
     try:
         os.fchown(top, *owner)
     except OSError as e:
-        _warn_chown(label, e)
+        fs_walk._warn_chown(label, e)
     for root, dirs, files, dirfd in os.fwalk(".", dir_fd=top, follow_symlinks=False):
         for name in dirs + files:
             where = os.path.join(label, root, name)
             try:
                 _chown_entry(name, dirfd, where, owner)
             except OSError as e:
-                _warn_chown(where, e)
+                fs_walk._warn_chown(where, e)
 
 
 def _chown_entry(name: str, dirfd: int, where: str, owner: tuple[int, int]) -> None:
@@ -555,17 +433,6 @@ def _write_all(fd: int, data: bytes, name: str) -> None:
         left = left[written:]
 
 
-def clear_dir_nofollow(fd: int) -> None:
-    """Remove everything in the open directory ``fd``, keeping the directory
-    itself (its inode, so a bind mount of it survives). Entries are reached
-    through ``fd`` and never followed: a link is removed, not its target."""
-    for name in os.listdir(fd):
-        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
-            shutil.rmtree(name, dir_fd=fd)
-        else:
-            os.unlink(name, dir_fd=fd)
-
-
 def open_writable_dir(parent: int, name: str, path: Path, project: str) -> int:
     """Open the directory ``name`` in ``parent`` (``path``, for messages)
     without following a link, to be refilled by this process. Not as root,
@@ -576,7 +443,7 @@ def open_writable_dir(parent: int, name: str, path: Path, project: str) -> int:
     before anything in it changes. Raises OSError."""
     fd = os.open(name, _DIR_FLAGS, dir_fd=parent)
     st = os.fstat(fd)
-    if running_as_root() or st.st_uid == os.geteuid():
+    if fs_walk.running_as_root() or st.st_uid == os.geteuid():
         return fd
     if os.listdir(fd):
         os.close(fd)
@@ -611,7 +478,7 @@ def atomic_write_beneath(dir_fd: int, name: str, data: bytes, *, where: Path,
             f.write(data)
             f.flush()
             os.fchmod(f.fileno(), mode)
-            fchown_deploy(f.fileno(), str(where / tmp))
+            fs_walk.fchown_deploy(f.fileno(), str(where / tmp))
             os.fsync(f.fileno())
         os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except BaseException:
