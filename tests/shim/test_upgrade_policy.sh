@@ -163,6 +163,9 @@ answers '{"action": "error", "message": "feed down\nretry later"}'
 run_shim auto
 expect 1 "FATAL: Discovery error: feed down
 retry later" "auto reports discovery's error message whole"
+answers '{"action": "error", "message": "feed \u001b[2Jdown\u0007 now"}'
+run_shim auto
+expect 1 "FATAL: Discovery error: feed [2Jdown now" "auto drops control characters from discovery's error message"
 for empty in '""' null '"  "'; do
     answers "{\"action\": \"error\", \"message\": $empty}"
     run_shim auto

@@ -150,7 +150,8 @@ def _format_human(entry: dict[str, Any]) -> str:
     level = line(str(entry.get("level", "info")), 10).upper()
     component = entry.get("component", "")
     project = entry.get("project")
-    msg = line(str(entry.get("msg", "")), MESSAGE_LIMIT)
+    # A message of several lines keeps them, each indented under the first.
+    msg = clean(str(entry.get("msg", "")), MESSAGE_LIMIT).replace("\n", "\n    ")
     scope = line(f"{component}:{project}" if project else component, 200)
     return f"{ts} {level:5s} {scope} {msg}"
 

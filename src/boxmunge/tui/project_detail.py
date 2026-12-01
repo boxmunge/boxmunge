@@ -107,7 +107,7 @@ class ProjectDetailScreen(Screen):
         header = self.query_one(ProjectHeader)
         header.update(
             f"[bold #7ec8e3]{self.project_name}[/]  {status_text}  "
-            f"ref: {ref}  deployed: {deployed}"
+            f"ref: {tui(str(ref))}  deployed: {deployed}"
         )
 
     def _load_overview(self) -> None:
