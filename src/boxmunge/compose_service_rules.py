@@ -308,7 +308,7 @@ _LOG_DRIVERS = frozenset({"json-file", "local", "none"})
 _LOG_OPTIONS = frozenset({"max-size", "max-file", "compress", "tag", "labels",
                           "labels-regex", "env", "env-regex", "mode", "max-buffer-size"})
 LOG_MAX_SIZE = "50m"
-_LOG_MAX_SIZE_BYTES = 50 * 1024 * 1024
+_LOG_MAX_SIZE_BYTES = 50_000_000
 LOG_MAX_FILES = 10
 _SIZE_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?) ?([kmgtp]?)i?b?", re.IGNORECASE)
 _LOGGING_ADVICE = (
@@ -322,12 +322,13 @@ _LOGGING_ADVICE = (
 
 
 def _size_bytes(value: Any) -> float | None:
-    """A Docker size (`50m`, `10MB`, `1024`), in bytes: binary units, as the
-    log drivers read it. None for anything else."""
+    """A Docker size (`50m`, `10MB`, `1024`), in bytes, read as Docker reads a
+    log driver's max-size: decimal units (50m is 50,000,000). None for
+    anything else."""
     match = _SIZE_RE.fullmatch(str(value).strip())
     if match is None:
         return None
-    return float(match.group(1)) * 1024 ** "_kmgtp".index(match.group(2).lower() or "_")
+    return float(match.group(1)) * 1000 ** "_kmgtp".index(match.group(2).lower() or "_")
 
 
 def _log_option_ok(key: str, value: Any) -> bool:

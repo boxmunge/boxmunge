@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Each alias on boxmunge-proxy answers for one service only.
+"""Each name on boxmunge-proxy belongs to one project's service.
 
 Caddy reaches a routed service by `<compose project>-<service>`; Compose
 also gives every routed service its own name and its containers' names on
@@ -73,11 +73,17 @@ def test_a_container_name_holding_an_alias_of_the_same_project_is_refused() -> N
 
 def test_common_service_names_in_different_projects_are_warned_not_refused() -> None:
     check = name_problems(_prod("shop", "web", "api"),
-                          [_prod("blog", "web", "api"), _staging("shop", "web")])
+                          [_prod("blog", "web", "api"), _staging("blog", "web")])
     assert check.refused == []
     assert len(check.warnings) == 2, check
     assert "api, web" in check.warnings[0] and "project blog" in check.warnings[0]
     assert "<service>.shop_default" in check.warnings[0]
+    assert "staging copy of blog" in check.warnings[1]
+
+
+def test_a_projects_own_staging_copy_sharing_its_names_is_not_warned_about() -> None:
+    assert name_problems(_prod("shop", "web"), [_staging("shop", "web")]) == ([], [])
+    assert name_problems(_staging("shop", "web"), [_prod("shop", "web")]) == ([], [])
 
 
 def test_internal_services_hold_no_name_there() -> None:
@@ -117,7 +123,7 @@ def test_a_projects_own_production_is_not_compared_with_itself(paths: BoxPaths) 
 
 @pytest.mark.parametrize("damage", ["unparsable", "dangling link"])
 def test_an_unreadable_manifest_elsewhere_refuses_nothing_and_is_logged(
-        paths: BoxPaths, damage: str) -> None:
+        paths: BoxPaths, damage: str, capsys) -> None:
     paths.logs.mkdir(parents=True, exist_ok=True)
     broken = paths.project_dir("broken")
     broken.mkdir(parents=True)
@@ -126,9 +132,35 @@ def test_an_unreadable_manifest_elsewhere_refuses_nothing_and_is_logged(
     else:
         (broken / "manifest.yml").symlink_to(broken / "repo" / "manifest.yml")
     _deployed(paths, "shop", _manifest("shop", "web"))
-    check = proxy_names.box_name_check(paths, "x", _manifest("x", "web"), staging=False)
-    assert check.refused == [] and not any("broken" in w for w in check.warnings), check
-    assert "broken/manifest.yml" in paths.log_file.read_text()
+    for _ in range(2):
+        check = proxy_names.box_name_check(paths, "x", _manifest("x", "web"), staging=False)
+        assert check.refused == [] and not any("broken" in w for w in check.warnings), check
+    logged = [line for line in paths.log_file.read_text().splitlines() if "proxy-names" in line]
+    assert len(logged) == 1 and "broken/manifest.yml" in logged[0], logged
+    printed = [line for line in capsys.readouterr().err.splitlines()
+               if line.startswith("  WARN:")]
+    assert len(printed) == 1 and "broken/manifest.yml" in printed[0], printed
+
+
+def _replace_release_calls(module: str) -> list:
+    """The keywords of each replace_release call in a commands module."""
+    import ast
+    source = Path(__file__).resolve().parents[1] / "src/boxmunge/commands" / f"{module}.py"
+    return [{k.arg: k.value for k in node.keywords}
+            for node in ast.walk(ast.parse(source.read_text()))
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "replace_release"]
+
+
+@pytest.mark.parametrize("module", ["deploy", "deploy_tree"], ids=["deploy", "promote"])
+def test_deploy_and_promote_start_their_release_strictly(module: str) -> None:
+    """Promote, git deploys and resumed installs switch through deploy_tree."""
+    calls = _replace_release_calls(module)
+    assert calls and all(getattr(c.get("strict"), "value", None) is True for c in calls)
+
+
+def test_a_rollback_does_not_start_strictly() -> None:
+    calls = _replace_release_calls("rollback")
+    assert calls and all("strict" not in c for c in calls)
 
 
 def _tree(paths: BoxPaths, project: str, manifest: dict) -> Path:

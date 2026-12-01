@@ -90,6 +90,17 @@ def _refused(paths: BoxPaths, project_name: str, component: str, reason: str,
     return ComposeRefused(message)
 
 
+def _start_refusal(paths: BoxPaths, project_name: str, component: str, error: Exception,
+                   redo: str) -> ComposeRefused:
+    """A rule the release breaks as deployed (_Unstartable, a StandingRefusal)
+    is fixed in compose.yml and redeployed; anything else may be a change to
+    the project's files since the deploy."""
+    if isinstance(error, _Unstartable) or (isinstance(error, IntakeError) and error.standing):
+        return _refused(paths, project_name, component,
+                        f"{error} Fix compose.yml, then {redo}", tampering=False)
+    return _refused(paths, project_name, component, str(error))
+
+
 def _refuse_if_install_open(paths: BoxPaths, project_name: str, component: str,
                             txn: str | None) -> None:
     """Production starts wait for an open install: only the core resuming it
@@ -167,7 +178,8 @@ def _check_staging(paths: BoxPaths, project_name: str, *, component: str,
                 redo=f"stage {project_name} again")
     except (IntakeError, compose_resolve.ComposeResolveError, BindSourceError, OSError,
             ReleaseStateError) as e:
-        raise _refused(paths, project_name, component, str(e)) from e
+        raise _start_refusal(paths, project_name, component, e,
+                             f"stage {project_name} again") from e
     return checked_start.issue(project_name, target.files, model, sources, kinds, read_files,
                                control, walked=(), control_root=release)
 
@@ -286,12 +298,10 @@ def check_start(
             bind_sources.check_sources(project_dir, sources, kinds)
             control = bind_sources.check_control(project_dir, read_files, rec["control"],
                                                  redo=redeploy_command(paths, project_name))
-    except _Unstartable as e:
-        raise _refused(paths, project_name, component,
-                       f"{e} Fix compose.yml, then {redeploy_command(paths, project_name)}",
-                       tampering=False) from e
-    except (IntakeError, compose_resolve.ComposeResolveError, BindSourceError, OSError) as e:
-        raise _refused(paths, project_name, component, str(e)) from e
+    except (_Unstartable, IntakeError, compose_resolve.ComposeResolveError, BindSourceError,
+            OSError) as e:
+        raise _start_refusal(paths, project_name, component, e,
+                             redeploy_command(paths, project_name)) from e
     # The model's problems name every mount the containers would hold.
     installed_config_alert.report(paths, project_name, component, tolerated)
     return checked_start.issue(project_name, compose_files, model, sources, kinds, read_files,

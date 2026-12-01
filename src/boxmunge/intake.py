@@ -23,7 +23,9 @@ from boxmunge.fs_tree import mkdir_nofollow, rmdir_nofollow, rmtree_nofollow
 from boxmunge import proxy_names
 from boxmunge.bundle import check_bundle_contents, extract_bundle
 from boxmunge.compose_own_files import pre_deploy_command
-from boxmunge.compose_validate import ComposeSecurityError, validate_user_compose
+from boxmunge.compose_validate import (
+    ComposeSecurityError, StandingRefusal, validate_user_compose,
+)
 from boxmunge.identity import check_project_identity
 from boxmunge.log import log_error, log_warning
 from boxmunge.manifest import (
@@ -41,11 +43,14 @@ EXIT_COMPOSE_REJECTED = 3
 
 
 class IntakeError(Exception):
-    """A candidate release was refused. Carries the command's exit code."""
+    """A candidate release was refused. Carries the command's exit code;
+    `standing`: a rule the release breaks as written (StandingRefusal), not
+    a change to its files."""
 
-    def __init__(self, message: str, exit_code: int = 1) -> None:
+    def __init__(self, message: str, exit_code: int = 1, *, standing: bool = False) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+        self.standing = standing
 
 
 @contextmanager
@@ -171,7 +176,8 @@ def validate_release_tree(
     except ComposeSecurityError as e:
         log_error(component, f"Compose validation rejected: {e}",
                   paths, project=project_name)
-        raise IntakeError(str(e), exit_code=EXIT_COMPOSE_REJECTED) from e
+        raise IntakeError(str(e), exit_code=EXIT_COMPOSE_REJECTED,
+                          standing=isinstance(e, StandingRefusal)) from e
     return manifest
 
 

@@ -7,8 +7,8 @@ alias the overlay gives it: `<compose project>-<service>` (the compose
 project is `<project>` for production, `<project>-staging` for staging).
 Compose registers more names there than that alias: the service's own name
 and its containers' names (`<compose project>-<service>-<n>`), and a
-`hostname:` adds one more. These rules keep every alias answering for one
-service only:
+`hostname:` adds one more. Names on that network must be unique to one
+project's service, so:
 
 - merged_problems, on the model Compose runs (compose.yml merged with the
   overlay): boxmunge-proxy is its only external network, and only the
@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,10 +63,12 @@ def routed_services(manifest: dict[str, Any]) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Holder:
     """One compose project on boxmunge-proxy: `label` names it in messages,
-    `prefix` is its compose project name, `services` its routed services."""
+    `prefix` is its compose project name, `services` its routed services,
+    `project` the boxmunge project it is production or staging of."""
     label: str
     prefix: str
     services: tuple[str, ...]
+    project: str
 
     def alias(self, service: str) -> str:
         return f"{self.prefix}-{service}"
@@ -84,7 +87,7 @@ class Holder:
 def holder(project: str, manifest: dict[str, Any], *, staging: bool) -> Holder:
     label = f"the staging copy of {project}" if staging else f"project {project}"
     prefix = project + STAGING_SUFFIX if staging else project
-    return Holder(label, prefix, routed_services(manifest))
+    return Holder(label, prefix, routed_services(manifest), project)
 
 
 class NameCheck(NamedTuple):
@@ -119,8 +122,9 @@ def name_problems(mine: Holder, others: list[Holder]) -> NameCheck:
             elif held is not None:
                 check.warnings.append(
                     f"routed service {svc} is reached as {alias} on {PROXY_NETWORK}, a name "
-                    f"{other.label}'s routed service {held} also holds there ({_WHY}), so "
-                    f"either may answer for it until that service is renamed.")
+                    f"{other.label}'s routed service {held} also holds there ({_WHY}). Names "
+                    f"on the shared proxy network must be unique to one project: have that "
+                    f"service renamed.")
     for other in others:
         for other_svc in other.services:
             alias = other.alias(other_svc)
@@ -130,26 +134,34 @@ def name_problems(mine: Holder, others: list[Holder]) -> NameCheck:
                     f"routed service {held} would hold the name {alias} on {PROXY_NETWORK} "
                     f"({_WHY}), which is how {other.label}'s service {other_svc} is "
                     f"reached. Rename the service.")
+        # A project's staging copy routes the services its production does.
         shared = sorted(set(mine.services) & set(other.services))
-        if shared:
+        if shared and other.project != mine.project:
             check.warnings.append(
                 f"routed service(s) {', '.join(shared)} share their names with "
-                f"{other.label}'s on {PROXY_NETWORK}: a routed service calling one of them "
-                f"by that bare name may reach {other.label}'s. Call siblings as "
+                f"{other.label}'s on {PROXY_NETWORK}, where a bare-name lookup from a "
+                f"routed service resolves to both. Call siblings as "
                 f"<service>.{mine.prefix}_default.")
     return check
 
 
+# Manifests already reported unreadable by this process: each is reported once.
+_REPORTED: set[Path] = set()
+
+
 def _load(paths: BoxPaths, path: Path) -> dict[str, Any] | None:
     """The manifest at `path`; None when nothing is there, or when it cannot
-    be read: that project's names are then not compared (logged), and no
-    other project is refused for it."""
+    be read: that project's names are then not compared (logged and printed
+    once per process), and no other project is refused for it."""
     try:
         return load_manifest(path)
     except ManifestError as e:
-        if os.path.lexists(path):
-            log_warning("proxy-names", f"the names {path}'s routed services hold on "
-                        f"{PROXY_NETWORK} are not compared: {e}", paths)
+        if os.path.lexists(path) and path not in _REPORTED:
+            _REPORTED.add(path)
+            warning = (f"the names {path}'s routed services hold on {PROXY_NETWORK} are "
+                       f"not compared: {e}")
+            print(f"  WARN: {warning}", file=sys.stderr)
+            log_warning("proxy-names", warning, paths)
         return None
 
 
@@ -187,8 +199,9 @@ def hostname_problems(services: Any, routed: Iterable[str]) -> list[str]:
     name it likes; only its own service name adds nothing."""
     services = services if isinstance(services, dict) else {}
     return [f"service {name}: hostname {svc['hostname']!r} would be one more name the "
-            f"routed service holds on {PROXY_NETWORK}, where it could answer for another "
-            f"service. Remove hostname: (the service is reached by its service name)."
+            f"routed service holds on {PROXY_NETWORK}, and names on the shared proxy network "
+            f"must be unique to one project. Remove hostname: (the service is reached by its "
+            f"service name)."
             for name in sorted(set(routed))
             if isinstance(svc := services.get(name), dict)
             and svc.get("hostname") not in (None, name)]

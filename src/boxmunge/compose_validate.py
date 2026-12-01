@@ -44,6 +44,12 @@ class ComposeSecurityError(Exception):
     """Raised when a user compose.yml declares a key that defeats hardening."""
 
 
+class StandingRefusal(ComposeSecurityError):
+    """A rule the release breaks as deployed, refused at every start (names on
+    the shared proxy network, a public ipam range): the fix is a redeploy of
+    a fixed compose.yml, not a sign the files changed."""
+
+
 # ---------------------------------------------------------------------------
 # v0.6.0 CVE-policy cross-validators
 #
@@ -418,13 +424,15 @@ def validate_user_compose(
     isolation += own.refused
     kept: list[str] = list(own.tolerated)
     addressing = network_problems(doc)
-    isolation += addressing.refused
     (kept if lenient_values else isolation).extend(addressing.tolerated)
-    if isinstance(manifest_services, dict):
-        isolation += hostname_problems(services, routed_services(
-            {"services": manifest_services}))
     if isolation:
         raise ComposeSecurityError(isolation[0] + _profile_note(services, isolation[0]))
+    standing = list(addressing.refused)
+    if isinstance(manifest_services, dict):
+        standing += hostname_problems(services, routed_services(
+            {"services": manifest_services}))
+    if standing:
+        raise StandingRefusal(standing[0])
     remapped = _remapped(paths)
     # `user_entries`: the manifest's user-only entries (user_entries.py).
     user_problems = entries_missing_from(user_entries, services)

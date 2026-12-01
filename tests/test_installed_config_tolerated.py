@@ -67,6 +67,29 @@ TOLERATED = {
 }
 
 
+STANDING = {
+    "hostname on a routed service": {"services": {"web": {
+        "image": "nginx:1.27", "hostname": "other-web"}}},
+    "proxy network key": {"services": {"web": {"image": "nginx:1.27"}},
+                          "networks": {"boxmunge-proxy": {}}},
+    "public ipam": {"services": {"web": {"image": "nginx:1.27", "networks": ["inner"]}},
+                    "networks": {"inner": {"ipam": {"config": [{"subnet": "1.1.1.0/24"}]}}}},
+}
+
+
+@pytest.mark.parametrize("doc", STANDING.values(), ids=STANDING.keys())
+def test_a_rule_refused_at_every_start_says_how_to_fix_it(box, doc: dict) -> None:
+    """Not a change to the files: the alert names the fix, with no hint of
+    a container changing them."""
+    paths, project_dir, up, sent = box
+    (project_dir / "compose.yml").write_text(yaml.safe_dump(doc))
+    with pytest.raises(ComposeRefused, match="Fix compose.yml, then"):
+        _start(paths, record=True)
+    up.assert_not_called()
+    assert len(sent) == 1
+    assert "Fix compose.yml, then" in sent[0][1] and "tampered" not in sent[0][1]
+
+
 def test_an_installed_release_with_network_ipam_starts_alerted(box) -> None:
     paths, project_dir, up, sent = box
     (project_dir / "compose.yml").write_text(yaml.safe_dump({
