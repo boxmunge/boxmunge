@@ -221,6 +221,40 @@ def head_sha(repo: Path) -> str:
     return sha
 
 
+def tracked_files(repo: Path, sha: str) -> list[str]:
+    """Every path `sha` tracks, relative to the repository."""
+    _require_full_sha(sha, "list the files of")
+    result = _git(["ls-tree", "-r", "-z", "--name-only", "--end-of-options", sha], repo)
+    if result.returncode != 0:
+        raise GitRefError(f"cannot list the files of {sha}: {result.stderr.strip()}")
+    return [name for name in result.stdout.split("\0") if name]
+
+
+def has_untracked(repo: Path) -> bool:
+    """Whether the work tree holds any file the index does not track,
+    ignored ones included (an untracked directory is listed once)."""
+    result = _git(["ls-files", "-z", "--others", "--directory", "--no-empty-directory"],
+                  repo)
+    if result.returncode != 0:
+        raise GitRefError(f"cannot list the untracked files of {repo}: "
+                          f"{result.stderr.strip()}")
+    return bool(result.stdout.strip("\0"))
+
+
+def untracked_files(repo: Path, rels: list[str] | None = None) -> list[str]:
+    """Every file in the work tree that the index does not track, ignored
+    ones included, relative to the repository: under `rels` (relative to
+    it), or anywhere when None."""
+    if rels == []:
+        return []
+    spec = ["--", *(f":(literal){rel}" for rel in rels)] if rels is not None else []
+    result = _git(["ls-files", "-z", "--others", *spec], repo)
+    if result.returncode != 0:
+        raise GitRefError(f"cannot list the untracked files of {repo}: "
+                          f"{result.stderr.strip()}")
+    return [name for name in result.stdout.split("\0") if name]
+
+
 def _require_full_sha(sha: str, what: str) -> None:
     if not _FULL_SHA.fullmatch(sha or ""):
         raise GitRefError(f"refusing to {what} {sha!r}: not a full SHA")

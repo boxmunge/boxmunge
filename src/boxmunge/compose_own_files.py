@@ -181,6 +181,12 @@ def _own_file_hits(rels: set[str], protected: dict[str, Protected]) -> list[str]
                   if _within(p, rel) or _within(rel, p))
 
 
+def _named(hits: list[str]) -> str:
+    """The hit a refusal names: the first that holds no other one (the
+    script, not the directory it lies in)."""
+    return next(h for h in hits if not any(o != h and _within(o, h) for o in hits))
+
+
 def _bind_problems(
     binds: list[tuple[str, str, str, bool]], base_dir: Path, project_dir: Path,
     protected: dict[str, Protected], *, installed: bool, runs_pre_deploy: bool = False,
@@ -264,3 +270,73 @@ def container_bind_problems(
     protected = _protected(project_dir, project_dir, read_files)
     binds = [("an existing container", "bind source", src, rw) for src, rw in container_binds]
     return _bind_problems(binds, project_dir, project_dir, protected, installed=True)
+
+
+_RELEASE_CODE = "release code, which the deploy.pre_deploy hook may run"
+
+
+class HeldWrite(NamedTuple):
+    """A read-write bind mount a live container holds over what a release
+    about to run has the host run or read."""
+    service: str
+    container: str
+    source: str
+    hit: str  # the project-relative entry it holds or lies inside
+    why: str
+
+
+def writable_sources(doc: dict[str, Any], base_dir: Path, project_dir: Path) -> set[str]:
+    """Project-relative path of every source the model in `base_dir` (the
+    project directory once installed) mounts read-write."""
+    return {rel for _user, _what, src, rw in service_binds(doc, base_dir) if rw
+            for rel in _project_rels(src, base_dir, project_dir)}
+
+
+def held_write_problems(
+    held: Iterable[tuple[str, str, str]], doc: dict[str, Any], base_dir: Path,
+    project_dir: Path, read_files: Iterable[Path], run_files: Iterable[Path],
+    code_rels: Iterable[str] = (),
+) -> list[HeldWrite]:
+    """The read-write bind mounts in `held` ((service, container, absolute
+    source) for the project's live containers) through which a container of
+    the replaced release could change what the release in `base_dir` (`doc`,
+    its resolved model; `base_dir` is the project directory once it is
+    installed) has the host read or run before its own containers replace
+    them: its compose and env files (`read_files`), what its pre_deploy hook
+    runs (`run_files`), a control entry (but one only tolerated since 0.12
+    that the hook does not run), the root of a build input, a bind source
+    or secrets/configs file inside the mount (the nesting rule, across the
+    two releases), and `code_rels` (its project-relative code, given when it
+    has a hook). A source `doc` mounts read-write too is the same mount
+    before and after: own_file_problems judges it."""
+    binds = service_binds(doc, base_dir)
+    kept = writable_sources(doc, base_dir, project_dir)
+    protected = {rel: prot for rel, prot
+                 in _protected(base_dir, project_dir, read_files, run_files).items()
+                 if prot.runs or not prot.tolerated}
+    for rel in code_rels:
+        protected.setdefault(rel, Protected(_RELEASE_CODE, False, True))
+    # (rel, why, at the mount itself too). A build input's root at or inside
+    # the mount: the builder follows a link there, and a release's own data
+    # mounts lie inside its `build: .` context. A bind source or file strictly
+    # inside it: Docker follows a link there when it starts the container.
+    nested = [(rel, f"the {what} of {user}, which the release's image build reads"
+               if what != "bind source" else
+               f"a {what} of {user}, which Docker follows through a link when it starts "
+               f"the container", what != "bind source")
+              for user, what, src, _rw in binds
+              for rel in _project_rels(src, base_dir, project_dir)]
+    found = []
+    for service, container, source in held:
+        rels = _project_rels(source, project_dir, project_dir)
+        if not rels or rels & kept:
+            continue
+        own = _own_file_hits(rels, protected)
+        # A named file before the code around it: the more telling one.
+        told = [h for h in own if protected[h].why != _RELEASE_CODE] or own
+        hits = [(_named(told), protected[_named(told)].why)] if told else []
+        hits += sorted((rel, why) for rel, why, at in nested
+                       if any(_within(rel, r) and (at or rel != r) for r in rels))
+        if hits:
+            found.append(HeldWrite(service, container, source, *hits[0]))
+    return found

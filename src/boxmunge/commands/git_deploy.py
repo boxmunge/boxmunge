@@ -23,7 +23,10 @@ from typing import TYPE_CHECKING, Callable
 from boxmunge.fs_nofollow import chmod_nofollow
 from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.commands.deploy_steps import snapshot_live_release
-from boxmunge.commands.deploy_tree import TreeDeploy, report_left_open, switch_and_close
+from boxmunge.commands.deploy_tree import (
+    TreeDeploy, report_left_open, switch_and_close,
+)
+from boxmunge.commands.deploy_window_git import commit_refused
 from boxmunge.commands.quarantine_gate import manifest_in_force
 from boxmunge.crashpoint import crash_point
 from boxmunge.data_dirs import ReleaseStateError
@@ -31,8 +34,8 @@ from boxmunge.git_slot import GitRefError, checkout_release, head_sha, materiali
 from boxmunge.intake import IntakeError, validate_release_tree
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.release_txn import (
-    InstallTxn, advance, close_txn, load_txn, open_txn, options_text, stale_reason,
-    start_refusal, supersede_txn,
+    InstallTxn, advance, close_txn, command_for, load_txn, open_txn, options_text,
+    stale_reason, start_refusal, supersede_txn,
 )
 from boxmunge.log import log_error
 from boxmunge.staged_release import has_slot, sweep_debris
@@ -60,6 +63,7 @@ class GitDeploy:
     # deploy_git_locked when it opens the install (a resume's is already replaced).
     previous_manifest: dict | None = None
     recorded: ReleaseDigests | None = None  # as TreeDeploy.recorded
+    retired: tuple[str, ...] = ()  # as TreeDeploy.retired; set by deploy_git_locked
 
 
 def deploy_git_locked(project_name: str, paths: BoxPaths, req: GitDeploy) -> int:
@@ -75,6 +79,13 @@ def deploy_git_locked(project_name: str, paths: BoxPaths, req: GitDeploy) -> int
         if stale or txn.abandoning:
             print(f"ERROR: {start_refusal(paths, project_name, txn, stale)}.", file=sys.stderr)
             return 1
+    refused, retired = commit_refused(paths, project_name, req.component, txn, req.sha,
+                                      req.candidate, req.sha,
+                                      command_for(project_name, req.source, req.sha))
+    if refused is not None:
+        return refused
+    req = replace(req, retired=retired)
+    if txn is not None:
         if (txn.source, txn.ref, txn.staged_id) == (req.source, req.sha, req.staged_id):
             print(f"Resuming the install of {req.sha} from {txn.phase}; the snapshot taken "
                   f"before it ({txn.snapshot or 'none'}) is reused.")
@@ -201,7 +212,7 @@ def _checkout_and_switch(project_name: str, paths: BoxPaths, req: GitDeploy,
                           staged_id=req.staged_id, component=req.component,
                           pull=req.pull, on_switched=req.on_switched,
                           previous_manifest=req.previous_manifest,
-                          recorded=req.recorded)
+                          recorded=req.recorded, checked=True, retired=req.retired)
     try:
         if not txn.reached("previous_kept"):
             txn = advance(paths, project_name, txn, "previous_kept")  # git keeps no previous tree

@@ -97,6 +97,33 @@ never touch `.releases/retained/`. If a deploy is refused because a kept release
 directory read-write that is code now, write `data-dirs.json` yourself listing only the directories
 that really hold data (`{"version": 1, "data_dirs": ["uploads"]}`, or an empty list) and deploy again.
 
+**Turning a read-write directory into code takes two releases.** The running release's containers
+keep running through a deploy's image build and its `pre_deploy` hook, until `compose up` replaces
+them. So a deploy, promote or rollback is refused, before it installs or checks out anything and
+naming the container, while a running container of the project holds a read-write mount over
+something the host runs or reads in that window: the `pre_deploy` script and what it names, a
+compose, include or env file, a bind source, secrets or configs file inside that mount, a build
+context or Dockerfile, and, when `pre_deploy` is set, the release's code (a git project's tracked
+files). First deploy a release that no longer mounts the directory read-write, then the one that
+ships code there. Or stop the named container (`docker stop <container>`), then run the same
+command again (the message names it: `prod-deploy <project> --ref <ref>`, `promote <project>` or
+`rollback <project>`); boxmunge never stops it for you. The check runs again just before the
+hook: a container that started again meanwhile refuses the install there, and the next run installs
+the release's files again rather than running what is on disk (a bundle deploy then needs its
+bundle uploaded again; after its hook already ran, the install can no longer be abandoned: upload
+it again, deploy another release, or roll back).
+
+For a git project two releases are not enough on their own: a checkout replaces tracked files only,
+and keeps untracked and ignored files (a `repo/lib/json.py` left where `python3 repo/lib/migrate.py`
+would import it). So when the incoming release sets `pre_deploy`, a deploy, promote or rollback is
+also refused, before the checkout and again before the hook, while a `repo/` directory the replaced
+release mounted read-write, and the incoming one does not, holds files the commit does not have
+(without a hook the host runs nothing from `repo/`). The message names them; boxmunge never deletes
+them, since that directory held data. Review them, then move them out of `repo/` or remove what does
+not belong, as the deploy user (git refuses, as root, a repository another user owns): `git -C
+<project>/repo clean -ndx -- ':(literal)<dir>'` lists what the same command with `-fdx` removes (the
+message gives it, quoted). Then run the command again.
+
 ---
 
 ## Manifest Format

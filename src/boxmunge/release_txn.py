@@ -226,6 +226,25 @@ def advance(paths: BoxPaths, project: str, txn: InstallTxn, phase: str) -> Insta
     return new
 
 
+def rewind_install(paths: BoxPaths, project: str, txn: InstallTxn) -> InstallTxn:
+    """Back to before `installed` (a rollback's to `committed`), so the next
+    run installs the release's files again rather than trusting the ones on
+    disk: something other than the install could have changed them. After
+    its hook started, `touched` keeps that the hook may have changed data
+    (no abandon, as after a superseded attempt's hook). Not once it reached
+    `switching`; a phase before `installed` is left as is."""
+    if txn.abandoning or txn.reached("switching"):
+        raise ReleaseStateError(f"install of {txn.ref} at {txn.phase} cannot be installed "
+                                f"again")
+    if not txn.reached("installed"):
+        return txn
+    touched = txn.touched or ("hook_started" if txn.reached("hook_started") else "")
+    phase = "committed" if txn.source == "rollback" else "previous_kept"
+    new = replace(txn, phase=phase, touched=touched, expect=current_expect(paths, project))
+    _write(paths, project, new)
+    return new
+
+
 def mark_abandon(paths: BoxPaths, project: str, txn: InstallTxn, phase: str) -> InstallTxn:
     """Record one of --abandon's checkpoints (see ABANDON_PHASES)."""
     if phase not in ABANDON_PHASES or txn.data_may_have_changed():
@@ -311,10 +330,15 @@ def refuse_if_install_open(paths: BoxPaths, project: str, *, component: str,
 def rerun_command(project: str, txn: InstallTxn) -> str:
     """The command that resumes ``txn``. A bundle is named: plain
     `prod-deploy` takes the newest bundle, which may be another one."""
-    return {"bundle": f"prod-deploy {project} --ref {txn.ref}",
+    return command_for(project, txn.source, txn.ref)
+
+
+def command_for(project: str, source: str, ref: str) -> str:
+    """The command that installs `ref` from `source` (SOURCES)."""
+    return {"bundle": f"prod-deploy {project} --ref {ref}",
             "staged": f"promote {project}",
-            "git": f"prod-deploy {project} --ref {txn.ref}",
-            "rollback": f"rollback {project}"}[txn.source]
+            "git": f"prod-deploy {project} --ref {ref}",
+            "rollback": f"rollback {project}"}[source]
 
 
 def abandon_text(project: str, txn: InstallTxn) -> str:

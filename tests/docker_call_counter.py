@@ -38,7 +38,8 @@ for _name, _real in _BOOKKEEPING.items():
 _QUERIES = (
     (docker_containers, ("project_containers", "fleet_containers", "project_volumes",
                          "local_image",
-                         "container_bind_sources", "running_without_image", "absent_images",
+                         "container_bind_sources", "writable_binds_held",
+                         "running_without_image", "absent_images",
                          "container_mounts", "container_users", "start_states")),
     (compose_inventory, ("running_inventory",)),
     (restart_hold, ("project_restart_policies", "set_restart_policy")),

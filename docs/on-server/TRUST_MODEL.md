@@ -148,9 +148,38 @@ What closes them:
   the install itself starts production. A start that fails the check
   does not happen: it is logged, alerted at high priority, and the
   running containers are left as they are.
+- A deploy, promote or rollback installs the release's files, builds its
+  images and runs its `pre_deploy` hook while the release it replaces
+  keeps running; `compose up` replaces those containers last. Validation
+  judges the incoming release's mounts, so before it installs or checks
+  out anything boxmunge also lists the read-write bind mounts the
+  project's running containers (production's and staging's) hold. One
+  over a file the host runs or reads in that window (the hook's script, a
+  compose or env file, a bind source or secrets file inside the mount, a
+  build input, a control entry, and, when a hook is set, the release's
+  code) refuses the release, naming the container and the command. A
+  mount the incoming release keeps read-write at the same path is left to
+  validation. The refusal stops nothing: release in two steps (first stop
+  mounting the path read-write), or stop the named container, then run
+  the same command again. The check runs again before a resumed install's
+  build and just before the hook; a refusal there sends the open install
+  back to install its files again (after a hook already ran too, which
+  then also keeps it from being abandoned), so files a container was
+  found able to change are not run before they are installed again. A
+  git checkout keeps untracked and ignored files: when the incoming
+  release has a `pre_deploy` hook, any left in a repo/ directory the
+  replaced release mounted read-write, and the incoming one does not,
+  refuse the install, named, until the operator has reviewed and moved
+  or removed them; boxmunge never deletes them. Resuming at the switch
+  (hook run, containers perhaps started) with such a writer is refused
+  too, and only another release or a rollback goes on from there.
 
 What remains:
 
+- A container that could write a path and was stopped before boxmunge
+  looked leaves no trace for these checks beyond the leftovers of a git
+  checkout above; a bundle's code is always installed again, but a file
+  it changed in a data directory the hook reads stays.
 - Docker itself restarts containers (restart policies, a daemon restart,
   a reboot) without any boxmunge check. With no bind source inside a
   read-write one, a container cannot redirect its own mounts, but the

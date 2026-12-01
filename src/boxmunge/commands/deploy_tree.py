@@ -23,6 +23,11 @@ from typing import TYPE_CHECKING, Callable
 
 from boxmunge.commands.deploy import NotStarted, replace_release, run_pre_deploy_hook
 from boxmunge.commands.deploy_steps import snapshot_live_release
+from boxmunge.commands.deploy_window import (
+    WINDOW_ERRORS, candidate_tree_writes, installed_writes, refuse_before_install, refusal,
+    window_failed,
+)
+from boxmunge.commands.deploy_window_git import installed_leftovers, leftover_refusal
 from boxmunge.commands.release_config import (
     ReleaseDecision, decide_release_users, generate_release_config,
 )
@@ -42,8 +47,8 @@ from boxmunge.release_keep import (
 )
 from boxmunge.release_target import DeployRefused
 from boxmunge.release_txn import (
-    InstallTxn, advance, close_txn, load_txn, open_txn, options_text, stale_reason,
-    rollback_refused, start_refusal, supersede_txn,
+    InstallTxn, advance, close_txn, command_for, load_txn, open_txn, options_text,
+    rewind_install, rollback_refused, stale_reason, start_refusal, supersede_txn,
 )
 from boxmunge.staged_release import has_slot, sweep_debris
 from boxmunge.staging_isolation import StagingIsolationError, check_install_isolation
@@ -71,6 +76,13 @@ class TreeDeploy:
     # The digests the release recorded (a promote's staged slot): run
     # exactly, never resolved again.
     recorded: ReleaseDigests | None = None
+    # The release was judged against the live containers' read-write mounts
+    # before this run installed anything (deploy_window): the build needs no
+    # second look, only the hook.
+    checked: bool = False
+    # A git install's repo/ directories the replaced release mounted
+    # read-write (deploy_window_git): untracked files there refuse the hook.
+    retired: tuple[str, ...] = ()
 
 
 def deploy_tree_locked(project_name: str, paths: BoxPaths, req: TreeDeploy) -> int:
@@ -88,10 +100,59 @@ def deploy_tree_locked(project_name: str, paths: BoxPaths, req: TreeDeploy) -> i
         if stale or txn.abandoning:
             print(f"ERROR: {start_refusal(paths, project_name, txn, stale)}.", file=sys.stderr)
             return 1
+    if req.tree is not None:
+        command = command_for(project_name, req.source, req.ref)
+        try:
+            found = candidate_tree_writes(paths, project_name, req.tree, req.manifest)
+        except WINDOW_ERRORS as e:
+            return window_failed(command, e)
+        if found:
+            return refuse_before_install(project_name, paths, req.component, txn,
+                                         refusal(req.ref, command, found))
+        req = replace(req, checked=True)
+    if txn is not None:
         if (txn.source, txn.ref, txn.staged_id) == (req.source, req.ref, req.staged_id):
             return _resume(project_name, paths, req, txn)
         return _fix_forward(project_name, paths, req, txn)
     return _fresh(project_name, paths, req)
+
+
+def _installed_refused(project_name: str, paths: BoxPaths, req: TreeDeploy,
+                       txn: InstallTxn) -> int | None:
+    """The release in the project directory judged again, before its build
+    or hook (deploy_window; and a git checkout's leftovers,
+    deploy_window_git): the exit code of a refusal (reported, the install
+    sent back to install its files again), or None."""
+    command = command_for(project_name, req.source, req.ref)
+    hook_ran, switched = txn.reached("hook_started"), txn.reached("switching")
+    try:
+        found = installed_writes(paths, project_name, req.manifest)
+        leftovers = [] if found else installed_leftovers(paths, project_name, req.retired)
+    except WINDOW_ERRORS as e:
+        why = f"checking its running containers' read-write mounts failed: {e}"
+    else:
+        if not found and not leftovers:
+            return None
+        message = (refusal(req.ref, command, found, installed=True, hook_ran=hook_ran,
+                           switched=switched)
+                   if found else leftover_refusal(
+                       req.ref, command, paths.project_dir(project_name) / "repo",
+                       leftovers, req.retired))
+        print(f"ERROR: {message}", file=sys.stderr)
+        log_error(req.component, message, paths, project=project_name)
+        why = ("a running container can change what it runs (above)" if found else
+               "files its commit does not have lie where a container could write (above)")
+    if switched:  # past what installing again can undo
+        return report_left_open(project_name, paths, txn, req,
+                                why + "; it reached its switch, so it is not installed again")
+    try:
+        txn = rewind_install(paths, project_name, txn)
+        why += ("; its hook ran before, so its files are not run again until they are "
+                "installed again" if hook_ran else
+                "; its files are installed again on the next run")
+    except (OSError, ReleaseStateError) as e:
+        why += f"; recording that its files must be installed again failed: {e}"
+    return report_left_open(project_name, paths, txn, req, why)
 
 
 def _prove_disjoint(project_name: str, paths: BoxPaths, req: TreeDeploy) -> bool:
@@ -195,7 +256,13 @@ def _install(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: InstallTx
 def _decide(project_name: str, paths: BoxPaths, req: TreeDeploy,
             txn: InstallTxn) -> ReleaseDecision | int:
     """The release's users (and, for a quarantined project, its scan's
-    clearance), or the exit code of a refusal (reported)."""
+    clearance), or the exit code of a refusal (reported). First of all, no
+    live container may be able to change what the release runs
+    (deploy_window)."""
+    if not req.checked:
+        refused = _installed_refused(project_name, paths, req, txn)
+        if refused is not None:
+            return refused
     try:
         return decide_release_users(project_name, paths, req.manifest, req.component,
                                     req.previous_manifest, pull=req.pull,
@@ -224,6 +291,9 @@ def switch_and_close(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: I
         decision = decided
     resumed_switch = txn.reached("switching")
     if not resumed_switch:
+        refused = _installed_refused(project_name, paths, req, txn)  # a container restarted
+        if refused is not None:
+            return refused
         if not txn.reached("hook_started"):
             txn = advance(paths, project_name, txn, "hook_started")
         crash_point("txn.hook_started")

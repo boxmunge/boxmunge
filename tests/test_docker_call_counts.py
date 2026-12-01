@@ -74,13 +74,13 @@ def test_a_production_start(deployed) -> None:
 def test_a_bundle_deploy(deployed) -> None:
     with docker_calls() as seen:
         assert run_deploy("myapp", deployed, ref=V2) == 0
-    _expect(seen, compose_config=7, docker_info=3, other=8)
+    _expect(seen, compose_config=7, docker_info=3, other=12)
 
 
 def test_a_first_deploy_costs_what_a_redeploy_does(box) -> None:
     with docker_calls() as seen:
         assert run_deploy("myapp", box, ref=V1) == 0
-    _expect(seen, compose_config=7, docker_info=3, other=8)
+    _expect(seen, compose_config=7, docker_info=3, other=12)
 
 
 def test_stage_then_promote(deployed) -> None:
@@ -89,7 +89,7 @@ def test_stage_then_promote(deployed) -> None:
     _expect(seen, compose_config=17, docker_info=6, other=5)
     with docker_calls() as seen:
         assert run_promote("myapp", deployed) == 0
-    _expect(seen, compose_config=10, docker_info=3, other=11)
+    _expect(seen, compose_config=10, docker_info=3, other=15)
 
 
 def test_resume(deployed) -> None:

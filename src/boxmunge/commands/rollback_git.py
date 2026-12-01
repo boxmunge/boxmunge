@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+from boxmunge.commands.deploy_window_git import commit_refused
 from boxmunge.commands.git_deploy import prove_disjoint_git
 from boxmunge.supply_chain.release_digests import ReleaseDigests
 from boxmunge.commands.rollback import (
@@ -70,6 +71,11 @@ def roll_back_git(project_name: str, paths: BoxPaths, target: RollbackTarget,
     if not prove_disjoint_git(project_name, paths, target.ref,
                               advice="Unstage first, or deploy a fix."):
         return 1
+    refused, retired = commit_refused(paths, project_name, "rollback", current, target.ref,
+                                      None, f"The rollback to {target.ref}",
+                                      f"rollback {project_name}", two_steps=False)
+    if refused is not None:
+        return refused
     txn = current
     if txn is None or txn.source != "rollback":
         try:
@@ -123,7 +129,8 @@ def roll_back_git(project_name: str, paths: BoxPaths, target: RollbackTarget,
             return 1
         txn = advanced
     crash_point("rollback.data_restored")
-    return start_rolled_back(project_name, paths, manifest, target, txn, restored=restored)
+    return start_rolled_back(project_name, paths, manifest, target, txn, restored=restored,
+                             retired=retired)
 
 
 def _advance(project_name: str, paths: BoxPaths, txn: InstallTxn,

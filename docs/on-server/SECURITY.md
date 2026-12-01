@@ -316,6 +316,16 @@ or the files boxmunge itself reads from the project directory. They apply to eve
 | An `include:` entry outside the allowed form. boxmunge allows only a path or a list of paths (`- parts/db.yml`, or `- path: [a.yml, b.yml]`) naming files that exist inside the project, nested at most two levels (`compose.yml` → included file → included file). `project_directory` and `env_file` on an include entry, deeper nesting, and a missing include target are refused | Rewrite the include as a plain path or path list. Inside an included file, relative paths resolve, as Docker Compose resolves them, from the directory of its entry's first path, not the file's own directory: with `path: [a/x.yml, b/y.yml]`, `env_file: y.env` in `b/y.yml` means `a/y.env`. Put shared files where that rule finds them. |
 | An `include:`, `extends: file:`, `env_file:`, or `label_file:` path outside the project directory (followed through includes and extends), remote (a URL, `oci://`, `user@host:repo`, `github.com/...`; Compose would fetch it), or holding a `$` (`${VAR}`, `$VAR`, or `$$`, which Compose turns into `$`, so it would read another file); an `extends: file:` that is not a file in the project; and any `env_file` the resolved model reads from outside the project | Keep every compose, extends, include, env and label file inside the project, under a path without `$`. Every service the resolved model has must be declared in a file boxmunge read. A project already deployed with a refused include or path is refused at its next start, with its containers left running: fix `compose.yml`, then `boxmunge prod-deploy <project>`. |
 
+These rules judge the release being installed. Its predecessor's containers keep running until its
+`compose up`, after its image build and `pre_deploy` hook, so a deploy, promote or rollback is also
+refused, before it installs anything, while a running container of the project (or of its staging)
+holds a read-write mount over anything above that the host runs or reads in that window: the
+`pre_deploy` script and what it names, a compose or env file, a control entry, a bind source or
+secrets/configs file inside the mount, the root of a build input, and, when `pre_deploy` is set,
+the release's code. The message names the container and the command. Release in two steps (first
+stop mounting that path read-write, then ship the code there), or stop the named container, then
+run the same command again (PROJECT_CONVENTIONS.md, "Bind-mounted directories").
+
 ### Built image names
 
 Image names are shared by every project on the server and by the platform's

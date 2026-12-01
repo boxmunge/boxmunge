@@ -394,6 +394,68 @@ def container_bind_sources(project_name: str) -> list[tuple[str, bool]]:
     return sources
 
 
+@dataclass(frozen=True)
+class HeldBind:
+    """A read-write bind mount a live container holds."""
+    service: str
+    container: str
+    source: str
+
+
+# A container in one of these can write through its mounts now or at its
+# restart policy's next restart; one created, exited or dead writes nothing
+# until something starts it.
+_LIVE_STATES = frozenset({"running", "restarting", "paused", "removing"})
+_IDLE_STATES = frozenset({"created", "exited", "dead"})
+
+
+def writable_binds_held(project_name: str) -> list[HeldBind]:
+    """Every read-write bind mount held by a live container (_LIVE_STATES)
+    of the compose project, `compose run` one-offs included. Raises
+    DockerError when Docker cannot be asked or reports a state it does not
+    name."""
+    try:
+        return _writable_binds(project_name)
+    except DockerError as first:
+        # A container can go between `ps` and `inspect` (a one-off that
+        # ended): list again, once. Anything else is not retried.
+        if not any(gone in str(first).lower() for gone in ("no such container",
+                                                           "no such object")):
+            raise
+        try:
+            return _writable_binds(project_name)
+        except DockerError as e:
+            raise DockerError(
+                f"listing the read-write mounts of {project_name}'s containers failed "
+                f"twice: {e} (the first attempt: {first}). A container removed between "
+                f"its listing and its inspection fails one attempt; two mean Docker "
+                f"cannot be asked") from e
+
+
+def _writable_binds(project_name: str) -> list[HeldBind]:
+    listed = _run(["docker", "ps", "-a", "--no-trunc", *compose_project_filter(project_name),
+                   "--format", "{{.ID}}"], capture=True)
+    ids = listed.stdout.split()
+    if not ids:
+        return []
+    held = []
+    for doc in _inspect(["docker", "container", "inspect", *ids]):
+        status = (doc.get("State") or {}).get("Status")
+        if status in _IDLE_STATES:
+            continue
+        if status not in _LIVE_STATES:
+            raise DockerError(f"container {_name(doc)}: docker reports state {status!r}")
+        for mount in doc.get("Mounts") or []:
+            if not (isinstance(mount, dict) and mount.get("Type") == "bind"
+                    and mount.get("RW") is not False):
+                continue
+            source = mount.get("Source")
+            if not isinstance(source, str) or not source:
+                raise DockerError(f"container {_name(doc)}: bind mount without a source")
+            held.append(HeldBind(_service(doc), _name(doc), _host_path(source)))
+    return held
+
+
 def container_mounts(project_name: str) -> list[tuple[str, str, dict[str, Any]]]:
     """(container name, compose service, Mounts entry) for every mount of
     every container `up` manages in the compose project, stopped ones
