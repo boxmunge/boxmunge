@@ -137,3 +137,91 @@ def test_a_directory_swapped_between_mkdir_and_open_is_not_handed_over(tmp_path,
     with pytest.raises(OSError, match="replaced between its mkdir and its open"):
         fs_nofollow.mkdir_p_deploy(tmp_path / "made")
     assert chowned == []
+
+
+BUNDLE = f"{P}-2026-11-30T000000000000.tar.gz"
+OLDER = f"{P}-2026-11-29T000000000000.tar.gz"
+
+
+def _inbox(paths: BoxPaths) -> None:
+    paths.inbox.mkdir(parents=True)
+    (paths.inbox / BUNDLE).write_bytes(b"new bundle")
+    (paths.inbox / OLDER).write_bytes(b"old bundle")
+
+
+def test_a_consumed_bundle_moves_by_rename(paths) -> None:
+    from boxmunge.source import consume_bundle
+    _inbox(paths)
+    consume_bundle(paths.inbox / BUNDLE, P, paths)
+    assert sorted(p.name for p in paths.inbox_consumed.iterdir()) == [OLDER, BUNDLE]
+    assert (paths.inbox_consumed / BUNDLE).read_bytes() == b"new bundle"
+
+
+def test_a_linked_consumed_directory_is_refused(paths, tmp_path, as_root) -> None:
+    """The review's case: inbox/.consumed linked to a deploy directory, with
+    the bundle's name there a link to a root file. Nothing is written."""
+    from boxmunge.source import consume_bundle
+    _inbox(paths)
+    victim = tmp_path / "authorized_keys"
+    victim.write_text("keep")
+    outside = tmp_path / "shm"
+    outside.mkdir()
+    (outside / BUNDLE).symlink_to(victim)
+    paths.inbox_consumed.symlink_to(outside)
+    with pytest.raises(OSError):
+        consume_bundle(paths.inbox / BUNDLE, P, paths)
+    assert victim.read_text() == "keep" and (paths.inbox / BUNDLE).exists()
+
+
+def test_a_move_across_filesystems_fails_and_copies_nothing(paths, monkeypatch) -> None:
+    """A rename that crosses filesystems is an error, never a copy that
+    would open the destination following a link."""
+    import errno
+    from boxmunge.source import consume_bundle
+    _inbox(paths)
+
+    def exdev(*a, **k):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+    monkeypatch.setattr(fs_tree.os, "rename", exdev)
+    with pytest.raises(OSError, match="cross-device"):
+        consume_bundle(paths.inbox / BUNDLE, P, paths)
+    assert list(paths.inbox_consumed.iterdir()) == []
+
+
+def test_copytree_nofollow_copies_and_refuses_a_linked_destination(paths, tmp_path,
+                                                                   as_root) -> None:
+    src = tmp_path / "canary"
+    (src / "sub").mkdir(parents=True)
+    (src / "manifest.yml").write_text("m")
+    (src / "sub" / "f").write_text("f")
+    fs_tree.copytree_nofollow(src, paths.project_dir("copy"))
+    assert (paths.project_dir("copy") / "sub" / "f").read_text() == "f"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _link(paths.projects / "linked", outside)
+    with pytest.raises(OSError):
+        fs_tree.copytree_nofollow(src, paths.projects / "linked" / "x")
+    assert list(outside.iterdir()) == []
+
+
+def test_link_nofollow_refuses_a_linked_directory(paths, tmp_path, as_root) -> None:
+    outside = _outside(tmp_path)
+    before = _snapshot(outside)
+    (paths.project_dir(P) / "tmp").write_text("t")
+    _link(paths.project_dir(P) / "backups", outside)
+    with pytest.raises(OSError):
+        fs_tree.link_nofollow(paths.project_dir(P) / "tmp",
+                              paths.project_dir(P) / "backups" / "snap")
+    assert _snapshot(outside) == before
+
+
+def test_rmtree_needs_python_3_12(tmp_path, monkeypatch) -> None:
+    """3.11's rmtree can block on a FIFO swapped in for a subdirectory:
+    refused before anything is removed."""
+    import types
+    (tmp_path / "d").mkdir()
+    monkeypatch.setattr(fs_tree, "sys", types.SimpleNamespace(version_info=(3, 11, 9),
+                                                              version="3.11.9"))
+    with pytest.raises(OSError, match="needs Python 3.12"):
+        fs_tree.rmtree_nofollow(tmp_path / "d")
+    assert (tmp_path / "d").is_dir()

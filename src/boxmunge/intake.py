@@ -18,7 +18,8 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from boxmunge.fs_tree import rmdir_nofollow, rmtree_nofollow
+from boxmunge.fs_nofollow import mkdir_p_deploy
+from boxmunge.fs_tree import mkdir_nofollow, rmdir_nofollow, rmtree_nofollow
 from boxmunge.bundle import check_bundle_contents, extract_bundle
 from boxmunge.compose_own_files import pre_deploy_command
 from boxmunge.compose_validate import ComposeSecurityError, validate_user_compose
@@ -61,7 +62,8 @@ def incoming_workspace(paths: BoxPaths, project_name: str) -> Iterator[Path]:
     created_releases = not releases.exists()
     incoming = releases / "incoming"
     rmtree_nofollow(incoming, missing_ok=True)
-    incoming.mkdir(parents=True)
+    mkdir_p_deploy(incoming.parent)
+    mkdir_nofollow(incoming)
     try:
         yield incoming
     finally:

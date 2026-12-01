@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+from boxmunge.fs_tree import symlink_nofollow
 from boxmunge.fs_nofollow import chown_tree_deploy, mkdir_p_deploy
 from boxmunge.git_slot import GitRefError, clone
 from boxmunge.identity import check_project_identity, register_project_identity
@@ -86,12 +87,12 @@ def run_add_git_project(
     compose_src = repo_dir / "compose.yml"
     compose_dst = project_dir / "compose.yml"
     if compose_src.exists() and not compose_dst.exists():
-        compose_dst.symlink_to(compose_src)
+        symlink_nofollow(compose_src, compose_dst)
         chown_tree_deploy(compose_dst)  # the link itself, never its target
 
     manifest_dst = project_dir / "manifest.yml"
     if not manifest_dst.exists():
-        manifest_dst.symlink_to(manifest_path)
+        symlink_nofollow(manifest_path, manifest_dst)
         chown_tree_deploy(manifest_dst)
 
     register_project_identity(name, manifest_id, paths)

@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from boxmunge.fs_tree import rename_nofollow
+from boxmunge.fs_tree import link_nofollow, rename_nofollow
 from boxmunge.api.jobs import (
     JOB_ID_PATTERN, JOB_SCHEMA, TERMINAL_STATES, is_mid_move, read_record_text, worker_problems,
 )
@@ -85,7 +85,7 @@ def publish(paths: BoxPaths, record: dict[str, Any]) -> bool:
         mkdir_p_deploy(paths.jobs_queue)
         tmp = _write_temp(paths, record)
         try:
-            os.link(tmp, queued)
+            link_nofollow(tmp, queued)
         except FileExistsError:
             unlink_nofollow(tmp)
             raise StateError(

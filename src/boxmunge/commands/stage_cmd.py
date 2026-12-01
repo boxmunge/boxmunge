@@ -20,6 +20,7 @@ import os
 import sys
 from typing import TYPE_CHECKING, Any
 
+from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.commands.unstage_cmd import teardown_staging_locked
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.dns_preflight import release_ready
@@ -109,7 +110,7 @@ def _build_slot(project: str, paths: BoxPaths, tree: Path, manifest: dict[str, A
     slot there. On failure nothing remains of it."""
     building = building_dir(paths, project)
     try:
-        building.mkdir()
+        mkdir_nofollow(building)
         durable_rename_dir(tree, release_dir(building))
         build_slot(paths, project, manifest, meta)
     except STORAGE_ERRORS as e:
@@ -183,7 +184,7 @@ def _intake_git(project: str, paths: BoxPaths, ref: str | None,
         require_regular_control_files(project_dir / "repo", sha)
         with incoming_workspace(paths, project) as workspace:
             tree = workspace / "release"
-            tree.mkdir()
+            mkdir_nofollow(tree)
             warnings = materialise(project_dir, sha, tree, made=slot_made(paths, project))
             manifest = validate_release_tree(tree, project, paths, "stage")
             if not _precheck(project, paths, manifest, tree, workspace):

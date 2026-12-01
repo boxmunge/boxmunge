@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from boxmunge.fs_tree import link_nofollow
 from boxmunge.fileutil import fsync_dir
 from boxmunge.fs_nofollow import (
     NotPlainFileError, chmod_nofollow, mkdir_p_deploy, open_regular_nofollow, unlink_nofollow,
@@ -261,7 +262,7 @@ def publish_new(tmp_path: Path, path: Path) -> None:
     finally:
         os.close(fd)
     try:
-        os.link(tmp_path, path, follow_symlinks=False)
+        link_nofollow(tmp_path, path)
     except FileExistsError as e:
         raise BackupError(
             f"{path} already exists; a stored snapshot is never overwritten. "

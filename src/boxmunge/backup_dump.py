@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 import boxmunge.backup as _backup
+from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.backup import BACKUP_CMD_TIMEOUT, BackupError
 from boxmunge.backup_offline import run_offline
@@ -40,7 +41,7 @@ def execute_dump(
     project_dir = paths.project_dir(project_name)
     backups_dir = paths.project_backups(project_name)
     if not backups_dir.exists():
-        backups_dir.mkdir()
+        mkdir_nofollow(backups_dir)
         # Created as root by a root-run backup, it would lock deploy out.
         _backup.chown_for_system_container(backups_dir, paths)
     fd, raw_path_str = tempfile.mkstemp(dir=backups_dir, prefix=DUMP_PREFIX, suffix=".tar.gz")

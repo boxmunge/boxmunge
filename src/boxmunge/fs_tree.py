@@ -14,11 +14,12 @@ import errno
 import os
 import shutil
 import stat
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from boxmunge.fs_nofollow import parent_and_name
+from boxmunge.fs_nofollow import copy_entry_nofollow, parent_and_name
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -49,6 +50,12 @@ def rmtree_beneath(dir_fd: int, name: str, path: Path) -> None:
     """Remove the directory ``name`` in ``dir_fd`` and everything in it,
     through directory descriptors only (no link in the tree is followed).
     A link or a file at the name is refused: it is not the directory."""
+    if sys.version_info < (3, 12):
+        # 3.11's descriptor-relative rmtree opens each subdirectory without
+        # O_NONBLOCK, so a FIFO swapped in for one would hang root. Fail closed.
+        raise OSError(errno.ENOTSUP, f"removing {path} needs Python 3.12 or later (this "
+                      f"is {sys.version.split()[0]}): its rmtree can block on a FIFO "
+                      f"swapped in mid-removal. Upgrade the Python boxmunge runs on")
     if not shutil.rmtree.avoids_symlink_attacks:
         raise OSError(errno.ENOTSUP, f"this platform's rmtree can follow links; refusing "
                       f"to remove {path}")
@@ -105,6 +112,60 @@ def rename_nofollow(src: Path, dest: Path) -> None:
             os.rename(src_name, dest_name, src_dir_fd=src_fd, dst_dir_fd=dest_fd)
         except OSError as e:
             raise OSError(e.errno, f"cannot rename {src} to {dest}: {e.strerror}") from e
+
+
+def mkdir_nofollow(path: Path, mode: int = 0o777) -> None:
+    """mkdir(2) of the name, beneath its directory's descriptor: exclusive
+    (FileExistsError when anything, a link included, holds the name). Owned
+    by the caller, as Path.mkdir leaves it. Raises OSError."""
+    with beneath(path) as (fd, name):
+        try:
+            os.mkdir(name, mode, dir_fd=fd)
+        except OSError as e:
+            raise _named(e, path) from e
+
+
+def symlink_nofollow(target: str | Path, path: Path) -> None:
+    """symlink(2): make ``path`` a link to ``target``, the name made beneath
+    its directory's descriptor (never replacing anything). Raises OSError."""
+    with beneath(path) as (fd, name):
+        try:
+            os.symlink(target, name, dir_fd=fd)
+        except OSError as e:
+            raise _named(e, path) from e
+
+
+def link_nofollow(src: Path, dest: Path) -> None:
+    """link(2) of the name ``src`` to ``dest`` (never replacing anything; a
+    link at src is linked, not followed), each reached through its
+    directory's descriptor. Syncs nothing. Raises OSError (FileExistsError
+    when dest is taken)."""
+    with beneath(src) as (src_fd, src_name), beneath(dest) as (dest_fd, dest_name):
+        try:
+            os.link(src_name, dest_name, src_dir_fd=src_fd, dst_dir_fd=dest_fd,
+                    follow_symlinks=False)
+        except OSError as e:
+            raise OSError(e.errno, f"cannot link {src} to {dest}: {e.strerror}") from e
+
+
+def copytree_nofollow(src: Path, dest: Path) -> None:
+    """Copy the directory ``src`` to ``dest``, which must not exist, through
+    descriptors on both sides (fs_nofollow.copy_entry_nofollow for each
+    entry): no link is followed, and a name planted in dest is refused."""
+    with beneath(src) as (parent_fd, name):
+        src_fd = open_dir_beneath_nofollow(parent_fd, name, src)
+    try:
+        with beneath(dest) as (parent_fd, name):
+            os.mkdir(name, 0o700, dir_fd=parent_fd)
+            dest_fd = open_dir_beneath_nofollow(parent_fd, name, dest)
+        try:
+            for entry in sorted(os.listdir(src_fd)):
+                copy_entry_nofollow(src_fd, entry, dest_fd)
+            os.fchmod(dest_fd, stat.S_IMODE(os.fstat(src_fd).st_mode) & 0o1777)
+        finally:
+            os.close(dest_fd)
+    finally:
+        os.close(src_fd)
 
 
 def open_dir_beneath_nofollow(dir_fd: int, name: str, path: Path) -> int:

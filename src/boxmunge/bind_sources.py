@@ -342,7 +342,6 @@ def record(project_dir: Path, sources: set[str], control: dict[str, str | None],
     record ``control``: the sha256 of every file boxmunge reads, as
     control_hashes (or check_kept_control) took them. Returns the kinds."""
     kinds = {rel: source_kind(project_dir, rel, create=True) for rel in sorted(sources)}
-    path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps({
         "version": RECORD_VERSION, "sources": kinds, "control": control,
     }, indent=2) + "\n")

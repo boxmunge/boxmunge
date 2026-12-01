@@ -2,6 +2,7 @@
 
 import sys
 
+from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.log import log_operation
 from boxmunge.paths import BoxPaths
 from boxmunge.secrets import (
@@ -31,7 +32,7 @@ def _resolve_secrets(
             return None, args[1:], None
         project_dir = paths.project_dir(project_name)
         if not project_dir.exists():
-            project_dir.mkdir(parents=True)
+            mkdir_nofollow(project_dir)
         return SecretsFile.project(paths, project_name), args[1:], project_name
     return None, args, None
 

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.commands.deploy_steps import snapshot_live_release
 from boxmunge.commands.deploy_tree import TreeDeploy, report_left_open, switch_and_close
 from boxmunge.commands.quarantine_gate import manifest_in_force
@@ -112,7 +113,7 @@ def prove_disjoint_git(project_name: str, paths: BoxPaths, sha: str,
                                              prefix=".isolation-") as scratch:
                 os.chmod(scratch, 0o755)  # made 0700; as root, git runs as deploy below it
                 release = Path(scratch) / "release"
-                release.mkdir()
+                mkdir_nofollow(release)
                 materialise(paths.project_dir(project_name), sha, release,
                             made=slot_made(paths, project_name))
                 _prove(paths, project_name, release)

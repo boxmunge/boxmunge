@@ -17,6 +17,7 @@ read helper in src/ is exercised by a row here or named there."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import threading
@@ -79,10 +80,40 @@ def _refused(outcome: Outcome, _paths: BoxPaths) -> bool:
     return outcome[0] == "raised"
 
 
-def _logged_unreadable(outcome: Outcome, paths: BoxPaths, value: Any) -> bool:
+class _Logged(logging.Handler):
+    """Every boxmunge log message of the running test, as emitted. Read
+    from here, not from the shared log file, whose handler drops a write it
+    cannot make under load rather than fail its caller."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+    def has(self, text: str) -> bool:
+        return any(text in m for m in self.messages)
+
+
+_LOGGED = _Logged()
+
+
+@pytest.fixture(autouse=True)
+def _capture_log_messages():
+    _LOGGED.messages.clear()
+    logger = logging.getLogger("boxmunge")
+    logger.addHandler(_LOGGED)
+    try:
+        yield
+    finally:
+        logger.removeHandler(_LOGGED)
+
+
+def _logged_unreadable(outcome: Outcome, _paths: BoxPaths, value: Any) -> bool:
     """An alert throttle: a record it cannot read means "not alerted yet"
     (the alert goes out and the record is rewritten), said in the log."""
-    return outcome == ("value", value) and "unreadable" in paths.log_file.read_text()
+    return outcome == ("value", value) and _LOGGED.has("unreadable")
 
 
 @dataclass(frozen=True)
@@ -366,7 +397,7 @@ READERS = [
            lambda p: _jobs(p).get(JOB_ID)),
     # An unreadable record is kept and logged, never pruned as if it were old.
     Reader("job retention", lambda p: p.jobs_dir / f"{JOB_ID}.json", JOB, _prune_oldest,
-           dangling=lambda o, p: o == ("value", []) and str(p.jobs_dir) in p.log_file.read_text()),
+           dangling=lambda o, p: o == ("value", []) and _LOGGED.has(str(p.jobs_dir))),
     Reader("job events", lambda p: p.jobs_dir / f"{JOB_ID}.events.jsonl", JOB_EVENT,
            lambda p: _jobs(p).events(JOB_ID)),
     Reader("job event log", lambda p: p.jobs_dir / f"{JOB_ID}.events.jsonl", JOB_EVENT,

@@ -12,7 +12,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any
 
-from boxmunge.fs_nofollow import unlink_nofollow
+from boxmunge.fs_nofollow import mkdir_p_deploy, unlink_nofollow
 from boxmunge import restart_hold
 from boxmunge.docker import compose_stop
 from boxmunge.fileutil import atomic_write_text
@@ -46,9 +46,7 @@ def write_paused_state(
         data["reason"] = reason
     if snapshot is not None:
         data["snapshot"] = snapshot
-    paths.project_paused_state(project_name).parent.mkdir(
-        parents=True, exist_ok=True,
-    )
+    mkdir_p_deploy(paths.project_paused_state(project_name).parent)
     atomic_write_text(
         paths.project_paused_state(project_name),
         json.dumps(data, indent=2) + "\n",
