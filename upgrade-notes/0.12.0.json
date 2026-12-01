@@ -523,9 +523,9 @@
    "scope": "box",
    "when": "after",
    "kind": "fact",
-   "title": "Root refuses a linked directory under state/ or projects/; container-update's lock moves",
-   "change": "Root's timers and commands now reach every file under state/ and projects/<p>/ (and the other directories deploy can write) one directory at a time, and refuse a symlink in place of any directory on the way instead of following it. A box where a directory inside /opt/boxmunge/state or inside a project's directory (projects/<p>/.releases, say) was replaced by a link to elsewhere now fails loudly for root, naming the path: replace the link with the real directory. state itself (or projects) being a link made by root inside /opt/boxmunge keeps working, as do links above it: only root can change those directories.\ncontainer-update's run lock moves from state/container-updates/.lock to upgrade-root/container-update.lock, root's alone. The old file is left in place and no longer used. Find a running container-update with: sudo lslocks | grep container-update.lock.",
-   "verify": "Once container-update has run after the upgrade, 'sudo ls -l /opt/boxmunge/upgrade-root/container-update.lock' shows a file owned by root, and 'health' reports no state error.",
+   "title": "Root refuses linked directories under state/ and projects/; container-update's lock moves",
+   "change": "Root's timers and commands now reach every file under /opt/boxmunge/state and /opt/boxmunge/projects one directory at a time and never follow a link deploy could have planted. A directory inside state/ or inside a project (projects/<p>/.releases, say) replaced by a link now fails loudly, naming the path: put the real directory back. state and projects themselves may no longer be symlinks either (the upgrade has refused a linked state since 0.11.9), and upgrade-check blocks such a box before anything changes: to keep one on another disk, bind-mount it in place instead. Links made by root above them (/opt/boxmunge itself) keep working.\ncontainer-update's run lock moves from state/container-updates/.lock to upgrade-root/container-update.lock, root's alone; the old file is left unused. Find a running container-update with: sudo lslocks | grep container-update.lock.",
+   "verify": "'ls -ld /opt/boxmunge/state /opt/boxmunge/projects' shows two directories, not links. Once container-update has run after the upgrade, 'sudo ls -l /opt/boxmunge/upgrade-root/container-update.lock' shows a file owned by root.",
    "files": [],
    "superseded_by": null,
    "refs": []
