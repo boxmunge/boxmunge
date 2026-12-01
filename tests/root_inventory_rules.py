@@ -4,8 +4,9 @@
 Each rule takes one ast.Call and says whether it reaches the filesystem
 by path. _Sites normalises a call first, so an alias cannot hide one:
 a bare name imported from os, shutil, pathlib, tempfile, io or builtins
-(`from os import unlink as rm`) and `getattr(os, "unlink")` are judged as
-`os.unlink(...)`. Rules are deliberately coarse: a false positive is
+(`from os import unlink as rm`), a module alias (`import os as o`), a
+module-level rebinding (`rm = os.unlink`) and `getattr(os, "unlink")(...)`
+are judged as `os.unlink(...)` with the call's own arguments. Rules are deliberately coarse: a false positive is
 allowlisted with a reason, a false negative is a hole."""
 from __future__ import annotations
 
@@ -141,36 +142,71 @@ def command_by_path(call: ast.Call) -> bool:
         and first.value.rsplit("/", 1)[-1] in _COMMANDS
 
 
-def _imports(tree: ast.AST) -> dict[str, tuple[str, str]]:
-    """Local name -> (module, function) for `from os import unlink [as x]`."""
-    found = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module in _RESOLVED_MODULES:
-            for alias in node.names:
-                found[alias.asname or alias.name] = (node.module, alias.name)
-    return found
+class Names:
+    """What a module's names stand for: module aliases (`import os as o`)
+    and functions (`from os import unlink as rm`, or `rm = os.unlink` /
+    `rm = o.unlink` at module level)."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.modules: dict[str, str] = {}
+        self.functions: dict[str, tuple[str, str]] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name in _RESOLVED_MODULES and alias.asname:
+                        self.modules[alias.asname] = alias.name
+            elif isinstance(node, ast.ImportFrom) and node.module in _RESOLVED_MODULES:
+                for alias in node.names:
+                    self.functions[alias.asname or alias.name] = (node.module, alias.name)
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                    and isinstance(node.targets[0], ast.Name):
+                target = self._function(node.value)
+                if target is not None:
+                    self.functions[node.targets[0].id] = target
+
+    def module(self, node: ast.expr) -> str | None:
+        if not isinstance(node, ast.Name):
+            return None
+        if node.id in _RESOLVED_MODULES:
+            return node.id
+        return self.modules.get(node.id)
+
+    def _function(self, node: ast.expr) -> tuple[str, str] | None:
+        if isinstance(node, ast.Attribute):
+            module = self.module(node.value)
+            if module is not None:
+                return module, node.attr
+        return None
 
 
-def normalise(call: ast.Call, imported: dict[str, tuple[str, str]]) -> ast.Call:
-    """The call as `module.function(...)` when it reaches one through an
-    imported name or getattr(os|shutil, "name")."""
+def normalise(call: ast.Call, names: Names | None = None) -> ast.Call:
+    """The call as `module.function(...)`, with its own arguments, when it
+    reaches one through a module alias, an imported or rebound name, or
+    getattr(os|shutil, "name")(...)."""
+    names = names or Names(ast.Module(body=[], type_ignores=[]))
     func = call.func
-    if isinstance(func, ast.Name) and func.id in imported:
-        module, name = imported[func.id]
+
+    def as_call(module: str, name: str) -> ast.Call:
         return ast.Call(ast.Attribute(ast.Name(module), name), call.args, call.keywords)
-    if isinstance(func, ast.Name) and func.id == "getattr" and len(call.args) >= 2 \
-            and isinstance(call.args[0], ast.Name) and call.args[0].id in ("os", "shutil") \
-            and isinstance(call.args[1], ast.Constant) and isinstance(call.args[1].value, str):
-        return ast.Call(ast.Attribute(ast.Name(call.args[0].id), call.args[1].value), [], [])
+    if isinstance(func, ast.Name) and func.id in names.functions:
+        return as_call(*names.functions[func.id])
+    if isinstance(func, ast.Attribute) and names.module(func.value) is not None:
+        return as_call(names.module(func.value), func.attr)   # type: ignore[arg-type]
+    if isinstance(func, ast.Call) and isinstance(func.func, ast.Name) \
+            and func.func.id == "getattr" and len(func.args) >= 2 \
+            and names.module(func.args[0]) in ("os", "shutil") \
+            and isinstance(func.args[1], ast.Constant) and isinstance(func.args[1].value, str):
+        return as_call(names.module(func.args[0]), func.args[1].value)   # type: ignore[arg-type]
     return call
 
 
 class Sites(ast.NodeVisitor):
     """Counts the calls ``rule`` matches by "module:function"."""
 
-    def __init__(self, module: str, rule, found: Counter[str], tree: ast.AST) -> None:
+    def __init__(self, module: str, rule, found: Counter[str], tree: ast.Module) -> None:
         self.module, self.rule, self.found, self.scope = module, rule, found, []
-        self.imported = _imports(tree)
+        self.names = Names(tree)
 
     def _enter(self, node) -> None:
         self.scope.append(node.name)
@@ -180,7 +216,7 @@ class Sites(ast.NodeVisitor):
     visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = _enter
 
     def visit_Call(self, node: ast.Call) -> None:
-        if self.rule(normalise(node, self.imported)):
+        if self.rule(normalise(node, self.names)):
             self.found[f"{self.module}:{'.'.join(self.scope) or '<module>'}"] += 1
         self.generic_visit(node)
 

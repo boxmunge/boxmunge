@@ -67,8 +67,8 @@ _DIRECT_CHILD = ("a direct child of state/ or upgrade-state/, whose own name is 
                  "/opt/boxmunge: unlinking the final name never follows a link")
 _ROOT_PARENT = "upgrade-root/ itself, made in root's /opt/boxmunge: no link on the way"
 _DEV = "dev mode's fixture box only (apid --dev refuses a real box), never deploy's tree"
-_PRIVATE_TMP = ("a root-private scratch directory (tempfile with no dir=: 0700, in root's "
-                "tmp), which deploy can neither reach nor swap")
+_PRIVATE_TMP = ("inside a root-private scratch directory this process made with tempfile "
+                "(0700, in root's tmp), which deploy can neither reach nor swap")
 _SHELL = "the deploy shell runs as deploy: its own session and inbox/.tmp uploads, never root"
 _USERNS = "root's alone (/var/lib/boxmunge-userns, /etc/docker, Docker's data root), under upgrade.lock"
 _AUDIT = ("logs/ is a direct child of root's /opt/boxmunge, opened "
@@ -206,6 +206,14 @@ def test_sites_are_named_by_their_enclosing_function() -> None:
     ("getattr(os, 'unlink')(p)", by_path),
     ("getattr(shutil, 'rmtree')(p)", by_path),
     ("getattr(os, 'chmod')(p, 0o600)", writes_by_path),
+    ("getattr(os, 'open')(p, os.O_WRONLY | os.O_CREAT)", writes_by_path),
+    ("getattr(os, 'open')(p, os.O_RDONLY | os.O_DIRECTORY)", anchor_by_path),
+    ("import os as o\no.unlink(p)", by_path),
+    ("import shutil as sh\nsh.copy(a, b)", writes_by_path),
+    ("import os as o\no.open(p, o.O_WRONLY)", writes_by_path),
+    ("rm = os.unlink\nrm(p)", by_path),
+    ("import os as o\nrm = o.unlink\ndef f():\n    rm(p)", by_path),
+    ("mk = os.makedirs\nmk(p)", writes_by_path),
 ], ids=lambda v: v if isinstance(v, str) else "")
 def test_an_alias_does_not_hide_a_call(src, rule) -> None:
     assert sum(sites(src, rule).values()) == 1, src
@@ -213,10 +221,12 @@ def test_an_alias_does_not_hide_a_call(src, rule) -> None:
 
 def test_an_unrelated_import_is_not_resolved() -> None:
     assert sites("from json import dump\ndump(x, f)", writes_by_path) == {}
+    assert sites("import json as o\no.dump(x, f)", writes_by_path) == {}
+    assert sites("getattr(os, 'unlink')(p, dir_fd=d)", by_path) == {}
 
 
 def _call(src: str) -> ast.Call:
-    return normalise(ast.parse(src).body[0].value, {})   # type: ignore[attr-defined]
+    return normalise(ast.parse(src).body[0].value)   # type: ignore[attr-defined]
 
 
 def _check(rule, counted: list[str], ignored: list[str]) -> None:

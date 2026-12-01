@@ -27,18 +27,18 @@ from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
 
-from boxmunge.paths import box_roots
+from boxmunge.paths import DEFAULT_ROOT
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 # As the kernel's own bound on links followed in one path lookup.
 MAX_LINKS = 40
 
-# A link at one of these names directly in a box root (paths.box_roots: the
-# root of every BoxPaths, as the readiness rule uses) is refused, never
+# A link at one of these names directly in the box root is refused, never
 # followed, though only root can make one: the upgrade shim opens state
-# no-follow, so Python agrees. A box root is recognised by its identity,
+# no-follow, so Python agrees. The walk recognises BOX_ROOT by its identity,
 # not its path, so a link above it (/opt itself) cannot hide one.
+BOX_ROOT = DEFAULT_ROOT
 NO_LINK_NAMES = frozenset({"state", "projects"})
 
 
@@ -158,7 +158,7 @@ def _link_target(fd: int, part: str, where: Path, links: int) -> str:
     if links > MAX_LINKS:
         raise OSError(errno.ELOOP, f"{where}: more than {MAX_LINKS} links on the way; "
                       f"refusing to follow them")
-    if part in NO_LINK_NAMES and _is_box_root(fd):
+    if part in NO_LINK_NAMES and _is_box_root(fd) and part in linked_tree_names(BOX_ROOT):
         raise OSError(errno.ELOOP, f"{where} is a symlink, and boxmunge does not follow one "
                       f"there (the upgrade cannot either). To keep it on another disk, "
                       f"bind-mount the real directory at {where} instead (an fstab bind "
@@ -174,18 +174,22 @@ def _link_target(fd: int, part: str, where: Path, links: int) -> str:
     return target
 
 
+def linked_tree_names(root: Path) -> list[str]:
+    """The NO_LINK_NAMES that are links directly in ``root``: what the walk
+    refuses in BOX_ROOT, and what readiness's box.linked_tree reports for
+    a box's root. One function, so the two cannot disagree."""
+    return [name for name in sorted(NO_LINK_NAMES) if os.path.islink(root / name)]
+
+
 def _is_box_root(fd: int) -> bool:
-    """Whether the open directory ``fd`` is a box root, however it was
-    reached (a root itself may sit below a link)."""
+    """Whether the open directory ``fd`` is BOX_ROOT, however it was
+    reached (BOX_ROOT itself may sit below a link). No box root, no match."""
+    try:
+        root = os.stat(BOX_ROOT)
+    except FileNotFoundError:
+        return False
     st = os.fstat(fd)
-    for root in box_roots():
-        try:
-            known = os.stat(root)
-        except FileNotFoundError:
-            continue
-        if (st.st_dev, st.st_ino) == (known.st_dev, known.st_ino):
-            return True
-    return False
+    return (st.st_dev, st.st_ino) == (root.st_dev, root.st_ino)
 
 
 def _make_child(fd: int, part: str, where: Path) -> int | None:
@@ -251,7 +255,7 @@ def _publish(fd: int, part: str, where: Path, mode: int = 0o777) -> int | None:
         try:
             rename_noreplace(fd, temp, part)
         except OSError as e:
-            with suppress(FileNotFoundError):   # gone already: e is the error to report
+            with suppress(OSError):   # gone or busy: e is the error to report
                 os.rmdir(temp, dir_fd=fd)
             if e.errno in (errno.EEXIST, errno.ENOTEMPTY):
                 os.close(new)

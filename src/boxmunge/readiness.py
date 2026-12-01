@@ -37,6 +37,7 @@ from boxmunge.compose_version import MIN_COMPOSE_VERSION, UPGRADE_COMMAND, compo
 from boxmunge.deploy_dirs import fix_command
 from boxmunge.deployed_inventory import InventoryError, started_images
 from boxmunge.docker_run import DockerError
+from boxmunge.fs_walk import linked_tree_names
 from boxmunge.log import no_log_file
 from boxmunge.manifest import ManifestError, load_manifest_as_written
 from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
@@ -135,7 +136,7 @@ def _linked_trees(paths: BoxPaths) -> list[Finding]:
                    f"as root, bind-mount the real directory there instead (replace the link "
                    f"with an empty directory, add a bind entry for it to /etc/fstab, and "
                    f"mount it), {_RECHECK}")
-            for tree in (paths.state, paths.projects) if os.path.islink(tree)]
+            for tree in (paths.root / name for name in linked_tree_names(paths.root))]
 
 
 def _compose_version() -> list[Finding]:

@@ -31,6 +31,7 @@ from boxmunge.data_helper import run_helper
 from boxmunge.docker import staging_compose_project
 from boxmunge.fs_walk import open_dir_path, open_or_make_beneath
 
+
 def _owner() -> tuple[int, int]:
     """Who the placeholders belong to: deploy when root runs boxmunge (and
     deploy exists), else the calling user."""

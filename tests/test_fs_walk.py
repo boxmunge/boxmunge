@@ -132,35 +132,50 @@ def test_state_or_projects_may_not_be_a_link(tmp_path, trust, monkeypatch, name,
     (tmp_path / "opt").symlink_to(real_opt)
     trust(tmp_path, real_opt, box)
     (box / name).symlink_to(tmp_path / "elsewhere")
-    BoxPaths(root=tmp_path / "opt" / "boxmunge")
+    monkeypatch.setattr(fs_walk, "BOX_ROOT", tmp_path / "opt" / "boxmunge")
     start = box if via == "the real path" else tmp_path / "opt" / "boxmunge"
     with pytest.raises(OSError, match="bind-mount the real directory"):
         fs_walk.open_dir_path(start / name / "health", create=True)
     assert list((tmp_path / "elsewhere").iterdir()) == []
 
 
-def test_a_non_default_box_root_is_judged_like_the_readiness_rule(tmp_path, trust) -> None:
-    """The walk refuses the link at the same BoxPaths root that
-    box.linked_tree reads, not only the default /opt/boxmunge."""
+def test_the_walk_and_readiness_share_one_check(tmp_path, trust, monkeypatch) -> None:
+    """linked_tree_names is what both judge by: readiness for a box's
+    root, the walk for BOX_ROOT."""
     from boxmunge.readiness import _linked_trees
     paths = BoxPaths(root=tmp_path / "bm")
     (tmp_path / "elsewhere").mkdir()
     paths.root.mkdir()
     trust(paths.root)
     paths.state.symlink_to(tmp_path / "elsewhere")
+    monkeypatch.setattr(fs_walk, "BOX_ROOT", paths.root)
+    assert fs_walk.linked_tree_names(paths.root) == ["state"]
     assert [f.id for f in _linked_trees(paths)] == ["box.linked_tree"]
     with pytest.raises(OSError, match="bind-mount the real directory"):
         fileutil.atomic_write_text(paths.health_state / "p.json", "x")
     assert list((tmp_path / "elsewhere").iterdir()) == []
 
 
-def test_a_link_named_state_elsewhere_is_followed(tmp_path, trust, monkeypatch) -> None:
-    other = tmp_path / "other"
+def test_only_the_box_roots_identity_decides(tmp_path, trust, monkeypatch) -> None:
+    """Two directories with the same layout and the same name, one of them
+    BOX_ROOT: its state link is refused, the other's followed, whatever
+    path reaches either."""
     (tmp_path / "real").mkdir()
-    other.mkdir()
-    trust(other)
-    (other / "state").symlink_to(tmp_path / "real")
-    os.close(fs_walk.open_dir_path(other / "state"))
+    box, twin = tmp_path / "a" / "boxmunge", tmp_path / "b" / "boxmunge"
+    for d in (box, twin):
+        d.mkdir(parents=True)
+        (d / "state").symlink_to(tmp_path / "real")
+    (tmp_path / "alias").symlink_to(box)
+    trust(tmp_path, box, twin)
+    monkeypatch.setattr(fs_walk, "BOX_ROOT", box)
+    os.close(fs_walk.open_dir_path(twin / "state"))
+    for start in (box, tmp_path / "alias"):
+        with pytest.raises(OSError, match="bind-mount"):
+            fs_walk.open_dir_path(start / "state")
+    monkeypatch.setattr(fs_walk, "BOX_ROOT", twin)
+    os.close(fs_walk.open_dir_path(box / "state"))
+    with pytest.raises(OSError, match="bind-mount"):
+        fs_walk.open_dir_path(twin / "state")
 
 
 # F07: publish-by-rename.
@@ -346,13 +361,13 @@ def test_the_create_race_retry_is_macos_only(tmp_path, monkeypatch, platform, ca
     def enoent(name, flags, mode=0o777, *, dir_fd=None):
         made.append(name)
         raise FileNotFoundError(errno.ENOENT, "No such file or directory", name)
-    monkeypatch.setattr(fs_nofollow.sys, "platform", platform)
-    monkeypatch.setattr(fs_nofollow.os, "open", enoent)
     try:
-        with pytest.raises(FileNotFoundError):
-            fs_nofollow._openat("x.lock", os.O_CREAT | os.O_RDWR, 0o600, dir_fd)
+        with monkeypatch.context() as m:
+            m.setattr(fs_nofollow.sys, "platform", platform)
+            m.setattr(fs_nofollow.os, "open", enoent)
+            with pytest.raises(FileNotFoundError):
+                fs_nofollow._openat("x.lock", os.O_CREAT | os.O_RDWR, 0o600, dir_fd)
     finally:
-        monkeypatch.undo()
         os.close(dir_fd)
     assert len(made) == calls
 
