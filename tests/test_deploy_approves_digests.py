@@ -213,7 +213,7 @@ def test_a_rollback_switch_runs_the_digests_its_restore_started(paths, monkeypat
     monkeypatch.setattr(rollback, "close_txn", lambda *a: None)
 
     class Txn:
-        id = "t1"
+        id, ref = "t1", "r1"
 
         def reached(self, phase: str) -> bool:
             return False
