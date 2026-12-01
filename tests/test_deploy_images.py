@@ -59,8 +59,8 @@ def test_build_and_pull_names_services_and_pulls_only_missing(paths, monkeypatch
         "side": {"image": "boxmunge.invalid/app/web"},
     }, pull=False)
     (pull, kw), (build, _) = calls
-    assert build[-4:] == ["--profile", "*", "build", "web"]
-    assert pull[-5:] == ["pull", "--ignore-buildable", "--policy", "missing", "db"]
+    assert build[-5:] == ["--profile", "*", "build", "--", "web"]
+    assert pull[-6:] == ["pull", "--ignore-buildable", "--policy", "missing", "--", "db"]
     assert "--profile" in pull and kw["cwd"] == paths.project_dir("app")
 
 
@@ -69,7 +69,7 @@ def test_a_pulling_build_asks_for_each_base_images_current_digest(paths, monkeyp
     _compose(paths)
     _build_and_pull(production_target(paths, "app"),
                       {"web": {"build": ".", "image": "boxmunge.invalid/app/web"}}, pull=True)
-    assert calls[0][0][-3:] == ["build", "--pull", "web"]
+    assert calls[0][0][-4:] == ["build", "--pull", "--", "web"]
 
 
 def test_a_build_whose_bases_are_pinned_runs_without_pull(paths, monkeypatch) -> None:
@@ -87,7 +87,7 @@ def test_a_build_whose_bases_are_pinned_runs_without_pull(paths, monkeypatch) ->
                       probe=lambda ref: "sha256:" + "5" * 64)
     assert rendered == [({"digests": {}, "bases": {"web": {
         "python:3.13": "docker.io/library/python@sha256:" + "5" * 64}}}, 0)]
-    assert calls[0][0][-2:] == ["build", "web"]
+    assert calls[0][0][-3:] == ["build", "--", "web"]
 
 
 def test_a_pinned_build_on_an_untracked_service_context_builds_with_it(paths,
@@ -107,7 +107,7 @@ def test_a_pinned_build_on_an_untracked_service_context_builds_with_it(paths,
     di.build_and_pull(production_target(paths, "app"), services, pull=True,
                       ledger=Ledger("app", {}, {}), rerun="x", render=lambda d: None,
                       probe=lambda ref: "sha256:" + "5" * 64)
-    assert [c[0][-4:] for c in calls] == [["build", "--pull", "tool", "web"]]
+    assert [c[0][-5:] for c in calls] == [["build", "--pull", "--", "tool", "web"]]
 
 
 _UNREADABLE = ("Command failed: docker compose build --pull web\nfailed to solve: "
@@ -141,10 +141,11 @@ def test_a_build_that_sets_pull_false_is_built_apart_without_pull(paths, monkeyp
                     "  tool:\n    build:\n      context: .\n      pull: false\n")
     services = {n: {"build": ".", "image": f"boxmunge.invalid/app/{n}"} for n in ("web", "tool")}
     _build_and_pull(production_target(paths, "app"), services, pull=True)
-    assert [c[0][-3:] for c in calls] == [["build", "--pull", "web"], ["*", "build", "tool"]]
+    assert [c[0][-4:] for c in calls] == [["build", "--pull", "--", "web"],
+                                          ["*", "build", "--", "tool"]]
     calls.clear()
     _build_and_pull(production_target(paths, "app"), services, pull=False)
-    assert [c[0][-3:] for c in calls] == [["build", "tool", "web"]]
+    assert [c[0][-4:] for c in calls] == [["build", "--", "tool", "web"]]
 
 
 @pytest.mark.parametrize("pull, message", [
@@ -238,7 +239,7 @@ def test_a_pull_false_build_on_a_pulling_service_context_is_refused(paths, monke
     assert "'web'" in text and "'tool'" in text
     assert "pull: false" in text and "--no-pull" in text
     _build_and_pull(production_target(paths, "app"), services, pull=False)
-    assert [c[0][-3:] for c in calls] == [["build", "tool", "web"]]
+    assert [c[0][-4:] for c in calls] == [["build", "--", "tool", "web"]]
 
 
 def test_compose_yml_pull_true_beats_pull_false_in_the_file_it_extends(paths) -> None:

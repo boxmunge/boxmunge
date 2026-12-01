@@ -105,7 +105,10 @@ def _give_and_check_owners(paths: BoxPaths, project: str, plan: CopyPlan | None,
     target = staging_release_target(paths, project)
     model, services = resolved_services(target)
     if plan is not None:
-        give_copies(paths, project, plan, services, users)
+        try:
+            give_copies(paths, project, plan, services, users)
+        except BindSourceError as e:
+            raise DeployRefused([str(e)]) from e
     stores = deploy_checks.StagingStores(
         copied=frozenset(deploy_checks.store_id(dest.kind, dest.key if dest.kind == "volume"
                                                 else dest.ref)

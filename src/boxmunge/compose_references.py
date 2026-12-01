@@ -105,8 +105,9 @@ class _ReferenceWalk:
             return False
         if has_env_substitution(ref):
             self.problems.append(
-                f"{what} {ref!r} uses variable substitution, which cannot be "
-                f"checked. Write the path literally."
+                f"{what} {ref!r} holds a '$', which Compose interpolates "
+                f"($VAR and ${{VAR}} substitute, $$ becomes $), so the file it "
+                f"reads is not the one named. Use a path without '$'."
             )
             return False
         try:

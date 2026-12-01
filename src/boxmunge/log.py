@@ -18,6 +18,10 @@ from typing import Any
 
 from boxmunge.log_rotation import SharedLogFileHandler
 from boxmunge.paths import BoxPaths
+from boxmunge.safe_text import clean, clean_json, line
+
+# One entry's message, and each string of its detail, is kept to this many characters.
+MESSAGE_LIMIT = 8192
 
 _logger: logging.Logger | None = None
 
@@ -34,11 +38,11 @@ class _JsonFormatter(logging.Formatter):
             "level": record.levelname.lower().replace("warning", "warn"),
             "component": getattr(record, "component", ""),
             "project": getattr(record, "project", None),
-            "msg": record.getMessage(),
+            "msg": clean(record.getMessage(), MESSAGE_LIMIT),
         }
         detail = getattr(record, "detail", None)
         if detail is not None:
-            entry["detail"] = detail
+            entry["detail"] = clean_json(detail, MESSAGE_LIMIT)
         return json.dumps(entry, default=str)
 
 
@@ -52,7 +56,7 @@ class _StderrFormatter(logging.Formatter):
         scope = component
         if project:
             scope = f"{component}:{project}"
-        return f"{ts} {record.levelname} {scope} {record.getMessage()}"
+        return f"{ts} {record.levelname} {scope} {line(record.getMessage(), MESSAGE_LIMIT)}"
 
 
 def _reset_logger() -> None:

@@ -14,6 +14,7 @@ import pwd
 import sys
 from pathlib import Path
 
+from boxmunge.bind_sources import BindSourceError
 from boxmunge.fs_tree import rmdir_nofollow, rmtree_nofollow
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.commands.confirm import confirm
@@ -193,9 +194,8 @@ def _containers_left(project_name: str) -> list[str]:
 def _remove_project_dir(project_name: str, project_dir: Path) -> None:
     """Containers' data belongs to their users (S+N on a remapped box); the
     helper empties it so the rest can be removed as deploy. The helper
-    mounts only the project directory, which no container can write, so a
-    link a container planted in its data leads nowhere outside the project
-    (data_helper.empty_under); and it is not used at all while any of the
+    mounts only the directory it empties, once checked to lie below no
+    link (data_helper.empty_under); and it is not used at all while any of the
     project's containers exists to plant one."""
     owned = container_owned_dirs(project_dir)
     if owned:
@@ -279,7 +279,7 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
     if project_dir.exists():
         try:
             _remove_project_dir(project_name, project_dir)
-        except (ContainersLeft, DockerError, OSError) as e:
+        except (ContainersLeft, DockerError, OSError, BindSourceError) as e:
             print(f"ERROR: Could not remove {project_dir}: {e}\n  The project is still "
                   f"registered. Fix the cause and run project-delete again.",
                   file=sys.stderr)

@@ -36,7 +36,11 @@ src/boxmunge/            server package
   compose_validate.py    rejects unsafe user compose files, checked on the resolved model from
                          compose_resolve.py; rules in compose_service_rules.py,
                          compose_mounts.py, compose_isolation.py; capability denylist in
-                         capabilities.py
+                         capabilities.py; names on the shared proxy network (the merged
+                         model, and across projects) in proxy_names.py; network addressing
+                         in compose_addressing.py. Every service name passed to `docker
+                         compose` (exec, run, up, pull, build, logs) follows `--`; image
+                         references are validated to start with a letter or digit
   caddy.py               generates per-project Caddy site config
   backup.py              age encryption, run inside the system container
   fileutil.py            atomic writes and the advisory locks every mutation uses
@@ -108,6 +112,15 @@ MCP still keep their own tables, so adding a command means touching several plac
   `system_container.connect(paths)` and pass every path through `tools.path()`. Paths must be
   under a mount of `boxmunge-system` (`projects/`, the backup key, `config/rclone/`), not `/tmp`;
   anything else raises before the tool runs.
+
+- **Clean text that is not boxmunge's own** with `safe_text` before it is shown. Output of a
+  container, hook or script, a TLS client's server name, a remote answer and a file the deploy user
+  can write can hold escape sequences, bidirectional characters or forged lines. `safe_text.line`
+  (one bounded line) and `safe_text.clean` (multi-line, bounded) go on the untrusted part of a
+  message; `safe_text.tui` also escapes Textual markup for a console widget. The log writer, the
+  push sender and the MCP result already clean everything they carry. Never quote a remote
+  answer's content in an error: name the field and the expected form.
+  `safe_text.without_credentials` strips a URL's user name and password before it is logged.
 
 ## Where state lives on a server
 

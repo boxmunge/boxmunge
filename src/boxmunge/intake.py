@@ -20,11 +20,14 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.fs_nofollow import mkdir_p_deploy
 from boxmunge.fs_tree import mkdir_nofollow, rmdir_nofollow, rmtree_nofollow
+from boxmunge import proxy_names
 from boxmunge.bundle import check_bundle_contents, extract_bundle
 from boxmunge.compose_own_files import pre_deploy_command
-from boxmunge.compose_validate import ComposeSecurityError, validate_user_compose
+from boxmunge.compose_validate import (
+    ComposeSecurityError, StandingRefusal, validate_user_compose,
+)
 from boxmunge.identity import check_project_identity
-from boxmunge.log import log_error
+from boxmunge.log import log_error, log_warning
 from boxmunge.manifest import (
     ManifestError, at_current_schema, load_manifest_as_written, validate_manifest,
 )
@@ -40,11 +43,14 @@ EXIT_COMPOSE_REJECTED = 3
 
 
 class IntakeError(Exception):
-    """A candidate release was refused. Carries the command's exit code."""
+    """A candidate release was refused. Carries the command's exit code;
+    `standing`: a rule the release breaks as written (StandingRefusal), not
+    a change to its files."""
 
-    def __init__(self, message: str, exit_code: int = 1) -> None:
+    def __init__(self, message: str, exit_code: int = 1, *, standing: bool = False) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+        self.standing = standing
 
 
 @contextmanager
@@ -110,9 +116,10 @@ def cooldown_floor_check(paths: BoxPaths, manifest: dict[str, Any]) -> None:
 def validate_release_tree(
     tree: Path, project_name: str, paths: BoxPaths, component: str,
     *, lenient_values: bool = False, tolerated: list[str] | None = None,
-    runs_pre_deploy: bool = False,
+    runs_pre_deploy: bool = False, staging: bool = False,
 ) -> dict[str, Any]:
     """Run every pre-install check on a release tree; return its manifest.
+    `staging`: the tree is (or is to be) the project's staged release.
 
     `lenient_values` (see validate_manifest) is for re-checking a release that
     is already installed, as a start of its containers or a rollback does.
@@ -165,22 +172,39 @@ def validate_release_tree(
     try:
         check_release_compose(tree, project_name, paths, manifest,
                               lenient_values=lenient_values, tolerated=tolerated,
-                              runs_pre_deploy=runs_pre_deploy)
+                              runs_pre_deploy=runs_pre_deploy, staging=staging)
     except ComposeSecurityError as e:
         log_error(component, f"Compose validation rejected: {e}",
                   paths, project=project_name)
-        raise IntakeError(str(e), exit_code=EXIT_COMPOSE_REJECTED) from e
+        raise IntakeError(str(e), exit_code=EXIT_COMPOSE_REJECTED,
+                          standing=isinstance(e, StandingRefusal)) from e
     return manifest
+
+
+def _backup_service(manifest: dict[str, Any]) -> str | None:
+    """backup.service when a backup is configured with one (validate_manifest
+    has checked its type)."""
+    backup = manifest.get("backup")
+    if not isinstance(backup, dict) or backup.get("type", "none") == "none":
+        return None
+    service = backup.get("service")
+    return service if isinstance(service, str) and service else None
 
 
 def check_release_compose(tree: Path, project_name: str, paths: BoxPaths,
                           manifest: dict[str, Any], *, lenient_values: bool = False,
                           tolerated: list[str] | None = None,
-                          runs_pre_deploy: bool = False) -> None:
+                          runs_pre_deploy: bool = False, staging: bool = False) -> None:
     """The release's compose.yml against the hardening, isolation and
     posture rules (compose_validate.validate_user_compose), with the
     manifest (at the current schema) it would deploy with. Deploy and
     `validate` both run it. Raises ComposeSecurityError.
+
+    Then the names its routed services would hold on boxmunge-proxy, as
+    production (or, `staging`, as the staged copy), against every other
+    compose project on the box (proxy_names): a name it would take is
+    refused, or with `lenient_values` (an installed release) printed and
+    added to `tolerated`; what it shares or owns is warned about.
 
     User compose is checked against silent-floor-defeating keys before any
     overlay exists: compose's multi-file merge would otherwise let a user
@@ -196,7 +220,19 @@ def check_release_compose(tree: Path, project_name: str, paths: BoxPaths,
         pre_deploy=pre_deploy_command(manifest),
         tolerated=tolerated,
         runs_pre_deploy=runs_pre_deploy,
+        backup_service=_backup_service(manifest),
     )
+    names = proxy_names.box_name_check(paths, project_name, manifest, staging=staging)
+    if names.refused and not lenient_values:
+        raise ComposeSecurityError(names.refused[0])
+    for clash in names.refused:
+        print(f"  WARN: {clash} (refused from 0.12 at the next deploy)")
+    if tolerated is not None:
+        tolerated += names.refused
+    if not lenient_values:  # a start does not repeat them
+        for warning in names.warnings:
+            print(f"  WARN: {warning}")
+            log_warning("compose-validate", warning, paths, project=project_name)
 
 
 def scripts_problems(tree: Path, manifest: dict[str, Any]) -> list[str]:

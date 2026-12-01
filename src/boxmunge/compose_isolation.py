@@ -15,7 +15,9 @@ containers (`provider`, `models`), nor name its containers itself
 attached by boxmunge's overlay for routed services; a compose file may
 not join it itself, by `networks:` or by `network_mode`, nor join another
 container's pid or ipc namespace. Images it builds stay in its own image
-namespace (see compose_images).
+namespace (see compose_images). Its networks take their addresses from
+Docker's own pools and the bridge's defaults: no ipam ranges, fixed
+addresses or driver_opts (since 0.12: compose_addressing).
 
 Unlike the hardening rules, these are not relaxed by `security.profile:
 off`: opting a service out of container hardening does not entitle it to
@@ -215,8 +217,10 @@ def _check_service(
     if container_name:
         problems.append(container_name)
     # Declared networks are all project-local (_check_networks refuses
-    # external ones), so a service joining only those, with any aliases,
-    # cannot place a name on a network another project shares.
+    # external ones, compose_addressing the proxy network's own key), so a
+    # service joining only those, with any aliases, cannot place a name on a
+    # network another project shares. The deployed model is checked as well
+    # (proxy_names.merged_problems).
     for net in _service_networks(svc):
         if net != "default" and net not in declared:
             problems.append(

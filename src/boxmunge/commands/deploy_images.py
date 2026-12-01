@@ -85,7 +85,7 @@ def _pull_again(target: ReleaseTarget, services: dict[str, dict],
     refs = {n: str(services[n]["image"]) for n in again}
     before = {n: docker_containers.local_image(r) for n, r in refs.items()}
     print(f"  Pulling {', '.join(again)} again: its image's USER changed...")
-    _run([*target.command(), "pull", "--ignore-buildable", "--policy", "always", *again],
+    _run([*target.command(), "pull", "--ignore-buildable", "--policy", "always", "--", *again],
          cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
     decided = {}
     for name, ref in refs.items():
@@ -122,7 +122,7 @@ def build_and_pull(target: ReleaseTarget, services: dict[str, dict],
     decided = _pull_again(target, services, again) if again else {}
     rest = [n for n in pulls if n not in refetch]
     if rest:
-        _run([*target.command(), "pull", "--ignore-buildable", "--policy", "missing", *rest],
+        _run([*target.command(), "pull", "--ignore-buildable", "--policy", "missing", "--", *rest],
              cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
     local = local_base_builds(target) if pull and builds else frozenset()
     digests = resolve_release_digests(target, services, pull=pull, ledger=ledger, rerun=rerun,
@@ -149,7 +149,7 @@ def _run_recorded(target: ReleaseTarget, services: dict[str, dict], recorded: Re
     rendered = rd if pull else _bases_from_store(rd)
     render(rendered)
     if pulls:
-        _run([*target.command(), "pull", "--ignore-buildable", "--policy", "missing", *pulls],
+        _run([*target.command(), "pull", "--ignore-buildable", "--policy", "missing", "--", *pulls],
              cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
     if builds:
         build_services(target, builds, pull=pull, unpinned=rendered.unpinned_builds)

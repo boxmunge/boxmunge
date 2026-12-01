@@ -11,6 +11,10 @@ import shlex
 from typing import Any
 
 SERVICE_NAME_RE = re.compile(r'^[a-z0-9][a-z0-9\-]{0,62}$')
+# A compose service name as Compose accepts one, starting with a letter or
+# digit: backup.service may name a compose-only service (a database), which
+# SERVICE_NAME_RE does not govern, and it is passed to `docker compose`.
+COMPOSE_SERVICE_RE = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$')
 
 # Hostnames flow into the Caddyfile via simple ``", ".join(hosts)``. Any
 # whitespace or Caddy directive metacharacter inside a host string would
@@ -130,6 +134,17 @@ def retention_problem(value: object) -> str | None:
         return None
     return (f"backup.retention must be a whole number of at least 1, got "
             f"{value!r}. Set the number of backups to keep, e.g. retention: 7.")
+
+
+def backup_service_problem(value: object) -> str | None:
+    """Why backup.service cannot name the service a backup runs in, if it
+    cannot. One checker for the deploy-time validation and the backup run.
+    An unset value (None) is resolve_backup_service's to infer."""
+    if value is None or (isinstance(value, str) and COMPOSE_SERVICE_RE.match(value)):
+        return None
+    return (f"backup.service must be a compose service name (a letter or digit, then "
+            f"letters, digits, '_', '.' or '-'), got {value!r}. Set it to the compose "
+            f"service the dump/restore command runs in.")
 
 
 def backup_type_problem(value: object) -> str | None:
