@@ -89,14 +89,56 @@ class TestPreDeployScript:
         _validate(paths, ["./tools:/app/tools:ro"], pre_deploy="python3 tools/migrate.py",
                   files={"tools/migrate.py": "print()\n"})
 
-    def test_argument_naming_a_directory_does_not_protect_it(self, paths: BoxPaths) -> None:
-        """`./seed.sh data`: an argument that is a directory, not a script."""
-        (paths.project_dir("myapp") / "data").mkdir(parents=True)
-        _validate(paths, ["./data:/data"], pre_deploy="./seed.sh data",
-                  files={"seed.sh": "#!/bin/sh\n"})
+    @pytest.mark.parametrize("hook", ["./seed.sh data", "./seed.sh data/", "./seed.sh data/in",
+                                      "./seed.sh --dir=data/in"])
+    def test_pre_deploy_data_dir_argument_stays_input(self, paths: BoxPaths, hook: str) -> None:
+        """`./seed.sh data`: a directory argument under data/ is input, not a script."""
+        (paths.project_dir("myapp") / "data" / "in").mkdir(parents=True)
+        _validate(paths, ["./data:/data"], pre_deploy=hook, files={"seed.sh": "#!/bin/sh\n"})
 
     def test_program_on_path_protects_nothing(self, paths: BoxPaths) -> None:
         _validate(paths, ["./data:/data"], pre_deploy="migrate --now")
+
+    def test_program_in_the_project_root_protects_no_directory(self, paths: BoxPaths) -> None:
+        _validate(paths, ["./data:/data", "./uploads:/uploads"], pre_deploy="./seed.sh",
+                  files={"seed.sh": "#!/bin/sh\n"})
+
+    @pytest.mark.parametrize("hook", ["tool --script=ops/x.sh", "env OPS=ops/x.sh ./run.sh",
+                                      "make -C ops migrate", "npm --prefix ops run migrate"])
+    def test_pre_deploy_option_value_dir_is_protected(self, paths: BoxPaths, hook: str) -> None:
+        with pytest.raises(ComposeSecurityError, match=r"ops.*pre_deploy"):
+            _validate(paths, ["./ops:/ops"], pre_deploy=hook,
+                      files={"ops/x.sh": "#!/bin/sh\n", "run.sh": "#!/bin/sh\n"})
+
+    def test_pre_deploy_absolute_path_in_project_is_protected(self, paths: BoxPaths) -> None:
+        script = paths.project_dir("myapp") / "ops" / "x.sh"
+        with pytest.raises(ComposeSecurityError, match=r"ops/x\.sh.*pre_deploy"):
+            _validate(paths, ["./ops:/ops"], pre_deploy=f"{script} --all",
+                      files={"ops/x.sh": "#!/bin/sh\n"})
+
+    def test_pre_deploy_sh_c_script_paths_are_protected(self, paths: BoxPaths) -> None:
+        with pytest.raises(ComposeSecurityError, match=r"ops.*pre_deploy"):
+            _validate(paths, ["./ops:/ops"], pre_deploy="sh -c 'cd ops && ./migrate.sh'",
+                      files={"ops/migrate.sh": "#!/bin/sh\n"})
+
+    def test_pre_deploy_program_directory_is_protected(self, paths: BoxPaths) -> None:
+        """A script's siblings (what it sources or imports) are code too."""
+        with pytest.raises(ComposeSecurityError, match=r"tools.*pre_deploy"):
+            _validate(paths, ["./tools/cache:/cache"], pre_deploy="./tools/migrate.sh",
+                      files={"tools/migrate.sh": "#!/bin/sh\n"})
+
+    def test_pre_deploy_path_not_there_yet_is_protected(self, paths: BoxPaths) -> None:
+        with pytest.raises(ComposeSecurityError, match=r"tools/gen\.py.*pre_deploy"):
+            _validate(paths, ["./tools:/tools"], pre_deploy="python3 tools/gen.py")
+
+
+def test_pre_deploy_absolute_path_maps_to_the_release_under_intake(tmp_path) -> None:
+    """A bundle is validated before it is installed: an absolute path into
+    the project directory names the release's file."""
+    from boxmunge.compose_own_files import pre_deploy_files
+    bundle, project = tmp_path / "bundle", tmp_path / "projects" / "myapp"
+    assert pre_deploy_files(f"{project}/ops/x.sh /usr/bin/env", bundle, project) == [
+        bundle / "ops" / "x.sh", bundle / "ops"]
 
 
 def _box_entries() -> list[str]:

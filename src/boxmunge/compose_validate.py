@@ -402,7 +402,7 @@ def validate_user_compose(
     isolation += compose_resolve.model_env_file_problems(doc, base_dir, roots, project_name)
     read_files += compose_resolve.model_env_files(doc, base_dir)
     try:
-        run_files = pre_deploy_files(pre_deploy, base_dir)
+        run_files = pre_deploy_files(pre_deploy, base_dir, paths.project_dir(project_name))
     except ValueError as e:
         raise ComposeSecurityError(f"deploy.pre_deploy {pre_deploy!r} cannot be split "
                                    f"into words: {e}") from e

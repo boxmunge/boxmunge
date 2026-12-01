@@ -33,6 +33,7 @@ off`: they protect the platform, not the container.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import stat
 from pathlib import Path
@@ -44,7 +45,8 @@ from boxmunge.compose_mounts import (
 )
 
 _READ_AS_ROOT = "a file boxmunge reads when it restarts the project as root"
-_PRE_DEPLOY = "the deploy.pre_deploy script, which deploy runs on the host on every deploy"
+_PRE_DEPLOY = ("code the deploy.pre_deploy command runs, which deploy runs on the host on "
+               "every deploy")
 
 # Project entries boxmunge reads, runs or writes, relative to the project
 # directory, each with why a container may not write it. Every box-owned
@@ -82,30 +84,74 @@ def pre_deploy_command(manifest: dict[str, Any]) -> str | None:
     return hook if isinstance(hook, str) else None
 
 
-def pre_deploy_files(hook: str | None, base_dir: Path) -> list[Path]:
-    """The project files deploy runs for a ``deploy.pre_deploy`` command
-    (run without a shell from the project directory): its program when that
-    is a relative path, and each relative argument naming an existing
-    non-directory under ``base_dir`` (`python3 tools/migrate.py`). A bare
-    program is looked up on PATH, and a directory argument (`./seed.sh data`)
-    is input, not code. Raises ValueError when shlex cannot split it."""
+# What separates the words of a shell command passed as one argument
+# (`sh -c 'cd ops && ./migrate.sh'`); its code is not parsed further.
+_SHELL_BREAKS = re.compile(r"[\s;&|()<>`'\"]+")
+
+
+def _hook_words(hook: str) -> list[tuple[bool, str]]:
+    """(is the program, word) for each word a pre_deploy command could name
+    a project path with: each word, the value of a `--opt=value` or
+    `VAR=value` word, and each word of an argument holding shell code. A
+    word starting with `-` is an option, not a path."""
+    words = []
+    for i, word in enumerate(shlex.split(hook)):
+        parts = _SHELL_BREAKS.split(word) if any(c.isspace() for c in word) else [word]
+        for part in parts:
+            if part and not part.startswith("-"):
+                words.append((i == 0 and part == word, part))
+            if "=" in part:
+                words.append((False, part.split("=", 1)[1]))
+    return words
+
+
+def _under_data(rel: str) -> bool:
+    return path_within(rel, "data")
+
+
+def _is_dir(path: Path) -> bool | None:
+    """Whether `path` is a directory; None when nothing is there."""
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def pre_deploy_files(hook: str | None, base_dir: Path,
+                     project_dir: Path | None = None) -> list[Path]:
+    """The project paths a ``deploy.pre_deploy`` command (run without a
+    shell from the project directory) runs or reads code from, under
+    ``base_dir``: every word (_hook_words) naming a path in the project,
+    whether a file, a directory (`make -C ops`) or nothing yet, and the
+    program's own directory. A word is a path when it contains `/` or names
+    something under ``base_dir``; an absolute one counts when it lies in
+    ``base_dir`` or ``project_dir`` (the project directory a bundle under
+    intake will be installed in; by default ``base_dir``). A bare program is
+    looked up on PATH. Under data/, the box-owned entry a container writes
+    and absent from a bundle, only an existing file counts: a directory
+    argument there (`./seed.sh data`) is input, not code. The project
+    directory itself is never one. Raises ValueError when shlex cannot
+    split the command."""
     if not hook:
         return []
-    files = []
-    for i, word in enumerate(shlex.split(hook)):
-        if word.startswith("-") or os.path.isabs(word):
-            continue
-        path = base_dir / word
-        if i == 0:
-            if "/" in word:
-                files.append(path)
-            continue
-        try:
-            if not stat.S_ISDIR(os.lstat(path).st_mode):
-                files.append(path)
-        except (FileNotFoundError, NotADirectoryError):
-            continue  # not a project file: an ordinary argument
-    return files
+    rels: list[str] = []
+    for program, word in _hook_words(hook):
+        if os.path.isabs(word):
+            found = sorted(_project_rels(word, base_dir, project_dir or base_dir))
+        elif "/" in word or (not program and _is_dir(base_dir / word) is not None):
+            found = [os.path.normpath(word)]
+        else:
+            continue  # a bare program, or an ordinary argument
+        for rel in found:
+            if rel == "." or rel.startswith(".." + os.sep) or rel == "..":
+                continue
+            if _under_data(rel) and _is_dir(base_dir / rel) is not False:
+                continue
+            rels.append(rel)
+            parent = os.path.dirname(rel)
+            if program and parent and not _under_data(parent):
+                rels.append(parent)
+    return [base_dir / rel for rel in dict.fromkeys(rels)]
 
 
 def _within(path: str, root: str) -> bool:
@@ -180,6 +226,12 @@ def _own_file_hits(rels: set[str], protected: dict[str, Protected]) -> list[str]
                   if _within(p, rel) or _within(rel, p))
 
 
+def _named(hits: list[str]) -> str:
+    """The hit a refusal names: the first that holds no other one (the
+    script, not the directory it lies in)."""
+    return next(h for h in hits if not any(o != h and _within(o, h) for o in hits))
+
+
 def _bind_problems(
     binds: list[tuple[str, str, str, bool]], base_dir: Path, project_dir: Path,
     protected: dict[str, Protected], *, installed: bool, runs_pre_deploy: bool = False,
@@ -197,7 +249,7 @@ def _bind_problems(
             continue
         strict = [h for h in hits if not protected[h].tolerated
                   or (runs_pre_deploy and protected[h].runs)]
-        hit = (strict or hits)[0]
+        hit = _named(strict or hits)
         what = "the project directory" if "." in rels else src
         (problems.tolerated if installed and not strict else problems.refused).append(
             f"{user}: mounts {what} read-write, which would let the "
@@ -311,9 +363,10 @@ def held_write_problems(
         rels = _project_rels(source, project_dir, project_dir)
         if not rels or rels & kept:
             continue
+        own = _own_file_hits(rels, protected)
         # A named file before the code around it: the more telling one.
-        hits = [(h, protected[h].why) for h in sorted(
-            _own_file_hits(rels, protected), key=lambda h: protected[h].why == _RELEASE_CODE)]
+        told = [h for h in own if protected[h].why != _RELEASE_CODE] or own
+        hits = [(_named(told), protected[_named(told)].why)] if told else []
         hits += [(i, why) for i, why in sorted(inputs.items())
                  if any(_within(i, r) for r in rels)]
         if hits:
