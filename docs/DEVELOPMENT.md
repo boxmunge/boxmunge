@@ -256,6 +256,9 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `start_alerts.py` | `alerted_recently`, `record`, `forget` | `start-refused/<p>.json` | `state/` |
 | `container_update_dir.py` | `read_record` | `container-updates/<target>.json` (`read_target_state`), beneath a descriptor of the directory | `state/` |
 | `health_checks/container_updates.py` | `check_container_updates` | the same, for the health check, beneath the same descriptor | `state/` |
+| `docker_patch_record.py` | `read_record` | `upgrade-root/docker-patch.json`, the Docker patch runs' record (root-only, refused unless root's directory) | `upgrade-root/` |
+| `host_patching.py` | `reboot_time` | `/etc/apt/apt.conf.d/20auto-upgrades`, the OS reboot time a patch window must not hold | `/etc/` |
+| `host_patching_carry.py` | `carry_over_no_auto_updates` | `boxmunge.yml`, before the upgrade writes the held `host_patching` block of a box without automatic updates | `config/` |
 | `cve/breaker.py` | `read_held`, `alert_pending` | `cve-breaker.json` | `state/` |
 | `cve/kev.py` | `load_kev` | `kev/catalog.json` | `state/` |
 | `cve/exploited.py` | `_read_cache` | `kev/enisa.json`, `kev/vulncheck.json` | `state/` |

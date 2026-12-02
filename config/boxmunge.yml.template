@@ -58,8 +58,11 @@ auto_update:
 # Docker Engine, containerd (with runc) and the Docker CLI plugins come from
 # Docker's apt repository, which the OS's unattended-upgrades does not cover.
 # boxmunge patches them itself (the docker-patch timer), once a night inside
-# window (local time, may cross midnight), within the installed Engine's major
-# version; a new major is alerted, not installed. The daemon restart stops every
+# window (local time, may cross midnight; the default 05:00-06:00 falls after
+# the night's backups, maintenance, the 04:00 OS reboot and its auto-update,
+# and before Debian's own 06:00 upgrades), each package within its installed
+# major version; a new major is alerted, not installed. A window holding the
+# OS reboot time (Automatic-Reboot-Time in 20auto-upgrades) is refused. The daemon restart stops every
 # container for a minute or so; projects come back through their checked start,
 # and paused, quarantined and monitor-stopped ones stay down. A failure alerts;
 # a daemon that fails its checks is rolled back.
@@ -69,7 +72,7 @@ auto_update:
 # warn while an update is pending. Only this file sets it.
 host_patching:
   docker: window
-  window: "03:00-05:00"
+  window: "05:00-06:00"
   accept_unpatched_docker: false
 
 # The version-check service at boxmunge.dev: the box asks it for releases

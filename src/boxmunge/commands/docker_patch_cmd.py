@@ -14,7 +14,7 @@ from boxmunge.paths import BoxPaths
 
 
 def _status(paths: BoxPaths) -> int:
-    from boxmunge.docker_patch import read_record
+    from boxmunge.docker_patch_record import read_record
     setting = docker_patching(load_config(paths, reads=("host_patching",)))
     if setting.manual:
         print(f"Docker patching: manual (held by host_patching.docker). WARNING: {RISK}")
@@ -27,8 +27,8 @@ def _status(paths: BoxPaths) -> int:
     else:
         pending = ", ".join(f"{n} {a} -> {b}" for n, (a, b) in sorted(found.changes.items()))
         print(f"Pending: {pending or 'none'}")
-        if found.new_major:
-            print(f"Newer Engine major (not patched automatically): {found.new_major}")
+        for name, version in sorted(found.new_majors.items()):
+            print(f"New major (not patched automatically): {name} {version}")
     record = read_record(paths)
     if record:
         print(f"Last run: {record.get('at')}: {record.get('result')}: {record.get('detail')}")

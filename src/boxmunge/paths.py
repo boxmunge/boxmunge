@@ -160,6 +160,7 @@ class BoxPaths:
         self.container_update_lock = self.upgrade_root / "container-update.lock"
         # One Docker patch run at a time (docker_patch), and its record.
         self.docker_patch_lock = self.upgrade_root / "docker-patch.lock"
+        self.docker_patch_state = self.upgrade_root / "docker-patch.json"
         # CISA KEV catalog cache (singleton, fleet-wide). Refreshed best-effort
         # before each scan; consumed by the CVE policy engine as the
         # active-exploitation signal.
@@ -201,8 +202,6 @@ class BoxPaths:
         self.prerelease_alert_state = self.state / "prerelease-alert.json"
         # Last OS-update check by auto-update, and the alert sent for it.
         self.os_update_state = self.state / "os-updates.json"
-        # The last Docker patch run in the maintenance window (docker_patch).
-        self.docker_patch_state = self.state / "docker-patch.json"
         # Backup evidence (backup_evidence): each project's newest good
         # snapshot and off-site copy, and the all-projects sync's own record.
         self.backup_state = self.state / "backup"

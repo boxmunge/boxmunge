@@ -68,24 +68,37 @@ def test_policy_output_is_read_per_package() -> None:
     assert found["docker-ce"].downloadable("5:29.1.2-1~debian.13~trixie")
 
 
-def test_the_engine_stays_within_its_major_and_the_rest_take_the_candidate() -> None:
+def test_each_package_stays_within_its_major() -> None:
+    """The Engine moves to the newest 29.x, and containerd.io 1.7 is not
+    moved to 2.x: each newer major is reported, never planned."""
     result = plan(parse_policy(POLICY))
     assert result.changes == {
         "docker-ce": ("5:29.1.2-1~debian.13~trixie", "5:29.1.4-1~debian.13~trixie"),
         "docker-ce-cli": ("5:29.1.2-1~debian.13~trixie", "5:29.1.4-1~debian.13~trixie"),
-        "containerd.io": ("1.7.27-1", "2.2.1-1~debian.13~trixie"),
     }
-    assert result.new_major == "5:30.0.1-1~debian.13~trixie"
+    assert result.new_majors == {"docker-ce": "5:30.0.1-1~debian.13~trixie",
+                                 "docker-ce-cli": "5:30.0.1-1~debian.13~trixie",
+                                 "containerd.io": "2.2.1-1~debian.13~trixie"}
+    assert result.major_command() == ("apt-get install --only-upgrade containerd.io "
+                                      "docker-ce docker-ce-cli")
 
 
-def test_nothing_newer_in_the_series_leaves_the_engine_as_it_is() -> None:
-    text = POLICY.replace("     5:29.1.4-1~debian.13~trixie 500\n        500 https://download"
-                          ".docker.com/linux/debian trixie/stable amd64 Packages\n", "")
-    text = text.replace("     5:29.1.3-1~debian.13~trixie 500\n        500 https://download"
-                        ".docker.com/linux/debian trixie/stable amd64 Packages\n", "")
-    result = plan(parse_policy(text))
-    assert "docker-ce" not in result.changes and "docker-ce-cli" not in result.changes
-    assert result.new_major is not None
+def test_a_plugin_major_is_held_too() -> None:
+    old = ("docker-compose-plugin:\n  Installed: 2.40.3-1~debian.13~trixie\n"
+           "  Candidate: 2.40.3-1~debian.13~trixie\n  Version table:\n")
+    new = ("docker-compose-plugin:\n  Installed: 2.40.3-1~debian.13~trixie\n"
+           "  Candidate: 5.8.1-1~debian.13~trixie\n  Version table:\n"
+           "     5.8.1-1~debian.13~trixie 500\n"
+           "        500 https://download.docker.com/linux/debian trixie/stable amd64 Packages\n")
+    assert old in POLICY
+    result = plan(parse_policy(POLICY.replace(old, new)))
+    assert "docker-compose-plugin" not in result.changes
+    assert result.new_majors["docker-compose-plugin"] == "5.8.1-1~debian.13~trixie"
+
+
+def test_nothing_newer_in_the_series_leaves_a_package_as_it_is() -> None:
+    result = plan(parse_policy(POLICY))
+    assert "containerd.io" not in result.changes and "docker-compose-plugin" not in result.changes
 
 
 @pytest.mark.parametrize("version, expected", [

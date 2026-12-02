@@ -8,13 +8,16 @@ boxmunge patches these packages itself, in the maintenance window
 (docker_patch), so the daemon restart they bring is sequenced with the
 projects.
 
-A patch stays within the installed Engine's major version: the Engine
-packages move to the newest version of that series the repository offers,
-everything else to apt's candidate. A newer Engine major is reported (status,
-`health`, `doctor`) and left to the operator, as a feature upgrade.
+A patch stays within each package's installed major version: every package
+moves to the newest release of its own series the repository offers. A newer
+major of any of them (the Engine 28 -> 29, containerd.io 1.7 -> 2.x, the
+Compose plugin 2.x -> 5.x) is reported (status, `health`, `doctor`) and left
+to the operator, as a feature upgrade. A package held with `apt-mark hold`
+is the operator's own hold (held()).
 
-Everything here reads `apt-cache policy`, which needs no root and changes
-nothing. The package lists it reads are as fresh as the last `apt-get update`.
+Everything here reads apt's state (`apt-cache policy`, `apt-mark showhold`),
+which needs no root and changes nothing. The package lists it reads are as
+fresh as the last `apt-get update`.
 """
 from __future__ import annotations
 
@@ -25,17 +28,14 @@ from dataclasses import dataclass
 # Installed with docker-ce (docker-ce-rootless-extras is its Recommends).
 PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras", "containerd.io",
             "docker-buildx-plugin", "docker-compose-plugin")
-# Versioned together: the Engine series.
-ENGINE_SERIES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")
-MAJOR_UPGRADE_COMMAND = ("apt-get install --only-upgrade docker-ce docker-ce-cli "
-                         "docker-ce-rootless-extras")
+_APT_ENV = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
 _DPKG_STATUS = "/var/lib/dpkg/status"
 _VERSION_LINE = re.compile(r"^ (\*\*\*| {3}) (\S+) (-?\d+)$")
 _SOURCE_LINE = re.compile(r"^ {8}-?\d+ (\S+)")
 
 
 class PackageQueryError(Exception):
-    """apt-cache could not be run or its output could not be read."""
+    """apt could not be run or its output could not be read."""
 
 
 @dataclass(frozen=True)
@@ -93,45 +93,59 @@ def parse_policy(text: str) -> dict[str, Package]:
     return found
 
 
+def _apt(argv: list[str]) -> str:
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, check=False,
+                                timeout=60, env=_APT_ENV)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise PackageQueryError(f"cannot run {argv[0]} {argv[1]}: {e}") from e
+    if result.returncode != 0:
+        raise PackageQueryError(f"{argv[0]} {argv[1]} failed (exit {result.returncode}): "
+                                f"{result.stderr.strip()}")
+    return result.stdout
+
+
 def query(names: tuple[str, ...] = PACKAGES) -> dict[str, Package]:
     """The Docker packages apt knows of, installed or not."""
-    try:
-        result = subprocess.run(["apt-cache", "policy", *names], capture_output=True,
-                                text=True, check=False, timeout=60,
-                                env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise PackageQueryError(f"cannot run apt-cache policy: {e}") from e
-    if result.returncode != 0:
-        raise PackageQueryError(f"apt-cache policy failed (exit {result.returncode}): "
-                                f"{result.stderr.strip()}")
-    return parse_policy(result.stdout)
+    return parse_policy(_apt(["apt-cache", "policy", *names]))
+
+
+def held(names: tuple[str, ...] = PACKAGES) -> list[str]:
+    """The Docker packages the operator holds with `apt-mark hold`."""
+    return sorted(n for n in _apt(["apt-mark", "showhold", *names]).split() if n in names)
+
+
+def installed(packages: dict[str, Package]) -> dict[str, str | None]:
+    return {name: pkg.installed for name, pkg in packages.items()}
 
 
 @dataclass(frozen=True)
 class Plan:
     """What a patch run would install: package -> (installed, target), and
-    the newer Engine major the repository offers that it leaves alone."""
+    package -> the newer major the repository offers that it leaves alone."""
     changes: dict[str, tuple[str, str]]
-    new_major: str | None
+    new_majors: dict[str, str]
+
+    def major_command(self) -> str:
+        """The operator's command for the new majors (a feature upgrade)."""
+        return "apt-get install --only-upgrade " + " ".join(sorted(self.new_majors))
 
 
 def plan(packages: dict[str, Package]) -> Plan:
-    """The versions to move each installed Docker package to."""
-    engine = packages.get("docker-ce")
-    series = major(engine.installed) if engine is not None and engine.installed else None
+    """The versions to move each installed Docker package to: the newest
+    offered release of its installed major."""
     changes: dict[str, tuple[str, str]] = {}
-    new_major = None
+    new_majors: dict[str, str] = {}
     for name, pkg in sorted(packages.items()):
         if pkg.installed is None or pkg.candidate is None:
             continue
-        target = pkg.candidate
-        if name in ENGINE_SERIES and series is not None and major(target) != series:
-            if name == "docker-ce" and major(target) > series:
-                new_major = target
-            # Newest first: the first hit is a newer release of the series,
-            # or the installed version itself (nothing newer is offered).
-            target = next((v for v, offered in pkg.versions if v == pkg.installed
-                           or (offered and major(v) == series)), pkg.installed)
+        series = major(pkg.installed)
+        if major(pkg.candidate) > series:
+            new_majors[name] = pkg.candidate
+        # Newest first: the first hit is a newer release of the series, or
+        # the installed version itself (nothing newer is offered).
+        target = next((v for v, offered in pkg.versions if v == pkg.installed
+                       or (offered and major(v) == series)), pkg.installed)
         if target != pkg.installed:
             changes[name] = (pkg.installed, target)
-    return Plan(changes, new_major)
+    return Plan(changes, new_majors)

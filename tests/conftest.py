@@ -398,6 +398,16 @@ def paths(tmp_root: Path) -> BoxPaths:
 
 
 @pytest.fixture(autouse=True)
+def _host_apt_config(monkeypatch, tmp_path_factory):
+    """The host's 20auto-upgrades as a box with automatic updates has it, and
+    no scheduled reboot: no test reads or depends on the machine's own."""
+    conf = tmp_path_factory.mktemp("apt") / "20auto-upgrades"
+    conf.write_text('APT::Periodic::Unattended-Upgrade "1";\n')
+    monkeypatch.setattr("boxmunge.host_patching.AUTO_UPGRADES_CONF", conf)
+    monkeypatch.setattr("boxmunge.host_patching_carry.AUTO_UPGRADES_CONF", conf)
+
+
+@pytest.fixture(autouse=True)
 def _no_container_reprobe_wait(monkeypatch):
     """health re-probes a missing Caddy or system container after 5 s; not in tests."""
     monkeypatch.setattr("boxmunge.commands.health_cmd.REPROBE_DELAY", 0)

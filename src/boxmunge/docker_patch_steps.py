@@ -122,15 +122,16 @@ def missing_after(expected: Iterable[str], secs: int = CONTAINERS_WAIT_SECS) -> 
         time.sleep(_POLL_SECS)
 
 
-def stopped_always(project: str) -> list[str]:
-    """The stopped containers of compose project `project` with restart
-    policy `always`, which a daemon restart would start again."""
+def stopped_restartable(project: str) -> list[str]:
+    """The stopped containers of compose project `project` with any restart
+    policy but `no` (always, unless-stopped, on-failure): what a daemon
+    restart could act on, depending on how each container stopped."""
     try:
         policies = project_restart_policies(project_name=project)
     except (DockerError, ValueError) as e:
         raise PatchStepError(f"{project}: {e}") from e
     running = running_containers()
-    return sorted(n for n, policy in policies.items() if policy == "always" and n not in running)
+    return sorted(n for n, policy in policies.items() if policy != "no" and n not in running)
 
 
 def running_in(project: str) -> list[str]:

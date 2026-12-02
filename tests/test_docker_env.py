@@ -58,7 +58,7 @@ NOT_DOCKER = {
     ("mcp_tools.py", "run_subprocess_tool", "?"): "runs the upgrade shim argv",
     ("os_updates.py", "_systemctl", "systemctl"): "reads apt timer and unit state",
     ("engine_version.py", "_from_docker_repo", "dpkg-query"): "whether docker-ce is installed, in a fixed environment",
-    ("docker_packages.py", "query", "apt-cache"): "apt-cache policy of the Docker packages, in APT's own fixed environment",
+    ("docker_packages.py", "_apt", "?"): "apt-cache policy and apt-mark showhold of the Docker packages, in a fixed environment",
     ("docker_patch.py", "_busy", "systemctl"): "systemctl is-active of the jobs a Docker patch waits for",
     ("docker_patch_steps.py", "_apt", "?"): "apt-get update/install of the Docker packages, in a fixed noninteractive environment",
     ("sftp_receive.py", "main", "?"): "execs OpenSSH sftp-server",

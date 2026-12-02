@@ -39,7 +39,8 @@ CAVEAT = ("Docker's repository installs its current release, which may be a newe
           "Docker's release notes first. Run it as root at a quiet time: it restarts the "
           "Docker daemon and every container with it. Until the Engine is upgraded, this "
           "box installs no boxmunge release, security releases included; boxmunge does not "
-          "upgrade the Engine itself.")
+          "upgrade the Engine itself, and its nightly Docker patching stays within the "
+          "installed major version.")
 _COMMAND = ["docker", "version", "--format", "{{.Server.Version}}"]
 
 

@@ -431,7 +431,7 @@ logging:
 # accept_unpatched_docker: true; OPERATIONS.md, "Docker patching".
 host_patching:
   docker: ${DOCKER_PATCHING}
-  window: "03:00-05:00"
+  window: "05:00-06:00"
   accept_unpatched_docker: ${ACCEPT_UNPATCHED_DOCKER}
 
 # The choice about the version-check service at boxmunge.dev, recorded at

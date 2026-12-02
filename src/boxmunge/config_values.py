@@ -97,7 +97,7 @@ def _docker_mode(value: Any) -> tuple[str, str] | None:
 def _window(value: Any) -> tuple[str, str] | None:
     if parse_window(value) is not None:
         return None
-    return ('a local time range "HH:MM-HH:MM" of two different times, e.g. "03:00-05:00"',
+    return ('a local time range "HH:MM-HH:MM" of two different times, e.g. "05:00-06:00"',
             "another string" if isinstance(value, str) else found(value))
 
 

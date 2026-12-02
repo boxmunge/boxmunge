@@ -2952,19 +2952,30 @@ unattended-upgrades does not cover: boxmunge patches them itself (next section).
 
 Docker Engine, its CLI, containerd (which carries runc), the rootless extras and the buildx and
 Compose plugins come from Docker's apt repository. boxmunge patches them once a night inside
-`host_patching.window` (default `03:00-05:00`, the box's local time; it may cross midnight). The
-`boxmunge-docker-patch.timer` ticks every 15 minutes; the run acts only in the window, once a
-night, and waits for the next tick while a backup, the nightly maintenance, an auto-update,
-autofix, the KEV watch or apt's own upgrade is running, or while any project's lock is held.
+`host_patching.window` (default `05:00-06:00`, the box's local time; it may cross midnight). The
+default falls after the night's backups, maintenance and backup sync, the 04:00 OS reboot and the
+auto-update after it, and before Debian's own upgrades from 06:00, clear of the hours a
+daylight-saving change skips or repeats. A window that holds the OS reboot time
+(`Automatic-Reboot-Time` in `/etc/apt/apt.conf.d/20auto-upgrades`) is refused by the run, alerted,
+and warned of by `health`: move it. The `boxmunge-docker-patch.timer` ticks every 15 minutes; the
+run acts only in the window, once a night, and waits for the next tick while a backup, the
+nightly maintenance, an auto-update, autofix, the KEV watch, the job runner or apt's own upgrade
+is running, while an upgrade holds `upgrade.lock`, or while any project's lock is held.
 
-A run refreshes apt's lists and moves the Engine packages to the newest release of the
-installed major version, and the others to apt's candidate. A newer Engine major is alerted
-once and never installed: read Docker's release notes, then as the supervisor user, at a quiet
-time, `sudo apt-get install --only-upgrade docker-ce docker-ce-cli docker-ce-rootless-extras`.
+A run refreshes apt's lists and moves each package to the newest release of its installed major
+version. A newer major of any of them (the Engine 28 to 29, containerd.io 1.7 to 2.x, a Compose
+plugin major) is alerted once and never installed: read Docker's release notes, then as the
+supervisor user, at a quiet time, run the `apt-get install --only-upgrade` command the alert
+names. So this patching never brings an Engine older than boxmunge's minimum (28) up to it: that
+is the operator's upgrade (see [Upgrading the Platform](#upgrading-the-platform)). A package held
+with `apt-mark hold` is your own hold: while any Docker package is held, the run leaves them all
+alone, with a reminder at most once a week and a note in `health`; `apt-mark unhold` it to have
+them patched.
 
 The packages restart containerd and the Docker daemon, which stops every container for a minute
 or so. Before installing, the run refuses (alerted) if a paused, quarantined or monitor-stopped
-project has a stopped container with restart policy `always`, which the restart would start. It
+project has a stopped container with a restart policy other than `no`, which the restart could
+start. It
 holds every project's lock, keeps every configuration file (`/etc/docker/daemon.json`, with
 user-namespace remapping, is kept as it is), waits for the daemon, and restarts each project
 through the same checked start an upgrade uses: paused, quarantined and monitor-stopped
@@ -2972,12 +2983,17 @@ projects stay down. Then it checks that the Engine meets the minimum, remapping 
 every container with a restart policy that was running is running again, and no held project
 came back.
 
-A failure alerts. When the daemon itself fails those checks, or apt fails, the run installs the
-versions it recorded before and checks again, provided Docker's repository still offers them;
-the alert says which happened. When only projects fail to come back, the alert names them and
-the rollback command, and nothing is rolled back: the daemon is healthy, and a rollback would
-restart every container again without fixing a project. A run cut short (a reboot) is finished
-by the next tick in the window.
+A failure alerts. When the daemon itself fails those checks, or apt fails after changing a
+package, the run installs the versions it recorded before and checks again, provided Docker's
+repository still offers them and no major version was crossed; the alert says which happened. An
+apt failure that changed nothing is reported and nothing is rolled back. When containers fail to
+come back, the alert names them and the rollback command, and nothing is rolled back: the daemon
+is healthy, and a rollback would restart every container again without fixing a project. A
+project its own start check refuses is named, with no rollback suggested: fix it and redeploy.
+A run cut short (a reboot) keeps its mark and starting versions through deferrals, and the next
+tick in the window finishes it or rolls it back. The record of the runs is root's, in
+`upgrade-root/docker-patch.json`; `health` (as root) warns when a patch has been pending with no
+successful run for 3 nights, naming what keeps deferring it.
 
 `sudo boxmunge-server docker-patch --status` shows the setting, what is pending and the last
 run; `sudo boxmunge-server docker-patch --now` patches at once, whatever the setting and the time.
@@ -2996,7 +3012,10 @@ are the boundary between every container and the host: until their updates are i
 flaw fixed in them stays open on the box. `health` (`docker-patching`) and `doctor` warn while an
 update is pending, and `docker-patch --now` installs it. The setting is box-wide and the
 operator's alone: no project manifest, deploy-shell command, MCP tool or API action reads or
-changes it. A box installed with `--no-auto-updates` starts with Docker held.
+changes it. A box installed with `--no-auto-updates` (it has no
+`/etc/apt/apt.conf.d/20auto-upgrades`) has Docker held: install writes the block, and the 0.12
+upgrade writes it, with a comment saying so, into a `boxmunge.yml` that has no `host_patching`
+yet.
 
 The `auto-updates` check never runs `apt-get update` itself. To see the cause, as the supervisor user run
 `sudo apt-get update`: the failing source is named in its `E:` and `W:` lines. Fix or remove that
