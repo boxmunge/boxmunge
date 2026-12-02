@@ -616,6 +616,18 @@
    "refs": [
     "#312"
    ]
+  },
+  {
+   "id": "0.12.0-bundle-intake-limits",
+   "scope": "box",
+   "when": "after",
+   "kind": "recommended",
+   "title": "Bundles are refused when nested over 64 levels or holding entries beneath a link",
+   "change": "A bundle is now refused, with an ERROR naming the entry, when an entry sits more than 64 directories below its top directory, when an entry lies beneath a link, or when a hard link does not name an earlier regular file in the bundle. A hard link counts toward the 4 GiB expansion limit as the file it links to. Bundles made by 'boxmunge bundle' are unaffected.",
+   "verify": "Uploading a bundle nested over 64 levels ends with an ERROR naming the entry.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

@@ -57,8 +57,9 @@ link, a link that climbs out of the project (also through a chain of other links
 anywhere but at the start of its target (`sub/../x`), or a device, FIFO or sparse-file entry
 (`boxmunge bundle` writes none of these) is refused with an `ERROR:` naming the entry. Links are installed as links and are never followed.
 
-A bundle may expand to at most 4 GiB, hold at most 100,000 entries, carry no single file over
-2 GiB, and carry no extended (PAX or long-name) header over 1 MiB (128 MiB of them in all). These
+A bundle may expand to at most 4 GiB (a hard link counts as the file it links to), hold at most
+100,000 entries, nest no deeper than 64 levels, carry no single file over 2 GiB, hold nothing beneath
+a link, and carry no extended (PAX or long-name) header over 1 MiB (128 MiB of them in all). These
 are checked as the archive is read, before anything is extracted. A bundle over a limit is
 refused with an `ERROR:` that names the limit. Leave build output, dependencies and data out of it with
 `.boxmungeignore`.

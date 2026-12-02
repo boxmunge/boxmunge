@@ -79,9 +79,18 @@ def test_a_tag_named_like_a_short_sha_is_not_taken_for_it(repos) -> None:
     first = git("rev-parse", "HEAD", cwd=prod)
     second = commit(work, {"f": "b"}, "B")
     git("fetch", "-q", "origin", cwd=prod)
-    git("tag", second[:8], first, cwd=prod)   # the tag shadows the SHA prefix in rev-parse
-    with pytest.raises(GitRefError, match="a branch or tag"):
-        resolve_recorded_ref(prod, second[:8])
+    git("tag", second[:8], first, cwd=prod)
+    assert resolve_recorded_ref(prod, second[:8]) == second
+
+
+def test_a_tag_cannot_pick_between_commits_sharing_a_short_sha(repos) -> None:
+    prod = repos[2]
+    prefix = _ambiguous_prefix(prod)
+    chosen = next(s for s in git("rev-list", "refs/heads/many", cwd=prod).split()
+                  if s.startswith(prefix))
+    git("tag", prefix, chosen, cwd=prod)
+    with pytest.raises(GitRefError, match="ambiguous"):
+        resolve_recorded_ref(prod, prefix)
 
 
 def test_rev_parse(repos) -> None:
@@ -186,9 +195,11 @@ def test_every_ref_taking_call_ends_options(repos) -> None:
         head_sha(prod)
         show_manifest(prod, sha)
         checkout_detached(prod, sha)
-    assert seen and all("--end-of-options" in args for args in seen)
+    # --disambiguate=<hex> takes a validated hex prefix in its one argument.
+    ref_calls = [a for a in seen if a[1] != f"--disambiguate={sha[:8]}"]
+    assert seen and all("--end-of-options" in args for args in ref_calls)
     assert all(args[args.index("--end-of-options") + 1].startswith(("main", sha[:8], "HEAD", sha))
-               for args in seen)
+               for args in ref_calls)
 
 
 def test_a_git_failure_is_an_error_not_no_commit(tmp_path) -> None:
