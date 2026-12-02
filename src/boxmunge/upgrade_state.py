@@ -86,17 +86,24 @@ def _write_json(path: Path, data: dict[str, Any], **perms: Any) -> None:
 
 
 # --- Blocklist ---
+#
+# blocklist.json is deploy-writable (upgrade-state/ is), so each version the
+# upgrade shim blocklists is also recorded in root-only upgrade-root/
+# (blocklist-record.json). An entry without a record was not written by an
+# upgrade on this box (or by one before the record existed): auto-update
+# says so when it skips a release for it (boxmunge.blocklisted_update).
 
 def is_blocklisted(paths: BoxPaths, version: str) -> bool:
     return version in _read_json(paths.blocklist)
 
 
 def add_to_blocklist(paths: BoxPaths, version: str, reason: str) -> None:
+    entry = {"reason": reason, "failed_at": datetime.now(timezone.utc).isoformat()}
+    record = _read_record(paths)
+    record[version] = entry
+    _write_record(paths, record)
     data = _read_json(paths.blocklist)
-    data[version] = {
-        "reason": reason,
-        "failed_at": datetime.now(timezone.utc).isoformat(),
-    }
+    data[version] = entry
     _write_json(paths.blocklist, data)
 
 
@@ -104,6 +111,44 @@ def remove_from_blocklist(paths: BoxPaths, version: str) -> None:
     data = _read_json(paths.blocklist)
     data.pop(version, None)
     _write_json(paths.blocklist, data)
+    record = _read_record(paths)
+    if version in record:
+        del record[version]
+        _write_record(paths, record)
+
+
+def recorded_blocklisting(paths: BoxPaths, version: str) -> dict[str, Any] | None:
+    """Root's record of blocklisting ``version`` ({reason, failed_at}), or
+    None when no upgrade on this box recorded one. Root only."""
+    entry = _read_record(paths).get(version)
+    if entry is not None and not (isinstance(entry, dict)
+                                  and isinstance(entry.get("reason"), str)):
+        raise UpgradeStateError(f"{paths.blocklist_record}: the entry for {version} is not "
+                                f"{{reason, failed_at}}; inspect it and repair or remove it")
+    return entry
+
+
+def _read_record(paths: BoxPaths) -> dict[str, Any]:
+    path = paths.blocklist_record
+    try:
+        data = json.loads(read_text_nofollow(path))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:  # UnicodeDecodeError, JSONDecodeError: ValueErrors
+        raise UpgradeStateError(f"{path} cannot be read ({e}); inspect it and repair or "
+                                f"remove it") from e
+    if not isinstance(data, dict):
+        raise UpgradeStateError(f"{path} is not a JSON object; inspect it and repair or remove it")
+    return data
+
+
+def _write_record(paths: BoxPaths, record: dict[str, Any]) -> None:
+    if paths.upgrade_root.is_symlink():
+        raise UpgradeStateError(f"{paths.upgrade_root} is a symlink; refusing to use it "
+                                "as root. Remove it and re-run.")
+    paths.upgrade_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    atomic_write_bytes(paths.blocklist_record, (json.dumps(record, indent=2) + "\n").encode(),
+                       0o600, (os.geteuid(), os.getegid()), refuse_link=True)
 
 
 # --- Probation ---

@@ -182,17 +182,12 @@ echo "========================================================"
 echo "  Installing boxmunge package"
 echo "========================================================"
 
-# For fresh installs, set up env-a as the active slot
+# For fresh installs, set up env-a as the active slot. upgrade-state/ may be
+# there already, and deploy-writable: its files are made without following
+# whatever is at their names (see the script); the block below hands the
+# directory back to deploy.
 if [[ ! -L "${BOXMUNGE_ROOT}/env-active" ]]; then
-    mkdir -p "${BOXMUNGE_ROOT}/upgrade-state"
-    chown root:deploy "${BOXMUNGE_ROOT}/upgrade-state"
-    chmod 770 "${BOXMUNGE_ROOT}/upgrade-state"
-    echo "a" > "${BOXMUNGE_ROOT}/upgrade-state/active-slot"
-    chown root:deploy "${BOXMUNGE_ROOT}/upgrade-state/active-slot"
-    chmod 660 "${BOXMUNGE_ROOT}/upgrade-state/active-slot"
-    echo "{}" > "${BOXMUNGE_ROOT}/upgrade-state/blocklist.json"
-    chown root:deploy "${BOXMUNGE_ROOT}/upgrade-state/blocklist.json"
-    chmod 660 "${BOXMUNGE_ROOT}/upgrade-state/blocklist.json"
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/upgrade-state-init.sh"
     python3 -m venv "${BOXMUNGE_ROOT}/env-a"
     ln -sfn "${BOXMUNGE_ROOT}/env-a" "${BOXMUNGE_ROOT}/env-active"
 fi

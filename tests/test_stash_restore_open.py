@@ -85,3 +85,15 @@ def test_latest_still_restores_the_real_stash(box) -> None:
     paths, _ = box
     restore_stash(paths)
     assert "hostname: real" in paths.config_file.read_text()
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o660, 0o604])
+def test_an_archive_opened_up_to_others_is_refused(box, mode) -> None:
+    """A stash is made 0600: one with group or other permission bits has
+    been changed since, by whoever could, and is not restored."""
+    paths, _ = box
+    (newest,) = sorted(paths.stashes.iterdir())
+    newest.chmod(mode)
+    with pytest.raises(StashError, match=f"its mode is {mode:04o}"):
+        restore_stash(paths, newest)
+    assert "hostname: current" in paths.config_file.read_text()

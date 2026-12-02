@@ -290,3 +290,47 @@ os.environ["BM_JOBS_GATE_FD"] = "8"
 os.execv(shell, [shell, shim, *args])
 ' "$LOCK_FILE" "$BOXMUNGE_ROOT/state" "$BASH" "$SHIM_PATH" "${SHIM_ARGS[@]+"${SHIM_ARGS[@]}"}"
 }
+
+# detach_from_caller <verb> [<args>...]: run this shim's <verb> with stdin
+# /dev/null and its output going to a file, which a relay copies to the
+# caller's stderr as it grows. auto, target and repair-deps, which deploy may
+# sudo, hold upgrade.lock (and the jobs gate) for minutes: writing straight
+# to the caller, a caller that stops reading (a pipe nobody drains, a
+# terminal paused with Ctrl-S) would stall the next log line, and the
+# upgrade with its locks. Now only the relay waits on the caller, holding no
+# lock. The file is unlinked as soon as both ends have it open, so nothing is
+# left behind. The relay passes SIGHUP, SIGINT and SIGTERM on to the run and
+# exits with its status.
+detach_from_caller() {
+    refuse_symlink "$UPGRADE_ROOT_DIR"
+    [[ -d "$UPGRADE_ROOT_DIR" ]] || mkdir -m 0700 "$UPGRADE_ROOT_DIR"
+    exec python3 -I -c '
+import os, signal, subprocess, sys, tempfile, time
+directory, command = sys.argv[1], sys.argv[2:]
+fd, path = tempfile.mkstemp(dir=directory, prefix=".caller-output.")
+reader = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+os.unlink(path)
+run = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=fd, stderr=fd)
+os.close(fd)
+for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(sig, lambda signum, frame: run.send_signal(signum))
+caller_reads = True
+
+def relay():
+    global caller_reads
+    while chunk := os.read(reader, 65536):
+        while caller_reads and chunk:
+            try:
+                chunk = chunk[os.write(2, chunk):]
+            except BlockingIOError:
+                time.sleep(0.05)  # a non-blocking stderr, full for now
+            except OSError:
+                caller_reads = False  # the caller went away; the run goes on
+
+while run.poll() is None:
+    relay()
+    time.sleep(0.2)
+relay()
+sys.exit(run.returncode if run.returncode >= 0 else 128 - run.returncode)
+' "$UPGRADE_ROOT_DIR" "$BASH" "$SHIM_PATH" _detached "$@"
+}

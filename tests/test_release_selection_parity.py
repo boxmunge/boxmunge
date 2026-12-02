@@ -97,8 +97,13 @@ def _github_entries(releases):
     return out
 
 
+class _Response(io.BytesIO):
+    """A response as discovery reads one: read1, and headers (no Link: one page)."""
+    headers: dict[str, str] = {}
+
+
 def _response(payload):
-    return io.BytesIO(json.dumps(payload).encode())  # read1, as discovery reads
+    return _Response(json.dumps(payload).encode())
 
 
 def _box(tmp_path, version):

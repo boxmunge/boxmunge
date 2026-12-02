@@ -18,7 +18,12 @@ REAL_PYTHON3="$(command -v python3)"
 REAL_LN="$(command -v ln)"
 mkdir -p "$FIXTURE/bin" "$FIXTURE/release/boxmunge/on-server" "$FIXTURE/venv/bin"
 
-kill_shim='kill -9 "$(cat "$BOXMUNGE_ROOT/shim.pid")"; exit 0'
+# target runs the upgrade in a child of the shim (detach_from_caller): the
+# shim and its children are killed, the shim first (the stand-in doing it may
+# be one of the children).
+# (ps, not pgrep: macOS pgrep leaves out its own ancestors.)
+kill_shim='shim="$(cat "$BOXMUNGE_ROOT/shim.pid")"
+kill -9 "$shim" $(ps -A -o pid= -o ppid= | awk -v p="$shim" -v me=$$ "\$2 == p && \$1 != me {print \$1}") 2>/dev/null; exit 0'
 stub() {  # stub <path> <bash body>
     printf '#!/usr/bin/env bash\n%s\n' "$2" > "$1"
     chmod +x "$1"
@@ -90,11 +95,30 @@ printf "a-python: stage=%s msg=%s %s\n" "${BM_STAGE:-}" "${BM_MESSAGE:-}" "$*" >
     : > "$BOXMUNGE_ROOT/calls"
 }
 
-# upgrade_killed_at <point>: run `target 1.5.0`, SIGKILLed at <point>.
-upgrade_killed_at() {
+# run_killed <env assignment>... -- <shim args>...: run the shim (KILL_AT in
+# the assignments), then wait until no process it left holds upgrade.lock: the
+# caller sees the shim end before a stand-in it started has.
+run_killed() {
+    local envs=()
+    while [[ "$1" != -- ]]; do envs+=("$1"); shift; done
+    shift
     RC=0
-    OUT="$(KILL_AT="$1" bash -c 'echo $$ > "$BOXMUNGE_ROOT/shim.pid"; exec bash "$0" target 1.5.0' "$SHIM" 2>&1)" || RC=$?
+    OUT="$(env "${envs[@]}" bash -c 'echo $$ > "$BOXMUNGE_ROOT/shim.pid"; exec bash "$0" "$@"' "$SHIM" "$@" 2>&1)" || RC=$?
+    python3 - "$BOXMUNGE_ROOT/upgrade-root/upgrade.lock" <<'PY'
+import fcntl, os, sys, time
+if os.path.exists(sys.argv[1]):
+    with open(sys.argv[1]) as f:
+        for _ in range(300):
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.1)
+PY
 }
+
+# upgrade_killed_at <point>: run `target 1.5.0`, SIGKILLed at <point>.
+upgrade_killed_at() { run_killed KILL_AT="$1" -- target 1.5.0; }
 
 live() { readlink "$BOXMUNGE_ROOT/env-active" | sed 's|.*/env-||'; }
 proven_intact() {  # proven_intact <description>
@@ -216,14 +240,18 @@ blocklisted && grep -q "msg=.*interrupted 2 times, now blocklisted" "$BOXMUNGE_R
 proven_intact "twice"
 drop_root
 
-# --- a malformed interruption count stops recovery without deleting ---------
+# --- a malformed interruption count is dropped, saying so; recovery goes on --
 
 installed
 upgrade_killed_at apply
 [[ -d "$BOXMUNGE_ROOT/upgrade-root" ]] || mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
-echo '{"1.5.0": "x"}' > "$BOXMUNGE_ROOT/upgrade-root/interrupted.json"
+printf '{"1.5.0": "x", "\\u0668.1.1": 1}' > "$BOXMUNGE_ROOT/upgrade-root/interrupted.json"
 run_shim check-probation
-expect 1 "interrupted.json is malformed" "a malformed interruption count stops recovery"
+expect 1 "interrupted after the venv swap" "a malformed interruption count does not stop recovery"
+[[ "$OUT" == *"interrupted.json: dropped an entry that is not a semver version"* ]] \
+    && pass "malformed count: the dropped entries are named" || fail "malformed count: $OUT"
+[[ "$(interruptions)" == '{"1.5.0": 1}' ]] && pass "malformed count: counted afresh" \
+    || fail "malformed count: count is $(interruptions)"
 proven_intact "malformed count"
 drop_root
 
@@ -234,8 +262,7 @@ drop_root
 
 for point in sync3 link2 sync4 restore reapply; do
     installed
-    RC=0
-    OUT="$(FAIL_APPLY=1 KILL_AT="$point" bash -c 'echo $$ > "$BOXMUNGE_ROOT/shim.pid"; exec bash "$0" target 1.5.0' "$SHIM" 2>&1)" || RC=$?
+    run_killed FAIL_APPLY=1 KILL_AT="$point" -- target 1.5.0
     [[ "$RC" -eq 137 && -e "$BOXMUNGE_ROOT/env-a/rollback-inflight" ]] \
         && pass "rollback $point: killed with the rollback marker in the proven slot" || fail "rollback $point: rc=$RC $OUT"
     : > "$BOXMUNGE_ROOT/calls"
@@ -260,8 +287,7 @@ done
 
 installed
 upgrade_killed_at none
-RC=0
-OUT="$(FAIL_HEALTH=1 KILL_AT=link2 bash -c 'echo $$ > "$BOXMUNGE_ROOT/shim.pid"; exec bash "$0" check-probation' "$SHIM" 2>&1)" || RC=$?
+run_killed FAIL_HEALTH=1 KILL_AT=link2 -- check-probation
 [[ "$RC" -eq 137 && "$(live)" == a && "$(cat "$BOXMUNGE_ROOT/upgrade-state/active-slot")" == b ]] \
     && pass "probation rollback: killed between env-active and active-slot" || fail "probation rollback: rc=$RC live=$(live) $OUT"
 : > "$BOXMUNGE_ROOT/calls"

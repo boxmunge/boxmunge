@@ -215,6 +215,7 @@ def _build_malicious_archive(
             else:
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
+    archive_path.chmod(0o600)  # as create_stash leaves a stash
 
 
 class TestStashTraversalGuards:
@@ -393,6 +394,7 @@ class TestStashSchemaVersion:
             info = tarfile.TarInfo(name="boxmunge-stash-meta.json")
             info.size = len(payload)
             tar.addfile(info, io.BytesIO(payload))
+        archive.chmod(0o600)
         with pytest.raises(StashError, match="newer than this installation"):
             restore_stash(paths, archive)
 
@@ -407,6 +409,7 @@ class TestStashSchemaVersion:
             info = tarfile.TarInfo(name="config/boxmunge.yml")
             info.size = len(payload)
             tar.addfile(info, io.BytesIO(payload))
+        archive.chmod(0o600)
 
         with pytest.raises(StashError, match="legacy.tar.gz has no boxmunge-stash-meta.json"):
             restore_stash(paths, archive)

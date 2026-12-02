@@ -30,8 +30,14 @@ stub "$FIXTURE/bin/python3" "if [[ \"\$1 \$2\" == '-m venv' ]]; then mkdir -p \"
 exec '$REAL_PYTHON3' \"\$@\""
 stub "$FIXTURE/bin/curl" 'echo "curl ${*: -1}" >> "$BOXMUNGE_ROOT/calls"
 f="$RELEASE/$(basename "${@: -1}")"
-[[ -f "$f" ]] || exit 22
-cp "$f" "$3"'
+if [[ "$f" == *upgrade-notes.json && -e "$RELEASE/notes-fail" ]]; then
+    read -r rc code < "$RELEASE/notes-fail"
+    [[ "$*" != *--write-out* ]] || printf "%s" "$code"
+    exit "$rc"
+fi
+[[ -f "$f" ]] || { [[ "$*" != *--write-out* ]] || printf 404; exit 22; }
+cp "$f" "$3"
+[[ "$*" != *--write-out* ]] || printf 200'
 stub "$FIXTURE/bin/cosign" 'exit 0'
 stub "$FIXTURE/venv/bin/pip" 'echo "pip $*" >> "$BOXMUNGE_ROOT/calls"'
 stub "$FIXTURE/venv/bin/boxmunge-server" 'case "$1" in
@@ -266,7 +272,35 @@ release_notes "$RELEASE" 1.5.0 1.4.5
 echo '{"format": 1, "release": "1.5.0", "releases": {"1.5.0": {"breaking": false}}}' > "$RELEASE/upgrade-notes.json"
 note_case notes_mismatch "notes that do not match their signed hash are a preflight failure"
 rm "$RELEASE/upgrade-notes.json"
-note_case notes_download "notes the release does not publish are a preflight failure"
+note_case notes_download "notes the release does not publish (404) are a preflight failure"
+rm -rf "$RELEASE"
+
+# A transfer of the notes that fails (an HTTP error other than 404, a network
+# error) is a download failure: counted, alerted, retried; never blocklisted.
+release 1.4.5
+for failure in "22 503" "22 429" "6 000" "28 000"; do
+    box "$TODO"
+    echo "$failure" > "$RELEASE/notes-fail"
+    run_shim target 1.5.0
+    expect 1 "1.5.0 not blocklisted" "gate: a notes transfer that fails ($failure) fails the upgrade"
+    [[ "$(ran '^blocklist ')" == 0 && "$(ran '^report ')" == 0 && "$(live)" == a && ! -e "$BOXMUNGE_ROOT/env-b" ]] \
+        && pass "gate: notes transfer ($failure) neither blocklisted nor reported, standby removed" || fail "$failure: $(calls)"
+    grep -q "^alert p=.* title=boxmunge upgrade failed msg=Could not download release 1.5.0 (notes_download, 1 times in a row" \
+        "$BOXMUNGE_ROOT/calls" && pass "gate: notes transfer ($failure) is alerted as a download failure" || fail "$failure: $(calls)"
+    rm "$RELEASE/notes-fail"
+    : > "$BOXMUNGE_ROOT/calls"
+    run_shim target 1.5.0
+    expect 0 "probation started" "gate: after a notes transfer failure ($failure), the next upgrade installs"
+    [[ "$(cat "$BOXMUNGE_ROOT/upgrade-root/download-failures.json")" == "{}" ]] \
+        && pass "gate: the completed downloads clear the failure count ($failure)" \
+        || fail "$failure: $(cat "$BOXMUNGE_ROOT/upgrade-root/download-failures.json")"
+    drop_root
+done
+rm -rf "$RELEASE"
+release 1.4.5
+echo "63 200" > "$RELEASE/notes-fail"
+note_case notes_download "notes over the size limit are a preflight failure"
+rm "$RELEASE/notes-fail"
 for bad in '{"format": 2, "release": "1.5.0", "releases": {"1.5.0": {"breaking": false}}}' \
            '{"format": 1, "release": "1.4.9", "releases": {"1.5.0": {"breaking": false}}}' \
            '{"format": 1, "release": "1.5.0", "releases": {"1.4.5": {"breaking": true}}}' \

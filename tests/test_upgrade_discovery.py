@@ -28,10 +28,12 @@ def _setup(tmp_path, version="0.3.0"):
 
 
 class _Body:
-    """A response body, read as discovery reads one (read1, under a cap)."""
+    """A response, read as discovery reads one (read1, under a cap), with
+    its headers (a GitHub page's Link to the next)."""
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, headers: dict[str, str] | None = None) -> None:
         self._data = io.BytesIO(data)
+        self.headers = headers or {}
 
     def read1(self, n: int = -1) -> bytes:
         return self._data.read1(n)
@@ -271,7 +273,7 @@ class TestBrokenAnswers:
         threading.Thread(target=server.handle_request, daemon=True).start()
         monkeypatch.setenv("BOXMUNGE_VERSION_CHECK_URL",
                            f"http://127.0.0.1:{server.server_address[1]}")
-        with patch("urllib.request.urlopen") as github:
+        with patch.object(ud, "_check_github") as github:
             result = discover_update(_setup(tmp_path), mode="security")
         server.server_close()
         assert result["action"] == "error"
@@ -291,11 +293,9 @@ class TestOversizedAnswers:
         assert mock_open.call_count == 1
         assert f"larger than {ud.ENDPOINT_MAX_BYTES} bytes" in result["message"]
 
-    @patch("urllib.request.urlopen")
     @patch("urllib.request.OpenerDirector.open")
-    def test_an_oversized_github_answer_is_an_error(self, mock_open, mock_urlopen, tmp_path):
-        mock_open.side_effect = URLError("down")
-        mock_urlopen.return_value = _Body(b" " * (ud.GITHUB_MAX_BYTES + 1))
+    def test_an_oversized_github_answer_is_an_error(self, mock_open, tmp_path):
+        mock_open.side_effect = [URLError("down"), _Body(b" " * (ud.GITHUB_MAX_BYTES + 1))]
         result = discover_update(_setup(tmp_path), mode="security")
         assert result["action"] == "error"
         assert f"larger than {ud.GITHUB_MAX_BYTES} bytes" in result["message"]
@@ -493,12 +493,10 @@ class TestManual:
         result = discover_update(_setup(tmp_path), mode="breakfix")
         assert result["manual"] == _offer("0.4.0", "feature")
 
-    @patch("urllib.request.urlopen")
     @patch("urllib.request.OpenerDirector.open")
-    def test_manual_via_github_fallback(self, mock_open, mock_urlopen, tmp_path):
-        mock_open.side_effect = URLError("down")
-        mock_urlopen.return_value = _github([
-            _gh_release("0.3.3", body="[breakfix]"), _gh_release("0.4.0")])
+    def test_manual_via_github_fallback(self, mock_open, tmp_path):
+        mock_open.side_effect = [URLError("down"), _github([
+            _gh_release("0.3.3", body="[breakfix]"), _gh_release("0.4.0")])]
         result = discover_update(_setup(tmp_path), mode="breakfix")
         assert result["source"] == "github" and result["version"] == "0.3.3"
         assert result["manual"]["version"] == "0.4.0"

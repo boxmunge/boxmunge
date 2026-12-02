@@ -44,6 +44,16 @@ class TestUpgradeTool:
         assert result["exit_code"] == 1
         assert "FATAL: Refusing" in result["messages"]
 
+    @pytest.mark.parametrize("version", ["\u0668\u0668.\u0661.\u0661", "0.3.5 auto", "0.3"])
+    @patch("boxmunge.mcp_tools.subprocess.run")
+    def test_upgrade_target_must_be_an_ascii_release_name(self, mock_run: MagicMock,
+                                                          version: str) -> None:
+        from boxmunge.mcp_tools import _tool_upgrade
+        result = _tool_upgrade(version=version)
+        mock_run.assert_not_called()
+        assert result["success"] is False and result["exit_code"] == 2
+        assert "version must be a release" in result["messages"][0]
+
     @patch("boxmunge.mcp_tools.subprocess.run")
     def test_upgrade_merges_stderr_into_messages(self, mock_run: MagicMock) -> None:
         from boxmunge.mcp_tools import _tool_upgrade

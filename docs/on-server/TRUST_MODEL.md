@@ -257,7 +257,17 @@ reads from that directory is checked before use:
   A recorded expiry more than 6 hours ahead means the
   clock went back (an NTP step, a VM restore); it is moved to 6 hours from
   then, rather than promoting the release at once.
-- `blocklist.json` must be a JSON object keyed by semver versions.
+- `blocklist.json` must be a JSON object keyed by semver versions. Each
+  version the shim blocklists is also recorded in root-only
+  `upgrade-root/blocklist-record.json`. A release auto-update skips because
+  the blocklist lists it is logged, alerted (at most once a day per version)
+  and shown by the `platform-updates` health check, each saying whether that
+  record covers it, so an entry deploy wrote cannot hold off an update
+  unnoticed.
+- install.sh opens these files up to deploy (mode 0660) only when they
+  already have group deploy, and makes a first install's `active-slot` and
+  `blocklist.json` by rename, never through whatever is at the name. A stash
+  `stash restore` is given must still be mode 0600, as `stash create` made it.
 - None of these files may be a
   symlink, a FIFO or anything but a plain file. Root opens them without
   following a link or blocking (bash never opens a lock by name: Python opens
@@ -357,8 +367,10 @@ deploy ALL=(root) NOPASSWD: /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmun
     is read only from the target's `upgrade-notes.json`, never from the
     unsigned discovery answer. That file must have its own line in the
     release's cosign-signed `SHA256SUMS`. A release whose signed notes are
-    missing, mismatched or unreadable fails its pre-flight and is blocklisted,
-    like a bad bundle.
+    missing (a 404), mismatched, over 1 MiB or unreadable fails its pre-flight
+    and is blocklisted, like a bad bundle; a download of them that fails
+    otherwise (a network error, another HTTP error) is retried, never
+    blocklisted.
   - **Class does not matter, only crossing:** an upgrade that crosses no
     breaking release installs ungated, as every security and break-fix update
     within a minor line does. One that crosses a breaking release is gated
@@ -434,6 +446,13 @@ blocklist and the downgrade floor. sudo matches the whole argument string, so
 `_check-run`, each of them takes exactly one version, and `auto` and
 `repair-deps` take no further words. The auto-update timer's `run` applies the
 same downgrade floor and skips blocklisted versions.
+
+`auto`, `target` and `repair-deps` run with stdin `/dev/null` and their output
+going to a root-only file, which a relay copies to the caller: a caller that
+stops reading stalls only the relay, never the upgrade holding the lock. The
+shim runs in the C locale whatever the caller's, so its version checks match
+ASCII digits only; the deploy shell and MCP refuse a target that is not a
+release name before sudo.
 
 The rule text lives in the shim (`boxmunge-upgrade install-sudoers`). install.sh
 calls it, and so does every upgrade, twice: the running shim before it installs

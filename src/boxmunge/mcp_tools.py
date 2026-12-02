@@ -162,8 +162,14 @@ def _tool_secrets(args: list[str]) -> dict:
 def _tool_upgrade(version: str | None = None) -> dict:
     """Same path as the deploy shell's `upgrade`: sudo to the root shim,
     which verifies the release signature, swaps venvs and runs probation."""
+    from boxmunge.release_version import ReleaseVersionError
     from boxmunge.upgrade_shim import shim_command
-    return run_subprocess_tool(shim_command(_get_paths(), target=version))
+    try:
+        argv = shim_command(_get_paths(), target=version)
+    except ReleaseVersionError as e:
+        return {"success": False, "exit_code": 2, "data": {},
+                "messages": [f"ERROR: version must be a release (X.Y.Z or X.Y.Z-rc.N): {e}"]}
+    return run_subprocess_tool(argv)
 
 
 def _server_command(command: str, version: str | None, as_json: bool) -> list[str]:

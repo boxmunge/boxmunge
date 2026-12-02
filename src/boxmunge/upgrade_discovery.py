@@ -53,7 +53,7 @@ import urllib.request
 from typing import Any
 
 from boxmunge.config import ConfigError, auto_update_breakfix_enabled
-from boxmunge.http_read import read_within
+from boxmunge.http_read import Deadline
 from boxmunge.paths import BoxPaths
 from boxmunge.version_check_url import version_check_base
 from boxmunge.release_selection import (
@@ -66,15 +66,23 @@ from boxmunge.version_check_optout import OFF, version_checks_off
 from boxmunge.version import read_installed_version, parse_version_string
 
 
-RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases"
+RELEASES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=100"
+# Where GitHub's next page of the list may be: its own API, over HTTPS.
+_GITHUB_API = "https://api.github.com/"
+_NEXT_LINK = re.compile(r'<([^<>]+)>\s*;\s*rel="next"')
 # Discovery runs as root, under upgrade.lock (which check-probation skips
 # while it is held), so no answer is read without bounds: the /v1/check
-# answer is a few hundred bytes, GitHub's release list a few hundred KiB.
+# answer is a few hundred bytes, GitHub's release list a few hundred KiB
+# (every page together).
 ENDPOINT_MAX_BYTES = 64 * 1024
 GITHUB_MAX_BYTES = 8 * 1024 * 1024
+GITHUB_MAX_PAGES = 20
 _DETAIL_LIMIT = 300   # what an error message may carry of text from outside
 _HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?", re.IGNORECASE)
-_READ_DEADLINE = 60  # seconds for a whole body; the socket timeout bounds each read
+# Seconds for a whole exchange (connect, status line, headers, redirects and
+# body; for GitHub, every page): the socket timeout bounds each read only.
+ENDPOINT_DEADLINE = 60
+GITHUB_DEADLINE = 120
 
 
 class EndpointContractError(ValueError):
@@ -82,9 +90,10 @@ class EndpointContractError(ValueError):
 
 
 # What makes GitHub unusable: network failures and timeouts (URLError and
-# socket timeouts are OSErrors), undecodable bodies, and responses that break
-# the contract.
-_SOURCE_ERRORS = (OSError, json.JSONDecodeError, UnicodeDecodeError, EndpointContractError)
+# socket timeouts are OSErrors), malformed HTTP responses, undecodable bodies,
+# and responses that break the contract.
+_SOURCE_ERRORS = (OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError,
+                  EndpointContractError)
 
 
 class _RedirectTracker(urllib.request.HTTPRedirectHandler):
@@ -97,6 +106,9 @@ class _RedirectTracker(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
         self.redirected_to = newurl
+        # urllib reads a redirect's body whole before following it: closed
+        # here, there is nothing left to read.
+        fp.close()
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -120,8 +132,14 @@ def _check_endpoint(current: str) -> Any:
         headers={"User-Agent": f"boxmunge/{current}"},
     )
     tracker = _RedirectTracker()
+    with Deadline(ENDPOINT_DEADLINE) as deadline:
+        return _endpoint_answer(deadline, deadline.opener(tracker), req, tracker)
+
+
+def _endpoint_answer(deadline: Deadline, opener: urllib.request.OpenerDirector,
+                     req: urllib.request.Request, tracker: _RedirectTracker) -> Any:
     try:
-        resp = urllib.request.build_opener(tracker).open(req, timeout=10)
+        resp = deadline.open(opener, req, timeout=10)
     except urllib.error.HTTPError as e:  # an answer, not an outage
         raise EndpointContractError(f"it answered HTTP {e.code}") from e
     except http.client.HTTPException as e:
@@ -133,7 +151,7 @@ def _check_endpoint(current: str) -> Any:
             f"it redirected to {_host_of(tracker.redirected_to)}, which could not be reached "
             f"({line(str(e), _DETAIL_LIMIT)})") from e
     try:
-        raw = _read_capped(resp, ENDPOINT_MAX_BYTES)
+        raw = _read_capped(deadline, resp, ENDPOINT_MAX_BYTES)
     except (OSError, http.client.HTTPException) as e:
         why = line(str(e), _DETAIL_LIMIT) if isinstance(e, OSError) else type(e).__name__
         raise EndpointContractError(f"its answer broke off while being read ({why})") from e
@@ -143,10 +161,10 @@ def _check_endpoint(current: str) -> Any:
         raise EndpointContractError(f"its answer is not JSON ({e})") from e
 
 
-def _read_capped(resp: Any, limit: int) -> bytes:
-    """The body, refused past `limit` bytes or past the read deadline (a
+def _read_capped(deadline: Deadline, resp: Any, limit: int) -> bytes:
+    """The body, refused past `limit` bytes or past the deadline (a
     TimeoutError, an OSError like any other failed read)."""
-    raw = read_within(resp, limit + 1, _READ_DEADLINE)
+    raw = deadline.read(resp, limit + 1)
     if len(raw) > limit:
         raise EndpointContractError(f"its answer is larger than {limit} bytes")
     return raw
@@ -275,15 +293,48 @@ def _endpoint_offer(result: dict[str, Any], mode: str, held: list[str]) -> dict[
 
 def _check_github(current: str) -> dict[str, Any]:
     """The GitHub releases list as a /v1/check answer (``[held]`` titles as holds)."""
-    req = urllib.request.Request(
-        RELEASES_URL,
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "boxmunge"},
-    )
-    resp = urllib.request.urlopen(req, timeout=30)
-    raw = json.loads(_read_capped(resp, GITHUB_MAX_BYTES))
-    if not isinstance(raw, list):
-        raise EndpointContractError("GitHub releases response is not a list")
-    return github_check_response(parse_github_releases(raw), current)
+    return github_check_response(parse_github_releases(_github_releases()), current)
+
+
+def _github_releases() -> list[Any]:
+    """Every page of GitHub's release list, or an error: whether a release
+    is reachable depends on every breaking release between the box and it,
+    so selecting from part of the list could cross one. The pages share
+    GITHUB_MAX_BYTES and one GITHUB_DEADLINE."""
+    releases: list[Any] = []
+    url = RELEASES_URL
+    budget = GITHUB_MAX_BYTES
+    with Deadline(GITHUB_DEADLINE) as deadline:
+        opener = deadline.opener(_RedirectTracker())
+        for _ in range(GITHUB_MAX_PAGES):
+            req = urllib.request.Request(url, headers={
+                "Accept": "application/vnd.github+json", "User-Agent": "boxmunge"})
+            resp = deadline.open(opener, req, timeout=30)
+            raw = deadline.read(resp, budget + 1)
+            if len(raw) > budget:
+                raise EndpointContractError(
+                    f"its answer is larger than {GITHUB_MAX_BYTES} bytes")
+            budget -= len(raw)
+            page = json.loads(raw)
+            if not isinstance(page, list):
+                raise EndpointContractError("GitHub releases response is not a list")
+            releases.extend(page)
+            following = _next_page(resp)
+            if following is None:
+                return releases
+            url = following
+    raise EndpointContractError(
+        f"GitHub's release list runs past {GITHUB_MAX_PAGES} pages; not selecting from part of it")
+
+
+def _next_page(resp: Any) -> str | None:
+    """The Link header's rel="next" page, which must be GitHub's own API."""
+    match = _NEXT_LINK.search(resp.headers.get("Link") or "")
+    if match is None:
+        return None
+    if not match.group(1).startswith(_GITHUB_API):
+        raise EndpointContractError("GitHub's next page of releases is not on its API")
+    return match.group(1)
 
 
 def auto_update_mode(config: dict[str, Any]) -> str:

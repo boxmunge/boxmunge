@@ -24,16 +24,19 @@ GATE=0
 gate_prepare() {
     local version="$1" mode="$2" dir="$3" from_version="$4" notes="$3/upgrade-notes.json" breaking rc=0
     GATE=0
-    [[ "$mode" != force ]] || return 0
-    ! semver_lt "$version" "$FIRST_NOTES_RELEASE" || return 0
-    download "$notes" "$(release_url "$version" upgrade-notes.json)" --max-filesize "$NOTES_MAX_BYTES" \
-        || preflight_fail "$version" "$from_version" "preflight_failed: notes_download" \
-            "Failed to download upgrade-notes.json of $version"
+    # Once every download of the upgrade has succeeded, its failure record
+    # (download_failed) is cleared.
+    if [[ "$mode" == force ]] || semver_lt "$version" "$FIRST_NOTES_RELEASE"; then
+        download_failures "$version" clear
+        return 0
+    fi
+    fetch_notes "$version" "$notes" "$from_version"
     [[ "$(wc -c < "$notes" | tr -d ' ')" -le "$NOTES_MAX_BYTES" ]] \
         || preflight_fail "$version" "$from_version" "preflight_failed: notes_download" \
             "upgrade-notes.json of $version is over $NOTES_MAX_BYTES bytes"
     verify_listed "$dir" upgrade-notes.json notes \
         || preflight_fail "$version" "$from_version" "preflight_failed: $FETCH_STEP" "$FETCH_ERROR (upgrade-notes.json)"
+    download_failures "$version" clear
     breaking="$(crossing_breaking "$notes" "$(installed_version)" "$version")" \
         || preflight_fail "$version" "$from_version" "preflight_failed: notes_invalid" \
             "The signed upgrade-notes.json of $version cannot be read: $breaking"
@@ -48,6 +51,29 @@ gate_prepare() {
         1) gate_refused "$version" "this box does not meet what $version needs: $(prerequisites_summary "$dir/prerequisites.jsonl")" ;;
         *) gate_refused "$version" "could not tell whether this box meets what $version needs: $(prerequisites_summary "$dir/prerequisites.jsonl")" ;;
     esac
+}
+
+# fetch_notes <version> <dest> <from_version>: download <version>'s
+# upgrade-notes.json for gate_prepare. As for the bundle (download_failed), a
+# transfer that fails says nothing against the release: a network error, or an
+# HTTP error other than 404 (an outage, a rate limit), is counted, alerted at
+# most once a day and retried on the next run, never blocklisted. A 404 from a
+# release whose bundle and signed SHA256SUMS are there, or notes over
+# NOTES_MAX_BYTES, are the release's own: a pre-flight failure.
+fetch_notes() {
+    local version="$1" notes="$2" from_version="$3" status rc=0
+    status="$(download "$notes" "$(release_url "$version" upgrade-notes.json)" --max-filesize "$NOTES_MAX_BYTES" \
+        --write-out '%{http_code}')" || rc=$?
+    case "$rc:$status" in
+        0:*) return 0 ;;
+        22:404) preflight_fail "$version" "$from_version" "preflight_failed: notes_download" \
+            "Release $version publishes no upgrade-notes.json (GitHub answered 404)" ;;
+        63:*) preflight_fail "$version" "$from_version" "preflight_failed: notes_download" \
+            "upgrade-notes.json of $version is over $NOTES_MAX_BYTES bytes" ;;
+        22:*) fetch_failed notes_download "Failed to download upgrade-notes.json of $version (HTTP $(printable "$status"))" ;;
+        *) fetch_failed notes_download "Failed to download upgrade-notes.json of $version (the download failed, exit $rc)" ;;
+    esac
+    download_failed "$version"
 }
 
 # crossing_breaking <notes> <installed> <target>: the first release I < v <= T

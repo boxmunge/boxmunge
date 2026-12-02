@@ -132,4 +132,36 @@ if [[ "$(id -u)" -eq 0 ]]; then
     drop_root
 fi
 
+# --- a caller that stops reading does not keep the lock held ---------------
+# auto, target and repair-deps run apart from the caller's stderr: with it a
+# full pipe nobody reads, the run still finishes and frees upgrade.lock, and
+# its output reaches the caller once it reads again.
+new_root a
+mock_server a ': > "$BOXMUNGE_ROOT/discovered"; echo "{\"action\": \"up_to_date\"}"'
+STALL="$(mktemp -d)"
+mkfifo "$STALL/stderr"
+exec 6<>"$STALL/stderr"
+# More than any pipe holds: it fills the pipe, and blocks until it is read.
+head -c 1048576 /dev/zero | tr '\0' x > "$STALL/stderr" 6>&- &
+sleep 1
+bash "$SHIM" auto 2>"$STALL/stderr" 6>&- &
+caller=$!
+for _ in $(seq 600); do
+    [[ -e "$BOXMUNGE_ROOT/discovered" && -z "$(pgrep -P "$caller")" ]] && break
+    sleep 0.1
+done
+python3 -c 'import fcntl, sys
+with open(sys.argv[1]) as f:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)' "$BOXMUNGE_ROOT/$ROOT_LOCK" 2>/dev/null \
+    && kill -0 "$caller" 2>/dev/null \
+    && pass "a stalled caller does not keep upgrade.lock held" || fail "upgrade.lock still held behind a stalled caller"
+cat "$STALL/stderr" > "$STALL/out" 6>&- &
+exec 6>&-
+RC=0; wait "$caller" || RC=$?
+wait
+OUT="$(tr -d x < "$STALL/out")"
+expect 0 "Already on latest version" "the caller gets the output and the exit status once it reads"
+rm -rf "$STALL"
+drop_root
+
 finish
