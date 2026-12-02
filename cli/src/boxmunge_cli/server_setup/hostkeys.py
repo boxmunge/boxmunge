@@ -41,12 +41,12 @@ def fingerprint(key_b64: str) -> str:
         raise HostKeyError(f"Malformed host key from ssh-keyscan: {e}") from e
 
 
-def _lookup(target: Target, port: int) -> list[tuple[str, str]]:
-    """Known (type, key) pairs for host:port in target.known_hosts."""
+def _lookup(target: Target, port: int, host: str | None = None) -> list[tuple[str, str]]:
+    """Known (type, key) pairs for host:port (default target.host) in target.known_hosts."""
     if not target.known_hosts.is_file():
         return []
     result = subprocess.run(
-        ["ssh-keygen", "-F", host_pattern(target.host, port), "-f", str(target.known_hosts)],
+        ["ssh-keygen", "-F", host_pattern(host or target.host, port), "-f", str(target.known_hosts)],
         capture_output=True, text=True, check=False,
     )
     keys = []
@@ -145,11 +145,20 @@ def ensure_trusted(target: Target, expected: str | None, confirm: Confirm | None
     _append(target.known_hosts, host_pattern(target.host, target.port), trusted)
 
 
-def record_for_port(target: Target, new_port: int) -> None:
-    """After setup moves sshd to new_port, trust the same verified key there."""
-    if new_port == target.port or _lookup(target, new_port):
-        return
+def record_for_port(target: Target, new_port: int, hostname: str | None = None) -> list[str]:
+    """After setup moves sshd to new_port, trust the same verified key there.
+
+    The key is recorded for the target and, when it differs (an IP target
+    with a --hostname), for hostname too: that is the name the operator is
+    told to connect to. Returns the patterns now present in known_hosts.
+    """
     keys = _lookup(target, target.port)
     if not keys:
         raise HostKeyError(f"No verified host key for {target.host}:{target.port} to copy.")
-    _append(target.known_hosts, host_pattern(target.host, new_port), keys)
+    patterns = []
+    for host in dict.fromkeys([target.host, *([hostname] if hostname else [])]):
+        pattern = host_pattern(host, new_port)
+        patterns.append(pattern)
+        if not _lookup(target, new_port, host):
+            _append(target.known_hosts, pattern, keys)
+    return patterns

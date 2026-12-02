@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from importlib import resources
@@ -35,21 +36,46 @@ def _load_template(name: str) -> str:
     return ref.read_text(encoding="utf-8")
 
 
+class InitError(Exception):
+    """Raised when init would write through a symlink."""
+
+
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def _create_new(path: Path, content: str, mode: int) -> None:
+    """Create path (which must not exist) without following a symlink."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, mode)
+    with os.fdopen(fd, "w") as f:
+        if hasattr(os, "fchmod"):
+            os.fchmod(f.fileno(), mode)
+        f.write(content)
+
+
+def _write_config(config_path: Path, text: str) -> None:
+    """Write .boxmunge as a new file; an existing one is replaced, never written through."""
+    tmp = config_path.with_name(f".boxmunge.{os.getpid()}.tmp")
+    _create_new(tmp, text, 0o644)
+    os.replace(tmp, config_path)
+
+
 def _scaffold(target_dir: Path, project_name: str, host: str) -> None:
-    """Create project skeleton files that don't already exist."""
+    """Create project skeleton files that don't already exist (a symlink counts as existing)."""
     for dest_rel, (template_name, mode) in _SCAFFOLD_FILES.items():
         dest = target_dir / dest_rel
-        if dest.exists():
+        if os.path.lexists(dest):
             continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.parent != target_dir:
+            if dest.parent.is_symlink():
+                raise InitError(f"{dest.parent} is a symlink; refusing to write through it.")
+            dest.parent.mkdir(exist_ok=True)
         content = (
             _load_template(template_name)
             .replace("{project}", project_name)
             .replace("{host}", host)
             .replace("{ulid}", generate_ulid())
         )
-        dest.write_text(content)
-        dest.chmod(mode)
+        _create_new(dest, content, mode)
 
 
 def run_init(
@@ -81,6 +107,9 @@ def run_init(
         return 1
 
     config_path = target_dir / ".boxmunge"
+    if config_path.is_symlink():
+        print(f"ERROR: {config_path} is a symlink; remove it first.", file=sys.stderr)
+        return 1
     if config_path.exists() and not force:
         print(
             f"ERROR: {config_path} already exists. Use --force to overwrite.",
@@ -100,13 +129,17 @@ def run_init(
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     target_dir.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(yaml.dump(config, default_flow_style=False, sort_keys=False))
+    _write_config(config_path, yaml.dump(config, default_flow_style=False, sort_keys=False))
     print(f"Created {config_path}")
 
     if no_scaffold:
         pass
-    elif force_scaffold or not (target_dir / "manifest.yml").exists():
-        _scaffold(target_dir, project_name, host or placeholder_host(project_name))
+    elif force_scaffold or not os.path.lexists(target_dir / "manifest.yml"):
+        try:
+            _scaffold(target_dir, project_name, host or placeholder_host(project_name))
+        except InitError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
         print("Scaffolded project files.")
         if host is None:
             print("Next: set your real hostname under 'hosts:' in manifest.yml "

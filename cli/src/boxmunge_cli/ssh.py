@@ -6,6 +6,11 @@ server as one string that the server parses again, so the command and its
 arguments are joined with shlex.join: an argument with spaces or quotes
 reaches the server as one argument. The deploy user's restricted shell then
 splits it with shlex and runs only allowlisted commands.
+
+The server's host key must already be in known_hosts (server-setup records
+it): an unknown or changed key fails the connection, it is never accepted
+silently. '--' ends option parsing before the destination, so nothing after
+it can be read by ssh as an option.
 """
 
 from __future__ import annotations
@@ -29,10 +34,11 @@ def build_ssh_cmd(config: dict[str, Any], command: str, *args: str,
     return [
         "ssh",
         "-p", str(config["port"]),
-        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "StrictHostKeyChecking=yes",
         "-o", "ConnectTimeout=15",
         *(["-o", "BatchMode=yes"] if batch else []),
         *(["-t"] if tty else []),
+        "--",
         f"{config['user']}@{config['server']}",
         shlex.join([command, *args]),
     ]
@@ -53,11 +59,28 @@ def build_scp_cmd(config: dict[str, Any], local_path: str) -> list[str]:
     return [
         "scp", "-O",
         "-P", str(config["port"]),
-        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "StrictHostKeyChecking=yes",
         "-o", "ConnectTimeout=15",
+        "--",
         local_path,
         f"{config['user']}@{scp_host(config['server'])}:",
     ]
+
+
+HOST_KEY_HELP = (
+    "The server's SSH host key is not trusted by this machine, or it has changed. "
+    "Nothing was sent. If you ran 'boxmunge server-setup' from this machine, run "
+    "it against the same name; otherwise compare the key's fingerprint with the "
+    "one your VPS provider shows (or 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub' "
+    "on the server's console) and record it with:\n"
+    "  ssh -o StrictHostKeyChecking=ask -p {port} {user}@{server} true\n"
+    "If ssh reported that the key CHANGED, do not continue until you know why; once "
+    "you do, remove the old entry with: ssh-keygen -R '[{server}]:{port}'"
+)
+
+
+def host_key_help(config: dict[str, Any]) -> str:
+    return HOST_KEY_HELP.format(**config)
 
 
 def _exit_code(returncode: int) -> int:

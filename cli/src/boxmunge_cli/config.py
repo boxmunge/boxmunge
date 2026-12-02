@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -96,24 +97,47 @@ def _is_repo_root(directory: Path) -> bool:
     return any((directory / vcs).exists() for vcs in (".git", ".hg", ".svn"))
 
 
+def _owned_by_me(st: os.stat_result) -> bool:
+    """True when the current user owns the entry (always true where there is no uid)."""
+    return not hasattr(os, "getuid") or st.st_uid == os.getuid()
+
+
+def _check_candidate(candidate: Path) -> None:
+    """Refuse a .boxmunge another user owns or anyone can write."""
+    st = candidate.lstat()
+    if not _owned_by_me(st) or st.st_mode & 0o002:
+        raise ConfigError(
+            f"{candidate} is owned by another user or writable by everyone, so it "
+            "is not trusted. Remove it, or run 'boxmunge init' in your project root."
+        )
+
+
 def discover_config(start: Path) -> Path:
     """Find .boxmunge in start or a parent directory.
 
     The search stops at the repository root (a directory holding .git, .hg
-    or .svn) and never reaches the home directory, so a stray ~/.boxmunge
-    cannot capture every project under home.
+    or .svn), never reaches the home directory (a stray ~/.boxmunge cannot
+    capture every project under home), and stops at the first directory
+    the current user does not own, so a file in a shared directory such as
+    /tmp cannot redirect commands. A .boxmunge another user owns is refused.
+    When it is found above start, its path is printed to stderr.
     """
     home = Path(os.path.expanduser("~")).resolve()
-    current = start.resolve()
+    start = start.resolve()
+    current = start
     while current != home:
         candidate = current / ".boxmunge"
         if candidate.is_file():
+            _check_candidate(candidate)
+            if current != start:
+                print(f"Using {candidate}", file=sys.stderr)
             return candidate
-        if _is_repo_root(current) or current.parent == current:
+        if (_is_repo_root(current) or current.parent == current
+                or not _owned_by_me(current.stat())):
             break
         current = current.parent
     raise ConfigError(
-        f"No .boxmunge found in {start.resolve()} or its parents (the search stops "
-        "at the repository root and the home directory). Run 'boxmunge init' in "
-        "your project root."
+        f"No .boxmunge found in {start} or its parents (the search stops "
+        "at the repository root, the home directory and directories you do not own). "
+        "Run 'boxmunge init' in your project root."
     )

@@ -222,6 +222,13 @@ def test_remote_passthrough_keeps_arguments_intact(project, fake_remote) -> None
                                          ["inbox", "a b"]]
 
 
+@pytest.mark.parametrize("argv", [["remote", "--", "-oProxyCommand=true", "x"],
+                                  ["remote", "-v"]])
+def test_remote_command_name_cannot_look_like_an_option(project, fake_remote, argv) -> None:
+    assert run_cli(argv) == 2
+    assert fake_remote.calls() == []
+
+
 def test_remote_needs_a_command(project, fake_remote) -> None:
     assert run_cli(["remote"]) == 2
     assert fake_remote.calls() == []
