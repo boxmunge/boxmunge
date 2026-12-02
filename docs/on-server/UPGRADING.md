@@ -232,9 +232,20 @@ python3 --version
   (The rehearsal tested the refusal, not this apt command.)
 - **Docker Engine:** 28.0.0 or newer (the first that honours the `gw_priority` boxmunge gives
   routed services). An older one stops the upgrade with
-  `ERROR: Docker Engine 27.5.1 is older than 28.0.0, ... Upgrade it: apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io`.
-  Run that as root at a quiet time: it restarts the Docker daemon, and every container with
-  it (paused and quarantined projects stay down).
+  `ERROR: Docker Engine 27.5.1 is older than 28.0.0, ...` and the command for this box: for
+  a Docker from Docker's apt repository, `apt-get install --only-upgrade docker-ce docker-ce-cli
+  containerd.io`; for one from elsewhere (Debian's `docker.io`, which that command would skip
+  without a word), the steps that add Docker's repository and install from it, as the installer
+  does. Docker's repository installs its current release, which may be a newer major (29.x,
+  with containerd moving from 1.7 to 2.x): read Docker's release notes first. Run it as root at
+  a quiet time: it restarts the Docker daemon, and every container with it (paused and
+  quarantined projects stay down). Until the Engine is upgraded, the box installs no boxmunge
+  release at all, security releases included; boxmunge does not upgrade the Engine itself.
+- **`gw_priority` in `compose.yml`:** 0.12 refuses to start a project whose `compose.yml` gives
+  a routed service's network a `gw_priority` of -1 or lower (it would rank that network with or
+  below the shared proxy network). The readiness check does not look for it: remove such a
+  `gw_priority` before you upgrade, or the upgrade leaves that project running as it was, not
+  restarted, until you fix it and redeploy.
 - **Python:** 3.11 or newer. Debian 13 ships 3.13. If yours is older, ask for help: it means
   an OS upgrade first.
 

@@ -29,9 +29,10 @@ A service's own name is shared by every compose project that routes a
 service of that name (`web`, `api`), staging and production of one project
 included. Docker (Engine 28 and newer) answers a routed container's lookup
 from its networks in gw_priority order, so a bare name resolves on the
-project's own networks first; but a sibling that is not running is known
-only on the shared network, where the name resolves to the other project's
-service. name_problems warns, and a routed service reaches its siblings by
+project's own networks first; but any name the routed service's own
+networks do not carry (a sibling not running, during a deploy or a crash,
+or one the project lacks) is answered on the shared network, by every other
+project's service of that name. name_problems warns, and a routed service reaches its siblings by
 their network-qualified name (see PROJECT_CONVENTIONS).
 Unlike the hardening rules, none of this is relaxed by `security.profile: off`.
 """
@@ -152,8 +153,9 @@ def name_problems(mine: Holder, others: list[Holder]) -> NameCheck:
             check.warnings.append(
                 f"routed service(s) {', '.join(shared)} share their names with "
                 f"{other.label}'s on {PROXY_NETWORK}. A routed service's bare-name "
-                f"lookup is answered by its own project's networks first, but while a "
-                f"sibling is not running it resolves to the other's. Call siblings as "
+                f"lookup is answered by its own project's networks first, but any name "
+                f"they do not carry (a sibling not running, say) resolves to the other's. "
+                f"Call siblings as "
                 f"<service>.{mine.prefix}_default.")
     return check
 

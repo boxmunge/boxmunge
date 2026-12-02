@@ -37,8 +37,7 @@ from boxmunge.compose_version import MIN_COMPOSE_VERSION, UPGRADE_COMMAND, compo
 from boxmunge.deploy_dirs import fix_command
 from boxmunge.deployed_inventory import InventoryError, started_images
 from boxmunge.docker_run import DockerError
-from boxmunge.engine_version import MIN_ENGINE_VERSION, engine_version_problem
-from boxmunge.engine_version import UPGRADE_COMMAND as ENGINE_UPGRADE_COMMAND
+from boxmunge.engine_version import engine_version_problem, upgrade_advice
 from boxmunge.fs_walk import linked_tree_names
 from boxmunge.log import no_log_file
 from boxmunge.manifest import ManifestError, load_manifest_as_written
@@ -152,14 +151,10 @@ def _compose_version() -> list[Finding]:
 
 
 def _engine_version() -> list[Finding]:
-    problem = engine_version_problem()
+    problem = engine_version_problem(advise=False)
     if problem is None:
         return []
-    want = ".".join(map(str, MIN_ENGINE_VERSION))
-    return [_block(ENGINE_VERSION, problem,
-                   f"install Docker Engine {want} or newer, as root, at a quiet time (the "
-                   f"Docker daemon and every container restart): "
-                   f"{ENGINE_UPGRADE_COMMAND}")]
+    return [_block(ENGINE_VERSION, problem, upgrade_advice())]
 
 
 def _control_file_problem(project_dir: Path) -> str | None:

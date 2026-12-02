@@ -751,8 +751,13 @@ boxmunge needs Docker Compose 2.35 or newer (older releases cannot run its compo
 Upgrade with `apt-get install --only-upgrade docker-compose-plugin`.
 It needs Docker Engine 28.0.0 or newer too (older engines ignore the `gw_priority` that keeps
 a routed service's name lookups on its own project's networks first), refused and reported the
-same way. Upgrade with `apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io`,
-at a quiet time: it restarts the Docker daemon and every container with it.
+same way, with the command for this box: `apt-get install --only-upgrade docker-ce docker-ce-cli
+containerd.io` for a Docker from Docker's apt repository, or, for one from elsewhere (Debian's
+`docker.io`, which that command skips), the steps that add Docker's repository and install from
+it. The repository installs its current release, possibly a newer major (29.x, with containerd
+moving from 1.7 to 2.x): read Docker's release notes first, and run it at a quiet time, since it
+restarts the Docker daemon and every container with it. Until then the box installs no boxmunge
+release, security releases included.
 
 Secrets set by boxmunge before literal values were stored unquoted, and Compose
 interpreted `$`, ` #`, surrounding quotes and spaces in them. Such a value is left
