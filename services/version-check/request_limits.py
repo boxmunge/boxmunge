@@ -15,6 +15,7 @@ worker's last flush are lost if it is killed without a clean exit.
 
 import atexit
 import ipaddress
+import socket
 import sys
 import threading
 import time
@@ -37,46 +38,35 @@ FULL = "full"
 BODY_READ_SECONDS = 10
 
 
-class _DeadlineInput:
-    """A request body stream whose reads share one deadline.
-
-    Before every read the client socket's timeout is set to the time left, so
-    a client sending a byte at a time cannot outlast the deadline however
-    often it sends: the read raises TimeoutError, which werkzeug answers 400.
-    """
-
-    def __init__(self, stream, sock, seconds: float) -> None:
-        self._stream, self._sock = stream, sock
-        self._deadline = time.monotonic() + seconds
-
-    def _arm(self) -> None:
-        left = self._deadline - time.monotonic()
-        if left <= 0:
-            raise TimeoutError("the request body took too long to arrive")
-        self._sock.settimeout(left)
-
-    def read(self, size=-1):
-        self._arm()
-        return self._stream.read(size)
-
-    def readline(self, size=-1):
-        self._arm()
-        return self._stream.readline(size)
+BODY_TIMER = "boxmunge.body_timer"
 
 
 def bound_body_read() -> None:
     """Give this request's body BODY_READ_SECONDS in total to arrive.
 
-    Under gunicorn the client socket is in the WSGI environ; the body stream
-    is replaced by one that enforces the deadline (_DeadlineInput), freeing
-    the worker thread of a client that stalls or drips. Call it before
-    reading the body. Outside gunicorn (the test client) there is no socket
-    and the server's own limits apply.
+    Under gunicorn the client socket is in the WSGI environ. A timer shuts
+    its read side when the time is up: the read in progress sees the end of
+    the stream, the handler answers 400, and the connection is closed by the
+    next read of it, freeing the worker thread of a client that stalls or
+    drips. A timeout per recv would not do: gunicorn makes many recvs inside
+    one read. cancel_body_deadline (a teardown hook) stops the timer when the
+    request ends, so it cannot fire into a later request on the connection.
+    Call it before reading the body. Outside gunicorn (the test client) there
+    is no socket and the server's own limits apply.
     """
     sock = request.environ.get("gunicorn.socket")
-    if sock is not None:
-        request.environ["wsgi.input"] = _DeadlineInput(request.environ["wsgi.input"], sock,
-                                                       BODY_READ_SECONDS)
+    if sock is None:
+        return
+    timer = threading.Timer(BODY_READ_SECONDS, sock.shutdown, (socket.SHUT_RD,))
+    timer.daemon = True
+    request.environ[BODY_TIMER] = timer
+    timer.start()
+
+
+def cancel_body_deadline(_exc: BaseException | None = None) -> None:
+    timer = request.environ.pop(BODY_TIMER, None)
+    if timer is not None:
+        timer.cancel()
 
 
 def utc_today() -> date:

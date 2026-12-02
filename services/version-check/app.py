@@ -60,7 +60,9 @@ from release_catalog import (
 )
 import stats_page
 import webauthn_store
-from request_limits import CheckCounter, RequestLimiter, bound_body_read, utc_today
+from request_limits import (
+    CheckCounter, RequestLimiter, bound_body_read, cancel_body_deadline, utc_today,
+)
 
 SERVICE_DIR = Path(__file__).parent
 RELEASES_PATH = SERVICE_DIR / "releases.json"
@@ -237,6 +239,8 @@ def create_app() -> Flask:
     @app.errorhandler(admin_auth.TooManyGuesses)
     def too_many_guesses(exc):
         return jsonify({"error": str(exc)}), 429
+
+    app.teardown_request(cancel_body_deadline)
 
     @app.before_request
     def rate_limit():
