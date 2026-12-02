@@ -160,7 +160,7 @@ def test_a_rollback_needs_every_previous_version_still_offered(
     assert docker_patch.run_scheduled(paths, IN_WINDOW) == 1
     assert [d for _, d in box.installs] == [False]
     record = _record(paths)
-    assert record["result"] == "failed" and "no longer offers containerd.io" in record["detail"]
+    assert record["result"] == "failed" and "no longer offers the previous containerd.io" in record["detail"]
     assert box.alerts[-1][0] == "Docker patch failed"
 
 
@@ -198,10 +198,27 @@ def test_a_run_cut_short_is_finished_by_the_next(paths: BoxPaths, box: Box,
                              "Installed: 5:29.1.4-1~debian.13~trixie")
     current = current.replace("Installed: 1.7.27-1", "Installed: 2.2.1-1~debian.13~trixie")
     monkeypatch.setattr(docker_patch.pkgs, "query", lambda: parse_policy(current))
-    docker_patch._record(paths, "2026-12-02", "running", "installing", in_progress=True)
+    started = {n: (PREVIOUS[n], TARGETS[n]) for n in TARGETS}
+    docker_patch._record(paths, "2026-12-02", "running", "installing", changes=started,
+                         in_progress=True)
     assert docker_patch.run_scheduled(paths, IN_WINDOW.replace(minute=45)) == 0
     assert box.installs == [] and len(box.restarted) == 2
-    assert _record(paths)["result"] == "patched"
+    record = _record(paths)
+    assert record["result"] == "patched" and "containerd.io 1.7.27-1 -> 2.2.1" in record["detail"]
+
+
+def test_a_resumed_run_rolls_back_to_what_the_cut_short_run_found(
+        paths: BoxPaths, box: Box, monkeypatch) -> None:
+    current = OFFERED.replace("Installed: 5:29.1.2-1~debian.13~trixie",
+                              "Installed: 5:29.1.4-1~debian.13~trixie")
+    current = current.replace("Installed: 1.7.27-1", "Installed: 2.2.1-1~debian.13~trixie")
+    monkeypatch.setattr(docker_patch.pkgs, "query", lambda: parse_policy(current))
+    docker_patch._record(paths, "2026-12-02", "running", "installing",
+                         changes={n: (PREVIOUS[n], TARGETS[n]) for n in TARGETS},
+                         in_progress=True)
+    box.engine_problem = "the Engine is below the minimum"
+    assert docker_patch.run_scheduled(paths, IN_WINDOW.replace(minute=45)) == 1
+    assert box.installs == [(PREVIOUS, True)]
 
 
 def test_the_window_crossing_midnight_counts_as_one_night() -> None:

@@ -47,11 +47,10 @@ def install(versions: dict[str, str], *, downgrade: bool = False) -> None:
     """Install exactly these package versions, never a package not
     installed already, keeping every configuration file as it is (the
     daemon's userns-remap and log settings in /etc/docker/daemon.json)."""
-    argv = ["apt-get", "install", "-y", "-qq", "--only-upgrade", "--no-install-recommends",
+    argv = ["apt-get", "install", "-y", "-qq", "--no-install-recommends",
             *_APT_LOCK, "-o", "Dpkg::Options::=--force-confdef",
-            "-o", "Dpkg::Options::=--force-confold"]
-    if downgrade:
-        argv.append("--allow-downgrades")
+            "-o", "Dpkg::Options::=--force-confold",
+            "--allow-downgrades" if downgrade else "--only-upgrade"]
     _apt(argv + [f"{name}={version}" for name, version in sorted(versions.items())],
          "rolling the Docker packages back" if downgrade else "installing the Docker packages")
 

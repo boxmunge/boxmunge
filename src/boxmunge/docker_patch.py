@@ -144,7 +144,8 @@ def _run(paths: BoxPaths, night: str) -> int:
         raise Deferred(f"waiting for {', '.join(busy)}")
     if migration_in_progress(paths) is not None:
         raise Deferred("a user-namespace migration is open")
-    interrupted = bool(read_record(paths).get("in_progress"))
+    previous = read_record(paths)
+    interrupted = bool(previous.get("in_progress"))
     try:
         steps.refresh_lists()
         packages = pkgs.query()
@@ -162,11 +163,18 @@ def _run(paths: BoxPaths, night: str) -> int:
                 held.enter_context(project_lock(name, paths))
             except LockError as e:
                 raise Deferred(f"project {name} is busy ({e})") from e
-        return _apply(paths, night, names, plan.changes, packages)
+        # What a cut-short run installed is undone, if need be, to what it
+        # found: its record's starting versions, then this run's.
+        undo = {**plan.changes, **{n: (str(v[0]), str(v[1])) for n, v in
+                                   (previous.get("changes") or {}).items()}} \
+            if interrupted else dict(plan.changes)
+        return _apply(paths, night, names, plan.changes, undo, packages)
 
 
-def _apply(paths: BoxPaths, night: str, names: list[str],
-           changes: dict[str, tuple[str, str]], packages: dict[str, pkgs.Package]) -> int:
+def _apply(paths: BoxPaths, night: str, names: list[str], changes: dict[str, tuple[str, str]],
+           undo: dict[str, tuple[str, str]], packages: dict[str, pkgs.Package]) -> int:
+    """Install `changes`; on a failure, roll back to the starting versions in
+    `undo` (which also holds what an interrupted run had installed)."""
     try:
         would_start = [c for n in names if _held(paths, n) for c in steps.stopped_always(n)]
         if would_start:
@@ -177,7 +185,7 @@ def _apply(paths: BoxPaths, night: str, names: list[str],
         remapped = steps.userns_remapped()
     except steps.PatchStepError as e:
         return _failed(paths, night, f"not patched: {e}", {})
-    _record(paths, night, "running", "installing", changes=changes, in_progress=True)
+    _record(paths, night, "running", "installing", changes=undo, in_progress=True)
     try:
         if changes:
             steps.install({n: target for n, (_, target) in changes.items()})
@@ -185,13 +193,13 @@ def _apply(paths: BoxPaths, night: str, names: list[str],
         daemon, projects = _bring_back_and_verify(paths, names, before, remapped)
     except steps.PatchStepError as e:
         daemon, projects = [str(e)], []
-    done = ", ".join(f"{n} {a} -> {b}" for n, (a, b) in sorted(changes.items()))
+    done = ", ".join(f"{n} {a} -> {b}" for n, (a, b) in sorted(undo.items()))
     if daemon:
-        return _roll_back(paths, night, names, changes, packages, before, remapped, daemon)
+        return _roll_back(paths, night, names, undo, packages, before, remapped, daemon)
     if projects:
         return _failed(paths, night, f"patched ({done}), but {'; '.join(projects)}. To "
-                       f"undo the patch: {_rollback_command(changes)}", changes)
-    _record(paths, night, "patched", done or "finished an interrupted run", changes=changes)
+                       f"undo the patch: {_rollback_command(undo)}", undo)
+    _record(paths, night, "patched", done, changes=undo)
     log_operation(COMPONENT, f"Docker packages patched: {done or 'nothing new'}", paths)
     return 0
 
@@ -233,10 +241,14 @@ def _roll_back(paths: BoxPaths, night: str, names: list[str],
                changes: dict[str, tuple[str, str]], packages: dict[str, pkgs.Package],
                before: set[str], remapped: bool, why: list[str]) -> int:
     reason = "; ".join(why)
-    gone = sorted(n for n, (old, _) in changes.items() if not packages[n].downloadable(old))
-    if not changes or gone:
+    if not changes:
+        return _failed(paths, night, f"{reason}. Nothing to roll back: no package was "
+                       f"changed", changes)
+    gone = sorted(n for n, (old, _) in changes.items()
+                  if n not in packages or not packages[n].downloadable(old))
+    if gone:
         return _failed(paths, night, f"{reason}. Not rolled back: the repository no "
-                       f"longer offers {', '.join(gone) or 'what was installed'}", changes)
+                       f"longer offers the previous {', '.join(gone)}", changes)
     try:
         steps.install({n: old for n, (old, _) in changes.items()}, downgrade=True)
         steps.wait_for_daemon()

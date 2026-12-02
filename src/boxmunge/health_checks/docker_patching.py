@@ -8,7 +8,7 @@ patch needs the operator, not a platform rollback during probation.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.config import ConfigError, load_config
@@ -45,6 +45,10 @@ def summary(paths: BoxPaths) -> tuple[str, str]:
                            f"docker-patch --now{major}"
         return "ok", f"manual (host_patching.docker); nothing pending{major}"
     last = f"last run {record.get('night')}: {record.get('result')}" if record else "no run yet"
+    if record.get("in_progress") and _older_than_an_hour(record.get("at")):
+        return "warn", (f"a Docker patch run started {record.get('at')} did not finish; the "
+                        f"next tick in the window ({setting.window}) finishes it, or run "
+                        f"sudo boxmunge-server docker-patch --now{major}")
     if record.get("result") in ("failed", "rolled_back"):
         return "warn", f"the last Docker patch did not complete: {record.get('detail')}{major}"
     night = record.get("night")
@@ -53,6 +57,14 @@ def summary(paths: BoxPaths) -> tuple[str, str]:
         return "warn", (f"pending since before the last {STALE_NIGHTS} windows "
                         f"({setting.window}): {pending}; {last}: {record.get('detail', '')}{major}")
     return "ok", f"patched nightly in {setting.window}; {last}; pending: {pending or 'none'}{major}"
+
+
+def _older_than_an_hour(at: object) -> bool:
+    try:
+        started = datetime.fromisoformat(str(at))
+    except ValueError:
+        return True
+    return datetime.now(started.tzinfo) - started > timedelta(hours=1)
 
 
 def check_docker_patching(paths: BoxPaths) -> HealthCheck:

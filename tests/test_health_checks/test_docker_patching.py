@@ -65,3 +65,11 @@ def test_health_runs_the_check() -> None:
     import inspect
     from boxmunge.commands import health_cmd
     assert "check_docker_patching" in inspect.getsource(health_cmd._checks)
+
+
+def test_a_run_that_did_not_finish_warns(box: BoxPaths) -> None:
+    _config(box)
+    write_state(box.docker_patch_state, {"night": date.today().isoformat(), "result": "running",
+                                         "in_progress": True, "at": "2026-01-01T03:10:00+00:00"})
+    result = check_module.check_docker_patching(box)
+    assert result.status == "warn" and "did not finish" in result.detail
