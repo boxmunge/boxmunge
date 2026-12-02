@@ -317,7 +317,7 @@ def test_the_warning_names_ten_look_alikes_and_counts_the_rest(sealed, attr, mon
 
 
 def _hook_on_first_clear(monkeypatch, act) -> None:
-    """Run *act* (deploy-level code, as the same uid) the first time rotation
+    """Run *act* (another writer, as the same uid) the first time rotation
     clears an attribute: the old log's, only so it can be removed."""
     real_set = audit_seal.set_append_only
     done: list[int] = []
@@ -339,7 +339,7 @@ def test_changing_the_old_log_once_cleared_does_not_reach_the_archive(
             os.truncate(sealed.audit_log, 0)
         else:
             with open(sealed.audit_log, "r+b") as f:
-                f.write(b'FORGED')
+                f.write(b'other')
     _hook_on_first_clear(monkeypatch, act)
     rotate(sealed, DAY)
     archive = sealed.logs / "audit.jsonl.2026-12-01"

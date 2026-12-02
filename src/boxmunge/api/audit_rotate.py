@@ -30,7 +30,10 @@ in progress, so a health tick in that window warns instead of erroring
 SealError naming it and its fix; `_audit-rotate` alerts both.
 
 The lines step 3 copies were written around the moment the old log's
-attribute was cleared: they are carried over, not vouched for.
+attribute was cleared: they are carried over, not vouched for. A writer
+that stalls for more than SETTLE_SECONDS between opening the old log and
+writing its line loses that line; deploy gains nothing by it, as a writer
+can always leave a line unwritten.
 """
 from __future__ import annotations
 
@@ -46,7 +49,7 @@ from typing import TYPE_CHECKING
 from boxmunge.fs_tree import beneath
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.api.audit_seal import (
-    SEAL_FIX, SealError, archive_owner, check_named, create_in_logs, is_append_only,
+    SEAL_FIX, SealError, archive_owner, audit_locked, check_named, create_in_logs, is_append_only,
     logs_closed, mark_rotating, open_log, own_and_seal, read_unsupported, reopen_logs,
     scan_archives, set_append_only, unmark_rotating,
 )
@@ -85,10 +88,16 @@ class Rotation:
 
 def rotate(paths: BoxPaths, today: date) -> Rotation:
     """As root: copy the active audit log to an archive named for *today*
-    and start a new sealed one. Raises SealError, whose fix says what to do
-    about that failure."""
+    and start a new sealed one, alone among seals and rotations
+    (audit_locked). Raises SealError, whose fix says what to do about that
+    failure."""
+    with audit_locked(paths):
+        reopen_logs(paths)   # logs/ as a killed run left it closed, given back first
+        return _rotate(paths, today)
+
+
+def _rotate(paths: BoxPaths, today: date) -> Rotation:
     attribute = read_unsupported(paths) is None
-    reopen_logs(paths)   # logs/ as a killed run left it closed, given back first
     active = paths.audit_log
     archive = active.with_name(f"{active.name}.{today.isoformat()}")
     try:

@@ -291,3 +291,17 @@ def test_unwritable_audit_log_refuses_the_call_and_runs_nothing(paths, attr) -> 
     assert "did not run" in excinfo.value.message
     assert ran == []
     assert paths.audit_log.read_text() == ""
+
+
+def test_a_look_alike_not_roots_is_advised_as_an_archive_only_from_before_0_12(
+        paths, attr, monkeypatch) -> None:
+    """Rotation makes every archive root's since 0.12: an unsealed file
+    that is not root's is not invited to be sealed as a recent archive."""
+    from datetime import date
+    other = paths.logs / "audit.jsonl.2026-11-01"
+    other.write_text("other\n")
+    monkeypatch.setattr(audit_seal, "_root_owner", lambda: (os.getuid() + 1, os.getgid()))
+    [advice] = audit_seal.scan_archives(paths, attribute=True,
+                                        today=date(2026, 12, 1)).look_alikes
+    assert "only if it is dated before this box ran 0.12" in advice
+    assert f"sudo rm {other}" in advice

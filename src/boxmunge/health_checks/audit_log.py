@@ -9,8 +9,10 @@ the attribute (api.audit_seal) warns instead, so it can still upgrade, and
 so does a rotation in progress, which switches to a new log for a moment.
 Those records are root's, in upgrade-root/: run as deploy, a log that is not
 sealed is reported as needing root (run_guarded's skip). Run as root, logs/
-left closed by a root run that was killed (api.audit_seal.logs_closed) is
-an error: deploy can write nothing there, the audit log included.
+left closed by a root seal or rotation that was killed
+(api.audit_seal.logs_closed) is given back, when no seal or rotation is
+running, and reported as a warning: until then deploy could write nothing
+there, the audit log included.
 """
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ import os
 from typing import TYPE_CHECKING
 
 from boxmunge.api.audit_seal import (
-    SealError, is_append_only, logs_left_closed, open_log, read_unsupported,
+    SealError, is_append_only, open_log, read_unsupported, recover_left_closed,
     rotation_in_progress,
 )
 from boxmunge.commands.health_cmd import HealthCheck
@@ -39,10 +41,24 @@ def _unless_rotating(paths: BoxPaths, detail: str) -> HealthCheck:
 
 
 def check_audit_log(paths: BoxPaths) -> HealthCheck:
-    if running_as_root() and logs_left_closed(paths):
-        return HealthCheck(NAME, "error", f"{paths.logs} was left closed to deploy by a root run "
-                           f"of the audit log seal or rotation that stopped, so every audited "
-                           f"action is refused; give it back as root: boxmunge-server _audit-seal")
+    if running_as_root():
+        try:
+            recovered = recover_left_closed(paths)
+        except SealError as e:
+            return HealthCheck(NAME, "error", f"{paths.logs} may have been left closed by an audit "
+                               f"log seal or rotation that stopped, and {e}; {RECREATE}")
+        if recovered:
+            found = _check(paths)
+            if found.status == "ok":
+                return HealthCheck(NAME, "warn", f"{paths.logs} had been left closed to deploy "
+                                   f"by an audit log seal or rotation that stopped, refusing "
+                                   f"every audited action; health gave it back its owner and "
+                                   f"mode")
+            return found
+    return _check(paths)
+
+
+def _check(paths: BoxPaths) -> HealthCheck:
     try:
         fd = open_log(paths.audit_log)
     except FileNotFoundError:

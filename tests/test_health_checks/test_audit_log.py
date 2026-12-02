@@ -78,28 +78,48 @@ def test_health_error_when_log_missing_or_linked(paths, attr, tmp_path, kind) ->
     assert "recreate as root: boxmunge-server _audit-seal" in check.detail
 
 
-def test_logs_left_closed_by_a_killed_run_is_an_error_naming_the_seal(paths, attr,
-                                                                      monkeypatch) -> None:
-    """A root run killed while logs/ was closed leaves deploy unable to write
-    any log there; once its record is older than any run takes, root's
-    health says so, and the seal gives logs/ back as the record says."""
+def _left_closed(paths):
+    """logs/ and its record as a seal or rotation killed while it had logs/
+    closed leaves them. Returns logs/'s mode before."""
     import stat
+    from boxmunge.api import audit_seal
+    mode = stat.S_IMODE(os.lstat(paths.logs).st_mode)
+    with audit_seal.logs_closed(paths):
+        record = paths.audit_logs_closed.read_bytes()
+    paths.audit_logs_closed.write_bytes(record)
+    os.chmod(paths.logs, audit_seal.LOGS_CLOSED_MODE)
+    return mode
+
+
+def test_root_health_gives_back_logs_left_closed_by_a_stopped_run_and_warns(
+        paths, attr, monkeypatch) -> None:
+    import stat
+    from boxmunge.health_checks import audit_log
+    monkeypatch.setattr(audit_log, "running_as_root", lambda: True)
+    seal(paths)
+    mode = _left_closed(paths)
+    check = check_audit_log(paths)
+    assert check.status == "warn" and "gave it back" in check.detail
+    assert stat.S_IMODE(os.lstat(paths.logs).st_mode) == mode
+    assert not os.path.lexists(paths.audit_logs_closed)
+    assert check_audit_log(paths).status == "ok"
+
+
+def test_root_health_leaves_logs_closed_while_a_seal_or_rotation_runs(paths, attr,
+                                                                      monkeypatch) -> None:
+    """The record of a run that is still going (it holds the audit lock) is
+    never acted on: giving logs/ back mid-run would reopen it to deploy."""
     from boxmunge.api import audit_seal
     from boxmunge.health_checks import audit_log
     monkeypatch.setattr(audit_log, "running_as_root", lambda: True)
     seal(paths)
-    mode = stat.S_IMODE(os.lstat(paths.logs).st_mode)
-    with audit_seal.logs_closed(paths):
-        record = paths.audit_logs_closed.read_bytes()
-    paths.audit_logs_closed.write_bytes(record)   # as a run killed in the block left it
-    os.chmod(paths.logs, audit_seal.LOGS_CLOSED_MODE)
-    assert check_audit_log(paths).status == "ok"   # a run in progress, maybe
-    old = audit_seal.time.time() - audit_seal.ROTATION_MARKER_FRESH_SECONDS - 1
-    os.utime(paths.audit_logs_closed, (old, old))
-    check = check_audit_log(paths)
-    assert check.status == "error" and "left closed" in check.detail
-    assert "_audit-seal" in check.detail
-    seal(paths)
-    assert stat.S_IMODE(os.lstat(paths.logs).st_mode) == mode
+    _left_closed(paths)
+    running = audit_seal._take_lock(paths, 0)
+    try:
+        check_audit_log(paths)
+        assert os.path.lexists(paths.audit_logs_closed)
+        assert (os.lstat(paths.logs).st_mode & 0o777) == audit_seal.LOGS_CLOSED_MODE
+    finally:
+        os.close(running)
+    assert check_audit_log(paths).status == "warn"
     assert not os.path.lexists(paths.audit_logs_closed)
-    assert check_audit_log(paths).status == "ok"

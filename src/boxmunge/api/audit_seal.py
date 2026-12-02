@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import errno
 import fcntl
-import math
 import os
 import re
 import stat
@@ -48,6 +47,7 @@ from boxmunge.api.audit import AUDIT_MODE
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow, unlink_nofollow
 from boxmunge.fs_walk import deploy_ids, open_dir_path, running_as_root
+from boxmunge.lock_file import open_root_lock
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -63,6 +63,8 @@ RECORD_LIMIT_BYTES = 4096
 ROTATION_MARKER_FRESH_SECONDS = 600
 # logs/ while root creates and seals a log in it (logs_closed).
 LOGS_CLOSED_MODE = 0o700
+# How long a seal or rotation waits for another to finish (audit_locked).
+AUDIT_LOCK_WAIT_SECONDS = 120
 
 # The kernel boundary, a seam: tests replace it, as the ioctls need Linux and,
 # to set +a, CAP_LINUX_IMMUTABLE.
@@ -122,6 +124,11 @@ REMOVE_UNLESS = "Remove it if it is not an archive: sudo rm {where}"
 LOST = ("It may be a real archive that lost the attribute in a copy or restore (rsync, "
         "tar, cp, a backup restore): if so, set it again with sudo chattr +a {where}; if "
         "not, remove it: sudo rm {where}")
+# A plain file that is not root's: since 0.12 rotation makes every archive root's.
+LOST_BEFORE = ("Rotation makes every archive root's since boxmunge 0.12, so this one is a "
+               "real archive only if it is dated before this box ran 0.12 and lost the "
+               "attribute in a copy or restore: then set it again with sudo chattr +a "
+               "{where}. Otherwise it is not an archive; remove it: sudo rm {where}")
 
 
 def scan_archives(paths: BoxPaths, *, attribute: bool, today: date) -> ArchiveScan:
@@ -165,12 +172,14 @@ def scan_archives(paths: BoxPaths, *, attribute: bool, today: date) -> ArchiveSc
             continue
         try:
             sealed = _is_archive(fd, where, attribute=attribute)
+            roots = os.fstat(fd).st_uid == _root_owner()[0]
         finally:
             os.close(fd)
         if not sealed:
             look_alikes.append((where, f"{where} is a plain file without the append-only "
                                        f"attribute, so it is not known to be one rotation made "
-                                       f"(deploy can create files in {paths.logs})", LOST))
+                                       f"(deploy can create files in {paths.logs})",
+                                LOST if roots else LOST_BEFORE))
             continue
         found.append(name)
     return ArchiveScan(found, [
@@ -355,8 +364,10 @@ def _give_back(fd: int, paths: BoxPaths, uid: int, gid: int, mode: int) -> None:
 
 def reopen_logs(paths: BoxPaths) -> None:
     """Give logs/ back the owner and mode logs_closed recorded, when a run
-    was killed with it closed. Without a record, nothing to do. A record
-    root does not own, or that is not one, raises SealError."""
+    was killed with it closed. Call holding the audit lock (audit_locked):
+    a record found then is a dead run's, as every run that writes one holds
+    that lock until it removes it. Without a record, nothing to do. A
+    record root does not own, or that is not one, raises SealError."""
     path = paths.audit_logs_closed
     try:
         fd = open_regular_nofollow(path, os.O_RDONLY)
@@ -456,26 +467,65 @@ def unmark_rotating(paths: BoxPaths) -> None:
 def rotation_in_progress(paths: BoxPaths) -> bool:
     """Whether a rotation's marker is there, root's and fresh. A stale one
     (a killed rotation) is ignored. Raises PermissionError when not root."""
-    return _root_record_age(paths.audit_rotating) < ROTATION_MARKER_FRESH_SECONDS
-
-
-def logs_left_closed(paths: BoxPaths) -> bool:
-    """Whether a run that closed logs/ (logs_closed) was killed before giving
-    it back: its record is root's and older than any run takes. Raises
-    PermissionError when not root."""
-    return ROTATION_MARKER_FRESH_SECONDS <= _root_record_age(paths.audit_logs_closed) < math.inf
-
-
-def _root_record_age(path: Path) -> float:
-    """Seconds since root's record *path* was written; infinite when there
-    is none, or it is not a plain file of root's."""
     try:
-        st = os.lstat(path)
+        st = os.lstat(paths.audit_rotating)
     except FileNotFoundError:
-        return math.inf
-    if not stat.S_ISREG(st.st_mode) or st.st_uid != _root_owner()[0]:
-        return math.inf
-    return time.time() - st.st_mtime
+        return False
+    return (stat.S_ISREG(st.st_mode) and st.st_uid == _root_owner()[0]
+            and time.time() - st.st_mtime < ROTATION_MARKER_FRESH_SECONDS)
+
+
+def _take_lock(paths: BoxPaths, wait: float) -> int | None:
+    """upgrade-root/audit.lock (root's alone), held exclusively, within
+    *wait* seconds; None when another seal or rotation holds it that long."""
+    try:
+        fd = open_root_lock(paths, paths.audit_lock)
+    except OSError as e:
+        raise SealError(f"cannot open {paths.audit_lock}: {e}") from e
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                return None
+            time.sleep(0.2)
+
+
+@contextmanager
+def audit_locked(paths: BoxPaths) -> Iterator[None]:
+    """The block runs alone among seals and rotations: one may close logs/
+    (logs_closed), and another giving it back or closing it again meanwhile
+    would undo that. Waits up to AUDIT_LOCK_WAIT_SECONDS. Raises SealError."""
+    fd = _take_lock(paths, AUDIT_LOCK_WAIT_SECONDS)
+    if fd is None:
+        raise SealError(f"another audit log seal or rotation has held {paths.audit_lock} for "
+                        f"over {AUDIT_LOCK_WAIT_SECONDS} seconds; nothing was changed",
+                        fix="let it finish (sudo journalctl -u boxmunge-audit-rotate), then run "
+                            "this again")
+    try:
+        yield
+    finally:
+        os.close(fd)   # releases the lock
+
+
+def recover_left_closed(paths: BoxPaths) -> bool:
+    """Give logs/ back when a seal or rotation was killed with it closed:
+    only when no seal or rotation is running (the lock is free at once), so
+    the record is a dead run's, never a live one's. Whether it did. Raises
+    SealError."""
+    fd = _take_lock(paths, 0)
+    if fd is None:
+        return False
+    try:
+        if not os.path.lexists(paths.audit_logs_closed):
+            return False
+        reopen_logs(paths)
+        return True
+    finally:
+        os.close(fd)
 
 
 def seal(paths: BoxPaths) -> list[str]:
@@ -487,9 +537,15 @@ def seal(paths: BoxPaths) -> list[str]:
     return; a later seal that sets it removes the record. Returns why each
     archive-named look-alike is none (scan_archives): they are left alone
     and never fail install (and with it every release, security ones
-    included). Raises SealError for anything else, the active log not being
-    a plain regular file included."""
-    reopen_logs(paths)
+    included). Runs alone among seals and rotations (audit_locked). Raises
+    SealError for anything else, the active log not being a plain regular
+    file included."""
+    with audit_locked(paths):
+        reopen_logs(paths)
+        return _seal(paths)
+
+
+def _seal(paths: BoxPaths) -> list[str]:
     where = paths.audit_log
     try:
         fd = open_log(where)

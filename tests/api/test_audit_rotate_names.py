@@ -67,8 +67,8 @@ def test_a_writable_descriptor_on_the_old_log_reaches_neither_archive_nor_new_lo
         _on_first_clear(monkeypatch, open_held)
     rotate(sealed, DAY)
     try:
-        os.pwrite(held[0], b"FORGED", 0)
-        os.write(held[0], b'{"outcome":"forged"}\n')
+        os.pwrite(held[0], b"other", 0)
+        os.write(held[0], b'{"outcome":"other"}\n')
     finally:
         os.close(held[0])
     archive = _archive(sealed)
@@ -104,23 +104,23 @@ def test_the_new_log_is_made_and_sealed_while_logs_is_closed(sealed, attr, monke
 def test_an_archive_name_changed_before_its_seal_fails_and_keeps_the_log(
         sealed, attr, monkeypatch, change) -> None:
     """The check is of the name, by device and inode, once the copy root
-    made is sealed: a forged file in its place is refused and left unsealed,
+    made is sealed: another file in its place is refused and left unsealed,
     and the active log, never touched, keeps every line under its attribute."""
     ino = os.lstat(sealed.audit_log).st_ino
     archive = _archive(sealed)
-    forged = sealed.logs / "forged"
-    forged.write_text('{"outcome":"forged"}\n')
+    replacement = sealed.logs / "replacement"
+    replacement.write_text('{"outcome":"other"}\n')
     real_set = audit_seal.set_append_only
 
-    def swap_then_set(fd, on, *, where):
+    def replace_then_set(fd, on, *, where):
         if on and where == archive:
             if change == "replaced":
-                os.replace(forged, archive)
+                os.replace(replacement, archive)
             else:
                 os.unlink(archive)
         real_set(fd, on, where=where)
 
-    monkeypatch.setattr(audit_rotate, "set_append_only", swap_then_set)
+    monkeypatch.setattr(audit_rotate, "set_append_only", replace_then_set)
     with pytest.raises(SealError, match="step 1.*tampering") as excinfo:
         rotate(sealed, DAY)
     assert f"sudo rm -f {archive}" in excinfo.value.fix
@@ -129,7 +129,7 @@ def test_an_archive_name_changed_before_its_seal_fails_and_keeps_the_log(
     assert st.st_ino == ino and attr.append_only(sealed.audit_log)
     assert sealed.audit_log.read_text() == LINE
     if change == "replaced":
-        assert archive.read_text() == '{"outcome":"forged"}\n'
+        assert archive.read_text() == '{"outcome":"other"}\n'
         assert not attr.append_only(archive)
     else:
         assert not os.path.lexists(archive)
@@ -141,18 +141,18 @@ def test_an_active_name_changed_before_the_switch_fails_and_is_not_removed(
     """Before removing the old log, root checks the name is still the file
     it copied: anything else there is left as found, unsealed, and the
     month's lines are in the sealed archive."""
-    forged = sealed.logs / "forged"
-    forged.write_text('{"outcome":"forged"}\n')
+    replacement = sealed.logs / "replacement"
+    replacement.write_text('{"outcome":"other"}\n')
     real_closed = audit_rotate.logs_closed
 
-    def closed_after_a_swap(paths):
-        os.replace(forged, sealed.audit_log)
+    def closed_after_a_replacement(paths):
+        os.replace(replacement, sealed.audit_log)
         return real_closed(paths)
 
-    monkeypatch.setattr(audit_rotate, "logs_closed", closed_after_a_swap)
+    monkeypatch.setattr(audit_rotate, "logs_closed", closed_after_a_replacement)
     with pytest.raises(SealError, match="step 2.*tampering"):
         rotate(sealed, DAY)
-    assert sealed.audit_log.read_text() == '{"outcome":"forged"}\n'
+    assert sealed.audit_log.read_text() == '{"outcome":"other"}\n'
     assert not attr.append_only(sealed.audit_log)
     archive = _archive(sealed)
     assert archive.read_text() == LINE and attr.append_only(archive)
@@ -168,3 +168,27 @@ def test_logs_closed_by_a_killed_run_is_given_back_before_rotating(sealed, attr)
     rotate(sealed, DAY)
     assert stat.S_IMODE(os.lstat(sealed.logs).st_mode) == mode
     assert not os.path.lexists(sealed.audit_logs_closed)
+
+
+def test_a_seal_during_a_rotation_waits_and_never_reopens_logs(sealed, attr,
+                                                               monkeypatch) -> None:
+    """Install's seal and the rotation hold one lock: a seal that comes
+    while the rotation has logs/ closed does not give it back (that would
+    open the new log to deploy before its seal); it waits, here not at all,
+    and refuses with nothing changed."""
+    monkeypatch.setattr(audit_seal, "AUDIT_LOCK_WAIT_SECONDS", 0)
+    seen: list[tuple[int, bool]] = []
+    real_own = audit_rotate.own_and_seal
+
+    def own_with_a_seal_meanwhile(fd, where, *, attribute):
+        with pytest.raises(SealError, match="another audit log seal or rotation"):
+            seal(sealed)
+        seen.append((stat.S_IMODE(os.lstat(sealed.logs).st_mode),
+                     os.path.lexists(sealed.audit_logs_closed)))
+        real_own(fd, where, attribute=attribute)
+
+    monkeypatch.setattr(audit_rotate, "own_and_seal", own_with_a_seal_meanwhile)
+    rotate(sealed, DAY)
+    assert seen == [(audit_seal.LOGS_CLOSED_MODE, True)]
+    assert attr.append_only(sealed.audit_log) and attr.append_only(_archive(sealed))
+    seal(sealed)   # free again once the rotation is done
