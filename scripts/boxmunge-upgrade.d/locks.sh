@@ -295,12 +295,13 @@ os.execv(shell, [shell, shim, *args])
 # /dev/null and its output going to a file, which a relay copies to the
 # caller's stderr as it grows. auto, target and repair-deps, which deploy may
 # sudo, hold upgrade.lock (and the jobs gate) for minutes: writing straight
-# to the caller, a caller that stops reading (a pipe nobody drains, a
-# terminal paused with Ctrl-S) would stall the next log line, and the
-# upgrade with its locks. Now only the relay waits on the caller, holding no
-# lock. The file is unlinked as soon as both ends have it open, so nothing is
-# left behind. The relay passes SIGHUP, SIGINT and SIGTERM on to the run and
-# exits with its status.
+# to the caller, a caller that stops reading its output would stall the next
+# log line, and the upgrade with its locks. Now only the relay waits on the
+# caller, holding no lock. The file is unlinked as soon as both ends have it
+# open, so nothing is left behind. The run has a session of its own, and a
+# hang-up (a dropped ssh session) is ignored: it never stops an upgrade
+# part-way. The relay passes SIGINT and SIGTERM on to the run and exits with
+# its status.
 detach_from_caller() {
     refuse_symlink "$UPGRADE_ROOT_DIR"
     [[ -d "$UPGRADE_ROOT_DIR" ]] || mkdir -m 0700 "$UPGRADE_ROOT_DIR"
@@ -310,9 +311,11 @@ directory, command = sys.argv[1], sys.argv[2:]
 fd, path = tempfile.mkstemp(dir=directory, prefix=".caller-output.")
 reader = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
 os.unlink(path)
-run = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=fd, stderr=fd)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)  # the run inherits it, too
+run = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=fd, stderr=fd,
+                       start_new_session=True)
 os.close(fd)
-for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+for sig in (signal.SIGINT, signal.SIGTERM):
     signal.signal(sig, lambda signum, frame: run.send_signal(signum))
 caller_reads = True
 

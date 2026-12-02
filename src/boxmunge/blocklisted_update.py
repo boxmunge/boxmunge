@@ -30,7 +30,9 @@ from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.release_selection import newer
 from boxmunge.safe_text import line
-from boxmunge.upgrade_state import UpgradeStateError, recorded_blocklisting
+from boxmunge.upgrade_state import (
+    UpgradeStateError, ensure_upgrade_root, recorded_blocklisting,
+)
 
 COMPONENT = "auto-update"
 REMIND_AFTER = timedelta(hours=24)
@@ -88,6 +90,7 @@ def _alert(paths: BoxPaths, title: str, version: str, message: str, now: datetim
     if not notify(paths, title, message, component=COMPONENT, priority=1):
         log_warning(COMPONENT, f"Alert not delivered ({title}); retrying on the next run", paths)
         return
+    ensure_upgrade_root(paths)
     atomic_write_bytes(paths.blocklisted_alert, (json.dumps(
         {"version": version, "at": now.isoformat()}) + "\n").encode(),
         0o600, (os.geteuid(), os.getegid()), refuse_link=True)

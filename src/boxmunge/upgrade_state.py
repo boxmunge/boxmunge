@@ -142,11 +142,17 @@ def _read_record(paths: BoxPaths) -> dict[str, Any]:
     return data
 
 
-def _write_record(paths: BoxPaths, record: dict[str, Any]) -> None:
+def ensure_upgrade_root(paths: BoxPaths) -> None:
+    """upgrade-root/, made root's 0700 if missing (atomic_write_bytes would
+    make a missing parent deploy's); a symlink there is refused."""
     if paths.upgrade_root.is_symlink():
         raise UpgradeStateError(f"{paths.upgrade_root} is a symlink; refusing to use it "
                                 "as root. Remove it and re-run.")
     paths.upgrade_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def _write_record(paths: BoxPaths, record: dict[str, Any]) -> None:
+    ensure_upgrade_root(paths)
     atomic_write_bytes(paths.blocklist_record, (json.dumps(record, indent=2) + "\n").encode(),
                        0o600, (os.geteuid(), os.getegid()), refuse_link=True)
 

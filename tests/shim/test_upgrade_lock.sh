@@ -155,13 +155,38 @@ with open(sys.argv[1]) as f:
     fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)' "$BOXMUNGE_ROOT/$ROOT_LOCK" 2>/dev/null \
     && kill -0 "$caller" 2>/dev/null \
     && pass "a stalled caller does not keep upgrade.lock held" || fail "upgrade.lock still held behind a stalled caller"
-cat "$STALL/stderr" > "$STALL/out" 6>&- &
-exec 6>&-
+# The reader is open before the test's own end of the FIFO closes, so the
+# relay never finds the caller gone.
+exec 7<"$STALL/stderr"
+cat <&7 > "$STALL/out" 6>&- 7<&- &
+exec 6>&- 7<&-
 RC=0; wait "$caller" || RC=$?
 wait
 OUT="$(tr -d x < "$STALL/out")"
 expect 0 "Already on latest version" "the caller gets the output and the exit status once it reads"
 rm -rf "$STALL"
+drop_root
+
+# --- a hang-up does not stop the run ------------------------------------------
+# A dropped ssh session hangs up the caller: the run, in a session of its own,
+# goes on to the end, and the relay still says how it went.
+new_root a
+mock_server a ': > "$BOXMUNGE_ROOT/started"; sleep 2; : > "$BOXMUNGE_ROOT/discovered"
+echo "{\"action\": \"up_to_date\"}"'
+HUP_OUT="$(mktemp)"
+bash "$SHIM" auto > "$HUP_OUT" 2>&1 &
+caller=$!
+for _ in $(seq 600); do
+    [[ -e "$BOXMUNGE_ROOT/started" ]] && break
+    sleep 0.1
+done
+kill -HUP "$caller"
+RC=0; wait "$caller" || RC=$?
+OUT="$(cat "$HUP_OUT")"
+expect 0 "Already on latest version" "a hang-up of the caller does not stop the run"
+[[ -e "$BOXMUNGE_ROOT/discovered" ]] && pass "the run went on to the end after the hang-up" \
+    || fail "the run stopped at the hang-up"
+rm -f "$HUP_OUT"
 drop_root
 
 finish

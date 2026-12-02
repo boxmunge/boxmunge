@@ -3048,9 +3048,10 @@ nothing installs it, so the skip is never silent: each run logs a warning, an al
 says whether an upgrade on this box blocklisted that version (root keeps its own record of each
 version it blocklists, in `upgrade-root/`) or not, and gives the `clear-blocklist` command.
 
-`upgrade` (and `--target`, `--repair-deps`) runs apart from the terminal that started it: its
-output is relayed as it comes, and a terminal that stops reading (paused, or a pipe nobody
-drains) no longer holds the upgrade, or the lock it takes, until it reads again.
+`upgrade` (and `--target`, `--repair-deps`) runs apart from the session that started it: its
+output is relayed as it comes, a caller that stops reading its output no longer holds the
+upgrade, or the lock it takes, and a dropped ssh session no longer stops an upgrade part-way
+(it runs to the end; `log --component upgrade` shows how it went). Ctrl-C still stops it.
 
 How an upgrade is applied and undone:
 

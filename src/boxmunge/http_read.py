@@ -67,7 +67,10 @@ class Deadline:
         return self
 
     def __exit__(self, *exc: object) -> None:
+        # Stopped, and finished if it was running, before anything is closed:
+        # it never shuts down a descriptor number reused after the close.
         self._timer.cancel()
+        self._timer.join()
         with self._lock:
             socks, self._socks = self._socks, []
         for sock in socks:

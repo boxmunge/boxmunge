@@ -109,7 +109,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),
-    "upgrade_state.py:_write_record": (1, _ROOT_PARENT),
+    "upgrade_state.py:ensure_upgrade_root": (1, _ROOT_PARENT),
     "stash.py:create_stash": (1, "stashes/, made in root's /opt/boxmunge: no link on the way"),
     "api/dev/fixture.py:_write_caddy_log": (1, _DEV),
     "api/dev/fixture.py:_write_inbox": (2, _DEV),

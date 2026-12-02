@@ -155,3 +155,11 @@ def test_init_replaces_a_planted_link_without_following_it(state, tmp_path):
 def test_install_sh_makes_the_first_slots_state_with_the_script():
     assert 'echo "a" > "${BOXMUNGE_ROOT}/upgrade-state/active-slot"' not in INSTALL
     assert 'bootstrap/upgrade-state-init.sh"' in INSTALL
+
+
+def test_init_refuses_a_directory_at_a_name_saying_how_to_fix_it(state):
+    (state / "active-slot").mkdir()
+    result = _init(state.parent)
+    assert result.returncode != 0
+    assert "active-slot is a directory, not a file; remove it as root" in result.stderr
+    assert "Traceback" not in result.stderr

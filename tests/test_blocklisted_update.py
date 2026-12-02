@@ -119,3 +119,20 @@ def test_auto_update_alerts_on_a_blocklisted_release(mock_discover, mock_exec, b
     assert run_auto_update(box) == 0
     mock_exec.assert_not_called()
     assert len(sent) == 1 and "0.3.6" in sent[0]["title"]
+
+
+def test_the_alert_record_makes_a_missing_upgrade_root_root_only(box, sent):
+    assert not box.upgrade_root.exists()
+    record_blocklisted(box, _skipped(), now=NOW)
+    assert box.upgrade_root.is_dir() and box.upgrade_root.stat().st_mode & 0o777 == 0o700
+    assert box.blocklisted_alert.stat().st_mode & 0o077 == 0
+
+
+def test_the_alert_record_refuses_a_linked_upgrade_root(box, sent, tmp_path):
+    from boxmunge.upgrade_state import UpgradeStateError
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    box.upgrade_root.symlink_to(elsewhere)
+    with pytest.raises(UpgradeStateError, match="is a symlink"):
+        record_blocklisted(box, _skipped(), now=NOW)
+    assert list(elsewhere.iterdir()) == []

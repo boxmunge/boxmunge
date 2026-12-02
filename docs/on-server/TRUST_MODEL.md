@@ -447,9 +447,10 @@ blocklist and the downgrade floor. sudo matches the whole argument string, so
 `repair-deps` take no further words. The auto-update timer's `run` applies the
 same downgrade floor and skips blocklisted versions.
 
-`auto`, `target` and `repair-deps` run with stdin `/dev/null` and their output
-going to a root-only file, which a relay copies to the caller: a caller that
-stops reading stalls only the relay, never the upgrade holding the lock. The
+`auto`, `target` and `repair-deps` run with stdin `/dev/null`, in a session
+of their own that ignores a hang-up, and their output going to a root-only
+file, which a relay copies to the caller: a caller that stops reading stalls
+only the relay, never the upgrade holding the lock. The
 shim runs in the C locale whatever the caller's, so its version checks match
 ASCII digits only; the deploy shell and MCP refuse a target that is not a
 release name before sudo.

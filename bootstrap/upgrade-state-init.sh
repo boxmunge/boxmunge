@@ -19,13 +19,19 @@ DEPLOY_GROUP="${DEPLOY_GROUP:-deploy}"
 
 [[ -d "${BOXMUNGE_ROOT}/upgrade-state" ]] || mkdir -m 0700 "${BOXMUNGE_ROOT}/upgrade-state"
 python3 -I - "${BOXMUNGE_ROOT}/upgrade-state" "${DEPLOY_GROUP}" <<'PY'
-import grp, os, sys
+import grp, os, stat, sys
 
 state, group = sys.argv[1:]
 gid = grp.getgrnam(group).gr_gid
 dir_fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 os.fchmod(dir_fd, 0o700)
 for name, content in (("active-slot", b"a\n"), ("blocklist.json", b"{}\n")):
+    try:
+        if stat.S_ISDIR(os.lstat(name, dir_fd=dir_fd).st_mode):
+            sys.exit(f"{state}/{name} is a directory, not a file; remove it as root "
+                     f"(sudo rm -r {state}/{name}) and run the installer again")
+    except FileNotFoundError:
+        pass
     tmp = f".{name}.{os.urandom(6).hex()}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
     try:
