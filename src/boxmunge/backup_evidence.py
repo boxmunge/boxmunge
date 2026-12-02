@@ -46,6 +46,7 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -205,7 +206,8 @@ def report_unwritten(paths: BoxPaths, project: str | None, what: str,
     (reporting_unwritten), or now when there is none."""
     message = f"{project + ': not' if project else 'Not'} recorded ({error}): {what}"
     print(f"  WARN: {message}", file=sys.stderr)
-    log_error("backup", message, paths, project=project)
+    log_error("backup", message, paths, project=project,
+              detail={"traceback": "".join(traceback.format_exception(error))})
     gathered = _unwritten.get()
     if gathered is None:
         _alert_unwritten(paths, notify, [message])

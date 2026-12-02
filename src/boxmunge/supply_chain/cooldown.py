@@ -122,6 +122,17 @@ def newest_soaked(entry: Entry, now: datetime, hours: int) -> Seen | None:
     return max(done, key=lambda s: s.first_seen, default=None)
 
 
+def named_now(entry: Entry) -> str | None:
+    """The digest the tag named at the last probe (the newest last_seen)."""
+    return max(entry.seen, key=lambda s: s.last_seen).digest if entry.seen else None
+
+
+def left_text(seen: Seen) -> str:
+    """Why a soaked digest is not applied: its tag has moved off it."""
+    return (f"{seen.digest} cleared the cooldown but its tag no longer names it, so it "
+            f"is not applied")
+
+
 def withdrawn(entry: Entry, now: datetime, hours: int, named: str) -> Seen | None:
     """The newest soaked, eligible candidate the tag no longer names
     (`named` is the digest it names now), None when there is none, when the

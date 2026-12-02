@@ -159,3 +159,48 @@ def test_container_update_reports_a_project_whose_state_cannot_be_read(
         result = update_project(fleet, _target(fleet, "aaa"), dry_run=False)
     assert result["name"] == "aaa" and result["status"] == "failed"
     assert "damaged health record" in result["reason"]
+
+
+def test_a_project_failure_is_logged_with_its_traceback(paths: BoxPaths) -> None:
+    from boxmunge import fleet
+    try:
+        raise TypeError("boom")
+    except TypeError as e:
+        err = e
+    with patch.object(fleet, "log_error") as log:
+        fleet.report_project_failure("check-all", "aaa", err, paths)
+    assert "Traceback" in log.call_args.kwargs["detail"]["traceback"]
+    assert "TypeError: boom" in log.call_args.kwargs["detail"]["traceback"]
+
+
+def test_a_failing_pre_pass_is_logged_once_a_day_with_a_traceback(
+        fleet: BoxPaths, capsys) -> None:
+    from boxmunge.commands import check_all
+
+    def broken(paths):
+        raise TypeError("naive minus aware")
+    with patch.object(backup_alerts, "alert_backups", broken), \
+            patch.object(check_all, "log_error") as log:
+        for _ in range(3):
+            run_check_all(fleet, read_only=False)
+    assert log.call_count == 1
+    assert "naive minus aware" in log.call_args.kwargs["detail"]["traceback"]
+    assert capsys.readouterr().err.count("the backup alerts failed") == 3   # stderr every tick
+
+
+def test_a_failure_after_a_successful_update_keeps_the_update_result(fleet: BoxPaths) -> None:
+    ok = {"name": "aaa", "status": "succeeded", "recreated": True}
+    with patch.object(container_update_cmd, "_update_project_locked", return_value=dict(ok)), \
+            patch.object(container_update_cmd, "rebuild_after_update",
+                         side_effect=RuntimeError("rebuild broke")), \
+            patch.object(container_update_cmd, "log_error") as log:
+        result = update_project(fleet, _target(fleet, "aaa"), dry_run=False)
+    assert result["status"] == "succeeded" and result["recreated"] is True
+    assert "rebuild broke" in result["follow_up_error"]
+    assert "Traceback" in log.call_args.kwargs["detail"]["traceback"]
+
+
+def test_the_unfinished_removal_advice_names_both_ways_out() -> None:
+    from boxmunge.project_registry import forget_advice
+    text = forget_advice("gone")
+    assert "boxmunge project-delete gone" in text and "project-forget gone" in text

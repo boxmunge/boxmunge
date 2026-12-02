@@ -579,3 +579,23 @@ def test_skip_cooldown_still_applies_under_the_manual_stance(
     assert gbox.applied == [({"db": D_NEW}, "skip_cooldown")]
     (decision,) = read_decisions(paths, NAME)
     assert (decision.kind, decision.service, decision.digest) == ("skip_cooldown", "db", D_NEW)
+
+
+def _left():
+    """D_NEW soaked and named through its window; the tag is back on the
+    approved digest since."""
+    entry = _entry((SOAKED,), ref=REDIS)
+    return replace(entry, seen=tuple(
+        replace(s, last_seen=NOW - timedelta(hours=1)) if s.digest == D_OLD else s
+        for s in entry.seen))
+
+
+def test_skip_cooldown_does_not_approve_a_soaked_digest_the_tag_left(
+        paths, gbox, quarantined, capsys) -> None:
+    """The quarantine path follows the nightly's rule: a soaked digest is
+    approved only while its tag still names it."""
+    _ledger(paths, cache=_left())
+    assert govern.skip_cooldown_locked(paths, NAME, "cache", "the fix", "operator") == 1
+    err = capsys.readouterr().err
+    assert "no longer names it" in err and "applies it at its next run" not in err
+    assert quarantined == []

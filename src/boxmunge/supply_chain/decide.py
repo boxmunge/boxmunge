@@ -57,7 +57,9 @@ from boxmunge.lifecycle import is_blocked
 from boxmunge.log import log_operation
 from boxmunge.project_inventory import Inventory, classify
 from boxmunge.state import StateError
-from boxmunge.supply_chain.cooldown import clears_at, newest_soaked, soaking
+from boxmunge.supply_chain.cooldown import (
+    clears_at, left_text, named_now, newest_soaked, soaking, withdrawn, withdrawn_text,
+)
 from boxmunge.supply_chain.decisions import Decision, update_decisions
 from boxmunge.supply_chain.drift import find_digest_drift
 from boxmunge.supply_chain.gate import pick_digest, verify_candidate
@@ -234,7 +236,10 @@ def _not_held(project: str, service: str, entry: Entry, now: datetime, hours: in
                 f"{to_z(clears_at(waiting, hours))} and container-update applies it then. "
                 f"The operator can apply it now with: boxmunge supply-chain skip-cooldown "
                 f"{project} {service} --reason ...")
-    if (done := newest_soaked(entry, now, hours)) is not None:
+    if (done := newest_soaked(entry, now, hours)) is not None \
+            and done.digest != named_now(entry):
+        return f"{service} is not pinned: {left_text(done)}; nothing waits for an approval"
+    if done is not None:
         return (f"{service} is not pinned: {done.digest} has cleared the cooldown and "
                 f"container-update applies it at its next run; nothing waits for an approval")
     return (f"{service} is not pinned: container-update applies its new digests itself once "
@@ -329,6 +334,8 @@ def _plan(paths: BoxPaths, project: str, service: str | None,
             notes.append(f"{name}: {warning}")
         pick = pick_digest(entry, probed[name], now=now, hours=hours,
                            verified=lambda d, v=verification: v is not None and v.digest == d)
+        if pick is None and (gone := withdrawn(entry, now, hours, probed[name])) is not None:
+            notes.append(f"{name}: {withdrawn_text(gone)}")
         if pick is not None:
             pending[name] = pick[0]
             if verification is not None and pick[0] == verification.digest:

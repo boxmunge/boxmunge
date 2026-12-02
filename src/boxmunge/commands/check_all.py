@@ -7,6 +7,8 @@ the status that the health state machine records and alerts on.
 
 import functools
 import sys
+import traceback
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Callable, TypeVar
 
 from boxmunge import compose_inventory, host_config_alert
@@ -26,6 +28,7 @@ from boxmunge.manifest import load_manifest, ManifestError
 from boxmunge.paths import BoxPaths
 from boxmunge.project_inventory import project_dir_names
 from boxmunge.redeploy_hint import deploy_ways
+from boxmunge.state import StateError, read_state, write_state
 
 if TYPE_CHECKING:
     from boxmunge.commands.check import TickListing
@@ -110,9 +113,37 @@ def _pre_pass(paths: BoxPaths, what: str, run: Callable[[], T]) -> tuple[bool, T
     try:
         return True, run()
     except Exception as e:  # noqa: BLE001 -- reported below, never swallowed
-        print(f"ERROR: check-all: {what} failed: {type(e).__name__}: {e}", file=sys.stderr)
-        log_error("check-all", f"{what} failed: {type(e).__name__}: {e}", paths)
+        cause = f"{what} failed: {type(e).__name__}: {e}"
+        print(f"ERROR: check-all: {cause}", file=sys.stderr)
+        if _first_today(paths, cause):
+            log_error("check-all", cause, paths,
+                      detail={"traceback": "".join(traceback.format_exception(e))})
         return False, None
+
+
+def _first_today(paths: BoxPaths, cause: str) -> bool:
+    """Whether `cause` is not yet logged in the last day, so a pre-pass that
+    stays broken writes one log entry a day, not one every tick. A record
+    that cannot be read or written costs a repeated entry, never the tick."""
+    path = paths.state / "check-all-failures.json"
+    now = datetime.now(timezone.utc)
+    try:
+        seen = read_state(path)
+        last = seen.get(cause)
+        if isinstance(last, str) and now - datetime.fromisoformat(last) < timedelta(days=1):
+            return False
+        seen[cause] = now.isoformat()
+        write_state(path, {k: v for k, v in seen.items() if k == cause or _recent(v, now)})
+    except (StateError, ValueError, TypeError, OSError):
+        pass   # the stderr line above still says it
+    return True
+
+
+def _recent(stamp: object, now: datetime) -> bool:
+    try:
+        return now - datetime.fromisoformat(stamp) < timedelta(days=1)   # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
 
 
 def _watch_certificates(paths: BoxPaths) -> bool:

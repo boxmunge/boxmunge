@@ -4,6 +4,7 @@
 import fcntl
 import os
 import sys
+import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -139,7 +140,8 @@ def _failed(paths: BoxPaths, target: UpdateTarget, error: Exception) -> dict[str
     """The result of a project whose update raised: logged, reported in the
     run's digest, and the loop goes on with the next project."""
     log_error("container-update", f"Unhandled exception updating {target.name}: {error}",
-              paths, project=target.name)
+              paths, project=target.name,
+              detail={"traceback": "".join(traceback.format_exception(error))})
     # How far it got is unknown: None, not False, for what it changed.
     return {"name": target.name, "status": "failed", "reason": f"exception: {error}",
             "recreated": None, "rollback_succeeded": None}
@@ -156,10 +158,18 @@ def update_project(paths: BoxPaths, target: UpdateTarget, dry_run: bool,
     try:
         with project_lock(target.name, paths):
             result = _update_project_locked(paths, target, dry_run)
-            rebuild_after_update(paths, target, result, until=nightly_until)
-            if nightly_until is not None:
-                result["autofix"] = after_update(paths, target.name, result,
-                                                 until=nightly_until)
+            try:
+                rebuild_after_update(paths, target, result, until=nightly_until)
+                if nightly_until is not None:
+                    result["autofix"] = after_update(paths, target.name, result,
+                                                     until=nightly_until)
+            except Exception as e:   # noqa: BLE001 -- the update itself succeeded: keep its result
+                result["follow_up_error"] = f"{type(e).__name__}: {e}"
+                print(f"ERROR: container-update: {target.name}: updated, but the rebuild or "
+                      f"autofix after it failed: {e}", file=sys.stderr)
+                log_error("container-update", f"The rebuild or autofix after updating "
+                          f"{target.name} failed: {e}", paths, project=target.name,
+                          detail={"traceback": "".join(traceback.format_exception(e))})
             return result
     except LockError:
         return lock_skipped(paths, target)

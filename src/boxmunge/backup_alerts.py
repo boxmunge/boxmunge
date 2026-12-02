@@ -32,6 +32,7 @@ nightly run goes on without it.
 """
 from __future__ import annotations
 
+import traceback
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -185,7 +186,8 @@ def _deliver(paths: BoxPaths, send: Send, now: datetime, held: list[str] | None)
                           _project_alerts(s, sync, now), held, now)
             except Exception as e:   # noqa: BLE001 -- reported, never swallowed
                 log_error("backup", f"Backup alerts for {project} were not checked "
-                          f"({type(e).__name__}): {e}", paths, project=project)
+                          f"({type(e).__name__}): {e}", paths, project=project,
+                          detail={"traceback": "".join(traceback.format_exception(e))})
         if sync is not None:
             _send_due(paths, send, None, sync, _sync_alerts(sync), held, now)
 
@@ -208,8 +210,9 @@ def alert_backups(paths: BoxPaths, *, now: datetime | None = None) -> None:
         _deliver(paths, notify, now or datetime.now(timezone.utc), held)
     except Exception as e:   # noqa: BLE001 -- reported, never swallowed
         log_error("backup", f"Backup alerts were not checked or sent "
-                  f"({type(e).__name__}): {e}. `boxmunge health` (backup-freshness) says what it sees of the backup state, "
-                  f"and the nightly runs alert.", paths)
+                  f"({type(e).__name__}): {e}. `boxmunge health` (backup-freshness) "
+                  f"says what it sees of the backup state, and the nightly runs alert.",
+                  paths, detail={"traceback": "".join(traceback.format_exception(e))})
     if held:
         log_error("backup", f"{len(held)} backup alert(s) held: the backup state cannot be "
                   f"written, so each would be sent again every five minutes. `boxmunge "
