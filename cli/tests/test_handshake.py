@@ -147,3 +147,19 @@ def test_ssh_failure_after_handshake_exits_4(project, fake_remote) -> None:
 def test_server_command_exit_code_passes_through(project, fake_remote) -> None:
     fake_remote.respond("ssh", "status", rc=2)
     assert _run(["status"]) == 2
+
+
+def test_unknown_host_key_failure_says_how_to_recover(fake_remote) -> None:
+    fake_remote.respond("ssh", "handshake", stderr="Host key verification failed.\n", rc=255)
+    with pytest.raises(HandshakeError) as exc:
+        check_server_compatibility(CONFIG)
+    message = str(exc.value)
+    assert "Host key verification failed" in message
+    assert "StrictHostKeyChecking=ask -p 922 deploy@box.example.com" in message
+    assert "ssh-keygen -R '[box.example.com]:922'" in message
+
+
+def test_host_key_recovery_uses_the_known_hosts_name_for_port_22(fake_remote) -> None:
+    fake_remote.respond("ssh", "handshake", stderr="Host key verification failed.\n", rc=255)
+    with pytest.raises(HandshakeError, match=r"ssh-keygen -R 'box.example.com'"):
+        check_server_compatibility({**CONFIG, "port": 22})
