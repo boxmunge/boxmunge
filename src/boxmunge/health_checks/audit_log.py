@@ -6,9 +6,11 @@ refused) or has lost the append-only attribute on a host that can set it:
 install sets both, so either means a platform control is off and probation
 rolling an upgrade back over it is right. A host recorded as unable to set
 the attribute (api.audit_seal) warns instead, so it can still upgrade, and
-so does a rotation in progress, which has the log moved aside for a moment.
-Both records are root's, in upgrade-root/: run as deploy, a log that is not
-sealed is reported as needing root (run_guarded's skip).
+so does a rotation in progress, which switches to a new log for a moment.
+Those records are root's, in upgrade-root/: run as deploy, a log that is not
+sealed is reported as needing root (run_guarded's skip). Run as root, logs/
+left closed by a root run that was killed (api.audit_seal.logs_closed) is
+an error: deploy can write nothing there, the audit log included.
 """
 from __future__ import annotations
 
@@ -16,9 +18,11 @@ import os
 from typing import TYPE_CHECKING
 
 from boxmunge.api.audit_seal import (
-    SealError, is_append_only, open_log, read_unsupported, rotation_in_progress,
+    SealError, is_append_only, logs_left_closed, open_log, read_unsupported,
+    rotation_in_progress,
 )
 from boxmunge.commands.health_cmd import HealthCheck
+from boxmunge.fs_walk import running_as_root
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -26,8 +30,8 @@ if TYPE_CHECKING:
 NAME = "audit-log"
 RECREATE = "recreate as root: boxmunge-server _audit-seal"
 SET_AGAIN = "set it again as root: boxmunge-server _audit-seal"
-ROTATING = HealthCheck(NAME, "warn", "rotation in progress: the monthly rotation has the log "
-                       "moved aside for a moment; run `health` again")
+ROTATING = HealthCheck(NAME, "warn", "rotation in progress: the monthly rotation is switching "
+                       "to a new log for a moment; run `health` again")
 
 
 def _unless_rotating(paths: BoxPaths, detail: str) -> HealthCheck:
@@ -35,8 +39,12 @@ def _unless_rotating(paths: BoxPaths, detail: str) -> HealthCheck:
 
 
 def check_audit_log(paths: BoxPaths) -> HealthCheck:
+    if running_as_root() and logs_left_closed(paths):
+        return HealthCheck(NAME, "error", f"{paths.logs} was left closed to deploy by a root run "
+                           f"of the audit log seal or rotation that stopped, so every audited "
+                           f"action is refused; give it back as root: boxmunge-server _audit-seal")
     try:
-        fd = open_log(paths.audit_log, create=False)
+        fd = open_log(paths.audit_log)
     except FileNotFoundError:
         return _unless_rotating(paths, f"{paths.audit_log} is missing, so every audited "
                                 f"action is refused; {RECREATE}")

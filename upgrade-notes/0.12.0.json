@@ -664,6 +664,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-audit-rotation-copies",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Audit log rotation copies to a root-owned archive and seals the new log with logs/ closed",
+   "change": "The monthly rotation now copies the sealed audit log to audit.jsonl.<date> (root's, group deploy, 0440, append-only), then creates and seals the new log while logs/ is closed to other users for a moment. _audit-seal leaves a log that is already sealed as it is. A name in logs/ that changes under the rotation stops it as tampering, with the month's lines kept sealed. If a run is stopped while logs/ is closed, root's 'health' reports audit-log as an error and 'sudo boxmunge-server _audit-seal' gives logs/ back. Existing archives keep counting.",
+   "verify": "After the next rotation, 'ls -l /opt/boxmunge/logs' shows the new archive as root's, group deploy, mode 0440, and 'health' shows audit-log ok.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

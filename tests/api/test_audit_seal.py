@@ -40,10 +40,41 @@ def test_seal_keeps_what_the_log_holds_and_seals_it_again(paths, attr) -> None:
     paths.audit_log.write_text('{"outcome":"accepted"}\n')
     paths.audit_log.chmod(0o666)
     seal(paths)
-    seal(paths)   # sealed already: cleared for the chmod, then set again
+    seal(paths)   # sealed already: left alone
     assert paths.audit_log.read_text() == '{"outcome":"accepted"}\n'
     assert stat.S_IMODE(os.lstat(paths.audit_log).st_mode) == 0o640
     assert attr.append_only(paths.audit_log)
+
+
+def test_seal_never_clears_the_attribute_of_a_log_already_sealed(paths, attr,
+                                                                  monkeypatch) -> None:
+    """A log that is deploy's, 0640 and sealed is left as it is: the seal
+    run by every install does not clear its attribute, even for a moment."""
+    seal(paths)
+    calls: list[bool] = []
+    real_set = audit_seal.set_append_only
+    monkeypatch.setattr(audit_seal, "set_append_only",
+                        lambda fd, on, *, where: calls.append(on) or real_set(fd, on, where=where))
+    seal(paths)
+    assert False not in calls and attr.append_only(paths.audit_log)
+
+
+def test_seal_creates_a_missing_log_sealed_while_logs_is_closed(paths, attr,
+                                                                monkeypatch) -> None:
+    mode = stat.S_IMODE(os.lstat(paths.logs).st_mode)
+    seen: list[int] = []
+    real_own = audit_seal.own_and_seal
+
+    def own(fd, where, *, attribute):
+        seen.append(stat.S_IMODE(os.lstat(paths.logs).st_mode))
+        real_own(fd, where, attribute=attribute)
+
+    monkeypatch.setattr(audit_seal, "own_and_seal", own)
+    seal(paths)
+    assert seen == [audit_seal.LOGS_CLOSED_MODE]
+    assert stat.S_IMODE(os.lstat(paths.logs).st_mode) == mode
+    assert attr.append_only(paths.audit_log)
+    assert not os.path.lexists(paths.audit_logs_closed)
 
 
 def test_seal_refuses_a_symlink(paths, attr, tmp_path) -> None:

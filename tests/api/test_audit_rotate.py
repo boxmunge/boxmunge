@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Monthly rotation of the audit log by root: the attribute is cleared only
-for the moves, every archive and the new active file end up append-only, and
-12 archives are kept."""
+"""Monthly rotation of the audit log by root: the sealed log is copied to an
+archive root makes and seals, the new active log is made and sealed with
+logs/ closed, and 12 archives are kept."""
 from __future__ import annotations
 
 import errno
@@ -25,6 +25,7 @@ DAY = date(2026, 12, 1)
 
 @pytest.fixture
 def attr(monkeypatch):
+    monkeypatch.setattr(audit_rotate, "SETTLE_SECONDS", 0)
     return install(monkeypatch)
 
 
@@ -36,37 +37,46 @@ def sealed(paths, attr):
     return paths
 
 
-def test_rotate_archives_with_append_kept_and_new_file_sealed(sealed, attr) -> None:
+def test_rotate_copies_to_a_sealed_root_archive_and_starts_a_new_sealed_log(sealed,
+                                                                            attr) -> None:
     old_ino = os.lstat(sealed.audit_log).st_ino
+    logs_mode = stat.S_IMODE(os.lstat(sealed.logs).st_mode)
     assert rotate(sealed, DAY).archive == "audit.jsonl.2026-12-01"
     archive = sealed.logs / "audit.jsonl.2026-12-01"
-    assert os.lstat(archive).st_ino == old_ino
+    st = os.lstat(archive)
+    assert st.st_ino != old_ino and stat.S_IMODE(st.st_mode) == audit_rotate.ARCHIVE_MODE
     assert archive.read_text() == '{"outcome":"accepted"}\n'
     assert attr.append_only(archive)
     st = os.lstat(sealed.audit_log)
-    assert st.st_ino != old_ino and st.st_size == 0
+    assert st.st_ino not in (old_ino, os.lstat(archive).st_ino) and st.st_size == 0
     assert stat.S_IMODE(st.st_mode) == 0o640 and st.st_uid == os.getuid()
     assert attr.append_only(sealed.audit_log)
+    assert stat.S_IMODE(os.lstat(sealed.logs).st_mode) == logs_mode
+    assert not os.path.lexists(sealed.audit_logs_closed)
+    assert not os.path.lexists(sealed.audit_rotating)
 
 
-def test_rotate_adopts_a_file_a_writer_created_mid_rotation(sealed, attr, monkeypatch) -> None:
-    """A writer that finds the name gone and creates it (dev mode does) keeps
-    its lines: rotation opens without O_EXCL and seals the file it finds."""
-    real_rename = os.rename
+def test_a_file_at_the_active_name_after_the_old_log_is_removed_is_refused(
+        sealed, attr, monkeypatch) -> None:
+    """The new log is created, never adopted: a file that appears at the
+    name (logs/ is closed then, so only root could put one there) is left
+    unsealed and the rotation fails. The month is in the sealed archive."""
+    real_unlink = os.unlink
 
-    def rename_then_writer_creates(src, dst, *a, **k):
-        real_rename(src, dst, *a, **k)
-        if str(src) != sealed.audit_log.name:   # renamed beneath logs/'s descriptor
-            return
-        with open(sealed.audit_log, "w") as f:
-            f.write('{"outcome":"refused"}\n')
-        os.chmod(sealed.audit_log, 0o666)
+    def unlink_then_create(path, *a, **k):
+        real_unlink(path, *a, **k)
+        if path == sealed.audit_log.name:   # removed beneath logs/'s descriptor
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o640, dir_fd=k["dir_fd"])
+            os.write(fd, b'{"outcome":"refused"}\n')
+            os.close(fd)
 
-    monkeypatch.setattr(audit_rotate.os, "rename", rename_then_writer_creates)
-    rotate(sealed, DAY)
-    assert sealed.audit_log.read_text() == '{"outcome":"refused"}\n'
-    assert stat.S_IMODE(os.lstat(sealed.audit_log).st_mode) == 0o640
-    assert attr.append_only(sealed.audit_log)
+    monkeypatch.setattr(audit_rotate.os, "unlink", unlink_then_create)
+    with pytest.raises(SealError, match="step 2.*appeared"):
+        rotate(sealed, DAY)
+    assert not attr.append_only(sealed.audit_log)
+    archive = sealed.logs / "audit.jsonl.2026-12-01"
+    assert archive.read_text() == '{"outcome":"accepted"}\n' and attr.append_only(archive)
+    assert not os.path.lexists(sealed.audit_logs_closed)
 
 
 def test_rotate_keeps_12_archives(sealed, attr, monkeypatch) -> None:
@@ -82,7 +92,8 @@ def test_rotate_keeps_12_archives(sealed, attr, monkeypatch) -> None:
     real_unlink = os.unlink
 
     def unlink(path, *a, **k):
-        if os.fstat(k["dir_fd"]).st_ino == sealed.logs.stat().st_ino:
+        if (os.fstat(k["dir_fd"]).st_ino == sealed.logs.stat().st_ino
+                and path != sealed.audit_log.name):
             full = sealed.logs / path
             assert not attr.append_only(full), f"{full} unlinked while append-only"
             cleared.append(1)
@@ -174,12 +185,10 @@ def _written(path):
     return path
 
 
-def test_a_failed_seal_of_the_archive_is_finished_by_the_seal_and_only_it(
-        sealed, attr) -> None:
-    """Step 3 fails after the move: the marker still names the archive, by
-    its file identity, so _audit-seal (the fix) seals that archive and no
-    plain look-alike, then drops the marker."""
-    planted = _written(sealed.logs / "audit.jsonl.2026-11-15")
+def test_a_failed_seal_of_the_archive_leaves_the_active_log_as_it_was(sealed, attr) -> None:
+    """Step 1 fails: the unsealed copy is removed and the active log, never
+    touched, still holds every line under its attribute."""
+    ino = os.lstat(sealed.audit_log).st_ino
     real_set = audit_seal.set_append_only
 
     def fail_on_archive(fd, on, *, where):
@@ -188,43 +197,28 @@ def test_a_failed_seal_of_the_archive_is_finished_by_the_seal_and_only_it(
         real_set(fd, on, where=where)
 
     with patch.object(audit_rotate, "set_append_only", fail_on_archive), \
-            pytest.raises(SealError, match="step 3"):
+            pytest.raises(SealError, match="step 1") as excinfo:
         rotate(sealed, DAY)
-    archive = sealed.logs / "audit.jsonl.2026-12-01"
-    assert not attr.append_only(archive) and os.path.lexists(sealed.audit_rotating)
-    [look_alike] = seal(sealed)
-    assert attr.append_only(archive) and not attr.append_only(planted)
-    assert str(planted) in look_alike
+    assert not os.path.lexists(sealed.logs / "audit.jsonl.2026-12-01")
+    assert os.lstat(sealed.audit_log).st_ino == ino and attr.append_only(sealed.audit_log)
+    assert sealed.audit_log.read_text() == '{"outcome":"accepted"}\n'
     assert not os.path.lexists(sealed.audit_rotating)
+    assert excinfo.value.fix.endswith(audit_rotate.RERUN)
 
 
-def test_a_plain_file_under_the_marker_name_but_not_the_moved_log_is_not_sealed(
-        sealed, attr) -> None:
-    """The marker names the archive with the moved log's identity: a file
-    deploy put under that name (another inode) is a look-alike."""
-    fd = os.open(sealed.audit_log, os.O_RDONLY)
-    try:
-        audit_seal.mark_rotating(sealed, "audit.jsonl.2026-12-01", fd)
-    finally:
-        os.close(fd)
-    forged = _written(sealed.logs / "audit.jsonl.2026-12-01")
-    [look_alike] = seal(sealed)
-    assert not attr.append_only(forged) and str(forged) in look_alike
-
-
-def test_health_warns_while_a_rotation_has_the_log_moved_aside(sealed, attr, monkeypatch) -> None:
-    """A health tick between the move and the new log must not error: in
-    probation an error rolls the upgrade back."""
+def test_health_warns_while_a_rotation_switches_the_log(sealed, attr, monkeypatch) -> None:
+    """A health tick between the old log's removal and the new log must not
+    error: in probation an error rolls the upgrade back."""
     from boxmunge.health_checks.audit_log import check_audit_log
     seen = []
-    real_rename = os.rename
+    real_unlink = os.unlink
 
-    def rename_then_health(src, dst, *a, **k):
-        real_rename(src, dst, *a, **k)
-        if str(src) == sealed.audit_log.name:   # renamed beneath logs/'s descriptor
+    def unlink_then_health(path, *a, **k):
+        real_unlink(path, *a, **k)
+        if path == sealed.audit_log.name:   # removed beneath logs/'s descriptor
             seen.append(check_audit_log(sealed))
 
-    monkeypatch.setattr(audit_rotate.os, "rename", rename_then_health)
+    monkeypatch.setattr(audit_rotate.os, "unlink", unlink_then_health)
     rotate(sealed, DAY)
     (during,) = seen
     assert (during.status, during.detail.split(":")[0]) == ("warn", "rotation in progress")
@@ -235,12 +229,7 @@ def test_health_warns_while_a_rotation_has_the_log_moved_aside(sealed, attr, mon
 def test_a_stale_rotation_marker_is_ignored(paths, attr) -> None:
     from boxmunge.health_checks.audit_log import check_audit_log
     paths.logs.mkdir(parents=True, exist_ok=True)
-    (paths.logs / "x").write_text("")
-    fd = os.open(paths.logs / "x", os.O_RDONLY)
-    try:
-        audit_seal.mark_rotating(paths, "audit.jsonl.2026-12-01", fd)
-    finally:
-        os.close(fd)
+    audit_seal.mark_rotating(paths, "audit.jsonl.2026-12-01")
     old = audit_seal.time.time() - audit_seal.ROTATION_MARKER_FRESH_SECONDS - 1
     os.utime(paths.audit_rotating, (old, old))
     assert check_audit_log(paths).status == "error"   # the log is missing
@@ -283,10 +272,10 @@ def test_failed_rotation_alerts_the_fix(sealed, attr, monkeypatch, capsys) -> No
     assert excinfo.value.code == 1
     (title, body, priority), = sent
     assert priority == 1
-    assert "step 1" in body and "sudo boxmunge-server _audit-seal" in body
-    assert "sudo boxmunge-server _audit-seal" in capsys.readouterr().err
+    assert "step 1" in body and audit_rotate.RERUN in body and "unchanged" in body
+    assert audit_rotate.RERUN in capsys.readouterr().err
     logged = sealed.log_file.read_text()
-    assert "audit" in logged and "_audit-seal" in logged
+    assert "audit" in logged and audit_rotate.RERUN in logged
 
 
 def test_rotation_warns_and_alerts_once_for_look_alikes(sealed, attr, monkeypatch,
@@ -302,28 +291,6 @@ def test_rotation_warns_and_alerts_once_for_look_alikes(sealed, attr, monkeypatc
     [(title, body)] = sent
     assert title == "boxmunge: unexpected audit archive" and "audit.jsonl.2026-11-15" in body
     assert "WARNING" in capsys.readouterr().err
-
-
-def test_the_marker_names_the_archive_by_size_too(sealed, attr) -> None:
-    """A moved archive that changed size since the marker recorded it (deploy
-    appended to it while it was unsealed) is not sealed as the rotation's:
-    it is reported, with the chattr that restores the attribute."""
-    real_set = audit_seal.set_append_only
-
-    def fail_on_archive(fd, on, *, where):
-        if on and where.name == "audit.jsonl.2026-12-01":
-            raise SealError(f"cannot set the append-only attribute of {where} (EIO)")
-        real_set(fd, on, where=where)
-
-    with patch.object(audit_rotate, "set_append_only", fail_on_archive), \
-            pytest.raises(SealError, match="step 3"):
-        rotate(sealed, DAY)
-    archive = sealed.logs / "audit.jsonl.2026-12-01"
-    with open(archive, "a") as f:
-        f.write('{"outcome":"forged"}\n')
-    [look_alike] = seal(sealed)
-    assert not attr.append_only(archive)
-    assert f"sudo chattr +a {archive}" in look_alike
 
 
 def test_a_plain_look_alike_may_be_a_real_archive_a_link_is_not(sealed, attr,
@@ -349,9 +316,9 @@ def test_the_warning_names_ten_look_alikes_and_counts_the_rest(sealed, attr, mon
     assert "look-alike 9" in body and "look-alike 10" not in body and "and 2 more" in body
 
 
-def _hook_on_first_clear(monkeypatch, sealed, act) -> None:
+def _hook_on_first_clear(monkeypatch, act) -> None:
     """Run *act* (deploy-level code, as the same uid) the first time rotation
-    clears the active log's attribute: the window ROOT-01 is about."""
+    clears an attribute: the old log's, only so it can be removed."""
     real_set = audit_seal.set_append_only
     done: list[int] = []
 
@@ -364,37 +331,27 @@ def _hook_on_first_clear(monkeypatch, sealed, act) -> None:
     monkeypatch.setattr(audit_rotate, "set_append_only", hooked)
 
 
-def test_truncating_the_log_in_the_clear_window_refuses_and_alerts(
+@pytest.mark.parametrize("change", ["truncate", "rewrite"])
+def test_changing_the_old_log_once_cleared_does_not_reach_the_archive(
+        sealed, attr, monkeypatch, change) -> None:
+    def act():
+        if change == "truncate":
+            os.truncate(sealed.audit_log, 0)
+        else:
+            with open(sealed.audit_log, "r+b") as f:
+                f.write(b'FORGED')
+    _hook_on_first_clear(monkeypatch, act)
+    rotate(sealed, DAY)
+    archive = sealed.logs / "audit.jsonl.2026-12-01"
+    assert archive.read_text() == '{"outcome":"accepted"}\n' and attr.append_only(archive)
+
+
+def test_a_line_appended_as_the_old_log_is_switched_reaches_the_archive(
         sealed, attr, monkeypatch) -> None:
-    from boxmunge.commands import audit_cmd
-    monkeypatch.setattr(BoxPaths.__init__, "__defaults__", (sealed.root,))
-    monkeypatch.setattr(audit_cmd, "running_as_root", lambda: True)
-    sent: list[str] = []
-    monkeypatch.setattr(audit_cmd, "notify", lambda _p, title, body, **kw: sent.append(body) or True)
-    _hook_on_first_clear(monkeypatch, sealed, lambda: os.truncate(sealed.audit_log, 0))
-    with pytest.raises(SystemExit) as excinfo:
-        audit_cmd.cmd_audit_rotate([])
-    assert excinfo.value.code == 1
-    [body] = sent
-    assert "truncated or rewritten" in body
-    assert "sudo boxmunge-server _audit-seal" in body and "refused until then" in body
-    assert os.path.lexists(sealed.audit_rotating)
-
-
-def test_rewriting_the_log_in_the_clear_window_is_refused(sealed, attr, monkeypatch) -> None:
-    def rewrite():
-        with open(sealed.audit_log, "r+b") as f:
-            f.write(b'FORGED')
-    _hook_on_first_clear(monkeypatch, sealed, rewrite)
-    with pytest.raises(SealError, match="tampering"):
-        rotate(sealed, DAY)
-
-
-def test_a_line_appended_in_the_clear_window_is_not_tampering(sealed, attr, monkeypatch) -> None:
     def append():
         with open(sealed.audit_log, "a") as f:
             f.write('{"outcome":"late"}\n')
-    _hook_on_first_clear(monkeypatch, sealed, append)
+    _hook_on_first_clear(monkeypatch, append)
     assert rotate(sealed, DAY).archive == "audit.jsonl.2026-12-01"
     archive = sealed.logs / "audit.jsonl.2026-12-01"
     assert archive.read_text() == '{"outcome":"accepted"}\n{"outcome":"late"}\n'

@@ -138,9 +138,11 @@ class BoxPaths:
         self.upgrade_lock = self.upgrade_root / "upgrade.lock"
         self.userns_journal = self.upgrade_root / "userns-migration.json"
         # Root's records about the audit log (api.audit_seal): that this host
-        # cannot set its append-only attribute, and a rotation in progress.
+        # cannot set its append-only attribute, a rotation in progress, and
+        # logs/'s owner and mode while root has it closed.
         self.audit_append_unsupported = self.upgrade_root / "audit-append-unsupported"
         self.audit_rotating = self.upgrade_root / "audit-rotating"
+        self.audit_logs_closed = self.upgrade_root / "audit-logs-closed"
         # Root's, world-readable, in the root-only-writable top directory:
         # while it exists no command may change a project (lifecycle).
         self.userns_marker = root / "userns-migrating"
