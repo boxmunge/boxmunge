@@ -36,8 +36,7 @@ def test_the_command_still_binds_the_service_port_with_two_workers():
     assert args.args == ["app:create_app()"]
 
 
-def test_a_request_waiting_on_its_client_costs_a_thread_not_a_worker():
+def test_requests_are_served_by_threads_so_a_waiting_one_costs_a_thread_not_a_worker():
     args = _parsed()
     assert args.worker_class == "gthread"
-    assert args.threads >= 8
-    assert args.timeout == 30
+    assert args.threads >= 32

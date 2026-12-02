@@ -230,4 +230,29 @@ class TestSlowBodies:
                            environ_overrides={"gunicorn.socket": sock,
                                               "wsgi.input": self.Stalled()})
         assert resp.status_code == 400
-        assert sock.timeout == request_limits.BODY_READ_SECONDS
+        assert 0 < sock.timeout <= request_limits.BODY_READ_SECONDS
+
+    def test_a_body_dripped_under_the_read_timeout_still_hits_the_total_deadline(self, client):
+        import json as _json
+        raw = _json.dumps({"version": "0.2.1", "installed_from": "0.2.0", "stage": "apply"}
+                          ).encode()
+        clock = [1000.0]
+
+        class Drip:
+            def __init__(self):
+                self.data, self.reads = raw, 0
+
+            def read(self, size=-1):
+                self.reads += 1
+                clock[0] += 9  # under the per-read timeout, over the total
+                chunk, self.data = self.data[:1], self.data[1:]
+                return chunk
+
+        drip = Drip()
+        with patch("request_limits.time.monotonic", lambda: clock[0]):
+            resp = client.post("/v1/report-failure", content_length=len(raw),
+                               content_type="application/json",
+                               environ_overrides={"gunicorn.socket": self.Socket(),
+                                                  "wsgi.input": drip})
+        assert resp.status_code == 400
+        assert drip.reads < len(raw)

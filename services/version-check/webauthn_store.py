@@ -18,8 +18,7 @@ CHALLENGE_TTL_SECONDS = 5 * 60
 # Issuing a sign-in challenge needs no credentials. Each client is limited in
 # memory (passkey_routes), so no address is stored; this global cap bounds the
 # table. At the cap a new sign-in challenge evicts the oldest pending sign-in
-# challenge, so a crowd of clients cannot lock the maintainer out: it can only
-# make a ceremony race the eviction.
+# challenge, which keeps sign-in working under load.
 MAX_PENDING_CHALLENGES = 10_000
 PURPOSES = ("register", "login")
 

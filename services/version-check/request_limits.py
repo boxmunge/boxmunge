@@ -37,17 +37,46 @@ FULL = "full"
 BODY_READ_SECONDS = 10
 
 
-def bound_body_read() -> None:
-    """Give the rest of this request BODY_READ_SECONDS between reads of its body.
+class _DeadlineInput:
+    """A request body stream whose reads share one deadline.
 
-    Under gunicorn the client socket is in the WSGI environ; a read that
-    waits longer fails, werkzeug answers 400 (client disconnected), and the
-    worker thread is freed. Call it before reading the body. Outside gunicorn (the
-    test client) there is no socket and the server's own limits apply.
+    Before every read the client socket's timeout is set to the time left, so
+    a client sending a byte at a time cannot outlast the deadline however
+    often it sends: the read raises TimeoutError, which werkzeug answers 400.
+    """
+
+    def __init__(self, stream, sock, seconds: float) -> None:
+        self._stream, self._sock = stream, sock
+        self._deadline = time.monotonic() + seconds
+
+    def _arm(self) -> None:
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the request body took too long to arrive")
+        self._sock.settimeout(left)
+
+    def read(self, size=-1):
+        self._arm()
+        return self._stream.read(size)
+
+    def readline(self, size=-1):
+        self._arm()
+        return self._stream.readline(size)
+
+
+def bound_body_read() -> None:
+    """Give this request's body BODY_READ_SECONDS in total to arrive.
+
+    Under gunicorn the client socket is in the WSGI environ; the body stream
+    is replaced by one that enforces the deadline (_DeadlineInput), freeing
+    the worker thread of a client that stalls or drips. Call it before
+    reading the body. Outside gunicorn (the test client) there is no socket
+    and the server's own limits apply.
     """
     sock = request.environ.get("gunicorn.socket")
     if sock is not None:
-        sock.settimeout(BODY_READ_SECONDS)
+        request.environ["wsgi.input"] = _DeadlineInput(request.environ["wsgi.input"], sock,
+                                                       BODY_READ_SECONDS)
 
 
 def utc_today() -> date:
