@@ -439,10 +439,15 @@ print("\x1f".join(words), message or "(no message given)", sep="\n")')" \
 }
 
 # target <version>: reachable by deploy through sudo, so exactly one argument
-# (sudo's `target *` would otherwise let extra words through).
-cmd_target() {
+# (sudo's `target *` would otherwise let extra words through). Checked
+# before detach_from_caller, so a refusal changes nothing.
+check_target_args() {
     [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade target <version>"
     require_release "$1" "requested version"
+}
+
+cmd_target() {
+    check_target_args "$@"
     log "Targeted upgrade: $1"
     upgrade_to "$1" target
 }
@@ -485,7 +490,7 @@ run_detached() {
 case "${1:-}" in
     run)             shift; cmd_run "$@" ;;
     auto)            [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade auto"; detach_from_caller auto ;;
-    target)          shift; detach_from_caller target "$@" ;;
+    target)          shift; check_target_args "$@"; detach_from_caller target "$@" ;;
     force-target)    shift; cmd_force_target "$@" ;;
     check-probation) cmd_check_probation ;;
     clear-blocklist) shift; cmd_clear_blocklist "$@" ;;
@@ -494,7 +499,7 @@ case "${1:-}" in
     userns-migrate)  shift; cmd_userns_migrate "$@" ;;
     userns-rollback) shift; cmd_userns_rollback "$@" ;;
     userns-commit)   shift; cmd_userns_commit "$@" ;;
-    repair-deps)     shift; detach_from_caller repair-deps "$@" ;;
+    repair-deps)     [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade repair-deps"; detach_from_caller repair-deps ;;
     check)           shift; cmd_check "$@" ;;
     guide)           shift; cmd_guide "$@" ;;
     _check-run)      shift; cmd_check_run "$@" ;;
