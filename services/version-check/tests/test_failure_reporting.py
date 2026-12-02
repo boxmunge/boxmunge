@@ -1,5 +1,6 @@
 # services/version-check/tests/test_failure_reporting.py
 import json
+import socket
 import sqlite3
 import sys
 import pytest
@@ -209,3 +210,28 @@ class TestCircuitBreakerBreakfix:
         assert data["security"]["version"] == "0.2.1"
         assert data["breakfix"]["version"] == "0.2.1"
         assert data["status"] == "security_update_available"
+
+
+class TestBodyDeadline:
+    def test_the_deadline_timer_is_started_and_stopped_with_the_request(self, client):
+        import request_limits
+        timers = []
+
+        class FakeTimer:
+            def __init__(self, seconds, fn, args):
+                self.seconds, self.cancelled = seconds, False
+                timers.append(self)
+
+            def start(self):
+                pass
+
+            def cancel(self):
+                self.cancelled = True
+
+        with patch("request_limits.threading.Timer", FakeTimer):
+            resp = client.post("/v1/report-failure", json={"version": "0.2.1", "installed_from": "0.2.0",
+                                         "stage": "apply"},
+                               environ_overrides={"gunicorn.socket": socket.socket()})
+        assert resp.status_code == 204
+        assert [(t.seconds, t.cancelled) for t in timers] == [
+            (request_limits.BODY_READ_SECONDS, True)]

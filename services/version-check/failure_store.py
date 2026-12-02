@@ -8,10 +8,12 @@ that version in REPORT_WINDOW (same from-version, stage and detail), up to
 REPORTS_PER_REPORTER per version per window. The maintainer alert
 (failure_alert) counts distinct reporters in that same window, never
 reports: a network counts once, however many of its boxes fail.
+MAX_REPORTS_PER_VERSION and MAX_REPORTS bound what many networks can store.
 Reports, reporter included, are deleted after RETENTION by expire(), which
 retention.sweep runs on a schedule.
 """
 
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -20,12 +22,36 @@ import db
 REPORT_WINDOW = timedelta(hours=6)
 RETENTION = timedelta(days=90)
 REPORTS_PER_REPORTER = 10
+# Bounds across reporters. Past MAX_REPORTS_PER_VERSION in the window a version
+# stores only a reporter's first report, without its detail (the alert counts
+# distinct reporters, not reports). At MAX_REPORTS the oldest are deleted to
+# make room, so new reports are still recorded and the table stays bounded.
+MAX_REPORTS_PER_VERSION = 500
+MAX_REPORTS = 100_000
 
 WINDOW_SQL = ("SELECT installed_from, stage, detail FROM failures WHERE reporter = ? "
               "AND version = ? AND reported_at > ?")
 EXPIRE_SQL = "DELETE FROM failures WHERE reported_at <= ?"
 REPORTED_BY_SQL = ("SELECT version FROM failures WHERE reported_at > ? GROUP BY version "
                    "HAVING COUNT(DISTINCT reporter) >= ?")
+
+
+def _version_is_crowded(conn, version: str, window_start: str) -> bool:
+    count = conn.execute("SELECT COUNT(*) FROM failures WHERE version = ? AND reported_at > ?",
+                         (version, window_start)).fetchone()[0]
+    return count >= MAX_REPORTS_PER_VERSION
+
+
+def _make_room(conn) -> None:
+    """Delete the oldest reports so one more fits under MAX_REPORTS."""
+    total = conn.execute("SELECT COUNT(*) FROM failures").fetchone()[0]
+    if total < MAX_REPORTS:
+        return
+    excess = total - MAX_REPORTS + 1
+    conn.execute("DELETE FROM failures WHERE id IN (SELECT id FROM failures "
+                 "ORDER BY reported_at, id LIMIT ?)", (excess,))
+    print(f"WARNING failure_store: {total} reports stored (the cap): deleted the {excess} oldest",
+          file=sys.stderr, flush=True)
 
 
 def record_failure(db_path: Path, version: str, installed_from: str, stage: str,
@@ -44,7 +70,11 @@ def record_failure(db_path: Path, version: str, installed_from: str, stage: str,
             sent = conn.execute(WINDOW_SQL, (reporter, version, window_start)).fetchall()
             store = ((installed_from, stage, detail) not in sent
                      and len(sent) < REPORTS_PER_REPORTER)
+            if store and _version_is_crowded(conn, version, window_start):
+                store = not sent
+                detail = None
             if store:
+                _make_room(conn)
                 conn.execute(
                     "INSERT INTO failures (version, installed_from, stage, detail, reported_at, "
                     "reporter) VALUES (?, ?, ?, ?, ?, ?)",

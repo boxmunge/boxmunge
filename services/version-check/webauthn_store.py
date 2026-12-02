@@ -7,6 +7,7 @@ so a challenge issued by one worker must be redeemable in another.
 
 import hmac
 import sqlite3
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,8 +16,9 @@ import db
 
 CHALLENGE_TTL_SECONDS = 5 * 60
 # Issuing a sign-in challenge needs no credentials. Each client is limited in
-# memory (passkey_routes), so no address is stored; this global cap is a
-# backstop on table size that no single client can reach.
+# memory (passkey_routes), so no address is stored; this global cap bounds the
+# table. At the cap a new sign-in challenge evicts the oldest pending sign-in
+# challenge, which keeps sign-in working under load.
 MAX_PENDING_CHALLENGES = 10_000
 PURPOSES = ("register", "login")
 
@@ -41,6 +43,27 @@ def _check_purpose(purpose: str) -> None:
         raise ValueError(f"challenge purpose must be one of {PURPOSES}, got {purpose!r}")
 
 
+def _make_room(conn: sqlite3.Connection, purpose: str, pending: int) -> None:
+    """Evict the oldest pending sign-in challenges to fit one more; refuse a registration.
+
+    Registration challenges are never evicted, and are never issued at the
+    cap: registering needs the operator's code and happens once.
+    """
+    excess = pending - MAX_PENDING_CHALLENGES + 1
+    if purpose != "login":
+        raise TooManyChallenges(
+            f"{pending} passkey ceremonies are pending; "
+            f"try again in {CHALLENGE_TTL_SECONDS // 60} minutes")
+    evicted = conn.execute(
+        "DELETE FROM admin_challenges WHERE rowid IN (SELECT rowid FROM admin_challenges "
+        "WHERE purpose = 'login' ORDER BY expires_unix, rowid LIMIT ?)", (excess,)).rowcount
+    if evicted < excess:
+        raise TooManyChallenges(f"{pending} registration ceremonies are pending; "
+                                f"try again in {CHALLENGE_TTL_SECONDS // 60} minutes")
+    print(f"WARNING webauthn_store: {pending} passkey challenges pending (the cap): evicted the "
+          f"{evicted} oldest sign-in challenge(s)", file=sys.stderr, flush=True)
+
+
 def issue_challenge(db_path: Path, challenge: bytes, purpose: str, now: int) -> None:
     """Record a challenge that redeem_challenge accepts once, until it expires."""
     _check_purpose(purpose)
@@ -51,9 +74,7 @@ def issue_challenge(db_path: Path, challenge: bytes, purpose: str, now: int) -> 
             conn.execute("DELETE FROM admin_challenges WHERE expires_unix <= ?", (now,))
             pending = conn.execute("SELECT COUNT(*) FROM admin_challenges").fetchone()[0]
             if pending >= MAX_PENDING_CHALLENGES:
-                raise TooManyChallenges(
-                    f"{pending} passkey ceremonies are pending; "
-                    f"try again in {CHALLENGE_TTL_SECONDS // 60} minutes")
+                _make_room(conn, purpose, pending)
             conn.execute("INSERT INTO admin_challenges (challenge, purpose, expires_unix) "
                          "VALUES (?, ?, ?)",
                          (challenge, purpose, now + CHALLENGE_TTL_SECONDS))

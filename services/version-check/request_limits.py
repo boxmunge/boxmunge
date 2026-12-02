@@ -15,6 +15,7 @@ worker's last flush are lost if it is killed without a clean exit.
 
 import atexit
 import ipaddress
+import socket
 import sys
 import threading
 import time
@@ -23,6 +24,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from flask import request
+
 import db
 
 
@@ -30,6 +33,40 @@ import db
 LIMITED = "limited"
 NETWORK_LIMITED = "network_limited"  # RequestLimiter: the client's network used its limit
 FULL = "full"
+
+
+BODY_READ_SECONDS = 10
+
+
+BODY_TIMER = "boxmunge.body_timer"
+
+
+def bound_body_read() -> None:
+    """Give this request's body BODY_READ_SECONDS in total to arrive.
+
+    Under gunicorn the client socket is in the WSGI environ. A timer shuts
+    its read side when the time is up: the read in progress sees the end of
+    the stream, the handler answers 400, and the connection is closed by the
+    next read of it, freeing the worker thread of a client that stalls or
+    drips. A timeout per recv would not do: gunicorn makes many recvs inside
+    one read. cancel_body_deadline (a teardown hook) stops the timer when the
+    request ends, so it cannot fire into a later request on the connection.
+    Call it before reading the body. Outside gunicorn (the test client) there
+    is no socket and the server's own limits apply.
+    """
+    sock = request.environ.get("gunicorn.socket")
+    if sock is None:
+        return
+    timer = threading.Timer(BODY_READ_SECONDS, sock.shutdown, (socket.SHUT_RD,))
+    timer.daemon = True
+    request.environ[BODY_TIMER] = timer
+    timer.start()
+
+
+def cancel_body_deadline(_exc: BaseException | None = None) -> None:
+    timer = request.environ.pop(BODY_TIMER, None)
+    if timer is not None:
+        timer.cancel()
 
 
 def utc_today() -> date:
