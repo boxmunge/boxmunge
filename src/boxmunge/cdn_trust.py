@@ -15,7 +15,9 @@ boxmunge.yml's optional `cdn` block names both (default off):
 
 `apply` writes them into the Caddyfile's global options (between marker
 comments, in place: the container bind-mounts the file) as `servers {
-trusted_proxies static ... client_ip_headers ... }`, validates and loads
+trusted_proxies static ... client_ip_headers ... }`, alongside the header
+read timeout every box gets (`servers { timeouts { read_header 10s } }`; with
+no `cdn` block the region holds only that), validates and loads
 the result (putting the old file back if Caddy refuses it), and writes a
 CrowdSec allowlist of the same ranges so the CDN's addresses are never
 banned whatever a request carries. CrowdSec's parser reads Caddy's
@@ -45,6 +47,7 @@ if TYPE_CHECKING:
 BEGIN = "    # >>> boxmunge cdn trust (from boxmunge.yml 'cdn'; managed, do not edit)"
 END = "    # <<< boxmunge cdn trust"
 ALLOWLIST = Path("/etc/crowdsec/parsers/s02-enrich/boxmunge-cdn-allowlist.yaml")
+READ_HEADER = "10s"   # Caddy has no default: a client could hold a connection open forever
 EXIT_SHAPE = 3   # the Caddyfile has no global options block this can edit
 
 
@@ -76,12 +79,17 @@ def cdn_trust(config: dict[str, Any]) -> CdnTrust | None:
     return CdnTrust(ranges, block["client_ip_header"])
 
 
-def trust_region(trust: CdnTrust) -> list[str]:
-    return [BEGIN, "    servers {",
-            f"        trusted_proxies static {' '.join(trust.ranges)}",
-            "        trusted_proxies_strict",
-            f"        client_ip_headers {trust.header}",
-            "    }", END]
+def trust_region(trust: CdnTrust | None) -> list[str]:
+    """The managed lines: the header timeout always, the CDN's trust when set.
+    One `servers` block holds both: Caddy applies only the first block that
+    names no listener address."""
+    cdn = [] if trust is None else [
+        f"        trusted_proxies static {' '.join(trust.ranges)}",
+        "        trusted_proxies_strict",
+        f"        client_ip_headers {trust.header}"]
+    return [BEGIN, "    # the header timeout always; the cdn lines only when 'cdn' is set",
+            "    servers {", "        timeouts {", f"            read_header {READ_HEADER}",
+            "        }", *cdn, "    }", END]
 
 
 def _global_block(lines: list[str]) -> tuple[int, int]:
@@ -108,15 +116,14 @@ def _region(lines: list[str]) -> tuple[int, int] | None:
 
 
 def with_trust(text: str, trust: CdnTrust | None) -> str:
-    """The Caddyfile text with the managed region as `trust` says: replaced,
-    added before the global block's end, or removed."""
+    """The Caddyfile text with the managed region as `trust` says: replaced, or
+    added before the global block's end."""
     lines = text.split("\n")
     existing = _region(lines)
     if existing is not None:
         del lines[existing[0]:existing[1] + 1]
-    if trust is not None:
-        _, close = _global_block(lines)
-        lines[close:close] = trust_region(trust)
+    _, close = _global_block(lines)
+    lines[close:close] = trust_region(trust)
     return "\n".join(lines)
 
 
@@ -198,8 +205,7 @@ def apply(paths: BoxPaths, *, allowlist: Path = ALLOWLIST) -> list[str]:
             changed.append("the Caddyfile's global options")
     except CaddyfileShape as e:
         hint = (f" Add these lines to its global options by hand: "
-                f"{' / '.join(line.strip() for line in trust_region(trust)[1:6])}"
-                if trust is not None else "")
+                f"{' / '.join(line.strip() for line in trust_region(trust)[2:-1])}")
         raise CaddyfileShape(f"{paths.caddyfile} was not changed: {e}.{hint}") from e
     except OSError as e:
         raise CdnTrustError(f"cannot write {paths.caddyfile}: {e}") from e

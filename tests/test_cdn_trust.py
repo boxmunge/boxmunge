@@ -37,28 +37,67 @@ def test_the_cdn_block_goes_into_the_global_options(box) -> None:
     changed = cdn_trust.apply(box, allowlist=box.allowlist)
     text = box.caddyfile.read_text()
     assert changed == ["the Caddyfile's global options", "CrowdSec's CDN allowlist"]
-    assert "servers {\n        trusted_proxies static 198.51.100.0/24 2001:db8::/32\n" in text
+    assert "        trusted_proxies static 198.51.100.0/24 2001:db8::/32\n" in text
     assert "        client_ip_headers X-Client-IP\n    }" in text
     assert text.index("client_ip_headers") < text.index("}\n\nimport")
     assert "cert_issuer acme" in text and text.endswith("import /etc/caddy/sites/*.conf\n")
     assert len(box.reloads) == 2
 
 
-def test_applying_twice_changes_nothing_and_removing_the_block_removes_the_lines(box) -> None:
+def _servers_blocks(text: str) -> int:
+    return sum(1 for line in text.splitlines() if line.strip() == "servers {")
+
+
+def test_applying_twice_changes_nothing_and_removing_the_block_removes_the_cdn_lines(box) -> None:
     _config(box, cdn=CDN)
     cdn_trust.apply(box, allowlist=box.allowlist)
     assert cdn_trust.apply(box, allowlist=box.allowlist) == []
     _config(box)
     assert cdn_trust.apply(box, allowlist=box.allowlist) == [
         "the Caddyfile's global options", "CrowdSec's CDN allowlist"]
-    assert box.caddyfile.read_text() == CADDYFILE
+    text = box.caddyfile.read_text()
+    assert "trusted_proxies" not in text and "read_header 10s" in text
+    assert _servers_blocks(text) == 1
     assert not box.allowlist.exists()
 
 
-def test_no_cdn_block_leaves_the_caddyfile_and_crowdsec_alone(box) -> None:
+def test_every_box_gets_the_header_timeout_in_one_servers_block(box) -> None:
     _config(box)
+    assert cdn_trust.apply(box, allowlist=box.allowlist) == ["the Caddyfile's global options"]
+    text = box.caddyfile.read_text()
+    assert "    servers {\n        timeouts {\n            read_header 10s\n        }\n    }\n" in text
+    assert "read_body" not in text and "read " not in text.replace("read_header", "")
+    assert text.index("read_header") < text.index("}\n\nimport")
+    assert len(box.reloads) == 1
     assert cdn_trust.apply(box, allowlist=box.allowlist) == []
-    assert box.caddyfile.read_text() == CADDYFILE and box.reloads == []
+
+
+def test_the_timeout_and_the_cdn_lines_share_one_servers_block_in_either_order(box) -> None:
+    _config(box)
+    cdn_trust.apply(box, allowlist=box.allowlist)      # timeout first, then the cdn lines
+    _config(box, cdn=CDN)
+    cdn_trust.apply(box, allowlist=box.allowlist)
+    after_cdn = box.caddyfile.read_text()
+    assert _servers_blocks(after_cdn) == 1
+    assert "read_header 10s" in after_cdn and "trusted_proxies_strict" in after_cdn
+    fresh = CADDYFILE.replace("}\n\nimport", "\n".join(cdn_trust.trust_region(
+        cdn_trust.cdn_trust({"cdn": CDN}))) + "\n}\n\nimport", 1)
+    box.caddyfile.write_text(fresh)                    # cdn lines first, then re-applied
+    assert cdn_trust.apply(box, allowlist=box.allowlist) == []
+    assert box.caddyfile.read_text() == after_cdn
+
+
+def test_a_caddyfile_from_before_the_timeout_is_updated_in_place(box) -> None:
+    _config(box, cdn=CDN)
+    old = ["{", "    email ops@example.com", cdn_trust.BEGIN, "    servers {",
+           "        trusted_proxies static 198.51.100.0/24 2001:db8::/32",
+           "        trusted_proxies_strict", "        client_ip_headers X-Client-IP",
+           "    }", cdn_trust.END, "}", "", "import /etc/caddy/sites/*.conf", ""]
+    box.caddyfile.write_text("\n".join(old))
+    cdn_trust.apply(box, allowlist=box.allowlist)
+    text = box.caddyfile.read_text()
+    assert _servers_blocks(text) == 1 and "read_header 10s" in text
+    assert text.count(cdn_trust.BEGIN) == 1
 
 
 def test_the_allowlist_names_the_cdn_ranges(box) -> None:
