@@ -132,6 +132,9 @@ def _field(record: dict[str, Any], key: str, path: Path) -> Any:
     refs = record.get(key, {})
     if not isinstance(refs, dict) or not all(isinstance(v, str) for v in refs.values()):
         raise StateError(f"State file {path}: {key} is not a mapping of text")
+    if key == "pending_at":
+        for alert, stamp in refs.items():
+            _time(stamp, f"{key}[{alert}]", path)
     return dict(refs)
 
 
@@ -404,6 +407,6 @@ def pending_live(record: Evidence, alert: str, ref: str, now: datetime) -> bool:
         return False
     try:
         age = now - datetime.fromisoformat(began)
-    except ValueError:
+    except (TypeError, ValueError):   # TypeError: a stamp with no timezone
         return False   # unreadable stamp: nothing proves an attempt is live
     return timedelta(0) <= age < PENDING_LEASE

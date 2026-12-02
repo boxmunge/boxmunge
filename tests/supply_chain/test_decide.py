@@ -176,13 +176,13 @@ def test_approve_applies_pending_and_records_how_approve(paths, box, capsys) -> 
     assert pinned_services(paths, NAME) == {"db", "cache"}
 
 
-def test_approve_applies_the_older_soaked_digest_and_notes_the_newer(paths, box, capsys) -> None:
+def test_approve_does_not_apply_a_soaked_digest_the_tag_no_longer_names(paths, box, capsys) -> None:
     _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=1)),)))
     box.tags = {PG: D_NEWER}   # first seen by this approve: it starts its cooldown
     _pinned(paths, "db")
     capsys.readouterr()
-    assert decide.approve_locked(paths, NAME, "db", "operator") == 0
-    assert box.applied == [({"db": D_NEW}, "approve")]
+    assert decide.approve_locked(paths, NAME, "db", "operator") == 1
+    assert box.applied == []
     assert [s.digest for s in read_ledger(paths, NAME).services["db"].seen] == [
         D_OLD, D_NEW, D_NEWER]
 

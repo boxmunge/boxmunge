@@ -132,11 +132,17 @@ def _update_one(paths: BoxPaths, target: UpdateTarget, dry_run: bool) -> dict[st
     except Exception as e:
         # Should not happen — update_target_locked catches its own errors
         # but defense in depth: don't let one project crash the loop.
-        log_error("container-update", f"Unhandled exception updating {target.name}: {e}",
-                  paths, project=target.name)
-        # How far it got is unknown: None, not False, for what it changed.
-        return {"name": target.name, "status": "failed", "reason": f"exception: {e}",
-                "recreated": None, "rollback_succeeded": None}
+        return _failed(paths, target, e)
+
+
+def _failed(paths: BoxPaths, target: UpdateTarget, error: Exception) -> dict[str, Any]:
+    """The result of a project whose update raised: logged, reported in the
+    run's digest, and the loop goes on with the next project."""
+    log_error("container-update", f"Unhandled exception updating {target.name}: {error}",
+              paths, project=target.name)
+    # How far it got is unknown: None, not False, for what it changed.
+    return {"name": target.name, "status": "failed", "reason": f"exception: {error}",
+            "recreated": None, "rollback_succeeded": None}
 
 
 def update_project(paths: BoxPaths, target: UpdateTarget, dry_run: bool,
@@ -157,6 +163,8 @@ def update_project(paths: BoxPaths, target: UpdateTarget, dry_run: bool,
             return result
     except LockError:
         return lock_skipped(paths, target)
+    except Exception as e:   # noqa: BLE001 -- reported, never swallowed: the next project goes on
+        return _failed(paths, target, e)
 
 
 def _update_project_locked(paths: BoxPaths, target: UpdateTarget,

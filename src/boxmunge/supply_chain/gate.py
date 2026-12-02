@@ -55,7 +55,8 @@ from boxmunge import docker_containers, docker_run
 from boxmunge.docker_run import DockerError
 from boxmunge.printable_text import first_line, one_line
 from boxmunge.supply_chain.cooldown import (
-    clears_at, is_candidate, moved_on, moved_on_text, newest_soaked, soaking,
+    clears_at, is_candidate, moved_on, moved_on_text, newest_soaked, soaking, withdrawn,
+    withdrawn_text,
 )
 from boxmunge.supply_chain.drift import DigestDrift
 from boxmunge.supply_chain.ledger import (
@@ -332,7 +333,8 @@ def pick_digest(entry: Entry, probed: str, *, now: datetime, hours: int,
             return probed, "cooldown", "the cooldown is off (cooldown_hours: 0)"
         if verified(probed):
             return probed, "verified", "its publisher's signature verified"
-    if (done := newest_soaked(entry, now, hours)) is not None:
+    done = newest_soaked(entry, now, hours)
+    if done is not None and done.digest == probed:   # not one the tag has left
         return done.digest, "cooldown", f"first seen {to_z(done.first_seen)}, soaked {hours}h"
     return None
 
@@ -342,6 +344,8 @@ def _judge(target: str, service: str, entry: Entry, digest: str, *, now: datetim
            verified: Callable[[str], bool]) -> Step:
     step = _judged(target, service, entry, digest, now=now, hours=hours, held=held,
                    verified=verified)
+    if (gone := withdrawn(entry, now, hours, digest)) is not None:
+        step = replace(step, warning=withdrawn_text(gone))
     stale = moved_on(entry, now, hours, digest)
     if stale is None:
         return step

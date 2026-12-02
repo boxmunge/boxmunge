@@ -616,6 +616,18 @@
    "refs": [
     "#312"
    ]
+  },
+  {
+   "id": "0.12.0-cooldown-tag-must-still-name-digest",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "A digest that cleared its cooldown is applied only while its tag still names it",
+   "change": "A digest that finished its cooldown is no longer applied after its tag has moved to a different digest, for example when a hold or block lifts later. The step warns that the tag no longer names it, and the digest the tag names now waits out its own cooldown. Services that are not held or blocked are unaffected: they apply the night the cooldown clears. 'supply-chain approve' follows the same rule.",
+   "verify": "'boxmunge supply-chain <project>' shows the digest the tag names now as soaking.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

@@ -45,15 +45,18 @@ def gate_exempted_packages(
     indistinguishable from "the image installs its runtime without a
     Trivy-visible lang-pkgs manifest" (apt-only Python, conda, PHP without
     composer.lock), in which case the gate exempts the project's OWN
-    runtime. Only a disposition that actually DIFFERS with the gate off
+    runtime. Only a result that actually DIFFERS with the gate off
     (runtimes=None) proves the gate was the cause: steps 8-11 also yield
-    INFORMATIONAL. evaluate_finding is pure, so re-running it is safe.
+    INFORMATIONAL. A fixable finding stays IGNORED_FIXED either way; the
+    gate shows there as the lost fix deadline and autofix patch
+    (fix_would_quarantine, fix_meets_patch_gate). evaluate_finding is pure,
+    so re-running it is safe.
     """
     out: set[str] = set()
     for disp in decision.findings:
         f = disp.finding
         if (
-            disp.disposition != Disposition.INFORMATIONAL
+            disp.disposition not in (Disposition.INFORMATIONAL, Disposition.IGNORED_FIXED)
             or f.pkg_class is not PkgClass.OS
             or ecosystem_for_package(f.package) is None
         ):
@@ -68,7 +71,8 @@ def gate_exempted_packages(
             exploited_lookup=exploited_lookup,
             runtimes=None,
         )
-        if but_for.disposition != disp.disposition:
+        if (but_for.disposition, but_for.fix_would_quarantine, but_for.fix_meets_patch_gate) != (
+                disp.disposition, disp.fix_would_quarantine, disp.fix_meets_patch_gate):
             out.add(f.package)
     return out
 

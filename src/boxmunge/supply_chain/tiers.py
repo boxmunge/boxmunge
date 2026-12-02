@@ -148,12 +148,12 @@ def _soak(entry: Entry | None, tier: Tier, hours: int,
     if hours == 0:   # the gate's pick with the cooldown off: the newest candidate
         return ("pending", None) if tier is Tier.PINNED and candidates(entry) else ("none", None)
     waiting = soaking(entry, now, hours)
-    done = newest_soaked(entry, now, hours)
-    if done is not None:
-        # A held service's soaked digest is what approve applies (gate.pick_digest).
-        return ("pending", None) if tier is Tier.PINNED else ("soaked", clears_at(done, hours))
     # What the tag names now: the digest the last probe saw.
     named = max(entry.seen, key=lambda s: s.last_seen).digest if entry.seen else None
+    done = newest_soaked(entry, now, hours)
+    if done is not None and done.digest == named:
+        # A held service's soaked digest is what approve applies (gate.pick_digest).
+        return ("pending", None) if tier is Tier.PINNED else ("soaked", clears_at(done, hours))
     if waiting is not None and waiting.digest == named:
         return "soaking", clears_at(waiting, hours)
     if moved_on(entry, now, hours, named) is not None:

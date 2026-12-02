@@ -494,8 +494,11 @@ default of 24, a new digest lands 24 to 48 hours after its publisher pushed it.
 
 **Which digest moves.** Only digests first seen after the one the service runs are
 candidates, and none first seen at or before a digest whose apply failed. The
-newest candidate that has soaked is applied, even when a newer one is still
-soaking, so a publisher that pushes a new `:latest` every night still gets applied.
+newest candidate that has soaked is applied while the tag still names it, even
+when a newer one is still soaking. Once the tag has moved to another digest the
+soaked one is not applied (a hold or block that lifts later does not revive it):
+the step warns that the tag no longer names it, and the digest the tag names now
+waits out its own cooldown.
 A rollback is the one way back to an older digest: after an operator rolls back to
 an older digest A, the digests first seen after A are candidates again, and the
 nightly moves the service forward once they have soaked. That is intended. To hold

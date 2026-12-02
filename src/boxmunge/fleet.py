@@ -3,8 +3,8 @@
 
 A fleet loop (check-all, status, health, ...) must not let one project's
 broken input stop it from reaching the others, and must not let that
-project silently vanish either. Catch ``PROJECT_INPUT_ERRORS`` around the
-per-project body, call ``report_project_failure``, carry on, and make the
+project silently vanish either. Catch ``PROJECT_INPUT_ERRORS`` (or, in a
+loop that must never stop, any ``Exception``) around the per-project body, call ``report_project_failure``, carry on, and make the
 command's exit code show that a project failed.
 """
 
