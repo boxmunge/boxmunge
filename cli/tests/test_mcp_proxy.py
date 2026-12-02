@@ -61,3 +61,11 @@ def test_bad_connection_options(tmp_path, monkeypatch, fake_remote, argv) -> Non
     monkeypatch.chdir(tmp_path)
     assert run_cli(argv) in (1, 2)
     assert fake_remote.calls() == []
+
+
+def test_unknown_host_key_stops_mcp_serve_with_recovery_steps(fake_remote, capsys) -> None:
+    fake_remote.respond("ssh", "handshake", stderr="Host key verification failed.\n", rc=255)
+    assert run_cli(["mcp-serve", "--server", "box.example.com"]) == 4
+    err = capsys.readouterr().err
+    assert "StrictHostKeyChecking=ask" in err and "ssh-keygen -R '[box.example.com]:922'" in err
+    assert [c[-1] for c in fake_remote.calls("ssh")] == ["handshake"]

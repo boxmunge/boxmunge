@@ -209,7 +209,7 @@ class TestTrustedDiscovery:
         (tmp_path / ".boxmunge").write_text("server: box.example.com\nproject: myapp\n")
         uid = os.getuid()
         monkeypatch.setattr("boxmunge_cli.config.os.getuid", lambda: uid + 1)
-        with pytest.raises(ConfigError, match="not trusted"):
+        with pytest.raises(ConfigError, match="not used"):
             discover_config(tmp_path)
 
     def test_world_writable_file_is_refused(self, tmp_path: Path, monkeypatch) -> None:
@@ -217,7 +217,7 @@ class TestTrustedDiscovery:
         cfg = tmp_path / ".boxmunge"
         cfg.write_text("server: box.example.com\nproject: myapp\n")
         cfg.chmod(0o666)
-        with pytest.raises(ConfigError, match="not trusted"):
+        with pytest.raises(ConfigError, match="not used"):
             discover_config(tmp_path)
 
     def test_walk_stops_at_a_directory_owned_by_someone_else(self, tmp_path: Path,
@@ -237,7 +237,7 @@ class TestTrustedDiscovery:
             return st
 
         monkeypatch.setattr(Path, "stat", lambda self, **kw: fake_stat(self, **kw))
-        with pytest.raises(ConfigError, match="No .boxmunge found"):
+        with pytest.raises(ConfigError, match=rf"stopped at {work} \(owned by uid "):
             discover_config(work)
 
     def test_parent_config_is_announced(self, tmp_path: Path, monkeypatch, capsys) -> None:
@@ -249,3 +249,41 @@ class TestTrustedDiscovery:
         assert f"Using {tmp_path.resolve() / '.boxmunge'}" in capsys.readouterr().err
         discover_config(tmp_path)
         assert capsys.readouterr().err == ""
+
+    def test_refusal_names_the_owner_and_the_fix(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
+        (tmp_path / ".boxmunge").write_text("server: box.example.com\nproject: myapp\n")
+        uid = os.getuid()
+        monkeypatch.setattr("boxmunge_cli.config.os.getuid", lambda: uid + 1)
+        with pytest.raises(ConfigError, match=rf"owned by uid {uid}.*chown"):
+            discover_config(tmp_path)
+
+    def test_world_writable_refusal_offers_chmod(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
+        cfg = tmp_path / ".boxmunge"
+        cfg.write_text("server: box.example.com\nproject: myapp\n")
+        cfg.chmod(0o666)
+        with pytest.raises(ConfigError, match="writable by everyone.*chmod o-w"):
+            discover_config(tmp_path)
+
+    def test_a_link_to_a_good_file_is_used(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
+        real = tmp_path / "dotfiles" / "boxmunge"
+        real.parent.mkdir()
+        real.write_text("server: box.example.com\nproject: myapp\n")
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        (proj / ".boxmunge").symlink_to(real)
+        assert discover_config(proj) == proj / ".boxmunge"
+
+    def test_a_link_to_a_bad_file_is_refused_naming_the_target(self, tmp_path: Path,
+                                                               monkeypatch) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
+        real = tmp_path / "boxmunge-shared"
+        real.write_text("server: box.example.com\nproject: myapp\n")
+        real.chmod(0o666)
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        (proj / ".boxmunge").symlink_to(real)
+        with pytest.raises(ConfigError, match=r"is a link to .*boxmunge-shared; .*writable"):
+            discover_config(proj)

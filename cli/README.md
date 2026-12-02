@@ -116,7 +116,9 @@ Dockerfile's base image by digest before deploying (the file says how).
 directory or a parent, stopping at the repository root and never reading one
 in your home directory or above a directory you do not own. A `.boxmunge`
 owned by another user or writable by everyone is refused, and one found above
-the current directory is named on stderr.
+the current directory is named on stderr. If you run as root in a container,
+or in a bind-mounted workspace owned by another uid, `chown` the project
+directory and `.boxmunge` to yourself (or run `boxmunge init --force`).
 
 ```yaml
 server: box.example.com   # hostname or IP (IPv6 without brackets)

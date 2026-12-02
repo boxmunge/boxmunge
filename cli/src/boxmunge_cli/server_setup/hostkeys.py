@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from boxmunge_cli.server_setup.remote import Target
+from boxmunge_cli.ssh import host_pattern
 from boxmunge_cli.server_setup.ssh_key import fingerprint as key_fingerprint
 
 # Preference order when a person is asked to confirm one key.
@@ -28,10 +29,6 @@ Confirm = Callable[[str], bool]
 
 class HostKeyError(Exception):
     """Raised when the server's host key cannot be verified."""
-
-
-def host_pattern(host: str, port: int) -> str:
-    return host if port == 22 else f"[{host}]:{port}"
 
 
 def fingerprint(key_b64: str) -> str:
