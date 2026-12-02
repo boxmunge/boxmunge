@@ -559,7 +559,7 @@ def phase_2_deploy_v1(work_dir: Path):
     # platform path; deployed as a user project it is routed through Caddy, and
     # a user project may not publish ports (security.published_ports aside).
     compose = canary_copy / "compose.yml"
-    published = '    ports:\n      - "${CANARY_PORT:-19876}:8080"\n'
+    published = '    ports:\n      - "127.0.0.1:${CANARY_PORT:-19876}:8080"\n'
     text = compose.read_text()
     if published not in text:
         step_fail("canary compose changed", f"expected to drop {published!r} from {compose}")

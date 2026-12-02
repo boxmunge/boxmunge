@@ -393,7 +393,7 @@ def format_kev_withdrawal_hold_alert(project: str, cve_id: str, source: str) -> 
     operator. Priority 1: the site stays down until then."""
     return Alert(
         kind="kev_withdrawal_held",
-        title=f"[boxmunge:{project}] Quarantine kept — CISA KEV withdrew {cve_id}",
+        title=f"[boxmunge:{project}] Quarantine kept — KEV withdrew {cve_id}",
         body="\n".join([
             f"Project: {project}",
             f"Quarantined for {cve_id}. The KEV catalog from {source} no longer",

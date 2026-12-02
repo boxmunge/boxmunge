@@ -628,6 +628,30 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-self-test-canary-loopback",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "The self-test canary listens on loopback only",
+   "change": "'boxmunge self-test' now publishes its test app on 127.0.0.1 (port 19876) instead of every interface, and probes it there. Nothing changes for normal use.",
+   "verify": "Run 'boxmunge self-test': it passes, and while it runs 'ss -ltn' shows port 19876 bound to 127.0.0.1 only.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-enisa-list-drop-guard",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "An ENISA list that drops known-exploited CVEs is held like a CISA one",
+   "change": "When ENISA's list no longer contains up to 3 CVEs it held before, the drop is recorded and a quarantine held for such a CVE stays until 'security resume' accepts it. A list that drops more than 3 is rejected, the previous list is kept, and the log names the CVEs. If the drop is genuine, remove state/kev/enisa.json as root; the next refresh accepts the list.",
+   "verify": "'boxmunge log --component cve-scan' shows 'ENISA KEV list not refreshed' naming the missing CVEs only when a list was rejected.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

@@ -84,7 +84,7 @@ def _wait_for_health(port: int, timeout_seconds: int = 30) -> bool:
     """Wait for the canary app to respond to healthcheck."""
     for _ in range(timeout_seconds):
         try:
-            urllib.request.urlopen(f"http://localhost:{port}/healthz", timeout=2)
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2)
             return True
         except Exception:
             time.sleep(1)
@@ -129,8 +129,8 @@ def _step_insert_data(report: SelfTestReport) -> bool:
     print("  [2/6] Inserting test data...")
     try:
         for i in range(3):
-            _http_post(f"http://localhost:{CANARY_PORT}/data", f"canary-{i}")
-        data = _http_get_json(f"http://localhost:{CANARY_PORT}/data")
+            _http_post(f"http://127.0.0.1:{CANARY_PORT}/data", f"canary-{i}")
+        data = _http_get_json(f"http://127.0.0.1:{CANARY_PORT}/data")
         if data["count"] < 3:
             report.steps.append(SelfTestStep(
                 "insert-data", False, f"Expected >= 3 rows, got {data['count']}",
@@ -173,7 +173,7 @@ def _step_wipe(report: SelfTestReport, project_dir: Path) -> bool:
             cwd=project_dir, check=True, capture_output=True, timeout=30,
             env=docker_env(),
         )
-        data = _http_get_json(f"http://localhost:{CANARY_PORT}/data")
+        data = _http_get_json(f"http://127.0.0.1:{CANARY_PORT}/data")
         if data["count"] != 0:
             report.steps.append(SelfTestStep(
                 "wipe", False, f"Expected 0 rows, got {data['count']}",
@@ -200,7 +200,7 @@ def _step_restore(report: SelfTestReport, paths: BoxPaths) -> bool:
                 "restore", False, "Health check timeout after restore",
             ))
             return False
-        data = _http_get_json(f"http://localhost:{CANARY_PORT}/data")
+        data = _http_get_json(f"http://127.0.0.1:{CANARY_PORT}/data")
         if data["count"] < 3:
             report.steps.append(SelfTestStep(
                 "restore", False, f"Expected >= 3 rows, got {data['count']}",

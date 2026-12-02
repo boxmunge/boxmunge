@@ -151,3 +151,25 @@ def test_a_caa_value_with_control_characters_is_made_printable_and_bounded() -> 
 def test_an_outbound_name_with_a_control_character_is_refused() -> None:
     with pytest.raises(DnsError, match="not a valid domain name"):
         build_query(1, "a\nb.example.com", "A", recursion=True)
+
+
+def test_a_name_longer_than_255_octets_is_refused() -> None:
+    long_name = b"".join(b"\x3f" + b"a" * 63 for _ in range(4)) + b"\x00"   # 257 octets
+    ns = _rr(POINTER_TO_QNAME, 2, long_name)
+    with pytest.raises(DnsError, match="255 octets"):
+        parse_response(_reply(5, "example.com", 2, [ns]), 5, "example.com", "NS")
+
+
+def test_a_name_of_255_octets_still_parses() -> None:
+    name = b"".join(b"\x3f" + b"a" * 63 for _ in range(3)) + b"\x3d" + b"b" * 61 + b"\x00"
+    assert len(name) == 255
+    ns = _rr(POINTER_TO_QNAME, 2, name)
+    parse_response(_reply(5, "example.com", 2, [ns]), 5, "example.com", "NS")
+
+
+def test_a_pointer_expanding_past_255_octets_is_refused() -> None:
+    run = b"".join(b"\x01a" for _ in range(130)) + b"\x00"   # 261 octets once decoded
+    first = _rr(run, 65280, b"")
+    ptr = _rr(b"\xc0" + bytes([12 + len(_qname("example.com")) + 4]), 5, POINTER_TO_QNAME)
+    with pytest.raises(DnsError, match="255 octets"):
+        parse_response(_reply(5, "example.com", 5, [first, ptr]), 5, "example.com", "CNAME")

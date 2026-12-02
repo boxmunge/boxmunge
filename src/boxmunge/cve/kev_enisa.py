@@ -25,6 +25,9 @@ from boxmunge.cve.kev_config import KevConfig
 from boxmunge.cve.kev_http import (
     NotModified, ResponseTooLarge, SourceResult, describe, download,
 )
+from boxmunge.cve.kev_withdrawals import (
+    KEV_MAX_REMOVALS, KevWithdrawalsError, record_withdrawals,
+)
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.paths import BoxPaths
@@ -111,8 +114,29 @@ def _fetch(paths: BoxPaths, now: datetime) -> str:
         assert cached is not None  # validators were only sent with a cache
         _store(paths, now, cached["etag"], cached["last_modified"], cached["entries"])
         return "unchanged"
-    _store(paths, now, got.etag, got.last_modified, _entries(got.body))
+    entries = _entries(got.body)
+    _record_drops(paths, cached, entries)
+    _store(paths, now, got.etag, got.last_modified, entries)
     return "updated"
+
+
+def _record_drops(paths: BoxPaths, cached: dict[str, Any] | None,
+                  entries: dict[str, list[str]]) -> None:
+    """Refuse a list that drops more than KEV_MAX_REMOVALS cached CVEs (a
+    partial or older answer); record the few it does drop, before the cache
+    is replaced, so a quarantine held for one stays until the operator
+    accepts it (cve.kev_withdrawals), as for CISA's catalog."""
+    dropped = sorted(set(cached["entries"]) - set(entries)) if cached else []
+    if len(dropped) > KEV_MAX_REMOVALS:
+        shown = ", ".join(dropped[:KEV_MAX_REMOVALS]) + ", ..."
+        raise _Rejected(f"{len(dropped)} cached CVEs are missing from it (more than "
+                        f"{KEV_MAX_REMOVALS}): {shown}. If ENISA really dropped them, "
+                        f"remove the cache as root (rm {paths.kev_enisa}) and the next "
+                        f"scan accepts the list")
+    try:
+        record_withdrawals(paths, ENISA_URL, dropped, entries)
+    except KevWithdrawalsError as e:
+        raise _Rejected(f"fetched, but not cached: {e}. Repair or remove it as root") from e
 
 
 def refresh_enisa(paths: BoxPaths, config: KevConfig, now: datetime) -> SourceResult:

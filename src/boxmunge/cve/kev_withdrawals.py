@@ -28,6 +28,12 @@ from boxmunge.paths import BoxPaths
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 
 
+# A KEV source very rarely withdraws an entry, and never many at once. More
+# than this many cached IDs missing from a new list is a poisoned or
+# rolled-back one.
+KEV_MAX_REMOVALS = 3
+
+
 class KevWithdrawalsError(Exception):
     """The withdrawals file cannot be read or written; names the file."""
 

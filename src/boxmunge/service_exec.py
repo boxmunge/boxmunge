@@ -178,7 +178,7 @@ def _stop(exec_into: list[str], pid_name: str, cwd: Path | None = None) -> Stop:
     cmd = [*exec_into, "sh", "-c", _STOP_SCRIPT, "boxmunge-stop", pid_name]
     try:
         result = run_bounded(cmd, cwd=cwd, capture_output=True, text=True,
-                             timeout=_STOP_TIMEOUT, env=docker_env(),
+                             stdin=subprocess.DEVNULL, timeout=_STOP_TIMEOUT, env=docker_env(),
                              keep=OUTPUT_KEEP, budget=OUTPUT_BUDGET)
     except subprocess.TimeoutExpired:
         return Stop(None, f"the stop did not finish in {_STOP_TIMEOUT}s")
@@ -207,6 +207,8 @@ def _run(exec_into: list[str], where: str, command: str, *, timeout: float,
     """
     pid_name = f"boxmunge-exec-{secrets.token_hex(16)}.pid"
     cmd = [*exec_into, "sh", "-c", _WRAPPER, _WRAPPER, pid_name, command]
+    # compose exec forwards its stdin into the container: never the operator's.
+    run_kwargs.setdefault("stdin", subprocess.DEVNULL)
     try:
         return run_bounded(cmd, cwd=cwd, timeout=timeout, env=docker_env(),
                            keep=OUTPUT_KEEP, budget=OUTPUT_BUDGET, **run_kwargs)
