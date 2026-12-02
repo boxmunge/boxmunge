@@ -35,8 +35,8 @@ def cmd_caddy_trust_apply(args: list[str]) -> None:
         log_error(COMPONENT, str(e), paths)
         sys.exit(1)
     if changed:
-        message = f"CDN trust settings applied to {' and '.join(changed)}"
+        message = f"Caddy settings applied to {' and '.join(changed)}"
         log_operation(COMPONENT, message, paths)
         print(message)
     else:
-        print("CDN trust settings already applied.")
+        print("Caddy settings already applied.")
