@@ -48,7 +48,7 @@ jobs:
           pip install --require-hashes -r requirements.txt
           pip install --require-hashes -r requirements-tui.txt
           pip install --require-hashes -r requirements-dev.txt
-          pip install -e . --no-deps
+          pip install --no-build-isolation -e . --no-deps
       - name: Server unit tests (includes pinning, file-length, and DCO-script lints)
         # One pytest-xdist worker per CPU; the suite is parallel-safe.
         run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m 'not integration' -q -n auto
@@ -89,7 +89,7 @@ jobs:
       - name: Install pinned client and tooling
         run: |
           pip install --require-hashes -r cli/requirements.txt -r cli/requirements-publish.txt
-          pip install -e ./cli --no-deps
+          pip install --no-build-isolation -e ./cli --no-deps
       - name: Client tests
         run: cd cli && python -m pytest tests -q
       - name: Build the distribution and smoke-test the wheel
@@ -173,7 +173,7 @@ jobs:
           # test_mcp_integration.py talks to mcp-serve through it.
           pip install --require-hashes -r requirements.txt -r requirements-mcp.txt
           pip install --require-hashes -r requirements-dev.txt
-          pip install -e . --no-deps
+          pip install --no-build-isolation -e . --no-deps
       - name: Integration tests (real Docker)
         if: steps.scope.outputs.relevant == 'true'
         env:

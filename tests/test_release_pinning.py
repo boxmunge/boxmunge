@@ -115,7 +115,12 @@ def test_workflow_uses_hash_pinned_installs(workflow: Path) -> None:
         #   pip install -e <local path> --no-deps   (editable install of THIS
         #       repo's package; deps already installed via --require-hashes)
         is_hash_pinned = "--require-hashes" in line
-        is_local_no_deps = "-e ." in line and "--no-deps" in line
+        # The build backend is the hash-pinned setuptools already installed,
+        # never one fetched into an isolated build environment.
+        is_local_no_deps = (
+            re.search(r"\s-e \./?\S*\s", line + " ") is not None
+            and "--no-deps" in line and "--no-build-isolation" in line
+        )
         # A wheel this workflow just built, installed without resolving deps
         # (its deps come from a --require-hashes install on the line before).
         is_local_wheel = (
@@ -125,6 +130,24 @@ def test_workflow_uses_hash_pinned_installs(workflow: Path) -> None:
         assert is_hash_pinned or is_local_no_deps or is_local_wheel or is_pip_upgrade, (
             f"{workflow.name} install line not hash-pinned: {line!r}"
         )
+
+
+@pytest.mark.parametrize("lock", ["requirements-dev.txt", "cli/requirements-publish.txt"])
+def test_build_backend_is_pinned_with_hashes_in_the_workflow_locks(lock: str) -> None:
+    """The workflows build with --no-build-isolation, so the build backend must
+    come from these hash-checked locks."""
+    text = (REPO / lock).read_text()
+    pin = re.search(r"^setuptools==\S+ \\\n(\s+--hash=sha256:[0-9a-f]{64}.*\n?)+", text, re.M)
+    assert pin is not None, f"{lock} does not pin setuptools with hashes"
+
+
+def test_build_requirements_are_pinned_with_hashes() -> None:
+    text = (REPO / "requirements-build.txt").read_text()
+    pins = re.findall(r"^([A-Za-z0-9_.-]+)==\S+ \\$", text, re.M)
+    assert "setuptools" in pins
+    for name in pins:
+        block = re.search(rf"^{name}==.*?(?=^\S|\Z)", text, re.M | re.S).group(0)
+        assert "--hash=sha256:" in block, f"{name} has no hash in requirements-build.txt"
 
 
 USES_RE = re.compile(r"^\s*-?\s*uses:\s*(.+?)\s*$", re.MULTILINE)

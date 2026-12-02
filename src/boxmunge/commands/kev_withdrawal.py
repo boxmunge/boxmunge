@@ -71,7 +71,7 @@ def withdrawal_hold(
     delivered = {cve: w.at for cve, w in new.items() if _alert(paths, project, cve, w.source)}
     if delivered:
         hold_for_kev_withdrawal(project, paths, {**announced, **delivered})
-    return (f"quarantine kept: CISA KEV no longer lists {_named(held)}, still in the images; "
+    return (f"quarantine kept: a KEV catalog no longer lists {_named(held)}, still in the images; "
             f"{_resume(project)}")
 
 
@@ -86,7 +86,7 @@ def gate_hold(
         return [f"{e}. Repair or remove it as root, then deploy again."]
     if not held:
         return None
-    return [f"This release still contains {_named(held)}, which the CISA KEV catalog no "
+    return [f"This release still contains {_named(held)}, which a KEV catalog no "
             f"longer lists. A single source can withdraw an entry, so the quarantine stays "
             f"until the operator accepts it: {_resume(project)}. Or ship a release without "
             f"{', '.join(held)}. Nothing was started."]

@@ -409,7 +409,16 @@ in place; it never holds up the CISA refresh. Each list is cached under
 `state/kev/` (`enisa.json`, `vulncheck.json`) and goes stale, like CISA's,
 8 days after its last successful fetch (or when it is dated more than a
 day in the future). A stale or never-fetched list contributes nothing,
-which fails toward uptime for new quarantines, and the `kev-watch` health
+which fails toward uptime for new quarantines.
+
+The EU list is held to the same removal rule as CISA's: a refresh that
+drops up to `KEV_MAX_REMOVALS` (3) cached CVEs records each as withdrawn
+(a quarantine held for one stays until `security resume` accepts it), and
+one that drops more is rejected with the missing IDs logged, keeping the
+previous copy. If the drop is genuine, remove `state/kev/enisa.json` as
+root; the next refresh accepts the list.
+
+The `kev-watch` health
 check warns about it while that source is turned on. A cached list keeps
 counting after you turn its source off, until it goes stale; remove its
 file under `state/kev/` as root to drop it at once.

@@ -30,6 +30,7 @@ QUERY_TIMEOUT = 3.0   # seconds, per server address
 PORT = 53
 _UDP_MAX = 4096
 _POINTER_LIMIT = 64   # compression pointers followed in one name
+_NAME_MAX = 255       # octets of a name on the wire (RFC 1035), pointers expanded
 
 
 class DnsError(Exception):
@@ -97,6 +98,7 @@ def _name(data: bytes, offset: int) -> tuple[str, int]:
     labels: list[str] = []
     end = None
     pointers = 0
+    octets = 1  # the root label
     while True:
         if offset >= len(data):
             raise DnsError("truncated name in reply")
@@ -119,6 +121,9 @@ def _name(data: bytes, offset: int) -> tuple[str, int]:
         label = data[offset:offset + length]
         if len(label) != length:
             raise DnsError("truncated label in reply")
+        octets += length + 1
+        if octets > _NAME_MAX:
+            raise DnsError("a name in the reply is longer than 255 octets")
         if not all(0x21 <= b <= 0x7E for b in label):
             raise DnsError("a name in the reply has a label that is not printable ASCII")
         labels.append(label.decode("ascii").lower())

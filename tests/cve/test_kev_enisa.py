@@ -231,3 +231,33 @@ def test_a_kev_block_without_sources_is_still_refused(tmp_path):
     _config(paths, {"enisa": {"enabled": False}})
     with pytest.raises(ConfigError, match="'sources' \\(required\\)"):
         kev_config(paths)
+
+
+def _dump_without(*dropped: str) -> bytes:
+    return json.dumps([i for i in json.loads(_dump(ENISA_MIN_ENTRIES + 60))
+                       if i["cveId"] not in dropped]).encode()
+
+
+def test_a_list_dropping_a_few_cves_is_cached_and_the_drops_recorded(tmp_path, monkeypatch):
+    from boxmunge.cve.kev_withdrawals import load_withdrawals
+    paths = BoxPaths(root=tmp_path)
+    _serve(monkeypatch, _dump(), _dump_without("CVE-2024-0012"))
+    refresh_enisa(paths, KevConfig(), NOW)
+    result = refresh_enisa(paths, KevConfig(), NOW)
+    assert result.status == "updated"
+    assert "CVE-2024-0012" not in _cache(paths)["entries"]
+    withdrawn = load_withdrawals(paths)
+    assert set(withdrawn) == {"CVE-2024-0012"} and withdrawn["CVE-2024-0012"].source == ENISA_URL
+
+
+def test_a_list_dropping_many_cves_is_refused_and_the_cache_kept(tmp_path, monkeypatch):
+    from boxmunge.cve.kev_withdrawals import load_withdrawals
+    paths = BoxPaths(root=tmp_path)
+    many = [f"CVE-2021-{i:05d}" for i in range(4)]
+    _serve(monkeypatch, _dump(), _dump_without(*many))
+    refresh_enisa(paths, KevConfig(), NOW)
+    before = paths.kev_enisa.read_text()
+    result = refresh_enisa(paths, KevConfig(), NOW)
+    assert result.failed and "4 cached CVEs are missing" in result.error
+    assert paths.kev_enisa.read_text() == before
+    assert load_withdrawals(paths) == {}
