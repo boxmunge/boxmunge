@@ -179,9 +179,9 @@ def _preflight_and_install(target: Target, setup_args: ServerSetupArgs, ssh_key:
 
     bsp = setup_args.boxmunge_ssh_port
     hn = setup_args.hostname
-    record_for_port(target, bsp)
+    patterns = record_for_port(target, bsp, hn)
     print("\nServer setup complete.")
-    print(f"  Host key for [{target.host}]:{bsp} recorded in {target.known_hosts}.")
+    print(f"  Host key recorded in {target.known_hosts} for {', '.join(patterns)}.")
     print(next_steps(hn, bsp))
     return 0
 

@@ -19,7 +19,7 @@ from typing import Any
 
 from boxmunge_cli import __version__
 from boxmunge_cli.exitcodes import CONNECTION, INCOMPATIBLE, SSH_CONNECTION_FAILED
-from boxmunge_cli.ssh import build_ssh_cmd
+from boxmunge_cli.ssh import build_ssh_cmd, host_key_help
 from boxmunge_cli.version import parse_version
 
 # Oldest boxmunge-server this client works with: the release whose command
@@ -103,6 +103,8 @@ def check_server_compatibility(config: dict[str, Any],
                             check=False)
     if result.returncode != 0:
         detail = result.stderr.strip() or f"ssh exited with {result.returncode}"
+        if "Host key verification failed" in detail:
+            detail += "\n" + host_key_help(config)
         raise HandshakeError(
             f"Handshake with {config['user']}@{config['server']}:{config['port']} "
             f"failed: {detail}",

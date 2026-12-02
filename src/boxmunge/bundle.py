@@ -10,6 +10,7 @@ import errno
 import gzip
 import os
 import posixpath
+import sys
 import tarfile
 import tempfile
 import zlib
@@ -47,6 +48,10 @@ class BundleError(ValueError):
 MAX_TOTAL_BYTES = 4 * 1024 ** 3
 MAX_MEMBER_BYTES = 2 * 1024 ** 3
 MAX_MEMBERS = 100_000
+# How deep an entry may sit below the bundle's top directory. Well inside
+# what the tree remover (fs_tree.MAX_DEPTH) and the path length allow, so a
+# tree that was extracted can always be removed again.
+MAX_MEMBER_DEPTH = 64
 # An extended header holds a long path or link, some xattrs, or (git
 # archive's global header) a commit id.
 MAX_EXTENDED_HEADER_BYTES = 1024 ** 2
@@ -152,18 +157,36 @@ class _CheckedTarInfo(tarfile.TarInfo):
 def _limited_members(tar: tarfile.TarFile) -> Iterator[tarfile.TarInfo]:
     """Every member in archive order, each header checked against the
     limits as it arrives: at most MAX_MEMBERS entries, no file over
-    MAX_MEMBER_BYTES, and at most MAX_TOTAL_BYTES in all."""
+    MAX_MEMBER_BYTES, and at most MAX_TOTAL_BYTES in all. A hard link is
+    copied out as a file of its own, so it is charged the size of the regular
+    file it links to, which must be an earlier entry."""
     count = 0
     total = 0
+    sizes: dict[str, int] = {}
     for m in tar:
         count += 1
         if count > MAX_MEMBERS:
             raise BundleError(f"Bundle has more than {MAX_MEMBERS} entries; a bundle may "
                               f"have at most {MAX_MEMBERS}. {_SHRINK}")
+        if m.size < 0:
+            raise BundleError(f"Bundle entry '{m.name}' has a negative size")
         if m.size > MAX_MEMBER_BYTES:
             raise BundleError(f"Bundle entry '{m.name}' is {_size(m.size)}; a file in a "
                               f"bundle may be at most {_size(MAX_MEMBER_BYTES)}. {_SHRINK}")
-        total += m.size
+        name = "/".join(_member_parts(m.name))
+        if m.islnk():
+            target = "/".join(_member_parts(m.linkname))
+            if target not in sizes:
+                raise BundleError(f"Bundle entry '{m.name}' is a hard link to '{m.linkname}', "
+                                  f"which is not a regular file earlier in the bundle")
+            charge = sizes[target]
+        else:
+            charge = m.size
+            if m.isfile():
+                sizes[name] = m.size
+            else:
+                sizes.pop(name, None)
+        total += charge
         if total > MAX_TOTAL_BYTES:
             raise BundleError(f"Bundle expands to more than {_size(MAX_TOTAL_BYTES)}; a "
                               f"bundle may expand to at most {_size(MAX_TOTAL_BYTES)}. "
@@ -212,12 +235,20 @@ def _check_members(members: list[tarfile.TarInfo]) -> str:
     """
     tops: set[str] = set()
     for m in members:
+        if "\0" in m.name or "\0" in m.linkname:
+            raise BundleError(f"Bundle entry {m.name!r} has a NUL character in its name "
+                              f"or link target")
         if m.name.startswith("/") or ".." in m.name.split("/"):
             raise BundleError(f"Unsafe path in bundle: {m.name}")
         parts = _member_parts(m.name)
         if not parts:
             continue
         tops.add(parts[0])
+        if len(parts) > MAX_MEMBER_DEPTH:
+            raise BundleError(
+                f"Bundle entry '{m.name}' has {len(parts)} path components (the top "
+                f"directory and the entry's own name included); a bundle may have at most "
+                f"{MAX_MEMBER_DEPTH}. Flatten the tree and bundle it again.")
         if not (m.isfile() or m.isdir() or m.issym() or m.islnk()):
             raise BundleError(
                 f"Bundle entry '{m.name}' is a device, FIFO or other special "
@@ -229,6 +260,14 @@ def _check_members(members: list[tarfile.TarInfo]) -> str:
             f"found: {sorted(tops)}"
         )
     top = tops.pop()
+    links = {"/".join(_member_parts(m.name)) for m in members if m.issym() or m.islnk()}
+    for m in members:
+        parts = _member_parts(m.name)
+        for i in range(1, len(parts)):
+            if "/".join(parts[:i]) in links:
+                raise BundleError(
+                    f"Bundle entry '{m.name}' sits beneath a link; bundles may not "
+                    f"place entries beneath links")
     for m in members:
         if not (m.issym() or m.islnk()):
             continue
@@ -256,7 +295,10 @@ def check_extracted_links(project: Path) -> None:
     land inside the project.
     """
     root = os.path.realpath(project)
-    for dirpath, dirnames, filenames in os.walk(project):
+    def unreadable(e: OSError) -> None:
+        raise BundleError(f"Cannot examine the extracted bundle at {e.filename}: {e}") from e
+
+    for dirpath, dirnames, filenames in os.walk(project, onerror=unreadable):
         for name in dirnames + filenames:
             path = os.path.join(dirpath, name)
             if not os.path.islink(path):
@@ -389,8 +431,18 @@ def extract_bundle(bundle_path: Path, dest: Path) -> Path:
         with _disk_full(bundle_path):
             copytree_nofollow(extracted, dest / found.top)
     finally:
-        rmtree_nofollow(scratch)
+        _discard_scratch(scratch)
     return dest / found.top
+
+
+def _discard_scratch(scratch: Path) -> None:
+    """Remove the scratch tree. A tree that cannot be removed is reported,
+    never raised: it must not replace the bundle's own result or error."""
+    try:
+        rmtree_nofollow(scratch)
+    except OSError as e:
+        print(f"WARNING: could not remove the scratch directory {scratch}: {e}. "
+              f"Remove it by hand as root (rm -rf -- '{scratch}').", file=sys.stderr)
 
 
 @contextmanager

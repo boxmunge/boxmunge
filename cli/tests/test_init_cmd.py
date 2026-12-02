@@ -79,3 +79,73 @@ class TestRunInit:
         run_init(tmp_path, server="box.example.com", project="myapp")
         manifest = (tmp_path / "manifest.yml").read_text()
         assert "myapp.change-me.invalid" in manifest
+
+
+class TestInitDoesNotWriteThroughSymlinks:
+    def test_dangling_config_link_is_refused(self, tmp_path: Path) -> None:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        (proj / ".boxmunge").symlink_to(tmp_path / "outside")
+        assert run_init(proj, server="box.example.com", project="myapp", no_scaffold=True) == 1
+        assert not (tmp_path / "outside").exists()
+
+    def test_force_still_refuses_a_config_link_and_leaves_its_target(self, tmp_path: Path) -> None:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        victim = tmp_path / "victim"
+        victim.write_text("keep")
+        (proj / ".boxmunge").symlink_to(victim)
+        assert run_init(proj, server="box.example.com", project="myapp", force=True,
+                        no_scaffold=True) == 1
+        assert victim.read_text() == "keep"
+
+    def test_force_replaces_a_regular_config_atomically(self, tmp_path: Path) -> None:
+        (tmp_path / ".boxmunge").write_text("server: old\n")
+        assert run_init(tmp_path, server="new.example.com", project="myapp", force=True) == 0
+        assert "new.example.com" in (tmp_path / ".boxmunge").read_text()
+        assert [p.name for p in tmp_path.glob(".boxmunge.*")] == []
+
+    def test_scaffold_skips_a_dangling_link(self, tmp_path: Path) -> None:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        (proj / "app.py").symlink_to(tmp_path / "outside.py")
+        assert run_init(proj, server="box.example.com", project="myapp") == 0
+        assert not (tmp_path / "outside.py").exists()
+        assert (proj / "app.py").is_symlink()
+
+    def test_scaffold_refuses_a_linked_scripts_directory(self, tmp_path: Path) -> None:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (proj / "boxmunge-scripts").symlink_to(outside)
+        assert run_init(proj, server="box.example.com", project="myapp") == 1
+        assert list(outside.iterdir()) == []
+        assert not (proj / ".boxmunge").exists()
+        assert not (proj / "app.py").exists()
+
+    def test_scaffold_refuses_a_file_where_the_scripts_directory_goes(self, tmp_path,
+                                                                      capsys) -> None:
+        (tmp_path / "boxmunge-scripts").write_text("x")
+        assert run_init(tmp_path, server="box.example.com", project="myapp") == 1
+        assert "not a directory" in capsys.readouterr().err
+        assert not (tmp_path / ".boxmunge").exists()
+        assert not (tmp_path / "manifest.yml").exists()
+
+    def test_config_directory_is_a_clean_error_even_with_force(self, tmp_path, capsys) -> None:
+        (tmp_path / ".boxmunge").mkdir()
+        assert run_init(tmp_path, server="box.example.com", project="myapp", force=True) == 1
+        assert "is a directory" in capsys.readouterr().err
+
+    def test_kept_files_are_reported(self, tmp_path, capsys) -> None:
+        (tmp_path / "app.py").write_text("mine")
+        assert run_init(tmp_path, server="box.example.com", project="myapp") == 0
+        assert "Kept existing app.py" in capsys.readouterr().out
+        assert (tmp_path / "app.py").read_text() == "mine"
+
+    def test_dangling_manifest_link_counts_as_present(self, tmp_path: Path) -> None:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        (proj / "manifest.yml").symlink_to(tmp_path / "outside.yml")
+        assert run_init(proj, server="box.example.com", project="myapp") == 0
+        assert not (proj / "compose.yml").exists()
