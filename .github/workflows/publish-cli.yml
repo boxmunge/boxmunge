@@ -47,7 +47,7 @@ jobs:
           # Hash-pinned: the build that PyPI receives must be reproducible
           # from checked-in pins, exactly like the server release workflow.
           pip install --require-hashes -r cli/requirements.txt -r cli/requirements-publish.txt
-          pip install -e ./cli --no-deps
+          pip install --no-build-isolation -e ./cli --no-deps
 
       - name: Run client tests
         run: cd cli && python -m pytest tests -q

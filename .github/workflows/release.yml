@@ -84,7 +84,7 @@ jobs:
           # and every on-box install uses it.
           # Install boxmunge itself in editable mode without re-resolving deps
           # (already installed above).
-          pip install -e . --no-deps
+          pip install --no-build-isolation -e . --no-deps
 
       - name: Run tests
         run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m 'not integration' -v

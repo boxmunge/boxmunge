@@ -64,7 +64,9 @@ from boxmunge.cve.kev_http import (
 )
 from boxmunge.cve.kev_vulncheck import refresh_vulncheck
 from boxmunge.cve.kev_source_history import KevHistoryError, Served, load_history, note_served
-from boxmunge.cve.kev_withdrawals import KevWithdrawalsError, record_withdrawals
+from boxmunge.cve.kev_withdrawals import (
+    KEV_MAX_REMOVALS, KevWithdrawalsError, record_withdrawals,
+)
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.paths import BoxPaths
 
@@ -73,10 +75,6 @@ _LOGGER = logging.getLogger("boxmunge")
 # The catalog held ~1,770 entries in November 2026 and only grows. A refresh
 # below this floor is a broken feed, not a smaller catalog.
 KEV_MIN_ENTRIES = 1000
-# CISA very rarely withdraws an entry, and never many at once. More than
-# this many cached IDs missing from a new catalog is a poisoned or
-# rolled-back list.
-KEV_MAX_REMOVALS = 3
 # A dateReleased further ahead than this is bogus, not clock skew: CISA
 # stamps the catalog when it publishes it.
 KEV_MAX_FUTURE_RELEASE = timedelta(hours=1)

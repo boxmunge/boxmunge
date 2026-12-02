@@ -30,7 +30,7 @@ from tests.test_commands.test_quarantine_gate import MANIFEST, Box
 
 _CVE = CRIT.cve_id  # quarantined by seed_quarantine
 MIRROR = "https://mirror.example/kev.json"
-HELD = "Quarantine kept — CISA KEV withdrew"
+HELD = "Quarantine kept — KEV withdrew"
 LIFTED = "Quarantine lifted"
 
 
