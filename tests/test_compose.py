@@ -81,6 +81,14 @@ class TestGenerateComposeOverride:
         aliases = parsed["services"]["frontend"]["networks"]["boxmunge-proxy"]["aliases"]
         assert aliases == ["myapp-frontend"]
 
+    def test_the_proxy_network_ranks_below_the_projects_own_networks(self) -> None:
+        """gw_priority below the default 0: the project's own networks answer
+        a routed service's name lookups first and carry its default route."""
+        override = generate_compose_override(FULL_MANIFEST, user_compose={})
+        networks = yaml.safe_load(override)["services"]["frontend"]["networks"]
+        assert networks["boxmunge-proxy"]["gw_priority"] == -1
+        assert "gw_priority" not in (networks["default"] or {})
+
     def test_declares_external_network(self) -> None:
         override = generate_compose_override(FULL_MANIFEST, user_compose={})
         parsed = yaml.safe_load(override)

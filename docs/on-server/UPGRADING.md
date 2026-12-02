@@ -230,6 +230,11 @@ python3 --version
   `ERROR: Docker Compose 2.34.0 is older than 2.35.0, ... Upgrade it: apt-get install --only-upgrade docker-compose-plugin`.
   Run that (`sudo apt-get install --only-upgrade docker-compose-plugin`) before you upgrade.
   (The rehearsal tested the refusal, not this apt command.)
+- **Docker Engine:** 28.0.0 or newer (the first that honours the `gw_priority` boxmunge gives
+  routed services). An older one stops the upgrade with
+  `ERROR: Docker Engine 27.5.1 is older than 28.0.0, ... Upgrade it: apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io`.
+  Run that as root at a quiet time: it restarts the Docker daemon, and every container with
+  it (paused and quarantined projects stay down).
 - **Python:** 3.11 or newer. Debian 13 ships 3.13. If yours is older, ask for help: it means
   an OS upgrade first.
 

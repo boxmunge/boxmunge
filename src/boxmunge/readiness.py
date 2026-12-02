@@ -37,6 +37,8 @@ from boxmunge.compose_version import MIN_COMPOSE_VERSION, UPGRADE_COMMAND, compo
 from boxmunge.deploy_dirs import fix_command
 from boxmunge.deployed_inventory import InventoryError, started_images
 from boxmunge.docker_run import DockerError
+from boxmunge.engine_version import MIN_ENGINE_VERSION, engine_version_problem
+from boxmunge.engine_version import UPGRADE_COMMAND as ENGINE_UPGRADE_COMMAND
 from boxmunge.fs_walk import linked_tree_names
 from boxmunge.log import no_log_file
 from boxmunge.manifest import ManifestError, load_manifest_as_written
@@ -52,6 +54,7 @@ from boxmunge.version import FALLBACK_VERSION, get_build_version, parse_version_
 
 UPGRADE_FLOOR = "box.upgrade_floor"
 COMPOSE_VERSION = "box.compose_version"
+ENGINE_VERSION = "box.engine_version"
 LINKED_TREE = "box.linked_tree"
 DRY_RUN = "box.dry_run"
 DOCKER = "box.docker"
@@ -146,6 +149,17 @@ def _compose_version() -> list[Finding]:
     want = ".".join(map(str, MIN_COMPOSE_VERSION))
     return [_block(COMPOSE_VERSION, problem,
                    f"install Docker Compose {want} or newer, as root: {UPGRADE_COMMAND}")]
+
+
+def _engine_version() -> list[Finding]:
+    problem = engine_version_problem()
+    if problem is None:
+        return []
+    want = ".".join(map(str, MIN_ENGINE_VERSION))
+    return [_block(ENGINE_VERSION, problem,
+                   f"install Docker Engine {want} or newer, as root, at a quiet time (the "
+                   f"Docker daemon and every container restart): "
+                   f"{ENGINE_UPGRADE_COMMAND}")]
 
 
 def _control_file_problem(project_dir: Path) -> str | None:
@@ -322,6 +336,7 @@ def _evaluate(paths: BoxPaths) -> Readiness:
     installed = _installed(paths)
     box = (_box_rule(UPGRADE_FLOOR, lambda: _floor(paths, installed))
            + _box_rule(COMPOSE_VERSION, _compose_version)
+           + _box_rule(ENGINE_VERSION, _engine_version)
            + _box_rule(LINKED_TREE, lambda: _linked_trees(paths)))
     docker = _Docker()
     try:

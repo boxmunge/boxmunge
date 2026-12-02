@@ -25,6 +25,16 @@ _VERSION_RE = re.compile(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+][^ \t\r\n\v\f]*)
 UPGRADE_COMMAND = "apt-get install --only-upgrade docker-compose-plugin"
 
 
+def read_version(raw: str) -> tuple[str, tuple[int, int, int]] | None:
+    """The version a Docker command printed, as written and as numbers, or
+    None when the output is not one version (engine_version uses it too)."""
+    match = _VERSION_RE.fullmatch(raw.strip(_WHITESPACE))
+    if match is None:
+        return None
+    major, minor, patch = (int(g) for g in match.groups()[:3])
+    return match.group(0), (major, minor, patch)
+
+
 def compose_version_problem() -> str | None:
     """Why the installed Compose is unusable, or None if it is supported."""
     want = ".".join(map(str, MIN_COMPOSE_VERSION))
@@ -40,13 +50,12 @@ def compose_version_problem() -> str | None:
                 f"{stderr}. Install docker-compose-plugin {want} or newer.")
     # Bytes, not text mode: text mode would turn CRs into newlines.
     raw = result.stdout.decode("utf-8", "replace")
-    match = _VERSION_RE.fullmatch(raw.strip(_WHITESPACE))
-    if match is None:
+    version = read_version(raw)
+    if version is None:
         return (f"could not read the Docker Compose version from "
                 f"'docker compose version --short', which printed {raw!r}")
-    found = tuple(int(g) for g in match.groups()[:3])
-    if found < MIN_COMPOSE_VERSION:
-        return (f"Docker Compose {match.group(0)} is older than {want}, which "
+    if version[1] < MIN_COMPOSE_VERSION:
+        return (f"Docker Compose {version[0]} is older than {want}, which "
                 f"boxmunge needs to pass secrets to containers unchanged. "
                 f"Upgrade it: {UPGRADE_COMMAND}")
     return None

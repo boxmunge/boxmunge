@@ -238,7 +238,8 @@ jobs:
   userns-dind:
     # Tests that remap and restart the Docker daemon. They control dockerd
     # themselves inside a privileged dind container (no systemd there); see
-    # tests/integration/userns/run-in-dind.sh. Docker 28 boxes are on the
+    # tests/integration/userns/run-in-dind.sh. Docker 28 is boxmunge's
+    # minimum Engine (bootstrap/engine-version.sh); Docker 28 boxes are on the
     # graph driver; Docker 29 boxes may be on either store.
     # Pinned: on ubuntu-latest's Ubuntu 26.04 image, the privileged dind
     # container's root filesystem turns read-only partway through (EROFS on

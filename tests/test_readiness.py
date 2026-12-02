@@ -85,6 +85,15 @@ def test_box_compose_version(box, recorder) -> None:
     assert "apt-get install --only-upgrade docker-compose-plugin" in finding.remedy
 
 
+def test_box_engine_version_blocks_an_engine_older_than_28(box, recorder) -> None:
+    recorder.engine_version = "27.5.1"
+    finding = _only(evaluate(box), "box.engine_version")
+    assert (finding.severity, finding.when) == ("block", "before")
+    assert "27.5.1" in finding.message and "28.0.0" in finding.message
+    assert "apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io" \
+        in finding.remedy and "restart" in finding.remedy
+
+
 @pytest.mark.parametrize("tree", ["state", "projects"])
 def test_box_linked_tree(box, tmp_path, tree) -> None:
     """F09: a link at state/ or projects/ blocks before anything changes."""

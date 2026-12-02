@@ -712,6 +712,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-docker-engine-28",
+   "scope": "box",
+   "when": "before",
+   "kind": "required",
+   "title": "Docker Engine 28.0.0 or newer is required before the upgrade",
+   "change": "The upgrade's readiness check, install.sh and 'doctor' refuse a Docker Engine older than 28.0.0 and name the command: apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io. Run it as root at a quiet time: it restarts the Docker daemon and every container with it (paused and quarantined projects stay down). Routed services now give the shared boxmunge-proxy network gw_priority -1, below their project's own networks, which Engine 28 is the first to honour: a bare service name resolves to the project's own service first, and outbound traffic leaves through the project's network. A compose.yml that gives a routed service's network a gw_priority of -1 or lower is refused at start.",
+   "verify": "docker version --format '{{.Server.Version}}' prints 28.0.0 or newer, and 'doctor' shows Docker Engine version supported.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

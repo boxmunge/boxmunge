@@ -38,7 +38,7 @@ BASE = "python:3.13-slim"
 INSTALLED = "0.11.11"  # a release at the upgrade floor, running this tree's shim
 NEXT = "0.12.0"       # a breaking release after it: this tree, numbered so
 PREREQUISITES = ("bootstrap/upgrade-floor.sh", "bootstrap/python-floor.sh",
-                  "bootstrap/compose-version.sh")
+                  "bootstrap/compose-version.sh", "bootstrap/engine-version.sh")
 # The box's Docker CLI and Compose come from Docker's apt repository, as
 # bootstrap/init-host.sh installs them; sudo brings visudo.
 PREPARE = f"""set -e
@@ -155,6 +155,7 @@ def test_e2e_raised_python_floor_is_blocked_box_level_no_venv(bundle: Path, imag
     floor = met["bootstrap/python-floor.sh"]
     assert not floor["ok"] and "boxmunge needs Python 99.0 or newer" in floor["message"], log
     assert met["bootstrap/upgrade-floor.sh"]["ok"] and met["bootstrap/compose-version.sh"]["ok"], log
+    assert met["bootstrap/engine-version.sh"]["ok"], log
     assert any("python-floor.sh" in reason for reason in check["reasons"]), log
     # A box-level verdict: no venv was built, nothing of NEXT ran as deploy.
     assert check["readiness"] is None and check["dry_run"] is None, log

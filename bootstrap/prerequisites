@@ -8,3 +8,4 @@
 bootstrap/upgrade-floor.sh
 bootstrap/python-floor.sh
 bootstrap/compose-version.sh
+bootstrap/engine-version.sh

@@ -749,6 +749,10 @@ Concurrent `set`/`unset` calls on the same scope are serialised, so none is lost
 boxmunge needs Docker Compose 2.35 or newer (older releases cannot run its compose validation):
 `install.sh` refuses to install or upgrade with an older one, and `doctor` reports it.
 Upgrade with `apt-get install --only-upgrade docker-compose-plugin`.
+It needs Docker Engine 28.0.0 or newer too (older engines ignore the `gw_priority` that keeps
+a routed service's name lookups on its own project's networks first), refused and reported the
+same way. Upgrade with `apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io`,
+at a quiet time: it restarts the Docker daemon and every container with it.
 
 Secrets set by boxmunge before literal values were stored unquoted, and Compose
 interpreted `$`, ` #`, surrounding quotes and spaces in them. Such a value is left

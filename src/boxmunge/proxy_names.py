@@ -13,7 +13,8 @@ project's service, so:
 - merged_problems, on the model Compose runs (compose.yml merged with the
   overlay): boxmunge-proxy is its only external network, and only the
   services the overlay routes join it, each with exactly the alias the
-  overlay gave it and no hostname of its own. Refused at every start: a
+  overlay gave it and no hostname of its own, and below every other network
+  it joins in gw_priority (PROXY_GW_PRIORITY). Refused at every start: a
   name on the shared network has no harmless form.
 - name_problems, across the box: a compose project may not take a name
   that is another one's alias, nor another of its own services' (staging
@@ -26,8 +27,12 @@ project's service, so:
 
 A service's own name is shared by every compose project that routes a
 service of that name (`web`, `api`), staging and production of one project
-included: name_problems warns, and a routed service reaches its siblings
-by their network-qualified name (see PROJECT_CONVENTIONS).
+included. Docker (Engine 28 and newer) answers a routed container's lookup
+from its networks in gw_priority order, so a bare name resolves on the
+project's own networks first; but a sibling that is not running is known
+only on the shared network, where the name resolves to the other project's
+service. name_problems warns, and a routed service reaches its siblings by
+their network-qualified name (see PROJECT_CONVENTIONS).
 Unlike the hardening rules, none of this is relaxed by `security.profile: off`.
 """
 from __future__ import annotations
@@ -49,6 +54,11 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 PROXY_NETWORK = "boxmunge-proxy"
+# A routed service's gw_priority on boxmunge-proxy. Below the default 0 of
+# every network the project declares, so those answer DNS lookups first and
+# carry the container's default route (one that cannot, an internal
+# network, is passed over for the route).
+PROXY_GW_PRIORITY = -1
 STAGING_SUFFIX = "-staging"
 _WHY = ("Compose gives each routed service its own name and its containers' names "
         "on that network")
@@ -141,8 +151,9 @@ def name_problems(mine: Holder, others: list[Holder]) -> NameCheck:
         if shared and other.project != mine.project:
             check.warnings.append(
                 f"routed service(s) {', '.join(shared)} share their names with "
-                f"{other.label}'s on {PROXY_NETWORK}, where a bare-name lookup from a "
-                f"routed service resolves to both. Call siblings as "
+                f"{other.label}'s on {PROXY_NETWORK}. A routed service's bare-name "
+                f"lookup is answered by its own project's networks first, but while a "
+                f"sibling is not running it resolves to the other's. Call siblings as "
                 f"<service>.{mine.prefix}_default.")
     return check
 
@@ -272,4 +283,34 @@ def merged_problems(model: dict[str, Any], mine: Holder) -> list[str]:
                     f"service {name} has the aliases {sorted(aliases or ())} on "
                     f"{PROXY_NETWORK} in the model the project runs; boxmunge gives it "
                     f"{mine.alias(name)} alone. Remove the other aliases from compose.yml.")
+            else:
+                problems += _priority_problems(name, cfg, joined, proxy_keys)
     return problems + hostname_problems(services, mine.services)
+
+
+def _gw_priority(cfg: Any) -> Any:
+    return cfg.get("gw_priority", 0) if isinstance(cfg, dict) else 0
+
+
+def _above_proxy(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > PROXY_GW_PRIORITY
+
+
+def _priority_problems(name: str, proxy_cfg: Any, joined: dict[str, Any],
+                       proxy_keys: set[str]) -> list[str]:
+    """A routed service's own networks must come before boxmunge-proxy in
+    gw_priority: Docker asks them first for a name, so a sibling's bare
+    name resolves to the project's own service, not another project's."""
+    found = _gw_priority(proxy_cfg)
+    if found != PROXY_GW_PRIORITY or isinstance(found, bool):
+        return [f"service {name} has gw_priority {found!r} on {PROXY_NETWORK} in the model "
+                f"the project runs; boxmunge gives it {PROXY_GW_PRIORITY}, so the project's "
+                f"own networks answer its name lookups first. Its compose.boxmunge.yml was "
+                f"written before that rule; a redeploy (for a staging copy, a new stage) "
+                f"rewrites it."]
+    return [f"service {name}: network {net!r} has gw_priority {_gw_priority(cfg)!r}, which "
+            f"must be a whole number above {PROXY_GW_PRIORITY} ({PROXY_NETWORK}'s), so the "
+            f"project's own networks answer its name lookups first. Remove gw_priority "
+            f"from that network in compose.yml."
+            for net, cfg in sorted(joined.items())
+            if net not in proxy_keys and not _above_proxy(_gw_priority(cfg))]

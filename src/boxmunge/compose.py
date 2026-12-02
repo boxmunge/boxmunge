@@ -19,6 +19,7 @@ from boxmunge.fileutil import atomic_write_text
 from boxmunge.image_pins import ImagePin, read_pins
 from boxmunge.log import log_operation
 from boxmunge.paths import BoxPaths
+from boxmunge.proxy_names import PROXY_GW_PRIORITY, PROXY_NETWORK
 from boxmunge.published_ports import overlay_ports
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.compose_hardening import apply_run_user, hardening_fragment
@@ -106,10 +107,12 @@ def _build_service_override(
         routes = svc.get("routes", [])
 
         if routes:
+            # The shared network is the container's last resort for names
+            # and its default route: its own project's networks come first.
             alias = f"{prefix}-{svc_name}"
             svc_override["networks"] = {
                 "default": {},
-                "boxmunge-proxy": {"aliases": [alias]},
+                PROXY_NETWORK: {"aliases": [alias], "gw_priority": PROXY_GW_PRIORITY},
             }
 
         if env_file_list:

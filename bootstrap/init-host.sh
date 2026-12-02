@@ -154,6 +154,10 @@ echo "##BOXMUNGE:STEP:3:15:Installing Docker"
 # User-namespace remapping, configured before Docker's first start (userns.sh).
 userns_before_docker
 banner "Step 3/14: Installing Docker"
+# Docker Engine 28.0.0 and Compose 2.35.0 are boxmunge's minimums: Docker's
+# stable repository carries newer ones, and install.sh checks both after this
+# bootstrap (bootstrap/engine-version.sh, compose-version.sh), which also
+# refuses a Docker installed before boxmunge that is older.
 if command -v docker &>/dev/null; then
     echo "Docker already installed — skipping."
 else
