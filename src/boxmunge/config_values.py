@@ -18,6 +18,7 @@ import ipaddress
 import re
 from typing import Any, Callable, Iterable, NamedTuple
 
+from boxmunge.host_patching import DOCKER_MODES, acknowledgement_problem, parse_window
 from boxmunge.manifest_fields import VALID_STRATEGIES
 from boxmunge.supply_chain.settings import cooldown_problem
 
@@ -84,6 +85,19 @@ def _strategy(value: Any) -> tuple[str, str] | None:
     if isinstance(value, str) and value in VALID_STRATEGIES:
         return None
     return (f"one of {', '.join(VALID_STRATEGIES)}",
+            "another string" if isinstance(value, str) else found(value))
+
+
+def _docker_mode(value: Any) -> tuple[str, str] | None:
+    if isinstance(value, str) and value in DOCKER_MODES:
+        return None
+    return " or ".join(DOCKER_MODES), "another string" if isinstance(value, str) else found(value)
+
+
+def _window(value: Any) -> tuple[str, str] | None:
+    if parse_window(value) is not None:
+        return None
+    return ('a local time range "HH:MM-HH:MM" of two different times, e.g. "03:00-05:00"',
             "another string" if isinstance(value, str) else found(value))
 
 
@@ -250,6 +264,8 @@ BLOCKS: dict[str, dict[str, Check]] = {
     "logging": {"docker_max_size": _text, "docker_max_file": _whole_number(1)},
     "container_updates": {"enabled": _boolean, "strategy": _strategy},
     "security": {},  # cooldown_hours is checked by supply_chain.settings
+    "host_patching": {"docker": _docker_mode, "window": _window,
+                      "accept_unpatched_docker": _boolean},
 }
 
 
@@ -273,6 +289,9 @@ def value_problems(config: dict[str, Any], where: object) -> list[Problem]:
             continue
         for key, check in keys.items():
             problems += problem(f"{block_name}.{key}", block[key], check)
+        if block_name == "host_patching" and (wrong := acknowledgement_problem(block)):
+            problems.append(Problem("host_patching.docker",
+                                    f"'host_patching.docker' in {where}: {wrong}"))
         if block_name == "security":
             wrong = cooldown_problem(block["cooldown_hours"])
             if wrong is not None:

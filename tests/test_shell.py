@@ -182,6 +182,7 @@ class TestAllowedCommands:
             "_crowdsec-apply",  # root install step
             "unban",             # Operator-only (root): cscli needs root.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.
+            "docker-patch",      # Installs the Docker packages: root's (its timer, the supervisor).
             "_job-runner",       # Internal: boxmunge-jobs.service's queue runner.
             "stash",             # Root-context only; reached via the upgrade shim.
             "container-update",  # Triggered by systemd timer, not by operators.

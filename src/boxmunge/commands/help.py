@@ -121,6 +121,8 @@ Operator only (as root, not in the deploy shell):
   upgrade-readiness       Check this box and its projects against the installed
                           release's rules (--json: the upgrade check's contract)
   container-update        Pull and recreate Caddy and project image: containers
+  docker-patch            Patch Docker Engine, containerd and runc now (--now), as
+                          its nightly window does, or show their state (--status)
   install-txn <p> --drop  Drop a stale install record
   supply-chain skip-cooldown <p> [svc]
                           Apply now the digest the cooldown holds (--reason,

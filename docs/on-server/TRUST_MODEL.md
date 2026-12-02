@@ -490,6 +490,13 @@ boxmunge hardens the VPS as part of installation:
 - **Unattended upgrades** — automatic OS security patches. `health` (`auto-updates`) and every
   `auto-update` run check that package lists are refreshing and updates are being installed,
   and `auto-update` alerts when they are not
+- **Container runtime patching** — Docker Engine, containerd and runc (and the Docker CLI
+  plugins) come from Docker's repository, outside unattended-upgrades. boxmunge patches them
+  nightly in `host_patching.window`, within the installed Engine major, sequencing the daemon
+  restart around the projects (held projects stay down) and verifying it, rolling back a daemon
+  that fails. The operator alone can hold them (`host_patching.docker: manual` with
+  `accept_unpatched_docker: true`); `health` (`docker-patching`) then warns while an update is
+  pending (OPERATIONS.md, "Docker patching")
 - **Automatic security and break-fix updates** — every 4 hours boxmunge checks for its own releases and applies security releases, plus break-fix releases unless `auto_update.breakfix` is `false`
 
 ## Per-Project Container Hardening

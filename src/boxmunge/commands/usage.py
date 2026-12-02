@@ -474,6 +474,18 @@ Pull and recreate Caddy and project image: containers. A service that also
 declares build: is not pulled: its image: names the local build. --dry-run
 pulls and reports what would change without recreating anything.
 Operator-only: run it as root, as boxmunge-server (its daily timer does).""",
+    "docker-patch": """\
+Usage: boxmunge docker-patch [--now | --status]
+
+Patch Docker Engine, containerd (with runc) and the Docker CLI plugins, within
+the installed Engine's major version. With no flag, as its timer runs it: once
+a night inside host_patching.window, when host_patching.docker is window (the
+default). The daemon restart stops every container; projects come back through
+their checked start, and paused, quarantined and monitor-stopped ones stay down.
+A failure alerts, and a failed daemon is rolled back.
+--now patches now, whatever the setting and the time. --status shows the
+setting, what is pending and the last run, and changes nothing.
+Operator-only: run it as root, as boxmunge-server.""",
     "_discover-update": """\
 Usage: boxmunge _discover-update --json [--auto]
 

@@ -6,6 +6,7 @@ from typing import Any
 import yaml
 
 from boxmunge.config_values import Problem, among, found, value_problems
+from boxmunge import host_patching
 from boxmunge.paths import BoxPaths
 
 
@@ -33,6 +34,9 @@ DEFAULTS: dict[str, Any] = {
     "version_check": {"enabled": True},
     # First-seen cooldown for unattended image changes, in hours (0 = off, max 72).
     "security": {"cooldown_hours": 24},
+    # Docker Engine, containerd/runc and the CLI plugins: patched in the
+    # nightly window unless the operator holds them (boxmunge.host_patching).
+    "host_patching": dict(host_patching.DEFAULTS),
 }
 
 # Blocks of boolean switches: block -> its keys.

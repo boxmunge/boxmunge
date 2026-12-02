@@ -109,6 +109,7 @@ systemctl enable --now \
     boxmunge-auto-update.timer \
     boxmunge-backup-sync.timer \
     boxmunge-backup.timer \
+    boxmunge-docker-patch.timer \
     boxmunge-health.timer \
     boxmunge-jobs.path \
     boxmunge-kev-watch.timer \

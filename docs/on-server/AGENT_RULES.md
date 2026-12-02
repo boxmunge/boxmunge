@@ -186,7 +186,7 @@ The restricted shell does not allow:
 - Running commands as root (`sudo`)
 - Accessing documentation files directly (use `agent-help <topic>` instead)
 - Any command that is not a boxmunge subcommand
-- The operator-only commands and forms: `container-update`, `install-txn`,
+- The operator-only commands and forms: `container-update`, `docker-patch`, `install-txn`,
   host-scope suppressions (`security suppress --host`, `security unsuppress --host`),
   `security scan --apply-held`, `supply-chain skip-cooldown` and
   `supply-chain accept-drift` (they set aside the cooldown or the drift check; never ask for
