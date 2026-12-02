@@ -25,4 +25,6 @@ EXPOSE 8147
 # privacy statement in static/index.html says so. --no-control-socket: gunicorn
 # 25.1+ otherwise opens a runtime control socket under $HOME/.gunicorn, which
 # the read-only root filesystem refuses (an ERROR on every start).
-CMD ["sh", "-c", "python db_schema.py /data/checks.db && exec gunicorn --bind 0.0.0.0:8147 --workers 2 --no-control-socket --access-logfile - 'app:create_app()'"]
+# gthread: a request waiting on its client costs one of 16 threads, not one of
+# two workers; request_limits.bound_body_read caps how long a body may take.
+CMD ["sh", "-c", "python db_schema.py /data/checks.db && exec gunicorn --bind 0.0.0.0:8147 --workers 2 --worker-class gthread --threads 8 --timeout 30 --no-control-socket --access-logfile - 'app:create_app()'"]

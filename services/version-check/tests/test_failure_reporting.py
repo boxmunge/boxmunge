@@ -209,3 +209,25 @@ class TestCircuitBreakerBreakfix:
         assert data["security"]["version"] == "0.2.1"
         assert data["breakfix"]["version"] == "0.2.1"
         assert data["status"] == "security_update_available"
+
+
+class TestSlowBodies:
+    class Stalled:
+        def read(self, *_):
+            raise TimeoutError("timed out")
+
+    class Socket:
+        timeout = None
+
+        def settimeout(self, seconds):
+            self.timeout = seconds
+
+    def test_a_body_that_stalls_is_refused_and_the_socket_has_a_deadline(self, client):
+        import request_limits
+        sock = self.Socket()
+        resp = client.post("/v1/report-failure", content_length=100,
+                           content_type="application/json",
+                           environ_overrides={"gunicorn.socket": sock,
+                                              "wsgi.input": self.Stalled()})
+        assert resp.status_code == 400
+        assert sock.timeout == request_limits.BODY_READ_SECONDS

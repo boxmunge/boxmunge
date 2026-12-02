@@ -23,6 +23,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from flask import request
+
 import db
 
 
@@ -30,6 +32,22 @@ import db
 LIMITED = "limited"
 NETWORK_LIMITED = "network_limited"  # RequestLimiter: the client's network used its limit
 FULL = "full"
+
+
+BODY_READ_SECONDS = 10
+
+
+def bound_body_read() -> None:
+    """Give the rest of this request BODY_READ_SECONDS between reads of its body.
+
+    Under gunicorn the client socket is in the WSGI environ; a read that
+    waits longer fails, werkzeug answers 400 (client disconnected), and the
+    worker thread is freed. Call it before reading the body. Outside gunicorn (the
+    test client) there is no socket and the server's own limits apply.
+    """
+    sock = request.environ.get("gunicorn.socket")
+    if sock is not None:
+        sock.settimeout(BODY_READ_SECONDS)
 
 
 def utc_today() -> date:

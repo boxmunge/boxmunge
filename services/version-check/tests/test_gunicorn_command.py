@@ -34,3 +34,10 @@ def test_the_command_still_binds_the_service_port_with_two_workers():
     assert args.bind == ["0.0.0.0:8147"]
     assert args.workers == 2
     assert args.args == ["app:create_app()"]
+
+
+def test_a_request_waiting_on_its_client_costs_a_thread_not_a_worker():
+    args = _parsed()
+    assert args.worker_class == "gthread"
+    assert args.threads >= 8
+    assert args.timeout == 30

@@ -32,7 +32,7 @@ import admin_auth
 import admin_pages
 import webauthn_store
 from prefix_store import network_prefix
-from request_limits import RateLimiter, client_key
+from request_limits import RateLimiter, bound_body_read, client_key
 
 ALGORITHMS = [COSEAlgorithmIdentifier.ECDSA_SHA_256, COSEAlgorithmIdentifier.EDDSA]
 RP_NAME = "boxmunge version-check"
@@ -67,6 +67,7 @@ def relying_party(rp_id: str) -> dict[str, str]:
 
 
 def _json_body() -> dict:
+    bound_body_read()
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         raise Refusal(400, "body must be a JSON object")
