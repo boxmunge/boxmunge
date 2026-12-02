@@ -123,6 +123,18 @@ def test_verified_key_is_recorded_for_the_new_port(target, keys, fake_remote) ->
     assert f"[{HOST}]:922 {t} {b}\n" in target.known_hosts.read_text()
 
 
+def test_verified_key_is_also_recorded_for_the_hostname(target, keys, fake_remote) -> None:
+    _offer(fake_remote, keys["ed"])
+    ensure_trusted(target, keys["ed"][2], None)
+    patterns = record_for_port(target, 922, "app.example.org")
+    t, b, _ = keys["ed"]
+    text = target.known_hosts.read_text()
+    assert f"[app.example.org]:922 {t} {b}\n" in text
+    assert patterns == [f"[{HOST}]:922", "[app.example.org]:922"]
+    assert record_for_port(target, 922, "app.example.org") == patterns
+    assert text == target.known_hosts.read_text()
+
+
 def test_every_setup_connection_checks_host_keys(target) -> None:
     for argv in (target.ssh("true"), target.ssh("true", True), target.scp("a", "/tmp/b")):
         assert "StrictHostKeyChecking=yes" in argv
