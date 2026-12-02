@@ -32,6 +32,7 @@ nightly run goes on without it.
 """
 from __future__ import annotations
 
+import traceback
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -179,15 +180,14 @@ def _deliver(paths: BoxPaths, send: Send, now: datetime, held: list[str] | None)
                              "goes on without: another run could send the same alert)", e)
         sync = _expected_sync(paths)
         for project in deployed_projects(paths):
-            try:
-                s = standing(paths, project, now)
-            except OSError as e:
-                log_error("backup", f"Backup alerts for {project} were not checked: {e}",
-                          paths, project=project)
-                continue
-            s = _start_clock(paths, s, now, held)
-            _send_due(paths, send, project, s.record,
-                      _project_alerts(s, sync, now), held, now)
+            try:   # one project's damaged record never stops the others' alerts
+                s = _start_clock(paths, standing(paths, project, now), now, held)
+                _send_due(paths, send, project, s.record,
+                          _project_alerts(s, sync, now), held, now)
+            except Exception as e:   # noqa: BLE001 -- reported, never swallowed
+                log_error("backup", f"Backup alerts for {project} were not checked "
+                          f"({type(e).__name__}): {e}", paths, project=project,
+                          detail={"traceback": "".join(traceback.format_exception(e))})
         if sync is not None:
             _send_due(paths, send, None, sync, _sync_alerts(sync), held, now)
 
@@ -197,8 +197,9 @@ def deliver(paths: BoxPaths, send: Send, *, now: datetime | None = None) -> None
     alert that is due and was not delivered yet."""
     try:
         _deliver(paths, send, now or datetime.now(timezone.utc), held=None)
-    except OSError as e:   # the projects directory cannot be listed
-        report_unwritten(paths, None, "which backup alerts were due", e)
+    except Exception as e:   # noqa: BLE001 -- reported, never swallowed
+        report_unwritten(paths, None,
+                         f"which backup alerts were due ({type(e).__name__})", e)
 
 
 def alert_backups(paths: BoxPaths, *, now: datetime | None = None) -> None:
@@ -207,10 +208,11 @@ def alert_backups(paths: BoxPaths, *, now: datetime | None = None) -> None:
     held: list[str] = []
     try:
         _deliver(paths, notify, now or datetime.now(timezone.utc), held)
-    except OSError as e:
-        log_error("backup", f"Backup alerts were not checked or sent: {e}. `boxmunge "
-                  f"health` (backup-freshness) says what it sees of the backup state, "
-                  f"and the nightly runs alert.", paths)
+    except Exception as e:   # noqa: BLE001 -- reported, never swallowed
+        log_error("backup", f"Backup alerts were not checked or sent "
+                  f"({type(e).__name__}): {e}. `boxmunge health` (backup-freshness) "
+                  f"says what it sees of the backup state, and the nightly runs alert.",
+                  paths, detail={"traceback": "".join(traceback.format_exception(e))})
     if held:
         log_error("backup", f"{len(held)} backup alert(s) held: the backup state cannot be "
                   f"written, so each would be sent again every five minutes. `boxmunge "

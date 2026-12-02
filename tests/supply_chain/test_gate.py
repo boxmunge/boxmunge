@@ -432,3 +432,20 @@ def test_plan_bases_applies_a_base_still_named_and_not_one_moved_on_from() -> No
     _, steps = plan_bases(ledger, now=T0 + DAY, probe=lambda r: D3, **kw)
     assert steps[0].kind is StepKind.SOAKING and steps[0].digest == D3
     assert "moved on before" in steps[0].warning
+
+
+def test_a_soaked_digest_the_tag_no_longer_names_is_not_applied() -> None:
+    """D2 soaked and the tag still named it at its window's end (a hold kept
+    it from applying); the tag now names D3: D2 is dropped with a warning."""
+    entry = _entry(seen=((D1, T0 - 10 * DAY), (D2, T0 - 3 * DAY)))
+    seen = tuple(replace(s, last_seen=T0 - DAY) if s.digest == D2 else s for s in entry.seen)
+    ledger = _ledger(db=replace(entry, seen=seen))
+    for held in (frozenset(), frozenset({"db"})):
+        _, steps = _plan(ledger, probed=D3, held=held)
+        (step,) = steps
+        assert step.kind is StepKind.SOAKING and step.digest == D3
+        assert D2 in step.warning and "no longer names" in step.warning
+        assert to_apply(steps) == {}
+    _, steps = _plan(ledger, probed=D2)
+    assert steps[0].kind is StepKind.APPLY and steps[0].digest == D2
+    assert steps[0].warning is None

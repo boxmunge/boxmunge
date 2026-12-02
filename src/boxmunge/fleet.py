@@ -3,13 +3,15 @@
 
 A fleet loop (check-all, status, health, ...) must not let one project's
 broken input stop it from reaching the others, and must not let that
-project silently vanish either. Catch ``PROJECT_INPUT_ERRORS`` around the
-per-project body, call ``report_project_failure``, carry on, and make the
+project silently vanish either. Catch ``PROJECT_INPUT_ERRORS`` (or, in a
+loop that must never stop, any ``Exception``) around the per-project
+body, call ``report_project_failure``, carry on, and make the
 command's exit code show that a project failed.
 """
 
 import json
 import sys
+import traceback
 
 from boxmunge.config import ConfigError
 from boxmunge.cve.quarantine import QuarantineError
@@ -41,5 +43,6 @@ def report_project_failure(
     log_error(
         component, f"project could not be processed: {error}",
         paths, project=project,
-        detail={"error_type": type(error).__name__},
+        detail={"error_type": type(error).__name__,
+                "traceback": "".join(traceback.format_exception(error))},
     )

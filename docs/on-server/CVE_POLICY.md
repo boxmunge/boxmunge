@@ -1559,7 +1559,8 @@ distro-affected `python3` finding would be de-escalated exactly like a
 genuinely-foreign `perl-base` finding would be. boxmunge logs a warning
 (component `cve-scan`) when it detects this — a de-escalation against an
 OS-class runtime package with an empty, *inferred* (not declared) runtime
-set — but the remedy is on the operator: declare `security.runtimes`
+set (for a finding with an upstream fix, one whose strict fix deadline or
+autofix patch the gate removed) — but the remedy is on the operator: declare `security.runtimes`
 explicitly for any image whose runtime isn't installed through a
 Trivy-recognised language package manager.
 

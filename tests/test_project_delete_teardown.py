@@ -176,6 +176,24 @@ class TestContainerOwnedData:
         err = capsys.readouterr().err
         assert "Permission denied" in err and "project-delete" in err
 
+    def test_a_directory_that_cannot_be_removed_keeps_the_pause_and_quarantine(
+            self, box, monkeypatch, capsys):
+        from boxmunge.commands import project_delete_cmd as pd
+        monkeypatch.setattr(pd, "container_owned_dirs", lambda root: [root / "pgdata"])
+
+        def empty(label, root, rel):
+            raise DockerError("rm: can't remove '/p/pgdata/f': Permission denied")
+        monkeypatch.setattr(pd, "empty_under", empty)
+        assert _delete(box, MagicMock()) == 1
+        assert is_registered(NAME, box)
+        assert box.project_paused_state(NAME).exists()
+        assert box.project_quarantine_state(NAME).exists()
+        assert is_blocked(NAME, box)
+        # the retry, once the cause is fixed, removes the state with the directory
+        monkeypatch.setattr(pd, "container_owned_dirs", lambda root: [])
+        assert _delete(box, MagicMock()) == 0
+        assert not box.project_paused_state(NAME).exists() and not is_registered(NAME, box)
+
     def test_teardown_removes_orphans_too(self, box):
         down = MagicMock()
         assert _delete(box, down) == 0
@@ -301,7 +319,7 @@ class TestUnremovableState:
         assert _delete(box, MagicMock()) == 1
         err = capsys.readouterr().err
         assert "Permission denied" in err and "project-delete" in err
-        assert is_registered(NAME, box) and box.project_dir(NAME).exists()
+        assert is_registered(NAME, box) and not box.project_dir(NAME).exists()
 
 
 @pytest.mark.skipif(__import__("os").getuid() == 0, reason="root can write a 0555 directory")

@@ -127,7 +127,7 @@ def read_quarantine_state(
         if raw is None:
             return None
         state = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
         raise QuarantineError(f"Cannot read quarantine state {path}: {e}") from e
     if not isinstance(state, dict):
         raise QuarantineError(f"Quarantine state {path} is not a JSON object")

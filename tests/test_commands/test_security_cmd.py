@@ -1726,6 +1726,49 @@ def test_scan_warns_on_empty_inferred_runtime_deescalation(
     assert getattr(matching[0], "project", None) == "demo"
 
 
+def test_scan_warns_when_the_gate_drops_the_fix_deadline_of_a_fixable_finding(
+    monkeypatch, tmp_path,
+) -> None:
+    """A fixable OS runtime package stays IGNORED_FIXED either way, but the
+    empty inferred runtime set removes its fix deadline and autofix patch:
+    the warning to declare security.runtimes must cover it too."""
+    from datetime import datetime, timezone
+    from boxmunge.commands.security_actions import cmd_security_scan
+    from boxmunge.cve.scanner import (
+        AttackVector, Finding, PkgClass, ScanResult, Severity, VulnStatus,
+    )
+    paths = _scan_paths(tmp_path, posture="strict")
+    monkeypatch.setattr(
+        "boxmunge.commands.security_actions.refresh_db", lambda: None,
+    )
+    fixable = Finding(
+        cve_id="CVE-2026-13335", severity=Severity.CRITICAL, package="python3",
+        installed_version="3.13.0-1", fixed_version="3.13.0-2", title="CPython bug",
+        primary_url=None, attack_vector=AttackVector.NETWORK, status=VulnStatus.AFFECTED,
+        vendor_severities={"debian": Severity.CRITICAL}, pkg_class=PkgClass.OS,
+        pkg_type="debian",
+    )
+    sr = ScanResult(
+        image_ref="myapp:1.0", findings=(fixable,),
+        scanned_at=datetime(2026, 5, 6, tzinfo=timezone.utc), db_version="2026-05-06",
+        lang_types=frozenset(),
+    )
+    monkeypatch.setattr(
+        "boxmunge.commands.security_scan_core.scan_image", lambda r, **kw: sr,
+    )
+    records, detach = _capture_log_records()
+    try:
+        cmd_security_scan([], paths)
+    finally:
+        detach()
+    matching = [
+        r for r in records
+        if getattr(r, "component", None) == "cve-scan"
+        and "python3" in getattr(r, "detail", {}).get("packages", [])
+    ]
+    assert len(matching) == 1
+
+
 def _empty_runtime_warning_records(records) -> list:
     return [
         r for r in records

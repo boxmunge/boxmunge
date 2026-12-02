@@ -6,7 +6,9 @@ nothing is deleted: the compose files are what a retry needs to reach the
 containers. ``--force`` deletes anyway and warns that containers may be
 left running. On success every per-project file goes, including pause and
 quarantine markers, so a project later created with the same name starts
-clean.
+clean. The project directory goes before that state, and the registry entry
+last: a delete that stops part-way leaves the project registered with its
+pause, quarantine and supply-chain pins still in force.
 """
 
 import os
@@ -265,16 +267,6 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
                       paths, project=project_name)
             rc = 1
 
-    try:
-        remove_project_state(paths, project_name)
-    except OSError as e:
-        print(f"ERROR: Could not remove the state of '{project_name}': {e}\n  Its "
-              f"containers are down; its directory and registry entry are kept. Fix "
-              f"the cause and run project-delete again.", file=sys.stderr)
-        log_error("project-delete", f"Removing the project's state failed: {e}",
-                  paths, project=project_name)
-        return 1
-
     project_dir = paths.project_dir(project_name)
     if project_dir.exists():
         try:
@@ -286,6 +278,16 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
             log_error("project-delete", f"Removing the project directory failed: {e}",
                       paths, project=project_name)
             return 1
+
+    try:
+        remove_project_state(paths, project_name)
+    except OSError as e:
+        print(f"ERROR: Could not remove the state of '{project_name}': {e}\n  Its "
+              f"containers and directory are gone; its registry entry is kept. Fix "
+              f"the cause and run project-delete again.", file=sys.stderr)
+        log_error("project-delete", f"Removing the project's state failed: {e}",
+                  paths, project=project_name)
+        return 1
 
     if is_registered(project_name, paths):
         registry_remove(project_name, paths)

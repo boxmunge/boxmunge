@@ -2,7 +2,7 @@
 """The decision cores: pin, unpin and approve (supply_chain.decide)."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -176,15 +176,32 @@ def test_approve_applies_pending_and_records_how_approve(paths, box, capsys) -> 
     assert pinned_services(paths, NAME) == {"db", "cache"}
 
 
-def test_approve_applies_the_older_soaked_digest_and_notes_the_newer(paths, box, capsys) -> None:
+def test_approve_does_not_apply_a_soaked_digest_the_tag_no_longer_names(paths, box, capsys) -> None:
     _ledger(paths, db=_entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=1)),)))
     box.tags = {PG: D_NEWER}   # first seen by this approve: it starts its cooldown
     _pinned(paths, "db")
     capsys.readouterr()
-    assert decide.approve_locked(paths, NAME, "db", "operator") == 0
-    assert box.applied == [({"db": D_NEW}, "approve")]
+    assert decide.approve_locked(paths, NAME, "db", "operator") == 1
+    assert box.applied == []
+    err = capsys.readouterr().err
+    assert f"the tag no longer names {D_NEW}" in err and "not applied" in err
     assert [s.digest for s in read_ledger(paths, NAME).services["db"].seen] == [
         D_OLD, D_NEW, D_NEWER]
+
+
+def test_approve_of_an_unpinned_service_does_not_promise_a_digest_the_tag_left(
+        paths, box, capsys) -> None:
+    # D_NEW soaked and named through its window; the last probe saw the tag
+    # back on the approved digest.
+    entry = _entry((Seen(D_NEW, NOW - timedelta(days=2), NOW - timedelta(days=1)),))
+    _ledger(paths, db=replace(entry, seen=tuple(
+        replace(s, last_seen=NOW - timedelta(hours=1)) if s.digest == D_OLD else s
+        for s in entry.seen)))
+    box.tags = {PG: D_OLD}
+    capsys.readouterr()
+    assert decide.approve_locked(paths, NAME, "db", "operator") == 1
+    err = capsys.readouterr().err
+    assert "no longer names it" in err and "applies it at its next run" not in err
 
 
 def test_approve_prints_each_held_service_still_soaking(paths, box, capsys) -> None:
