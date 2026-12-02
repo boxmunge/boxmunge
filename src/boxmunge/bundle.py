@@ -235,6 +235,9 @@ def _check_members(members: list[tarfile.TarInfo]) -> str:
     """
     tops: set[str] = set()
     for m in members:
+        if "\0" in m.name or "\0" in m.linkname:
+            raise BundleError(f"Bundle entry {m.name!r} has a NUL character in its name "
+                              f"or link target")
         if m.name.startswith("/") or ".." in m.name.split("/"):
             raise BundleError(f"Unsafe path in bundle: {m.name}")
         parts = _member_parts(m.name)
@@ -243,9 +246,9 @@ def _check_members(members: list[tarfile.TarInfo]) -> str:
         tops.add(parts[0])
         if len(parts) > MAX_MEMBER_DEPTH:
             raise BundleError(
-                f"Bundle entry '{m.name}' is {len(parts)} directories deep; a bundle may "
-                f"nest at most {MAX_MEMBER_DEPTH} levels. Flatten the tree and bundle it "
-                f"again.")
+                f"Bundle entry '{m.name}' has {len(parts)} path components (the top "
+                f"directory and the entry's own name included); a bundle may have at most "
+                f"{MAX_MEMBER_DEPTH}. Flatten the tree and bundle it again.")
         if not (m.isfile() or m.isdir() or m.issym() or m.islnk()):
             raise BundleError(
                 f"Bundle entry '{m.name}' is a device, FIFO or other special "

@@ -91,10 +91,10 @@ def test_an_entry_nested_too_deep_is_refused_before_anything_is_written(
     monkeypatch.setattr(bundle, "BUNDLE_SCRATCH", scratch)
     deep = "myapp/" + "/".join(["d"] * bundle.MAX_MEMBER_DEPTH) + "/f"
     path = _bundle(tmp_path / "b.tar.gz", lambda t: _file(t, deep))
-    with pytest.raises(BundleError, match="directories deep"):
+    with pytest.raises(BundleError, match="path components"):
         extract_bundle(path, _out(tmp_path))
     assert list(scratch.iterdir()) == []
-    with pytest.raises(BundleError, match="directories deep"):
+    with pytest.raises(BundleError, match="path components"):
         inspect_bundle(path)
 
 
@@ -125,3 +125,9 @@ def test_scratch_that_cannot_be_removed_is_reported_not_raised(
     tree = extract_bundle(_bundle(tmp_path / "b.tar.gz", lambda t: None), _out(tmp_path))
     assert (tree / "manifest.yml").is_file()
     assert "Remove it by hand" in capsys.readouterr().err
+
+
+def test_a_name_with_a_nul_character_is_refused() -> None:
+    info = tarfile.TarInfo("myapp/a\0b")
+    with pytest.raises(BundleError, match="NUL"):
+        bundle._check_members([info])

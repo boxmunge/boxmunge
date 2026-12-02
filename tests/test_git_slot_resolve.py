@@ -399,3 +399,14 @@ def test_the_fetch_hint_names_deploy_when_root_runs_boxmunge(tmp_path, monkeypat
     with patch.object(git_slot, "_git", return_value=done), \
             pytest.raises(GitRefError, match=f"chown -R deploy:deploy {tmp_path}"):
         fetch(tmp_path)
+
+
+def test_ambiguous_recorded_ref_names_the_commits_and_the_way_out(repos) -> None:
+    prod = repos[2]
+    prefix = _ambiguous_prefix(prod)
+    matching = [s for s in git("rev-list", "refs/heads/many", cwd=prod).split()
+                if s.startswith(prefix)]
+    with pytest.raises(GitRefError) as e:
+        resolve_recorded_ref(prod, prefix)
+    assert all(s in str(e.value) for s in matching)
+    assert "full 40-character SHA" in str(e.value)

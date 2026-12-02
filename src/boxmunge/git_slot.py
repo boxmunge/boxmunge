@@ -218,8 +218,9 @@ def resolve_recorded_ref(repo: Path, ref: str) -> str:
     if not commits:
         raise GitRefError(f"recorded commit {ref} is not in the repository, or is ambiguous")
     if len(commits) > 1:
-        raise GitRefError(f"recorded commit {ref} is ambiguous: it matches {len(commits)} "
-                          f"commits")
+        raise GitRefError(f"recorded commit {ref} is ambiguous: it matches "
+                          f"{', '.join(commits)}. Deploy a fix to record a full SHA, or "
+                          f"give the full 40-character SHA of the commit you mean")
     return commits[0]
 
 
