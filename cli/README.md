@@ -42,7 +42,10 @@ against the boxmunge release workflow, and the installer must match
 `~/.ssh/known_hosts` must match `--host-key-fingerprint SHA256:...` (shown by
 your VPS provider, or by `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
 on the server's console), or be confirmed at the terminal. An IP target needs
-`--hostname`. Run `boxmunge server-setup --help` for every option.
+`--hostname`; the verified key is recorded for that name too. Later commands
+require a host key already in `known_hosts` and fail if it is unknown or has
+changed (the error says how to verify and record it). Run `boxmunge
+server-setup --help` for every option.
 
 ## Commands
 
@@ -111,7 +114,11 @@ Dockerfile's base image by digest before deploying (the file says how).
 
 `init` writes it in the project root; commands find it in the current
 directory or a parent, stopping at the repository root and never reading one
-in your home directory.
+in your home directory or above a directory you do not own. A `.boxmunge`
+owned by another user or writable by everyone is refused, and one found above
+the current directory is named on stderr. If you run as root in a container,
+or in a bind-mounted workspace owned by another uid, `chown` the project
+directory and `.boxmunge` to yourself (or run `boxmunge init --force`).
 
 ```yaml
 server: box.example.com   # hostname or IP (IPv6 without brackets)

@@ -201,17 +201,27 @@ def resolve_ref(repo: Path, ref: str) -> str:
 
 def resolve_recorded_ref(repo: Path, ref: str) -> str:
     """A ref boxmunge recorded itself (deploy history): a full SHA, or a
-    short one written by 0.10.1 that git resolves to exactly one commit."""
+    short one written by 0.10.1 that names exactly one commit. A short ref
+    is looked up as an object name only, never as a branch or tag of that
+    name, so no ref can redirect it."""
     if not _SHORT_SHA.fullmatch(ref or "") and not _FULL_SHA.fullmatch(ref or ""):
         raise GitRefError(f"recorded ref {ref!r} is not a commit SHA")
-    sha = _commit(repo, ref)
-    if sha is None:
+    if _FULL_SHA.fullmatch(ref):
+        candidates = [ref]
+    else:
+        result = _git(["rev-parse", f"--disambiguate={ref}"], repo)
+        if result.returncode != 0:
+            raise GitRefError(f"git rev-parse --disambiguate={ref} in {repo} failed "
+                              f"(exit {result.returncode}): {result.stderr.strip()}")
+        candidates = result.stdout.split()
+    commits = [sha for sha in candidates if _commit(repo, sha) == sha]
+    if not commits:
         raise GitRefError(f"recorded commit {ref} is not in the repository, or is ambiguous")
-    if not sha.startswith(ref):
-        # rev-parse prefers a ref of that name to the abbreviated SHA.
-        raise GitRefError(f"recorded commit {ref} is shadowed by a branch or tag of that "
-                          f"name (it names {sha}); remove the branch or tag and retry")
-    return sha
+    if len(commits) > 1:
+        raise GitRefError(f"recorded commit {ref} is ambiguous: it matches "
+                          f"{', '.join(commits)}. Deploy a fix to record a full SHA, or "
+                          f"give the full 40-character SHA of the commit you mean")
+    return commits[0]
 
 
 def head_sha(repo: Path) -> str:

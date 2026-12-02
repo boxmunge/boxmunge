@@ -7,26 +7,26 @@ class TestBuildSshCmd:
     def test_basic_command(self) -> None:
         config = {"server": "box.example.com", "port": 922, "user": "deploy", "project": "myapp"}
         cmd = build_ssh_cmd(config, "stage", "myapp")
-        assert cmd == ["ssh", "-p", "922", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
-                       "deploy@box.example.com", "stage myapp"]
+        assert cmd == ["ssh", "-p", "922", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15",
+                       "--", "deploy@box.example.com", "stage myapp"]
 
     def test_extra_args(self) -> None:
         config = {"server": "box.example.com", "port": 922, "user": "deploy", "project": "myapp"}
         cmd = build_ssh_cmd(config, "prod-deploy", "myapp", "--dry-run")
-        assert cmd == ["ssh", "-p", "922", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
-                       "deploy@box.example.com", "prod-deploy myapp --dry-run"]
+        assert cmd == ["ssh", "-p", "922", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15",
+                       "--", "deploy@box.example.com", "prod-deploy myapp --dry-run"]
 
     def test_custom_port_and_user(self) -> None:
         config = {"server": "10.0.0.1", "port": 2222, "user": "admin", "project": "myapp"}
         cmd = build_ssh_cmd(config, "status", "myapp")
-        assert cmd == ["ssh", "-p", "2222", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
-                       "admin@10.0.0.1", "status myapp"]
+        assert cmd == ["ssh", "-p", "2222", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15",
+                       "--", "admin@10.0.0.1", "status myapp"]
 
     def test_no_project_arg(self) -> None:
         config = {"server": "box.example.com", "port": 922, "user": "deploy", "project": "myapp"}
         cmd = build_ssh_cmd(config, "handshake")
-        assert cmd == ["ssh", "-p", "922", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
-                       "deploy@box.example.com", "handshake"]
+        assert cmd == ["ssh", "-p", "922", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15",
+                       "--", "deploy@box.example.com", "handshake"]
 
 
     def test_arguments_are_quoted_for_the_remote_shell(self) -> None:
@@ -35,12 +35,20 @@ class TestBuildSshCmd:
         assert cmd[-1] == "logs myapp 'a b' '$(id)'"
 
 
+    def test_known_hosts_are_enforced_and_options_end_before_the_destination(self) -> None:
+        config = {"server": "box.example.com", "port": 922, "user": "deploy", "project": "myapp"}
+        for cmd in (build_ssh_cmd(config, "status"), build_scp_cmd(config, "/tmp/b.tar.gz")):
+            assert "StrictHostKeyChecking=yes" in cmd
+            assert "StrictHostKeyChecking=accept-new" not in cmd
+            assert cmd[cmd.index("--") + 1].startswith(("deploy@", "/tmp/"))
+
+
 class TestBuildScpCmd:
     def test_basic_upload(self) -> None:
         config = {"server": "box.example.com", "port": 922, "user": "deploy", "project": "myapp"}
         cmd = build_scp_cmd(config, "/tmp/myapp-2024.tar.gz")
-        assert cmd == ["scp", "-O", "-P", "922", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
-                       "/tmp/myapp-2024.tar.gz", "deploy@box.example.com:"]
+        assert cmd == ["scp", "-O", "-P", "922", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15",
+                       "--", "/tmp/myapp-2024.tar.gz", "deploy@box.example.com:"]
 
 
     def test_ipv6_is_bracketed_for_scp(self) -> None:

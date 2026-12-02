@@ -75,6 +75,10 @@ def _cmd_remote(args: argparse.Namespace) -> int:
         print("ERROR: remote needs a server command, e.g. boxmunge remote inbox",
               file=sys.stderr)
         return 2
+    if command[0].startswith("-"):
+        print(f"ERROR: {command[0]!r} is not a server command name (it starts with '-').",
+              file=sys.stderr)
+        return 2
     tty = needs_terminal(command[0], command[1:], "boxmunge remote " + " ".join(command))
     config = connect()
     return run_ssh(config, command[0], *command[1:], tty=tty, forward_stdin=True)
