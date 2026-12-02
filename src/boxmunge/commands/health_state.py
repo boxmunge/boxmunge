@@ -31,9 +31,12 @@ MONITOR_STOPPED = "critical_stopped"
 
 
 def _parse_ts(value: str) -> datetime | None:
-    """Parse an ISO timestamp from state; None if absent or malformed."""
+    """Parse an ISO timestamp from state; None if absent or malformed.
+    Raises StateError for a value that is not text."""
     if not value:
         return None
+    if not isinstance(value, str):
+        raise StateError(f"State holds a timestamp that is not text: {value!r}")
     try:
         dt = datetime.fromisoformat(value)
     except ValueError:

@@ -184,7 +184,8 @@ def unfinished_removals(names: frozenset[str] | set[str], paths: BoxPaths) -> li
 
 def forget_advice(name: str) -> str:
     return (f"{name} was deployed and its project directory is gone (an unfinished "
-            f"removal): drop the entry as the supervisor with "
+            f"removal): finish it by running `boxmunge project-delete {name}` again, or "
+            f"drop the entry as the supervisor with "
             f"`sudo boxmunge-server project-forget {name}`")
 
 

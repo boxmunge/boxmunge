@@ -46,6 +46,7 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -132,6 +133,9 @@ def _field(record: dict[str, Any], key: str, path: Path) -> Any:
     refs = record.get(key, {})
     if not isinstance(refs, dict) or not all(isinstance(v, str) for v in refs.values()):
         raise StateError(f"State file {path}: {key} is not a mapping of text")
+    if key == "pending_at":
+        for alert, stamp in refs.items():
+            _time(stamp, f"{key}[{alert}]", path)
     return dict(refs)
 
 
@@ -202,7 +206,8 @@ def report_unwritten(paths: BoxPaths, project: str | None, what: str,
     (reporting_unwritten), or now when there is none."""
     message = f"{project + ': not' if project else 'Not'} recorded ({error}): {what}"
     print(f"  WARN: {message}", file=sys.stderr)
-    log_error("backup", message, paths, project=project)
+    log_error("backup", message, paths, project=project,
+              detail={"traceback": "".join(traceback.format_exception(error))})
     gathered = _unwritten.get()
     if gathered is None:
         _alert_unwritten(paths, notify, [message])
@@ -404,6 +409,6 @@ def pending_live(record: Evidence, alert: str, ref: str, now: datetime) -> bool:
         return False
     try:
         age = now - datetime.fromisoformat(began)
-    except ValueError:
+    except (TypeError, ValueError):   # TypeError: a stamp with no timezone
         return False   # unreadable stamp: nothing proves an attempt is live
     return timedelta(0) <= age < PENDING_LEASE

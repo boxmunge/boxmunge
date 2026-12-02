@@ -40,7 +40,7 @@ from enum import Enum
 from typing import Literal, get_args
 
 from boxmunge.supply_chain.cooldown import (
-    candidates, clears_at, moved_on, newest_soaked, soaking,
+    candidates, clears_at, moved_on, named_now, newest_soaked, soaking,
 )
 from boxmunge.supply_chain.ledger import Entry
 from boxmunge.supply_chain.refs import base_image, parse_image_ref
@@ -148,12 +148,12 @@ def _soak(entry: Entry | None, tier: Tier, hours: int,
     if hours == 0:   # the gate's pick with the cooldown off: the newest candidate
         return ("pending", None) if tier is Tier.PINNED and candidates(entry) else ("none", None)
     waiting = soaking(entry, now, hours)
+    # What the tag names now: the digest the last probe saw.
+    named = named_now(entry)
     done = newest_soaked(entry, now, hours)
-    if done is not None:
+    if done is not None and done.digest == named:
         # A held service's soaked digest is what approve applies (gate.pick_digest).
         return ("pending", None) if tier is Tier.PINNED else ("soaked", clears_at(done, hours))
-    # What the tag names now: the digest the last probe saw.
-    named = max(entry.seen, key=lambda s: s.last_seen).digest if entry.seen else None
     if waiting is not None and waiting.digest == named:
         return "soaking", clears_at(waiting, hours)
     if moved_on(entry, now, hours, named) is not None:

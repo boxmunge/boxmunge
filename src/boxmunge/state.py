@@ -36,7 +36,7 @@ def read_state(path: Path, default: dict[str, Any] | None = None) -> dict[str, A
         data = json.loads(read_text_nofollow(path))
     except FileNotFoundError:
         return dict(default)
-    except (OSError, ValueError) as e:  # covers JSONDecodeError and UnicodeDecodeError
+    except (OSError, ValueError, RecursionError) as e:   # ValueError: bad JSON or UTF-8; RecursionError: nested too deep
         raise StateError(f"Cannot read state file {path}: {e}") from e
     if not isinstance(data, dict):
         raise StateError(f"State file {path} is not a JSON object")

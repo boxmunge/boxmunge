@@ -7,7 +7,9 @@ the status that the health state machine records and alerts on.
 
 import functools
 import sys
-from typing import TYPE_CHECKING
+import traceback
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Callable, TypeVar
 
 from boxmunge import compose_inventory, host_config_alert
 from boxmunge.commands import check
@@ -18,7 +20,7 @@ from boxmunge.commands.health_state import (
 )
 from boxmunge.config import ConfigError
 from boxmunge.fileutil import project_lock, LockError
-from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
+from boxmunge.fleet import report_project_failure
 from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.pause import awaiting_deploy
 from boxmunge.log import log_error, log_operation
@@ -26,9 +28,12 @@ from boxmunge.manifest import load_manifest, ManifestError
 from boxmunge.paths import BoxPaths
 from boxmunge.project_inventory import project_dir_names
 from boxmunge.redeploy_hint import deploy_ways
+from boxmunge.state import StateError, read_state, write_state
 
 if TYPE_CHECKING:
     from boxmunge.commands.check import TickListing
+
+T = TypeVar("T")
 
 
 def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
@@ -42,9 +47,11 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     but skip every side effect — no state writes, no container stops,
     no notifications. The exit code still reflects the worst severity.
 
-    A project whose inputs cannot be read (manifest, state files) is
-    reported on stderr and in the log, and the loop carries on with the
-    rest. A host config that cannot be loaded is reported the same way.
+    A project whose check fails (an unreadable manifest or state file, or
+    any other error) is reported on stderr and in the log, and the loop
+    carries on with the rest. A host config that cannot be loaded, and a
+    pre-pass (docker-userns, backup alerts, certificates) that fails, are
+    reported the same way.
 
     Returns the worst per-project status (0 ok, 1 warning, 2 critical),
     at least 1 if any project could not be checked, and 2 if docker-userns
@@ -55,11 +62,16 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     if not read_only and not _host_config_usable(paths):
         worst = 1
     if not read_only:
-        from boxmunge.health_checks.userns import alert_docker_userns
-        if alert_docker_userns(paths).status == "error":
-            worst = 2
         from boxmunge.backup_alerts import alert_backups
-        alert_backups(paths)
+        from boxmunge.health_checks.userns import alert_docker_userns
+        ran, userns = _pre_pass(paths, "the docker-userns alert",
+                                lambda: alert_docker_userns(paths))
+        if not ran:
+            worst = max(worst, 1)
+        elif userns.status == "error":
+            worst = 2
+        if not _pre_pass(paths, "the backup alerts", lambda: alert_backups(paths))[0]:
+            worst = max(worst, 1)
         if not _watch_certificates(paths):
             worst = max(worst, 1)
     projects_dir = paths.projects
@@ -80,7 +92,7 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     for name in projects:
         try:
             worst = max(worst, _check_project(name, paths, read_only, tick))
-        except PROJECT_INPUT_ERRORS as e:
+        except Exception as e:  # noqa: BLE001 -- reported, never swallowed: the fleet goes on
             report_project_failure("check-all", name, e, paths)
             failed.append(name)
 
@@ -92,6 +104,46 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
         )
         worst = max(worst, 1)
     return worst
+
+
+def _pre_pass(paths: BoxPaths, what: str, run: Callable[[], T]) -> tuple[bool, T | None]:
+    """Run one of the checks that come before the project loop: (True, its
+    result). A check that fails is reported loudly and gives (False, None),
+    which fails the tick (exit 1); the projects are still checked."""
+    try:
+        return True, run()
+    except Exception as e:  # noqa: BLE001 -- reported below, never swallowed
+        cause = f"{what} failed: {type(e).__name__}: {e}"
+        print(f"ERROR: check-all: {cause}", file=sys.stderr)
+        if _first_today(paths, cause):
+            log_error("check-all", cause, paths,
+                      detail={"traceback": "".join(traceback.format_exception(e))})
+        return False, None
+
+
+def _first_today(paths: BoxPaths, cause: str) -> bool:
+    """Whether `cause` is not yet logged in the last day, so a pre-pass that
+    stays broken writes one log entry a day, not one every tick. A record
+    that cannot be read or written costs a repeated entry, never the tick."""
+    path = paths.state / "check-all-failures.json"
+    now = datetime.now(timezone.utc)
+    try:
+        seen = read_state(path)
+        last = seen.get(cause)
+        if isinstance(last, str) and now - datetime.fromisoformat(last) < timedelta(days=1):
+            return False
+        seen[cause] = now.isoformat()
+        write_state(path, {k: v for k, v in seen.items() if k == cause or _recent(v, now)})
+    except (StateError, ValueError, TypeError, OSError):
+        pass   # the stderr line above still says it
+    return True
+
+
+def _recent(stamp: object, now: datetime) -> bool:
+    try:
+        return now - datetime.fromisoformat(stamp) < timedelta(days=1)   # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
 
 
 def _watch_certificates(paths: BoxPaths) -> bool:

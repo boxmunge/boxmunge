@@ -68,7 +68,7 @@ from boxmunge.log import log_operation
 from boxmunge.run_as import RunAsError
 from boxmunge.state import StateError
 from boxmunge.supply_chain import decide
-from boxmunge.supply_chain.cooldown import newest_soaked, soaking
+from boxmunge.supply_chain.cooldown import left_text, named_now, newest_soaked, soaking
 from boxmunge.supply_chain.decide import Refused, error
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.release_txn import load_txn, start_refusal
@@ -204,14 +204,16 @@ def _skip_plan(paths: BoxPaths, project: str, service: str | None, digest: str |
             if verification is not None:
                 signed[name] = verification
             plan[name] = (waiting.digest, "verified" if verification else "skip_cooldown")
-        elif quarantined and (done := newest_soaked(entry, now, hours)) is not None:
+        elif quarantined and (done := newest_soaked(entry, now, hours)) is not None \
+                and done.digest == named_now(entry):   # the rule of the nightly: its tag still names it
             plan[name] = (done.digest, "cooldown")
         elif service is not None:
             done = newest_soaked(entry, now, hours)
             raise Refused(
                 f"nothing of {project}/{service} is in cooldown: " + (
-                    f"{done.digest} has cleared it and container-update applies it at its "
-                    f"next run" if done is not None else
+                    left_text(done) if done is not None and done.digest != named_now(entry)
+                    else f"{done.digest} has cleared it and container-update applies it at "
+                         f"its next run" if done is not None else
                     "the ledger has seen no digest newer than the approved one"))
     if not plan:
         raise Refused(f"nothing of {project} is in cooldown" + (

@@ -157,3 +157,14 @@ def test_nothing_newer_is_not_soaking() -> None:
 def test_now_must_be_aware() -> None:
     with pytest.raises(ValueError):
         _derive(_entry(), now=datetime(2026, 12, 1))
+
+
+def test_a_soaked_digest_the_tag_left_is_not_shown_as_soaked_or_pending() -> None:
+    """B stayed named through its window, then the tag moved to C: B is not
+    what applies, so it shows neither soaked nor pending; C is soaking."""
+    entry = _entry(seen=(Seen(B, T0 + timedelta(hours=1), T0 + timedelta(hours=26)),
+                         Seen(C, T0 + timedelta(hours=28), T0 + timedelta(hours=28))))
+    for held in (None, "pinned"):
+        result = _derive(entry, now=T0 + timedelta(hours=30), held=held)
+        assert result.soak == "soaking"
+        assert result.clears_at == T0 + timedelta(hours=51)
