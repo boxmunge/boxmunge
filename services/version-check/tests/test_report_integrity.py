@@ -381,3 +381,38 @@ class TestWorkersDoNotMigrate:
         copy = next(line for line in dockerfile.splitlines() if line.startswith("COPY admin_auth"))
         modules = {p.name for p in SERVICE_DIR.glob("*.py")}
         assert modules <= set(copy.split()), modules - set(copy.split())
+
+
+class TestGlobalBounds:
+    NOW = datetime(2026, 1, 10, tzinfo=timezone.utc)
+
+    def _count(self, db_path):
+        conn = sqlite3.connect(db_path)
+        try:
+            return conn.execute("SELECT COUNT(*), COUNT(detail) FROM failures").fetchone()
+        finally:
+            conn.close()
+
+    def test_a_crowded_version_stores_one_detail_free_report_per_new_network(self, migrated_db):
+        with patch("failure_store.MAX_REPORTS_PER_VERSION", 3):
+            for n in range(3):
+                assert failure_store.record_failure(migrated_db, "0.2.1", "0.2.0", "apply",
+                                                    f"198.51.{n}.0/24", self.NOW, "boom")
+            assert failure_store.record_failure(migrated_db, "0.2.1", "0.2.0", "apply",
+                                                "198.51.100.0/24", self.NOW, "boom")
+            assert not failure_store.record_failure(migrated_db, "0.2.1", "0.2.0", "apply",
+                                                    "198.51.100.0/24", self.NOW, "other")
+            # Another version is not crowded.
+            assert failure_store.record_failure(migrated_db, "0.2.0", "0.1.0", "apply",
+                                                "198.51.100.0/24", self.NOW, "boom")
+        assert self._count(migrated_db) == (5, 4)
+
+    def test_a_full_table_drops_the_oldest_reports_and_keeps_recording(self, migrated_db, capfd):
+        with patch("failure_store.MAX_REPORTS", 3):
+            for n in range(5):
+                assert failure_store.record_failure(migrated_db, "0.2.1", "0.2.0", "apply",
+                                                    f"198.51.{n}.0/24",
+                                                    self.NOW + timedelta(minutes=n))
+        recent = failure_store.recent_failures(migrated_db, 10)
+        assert [r["reporter"] for r in recent] == ["198.51.4.0/24", "198.51.3.0/24", "198.51.2.0/24"]
+        assert "the cap" in capfd.readouterr().err

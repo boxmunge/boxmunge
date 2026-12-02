@@ -221,13 +221,24 @@ class TestChallenges:
         assert admin_client.post("/v1/admin/register/options",
                                  json={"code": ADMIN_SECRET}).status_code == 429
 
-    def test_a_global_backstop_bounds_the_table(self, admin_client, authenticator):
+    def test_a_full_table_evicts_the_oldest_sign_in_challenge(self, admin_client, authenticator,
+                                                              migrated_db, capfd):
         register(admin_client, authenticator, ADMIN_SECRET)
         with patch("webauthn_store.MAX_PENDING_CHALLENGES", 2):
-            for n, status in ((1, 200), (2, 200), (3, 429)):
+            for n in (1, 2, 3):
                 response = admin_client.post("/v1/admin/login/options",
                                              headers={"X-Forwarded-For": f"192.0.{n}.1"})
-                assert response.status_code == status
+                assert response.status_code == 200
+            assert len(_challenges(migrated_db)) == 2
+            admin = {"X-Forwarded-For": "192.0.9.1"}
+            assert login_from(admin_client, authenticator, admin).status_code == 200
+        assert "evicted the 1 oldest sign-in challenge" in capfd.readouterr().err
+
+    def test_a_table_full_of_registrations_still_refuses_a_new_one(self, admin_client):
+        with patch("webauthn_store.MAX_PENDING_CHALLENGES", 1):
+            first = admin_client.post("/v1/admin/register/options", json={"code": ADMIN_SECRET})
+            second = admin_client.post("/v1/admin/register/options", json={"code": ADMIN_SECRET})
+        assert (first.status_code, second.status_code) == (200, 429)
 
 
 def login_from(client, authenticator, headers):
