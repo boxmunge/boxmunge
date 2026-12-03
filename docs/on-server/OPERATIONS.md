@@ -261,10 +261,10 @@ crowdsec:
 
 Single addresses or ranges, nothing shorter than /16 (IPv4) or /32 (IPv6). Run
 `sudo boxmunge-server _crowdsec-apply` (install and upgrade run it too). It writes
-`/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml` (removed when the list is
-empty) and, whatever the list, tunes the generic brute-force rule for `POST` requests answered 401
-or 403 from one address: the threshold is 30 failures per 10 seconds (CrowdSec's default is 5) and the
-ban is 10 minutes instead of 4 hours. It does this with a boxmunge-owned file in place of the hub's
+`/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml` (removed when you remove the
+`crowdsec` block; an empty `allowlist: []` is refused) and, whatever the list, tunes the generic brute-force rule for `POST` requests answered 401
+or 403 from one address: the bucket holds 30 failures and drains one every 10 seconds, so a burst of more than 30 trips it
+(CrowdSec's default capacity is 5), and the ban is 10 minutes instead of 4 hours. It does this with a boxmunge-owned file in place of the hub's
 `http-generic-bf.yaml` symlink and a marked block at the top of `/etc/crowdsec/profiles.yaml`. CrowdSec
 is reloaded only if something changed. As a result `cscli collections list` shows
 `crowdsecurity/base-http-scenarios` as "tainted"; that is expected, and hub updates to those three
@@ -2443,19 +2443,30 @@ Place at the project level to apply to every service, or under a specific servic
 
 ### Locked out: CrowdSec banned your address
 
-Symptom: SSH or the sites stop answering from your address while the box is fine from elsewhere.
-CrowdSec bans an address that sends `POST` requests answering 401 or 403 at 30 or more in 10 seconds;
-the ban lasts 10 minutes (other scenarios keep the 4 hour default). The usual cause is a client or
-script that retries instantly on a 401 instead of backing off.
+Symptom: SSH stops answering from your address while the box is fine from elsewhere.
+CrowdSec bans an address that sends `POST` requests answered 401 or 403 more than 30 times in quick
+succession; the ban lasts 10 minutes (other scenarios keep the 4 hour default). The usual cause is a
+client or script that retries instantly on a 401 instead of backing off.
 
 1. From another address (or the provider's console), log in to the box.
-2. See the ban: `sudo cscli decisions list`.
-3. Lift it: `sudo boxmunge-server unban <ip>` (one address, no ranges). If boxmunge cannot run,
-   first aid: `sudo cscli decisions delete --ip <ip>`.
+2. See the ban and why: `sudo cscli decisions list --ip <ip>` and `sudo cscli alerts list --ip <ip>`.
+3. Lift it: `sudo boxmunge-server unban <ip>`. It refuses ranges and IPv4-mapped IPv6 addresses
+   (give the IPv4 form, as the error says), and exits 1 if there was no active decision. If boxmunge
+   cannot run, first aid: `sudo cscli decisions delete --ip <ip>`.
 4. Stop it recurring for an address you control: add it to `crowdsec.allowlist` in `boxmunge.yml`
    (see "CrowdSec settings") and run `sudo boxmunge-server _crowdsec-apply`. If boxmunge cannot
-   run, first aid: write a parser whitelist by hand under `/etc/crowdsec/parsers/s02-enrich/` and
-   `sudo systemctl reload crowdsec`.
+   run, first aid: create `/etc/crowdsec/parsers/s02-enrich/my-allowlist.yaml` (not
+   `boxmunge-operator-allowlist.yaml`, which `_crowdsec-apply` overwrites) containing
+
+   ```yaml
+   name: my/allowlist
+   description: "my addresses"
+   whitelist:
+     reason: "operator"
+     ip: ["203.0.113.7"]
+   ```
+
+   then `sudo systemctl reload crowdsec`.
 5. Fix the client so it stops retrying on 401.
 
 ### Caddy isn't routing
