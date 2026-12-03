@@ -250,6 +250,26 @@ the same ranges so the CDN's addresses are never banned. CrowdSec's parser reads
 `client_ip`, which is the visitor for a request from a trusted range and the connection's address
 otherwise. Remove the block and run the command again to take it all out.
 
+### CrowdSec settings: allowlist and 401/403 tuning
+
+Addresses CrowdSec must never ban (your office, a monitor) go in `boxmunge.yml` (default: none):
+
+```yaml
+crowdsec:
+  allowlist: ["203.0.113.7", "2001:db8::/48"]
+```
+
+Single addresses or ranges, nothing shorter than /16 (IPv4) or /32 (IPv6). Run
+`sudo boxmunge-server _crowdsec-apply` (install and upgrade run it too). It writes
+`/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml` (removed when the list is
+empty) and, whatever the list, tunes the generic brute-force rule for `POST` requests answered 401
+or 403 from one address: the threshold is 30 failures per 10 seconds (CrowdSec's default is 5) and the
+ban is 10 minutes instead of 4 hours. It does this with a boxmunge-owned file in place of the hub's
+`http-generic-bf.yaml` symlink and a marked block at the top of `/etc/crowdsec/profiles.yaml`. CrowdSec
+is reloaded only if something changed. As a result `cscli collections list` shows
+`crowdsecurity/base-http-scenarios` as "tainted"; that is expected, and hub updates to those three
+scenarios do not reach the box. To lift a ban see "Locked out: CrowdSec banned your address".
+
 ### When a certificate does not arrive
 
 ```
@@ -2420,6 +2440,23 @@ security:
 Place at the project level to apply to every service, or under a specific service to scope. After redeploying, `security <project>` will show `NET_RAW` no longer in `cap_drop` and present in `cap_add`. See `agent-help security` for the full hardening model.
 
 ---
+
+### Locked out: CrowdSec banned your address
+
+Symptom: SSH or the sites stop answering from your address while the box is fine from elsewhere.
+CrowdSec bans an address that sends `POST` requests answering 401 or 403 at 30 or more in 10 seconds;
+the ban lasts 10 minutes (other scenarios keep the 4 hour default). The usual cause is a client or
+script that retries instantly on a 401 instead of backing off.
+
+1. From another address (or the provider's console), log in to the box.
+2. See the ban: `sudo cscli decisions list`.
+3. Lift it: `sudo boxmunge-server unban <ip>` (one address, no ranges). If boxmunge cannot run,
+   first aid: `sudo cscli decisions delete --ip <ip>`.
+4. Stop it recurring for an address you control: add it to `crowdsec.allowlist` in `boxmunge.yml`
+   (see "CrowdSec settings") and run `sudo boxmunge-server _crowdsec-apply`. If boxmunge cannot
+   run, first aid: write a parser whitelist by hand under `/etc/crowdsec/parsers/s02-enrich/` and
+   `sudo systemctl reload crowdsec`.
+5. Fix the client so it stops retrying on 401.
 
 ### Caddy isn't routing
 

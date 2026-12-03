@@ -149,7 +149,10 @@ and `_announce`. A quarantine landing (`cve.quarantine._complete_action`), a `pa
 `unstage`. The userns bring-up stops what a held project has running on the daemon now answering
 (`userns/bringup._keep_down`). `cdn_trust` writes boxmunge.yml's `cdn` block into the Caddyfile's
 global options and CrowdSec's allowlist (`_caddy-trust-apply`); `health_checks/cdn_trust` reports
-it.
+it. `crowdsec_policy` writes boxmunge.yml's `crowdsec.allowlist` as a CrowdSec parser whitelist and
+applies the generic 401/403 tuning (a boxmunge-owned `http-generic-bf.yaml` replacing the hub symlink,
+plus a marked block in `profiles.yaml`) via `_crowdsec-apply`, which install and upgrade also run;
+`unban <ip>` removes one address's CrowdSec decisions.
 
 ## Reader and lock inventory
 
