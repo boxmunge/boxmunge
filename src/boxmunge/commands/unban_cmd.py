@@ -51,7 +51,7 @@ def _cscli(argv: list[str]) -> subprocess.CompletedProcess:
 
 def _range_decisions(ip: str) -> list[str]:
     """The ranges of the active range decisions that contain ip."""
-    result = _cscli(["cscli", "decisions", "list", "--ip", ip, "-o", "json"])
+    result = _cscli(["cscli", "decisions", "list", "--ip", ip, "--all", "-o", "json"])
     if result.returncode != 0:
         _fail(f"cscli failed (exit {result.returncode}): "
               f"{(result.stderr or result.stdout).strip() or '(no output)'}")

@@ -404,15 +404,15 @@ apply_crowdsec_policy() {
         && "${venv}/bin/boxmunge-server" _crowdsec-apply || rc=$?
     if [[ "${rc}" != 0 ]]; then
         note_incomplete "the crowdsec block of boxmunge.yml and the 401/403 tuning were not" \
-            "applied (see above); fix the cause and run: sudo boxmunge-server _crowdsec-apply"
+            "applied (see above and follow the advice given there; if CrowdSec failed to reload, run:" \
+            "sudo systemctl restart crowdsec, and see journalctl -u crowdsec)"
     fi
 }
 if command -v cscli >/dev/null 2>&1; then
     BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"
     apply_crowdsec_policy
 else
-    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log"
-    echo "  CrowdSec is not installed: the crowdsec block and the generic 401/403 tuning are not applied"
+    echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log, and the crowdsec block and generic 401/403 tuning are not applied"
     if grep -q '^crowdsec:' "${BOXMUNGE_ROOT}/config/boxmunge.yml" 2>/dev/null; then
         note_incomplete "boxmunge.yml has a crowdsec block but CrowdSec is not installed, so it is" \
             "not applied"

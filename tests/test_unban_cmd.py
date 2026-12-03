@@ -22,7 +22,7 @@ def root(monkeypatch):
     return logged
 
 
-LIST_ARGV = ["cscli", "decisions", "list", "--ip", IP, "-o", "json"]
+LIST_ARGV = ["cscli", "decisions", "list", "--ip", IP, "--all", "-o", "json"]
 
 
 def _alerts(*decisions):

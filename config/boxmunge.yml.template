@@ -101,9 +101,10 @@ version_check:
 #
 # Optional: addresses never banned for what CrowdSec detects on this box, every
 # scenario included (SSH brute force too: list only your own addresses). It does
-# not stop bans pulled from CrowdSec's central blocklist. Quote each one; plain IPs or CIDR ranges, IPv4 or IPv6. Floor rules: IPv4 no
-# shorter than /16, IPv6 no shorter than /32, no IPv6 zone (%name), and no
-# IPv6 range covering IPv4-mapped addresses. Then run
+# not stop bans pulled from CrowdSec's central blocklist. Quote each one; plain
+# IPs or CIDR ranges, IPv4 or IPv6. Floor rules: IPv4 no shorter than /16,
+# IPv6 no shorter than /32, no IPv6 zone (%name), and no IPv6 range covering
+# IPv4-mapped addresses. Then run
 # `sudo boxmunge-server _crowdsec-apply` (install and upgrade run it too).
 # crowdsec:
 #   allowlist: ["203.0.113.7"]

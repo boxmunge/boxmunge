@@ -131,7 +131,7 @@ def test_failed_reload_raises_saying_files_are_written_not_live(box, monkeypatch
     def fail(*a, **k):
         raise cp.subprocess.CalledProcessError(1, "systemctl")
     monkeypatch.setattr(cp.subprocess, "run", fail)
-    with pytest.raises(cp.CrowdsecPolicyError, match="written.*not live.*systemctl reload crowdsec"):
+    with pytest.raises(cp.CrowdsecPolicyError, match="written.*not live.*sudo systemctl restart crowdsec"):
         cp.apply(box, crowdsec_dir=box.cs)
     assert box.allowlist.exists() and box.scenario.read_text() == cp.scenario_file_text()
 
