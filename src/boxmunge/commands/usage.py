@@ -523,6 +523,13 @@ allowlist of addresses it never bans; OPERATIONS.md) and boxmunge's gentler
 generic 401/403 tuning (10-minute ban, 30-event bucket). Reloads CrowdSec only
 if something changed. Run by install.sh, as root; run it again after editing
 the block.""",
+    "unban": """\
+Usage: boxmunge unban <ip>
+
+Remove the active CrowdSec decisions (bans) for one IP address, as root:
+sudo boxmunge-server unban <ip>. A single address only: no ranges. Exit 1 if
+the address has no active decision. To keep an address from being banned in
+the first place, add it to the `crowdsec` allowlist in boxmunge.yml.""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

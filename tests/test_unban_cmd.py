@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Apache-2.0
+"""unban: root-only removal of one address's CrowdSec decisions."""
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from boxmunge.commands import unban_cmd as cmd
+
+IP = "203.0.113.7"
+ARGV = ["cscli", "decisions", "delete", "--ip", IP]
+
+
+@pytest.fixture
+def root(monkeypatch):
+    monkeypatch.setattr(cmd, "running_as_root", lambda: True)
+    monkeypatch.setattr(cmd, "BoxPaths", lambda: object())
+    logged: list[tuple] = []
+    monkeypatch.setattr(cmd, "log_operation", lambda *a, **k: logged.append(a[:2]))
+    return logged
+
+
+def _run_returning(monkeypatch, stderr="", returncode=0, calls=None):
+    def fake(argv, **kw):
+        if calls is not None:
+            calls.append((argv, kw))
+        return subprocess.CompletedProcess(argv, returncode, "", stderr)
+    monkeypatch.setattr(cmd.subprocess, "run", fake)
+
+
+def _fails(args, capsys, code=1):
+    with pytest.raises(SystemExit) as e:
+        cmd.cmd_unban(args)
+    assert e.value.code == code
+    return capsys.readouterr().err
+
+
+def test_refuses_non_root(monkeypatch, capsys):
+    monkeypatch.setattr(cmd, "running_as_root", lambda: False)
+    assert "sudo boxmunge-server unban" in _fails([IP], capsys)
+
+
+@pytest.mark.parametrize("bad", ["nope", "203.0.113.0/24", "fe80::1%eth0", "300.1.1.1"])
+def test_bad_address_refused_before_running_anything(root, monkeypatch, capsys, bad):
+    calls: list = []
+    _run_returning(monkeypatch, calls=calls)
+    assert bad in _fails([bad], capsys)
+    assert calls == []
+
+
+def test_missing_address_is_usage_error(root, capsys):
+    _fails([], capsys, code=2)
+
+
+def test_success(root, monkeypatch, capsys):
+    calls: list = []
+    _run_returning(monkeypatch, 'level=info msg="2 decision(s) deleted"\n', calls=calls)
+    cmd.cmd_unban([IP])
+    assert calls[0][0] == ARGV
+    assert calls[0][1]["check"] is False and calls[0][1]["timeout"] == 30
+    assert calls[0][1].get("shell") is None
+    assert capsys.readouterr().out.strip() == f"Unbanned {IP}: 2 decision(s) removed."
+    assert root == [("unban", f"Unbanned {IP}: 2 decision(s) removed.")]
+
+
+def test_ipv6_normalised(root, monkeypatch):
+    calls: list = []
+    _run_returning(monkeypatch, 'level=info msg="1 decision(s) deleted"', calls=calls)
+    cmd.cmd_unban(["2001:DB8:0:0::1"])
+    assert calls[0][0][-1] == "2001:db8::1"
+
+
+def test_zero_removed(root, monkeypatch, capsys):
+    _run_returning(monkeypatch, 'level=info msg="0 decision(s) deleted"')
+    assert f"No active CrowdSec decision for {IP}." in _fails([IP], capsys)
+    assert root == []
+
+
+def test_unparseable_output_is_error_showing_output(root, monkeypatch, capsys):
+    _run_returning(monkeypatch, "something odd happened")
+    assert "something odd happened" in _fails([IP], capsys)
+
+
+def test_nonzero_exit_shows_stderr(root, monkeypatch, capsys):
+    _run_returning(monkeypatch, "cscli: LAPI down", returncode=1)
+    assert "cscli: LAPI down" in _fails([IP], capsys)
+
+
+def test_cscli_missing(root, monkeypatch, capsys):
+    def boom(argv, **kw):
+        raise FileNotFoundError("cscli")
+    monkeypatch.setattr(cmd.subprocess, "run", boom)
+    assert "cscli" in _fails([IP], capsys)
+
+
+def test_cscli_timeout(root, monkeypatch, capsys):
+    def boom(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 30)
+    monkeypatch.setattr(cmd.subprocess, "run", boom)
+    assert "timed out" in _fails([IP], capsys)
+
+
+def test_registered_and_listed():
+    from boxmunge.cli import COMMANDS
+    from boxmunge.commands.help import HELP_TEXT
+    from boxmunge.commands.usage import USAGE
+    assert COMMANDS["unban"] is cmd.cmd_unban
+    assert "unban" in USAGE and "unban <ip>" in HELP_TEXT

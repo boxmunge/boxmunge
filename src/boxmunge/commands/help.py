@@ -132,6 +132,7 @@ Operator only (as root, not in the deploy shell):
   supply-chain untrust --host <id>
                           Take a host-wide publisher trust back
   project-forget <p>      Drop a registry entry whose project directory is gone
+  unban <ip>              Lift CrowdSec's ban on one address (as root)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   bundle <dir>            Build a bundle on this machine (the client's
