@@ -123,7 +123,7 @@ install_scenarios() {
     installed="$(cscli collections list -o raw)"
     if ! grep -q '^crowdsecurity/caddy,' <<<"${installed}"; then
         cscli hub update
-        cscli collections install --force crowdsecurity/caddy
+        cscli collections install crowdsecurity/caddy --force
     fi
 }
 

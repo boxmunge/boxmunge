@@ -115,7 +115,7 @@ def allowlist_text(policy: CrowdsecPolicy) -> str | None:
     for key, items in (("ip", ips), ("cidr", cidrs)):
         if items:
             lines += [f"  {key}:"] + [f'    - "{i}"' for i in items]
-    return ("# Managed by boxmunge (boxmunge.yml 'crowdsec'); rewritten by crowdsec-policy-apply.\n"
+    return ("# Managed by boxmunge (boxmunge.yml 'crowdsec'); rewritten by _crowdsec-apply.\n"
             "name: boxmunge/operator-allowlist\n"
             'description: "Never ban the operator\'s own addresses (boxmunge.yml crowdsec)"\n'
             "whitelist:\n"

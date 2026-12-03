@@ -100,10 +100,10 @@ version_check:
 #   client_ip_header: X-Client-IP
 #
 # Optional: addresses CrowdSec must never ban (your office, a monitor). Quote
-# each one; plain IPs or CIDR ranges, IPv4 or IPv6. Floor rules: no IPv6 zone
-# (%name), no range so wide it exempts a large part of the internet (a floor
-# on the prefix length), and none covering IPv4-mapped addresses. Then run `sudo boxmunge-server _crowdsec-apply`
-# (install and upgrade run it too).
+# each one; plain IPs or CIDR ranges, IPv4 or IPv6. Floor rules: IPv4 no
+# shorter than /16, IPv6 no shorter than /32, no IPv6 zone (%name), and no
+# IPv6 range covering IPv4-mapped addresses. Then run
+# `sudo boxmunge-server _crowdsec-apply` (install and upgrade run it too).
 # crowdsec:
 #   allowlist: ["203.0.113.7"]
 #

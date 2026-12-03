@@ -123,3 +123,10 @@ def test_boxmunge_parser_feeds_the_hub_http_scenarios() -> None:
     # http-bad-user-agent reads evt.Parsed, the other scenarios evt.Meta.
     assert {"log_type", "service", "http_status", "http_path", "verb", "http_verb",
             "target_fqdn", "http_user_agent"} <= keys
+
+
+def test_scenario_install_is_forced_because_the_policy_taints_the_parent() -> None:
+    """crowdsec_policy replaces a hub symlink, tainting base-http-scenarios; a
+    plain install of a child collection then fails fatally."""
+    assert re.search(r"^\s+cscli collections install crowdsecurity/caddy --force$",
+                     CROWDSEC_CADDY, re.M)
