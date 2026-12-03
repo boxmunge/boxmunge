@@ -162,6 +162,7 @@ def dns_problem(value: Any) -> str | None:
 
 
 V4_MAPPED = ipaddress.ip_network("::ffff:0:0/96")
+ALLOWLIST_MIN_PREFIX = {4: 16, 6: 32}   # the shortest prefix an allowlisted range may have
 MIN_PREFIX = {4: 8, 6: 16}   # the shortest prefix a trusted range may have
 HEADER_NAME = re.compile(r"[A-Za-z0-9]+(-[A-Za-z0-9]+)*")
 
@@ -193,6 +194,32 @@ def cdn_problem(value: Any) -> str | None:
                     f"every IPv4 address")
     if not isinstance(header, str) or not HEADER_NAME.fullmatch(header):
         return f"{example}: client_ip_header must be a header name (letters, digits, hyphens)"
+    return None
+
+
+def crowdsec_problem(value: Any) -> str | None:
+    """`crowdsec` is optional: {allowlist: [IP-or-CIDR, ...]}, addresses
+    CrowdSec must never ban (crowdsec_policy). None when it is that, else
+    what it must be and the kind found."""
+    example = '{allowlist: ["203.0.113.7", "2001:db8::/48"]}'
+    if not isinstance(value, dict) or set(value) != {"allowlist"}:
+        return f"a mapping holding only allowlist, e.g. {example}, found {found(value)}"
+    entries = value["allowlist"]
+    if not isinstance(entries, list) or not entries:
+        return f"{example}: allowlist must be a non-empty list of quoted addresses or ranges"
+    for item in entries:
+        try:
+            network = ipaddress.ip_network(item if isinstance(item, str) else "", strict=False)
+        except ValueError:
+            return f"{example}: allowlist holds an entry that is not an address or range"
+        floor = ALLOWLIST_MIN_PREFIX[network.version]
+        if network.prefixlen < floor:
+            return (f"{example}: allowlist must name your own addresses; an IPv{network.version} "
+                    f"range shorter than /{floor} would exempt a large part of the internet "
+                    f"from bans")
+        if network.version == 6 and network.overlaps(V4_MAPPED):
+            return (f"{example}: allowlist must name your own addresses; an IPv6 range that "
+                    f"covers IPv4-mapped addresses (::ffff:0:0/96) would exempt every IPv4 address")
     return None
 
 
@@ -255,6 +282,10 @@ def value_problems(config: dict[str, Any], where: object) -> list[Problem]:
         wrong = cdn_problem(config["cdn"])
         if wrong is not None:
             problems.append(Problem("cdn", f"'cdn' in {where} must be {wrong}"))
+    if "crowdsec" in config:
+        wrong = crowdsec_problem(config["crowdsec"])
+        if wrong is not None:
+            problems.append(Problem("crowdsec", f"'crowdsec' in {where} must be {wrong}"))
     if "webhooks" in config:
         problems += [Problem(name, f"'{name}' in {where} must be {must_be}, found {kind}")
                      for name, must_be, kind in hook_problems(config["webhooks"])]
