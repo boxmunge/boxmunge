@@ -208,6 +208,8 @@ def crowdsec_problem(value: Any) -> str | None:
     if not isinstance(entries, list) or not entries:
         return f"{example}: allowlist must be a non-empty list of quoted addresses or ranges"
     for item in entries:
+        if isinstance(item, str) and "%" in item:
+            return f"{example}: allowlist entries must not carry an IPv6 zone (%name)"
         try:
             network = ipaddress.ip_network(item if isinstance(item, str) else "", strict=False)
         except ValueError:

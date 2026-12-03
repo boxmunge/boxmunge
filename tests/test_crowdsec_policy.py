@@ -108,11 +108,30 @@ def test_missing_crowdsec_dir_raises_naming_the_path(box, tmp_path) -> None:
 
 
 def test_missing_http_generic_bf_raises(box) -> None:
-    _config(box)
+    _config(box, crowdsec={"allowlist": ALLOW})
     box.scenario.unlink()
     with pytest.raises(cp.CrowdsecPolicyError, match="http-generic-bf.yaml"):
         cp.apply(box, crowdsec_dir=box.cs)
     assert box.calls == []
+    assert not box.allowlist.exists()
+    assert (box.cs / "profiles.yaml").read_text() == STOCK_PROFILES
+
+
+def test_failed_reload_raises_saying_files_are_written_not_live(box, monkeypatch) -> None:
+    _config(box, crowdsec={"allowlist": ALLOW})
+
+    def fail(*a, **k):
+        raise cp.subprocess.CalledProcessError(1, "systemctl")
+    monkeypatch.setattr(cp.subprocess, "run", fail)
+    with pytest.raises(cp.CrowdsecPolicyError, match="written.*not live.*systemctl reload crowdsec"):
+        cp.apply(box, crowdsec_dir=box.cs)
+    assert box.allowlist.exists() and box.scenario.read_text() == cp.scenario_file_text()
+
+
+@pytest.mark.parametrize("stray", [cp.BEGIN, cp.END])
+def test_profiles_with_one_marker_raises(stray) -> None:
+    with pytest.raises(cp.CrowdsecPolicyError, match="only one of"):
+        cp.profiles_with_block(STOCK_PROFILES + stray + "\n")
 
 
 def test_scenario_regular_file_with_our_text_is_left_alone(box) -> None:
@@ -141,7 +160,7 @@ def test_scenario_text_has_capacity_30_on_401_and_403_only() -> None:
 @pytest.mark.parametrize("value", [
     {"allowlist": ["0.0.0.0/0"]}, {"allowlist": ["::/0"]}, {"allowlist": ["10.0.0.0/8"]},
     {"allowlist": ["example.com"]}, {"allowlist": [7]}, {"allowlist": []}, 7, [],
-    {"allowlist": ["203.0.113.7"], "x": 1}, {"allowlist": ["::ffff:0:0/96"]}])
+    {"allowlist": ["203.0.113.7"], "x": 1}, {"allowlist": ["::ffff:0:0/96"]}, {"allowlist": ["fe80::1%eth0"]}])
 def test_crowdsec_problem_refuses(value) -> None:
     assert '{allowlist: ["203.0.113.7", "2001:db8::/48"]}' in crowdsec_problem(value)
 

@@ -125,6 +125,10 @@ def allowlist_text(policy: CrowdsecPolicy) -> str | None:
 def profiles_with_block(text: str) -> str:
     """profiles.yaml with boxmunge's marked block: replaced where it is, or
     added at the top. Everything outside the markers is left as it is."""
+    if (BEGIN in text) != (END in text):
+        raise CrowdsecPolicyError("profiles.yaml has only one of the start and end markers of "
+                                  "boxmunge's crowdsec tuning; remove the stray marker line "
+                                  "(or both markers and what lies between them) by hand")
     if text.count(BEGIN) > 1 or text.count(END) > 1:
         raise CrowdsecPolicyError("profiles.yaml has boxmunge's crowdsec tuning markers more "
                                   "than once; remove all but one pair (or all) by hand")
@@ -149,40 +153,41 @@ def scenario_file_text() -> str:
                 description="Detect generic 403 Forbidden (Authorization) error brute force"))
 
 
-def _apply_profiles(path: Path) -> bool:
-    if not path.is_file():
-        raise CrowdsecPolicyError(f"{path} does not exist; CrowdSec's profiles file is missing")
-    return sync_file(path, profiles_with_block(path.read_text(encoding="utf-8")))
-
-
-def _apply_scenario(path: Path) -> bool:
-    if not path.is_symlink() and not path.exists():
-        raise CrowdsecPolicyError(
-            f"{path} does not exist; CrowdSec's http-generic-bf scenario is not installed "
-            f"(install the crowdsecurity/caddy collection first)")
-    return sync_file(path, scenario_file_text())
-
-
 def apply(paths: BoxPaths, *, crowdsec_dir: Path = CROWDSEC_DIR) -> list[str]:
     """Make CrowdSec follow boxmunge.yml's `crowdsec` block and boxmunge's
-    401/403 tuning. Returns what changed; raises CrowdsecPolicyError."""
+    401/403 tuning. Returns what changed; raises CrowdsecPolicyError. Every
+    precondition is checked before anything is written."""
     try:
         policy = crowdsec_policy(load_config(paths, reads=("crowdsec",)))
     except ConfigError as e:
         raise CrowdsecPolicyError(str(e)) from e
     if not crowdsec_dir.is_dir():
         raise CrowdsecPolicyError(f"CrowdSec is not installed: {crowdsec_dir} does not exist")
-    changed = []
+    allowlist = crowdsec_dir / "parsers" / "s02-enrich" / "boxmunge-operator-allowlist.yaml"
+    profiles = crowdsec_dir / "profiles.yaml"
+    scenario = crowdsec_dir / "scenarios" / "http-generic-bf.yaml"
+    if not scenario.is_symlink() and not scenario.exists():
+        raise CrowdsecPolicyError(
+            f"{scenario} does not exist; CrowdSec's http-generic-bf scenario is not installed "
+            f"(install the crowdsecurity/caddy collection first)")
+    if not profiles.is_file():
+        raise CrowdsecPolicyError(f"{profiles} does not exist; CrowdSec's profiles file is missing")
     try:
-        if sync_file(crowdsec_dir / "parsers" / "s02-enrich" / "boxmunge-operator-allowlist.yaml",
-                     allowlist_text(policy)):
+        new_profiles = profiles_with_block(profiles.read_text(encoding="utf-8"))
+        changed = []
+        if sync_file(allowlist, allowlist_text(policy)):
             changed.append("CrowdSec's operator allowlist")
-        if _apply_profiles(crowdsec_dir / "profiles.yaml"):
+        if sync_file(profiles, new_profiles):
             changed.append("the generic 401/403 ban length")
-        if _apply_scenario(crowdsec_dir / "scenarios" / "http-generic-bf.yaml"):
+        if sync_file(scenario, scenario_file_text()):
             changed.append("the generic 401/403 threshold")
-        if changed:
-            subprocess.run(["systemctl", "reload", "crowdsec"], check=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as e:
+    except OSError as e:
         raise CrowdsecPolicyError(f"CrowdSec's policy was not applied under {crowdsec_dir}: {e}") from e
+    if changed:
+        try:
+            subprocess.run(["systemctl", "reload", "crowdsec"], check=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise CrowdsecPolicyError(
+                f"CrowdSec's files were written ({', '.join(changed)}) but are not live: "
+                f"reloading CrowdSec failed ({e}). Run 'systemctl reload crowdsec'.") from e
     return changed
