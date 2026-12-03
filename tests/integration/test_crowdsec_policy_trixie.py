@@ -7,7 +7,9 @@ acquisition (type boxmunge-caddy) feeds Caddy-format access lines to the real
 daemon: `cscli explain` on 1.4 cannot show overflows, decisions can. No
 systemd in a container, so the systemctl shim stands in: `restart` starts the
 daemon, `reload` sends it SIGHUP (the Debian unit's ExecReload does the same
-through crowdsec's own reload). Needs Docker and network access.
+through crowdsec's own reload). The real `systemctl reload` and the packaged
+unit are NOT exercised here: the shim sends SIGHUP, and the unit's
+ExecReload=/bin/kill -HUP was read from the unit file. Needs Docker and network access.
 """
 from __future__ import annotations
 
@@ -118,6 +120,15 @@ def _seconds(duration: str) -> float:
     return int(h or 0) * 3600 + int(m or 0) * 60 + float(s or 0)
 
 
+def _assert_threshold_is_30(container: str, ip: str) -> None:
+    """20 lines in one append (over the stock 5, under 30) cause no overflow;
+    20 more (over 30 in all) do."""
+    _replay(container, 20, ip)
+    assert not _decisions(container, ip) and not _alerts(container, ip)
+    _replay(container, 20, ip)
+    assert [d["scenario"] for d in _decisions(container, ip)] == [SCENARIO_401]
+
+
 def _sha(container: str, path: str) -> str:
     return _sh(container, f"sha256sum {path}").stdout.split()[0]
 
@@ -171,14 +182,9 @@ def test_apply_replaces_the_hub_symlink_and_crowdsec_accepts_it(box, applied) ->
 
 
 def test_401_threshold_is_30_and_the_operator_is_never_banned(box, applied) -> None:
-    _replay(box, 5, ATTACKER)
-    assert not _decisions(box, ATTACKER) and not _alerts(box, ATTACKER)
-    _replay(box, 40, ATTACKER)
-    assert [d["scenario"] for d in _decisions(box, ATTACKER)] == [SCENARIO_401]
+    _assert_threshold_is_30(box, ATTACKER)
     _replay(box, 40, OPERATOR)
     assert not _decisions(box, OPERATOR) and not _alerts(box, OPERATOR)
-    reads = _sh(box, "cscli metrics -o json 2>/dev/null").stdout
-    assert f"file:{LOG}" in reads   # the lines were read, not ignored
 
 
 def test_401_ban_lasts_10_minutes_other_scenarios_keep_4_hours(box, applied) -> None:
@@ -209,12 +215,10 @@ def test_second_apply_changes_nothing_and_hub_upgrade_leaves_the_file(box, appli
     assert [_sha(box, p) for p in tracked] == before
     assert _sh(box, "cat /tmp/systemctl.calls").stdout.count("reload crowdsec") == calls
     _sh(box, "cscli hub update && cscli hub upgrade")
+    forced = _sh(box, "cscli hub upgrade --force 2>&1")
+    print(forced.stdout)
     assert [_sha(box, p) for p in tracked] == before
     assert _sh(box, f"test -f {SCENARIO_FILE} && ! test -L {SCENARIO_FILE}", check=False).returncode == 0
     assert _sh(box, "crowdsec -t -c /etc/crowdsec/config.yaml 2>&1", check=False).returncode == 0
     _sh(box, "systemctl reload crowdsec")
-    again = "192.0.2.13"
-    _replay(box, 5, again)
-    assert not _decisions(box, again)
-    _replay(box, 40, again)
-    assert [d["scenario"] for d in _decisions(box, again)] == [SCENARIO_401]
+    _assert_threshold_is_30(box, "192.0.2.13")
