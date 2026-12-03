@@ -515,6 +515,14 @@ Internal: make Caddy and CrowdSec follow the `cdn` block of boxmunge.yml
 proxies, and a CrowdSec allowlist of the CDN's ranges. Run by install.sh, as
 root; run it again after editing the block. Exit 3: the Caddyfile has no
 global options block it can edit.""",
+    "_crowdsec-apply": """\
+Usage: boxmunge _crowdsec-apply
+
+Internal: make CrowdSec follow the `crowdsec` block of boxmunge.yml (an
+allowlist of addresses it never bans; OPERATIONS.md) and boxmunge's gentler
+generic 401/403 tuning (10-minute ban, 30-event bucket). Reloads CrowdSec only
+if something changed. Run by install.sh, as root; run it again after editing
+the block.""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

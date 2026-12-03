@@ -114,13 +114,16 @@ require_system_caddy() {
 # whose collection step failed (crowdsec.sh used to hide that) never got them.
 # Only then is the hub contacted: an outage must not fail every upgrade, nor
 # --force overwrite what the operator adjusted. The hub index must be current
-# for the install to succeed.
+# for the install to succeed. --force here: boxmunge's policy (crowdsec_policy)
+# replaces the hub's http-generic-bf.yaml symlink with its own file, which
+# leaves crowdsecurity/base-http-scenarios "tainted" by design, and a plain
+# install of a child collection fails fatally on a tainted parent.
 install_scenarios() {
     local installed
     installed="$(cscli collections list -o raw)"
     if ! grep -q '^crowdsecurity/caddy,' <<<"${installed}"; then
         cscli hub update
-        cscli collections install crowdsecurity/caddy
+        cscli collections install --force crowdsecurity/caddy
     fi
 }
 
