@@ -8,6 +8,7 @@ import ipaddress
 import re
 import subprocess
 import sys
+from typing import NoReturn
 
 from boxmunge.fs_walk import running_as_root
 from boxmunge.log import log_operation
@@ -18,19 +19,23 @@ COMMAND = "unban"
 _DELETED = re.compile(r"(\d+) decision\(s\) deleted")
 
 
-def _fail(message: str) -> None:
+def _fail(message: str) -> NoReturn:
     print(f"ERROR: {message}", file=sys.stderr)
     sys.exit(1)
 
 
 def _single_address(text: str) -> str:
-    if "%" in text:
-        _fail(f"{text!r} is not a single IP address (zones are not accepted).")
     try:
-        return str(ipaddress.ip_address(text))
+        if "%" in text:
+            raise ValueError
+        addr = ipaddress.ip_address(text)
     except ValueError:
-        _fail(f"{text!r} is not a single IP address (ranges are not accepted).")
-        raise  # unreachable: _fail exits
+        hint = " (ranges are not accepted)" if "/" in text else ""
+        _fail(f"{text!r} is not a valid single IP address{hint}.")
+    if addr.version == 6 and addr.ipv4_mapped:
+        _fail(f"{text!r} is an IPv4-mapped IPv6 address; CrowdSec stores the "
+              f"ban as IPv4. Give the IPv4 form: {addr.ipv4_mapped}")
+    return str(addr)
 
 
 def cmd_unban(args: list[str]) -> None:
@@ -51,10 +56,12 @@ def cmd_unban(args: list[str]) -> None:
         _fail("cscli timed out after 30 seconds.")
     output = (result.stderr or "").strip()
     if result.returncode != 0:
-        _fail(f"cscli failed: {output or result.stdout.strip()}")
+        _fail(f"cscli failed (exit {result.returncode}): "
+              f"{output or result.stdout.strip() or '(no output)'}")
     match = _DELETED.search(result.stderr or "")
     if match is None:
-        _fail(f"unrecognised cscli output: {output or '(none)'}")
+        shown = "; ".join(x for x in (output, result.stdout.strip()) if x)
+        _fail(f"unrecognised cscli output: {shown or '(none)'}")
     removed = int(match.group(1))
     if removed == 0:
         _fail(f"No active CrowdSec decision for {ip}.")

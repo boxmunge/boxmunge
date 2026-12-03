@@ -49,6 +49,32 @@ def test_bad_address_refused_before_running_anything(root, monkeypatch, capsys, 
     assert calls == []
 
 
+def test_ipv4_mapped_refused_naming_ipv4_form(root, monkeypatch, capsys):
+    calls: list = []
+    _run_returning(monkeypatch, calls=calls)
+    err = _fails(["::ffff:203.0.113.7"], capsys)
+    assert "203.0.113.7" in err and "IPv4" in err
+    assert calls == []
+
+
+def test_range_mentioned_only_for_slash(root, capsys):
+    assert "ranges" in _fails(["203.0.113.0/24"], capsys)
+    assert "ranges" not in _fails(["nope"], capsys)
+
+
+def test_nonzero_exit_without_output_shows_code(root, monkeypatch, capsys):
+    _run_returning(monkeypatch, "", returncode=3)
+    assert "exit 3" in _fails([IP], capsys)
+
+
+def test_unparseable_shows_stdout_too(root, monkeypatch, capsys):
+    def fake(argv, **kw):
+        return subprocess.CompletedProcess(argv, 0, "out-text", "err-text")
+    monkeypatch.setattr(cmd.subprocess, "run", fake)
+    err = _fails([IP], capsys)
+    assert "out-text" in err and "err-text" in err
+
+
 def test_missing_address_is_usage_error(root, capsys):
     _fails([], capsys, code=2)
 
@@ -91,7 +117,7 @@ def test_cscli_missing(root, monkeypatch, capsys):
     def boom(argv, **kw):
         raise FileNotFoundError("cscli")
     monkeypatch.setattr(cmd.subprocess, "run", boom)
-    assert "cscli" in _fails([IP], capsys)
+    assert "not found" in _fails([IP], capsys)
 
 
 def test_cscli_timeout(root, monkeypatch, capsys):
