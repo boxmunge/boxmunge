@@ -199,7 +199,7 @@ def cdn_problem(value: Any) -> str | None:
 
 def crowdsec_problem(value: Any) -> str | None:
     """`crowdsec` is optional: {allowlist: [IP-or-CIDR, ...]}, addresses
-    CrowdSec must never ban (crowdsec_policy). None when it is that, else
+    CrowdSec never bans for what it detects on this box (crowdsec_policy). None when it is that, else
     what it must be and the kind found."""
     example = '{allowlist: ["203.0.113.7", "2001:db8::/48"]}'
     if not isinstance(value, dict) or set(value) != {"allowlist"}:
@@ -211,14 +211,21 @@ def crowdsec_problem(value: Any) -> str | None:
         if isinstance(item, str) and "%" in item:
             return f"{example}: allowlist entries must not carry an IPv6 zone (%name)"
         try:
-            network = ipaddress.ip_network(item if isinstance(item, str) else "", strict=False)
-        except ValueError:
+            network = ipaddress.ip_network(item if isinstance(item, str) else "", strict=True)
+        except ValueError as e:
+            if "host bits" in str(e):
+                net = ipaddress.ip_network(item, strict=False)
+                return (f"{example}: allowlist entry {item!r} has host bits set; "
+                        f"the network is {net}, give that or a single address")
             return f"{example}: allowlist holds an entry that is not an address or range"
         floor = ALLOWLIST_MIN_PREFIX[network.version]
         if network.prefixlen < floor:
             return (f"{example}: allowlist must name your own addresses; an IPv{network.version} "
                     f"range shorter than /{floor} would exempt a large part of the internet "
                     f"from bans")
+        if network.version == 6 and network.prefixlen == 128 and network.network_address.ipv4_mapped:
+            return (f"{example}: {item!r} is an IPv4-mapped IPv6 address; "
+                    f"give the IPv4 form: {network.network_address.ipv4_mapped}")
         if network.version == 6 and network.overlaps(V4_MAPPED):
             return (f"{example}: allowlist must name your own addresses; an IPv6 range that "
                     f"covers IPv4-mapped addresses (::ffff:0:0/96) would exempt every IPv4 address")

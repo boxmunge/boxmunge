@@ -392,9 +392,12 @@ apply_cdn_trust() {
 }
 apply_cdn_trust
 
-# CrowdSec's operator allowlist and gentler generic 401/403 tuning (the
-# `crowdsec` block of boxmunge.yml). Before the acquisition step below, which
-# restarts CrowdSec on what is written. Never fatal.
+# CrowdSec reads Caddy's stdout through Docker; verified after the restart.
+# Then CrowdSec's operator allowlist and gentler generic 401/403 tuning (the
+# `crowdsec` block of boxmunge.yml): after the acquisition step, which installs
+# the crowdsecurity/caddy hub files the tuning replaces, and which starts
+# CrowdSec if it is stopped. The apply reloads CrowdSec itself, only if
+# something changed. Never fatal.
 apply_crowdsec_policy() {
     local venv rc=0
     venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")" \
@@ -404,13 +407,16 @@ apply_crowdsec_policy() {
             "applied (see above); fix the cause and run: sudo boxmunge-server _crowdsec-apply"
     fi
 }
-apply_crowdsec_policy
-
-# CrowdSec reads Caddy's stdout through Docker; verified after the restart.
 if command -v cscli >/dev/null 2>&1; then
     BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"
+    apply_crowdsec_policy
 else
     echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log"
+    echo "  CrowdSec is not installed: the crowdsec block and the generic 401/403 tuning are not applied"
+    if grep -q '^crowdsec:' "${BOXMUNGE_ROOT}/config/boxmunge.yml" 2>/dev/null; then
+        note_incomplete "boxmunge.yml has a crowdsec block but CrowdSec is not installed, so it is" \
+            "not applied"
+    fi
 fi
 
 # ---------------------------------------------------------------------------

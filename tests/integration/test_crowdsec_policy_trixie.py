@@ -6,8 +6,8 @@ crowdsec_policy.apply then runs against its /etc/crowdsec. A `source: file`
 acquisition (type boxmunge-caddy) feeds Caddy-format access lines to the real
 daemon: `cscli explain` on 1.4 cannot show overflows, decisions can. No
 systemd in a container, so the systemctl shim stands in: `restart` starts the
-daemon, `reload` sends it SIGHUP (the Debian unit's ExecReload does the same
-through crowdsec's own reload). The real `systemctl reload` and the packaged
+daemon, `try-reload-or-restart` (what apply runs) and `reload` send it SIGHUP (the Debian unit's ExecReload does the same
+through crowdsec's own reload). The real `systemctl` and the packaged
 unit are NOT exercised here: the shim sends SIGHUP, and the unit's
 ExecReload=/bin/kill -HUP was read from the unit file. Needs Docker and network access.
 """
@@ -41,7 +41,7 @@ if [ "$1 $2" = "restart crowdsec" ]; then
     setsid crowdsec -c /etc/crowdsec/config.yaml >/tmp/cs.out 2>&1 &
     echo $! > /run/cs.pid
     sleep 6
-elif [ "$1 $2" = "reload crowdsec" ]; then
+elif [ "$1 $2" = "try-reload-or-restart crowdsec" ] || [ "$1 $2" = "reload crowdsec" ]; then
     kill -HUP "$(cat /run/cs.pid)" && sleep 6
 fi
 exit 0
@@ -210,10 +210,10 @@ def test_unban_deletes_the_decision_and_reports_it_on_stderr(box, applied) -> No
 def test_second_apply_changes_nothing_and_hub_upgrade_leaves_the_file(box, applied) -> None:
     tracked = [SCENARIO_FILE, PROFILES, "/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml"]
     before = [_sha(box, p) for p in tracked]
-    calls = _sh(box, "cat /tmp/systemctl.calls").stdout.count("reload crowdsec")
+    calls = _sh(box, "cat /tmp/systemctl.calls").stdout.count("try-reload-or-restart crowdsec")
     assert _sh(box, _APPLY).stdout.strip() == "[]"
     assert [_sha(box, p) for p in tracked] == before
-    assert _sh(box, "cat /tmp/systemctl.calls").stdout.count("reload crowdsec") == calls
+    assert _sh(box, "cat /tmp/systemctl.calls").stdout.count("try-reload-or-restart crowdsec") == calls
     _sh(box, "cscli hub update && cscli hub upgrade")
     forced = _sh(box, "cscli hub upgrade --force 2>&1")
     print(forced.stdout)
@@ -222,3 +222,13 @@ def test_second_apply_changes_nothing_and_hub_upgrade_leaves_the_file(box, appli
     assert _sh(box, "crowdsec -t -c /etc/crowdsec/config.yaml 2>&1", check=False).returncode == 0
     _sh(box, "systemctl reload crowdsec")
     _assert_threshold_is_30(box, "192.0.2.13")
+
+
+def test_decisions_delete_by_ip_also_lifts_a_range_ban_containing_it(box, applied) -> None:
+    """Why unban lists first and refuses: on 1.4, `delete --ip` matches a range decision
+    that CONTAINS the address (probe in final-fix-report.md)."""
+    _sh(box, "cscli decisions add --range 198.51.100.0/24 --duration 1h --reason probe")
+    assert [d["scope"] for d in _decisions(box, "198.51.100.5")] == ["Range"]
+    result = _sh(box, "cscli decisions delete --ip 198.51.100.5")
+    assert "1 decision(s) deleted" in result.stderr
+    assert not _decisions(box, "198.51.100.5")

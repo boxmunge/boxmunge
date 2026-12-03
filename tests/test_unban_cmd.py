@@ -2,6 +2,7 @@
 """unban: root-only removal of one address's CrowdSec decisions."""
 from __future__ import annotations
 
+import json
 import subprocess
 
 import pytest
@@ -21,10 +22,20 @@ def root(monkeypatch):
     return logged
 
 
-def _run_returning(monkeypatch, stderr="", returncode=0, calls=None):
+LIST_ARGV = ["cscli", "decisions", "list", "--ip", IP, "-o", "json"]
+
+
+def _alerts(*decisions):
+    return json.dumps([{"decisions": [{"scope": s, "value": v, "type": "ban"} for s, v in decisions]}])
+
+
+def _run_returning(monkeypatch, stderr="", returncode=0, calls=None, listing="null"):
+    """`decisions list` prints `listing`; `decisions delete` exits returncode with stderr."""
     def fake(argv, **kw):
         if calls is not None:
             calls.append((argv, kw))
+        if argv[2] == "list":
+            return subprocess.CompletedProcess(argv, 0, listing, "")
         return subprocess.CompletedProcess(argv, returncode, "", stderr)
     monkeypatch.setattr(cmd.subprocess, "run", fake)
 
@@ -53,7 +64,7 @@ def test_ipv4_mapped_refused_naming_ipv4_form(root, monkeypatch, capsys):
     calls: list = []
     _run_returning(monkeypatch, calls=calls)
     err = _fails(["::ffff:203.0.113.7"], capsys)
-    assert "203.0.113.7" in err and "IPv4" in err
+    assert "give the IPv4 form: 203.0.113.7" in err and "stores" not in err
     assert calls == []
 
 
@@ -69,6 +80,8 @@ def test_nonzero_exit_without_output_shows_code(root, monkeypatch, capsys):
 
 def test_unparseable_shows_stdout_too(root, monkeypatch, capsys):
     def fake(argv, **kw):
+        if argv[2] == "list":
+            return subprocess.CompletedProcess(argv, 0, "null", "")
         return subprocess.CompletedProcess(argv, 0, "out-text", "err-text")
     monkeypatch.setattr(cmd.subprocess, "run", fake)
     err = _fails([IP], capsys)
@@ -83,9 +96,9 @@ def test_success(root, monkeypatch, capsys):
     calls: list = []
     _run_returning(monkeypatch, 'level=info msg="2 decision(s) deleted"\n', calls=calls)
     cmd.cmd_unban([IP])
-    assert calls[0][0] == ARGV
-    assert calls[0][1]["check"] is False and calls[0][1]["timeout"] == 30
-    assert calls[0][1].get("shell") is None
+    assert [c[0] for c in calls] == [LIST_ARGV, ARGV]
+    assert calls[1][1]["check"] is False and calls[1][1]["timeout"] == 30
+    assert calls[1][1].get("shell") is None
     assert capsys.readouterr().out.strip() == f"Unbanned {IP}: 2 decision(s) removed."
     assert root == [("unban", f"Unbanned {IP}: 2 decision(s) removed.")]
 
@@ -94,7 +107,7 @@ def test_ipv6_normalised(root, monkeypatch):
     calls: list = []
     _run_returning(monkeypatch, 'level=info msg="1 decision(s) deleted"', calls=calls)
     cmd.cmd_unban(["2001:DB8:0:0::1"])
-    assert calls[0][0][-1] == "2001:db8::1"
+    assert calls[-1][0][-1] == "2001:db8::1"
 
 
 def test_zero_removed(root, monkeypatch, capsys):
@@ -111,6 +124,30 @@ def test_unparseable_output_is_error_showing_output(root, monkeypatch, capsys):
 def test_nonzero_exit_shows_stderr(root, monkeypatch, capsys):
     _run_returning(monkeypatch, "cscli: LAPI down", returncode=1)
     assert "cscli: LAPI down" in _fails([IP], capsys)
+
+
+def test_range_decision_refused_naming_the_command_and_nothing_deleted(root, monkeypatch, capsys):
+    calls: list = []
+    listing = _alerts(("Ip", IP), ("Range", "203.0.113.0/24"), ("Range", "203.0.0.0/16"))
+    _run_returning(monkeypatch, 'msg="1 decision(s) deleted"', calls=calls, listing=listing)
+    err = _fails([IP], capsys)
+    assert "sudo cscli decisions delete --range 203.0.113.0/24" in err
+    assert "sudo cscli decisions delete --range 203.0.0.0/16" in err
+    assert [c[0] for c in calls] == [LIST_ARGV] and root == []
+
+
+def test_ip_decision_alone_is_deleted(root, monkeypatch, capsys):
+    calls: list = []
+    _run_returning(monkeypatch, 'msg="1 decision(s) deleted"', calls=calls, listing=_alerts(("Ip", IP)))
+    cmd.cmd_unban([IP])
+    assert calls[-1][0] == ARGV
+
+
+def test_list_failure_and_garbage_are_errors_and_nothing_is_deleted(root, monkeypatch, capsys):
+    calls: list = []
+    _run_returning(monkeypatch, calls=calls, listing="not json")
+    assert "unrecognised cscli output" in _fails([IP], capsys)
+    assert [c[0] for c in calls] == [LIST_ARGV]
 
 
 def test_cscli_missing(root, monkeypatch, capsys):

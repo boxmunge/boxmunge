@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """unban <ip>: remove one address's active CrowdSec decisions. Root only
-(cscli talks to CrowdSec's local API with root's credentials). Touches only
-the address given."""
+(cscli talks to CrowdSec's local API with root's credentials). CrowdSec's
+`decisions delete --ip X` also removes any ban on a RANGE containing X (such as
+a /24 from the community blocklist), so a range decision is never lifted
+implicitly: unban refuses and names the command to run knowingly."""
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import subprocess
 import sys
@@ -33,9 +36,31 @@ def _single_address(text: str) -> str:
         hint = " (ranges are not accepted)" if "/" in text else ""
         _fail(f"{text!r} is not a valid single IP address{hint}.")
     if addr.version == 6 and addr.ipv4_mapped:
-        _fail(f"{text!r} is an IPv4-mapped IPv6 address; CrowdSec stores the "
-              f"ban as IPv4. Give the IPv4 form: {addr.ipv4_mapped}")
+        _fail(f"{text!r} is an IPv4-mapped IPv6 address; give the IPv4 form: {addr.ipv4_mapped}")
     return str(addr)
+
+
+def _cscli(argv: list[str]) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=30)
+    except FileNotFoundError:
+        _fail("cscli not found; is CrowdSec installed?")
+    except subprocess.TimeoutExpired:
+        _fail("cscli timed out after 30 seconds.")
+
+
+def _range_decisions(ip: str) -> list[str]:
+    """The ranges of the active range decisions that contain ip."""
+    result = _cscli(["cscli", "decisions", "list", "--ip", ip, "-o", "json"])
+    if result.returncode != 0:
+        _fail(f"cscli failed (exit {result.returncode}): "
+              f"{(result.stderr or result.stdout).strip() or '(no output)'}")
+    try:
+        alerts = json.loads(result.stdout.strip() or "null") or []
+        return sorted({d["value"] for a in alerts for d in a.get("decisions") or []
+                       if str(d.get("scope")).lower() == "range"})
+    except (ValueError, TypeError, KeyError, AttributeError):
+        _fail(f"unrecognised cscli output: {result.stdout.strip()[:200] or '(none)'}")
 
 
 def cmd_unban(args: list[str]) -> None:
@@ -45,15 +70,13 @@ def cmd_unban(args: list[str]) -> None:
         _fail(f"{COMMAND} talks to CrowdSec as root. Run: "
               f"sudo boxmunge-server {COMMAND} {parsed.positional[0]}")
     ip = _single_address(parsed.positional[0])
-    try:
-        result = subprocess.run(
-            ["cscli", "decisions", "delete", "--ip", ip],
-            capture_output=True, text=True, check=False, timeout=30,
-        )
-    except FileNotFoundError:
-        _fail("cscli not found; is CrowdSec installed?")
-    except subprocess.TimeoutExpired:
-        _fail("cscli timed out after 30 seconds.")
+    ranges = _range_decisions(ip)
+    if ranges:
+        _fail(f"{ip} is covered by {len(ranges)} range ban(s), which unban will not lift "
+              f"(it would unban every address in the range):\n"
+              + "\n".join(f"  {r}: sudo cscli decisions delete --range {r}" for r in ranges)
+              + "\nRun the command above only if you mean to lift the whole range.")
+    result = _cscli(["cscli", "decisions", "delete", "--ip", ip])
     output = (result.stderr or "").strip()
     if result.returncode != 0:
         _fail(f"cscli failed (exit {result.returncode}): "

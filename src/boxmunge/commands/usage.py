@@ -519,7 +519,8 @@ global options block it can edit.""",
 Usage: boxmunge _crowdsec-apply
 
 Internal: make CrowdSec follow the `crowdsec` block of boxmunge.yml (an
-allowlist of addresses it never bans; OPERATIONS.md) and boxmunge's gentler
+allowlist of your own addresses never banned for what it detects here;
+OPERATIONS.md) and boxmunge's gentler
 generic 401/403 tuning (10-minute ban, 30-event bucket). Reloads CrowdSec only
 if something changed. Run by install.sh, as root; run it again after editing
 the block.""",
@@ -528,8 +529,10 @@ Usage: boxmunge unban <ip>
 
 Remove the active CrowdSec decisions (bans) for one IP address, as root:
 sudo boxmunge-server unban <ip>. A single address only: no ranges. Exit 1 if
-the address has no active decision. To keep an address from being banned in
-the first place, add it to the `crowdsec` allowlist in boxmunge.yml.""",
+the address has no active decision, or if a range ban contains it (a range is
+never lifted implicitly; the error gives the command to lift it knowingly). To
+keep an address from being banned for what CrowdSec detects here, add it to
+the `crowdsec` allowlist in boxmunge.yml.""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 

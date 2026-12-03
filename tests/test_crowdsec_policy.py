@@ -55,7 +55,7 @@ def test_apply_writes_all_three_and_reloads_once(box) -> None:
     assert box.hub.read_text() == HUB_TEXT
     assert cp.profiles_with_block("").startswith("# >>> boxmunge crowdsec tuning")
     assert (box.cs / "profiles.yaml").read_text() == cp.profiles_with_block(STOCK_PROFILES)
-    assert [c[0][0] for c in box.calls] == [["systemctl", "reload", "crowdsec"]]
+    assert [c[0][0] for c in box.calls] == [["systemctl", "try-reload-or-restart", "crowdsec"]]
     assert box.calls[0][1] == {"check": True, "timeout": 60}
 
 
@@ -98,6 +98,14 @@ def test_profiles_block_leaves_the_rest_byte_identical() -> None:
 def test_profiles_with_half_a_block_raises() -> None:
     with pytest.raises(cp.CrowdsecPolicyError, match="end marker"):
         cp.profiles_with_block(cp.BEGIN + "\nname: x\n")
+
+
+def test_profiles_not_utf8_raises_naming_the_file(box) -> None:
+    _config(box)
+    (box.cs / "profiles.yaml").write_bytes(b"name: \xff\xfe\n")
+    with pytest.raises(cp.CrowdsecPolicyError, match="profiles.yaml is not valid UTF-8"):
+        cp.apply(box, crowdsec_dir=box.cs)
+    assert box.calls == [] and not box.allowlist.exists()
 
 
 def test_missing_crowdsec_dir_raises_naming_the_path(box, tmp_path) -> None:
@@ -168,6 +176,22 @@ def test_crowdsec_problem_refuses(value) -> None:
 @pytest.mark.parametrize("entry", ["203.0.113.7/32", "198.51.0.0/16", "2001:db8::/48"])
 def test_crowdsec_problem_accepts(entry) -> None:
     assert crowdsec_problem({"allowlist": [entry]}) is None
+
+
+def test_host_bits_refused_naming_the_network() -> None:
+    problem = crowdsec_problem({"allowlist": ["203.0.113.7/16"]})
+    assert "host bits" in problem and "203.0.0.0/16" in problem
+
+
+@pytest.mark.parametrize("entry", ["203.0.113.7", "203.0.113.7/32", "2001:db8::1"])
+def test_single_addresses_are_not_host_bits(entry) -> None:
+    assert crowdsec_problem({"allowlist": [entry]}) is None
+
+
+def test_ipv4_mapped_single_address_says_to_give_the_ipv4_form() -> None:
+    problem = crowdsec_problem({"allowlist": ["::ffff:203.0.113.7"]})
+    assert "give the IPv4 form: 203.0.113.7" in problem and "every IPv4" not in problem
+    assert "every IPv4" in crowdsec_problem({"allowlist": ["::ffff:0:0/96"]})
 
 
 def test_bad_block_in_config_raises_policy_error(box) -> None:

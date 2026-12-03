@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """CrowdSec policy: an operator allowlist and a gentler generic 401/403 ban.
 
-boxmunge.yml's optional `crowdsec` block names addresses CrowdSec must never
-ban (default: none):
+boxmunge.yml's optional `crowdsec` block names addresses never banned for
+what CrowdSec detects on this box, every scenario included (SSH brute force
+too, so list only your own addresses; default: none). A parser whitelist does
+not stop decisions pulled from CrowdSec's central API or added by hand with
+`cscli decisions add`, and does not lift an existing ban:
 
     crowdsec:
       allowlist: ["203.0.113.7", "2001:db8::/48"]
@@ -13,7 +16,8 @@ legitimate mistyped passwords or a busy app can trip: the ban is 10 minutes
 (a profile at the top of profiles.yaml, between marker comments) and the
 bucket holds 30 events (a boxmunge-owned regular file replacing the hub's
 http-generic-bf.yaml symlink). Every other scenario and the 4h default
-profile are untouched. CrowdSec is reloaded once, only if something changed.
+profile are untouched. CrowdSec is reloaded (or started, if stopped) once,
+only if something changed.
 """
 from __future__ import annotations
 
@@ -97,7 +101,7 @@ def crowdsec_policy(config: dict[str, Any]) -> CrowdsecPolicy:
     if problem is not None:
         raise CrowdsecPolicyError(f"'crowdsec' in boxmunge.yml must be {problem}")
     return CrowdsecPolicy(tuple(dict.fromkeys(
-        str(ipaddress.ip_network(e, strict=False)) for e in config["crowdsec"]["allowlist"])))
+        str(ipaddress.ip_network(e, strict=True)) for e in config["crowdsec"]["allowlist"])))
 
 
 def allowlist_text(policy: CrowdsecPolicy) -> str | None:
@@ -174,6 +178,11 @@ def apply(paths: BoxPaths, *, crowdsec_dir: Path = CROWDSEC_DIR) -> list[str]:
         raise CrowdsecPolicyError(f"{profiles} does not exist; CrowdSec's profiles file is missing")
     try:
         new_profiles = profiles_with_block(profiles.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as e:
+        raise CrowdsecPolicyError(f"{profiles} is not valid UTF-8 ({e}); fix the file by hand") from e
+    except OSError as e:
+        raise CrowdsecPolicyError(f"CrowdSec's policy was not applied under {crowdsec_dir}: {e}") from e
+    try:
         changed = []
         if sync_file(allowlist, allowlist_text(policy)):
             changed.append("CrowdSec's operator allowlist")
@@ -185,9 +194,9 @@ def apply(paths: BoxPaths, *, crowdsec_dir: Path = CROWDSEC_DIR) -> list[str]:
         raise CrowdsecPolicyError(f"CrowdSec's policy was not applied under {crowdsec_dir}: {e}") from e
     if changed:
         try:
-            subprocess.run(["systemctl", "reload", "crowdsec"], check=True, timeout=60)
+            subprocess.run(["systemctl", "try-reload-or-restart", "crowdsec"], check=True, timeout=60)
         except (OSError, subprocess.SubprocessError) as e:
             raise CrowdsecPolicyError(
                 f"CrowdSec's files were written ({', '.join(changed)}) but are not live: "
-                f"reloading CrowdSec failed ({e}). Run 'systemctl reload crowdsec'.") from e
+                f"reloading CrowdSec (systemctl try-reload-or-restart) failed ({e}). Run 'systemctl reload crowdsec'.") from e
     return changed
