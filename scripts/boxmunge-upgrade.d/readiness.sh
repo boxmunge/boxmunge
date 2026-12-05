@@ -65,6 +65,10 @@ confined_run() {
         && ( "$out" == - || "$out" == /* ) && ( "$err" == - || "$err" == + || "$err" == /* ) ]] \
         || die "Usage: confined_run <name> <secs> <user> <rw-dir|-> <out|-> <err|-|+> -- <cmd...>"
     shift 7
+    # systemd expands $ in a unit's command line (${NAME} anywhere, a whole-word
+    # $NAME): a literal $ is $$. Without this a `bash -c` script loses its
+    # ${array[@]} expansions to empty strings.
+    set -- "${@//\$/\$\$}"
     require_systemd_run
     local unit="boxmunge-check-$name-$$" rc=0
     local props=(-p "RuntimeMaxSec=$secs" -p "TimeoutStopSec=$STOP_SECS" -p ProtectSystem=strict

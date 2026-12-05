@@ -199,7 +199,7 @@ envs+=("INVOCATION_ID=stand-in" "LANG=C.UTF-8" "SYSTEMD_EXEC_PID=$$" "USER=$user
 [[ "$user" == root ]] || envs+=("HOME=/home/$user" "LOGNAME=$user" "SHELL=/bin/sh")
 cd "$dir"
 rc=0
-python3 -c 'import os, resource, signal, subprocess, sys
+python3 -c 'import os, re, resource, signal, subprocess, sys
 secs, stop, fsize, out, err = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
 def stream(spec, inherit):
     if spec.startswith("truncate:"):
@@ -210,7 +210,15 @@ stderr = stream(err, subprocess.STDOUT if stdout is not None else None)
 def limits():
     if fsize:
         resource.setrlimit(resource.RLIMIT_FSIZE, (int(fsize), int(fsize)))
-p = subprocess.Popen(sys.argv[6:], stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+# systemd expands $ in the command line (systemd.service, Command lines): ${NAME}
+# anywhere and a whole-word $NAME become the variable (empty here: the unit sets
+# none of them), and $$ is a literal $.
+def expand(arg):
+    arg = arg.replace("$$", "\0")
+    arg = re.sub(r"\$\{[^}]*\}", "", arg)
+    arg = re.sub(r"^\$[A-Za-z_][A-Za-z0-9_]*$", "", arg)
+    return arg.replace("\0", "$")
+p = subprocess.Popen([expand(a) for a in sys.argv[6:]], stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
                      start_new_session=True, preexec_fn=limits)
 try:
     rc = p.wait(timeout=secs)
