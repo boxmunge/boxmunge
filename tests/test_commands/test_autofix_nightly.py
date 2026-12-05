@@ -6,6 +6,7 @@ Trivy, the Docker primitives, the container update itself and the patch
 runner are stubbed."""
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -462,6 +463,41 @@ def test_unreadable_scan_state_goes_to_digest(tmp_path, monkeypatch) -> None:
     [(title, body, priority)] = box.pushover.sent
     assert priority == -1 and "could not patch: demo:" in body
     assert "cannot be read" in body
+
+
+def _strip_cvss(box: Box) -> None:
+    path = box.paths.project_scan_state("demo")
+    state = json.loads(path.read_text())
+    for d in state["decisions"]:
+        for f in d["findings"]:
+            del f["cvss_score"]
+    path.write_text(json.dumps(state))
+
+
+def test_scan_state_from_an_older_version_is_rescanned_not_an_error(tmp_path,
+                                                                    monkeypatch) -> None:
+    box = Box(tmp_path, monkeypatch)
+    box.scan()
+    _strip_cvss(box)
+    box.paths.log_file.parent.mkdir(parents=True, exist_ok=True)
+    box.update()
+    [(project, cves, _trigger, _deadline)] = box.runner.calls
+    assert (project, cves) == ("demo", (CVE,))
+    log = box.paths.log_file.read_text()
+    assert "demo: its stored scan is from an older version; scanning it afresh" in log
+    assert "ERROR" not in log and "could not run" not in log
+
+
+def test_corrupt_scan_state_is_still_an_error(tmp_path, monkeypatch) -> None:
+    box = Box(tmp_path, monkeypatch)
+    box.scan()
+    path = box.paths.project_scan_state("demo")
+    state = json.loads(path.read_text())
+    state["decisions"][0]["findings"][0]["cvss_score"] = "high"
+    path.write_text(json.dumps(state))
+    box.update()
+    assert box.runner.calls == []
+    assert "cannot be read" in box.pushover.sent[0][1]
 
 
 def test_budget_and_window() -> None:

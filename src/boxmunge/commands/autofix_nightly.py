@@ -72,6 +72,7 @@ from typing import Any
 
 from boxmunge.commands.autofix_upstream import UpstreamResult, reconcile_upstream
 from boxmunge.commands.health_state import is_monitor_stopped
+from boxmunge.commands.security_scan_core import scan_one_project_locked
 from boxmunge.commands.security_scan_inputs import ProjectScanError, load_project_meta
 from boxmunge.container_update import SKIPPED_LOCKED
 from boxmunge.cve.alerting import (
@@ -87,8 +88,11 @@ from boxmunge.cve.autofix_policy import (
 )
 from boxmunge.cve.autofix_run import AutofixOutcome, autofix_project_locked
 from boxmunge.cve.autofix_record import FailedPatch
+from boxmunge.cve.kev import load_kev
 from boxmunge.cve.policy import FindingDisposition, ProjectDecision
-from boxmunge.cve.scan_state import decisions_from_scan_state, read_scan_state
+from boxmunge.cve.scan_state import (
+    OutdatedScanState, decisions_from_scan_state, read_scan_state,
+)
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lifecycle import Block, BlockReason, is_blocked
 from boxmunge.log import log_error, log_operation, log_warning
@@ -364,9 +368,24 @@ def _nightly_pairs(paths: BoxPaths, project: str
     state = read_scan_state(paths.project_scan_state(project))
     if state is None:   # the security health check reports a project never scanned
         return []
-    decisions = decisions_from_scan_state(state, project_name=project)
+    try:
+        decisions = decisions_from_scan_state(state, project_name=project)
+    except OutdatedScanState:
+        log_operation(_COMPONENT, f"{project}: its stored scan is from an older version; "
+                      f"scanning it afresh for tonight's autofix", paths, project=project)
+        decisions = _fresh_decisions(paths, project)
     return [(d, fd) for d in decisions for fd in d.findings
             if urgency(fd, meta.posture) is AutofixUrgency.NIGHTLY]
+
+
+def _fresh_decisions(paths: BoxPaths, project: str) -> tuple[ProjectDecision, ...]:
+    """The project's findings from a scan made now, which records and enforces
+    nothing (the nightly scan does). Raises StateError when it is incomplete."""
+    scan = scan_one_project_locked(paths, project, kev=load_kev(paths), audit_only=True)
+    if scan.failed_images or scan.skipped_images or scan.unidentified:
+        raise StateError(f"the fresh scan of {project} was incomplete; autofix waits for "
+                         f"the nightly scan")
+    return scan.decisions
 
 
 def send_nightly_results(paths: BoxPaths, attempts: Sequence[NightlyAttempt]) -> None:
