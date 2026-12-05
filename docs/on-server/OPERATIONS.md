@@ -248,7 +248,9 @@ between marker comments (with `trusted_proxies_strict`, so a header carrying sev
 cannot let a client pick its own; validated, and put back if Caddy refuses it), and a CrowdSec allowlist of
 the same ranges so the CDN's addresses are never banned. CrowdSec's parser reads Caddy's
 `client_ip`, which is the visitor for a request from a trusted range and the connection's address
-otherwise. Remove the block and run the command again to take it all out.
+otherwise. Remove the block and run the command again to take the CDN lines out; the timeout-only region stays. The same
+managed lines carry `timeouts { read_header 10s }` on every box: Caddy closes a connection whose
+client takes longer than that to send its request headers.
 
 ### CrowdSec settings: allowlist and 401/403 tuning
 

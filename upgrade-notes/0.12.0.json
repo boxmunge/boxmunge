@@ -700,6 +700,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-caddy-header-timeout",
+   "scope": "box",
+   "when": "after",
+   "kind": "recommended",
+   "title": "Caddy now closes connections that take more than 10 seconds to send their request headers",
+   "change": "Caddy had no limit on how long a client may take to send its request headers. Install and upgrade now add 'servers { timeouts { read_header 10s } }' to the Caddyfile's global options, in the same managed lines as the cdn block. Request bodies, uploads and websocket traffic are unaffected. Nothing to do, except on a box whose Caddyfile has no global options block: install flags it and the lines are added by hand.",
+   "verify": "The Caddyfile's global options contain 'read_header 10s'.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }
