@@ -216,6 +216,10 @@ def box(tmp_path_factory):
         # module would make the counting run longer than every run after it.
         # Nothing runs yet, so -a leaves only what this test pulls next.
         docker("image", "prune", "-af")
+        # Likewise named volumes: every one in the daemon is a tree the
+        # migration shifts and counts, whoever left it.
+        docker("container", "prune", "-f")
+        docker("volume", "prune", "-af")
         docker("pull", "-q", PG)
         docker("network", "create", "--subnet", "172.31.251.0/24", "boxmunge-proxy")
         up(paths)
