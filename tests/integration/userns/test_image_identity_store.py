@@ -29,11 +29,6 @@ def box():
     subprocess.run(["docker", "network", "create", "boxmunge-proxy"], capture_output=True)
     yield
     subprocess.run(["docker", "network", "rm", "boxmunge-proxy"], capture_output=True)
-    # The cases rebuild images under fixed names, each rebuild leaving the old
-    # one untagged. The daemon is shared with the modules that run after this
-    # one (the migration manifest counts every image it carries across, and an
-    # untagged one is dropped by the first migration), so leave none behind.
-    subprocess.run(["docker", "image", "prune", "-f"], check=True, capture_output=True)
 
 
 @pytest.mark.parametrize("case", [ic.case_restart_starts_the_deployed_image,

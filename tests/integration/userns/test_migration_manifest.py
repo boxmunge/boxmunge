@@ -211,24 +211,10 @@ def box(tmp_path_factory):
         (project / "compose.yml").write_text(COMPOSE)
         (project / "compose.boxmunge.yml").write_text("services:\n  db: {}\n")
         add_project(PROJECT, paths)
-        # The first migration drops untagged images (a dangling one, or one
-        # pulled by digest, which `prune -f` leaves), so one left by an earlier
-        # module would make the counting run longer than every run after it.
-        # Nothing runs yet, so -a leaves only what this test pulls next.
-        docker("image", "prune", "-af")
-        # Likewise named volumes: every one in the daemon is a tree the
-        # migration shifts and counts, whoever left it.
-        docker("container", "prune", "-f")
-        docker("volume", "prune", "-af")
         docker("pull", "-q", PG)
         docker("network", "create", "--subnet", "172.31.251.0/24", "boxmunge-proxy")
         up(paths)
         psql("create table t(i int); insert into t select generate_series(1,5000); checkpoint;")
-        # Postgres drops its relcache init files (pg_internal.init) when it
-        # starts, and the DDL above left two. Every later run starts after a
-        # restart, so the counting run must too or it scans two more entries.
-        docker("compose", "-p", PROJECT, "restart", "db", cwd=project)
-        psql("select 1")
         yield paths, root.parent / "img"
         j = load_journal(paths)
         if j is not None and j.phase not in ("rolled-back",):
@@ -257,8 +243,13 @@ def _stopped_snapshot(paths):
 
 def test_every_entry_comes_back_bit_for_bit(box) -> None:
     paths, img = box
-    before = _stopped_snapshot(paths)
     assert psql("select count(*) from t") == "5000"
+    # No query between this snapshot's restart and the counting run: Postgres
+    # removes its relcache init files (pg_internal.init) as it starts and a
+    # query writes them again. Every later run follows a snapshot's restart
+    # with no query, so a query here would make the counting run scan two
+    # more entries than any other and put the crash points out of reach.
+    before = _stopped_snapshot(paths)
     labels = count(lambda: _m(paths, img))
     s = load_journal(paths).offset
     assert psql("select count(*) from t") == "5000"
