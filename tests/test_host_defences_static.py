@@ -153,6 +153,21 @@ def test_swap_leaves_containers_existing_swap_and_opted_out_boxes_alone() -> Non
     assert "swap:\n  managed: ${MANAGE_SWAP}\n" in init_host
 
 
+@pytest.mark.parametrize(("args", "managed"), [((), "true"), (("--no-swap",), "false")])
+def test_a_fresh_install_records_no_swap_from_install_sh_arguments(args, managed) -> None:
+    """install.sh hands a fresh install's arguments to init-host.sh, whose
+    argument loop sets what boxmunge.yml records as swap.managed."""
+    fresh = INSTALL[INSTALL.index('if [[ ! -f "${BOXMUNGE_ROOT}/config/boxmunge.yml" ]]; then'):
+                    INSTALL.index("Existing installation detected")]
+    assert 'bash "${SCRIPT_DIR}/bootstrap/init-host.sh" "$@"' in fresh
+    init_host = (BOOTSTRAP / "init-host.sh").read_text()
+    loop = init_host[init_host.index("while [[ $# -gt 0 ]]; do"):init_host.index("\ndone\n") + 6]
+    result = subprocess.run(["bash", "-c", "MANAGE_SWAP=true\n" + loop + 'echo "${MANAGE_SWAP}"',
+                             "init-host", *args], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{managed}\n"
+
+
 # --- fail2ban ------------------------------------------------------------------
 
 def test_fail2ban_jail_reads_the_journal_for_ssh_service() -> None:
@@ -216,8 +231,21 @@ def test_bouncer_old_registration_goes_only_after_the_new_key_pulls() -> None:
     assert "delete" not in register.replace('cscli bouncers delete "${name}"', "")  # only its own
     main = BOUNCER[BOUNCER.index('[[ -f "${CONFIG}" ]] ||'):]
     assert 'if key_valid "$(setting api_key)"; then' in main
-    assert main.index("until systemctl is-active") < main.index('retire_old "${REGISTERED}"')
+    assert main.index("until systemctl is-active") < main.index('retire_old "${current}"')
     assert "cscli bouncers delete" not in main
+
+
+def test_bouncer_waits_for_its_own_registration_and_remembers_it() -> None:
+    """A run whose check failed leaves the name, so the next run (key now
+    accepted, nothing registered) still waits for that registration and
+    retires the older ones."""
+    register = _function(BOUNCER, "register")
+    assert register.index('write_key "${key}"') < register.index('> "${NAME_FILE}"')
+    main = BOUNCER[BOUNCER.index('[[ -f "${CONFIG}" ]] ||'):]
+    accepted = main[main.index("if key_valid"):main.index("else\n    register")]
+    assert 'current="$(cat "${NAME_FILE}")"' in accepted
+    assert 'pulled_since "${started}" "${current}"' in main
+    assert '($n == "" or .name == $n)' in _function(BOUNCER, "pulled_since")
 
 
 def test_bouncer_key_is_written_root_only() -> None:

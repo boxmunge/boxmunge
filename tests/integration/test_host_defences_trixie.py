@@ -110,6 +110,9 @@ _RUNS = (
     "bash /bootstrap/crowdsec-bouncer.sh > /tmp/2.log 2>&1 || { cat /tmp/2.log; exit 1; }\n"
     "echo SECOND; cat /tmp/2.log\n"
     "stat -c 'MODE=%a %U' KEYFILE\n"
+    # An older registration of ours, as a run whose check failed leaves: the
+    # next run, which registers nothing, still retires it.
+    "cscli bouncers add boxmunge-firewall-bouncer-19990101000000 -o raw >/dev/null\n"
     "bash /bootstrap/crowdsec-bouncer.sh > /tmp/3.log 2>&1 || { cat /tmp/3.log; exit 1; }\n"
     "echo THIRD; cat /tmp/3.log\n"
     "echo RESTARTS=$(grep -c 'restart crowdsec-firewall-bouncer' /tmp/systemctl.calls)\n"
@@ -156,7 +159,9 @@ def test_crowdsec_bouncer_sh_on_debian_crowdsec_1_4() -> None:
     assert len(bouncers) == 1 and bouncers[0].startswith("BOUNCER=boxmunge-firewall-bouncer-")
     assert bouncers[0].endswith(" crowdsec-firewall-bouncer")
     assert f"ID={bouncers[0].split()[0].removeprefix('BOUNCER=')}" in out
-    assert "has not pulled CrowdSec's decisions within 6s" in result.stderr
+    # The check waits for the registration it wrote the key for.
+    assert f"has not pulled CrowdSec's decisions as {bouncers[0].split()[0].removeprefix('BOUNCER=')}" \
+        " within 6s" in result.stderr
 
 
 # CrowdSec's packages before Debian's: the key in the main config, CrowdSec

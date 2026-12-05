@@ -27,6 +27,10 @@ VERIFY_SECONDS=60
 # Without a restart, a pull this recent shows the bouncer pulling (it pulls
 # every 10 seconds by default).
 RECENT_SECONDS=30
+# The name of the registration boxmunge last wrote a key for. While its key is
+# configured, the check waits for that registration to pull, and then the
+# older ones go, even when the run that registered it failed its check.
+NAME_FILE="${CONFIG}.boxmunge-name"
 REGISTERED=""
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -54,7 +58,7 @@ key_valid() {
     url="$(setting api_url)"
     [[ -n "${url}" ]] || fail "${CONFIG} sets no api_url"
     code="$(printf 'header = "X-Api-Key: %s"\nuser-agent = "boxmunge-install"\n' "$1" \
-        | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --max-redirs 0 -K - \
+        | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --max-redirs 0 --noproxy '*' -K - \
             "${url%/}/v1/decisions?ip=192.0.2.1")" \
         || fail "cannot reach CrowdSec's local API at ${url} to check ${UNIT}'s key
        (is crowdsec running? 'sudo systemctl status crowdsec')"
@@ -87,6 +91,8 @@ register() {
         fail "cscli bouncers add ${name} returned no usable API key"
     fi
     write_key "${key}"
+    install -m 644 -o root -g root /dev/null "${NAME_FILE}"
+    printf '%s\n' "${name}" > "${NAME_FILE}"
     # The package's registration, left for a CrowdSec configured later: this
     # key replaces it, and while it is listed the unit will not start.
     if [[ -f "${PENDING}" ]]; then
@@ -138,10 +144,12 @@ UNIT
     echo changed
 }
 
-# Whether a firewall bouncer pulled decisions after epoch second $1. A pull
-# sets the bouncer's type (from its User-Agent) and last_pull.
+# Whether a firewall bouncer pulled decisions after epoch second $1: the
+# registration named $2, or any when boxmunge has not registered one (the
+# package's). A pull sets the bouncer's type (from its User-Agent) and last_pull.
 pulled_since() {
-    bouncers | jq -e --argjson t "$1" '[.[]? | select((.revoked | not)
+    bouncers | jq -e --argjson t "$1" --arg n "$2" '[.[]? | select((.revoked | not)
+        and ($n == "" or .name == $n)
         and ((.type // "") | startswith("crowdsec-firewall-bouncer"))
         and ((try (.last_pull | sub("\\.[0-9]+"; "") | fromdateiso8601) catch 0) > $t))]
         | length > 0' >/dev/null
@@ -149,10 +157,15 @@ pulled_since() {
 
 [[ -f "${CONFIG}" ]] || fail "${CONFIG} is missing: run 'sudo apt-get install --reinstall ${UNIT}', then the installer again"
 
+current=""
 if key_valid "$(setting api_key)"; then
     echo "  CrowdSec accepts ${UNIT}'s API key"
+    if [[ -f "${NAME_FILE}" ]]; then
+        current="$(cat "${NAME_FILE}")"
+    fi
 else
     register
+    current="${REGISTERED}"
 fi
 limits="$(write_limits)"
 
@@ -164,16 +177,17 @@ else
     started=$(($(date +%s) - RECENT_SECONDS))
 fi
 deadline=$((SECONDS + VERIFY_SECONDS))
-until systemctl is-active --quiet "${UNIT}" && pulled_since "${started}"; do
+until systemctl is-active --quiet "${UNIT}" && pulled_since "${started}" "${current}"; do
     if (( SECONDS >= deadline )); then
-        fail "${UNIT} has not pulled CrowdSec's decisions within ${VERIFY_SECONDS}s,
+        fail "${UNIT} has not pulled CrowdSec's decisions${current:+ as ${current}} within ${VERIFY_SECONDS}s,
        so CrowdSec's bans do not reach the firewall.
        'sudo systemctl status ${UNIT}', /var/log/crowdsec-firewall-bouncer.log and
        'sudo cscli bouncers list' show why; fix it and run the installer again."
     fi
     sleep 2
 done
-if [[ -n "${REGISTERED}" ]]; then
-    retire_old "${REGISTERED}"
+# The registration that pulled holds the configured key; the older ones go.
+if [[ -n "${current}" ]]; then
+    retire_old "${current}"
 fi
 echo "  ${UNIT} is active and pulls CrowdSec's decisions"

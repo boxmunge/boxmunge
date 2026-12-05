@@ -33,7 +33,7 @@ def test_the_downloads_are_found() -> None:
 
 # Not downloads: a question to CrowdSec's local API at the address the
 # firewall bouncer is configured with (plain http on loopback by default),
-# which follows no redirect.
+# which follows no redirect and no proxy (the request carries the key).
 LOCAL_API = {"bootstrap/crowdsec-bouncer.sh"}
 
 
@@ -41,5 +41,6 @@ LOCAL_API = {"bootstrap/crowdsec-bouncer.sh"}
 def test_every_download_stays_on_https(where: str, line: str) -> None:
     if where.split(":")[0] in LOCAL_API:
         assert "--max-redirs 0" in line and "-L" not in line.split(), where
+        assert "--noproxy '*'" in line, where
         return
     assert "--proto =https" in line and "--proto-redir =https" in line, where

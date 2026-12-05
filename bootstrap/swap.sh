@@ -6,7 +6,8 @@
 # Without swap a burst of memory use has the kernel kill a process (CrowdSec,
 # dockerd, a site) at once. A box that already has swap (the provider's, zram)
 # is left as it is, as is a container (the host's swap applies) and a box
-# whose boxmunge.yml says `swap: {managed: false}` (install.sh --no-swap).
+# whose boxmunge.yml says `swap: {managed: false}` (a fresh install's
+# `install.sh --no-swap` writes it, through init-host.sh).
 # Otherwise boxmunge makes /swapfile: half the host's memory, 1 to 4 GiB, and
 # never more than a tenth of the root filesystem's free space; root-only, in
 # fstab, with vm.swappiness 10 so it is used only under pressure. Then swap

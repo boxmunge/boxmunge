@@ -2949,8 +2949,10 @@ to add swap yourself, after which the next install leaves it alone. `swapon --sh
 `health` (`swap`) warns while no swap is on.
 
 To leave swap to yourself (another filesystem, little disk, or no swap by choice), set this in
-`boxmunge.yml`; the installer and `health` then skip swap. A fresh install takes `install.sh
---no-swap` and records it:
+`boxmunge.yml`; the installer and `health` then skip swap. On a fresh install, `--no-swap` on the
+`install.sh` command line (passed on to `bootstrap/init-host.sh`) writes it for you; on an
+installed box `install.sh` ignores its arguments, so edit the file. `server-setup` has no such
+option:
 
 ```yaml
 swap:

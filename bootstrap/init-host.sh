@@ -444,11 +444,12 @@ version_check:
   enabled: ${VERSION_CHECK}
 
 # Whether the installer makes /swapfile when the box has no swap
-# (bootstrap/swap.sh); false leaves swap to you (install.sh --no-swap).
+# (bootstrap/swap.sh); false leaves swap to you.
 swap:
   managed: ${MANAGE_SWAP}
 EOF
 echo "  Version checks: ${VERSION_CHECK} (recorded in boxmunge.yml; install.sh --no-version-check turns them off)"
+echo "  Swap managed: ${MANAGE_SWAP} (recorded in boxmunge.yml as swap.managed; install.sh --no-swap turns it off)"
 userns_record "${USERNS_OFFSET}"
 chmod 640 "${BOXMUNGE_ROOT}/config/boxmunge.yml"
 chown root:"${DEPLOY_USER}" "${BOXMUNGE_ROOT}/config/boxmunge.yml"

@@ -33,7 +33,7 @@ DEFAULTS: dict[str, Any] = {
     # GitHub instead) nor reports failed upgrades.
     "version_check": {"enabled": True},
     # The installer makes /swapfile on a box without swap (bootstrap/swap.sh)
-    # unless managed is false (install.sh --no-swap).
+    # unless managed is false (a fresh install's `install.sh --no-swap` writes it).
     "swap": {"managed": True},
     # First-seen cooldown for unattended image changes, in hours (0 = off, max 72).
     "security": {"cooldown_hours": 24},
