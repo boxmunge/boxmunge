@@ -712,6 +712,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.0-docker-engine-28",
+   "scope": "box",
+   "when": "before",
+   "kind": "required",
+   "title": "Docker Engine 28.0.0 or newer is required before the upgrade",
+   "change": "The upgrade's readiness check, install.sh and 'doctor' refuse a Docker Engine older than 28.0.0, and name the fix for this box: apt-get install --only-upgrade docker-ce docker-ce-cli containerd.io for a Docker from Docker's apt repository, or the steps that add that repository and install from it for one from elsewhere (Debian's docker.io). The repository installs its current release, possibly a newer major (29.x, containerd 1.7 to 2.x): read Docker's release notes, and run it as root at a quiet time, since it restarts the daemon and every container. Until then the box installs no boxmunge release, security ones included. Routed services now give boxmunge-proxy gw_priority -1, below their project's own networks, which Engine 28 is the first to honour. A compose.yml giving a routed service's network gw_priority -1 or lower is refused at start.",
+   "verify": "docker version --format '{{.Server.Version}}' prints 28.0.0 or newer, and 'doctor' shows Docker Engine version supported.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

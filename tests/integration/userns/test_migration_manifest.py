@@ -243,8 +243,13 @@ def _stopped_snapshot(paths):
 
 def test_every_entry_comes_back_bit_for_bit(box) -> None:
     paths, img = box
-    before = _stopped_snapshot(paths)
     assert psql("select count(*) from t") == "5000"
+    # No query between this snapshot's restart and the counting run: Postgres
+    # removes its relcache init files (pg_internal.init) as it starts and a
+    # query writes them again. Every later run follows a snapshot's restart
+    # with no query, so a query here would make the counting run scan two
+    # more entries than any other and put the crash points out of reach.
+    before = _stopped_snapshot(paths)
     labels = count(lambda: _m(paths, img))
     s = load_journal(paths).offset
     assert psql("select count(*) from t") == "5000"

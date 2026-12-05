@@ -52,7 +52,8 @@ def test_prerequisites_manifest_is_covered_by_the_fingerprint(tmp_path: Path) ->
 
 def test_every_prerequisite_is_run_by_install_sh_before_it_changes_anything() -> None:
     entries = _prerequisites()
-    assert entries == ["bootstrap/upgrade-floor.sh", "bootstrap/python-floor.sh", "bootstrap/compose-version.sh"]
+    assert entries == ["bootstrap/upgrade-floor.sh", "bootstrap/python-floor.sh",
+                       "bootstrap/compose-version.sh", "bootstrap/engine-version.sh"]
     install = (REPO / "install.sh").read_text()
     assert install.count(FIRST_CHANGE) == 1, "install.sh layout changed; move this test's cut point"
     head = install.split(FIRST_CHANGE)[0]

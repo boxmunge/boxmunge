@@ -94,6 +94,7 @@ class Recorder:
     def __init__(self) -> None:
         self.argvs: list[list[str]] = []
         self.compose_version = "2.40.0"
+        self.engine_version = "29.1.0"
 
     def docker(self) -> list[list[str]]:
         return [argv for argv in self.argvs if argv[:1] == ["docker"]]
@@ -101,6 +102,8 @@ class Recorder:
     def _answer(self, argv: list[str]) -> tuple[int, str, str]:
         if argv[:4] == ["docker", "compose", "version", "--short"]:
             return 0, f"{self.compose_version}\n", ""
+        if argv[:2] == ["docker", "version"]:
+            return 0, f"{self.engine_version}\n", ""
         if argv[:3] == ["docker", "image", "inspect"]:
             digest = hashlib.sha256(argv[3].encode()).hexdigest()
             return 0, json.dumps([{"Id": f"sha256:{digest}", "RepoDigests": []}]), ""

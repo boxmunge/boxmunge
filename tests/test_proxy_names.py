@@ -206,8 +206,9 @@ def _model(**services: dict) -> dict:
             "services": services}
 
 
-def _on_proxy(*aliases: str) -> dict:
-    return {"networks": {"default": {}, "boxmunge-proxy": {"aliases": list(aliases)}}}
+def _on_proxy(*aliases: str, priority: object = -1) -> dict:
+    return {"networks": {"default": {},
+                         "boxmunge-proxy": {"aliases": list(aliases), "gw_priority": priority}}}
 
 
 def test_the_overlays_own_alias_passes() -> None:
@@ -224,6 +225,33 @@ def test_an_unrouted_service_on_the_proxy_network_is_refused() -> None:
     problems = merged_problems(_model(web=_on_proxy("shop-web"), side=_on_proxy("blog-web")),
                                _prod("shop", "web"))
     assert len(problems) == 1 and "service side" in problems[0], problems
+
+
+@pytest.mark.parametrize("priority", [0, 5, "-1", True, None])
+def test_a_routed_service_must_have_the_overlays_gw_priority_on_the_proxy_network(
+        priority: object) -> None:
+    """An overlay written before the rule (no gw_priority) lets the shared
+    network answer the service's lookups first: refused until redeployed."""
+    web = _on_proxy("shop-web", priority=priority)
+    if priority is None:
+        del web["networks"]["boxmunge-proxy"]["gw_priority"]
+    problems = merged_problems(_model(web=web), _prod("shop", "web"))
+    assert len(problems) == 1 and "gw_priority" in problems[0] \
+        and "redeploy" in problems[0], problems
+
+
+@pytest.mark.parametrize("own, refused", [
+    ({}, False), (None, False), ({"gw_priority": 0}, False), ({"gw_priority": 10}, False),
+    ({"gw_priority": -1}, True), ({"gw_priority": -5}, True), ({"gw_priority": "3"}, True),
+])
+def test_a_routed_services_own_networks_must_rank_above_the_proxy_network(
+        own: object, refused: bool) -> None:
+    web = _on_proxy("shop-web")
+    web["networks"]["backend"] = own
+    problems = merged_problems(_model(web=web), _prod("shop", "web"))
+    assert bool(problems) is refused, problems
+    if refused:
+        assert len(problems) == 1 and "network 'backend'" in problems[0], problems
 
 
 def test_another_external_network_is_refused() -> None:
