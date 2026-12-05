@@ -7,6 +7,7 @@ runner are stubbed."""
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -23,7 +24,7 @@ from boxmunge.cve.autofix_record import (
 from boxmunge.cve.autofix_run import AutofixOutcome
 from boxmunge.cve.exploited import ExploitedIndex, ExploitedSource
 from boxmunge.cve.kev import KevCatalog
-from boxmunge.cve.scanner import Severity
+from boxmunge.cve.scanner import Severity, TrivyNotInstalledError
 from boxmunge.fileutil import project_lock
 from tests.test_commands.cve_helpers import (
     Docker, Pushover, finding, make_box, scan_and_send, scan_result, seed_quarantine,
@@ -469,8 +470,11 @@ def _strip_cvss(box: Box) -> None:
     path = box.paths.project_scan_state("demo")
     state = json.loads(path.read_text())
     for d in state["decisions"]:
-        for f in d["findings"]:
-            del f["cvss_score"]
+        for f in d["findings"]:   # a 0.11.12 finding
+            for key in ("cvss_score", "vendor_severities", "severity_source",
+                        "exploited_by", "fix_meets_patch_gate"):
+                del f[key]
+            f["kev_listed"] = False
     path.write_text(json.dumps(state))
 
 
@@ -486,6 +490,35 @@ def test_scan_state_from_an_older_version_is_rescanned_not_an_error(tmp_path,
     log = box.paths.log_file.read_text()
     assert "demo: its stored scan is from an older version; scanning it afresh" in log
     assert "ERROR" not in log and "could not run" not in log
+
+
+def test_busy_project_with_old_scan_state_is_not_scanned(tmp_path, monkeypatch) -> None:
+    box = Box(tmp_path, monkeypatch)
+    box.scan()
+    _strip_cvss(box)
+    scans: list[str] = []
+    monkeypatch.setattr(autofix_nightly, "scan_one_project_locked",
+                        lambda *a, **k: scans.append("scan"))
+    assert autofix_nightly.busy_attempt(box.paths, "demo") is None
+    assert scans == []
+
+
+@pytest.mark.parametrize("failure", [
+    RuntimeError("All images failed to scan"), TrivyNotInstalledError("no trivy"), "incomplete"])
+def test_failed_fresh_scan_fails_that_project_only(tmp_path, monkeypatch, failure) -> None:
+    box = Box(tmp_path, monkeypatch)
+    box.scan()
+    _strip_cvss(box)
+
+    def scan(*a, **k):
+        if isinstance(failure, Exception):
+            raise failure
+        return SimpleNamespace(failed_images=("img",), skipped_images=(), unidentified=())
+    monkeypatch.setattr(autofix_nightly, "scan_one_project_locked", scan)
+    box.update()
+    assert box.runner.calls == []
+    [(_t, body, _p)] = box.pushover.sent
+    assert "fresh scan failed" in body and "cannot be read" not in body
 
 
 def test_corrupt_scan_state_is_still_an_error(tmp_path, monkeypatch) -> None:

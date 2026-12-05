@@ -317,6 +317,8 @@ def decisions_from_scan_state(
                 status=stored_enum(VulnStatus, raw.get("status"), "status"),
                 pkg_class=stored_enum(PkgClass, raw.get("pkg_class"), "pkg_class"),
                 pkg_type=raw.get("pkg_type"),
+                # Read first: a 0.11.x finding lacks this and the keys below it,
+                # and only a missing cvss_score is recognised as an older state.
                 cvss_score=_stored_cvss_score(raw),
                 vendor_severities=_stored_vendor_severities(raw),
                 severity_source=_required_key(raw, "severity_source"),

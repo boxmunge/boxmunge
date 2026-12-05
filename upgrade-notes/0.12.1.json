@@ -37,6 +37,18 @@
    "files": [],
    "superseded_by": null,
    "refs": ["#333"]
+  },
+  {
+     "id": "0.12.1-old-scan-results-rescanned",
+     "scope": "box",
+     "when": "after",
+     "kind": "fact",
+     "title": "Scan results saved by 0.11.x are scanned afresh by the nightly autofix, not reported as an error",
+     "change": "A project's saved scan from 0.11.x lacks the CVSS score that 0.12 stores. The nightly autofix now notes in the log that the saved scan is from an older version, scans the project's images afresh for that night, and carries on. The next security scan replaces the saved result. A saved scan that is corrupt in any other way is still reported as unreadable.",
+     "verify": "The log has no 'stored finding has no cvss_score' error from the autofix after the upgrade.",
+     "files": [],
+     "superseded_by": null,
+     "refs": []
   }
  ]
 }
