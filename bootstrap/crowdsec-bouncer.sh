@@ -5,48 +5,65 @@
 # restarted CrowdSec; idempotent.
 #
 # CrowdSec only decides; crowdsec-firewall-bouncer puts its bans into the
-# firewall, and only with an API key CrowdSec has registered. The package
-# registers one when it is configured after CrowdSec, and otherwise leaves the
-# key pending and its unit unable to start. So: the key the bouncer reads must
-# be registered (if not, one is registered and written, root-only), the bouncer
-# is bounded and restarted, and it must pull decisions from CrowdSec after
-# that restart. Anything short of that exits non-zero.
+# firewall, and only with an API key CrowdSec accepts. The package registers
+# one when it is configured after CrowdSec, and otherwise leaves the key
+# pending and its unit unable to start. So: CrowdSec's local API is asked
+# whether the key the bouncer reads is valid. If it is not, a new bouncer is
+# registered and its key written, root-only; the old registration is removed
+# only once the bouncer pulls with the new one. The bouncer is bounded,
+# restarted when anything changed, and must have pulled decisions recently.
+# Anything short of that exits non-zero.
 set -euo pipefail
 
 UNIT=crowdsec-firewall-bouncer
 CONFIG=/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
-# Debian's package keeps its key here, read over CONFIG; CrowdSec's own
-# packages write it into CONFIG.
+# Debian's package keeps its settings here, read over CONFIG; CrowdSec's own
+# packages write them into CONFIG.
 LOCAL="${CONFIG}.local"
 PENDING=/var/lib/crowdsec/pending-registration
-NAME=boxmunge-firewall-bouncer
+PREFIX=boxmunge-firewall-bouncer
 DROPIN=/etc/systemd/system/${UNIT}.service.d/boxmunge-limits.conf
 VERIFY_SECONDS=60
+# Without a restart, a pull this recent shows the bouncer pulling (it pulls
+# every 10 seconds by default).
+RECENT_SECONDS=30
+REGISTERED=""
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
 bouncers() { cscli bouncers list -o json; }
 
-# The api_key the bouncer reads: LOCAL's if it sets one, else CONFIG's.
-configured_key() {
-    local file key
+# setting <name>: the bouncer's value for it, LOCAL's if it sets one.
+setting() {
+    local file value
     for file in "${LOCAL}" "${CONFIG}"; do
         [[ -f "${file}" ]] || continue
-        key="$(sed -n 's/^api_key:[[:space:]]*//p' "${file}" | tail -n 1)"
-        if [[ -n "${key}" ]]; then
-            printf '%s' "${key}"
+        value="$(sed -n "s/^$1:[[:space:]]*//p" "${file}" | tail -n 1)"
+        if [[ -n "${value}" ]]; then
+            printf '%s' "${value}"
             return 0
         fi
     done
 }
 
-# Whether CrowdSec holds key $1, unrevoked. It stores a key's SHA-512.
-key_registered() {
-    [[ -n "$1" ]] || return 1
-    local hash
-    hash="$(printf '%s' "$1" | sha512sum | cut -d ' ' -f 1)"
-    bouncers | jq -e --arg h "${hash}" \
-        '[.[]? | select(.api_key == $h and (.revoked | not))] | length > 0' >/dev/null
+# Whether CrowdSec's local API (at the bouncer's api_url) accepts key $1.
+# Fails when it cannot tell: an unreachable API is no reason to re-register.
+# The key goes to curl on stdin, never in its arguments.
+key_valid() {
+    local url code
+    url="$(setting api_url)"
+    [[ -n "${url}" ]] || fail "${CONFIG} sets no api_url"
+    code="$(printf 'header = "X-Api-Key: %s"\nuser-agent = "boxmunge-install"\n' "$1" \
+        | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -K - \
+            "${url%/}/v1/decisions?ip=192.0.2.1")" \
+        || fail "cannot reach CrowdSec's local API at ${url} to check ${UNIT}'s key
+       (is crowdsec running? 'sudo systemctl status crowdsec')"
+    case "${code}" in
+        200) return 0 ;;
+        403) return 1 ;;
+        *) fail "CrowdSec's local API at ${url} answered HTTP ${code} when asked about
+       ${UNIT}'s key; 'sudo journalctl -u crowdsec' says why" ;;
+    esac
 }
 
 # Writes key $1 into the file the bouncer reads it from, root-only.
@@ -58,14 +75,17 @@ write_key() {
     mv -f "${file}.tmp" "${file}"
 }
 
+# Registers a bouncer under a new name and writes its key; the old
+# registration stays until the bouncer pulls with the new key.
 register() {
-    echo "  Registering ${UNIT} with CrowdSec (its API key is not registered)"
-    if bouncers | jq -e --arg n "${NAME}" '[.[]? | select(.name == $n)] | length > 0' >/dev/null; then
-        cscli bouncers delete "${NAME}" >/dev/null
+    local name key
+    name="${PREFIX}-$(date +%Y%m%d%H%M%S)"
+    echo "  Registering ${UNIT} with CrowdSec as ${name} (its API key is not accepted)"
+    key="$(cscli bouncers add "${name}" -o raw)" || fail "cscli bouncers add ${name} failed"
+    if [[ ! "${key}" =~ ^[A-Za-z0-9+/=_-]+$ ]]; then
+        cscli bouncers delete "${name}" >/dev/null
+        fail "cscli bouncers add ${name} returned no usable API key"
     fi
-    local key
-    key="$(cscli bouncers add "${NAME}" -o raw)"
-    [[ "${key}" =~ ^[[:alnum:]]+$ ]] || fail "cscli bouncers add ${NAME} returned no API key"
     write_key "${key}"
     # The package's registration, left for a CrowdSec configured later: this
     # key replaces it, and while it is listed the unit will not start.
@@ -73,23 +93,49 @@ register() {
         sed -i "/^${UNIT} /d" "${PENDING}"
         [[ -s "${PENDING}" ]] || rm -f "${PENDING}"
     fi
+    REGISTERED="${name}"
+}
+
+# Once the bouncer pulls with the new key: the registrations it replaces.
+# Ours by prefix, and the package's (named in CONFIG.id, which purging the
+# package reads to unregister it).
+retire_old() {
+    local old
+    if [[ -f "${CONFIG}.id" ]]; then
+        old="$(cat "${CONFIG}.id")"
+        printf '%s\n' "$1" > "${CONFIG}.id"
+        if [[ -n "${old}" && "${old}" != "$1" ]] \
+                && bouncers | jq -e --arg n "${old}" '[.[]? | select(.name == $n)] | length > 0' >/dev/null; then
+            cscli bouncers delete "${old}" >/dev/null
+        fi
+    fi
+    bouncers | jq -r --arg keep "$1" --arg p "${PREFIX}" \
+        '.[]? | select(.name != $keep and (.name | startswith($p))) | .name' \
+        | while read -r old; do cscli bouncers delete "${old}" >/dev/null; done
 }
 
 # The bouncer holds every decision in memory; Restart brings it back if the
-# bound kills it.
+# bound kills it, and with no swap allowance the bound is what it uses.
+# Echoes "changed" when the drop-in was rewritten.
 write_limits() {
     install -d -m 755 "$(dirname "${DROPIN}")"
     cat > "${DROPIN}.tmp" <<'UNIT'
 # Managed by boxmunge (bootstrap/crowdsec-bouncer.sh); rewritten on upgrade.
 [Service]
 MemoryMax=128M
+MemorySwapMax=0
 Environment=GOMEMLIMIT=100MiB
 Restart=on-failure
 RestartSec=5s
 UNIT
     chmod 644 "${DROPIN}.tmp"
+    if cmp -s "${DROPIN}.tmp" "${DROPIN}"; then
+        rm -f "${DROPIN}.tmp"
+        return 0
+    fi
     mv -f "${DROPIN}.tmp" "${DROPIN}"
     systemctl daemon-reload
+    echo changed
 }
 
 # Whether a firewall bouncer pulled decisions after epoch second $1. A pull
@@ -103,24 +149,31 @@ pulled_since() {
 
 [[ -f "${CONFIG}" ]] || fail "${CONFIG} is missing: run 'sudo apt-get install --reinstall ${UNIT}', then the installer again"
 
-if key_registered "$(configured_key)"; then
-    echo "  ${UNIT}'s API key is registered with CrowdSec"
+if key_valid "$(setting api_key)"; then
+    echo "  CrowdSec accepts ${UNIT}'s API key"
 else
     register
 fi
-write_limits
+limits="$(write_limits)"
 
-started="$(date +%s)"
 systemctl enable --quiet "${UNIT}"
-systemctl restart "${UNIT}"
+if [[ -n "${REGISTERED}" || -n "${limits}" ]] || ! systemctl is-active --quiet "${UNIT}"; then
+    started="$(date +%s)"
+    systemctl restart "${UNIT}"
+else
+    started=$(($(date +%s) - RECENT_SECONDS))
+fi
 deadline=$((SECONDS + VERIFY_SECONDS))
 until systemctl is-active --quiet "${UNIT}" && pulled_since "${started}"; do
     if (( SECONDS >= deadline )); then
-        fail "${UNIT} has not pulled CrowdSec's decisions within ${VERIFY_SECONDS}s of a
-       restart, so CrowdSec's bans do not reach the firewall.
+        fail "${UNIT} has not pulled CrowdSec's decisions within ${VERIFY_SECONDS}s,
+       so CrowdSec's bans do not reach the firewall.
        'sudo systemctl status ${UNIT}', /var/log/crowdsec-firewall-bouncer.log and
        'sudo cscli bouncers list' show why; fix it and run the installer again."
     fi
     sleep 2
 done
+if [[ -n "${REGISTERED}" ]]; then
+    retire_old "${REGISTERED}"
+fi
 echo "  ${UNIT} is active and pulls CrowdSec's decisions"

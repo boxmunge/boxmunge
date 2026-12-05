@@ -130,7 +130,9 @@ install_scenarios() {
 # MemoryMax bounds what a flood of lines can make CrowdSec hold: 15% of the
 # host's memory, at least 256 MiB and at most 1 GiB. GOMEMLIMIT (80% of it)
 # makes Go collect before reaching it; Restart brings it back if it is killed,
-# so hitting the bound never switches detection off for good.
+# so hitting the bound never switches detection off for good. MemorySwapMax=0:
+# on a host with swap (bootstrap/swap.sh) the bound would otherwise only cap
+# what CrowdSec keeps in RAM, not what it holds.
 # crowdsec_memory_max_mib <meminfo file>: the bound in MiB.
 crowdsec_memory_max_mib() {
     local kib mib
@@ -151,6 +153,7 @@ write_limits() {
 # Managed by boxmunge (bootstrap/crowdsec-acquis.sh); rewritten on upgrade.
 [Service]
 MemoryMax=${max}M
+MemorySwapMax=0
 TasksMax=256
 Environment=GOMEMLIMIT=$((max * 80 / 100))MiB
 Restart=on-failure

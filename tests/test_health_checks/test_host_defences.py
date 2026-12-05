@@ -31,6 +31,18 @@ def root(monkeypatch):
     monkeypatch.setattr(host_defences.os, "geteuid", lambda: 0)
 
 
+@pytest.fixture(autouse=True)
+def cscli_installed(monkeypatch):
+    monkeypatch.setattr(host_defences, "_cscli_installed", lambda: True)
+
+
+@pytest.fixture
+def box(paths):
+    paths.config.mkdir(parents=True, exist_ok=True)
+    (paths.config / "boxmunge.yml").write_text("hostname: h.example.com\nadmin_email: a@example.com\n")
+    return paths
+
+
 class Runner:
     """A fake _run answering per command name with (returncode, stdout); records calls."""
 
@@ -120,20 +132,38 @@ def test_bouncer_registration_skips_without_root(monkeypatch) -> None:
     assert check_crowdsec_bouncer(run).status == "skip" and len(run.calls) == 1
 
 
-def test_swap_on_is_ok(tmp_path: Path) -> None:
+def test_bouncer_skips_quietly_without_crowdsec(monkeypatch) -> None:
+    monkeypatch.setattr(host_defences, "_cscli_installed", lambda: False)
+    run = Runner()
+    check = check_crowdsec_bouncer(run)
+    assert check.status == "skip" and "not installed" in check.detail and run.calls == []
+
+
+NO_SWAP = "Filename\tType\tSize\tUsed\tPriority\n"
+
+
+def test_swap_on_is_ok(box, tmp_path: Path) -> None:
     swaps = tmp_path / "swaps"
-    swaps.write_text("Filename\tType\tSize\tUsed\tPriority\n"
-                     "/swapfile                               file\t\t2097148\t\t0\t\t-2\n")
-    check = check_swap(swaps)
+    swaps.write_text(NO_SWAP + "/swapfile                               file\t\t2097148\t\t0\t\t-2\n")
+    check = check_swap(box, swaps)
     assert check.status == "ok" and "/swapfile 2047 MiB" in check.detail
 
 
-def test_no_swap_warns(tmp_path: Path) -> None:
+def test_no_swap_warns(box, tmp_path: Path) -> None:
     swaps = tmp_path / "swaps"
-    swaps.write_text("Filename\tType\tSize\tUsed\tPriority\n")
-    check = check_swap(swaps)
+    swaps.write_text(NO_SWAP)
+    check = check_swap(box, swaps)
     assert check.status == "warn" and "no swap is on" in check.detail
 
 
-def test_swap_without_proc_warns(tmp_path: Path) -> None:
-    assert check_swap(tmp_path / "missing").status == "warn"
+def test_unmanaged_swap_skips_quietly(box, tmp_path: Path) -> None:
+    with box.config_file.open("a") as f:
+        f.write("swap:\n  managed: false\n")
+    swaps = tmp_path / "swaps"
+    swaps.write_text(NO_SWAP)
+    check = check_swap(box, swaps)
+    assert check.status == "skip" and "managed: false" in check.detail
+
+
+def test_swap_without_proc_warns(box, tmp_path: Path) -> None:
+    assert check_swap(box, tmp_path / "missing").status == "warn"

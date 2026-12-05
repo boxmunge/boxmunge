@@ -32,6 +32,9 @@ DEFAULTS: dict[str, Any] = {
     # with enabled: false the box neither checks for releases (nor asks
     # GitHub instead) nor reports failed upgrades.
     "version_check": {"enabled": True},
+    # The installer makes /swapfile on a box without swap (bootstrap/swap.sh)
+    # unless managed is false (install.sh --no-swap).
+    "swap": {"managed": True},
     # First-seen cooldown for unattended image changes, in hours (0 = off, max 72).
     "security": {"cooldown_hours": 24},
     # Docker Engine, containerd/runc and the CLI plugins: patched in the
@@ -43,6 +46,7 @@ DEFAULTS: dict[str, Any] = {
 BOOLEAN_BLOCKS = {
     "auto_update": ("breakfix", "auto_update: {breakfix: true}"),
     "version_check": ("enabled", "version_check: {enabled: true}"),
+    "swap": ("managed", "swap: {managed: true}"),
 }
 
 REQUIRED_FIELDS = ["hostname", "admin_email"]

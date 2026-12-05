@@ -106,20 +106,51 @@ def test_swap_size_refuses_rather_than_guess(tmp_path, ram_kib, free_kib, error)
     assert error in result.stderr
 
 
+
 def test_swap_file_is_root_only_in_fstab_and_low_swappiness() -> None:
     assert "MIN_MIB=512\n" in SWAP and "SWAPPINESS=10\n" in SWAP
     make = _function(SWAP, "make_swapfile")
     assert 'install -m 600 -o root -g root /dev/null "${tmp}"' in make
     assert make.index("install -m 600") < make.index("fallocate -l") < make.index('mkswap "')
     assert "ext4" in make and "xfs" in make          # anything else is refused
-    assert "printf '%s none swap sw 0 0\\n' \"${SWAPFILE}\" >> /etc/fstab" in SWAP
     assert "swapon --show=NAME --noheadings | grep -qxF \"${SWAPFILE}\"" in SWAP
 
 
-def test_swap_leaves_containers_and_existing_swap_alone() -> None:
+def _add_to_fstab(tmp_path: Path, text: str) -> str:
+    fstab = tmp_path / "fstab"
+    fstab.write_text(text)
+    result = _bash_helper(SWAP, "add_to_fstab",
+                          prelude=f"SWAPFILE=/swapfile\nFSTAB={fstab}\n")
+    assert result.returncode == 0, result.stderr
+    return fstab.read_text()
+
+
+@pytest.mark.parametrize("text", ["UUID=abc / ext4 defaults 0 1", "UUID=abc / ext4 defaults 0 1\n"])
+def test_swap_fstab_line_never_joins_the_last_line(tmp_path, text) -> None:
+    assert _add_to_fstab(tmp_path, text) == \
+        "UUID=abc / ext4 defaults 0 1\n/swapfile none swap sw 0 0\n"
+
+
+def test_swap_fstab_line_is_added_once(tmp_path) -> None:
+    text = "UUID=abc / ext4 defaults 0 1\n/swapfile none swap sw 0 0\n"
+    assert _add_to_fstab(tmp_path, text) == text
+    assert _add_to_fstab(tmp_path, "") == "/swapfile none swap sw 0 0\n"
+
+
+def test_swappiness_is_checked_after_every_sysctl_file_is_applied() -> None:
+    tail = SWAP[SWAP.index('> "${SYSCTL}"'):]
+    assert tail.index("sysctl -q --system") < tail.index('swappiness="$(sysctl -n vm.swappiness)"')
+    assert "sysctl -q -p" not in SWAP
+
+
+def test_swap_leaves_containers_existing_swap_and_opted_out_boxes_alone() -> None:
     assert "/.dockerenv" in SWAP and "systemd-detect-virt --container" in SWAP
-    assert SWAP.index("if in_container; then") < SWAP.index("make_swapfile\nfi")
+    made = SWAP.index("    make_swapfile\nfi")
+    assert SWAP.index("if in_container; then") < SWAP.index("if swap_unmanaged; then") < made
     assert "left as it is" in SWAP
+    init_host = (BOOTSTRAP / "init-host.sh").read_text()
+    assert "--no-swap)        MANAGE_SWAP=false;" in init_host
+    assert "swap:\n  managed: ${MANAGE_SWAP}\n" in init_host
 
 
 # --- fail2ban ------------------------------------------------------------------
@@ -128,7 +159,8 @@ def test_fail2ban_jail_reads_the_journal_for_ssh_service() -> None:
     body = FAIL2BAN.split('cat > "${DROPIN}.tmp" <<EOF\n', 1)[1].split("\nEOF\n", 1)[0]
     jail = configparser.ConfigParser(interpolation=None)
     jail.read_string(body.replace("${JOURNALMATCH}", "JM"))
-    assert dict(jail["sshd"]) == {"enabled": "true", "backend": "systemd", "journalmatch": "JM"}
+    # No `enabled`: an operator who turned the jail off keeps it off.
+    assert dict(jail["sshd"]) == {"backend": "systemd", "journalmatch": "JM"}
     assert 'JOURNALMATCH="_SYSTEMD_UNIT=ssh.service + _COMM=sshd + _COMM=sshd-session"' in FAIL2BAN
     # Read after jail.local (jail.d/*.local), so it wins there.
     assert "DROPIN=/etc/fail2ban/jail.d/boxmunge-sshd.local\n" in FAIL2BAN
@@ -138,6 +170,8 @@ def test_fail2ban_installs_the_journal_bindings_and_verifies_the_jail() -> None:
     assert "python3-systemd" in FAIL2BAN
     assert 'fail2ban-client status sshd' in FAIL2BAN
     assert 'Journal matches:.*_SYSTEMD_UNIT=ssh.service' in FAIL2BAN
+    assert 'if [[ -n "${changed}" ]] || ! jail_on_journal; then\n    systemctl restart fail2ban' \
+        in FAIL2BAN
     init_host = (BOOTSTRAP / "init-host.sh").read_text()
     assert "    python3-systemd \\\n" in init_host
     assert "systemctl restart fail2ban" not in init_host  # fail2ban.sh starts and checks it
@@ -149,18 +183,41 @@ def test_crowdsec_reads_sshd_from_ssh_service() -> None:
 
 # --- CrowdSec's firewall bouncer ------------------------------------------------
 
-def test_bouncer_is_bounded_and_restarted() -> None:
+def test_bouncer_and_crowdsec_bounds_leave_no_swap_allowance() -> None:
     service = _unit(BOUNCER, "\"${DROPIN}.tmp\" <<'UNIT'", "UNIT")
     assert service["MemoryMax"] == "128M"
+    assert service["MemorySwapMax"] == "0"
     assert service["Restart"] == "on-failure"
     assert "DROPIN=/etc/systemd/system/${UNIT}.service.d/boxmunge-limits.conf" in BOUNCER
+    assert _unit(ACQUIS, "\"${DROPIN}.tmp\" <<UNIT", "UNIT")["MemorySwapMax"] == "0"
 
 
-def test_bouncer_registers_only_when_its_key_is_not_registered() -> None:
+def test_bouncer_key_is_checked_against_the_local_api_not_cscli_json() -> None:
+    """CrowdSec 1.6 lists bouncers without their key hashes."""
+    assert "api_key ==" not in BOUNCER and ".api_key" not in BOUNCER
+    check = _function(BOUNCER, "key_valid")
+    assert "-K -" in check and '"X-Api-Key: %s"' in check   # the key on stdin, not in argv
+    assert 'url="$(setting api_url)"' in check
+    assert "200) return 0" in check and "403) return 1" in check and "*) fail" in check
+
+
+@pytest.mark.parametrize("key", ["0123abcdef", "Ln8sbLvWX9cq+mcj/OUoaCk6XtDm=", "a_b-c"])
+def test_bouncer_accepts_hex_and_base64_keys(key) -> None:
+    pattern = re.search(r'\[\[ ! "\$\{key\}" =~ (\S+) \]\]', BOUNCER)
+    assert pattern
+    result = subprocess.run(["bash", "-c", f'[[ "$1" =~ {pattern.group(1)} ]]', "_", key],
+                            check=False)
+    assert result.returncode == 0
+
+
+def test_bouncer_old_registration_goes_only_after_the_new_key_pulls() -> None:
+    register = _function(BOUNCER, "register")
+    assert register.index("cscli bouncers add") < register.index("write_key")
+    assert "delete" not in register.replace('cscli bouncers delete "${name}"', "")  # only its own
     main = BOUNCER[BOUNCER.index('[[ -f "${CONFIG}" ]] ||'):]
-    assert 'if key_registered "$(configured_key)"; then' in main
-    assert main.count("register\n") == 1                      # the else branch only
-    assert "cscli bouncers add" not in main
+    assert 'if key_valid "$(setting api_key)"; then' in main
+    assert main.index("until systemctl is-active") < main.index('retire_old "${REGISTERED}"')
+    assert "cscli bouncers delete" not in main
 
 
 def test_bouncer_key_is_written_root_only() -> None:
@@ -169,9 +226,11 @@ def test_bouncer_key_is_written_root_only() -> None:
         < write.index('> "${file}.tmp"')
 
 
-def test_bouncer_must_pull_after_its_restart() -> None:
-    main = BOUNCER[BOUNCER.index('started="$(date +%s)"'):]
-    assert main.index("started=") < main.index('systemctl restart "${UNIT}"')
+def test_bouncer_restarts_only_when_something_changed() -> None:
+    main = BOUNCER[BOUNCER.index('limits="$(write_limits)"'):]
+    restart = main.index('    systemctl restart "${UNIT}"')
+    assert main.index('if [[ -n "${REGISTERED}" || -n "${limits}" ]]') < restart
+    assert main.index('started="$(date +%s)"') < restart
     assert 'systemctl is-active --quiet "${UNIT}" && pulled_since "${started}"' in main
 
 
@@ -186,8 +245,12 @@ def test_install_runs_swap_and_fail2ban_on_every_install_and_upgrade() -> None:
         assert script not in fresh_only
 
 
-def test_install_checks_the_bouncer_after_crowdsec_is_restarted() -> None:
-    gate = INSTALL.index("if command -v cscli >/dev/null 2>&1; then\n    BOXMUNGE_ROOT=")
+def test_install_records_crowdsec_failures_as_incomplete() -> None:
+    """Fatal, a CrowdSec step would fail a shim upgrade and blocklist the release."""
+    gate = INSTALL.index("if command -v cscli >/dev/null 2>&1; then\n")
     branch = INSTALL[gate:INSTALL.index("\nelse\n", gate)]
+    assert '    if BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"; then' \
+        in branch
     assert branch.index("crowdsec-acquis.sh") < branch.index("apply_crowdsec_policy") \
+        < branch.index("    else\n        note_incomplete") \
         < branch.index('bootstrap/crowdsec-bouncer.sh" \\\n        || note_incomplete ')

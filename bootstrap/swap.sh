@@ -5,14 +5,17 @@
 #
 # Without swap a burst of memory use has the kernel kill a process (CrowdSec,
 # dockerd, a site) at once. A box that already has swap (the provider's, zram)
-# is left as it is, as is a container (the host's swap applies). Otherwise
-# boxmunge makes /swapfile: half the host's memory, 1 to 4 GiB, and never more
-# than a tenth of the root filesystem's free space; root-only, in fstab, with
-# vm.swappiness 10 so it is used only under pressure. Then swap must be on.
-# Anything short of that exits non-zero.
+# is left as it is, as is a container (the host's swap applies) and a box
+# whose boxmunge.yml says `swap: {managed: false}` (install.sh --no-swap).
+# Otherwise boxmunge makes /swapfile: half the host's memory, 1 to 4 GiB, and
+# never more than a tenth of the root filesystem's free space; root-only, in
+# fstab, with vm.swappiness 10 so it is used only under pressure. Then swap
+# must be on. Anything short of that exits non-zero.
 set -euo pipefail
 
+CONFIG="${BOXMUNGE_ROOT:-/opt/boxmunge}/config/boxmunge.yml"
 SWAPFILE=/swapfile
+FSTAB=/etc/fstab
 SYSCTL=/etc/sysctl.d/90-boxmunge-swap.conf
 SWAPPINESS=10
 MIN_MIB=512
@@ -32,9 +35,25 @@ swap_size_mib() {
     cap=$(($2 / 10 / 1024))
     if (( mib > cap )); then mib=${cap}; fi
     (( mib >= MIN_MIB )) || fail "only $(($2 / 1024)) MiB free on /: a swap file takes at most a
-       tenth of that, and at least ${MIN_MIB} MiB. Free disk space or add swap another way,
-       then run the installer again."
+       tenth of that, and at least ${MIN_MIB} MiB. Free disk space, add swap another way, or
+       set 'swap: {managed: false}' in ${CONFIG}; then run the installer again."
     echo "${mib}"
+}
+
+# Whether boxmunge.yml turns swap management off (swap: {managed: false}).
+# The file is validated by boxmunge; one that does not load fails here too.
+swap_unmanaged() {
+    local managed
+    managed="$(python3 -c '
+import sys, yaml
+with open(sys.argv[1]) as f:
+    config = yaml.safe_load(f) or {}
+swap = config.get("swap", {"managed": True})
+if not isinstance(swap, dict) or not isinstance(swap.get("managed", True), bool):
+    sys.exit("swap in boxmunge.yml must be {managed: true} or {managed: false}")
+print(swap.get("managed", True))
+' "${CONFIG}")" || fail "cannot read the swap setting from ${CONFIG}"
+    [[ "${managed}" == False ]]
 }
 
 in_container() {
@@ -51,7 +70,8 @@ make_swapfile() {
     fstype="$(findmnt -n -o FSTYPE -T /)"
     [[ "${fstype}" == ext4 || "${fstype}" == xfs ]] || fail "the root filesystem is ${fstype}:
        boxmunge makes a swap file only on ext4 or xfs. Add swap another way (zram-tools,
-       or 'btrfs filesystem mkswapfile' on btrfs), then run the installer again."
+       or 'btrfs filesystem mkswapfile' on btrfs), or set 'swap: {managed: false}' in
+       ${CONFIG}; then run the installer again."
     free="$(df --output=avail -k / | tail -n 1 | tr -d ' ')"
     size="$(swap_size_mib /proc/meminfo "${free}")"
     echo "  Making ${SWAPFILE} (${size} MiB)"
@@ -63,8 +83,21 @@ make_swapfile() {
     swapon "${SWAPFILE}"
 }
 
+# The swap file's fstab line, once, after a newline the file may lack.
+add_to_fstab() {
+    grep -qE "^[[:space:]]*${SWAPFILE}[[:space:]]" "${FSTAB}" && return 0
+    if [[ -s "${FSTAB}" && -n "$(tail -c 1 "${FSTAB}")" ]]; then
+        printf '\n' >> "${FSTAB}"
+    fi
+    printf '%s none swap sw 0 0\n' "${SWAPFILE}" >> "${FSTAB}"
+}
+
 if in_container; then
     echo "  Swap: not managed in a container (the host's swap applies)"
+    exit 0
+fi
+if swap_unmanaged; then
+    echo "  Swap: not managed (swap: {managed: false} in ${CONFIG})"
     exit 0
 fi
 active="$(swapon --show=NAME --noheadings)"
@@ -76,15 +109,21 @@ if [[ -z "${active}" ]]; then
     make_swapfile
 fi
 
-grep -qE "^[[:space:]]*${SWAPFILE}[[:space:]]" /etc/fstab \
-    || printf '%s none swap sw 0 0\n' "${SWAPFILE}" >> /etc/fstab
+add_to_fstab
+install -d -m 755 "$(dirname "${SYSCTL}")"
 printf '# Managed by boxmunge (bootstrap/swap.sh); rewritten on upgrade.\nvm.swappiness = %s\n' \
     "${SWAPPINESS}" > "${SYSCTL}"
 chmod 644 "${SYSCTL}"
-sysctl -q -p "${SYSCTL}"
+# Every sysctl file, as at boot: one read later than ours wins there too.
+# A key another file sets that this kernel lacks makes the run fail; that is
+# not swap's concern, and the value that is checked below.
+sysctl -q --system >/dev/null 2>&1 \
+    || echo "  (sysctl --system reported a setting it could not apply; vm.swappiness is checked next)"
 
 swapon --show=NAME --noheadings | grep -qxF "${SWAPFILE}" \
     || fail "${SWAPFILE} is not active swap after swapon; 'sudo swapon --show' and 'dmesg' say why"
-[[ "$(cat /proc/sys/vm/swappiness)" == "${SWAPPINESS}" ]] \
-    || fail "vm.swappiness is $(cat /proc/sys/vm/swappiness), not ${SWAPPINESS}: another sysctl setting overrides ${SYSCTL}"
+swappiness="$(sysctl -n vm.swappiness)"
+[[ "${swappiness}" == "${SWAPPINESS}" ]] \
+    || fail "vm.swappiness is ${swappiness}, not ${SWAPPINESS}: a sysctl file read after ${SYSCTL}
+       (or /etc/sysctl.conf) sets it; 'sudo sysctl --system' lists the order"
 echo "  Swap: ${SWAPFILE} is on, vm.swappiness ${SWAPPINESS}"

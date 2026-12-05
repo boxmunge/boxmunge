@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 from boxmunge.commands.health_cmd import HealthCheck
-from boxmunge.health_checks.hardening import _run
+from boxmunge.config import load_config
+from boxmunge.health_checks.hardening import _hardening_env, _run
+from boxmunge.paths import BoxPaths
 
 BOUNCER = "crowdsec-firewall-bouncer"
 PROC_SWAPS = Path("/proc/swaps")
@@ -50,9 +53,15 @@ def _firewall_bouncers(stdout: str) -> list[dict]:
             and str(b.get("type") or "").startswith(BOUNCER)]
 
 
+def _cscli_installed() -> bool:
+    return shutil.which("cscli", path=_hardening_env()["PATH"]) is not None
+
+
 def check_crowdsec_bouncer(run=_run) -> HealthCheck:
     """The firewall bouncer is active and registered with CrowdSec."""
     name = "crowdsec-bouncer"
+    if not _cscli_installed():
+        return HealthCheck(name, "skip", "CrowdSec is not installed (--no-crowdsec)")
     try:
         active = run(["systemctl", "is-active", BOUNCER], timeout=10)
     except FileNotFoundError:
@@ -83,8 +92,11 @@ def check_crowdsec_bouncer(run=_run) -> HealthCheck:
     return HealthCheck(name, "ok", f"{BOUNCER} active and registered; last pull {last}")
 
 
-def check_swap(swaps: Path = PROC_SWAPS) -> HealthCheck:
-    """Swap is on (/proc/swaps lists a device or file after its header)."""
+def check_swap(paths: BoxPaths, swaps: Path = PROC_SWAPS) -> HealthCheck:
+    """Swap is on (/proc/swaps lists a device or file after its header),
+    unless boxmunge.yml leaves swap to the operator."""
+    if not load_config(paths, reads=("swap",))["swap"]["managed"]:
+        return HealthCheck("swap", "skip", "not managed (swap: {managed: false} in boxmunge.yml)")
     try:
         lines = swaps.read_text().splitlines()[1:]
     except FileNotFoundError:
