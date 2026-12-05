@@ -31,6 +31,15 @@ def test_the_downloads_are_found() -> None:
             "scripts/boxmunge-upgrade.d/release.sh"} <= where
 
 
+# Not downloads: a question to CrowdSec's local API at the address the
+# firewall bouncer is configured with (plain http on loopback by default),
+# which follows no redirect.
+LOCAL_API = {"bootstrap/crowdsec-bouncer.sh"}
+
+
 @pytest.mark.parametrize("where, line", _curls(), ids=[w for w, _ in _curls()])
 def test_every_download_stays_on_https(where: str, line: str) -> None:
+    if where.split(":")[0] in LOCAL_API:
+        assert "--max-redirs 0" in line and "-L" not in line.split(), where
+        return
     assert "--proto =https" in line and "--proto-redir =https" in line, where

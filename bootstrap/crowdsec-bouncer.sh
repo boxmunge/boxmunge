@@ -54,7 +54,7 @@ key_valid() {
     url="$(setting api_url)"
     [[ -n "${url}" ]] || fail "${CONFIG} sets no api_url"
     code="$(printf 'header = "X-Api-Key: %s"\nuser-agent = "boxmunge-install"\n' "$1" \
-        | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -K - \
+        | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --max-redirs 0 -K - \
             "${url%/}/v1/decisions?ip=192.0.2.1")" \
         || fail "cannot reach CrowdSec's local API at ${url} to check ${UNIT}'s key
        (is crowdsec running? 'sudo systemctl status crowdsec')"
