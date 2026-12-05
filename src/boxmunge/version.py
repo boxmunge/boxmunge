@@ -44,9 +44,21 @@ def read_installed_version(paths: BoxPaths) -> str:
 def write_installed_version(
     paths: BoxPaths, semver: str, commit: str | None = None
 ) -> None:
-    """Write the version string to the version file."""
-    from boxmunge.fileutil import atomic_write_text
-    atomic_write_text(paths.version_file, format_version_string(semver, commit) + "\n")
+    """Write the version string to the version file: root:deploy 0640, as the
+    upgrade shim expects (it reads the record as root, confined with no
+    capabilities, so a record owned by deploy at 0600 is unreadable to it and
+    blocks the readiness check of the next release), and deploy reads it
+    through the group. Off a box (not root, or no deploy user) the file stays
+    the writer's."""
+    from boxmunge.fileutil import atomic_write_bytes
+    from boxmunge.fs_nofollow import deploy_ids, running_as_root
+    ids = deploy_ids() if running_as_root() else None
+    atomic_write_bytes(
+        paths.version_file,
+        (format_version_string(semver, commit) + "\n").encode("utf-8"),
+        mode=0o640,
+        owner=(0, ids[1]) if ids else None,
+    )
 
 
 def get_build_version() -> str:
