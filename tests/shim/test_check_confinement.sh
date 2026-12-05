@@ -113,6 +113,18 @@ out="$(with_shim_functions confined 300 bash -c 'head -c 3000000 /dev/zero; echo
 out="$(STUB_MAX_SECS=1 with_shim_functions confined 300 bash -c 'trap "" TERM; sleep 30 & wait; sleep 30' 2>&1)"
 [[ "$out" == *"rc=124" ]] && pass "a unit that ignores SIGTERM is killed STOP_SECS after its limit, as a timeout" \
     || fail "TERM ignored: $out"
+# systemd expands $ in a unit's command line (${NAME} anywhere, a whole-word
+# $NAME); the shim's `bash -c` scripts must arrive with their $ intact.
+out="$(with_shim_functions confined 300 bash -c 'a=(x y); printf "%s\n" "${a[@]}" "$1" "$$" "\$PATH"' sh '${HOME}' 2>&1)"
+[[ "$out" == *"rc=0" && "$(unit_out | head -3 | tr '\n' ' ')" == "x y \${HOME} " ]] \
+    && pass "a command's \$ (\${array[@]}, \${HOME}) reaches the unit literally, not expanded by systemd" \
+    || fail "dollar expansion: $out / $(unit_out)"
+# The readiness gate runs the bundle's prerequisite scripts in units with a
+# private /tmp: the download directory must not be under /tmp.
+start_dl() { start_download; echo "$TMP_DOWNLOAD"; }
+dl="$(with_shim_functions start_dl 2>&1)"
+[[ "$dl" == "$BOXMUNGE_ROOT/upgrade-root"/* ]] && pass "the download directory is in upgrade-root/, which a unit's private /tmp does not hide" \
+    || fail "download directory: $dl"
 # A failed unit of the same name, left by a killed run (same pid), is reset first.
 echo exit-code > "$BOXMUNGE_ROOT/units/boxmunge-check-t-$$"
 out="$(with_shim_functions confined 300 true 2>&1)"
