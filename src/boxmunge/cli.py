@@ -53,6 +53,8 @@ from boxmunge.commands.discover_update_cmd import cmd_discover_update
 from boxmunge.commands.audit_cmd import cmd_audit_rotate, cmd_audit_seal
 from boxmunge.commands.caddy_seed_cmd import cmd_supply_chain_caddy_seed
 from boxmunge.commands.caddy_trust_cmd import cmd_caddy_trust_apply
+from boxmunge.commands.crowdsec_apply_cmd import cmd_crowdsec_apply
+from boxmunge.commands.unban_cmd import cmd_unban
 from boxmunge.commands.grandfather_cmd import cmd_supply_chain_grandfather
 from boxmunge.commands.supply_chain_cmd import cmd_supply_chain
 from boxmunge.commands.readiness_cmd import cmd_upgrade_readiness
@@ -123,6 +125,8 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_supply-chain-caddy-seed": cmd_supply_chain_caddy_seed,
     "_supply-chain-grandfather": cmd_supply_chain_grandfather,
     "_caddy-trust-apply": cmd_caddy_trust_apply,
+    "_crowdsec-apply": cmd_crowdsec_apply,
+    "unban": cmd_unban,
     "_run-job": cmd_run_job,
     "job": cmd_job,
     "jobs": cmd_jobs,

@@ -25,7 +25,6 @@ connection's address when it does not.
 from __future__ import annotations
 
 import ipaddress
-import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.config import ConfigError, load_config
 from boxmunge.config_values import cdn_problem
+from boxmunge.crowdsec_files import sync_file
 from boxmunge.docker import (
     CaddyConfigRejected, DockerError, caddy_config_lock, caddy_reload_locked,
 )
@@ -171,18 +171,8 @@ def _apply_allowlist(trust: CdnTrust | None, path: Path) -> bool:
     if not path.parent.is_dir():
         return False
     if trust is None:
-        if not path.exists():
-            return False
-        path.unlink()
-        return True
-    text = allowlist_text(trust)
-    if path.exists() and path.read_text(encoding="utf-8") == text:
-        return False
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, path)
-    return True
+        return sync_file(path, None)
+    return sync_file(path, allowlist_text(trust))
 
 
 def apply(paths: BoxPaths, *, allowlist: Path = ALLOWLIST) -> list[str]:

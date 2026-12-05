@@ -132,6 +132,7 @@ RAW_READS: dict[str, int] = {
     "dns_preflight.py": 1,  # caddy/Caddyfile is root's: deploy cannot write it
     # The Caddyfile (root:deploy 0750 caddy/, root's file) and CrowdSec's allowlist under /etc
     "cdn_trust.py": 3, "health_checks/cdn_trust.py": 1,
+    "crowdsec_files.py": 1, "crowdsec_policy.py": 1,  # /etc/crowdsec is root's: deploy cannot write it
     "lock_holder.py": 2,  # /proc/locks and /proc/<pid>/cmdline are kernel files, not deploy-writable
     "health_checks/sshd.py": 2, "health_checks/userns.py": 1,
     "system_container.py": 1,

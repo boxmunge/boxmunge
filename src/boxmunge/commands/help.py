@@ -132,6 +132,7 @@ Operator only (as root, not in the deploy shell):
   supply-chain untrust --host <id>
                           Take a host-wide publisher trust back
   project-forget <p>      Drop a registry entry whose project directory is gone
+  unban <ip>              Lift CrowdSec's ban on one address (as root)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   bundle <dir>            Build a bundle on this machine (the client's
@@ -146,7 +147,7 @@ Operator only (as root, not in the deploy shell):
 Internal (run by the upgrade shim, a timer or the job runner, not by hand):
 stash, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
-_caddy-trust-apply
+_caddy-trust-apply, _crowdsec-apply
 
 Options (run 'help <command>' to see exactly which a command accepts):
   -h, --help              Show a command's usage; never runs the command

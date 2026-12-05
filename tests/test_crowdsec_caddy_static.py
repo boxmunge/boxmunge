@@ -123,3 +123,24 @@ def test_boxmunge_parser_feeds_the_hub_http_scenarios() -> None:
     # http-bad-user-agent reads evt.Parsed, the other scenarios evt.Meta.
     assert {"log_type", "service", "http_status", "http_path", "verb", "http_verb",
             "target_fqdn", "http_user_agent"} <= keys
+
+
+def test_scenario_install_is_forced_because_the_policy_taints_the_parent() -> None:
+    """crowdsec_policy replaces a hub symlink, tainting base-http-scenarios; a
+    plain install of a child collection then fails fatally."""
+    assert re.search(r"^\s+cscli collections install crowdsecurity/caddy --force$",
+                     CROWDSEC_CADDY, re.M)
+
+
+def test_crowdsec_policy_step_is_gated_on_cscli_runs_after_acquis_and_uses_the_release_venv() -> None:
+    """The policy step replaces files crowdsec-acquis.sh installs and must not run
+    on a box without CrowdSec (--no-crowdsec), where install.sh would fail."""
+    install = (REPO / "install.sh").read_text()
+    gate = install.index("if command -v cscli >/dev/null 2>&1; then\n    BOXMUNGE_ROOT=")
+    branch = install[gate:install.index("\nfi\n", gate)]
+    acquis, call = branch.index("crowdsec-acquis.sh"), branch.index("\n    apply_crowdsec_policy")
+    assert acquis < call < branch.index("\nelse\n")
+    assert install.count("apply_crowdsec_policy\n") == 1       # the call, inside the gate
+    body = install[install.index("apply_crowdsec_policy() {"):gate]
+    assert 'release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}"' in body
+    assert "boxmunge-server\" _crowdsec-apply" in body

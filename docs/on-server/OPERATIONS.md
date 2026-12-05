@@ -250,6 +250,36 @@ the same ranges so the CDN's addresses are never banned. CrowdSec's parser reads
 `client_ip`, which is the visitor for a request from a trusted range and the connection's address
 otherwise. Remove the block and run the command again to take it all out.
 
+### CrowdSec settings: allowlist and 401/403 tuning
+
+Addresses never banned for what CrowdSec detects on this box (your office, a monitor) go in
+`boxmunge.yml` (default: none). The allowlist covers every scenario, SSH brute force included, so
+keep it to your own addresses. It is a parser whitelist: it does not stop decisions CrowdSec pulls
+from its central API (community blocklist; this box is registered with it) or that someone adds with
+`cscli decisions add`, and it does not lift a ban already in place (see "Locked out"):
+
+```yaml
+crowdsec:
+  allowlist: ["203.0.113.7", "2001:db8::/48"]
+```
+
+Single addresses or ranges, nothing shorter than /16 (IPv4) or /32 (IPv6). Run
+`sudo boxmunge-server _crowdsec-apply` (install and upgrade run it too, when CrowdSec is
+installed). Entries with host bits set (`203.0.113.7/16`) are refused. It writes
+`/etc/crowdsec/parsers/s02-enrich/boxmunge-operator-allowlist.yaml` (removed when you remove the
+`crowdsec` block; an empty `allowlist: []` is refused) and, whatever the list, tunes the generic
+brute-force rule for `POST` requests answered 401 or 403 from one address: the bucket holds 30
+failures and drains one every 10 seconds, so a burst of more than 30 trips it (CrowdSec's default
+capacity is 5), and the ban is 10 minutes instead of 4 hours. It does this with a boxmunge-owned
+file in place of the hub's `http-generic-bf.yaml` symlink and a marked block at the top of
+`/etc/crowdsec/profiles.yaml`. CrowdSec is reloaded (`systemctl try-reload-or-restart`, so a stopped
+daemon is started) only if something changed. `profiles.yaml` is a dpkg conffile: a Debian CrowdSec
+update that ships a changed one is held by unattended-upgrades at the conffile prompt. When you
+resolve it by accepting the packaged version, boxmunge's block is gone: run
+`sudo boxmunge-server _crowdsec-apply` again. As a result `cscli collections list` shows
+`crowdsecurity/base-http-scenarios` as "tainted"; that is expected, and hub updates to those three
+scenarios do not reach the box. To lift a ban see "Locked out: CrowdSec banned your address".
+
 ### When a certificate does not arrive
 
 ```
@@ -2427,6 +2457,38 @@ security:
 Place at the project level to apply to every service, or under a specific service to scope. After redeploying, `security <project>` will show `NET_RAW` no longer in `cap_drop` and present in `cap_add`. See `agent-help security` for the full hardening model.
 
 ---
+
+### Locked out: CrowdSec banned your address
+
+Symptom: SSH stops answering from your address while the box is fine from elsewhere.
+CrowdSec bans an address that sends `POST` requests answered 401 or 403 more than 30 times in quick
+succession; the ban lasts 10 minutes (other scenarios keep the 4 hour default). The usual cause is a
+client or script that retries instantly on a 401 instead of backing off.
+
+1. From another address (or the provider's console), log in to the box.
+2. See the ban and why: `sudo cscli decisions list --ip <ip>` and `sudo cscli alerts list --ip <ip>`.
+3. Lift it: `sudo boxmunge-server unban <ip>`. It refuses ranges and IPv4-mapped IPv6 addresses
+   (give the IPv4 form, as the error says), and exits 1 if there was no active decision. CrowdSec's
+   `decisions delete --ip` also removes any range ban containing the address (such as a /24 from
+   the community blocklist), so when one does, unban refuses and names it with the
+   `sudo cscli decisions delete --range <range>` command to run if you mean to lift the whole
+   range. If boxmunge cannot run, first aid: `sudo cscli decisions delete --ip <ip>` (this
+   lifts range bans too).
+4. Stop it recurring for an address you control: add it to `crowdsec.allowlist` in `boxmunge.yml`
+   (see "CrowdSec settings") and run `sudo boxmunge-server _crowdsec-apply`. If boxmunge cannot
+   run, first aid: create `/etc/crowdsec/parsers/s02-enrich/my-allowlist.yaml` (not
+   `boxmunge-operator-allowlist.yaml`, which `_crowdsec-apply` overwrites) containing
+
+   ```yaml
+   name: my/allowlist
+   description: "my addresses"
+   whitelist:
+     reason: "operator"
+     ip: ["203.0.113.7"]
+   ```
+
+   then `sudo systemctl reload crowdsec`.
+5. Fix the client so it stops retrying on 401.
 
 ### Caddy isn't routing
 
