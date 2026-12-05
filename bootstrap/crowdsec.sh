@@ -42,7 +42,7 @@ cscli collections install crowdsecurity/sshd --force
 cscli collections install crowdsecurity/caddy --force
 
 if [[ -f /etc/crowdsec/acquis.yaml ]]; then
-    if ! grep -q "journalctl" /etc/crowdsec/acquis.yaml; then
+    if ! grep -qF "_SYSTEMD_UNIT=ssh.service" /etc/crowdsec/acquis.yaml; then
         cat >> /etc/crowdsec/acquis.yaml <<EOF
 
 ---

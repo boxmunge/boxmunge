@@ -3,7 +3,8 @@
 
 All ingress is meant to go through Caddy. A `ports:` entry in compose.yml
 publishes straight onto the host, and Docker installs its own iptables
-rules for it, so the port bypasses UFW and the CrowdSec bouncer. The
+rules for it, so the port bypasses UFW, and CrowdSec sees none of its
+traffic (bans CrowdSec makes from other traffic still apply). The
 compose validator therefore refuses `ports:` outright, and a port that
 truly must be published is declared here instead, with a reason. The
 overlay generator publishes it, bound to 127.0.0.1 (reachable only from

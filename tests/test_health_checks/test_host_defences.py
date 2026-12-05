@@ -1,4 +1,5 @@
-"""fail2ban, crowdsec-bouncer and swap health checks (probes faked)."""
+"""fail2ban, crowdsec-bouncer, crowdsec-firewall, crowdsec-sshd and swap
+health checks (probes faked)."""
 from __future__ import annotations
 
 import json
@@ -9,7 +10,8 @@ import pytest
 
 from boxmunge.health_checks import host_defences
 from boxmunge.health_checks.host_defences import (
-    check_crowdsec_bouncer, check_fail2ban, check_swap,
+    check_crowdsec_bouncer, check_crowdsec_firewall, check_crowdsec_sshd, check_fail2ban,
+    check_swap,
 )
 
 F2B_STATUS = """Status for the jail: sshd
@@ -130,6 +132,118 @@ def test_bouncer_registration_skips_without_root(monkeypatch) -> None:
     monkeypatch.setattr(host_defences.os, "geteuid", lambda: 1000)
     run = Runner(systemctl=(0, "active\n"))
     assert check_crowdsec_bouncer(run).status == "skip" and len(run.calls) == 1
+
+
+def _table(family: str, table: str, hooks: tuple[str, ...] = ("input", "forward")) -> str:
+    """`nft -j -t list table` as nftables 1.1.3 prints boxmunge's table, with a
+    dropping chain on each of hooks."""
+    items: list[dict] = [{"metainfo": {"version": "1.1.3", "json_schema_version": 1}},
+                         {"table": {"family": family, "name": table, "handle": 14}}]
+    for i, hook in enumerate(hooks):
+        name = f"{table}-{hook}"
+        items.append({"chain": {"family": family, "table": table, "name": name, "handle": i,
+                                "type": "filter", "hook": hook, "prio": 0, "policy": "accept"}})
+        items.append({"rule": {"family": family, "table": table, "chain": name, "expr": [
+            {"match": {"op": "==", "left": {"payload": {"protocol": family, "field": "saddr"}},
+                       "right": f"@{table}-blacklists"}},
+            {"counter": {"packets": 0, "bytes": 0}}, {"drop": None}]}})
+    return json.dumps({"nftables": items})
+
+
+def _nft(**tables: tuple[int, str]):
+    """A fake _run answering `nft -j -t list table <family> <table>` per table."""
+    calls = []
+
+    def run(args, **_):
+        calls.append(args)
+        assert args[:5] == ["nft", "-j", "-t", "list", "table"]
+        rc, out = tables[args[6]]
+        return MagicMock(returncode=rc, stdout=out, stderr="")
+    run.calls = calls
+    return run
+
+
+@as_root
+def test_bans_dropped_on_input_and_forward_is_ok() -> None:
+    run = _nft(crowdsec=(0, _table("ip", "crowdsec")), crowdsec6=(0, _table("ip6", "crowdsec6")))
+    check = check_crowdsec_firewall(run)
+    assert check.status == "ok", check.detail
+    assert [c[5:] for c in run.calls] == [["ip", "crowdsec"], ["ip6", "crowdsec6"]]
+
+
+@as_root
+def test_bans_dropped_on_input_only_warns() -> None:
+    """The package's own table: published ports are forwarded, never input."""
+    run = _nft(crowdsec=(0, _table("ip", "crowdsec", ("input",))),
+               crowdsec6=(0, _table("ip6", "crowdsec6")))
+    check = check_crowdsec_firewall(run)
+    assert check.status == "warn"
+    assert "table ip crowdsec drops nothing on the forward hook" in check.detail
+    assert "ports Docker publishes" in check.detail
+
+
+@as_root
+def test_bans_matching_another_set_warn() -> None:
+    other = _table("ip", "crowdsec").replace("@crowdsec-blacklists", "@other")
+    run = _nft(crowdsec=(0, other), crowdsec6=(0, _table("ip6", "crowdsec6")))
+    assert "drops nothing on the input/forward hook" in check_crowdsec_firewall(run).detail
+
+
+@as_root
+@pytest.mark.parametrize(("old", "new"), [
+    ('"op": "=="', '"op": "!="'),                       # ip saddr != @set drop
+    ('"field": "saddr"', '"field": "daddr"'),
+    ('{"drop": null}', '{"accept": null}'),
+    ('"protocol": "ip"', '"protocol": "ip6"'),           # another family's address
+])
+def test_only_the_exact_drop_rule_counts(old, new) -> None:
+    table = _table("ip", "crowdsec")
+    assert old in table
+    run = _nft(crowdsec=(0, table.replace(old, new)), crowdsec6=(0, _table("ip6", "crowdsec6")))
+    assert "drops nothing on the input/forward hook" in check_crowdsec_firewall(run).detail
+
+
+@as_root
+def test_missing_ban_table_warns() -> None:
+    run = _nft(crowdsec=(0, _table("ip", "crowdsec")), crowdsec6=(1, ""))
+    check = check_crowdsec_firewall(run)
+    assert check.status == "warn" and "table ip6 crowdsec6 is not loaded" in check.detail
+
+
+@as_root
+@pytest.mark.parametrize("stdout", ["not json", "{}", '{"nftables": [{"rule": {}}]}'])
+def test_unreadable_ruleset_warns(stdout) -> None:
+    run = _nft(crowdsec=(0, stdout), crowdsec6=(0, _table("ip6", "crowdsec6")))
+    check = check_crowdsec_firewall(run)
+    assert check.status == "warn" and "cannot read" in check.detail
+
+
+def test_ban_hooks_skip_without_root(monkeypatch) -> None:
+    monkeypatch.setattr(host_defences.os, "geteuid", lambda: 1000)
+    run = _nft()
+    assert check_crowdsec_firewall(run).status == "skip" and run.calls == []
+
+
+def test_sshd_session_parser_present_is_ok(tmp_path: Path) -> None:
+    parser = tmp_path / "parsers" / "s01-boxmunge" / "sshd-session.yaml"
+    parser.parent.mkdir(parents=True)
+    parser.write_text("name: boxmunge/sshd-session\n")
+    assert check_crowdsec_sshd(parser).status == "ok"
+
+
+def test_sshd_session_parser_missing_warns(tmp_path: Path) -> None:
+    (tmp_path / "parsers").mkdir()
+    check = check_crowdsec_sshd(tmp_path / "parsers" / "s01-boxmunge" / "sshd-session.yaml")
+    assert check.status == "warn" and "SSH scenarios see no failed login" in check.detail
+
+
+def test_crowdsec_checks_skip_quietly_without_crowdsec(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(host_defences, "_cscli_installed", lambda: False)
+    monkeypatch.setattr(host_defences.os, "geteuid", lambda: 0)
+    run = _nft()
+    assert check_crowdsec_firewall(run).status == "skip" and run.calls == []
+    check = check_crowdsec_sshd(tmp_path / "parsers" / "s01-boxmunge" / "sshd-session.yaml")
+    assert check.status == "skip" and "not installed" in check.detail
 
 
 def test_bouncer_skips_quietly_without_crowdsec(monkeypatch) -> None:
