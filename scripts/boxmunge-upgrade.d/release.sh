@@ -236,10 +236,12 @@ cleanup_scratch() {
     [[ -z "$OWNED_CHECK_DIR" ]] || rm -rf "$OWNED_CHECK_DIR"
 }
 
-# start_download: TMP_DOWNLOAD becomes a fresh root-only directory, removed
+# start_download: TMP_DOWNLOAD becomes a fresh root-only directory in
+# upgrade-root/ (not /tmp: the readiness gate runs the bundle's prerequisite
+# scripts in units with a private /tmp, which cannot see this shim's), removed
 # when the shim exits.
 start_download() {
-    TMP_DOWNLOAD="$(mktemp -d)"
+    TMP_DOWNLOAD="$(mktemp -d -p "$UPGRADE_ROOT_DIR")"
     trap cleanup_scratch EXIT
 }
 
