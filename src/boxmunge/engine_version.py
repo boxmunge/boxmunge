@@ -28,7 +28,7 @@ UPGRADE_COMMAND = "apt-get install --only-upgrade docker-ce docker-ce-cli contai
 # with bootstrap/engine-version.sh.
 REPO_INSTALL_COMMAND = (
     "sh -c '. /etc/os-release && install -m 0755 -d /etc/apt/keyrings && "
-    "curl -fsSL \"https://download.docker.com/linux/$ID/gpg\" | gpg --dearmor -o "
+    "curl -fsSL --proto =https --proto-redir =https \"https://download.docker.com/linux/$ID/gpg\" | gpg --dearmor -o "
     "/etc/apt/keyrings/docker.gpg && echo \"deb [arch=$(dpkg --print-architecture) "
     "signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/$ID "
     "$VERSION_CODENAME stable\" > /etc/apt/sources.list.d/docker.list && apt-get update && "
