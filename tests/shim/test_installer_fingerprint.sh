@@ -211,6 +211,26 @@ OUT="$(bash "$FINGERPRINT" record "$RELEASE/boxmunge" 2>&1)" || RC=$?
 expect 1 "upgrade-root is a symlink" "a linked upgrade-root/ is refused"
 drop_root
 
+# --- a failed install.sh puts the previous shim back --------------------------
+# The bundle's shim was installed first; a release whose install.sh fails
+# (exit, or a syntax error) must not leave it to run the next attempt.
+
+for bad in 'exit 3' 'if then'; do
+    printf '#!/usr/bin/env bash\n%s\n' "$bad" > "$RELEASE/boxmunge/install.sh"
+    tar czf "$RELEASE/boxmunge-1.5.0.tar.gz" -C "$RELEASE" boxmunge
+    (cd "$RELEASE" && sha256sum boxmunge-1.5.0.tar.gz > SHA256SUMS)
+    release_notes "$RELEASE" 1.5.0
+    box
+    run_shim target 1.5.0
+    expect 1 "Restored the previous upgrade shim" "install.sh ($bad) failing says the previous shim is restored"
+    [[ "$(cat "$BOXMUNGE_ROOT/bin/boxmunge-upgrade")" == *"echo old"* && -x "$BOXMUNGE_ROOT/bin/boxmunge-upgrade" ]] \
+        && pass "install.sh ($bad) failing leaves the installed release's shim in bin/" \
+        || fail "bin/boxmunge-upgrade is the failed release's: $(head -3 "$BOXMUNGE_ROOT/bin/boxmunge-upgrade")"
+    [[ -z "$(find "$BOXMUNGE_ROOT/bin" -name '.boxmunge-*')" ]] && pass "no temp left in bin/" \
+        || fail "temps left: $(ls -a "$BOXMUNGE_ROOT/bin")"
+    drop_root
+done
+
 # install.sh forgets it (in fail_if_incomplete) before an incomplete
 # run can exit, and records it last.
 INSTALL_SH="$(cat "$REPO_DIR/install.sh")"
