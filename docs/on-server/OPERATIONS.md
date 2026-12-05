@@ -1450,8 +1450,11 @@ scanner's Caddy line reaches a scenario. Check it with `cscli metrics` (source
 SSH logins reach CrowdSec from the journal (`_SYSTEMD_UNIT=ssh.service` in
 `/etc/crowdsec/acquis.yaml`). OpenSSH 10 logs failed logins as `sshd-session`, which the hub's
 sshd parser on Debian 13 does not read, so every install and upgrade also writes
-`parsers/s01-boxmunge/sshd-session.yaml`, which hands those lines to it, and fails unless CrowdSec
-reads sshd's journal and an `sshd-session` failed login reaches `crowdsecurity/ssh-bf`. Check it
+`parsers/s01-boxmunge/sshd-session.yaml`, which hands those lines to it. The step is incomplete
+unless CrowdSec reads sshd's journal and an `sshd-session` failed login reaches
+`crowdsecurity/ssh-bf`; the crowdsec block and 401/403 tuning are applied either way. A box whose
+`acquis.yaml` has no journalctl source with that filter (one installed with another journalctl
+source already there) gets this incomplete note on every upgrade until one is added. Check it
 with `sudo cscli explain --type syslog --log '<a line from journalctl -u ssh>'`.
 
 Then `crowdsec-firewall-bouncer`, which puts CrowdSec's bans into the
@@ -1477,7 +1480,9 @@ nftables tables `crowdsec` and `crowdsec6` (`/etc/crowdsec/bouncers/boxmunge-nft
 loaded before each bouncer start) drop them on both the input and the forward hook. The step is
 incomplete unless both hooks drop the sets and a ban on `192.0.2.1` (a documentation address,
 removed again) reaches the set. `sudo nft list chains` shows the four chains. Containers cannot
-reach a banned address either: its replies are dropped on the forward hook. Each CrowdSec step
+reach a banned address either: its replies are dropped on the forward hook. Both tables load in
+one transaction, and the bouncer needs both sets, so a kernel that refuses `ip6` tables keeps the
+bouncer from starting at all; the step then reports it. Each CrowdSec step
 that fails is reported as incomplete; under the upgrade shim it warns. `health` (`caddy`) reports
 an error for a `boxmunge-caddy` from any other compose project.
 

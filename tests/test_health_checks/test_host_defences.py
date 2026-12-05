@@ -190,6 +190,20 @@ def test_bans_matching_another_set_warn() -> None:
 
 
 @as_root
+@pytest.mark.parametrize(("old", "new"), [
+    ('"op": "=="', '"op": "!="'),                       # ip saddr != @set drop
+    ('"field": "saddr"', '"field": "daddr"'),
+    ('{"drop": null}', '{"accept": null}'),
+    ('"protocol": "ip"', '"protocol": "ip6"'),           # another family's address
+])
+def test_only_the_exact_drop_rule_counts(old, new) -> None:
+    table = _table("ip", "crowdsec")
+    assert old in table
+    run = _nft(crowdsec=(0, table.replace(old, new)), crowdsec6=(0, _table("ip6", "crowdsec6")))
+    assert "drops nothing on the input/forward hook" in check_crowdsec_firewall(run).detail
+
+
+@as_root
 def test_missing_ban_table_warns() -> None:
     run = _nft(crowdsec=(0, _table("ip", "crowdsec")), crowdsec6=(1, ""))
     check = check_crowdsec_firewall(run)

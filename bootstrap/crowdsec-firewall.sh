@@ -16,7 +16,14 @@
 # The bouncer is restarted when any of that changed or the tables are not in
 # place; then both hooks must drop the sets and a ban on a TEST-NET address must
 # reach the set. Anything short of that exits non-zero.
+#
+# A kernel that refuses ip6 tables fails the whole load, so the bouncer does
+# not start and this exits non-zero: its set-only IPv6 side needs the crowdsec6
+# set to exist, so the IPv4 bans could not be kept apart from it.
 set -euo pipefail
+# The writers run in $(...): a failed write must stop the run there, before
+# install_if_changed moves a partial file into place.
+shopt -s inherit_errexit
 
 UNIT=crowdsec-firewall-bouncer
 CONFIG=/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
@@ -85,6 +92,14 @@ NFT
 write_bouncer_config() {
     local rest
     [[ -f "${LOCAL}" ]] || install -m 600 -o root -g root /dev/null "${LOCAL}"
+    # A BEGIN without its END after it would have sed delete to the end of LOCAL.
+    awk -v b="${BLOCK_BEGIN}" -v e="${BLOCK_END}" '
+        $0 == b { if (seen) bad = 1; open = 1; seen = 1 }
+        $0 == e { if (!open) bad = 1; open = 0 }
+        END { exit (bad || open) }' "${LOCAL}" \
+        || fail "${LOCAL} does not hold exactly one '${BLOCK_BEGIN}' line followed by
+       one '${BLOCK_END}' line. Restore that pair (or remove both lines and what
+       is between them) and run the installer again."
     rest="$(sed "/^${BLOCK_BEGIN}\$/,/^${BLOCK_END}\$/d; /^mode:/d" "${LOCAL}")"
     if grep -qE '^(nftables|blacklists_ipv4|blacklists_ipv6):' <<<"${rest}"; then
         fail "${LOCAL} sets nftables or blacklists_ipv4/6 itself, which boxmunge
@@ -126,19 +141,25 @@ write_nft_dropin() {
 ExecStartPre=/usr/sbin/nft -f ${RULES}
 UNIT
     chmod 644 "${NFT_DROPIN}.tmp"
-    if [[ -n "$(install_if_changed "${NFT_DROPIN}")" ]]; then
+    local changed
+    changed="$(install_if_changed "${NFT_DROPIN}")"
+    if [[ -n "${changed}" ]]; then
         systemctl daemon-reload
         echo changed
     fi
 }
 
 # Whether nftables table $2 (family $1) drops the sources in set $3 on both
-# the input hook and the forward hook (-t: without the set's elements).
+# the input hook and the forward hook (-t: without the set's elements): a rule
+# `<family> saddr @<set> [counter] drop`, nothing else.
 hooks_drop() {
-    nft -j -t list table "$1" "$2" 2>/dev/null | jq -e --arg set "@$3" '
+    nft -j -t list table "$1" "$2" 2>/dev/null | jq -e --arg family "$1" --arg set "@$3" '
         [.nftables[] | .chain? // empty] as $chains
         | [.nftables[] | .rule? // empty
-           | select(any(.expr[]; .match?.right == $set) and any(.expr[]; has("drop")))
+           | select((.expr | map(keys[0])) as $kinds
+               | ($kinds == ["match", "drop"] or $kinds == ["match", "counter", "drop"])
+               and .expr[0].match == {op: "==", right: $set,
+                                      left: {payload: {protocol: $family, field: "saddr"}}})
            | .chain] as $dropping
         | all("input", "forward"; . as $hook
             | any($chains[]; .hook == $hook and (.name as $n | any($dropping[]; . == $n))))' \

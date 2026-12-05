@@ -9,7 +9,8 @@
 # checks that it tails boxmunge-caddy and sshd's journal, and parses a Caddy
 # access line and an sshd-session failed login into their scenarios.
 # Anything short of that exits non-zero: a CrowdSec that silently reads
-# nothing is worse than a failed install.
+# nothing is worse than a failed install. Exit 3 when only the sshd side
+# fails, so install.sh still applies the Caddy-side policy.
 #
 # Why the Docker API and not a file: Caddy runs remapped and owns any directory
 # it logs into, so it decides what such a file is (a FIFO, /dev/zero, a link to
@@ -218,28 +219,21 @@ explain_takes() {
 }
 
 restart_and_verify() {
-    local offset size
-    offset="$(stat -c %s "${CROWDSEC_LOG}" 2>/dev/null || echo 0)"
+    local size
+    OFFSET="$(stat -c %s "${CROWDSEC_LOG}" 2>/dev/null || echo 0)"
     systemctl restart crowdsec
     local deadline=$((SECONDS + VERIFY_SECONDS))
-    until logged_since "${offset}" "start tail for container ${CADDY_CONTAINER}\"" \
-            && logged_since "${offset}" "${SSHD_JOURNAL}"; do
+    until logged_since "${OFFSET}" "start tail for container ${CADDY_CONTAINER}\""; do
         if (( SECONDS >= deadline )); then
-            logged_since "${offset}" "start tail for container ${CADDY_CONTAINER}\"" \
-                || fail "CrowdSec is not reading ${CADDY_CONTAINER}'s access log: ${CROWDSEC_LOG}
+            fail "CrowdSec is not reading ${CADDY_CONTAINER}'s access log: ${CROWDSEC_LOG}
        shows no 'start tail for container ${CADDY_CONTAINER}' within ${VERIFY_SECONDS}s
        of the restart. Is ${CADDY_CONTAINER} running (docker ps)? Check
        ${CROWDSEC_LOG} for the docker datasource's errors."
-            fail "CrowdSec is not reading sshd's journal: ${CROWDSEC_LOG} shows no
-       'Running journalctl command' for _SYSTEMD_UNIT=ssh.service within ${VERIFY_SECONDS}s
-       of the restart. /etc/crowdsec/acquis.yaml needs the journalctl source that
-       bootstrap/crowdsec.sh writes; check ${CROWDSEC_LOG} for the journalctl
-       datasource's errors."
         fi
         sleep 1
         # CrowdSec rotated its log: the new file holds only lines since then.
         size="$(stat -c %s "${CROWDSEC_LOG}" 2>/dev/null || echo 0)"
-        (( size >= offset )) || offset=0
+        (( size >= OFFSET )) || OFFSET=0
     done
     local out
     out="$(explain_takes boxmunge-caddy "${SAMPLE}" \
@@ -247,12 +241,33 @@ restart_and_verify() {
         || fail "CrowdSec does not parse Caddy's access log into its HTTP scenarios
        (${PARSER}, crowdsecurity/caddy). cscli explain said:
 ${out}"
-    out="$(explain_takes syslog "${SSHD_SAMPLE}" \
-            boxmunge/sshd-session crowdsecurity/sshd-logs crowdsecurity/ssh-bf)" \
-        || fail "CrowdSec does not parse sshd-session's failed logins into its SSH
+    echo "  CrowdSec tails ${CADDY_CONTAINER} and parses its access log"
+}
+
+# After restart_and_verify: whether CrowdSec reads sshd's journal (it starts
+# that source with the docker one) and parses an sshd-session failed login into
+# its SSH scenarios. Prints why not and returns 1.
+verify_sshd() {
+    local deadline=$((SECONDS + 10)) out
+    until logged_since "${OFFSET}" "${SSHD_JOURNAL}"; do
+        if (( SECONDS >= deadline )); then
+            echo "ERROR: CrowdSec is not reading sshd's journal: ${CROWDSEC_LOG} shows no
+       'Running journalctl command' for _SYSTEMD_UNIT=ssh.service since the restart.
+       /etc/crowdsec/acquis.yaml needs a journalctl source with that filter
+       (bootstrap/crowdsec.sh writes one); check ${CROWDSEC_LOG} for the journalctl
+       datasource's errors." >&2
+            return 1
+        fi
+        sleep 1
+    done
+    if ! out="$(explain_takes syslog "${SSHD_SAMPLE}" \
+            boxmunge/sshd-session crowdsecurity/sshd-logs crowdsecurity/ssh-bf)"; then
+        echo "ERROR: CrowdSec does not parse sshd-session's failed logins into its SSH
        scenarios (${SSHD_PARSER}, crowdsecurity/sshd). cscli explain said:
-${out}"
-    echo "  CrowdSec tails ${CADDY_CONTAINER} and sshd's journal, and parses both into their scenarios"
+${out}" >&2
+        return 1
+    fi
+    echo "  CrowdSec reads sshd's journal and parses its failed logins"
 }
 
 require_system_caddy
@@ -262,3 +277,5 @@ write_sshd_parser
 install_scenarios
 write_limits
 restart_and_verify
+# Exit 3: Caddy is read (install.sh still applies the crowdsec block), sshd is not.
+verify_sshd || exit 3

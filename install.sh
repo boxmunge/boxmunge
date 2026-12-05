@@ -420,12 +420,19 @@ apply_crowdsec_policy() {
 # Last, the firewall bouncer: registered with CrowdSec and pulling its
 # decisions, then its bans dropped on the input and forward hooks.
 if command -v cscli >/dev/null 2>&1; then
-    if BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"; then
+    acquis_rc=0
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh" \
+        || acquis_rc=$?
+    # 3: Caddy's log is read and parsed; only sshd's failed logins are not.
+    if [[ "${acquis_rc}" == 0 || "${acquis_rc}" == 3 ]]; then
         apply_crowdsec_policy
     else
-        note_incomplete "CrowdSec is not reading Caddy's access log or sshd's failed logins, and" \
-            "the crowdsec block and 401/403 tuning were not applied (see above); fix the cause" \
-            "and run install.sh again"
+        note_incomplete "CrowdSec is not reading Caddy's access log, and the crowdsec block and" \
+            "401/403 tuning were not applied (see above); fix the cause and run install.sh again"
+    fi
+    if [[ "${acquis_rc}" == 3 ]]; then
+        note_incomplete "CrowdSec does not see sshd's failed logins, so its SSH scenarios ban" \
+            "nobody (see above); fix the cause and run install.sh again"
     fi
     if bash "${SCRIPT_DIR}/bootstrap/crowdsec-bouncer.sh"; then
         bash "${SCRIPT_DIR}/bootstrap/crowdsec-firewall.sh" \

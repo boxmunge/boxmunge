@@ -154,7 +154,8 @@ def test_caddy_access_lines_reach_crowdsec_through_docker(caddy, crowdsec, tmp_p
     _script_for(crowdsec, caddy, tmp_path)
     result = _sh(crowdsec, "bash /crowdsec-acquis.sh", check=False)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f"CrowdSec tails {caddy} and sshd's journal" in result.stdout
+    assert f"CrowdSec tails {caddy} and parses its access log" in result.stdout
+    assert "CrowdSec reads sshd's journal and parses its failed logins" in result.stdout
     # OpenSSH 10 logs a failed login as sshd-session; the hub's SSH scenario sees it.
     explain = _sh(crowdsec, "cscli explain --type syslog --color no --log 'Dec 05 17:00:00 h "
                             "sshd-session[7]: Failed password for root from 198.51.100.7 port 2 "
@@ -203,7 +204,7 @@ def test_crowdsec_acquis_fails_loudly_when_sshd_is_not_read(caddy, crowdsec, tmp
                   " /etc/crowdsec/acquis.yaml")
     _script_for(crowdsec, caddy, tmp_path, wait=10)
     result = _sh(crowdsec, "bash /crowdsec-acquis.sh", check=False)
-    assert result.returncode != 0
+    assert result.returncode == 3, result.stdout + result.stderr  # Caddy read, sshd not
     assert "CrowdSec is not reading sshd's journal" in result.stderr
 
 

@@ -253,6 +253,9 @@ def test_crowdsec_bans_reach_the_ports_docker_publishes() -> None:
         # Nothing changed and the tables are in place: no restart.
         "bash /bootstrap/crowdsec-firewall.sh >/dev/null 2>&1 || { echo RERUN_FAILED; exit 1; }\n"
         "echo RESTARTS=$(grep -c 'restart crowdsec-firewall-bouncer' /tmp/systemctl.calls)\n"
+        # Set-only took: the bouncer made no chain of its own.
+        "echo \"CHAINS=$(nft list chains | sed -n 's/^\\s*chain \\(\\S*\\) {$/\\1/p' | sort"
+        " | tr '\\n' ' ')\"\n"
         + _NETWORK
         + "echo \"OPEN=$(reach 8081) $(reach 8080)\"\n"
         "cscli --error decisions add --ip 198.51.100.2 --duration 10m --reason test\n"
@@ -270,6 +273,7 @@ def test_crowdsec_bans_reach_the_ports_docker_publishes() -> None:
     assert "CrowdSec's bans are dropped on the input and forward hooks" in out
     # crowdsec-bouncer.sh's start (not active), then crowdsec-firewall.sh's (new config).
     assert "RESTARTS=2" in out, out
+    assert "CHAINS=crowdsec-forward crowdsec-input crowdsec6-forward crowdsec6-input \n" in out, out
     assert "OPEN=200 200" in out, out
     assert "BANNED=000 000" in out, out
     assert "RELOADED=000 000" in out, out

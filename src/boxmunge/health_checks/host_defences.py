@@ -112,18 +112,21 @@ def check_crowdsec_sshd(parser: Path = SSHD_PARSER) -> HealthCheck:
     return HealthCheck(name, "ok", "sshd-session's failed logins reach CrowdSec's SSH scenarios")
 
 
-def _hooks_dropping(ruleset: dict, set_ref: str) -> set[str]:
-    """The hooks of the chains in `nft -j list table` output with a rule that
-    drops the sources in set_ref."""
+def _hooks_dropping(ruleset: dict, family: str, set_ref: str) -> set[str]:
+    """The hooks of the chains in `nft -j list table` output with a rule
+    `<family> saddr <set_ref> [counter] drop`, nothing else."""
     items = ruleset["nftables"]
     hooks = {c["name"]: c.get("hook") for c in (i.get("chain") for i in items) if c is not None}
+    match = {"op": "==", "right": set_ref,
+             "left": {"payload": {"protocol": family, "field": "saddr"}}}
     found = set()
     for rule in (i.get("rule") for i in items):
         if rule is None:
             continue
         exprs = rule["expr"]
-        matches = any((e.get("match") or {}).get("right") == set_ref for e in exprs)
-        if matches and any("drop" in e for e in exprs) and hooks.get(rule["chain"]):
+        kinds = [next(iter(e)) for e in exprs]
+        if kinds in (["match", "drop"], ["match", "counter", "drop"]) \
+                and exprs[0]["match"] == match and hooks.get(rule["chain"]):
             found.add(hooks[rule["chain"]])
     return found
 
@@ -147,8 +150,8 @@ def check_crowdsec_firewall(run=_run) -> HealthCheck:
             gaps.append(f"table {family} {table} is not loaded")
             continue
         try:
-            hooks = _hooks_dropping(json.loads(result.stdout), set_ref)
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            hooks = _hooks_dropping(json.loads(result.stdout), family, set_ref)
+        except (ValueError, KeyError, TypeError, AttributeError, StopIteration) as e:
             return HealthCheck(name, "warn", f"`nft -j list table {family} {table}` printed "
                                              f"what boxmunge cannot read ({e!r})")
         lacking = [hook for hook in BAN_HOOKS if hook not in hooks]

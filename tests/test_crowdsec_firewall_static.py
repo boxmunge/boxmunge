@@ -102,7 +102,7 @@ def _local(tmp_path: Path, text: str, runs: int = 1) -> subprocess.CompletedProc
     local = tmp_path / "bouncer.yaml.local"
     local.write_text(text)
     # install(1) as the script calls it, without the chown a test cannot do.
-    prelude = (_assignments(FIREWALL, "BLOCK_BEGIN", "BLOCK_END") + f"LOCAL={local}\n"
+    prelude = (_assignments(FIREWALL, "RULES", "BLOCK_BEGIN", "BLOCK_END") + f"LOCAL={local}\n"
                'install() { : > "${@: -1}"; chmod 600 "${@: -1}"; }\n'
                + _function(FIREWALL, "install_if_changed"))
     for _ in range(runs):
@@ -138,17 +138,69 @@ def test_bouncer_config_refuses_an_operators_own_nftables_keys(tmp_path) -> None
     assert "sets nftables or blacklists_ipv4/6 itself" in result.stderr
 
 
+@pytest.mark.parametrize("markers", [
+    ["BEGIN"],                      # sed would delete from it to the end of the file
+    ["END", "BEGIN"],
+    ["BEGIN", "END", "BEGIN", "END"],
+    ["END"],
+])
+def test_bouncer_config_refuses_unpaired_markers(tmp_path, markers) -> None:
+    text = "api_key: x\n" + "".join(f"# {m} boxmunge nftables hooks\napi_url: u\n"
+                                    for m in markers)
+    result = _local(tmp_path, text)
+    assert result.returncode == 1, result.stdout
+    assert "does not hold exactly one" in result.stderr
+    assert (tmp_path / "bouncer.yaml.local").read_text() == text
+
+
+_INHERIT = _bash("shopt -s inherit_errexit").returncode == 0
+_ORIGINAL = "mode: nftables\napi_key: 0123abcd\n"
+
+
+def _write_with(tmp_path: Path, broken: str, shell_options: str) -> tuple[subprocess.CompletedProcess, str]:
+    local = tmp_path / "bouncer.yaml.local"
+    local.write_text(_ORIGINAL)
+    body = (shell_options + _assignments(FIREWALL, "RULES", "BLOCK_BEGIN", "BLOCK_END")
+            + f"LOCAL={local}\n" + _function(FIREWALL, "install_if_changed")
+            + _function(FIREWALL, "write_bouncer_config") + broken
+            + 'config="$(write_bouncer_config)"\necho REACHED\n')
+    return _bash(body), local.read_text()
+
+
+@pytest.mark.skipif(not _INHERIT, reason="this bash has no inherit_errexit (bash 4.4+)")
+@pytest.mark.parametrize("broken", [
+    'install() { return 1; }\n',                          # the .tmp cannot be made
+    'cat() { return 1; }\n',                              # the block is not written
+    'sed() { return 1; }\n',                              # LOCAL cannot be read
+])
+def test_a_failed_write_moves_nothing_into_place(tmp_path, broken) -> None:
+    """The writers run in $(...): errexit must reach inside, or a partial .tmp
+    would replace LOCAL and lose its api_key."""
+    assert "\nset -euo pipefail\n" in FIREWALL and "\nshopt -s inherit_errexit\n" in FIREWALL
+    result, after = _write_with(tmp_path, broken, "set -euo pipefail\nshopt -s inherit_errexit\n")
+    assert result.returncode != 0 and "REACHED" not in result.stdout
+    assert after == _ORIGINAL
+    if broken.startswith("sed"):
+        # Without inherit_errexit a partial file replaces LOCAL, its key gone:
+        # the case this guards.
+        result, after = _write_with(tmp_path, broken, "set -euo pipefail\n")
+        assert "REACHED" in result.stdout and "api_key" not in after
+
+
 # --- the install's checks -------------------------------------------------------------
 
-def _ruleset(*hooks: str, set_ref: str = "@crowdsec-blacklists") -> dict:
-    """`nft -j -t list table ip crowdsec`, one dropping chain per hook."""
+def _ruleset(*hooks: str, set_ref: str = "@crowdsec-blacklists", op: str = "==",
+             field: str = "saddr", tail: list | None = None) -> dict:
+    """`nft -j -t list table ip crowdsec` as nftables 1.1.3 prints it, one
+    `ip saddr @set counter drop` chain per hook (tail replaces counter, drop)."""
     items: list[dict] = [{"table": {"family": "ip", "name": "crowdsec"}}]
     for hook in hooks:
         items.append({"chain": {"table": "crowdsec", "name": f"c-{hook}", "type": "filter",
                                 "hook": hook, "prio": 0, "policy": "accept"}})
         items.append({"rule": {"chain": f"c-{hook}", "expr": [
-            {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}},
-                       "right": set_ref}}, {"counter": {"packets": 0}}, {"drop": None}]}})
+            {"match": {"op": op, "left": {"payload": {"protocol": "ip", "field": field}},
+                       "right": set_ref}},
+            *(tail if tail is not None else [{"counter": {"packets": 0}}, {"drop": None}])]}})
     return {"nftables": items}
 
 
@@ -157,6 +209,10 @@ def _ruleset(*hooks: str, set_ref: str = "@crowdsec-blacklists") -> dict:
     (_ruleset("input"), 1),                       # the package's own table
     (_ruleset("forward"), 1),
     (_ruleset("input", "forward", set_ref="@other"), 1),
+    (_ruleset("input", "forward", op="!="), 1),                 # ip saddr != @set drop
+    (_ruleset("input", "forward", field="daddr"), 1),
+    (_ruleset("input", "forward", tail=[{"accept": None}]), 1),  # not a drop
+    (_ruleset("input", "forward", tail=[{"counter": {}}, {"drop": None}, {"log": {}}]), 1),
 ])
 def test_install_requires_drops_on_both_hooks(tmp_path, ruleset, rc) -> None:
     (tmp_path / "table.json").write_text(json.dumps(ruleset))
@@ -197,9 +253,15 @@ def test_sshd_session_stage_runs_between_syslog_and_the_hub_parsers() -> None:
 
 
 def test_acquis_verifies_sshd_journal_and_ssh_scenarios() -> None:
-    verify = _function(ACQUIS, "restart_and_verify")
-    assert 'logged_since "${offset}" "${SSHD_JOURNAL}"' in verify
+    verify = _function(ACQUIS, "verify_sshd")
+    assert 'logged_since "${OFFSET}" "${SSHD_JOURNAL}"' in verify
     assert ("boxmunge/sshd-session crowdsecurity/sshd-logs crowdsecurity/ssh-bf" in verify)
+    assert "fail " not in verify                  # reports and returns; the caller exits 3
+    # Only after Caddy's side is checked: exit 3 tells install.sh Caddy is read.
+    assert ACQUIS.endswith("\nrestart_and_verify\n"
+                           "# Exit 3: Caddy is read (install.sh still applies the crowdsec block),"
+                           " sshd is not.\nverify_sshd || exit 3\n")
+    assert "SSHD_JOURNAL" not in _function(ACQUIS, "restart_and_verify")
     assert "sshd-session[" in ACQUIS and "Failed password for invalid user" in ACQUIS
     pattern = re.search(r"^SSHD_JOURNAL='(.*)'$", ACQUIS, re.M).group(1)
     # What CrowdSec 1.4.6 logs when it starts crowdsec.sh's journalctl source.
