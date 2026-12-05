@@ -372,6 +372,8 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("ufw", lambda: _in("hardening", "check_ufw", ssh_port=_ssh_port(paths))()),
         ("crowdsec", _in("hardening", "check_crowdsec")),
         ("crowdsec-bouncer", _in("host_defences", "check_crowdsec_bouncer")),
+        ("crowdsec-firewall", _in("host_defences", "check_crowdsec_firewall")),
+        ("crowdsec-sshd", _in("host_defences", "check_crowdsec_sshd")),
         ("fail2ban", _in("host_defences", "check_fail2ban")),
         ("swap", _in("host_defences", "check_swap")),
         ("aide", _in("hardening", "check_aide_status")),

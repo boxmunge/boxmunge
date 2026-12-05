@@ -13,6 +13,18 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.1-crowdsec-forward-hook-and-sshd-session",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "CrowdSec's bans also cover Caddy's ports, and its SSH scenarios read OpenSSH 10's logins",
+   "change": "CrowdSec's bans are now dropped on the forward hook as well as input, so they apply to the ports Docker publishes (Caddy's 80 and 443). boxmunge's nftables tables crowdsec and crowdsec6 (/etc/crowdsec/bouncers/boxmunge-nftables.nft) hold the rules; the bouncer only fills their sets, set in a managed block of its .local file. OpenSSH 10 logs failed logins as sshd-session, which Debian 13's hub sshd parser ignored; parsers/s01-boxmunge/sshd-session.yaml hands them to it. The upgrade checks both. New health checks: crowdsec-firewall and crowdsec-sshd.",
+   "verify": "As the supervisor user: 'sudo nft list chains' shows crowdsec-input and crowdsec-forward (and the crowdsec6 pair), and 'sudo boxmunge-server health' shows crowdsec-firewall and crowdsec-sshd ok.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }

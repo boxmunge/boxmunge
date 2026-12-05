@@ -1,0 +1,205 @@
+"""Where CrowdSec's bans apply, and what its SSH scenarios read.
+
+Static checks on bootstrap/crowdsec-bouncer.sh's nftables tables and bouncer
+config and on crowdsec-acquis.sh's sshd-session parser, with the helpers run
+in bash. The runs on Debian 13 are in tests/integration/test_bootstrap_trixie.py
+(bans on a DNAT'd port) and tests/integration/test_crowdsec_caddy_trixie.py.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tests.test_host_defences_static import _bash_helper, _function, _unit
+
+REPO = Path(__file__).resolve().parents[1]
+BOUNCER = (REPO / "bootstrap" / "crowdsec-bouncer.sh").read_text()
+ACQUIS = (REPO / "bootstrap" / "crowdsec-acquis.sh").read_text()
+
+
+def _assignments(script: str, *names: str) -> str:
+    """The script's own `NAME=value` lines for names, as a bash prelude."""
+    lines = []
+    for name in names:
+        found = re.search(rf"^{name}=.*$", script, re.M)
+        assert found, name
+        lines.append(found.group(0))
+    return "\n".join(lines) + "\n"
+
+
+# --- the ban tables -------------------------------------------------------------
+
+def _rules(tmp_path: Path) -> str:
+    # The function ends at the `}` a blank line follows: its heredoc closes
+    # nftables blocks at the start of a line too.
+    found = re.search(r"^write_rules\(\) {\n.*?^}\n(?=\n)", BOUNCER, re.M | re.S)
+    assert found
+    body = f"RULES={tmp_path}/rules.nft\n" + found.group(0) + "write_rules"
+    result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, timeout=30,
+                            check=False)
+    assert result.returncode == 0, result.stderr
+    return (tmp_path / "rules.nft").read_text()
+
+
+def test_ban_tables_drop_on_input_and_forward_hooks(tmp_path) -> None:
+    rules = _rules(tmp_path)
+    for family, table, addr in (("ip", "crowdsec", "ipv4_addr"),
+                                ("ip6", "crowdsec6", "ipv6_addr")):
+        # Replaced whole in one transaction: declared first so the delete never fails.
+        head = f"table {family} {table}\ndelete table {family} {table}\ntable {family} {table} {{\n"
+        assert head in rules
+        body = rules.split(head, 1)[1].split("\n}\n", 1)[0]
+        assert f"    set {table}-blacklists {{\n        type {addr}\n        flags timeout\n" in body
+        for hook in ("input", "forward"):
+            assert (f"    chain {table}-{hook} {{\n"
+                    f"        type filter hook {hook} priority filter; policy accept;\n"
+                    f"        {family} saddr @{table}-blacklists counter drop\n") in body
+
+
+def test_ban_tables_load_before_each_bouncer_start() -> None:
+    service = _unit(BOUNCER, "\"${NFT_DROPIN}.tmp\" <<UNIT", "UNIT")
+    assert service["ExecStartPre"] == "/usr/sbin/nft -f ${RULES}"
+    assert "NFT_DROPIN=/etc/systemd/system/${UNIT}.service.d/boxmunge-nftables.conf" in BOUNCER
+    main = BOUNCER[BOUNCER.index('[[ -f "${CONFIG}" ]] ||'):]
+    restart = main.index('systemctl restart "${UNIT}"')
+    for step in ("write_bouncer_config\n", "write_rules\n", "write_nft_dropin\n",
+                 "write_limits\n"):
+        assert main.index(step) < restart, step
+    # write_limits reloads systemd, after both drop-ins are written.
+    assert main.index("write_nft_dropin\n") < main.index("write_limits\n")
+
+
+# --- the bouncer's config -----------------------------------------------------------
+
+def _local(tmp_path: Path, text: str, runs: int = 1) -> subprocess.CompletedProcess:
+    local = tmp_path / "bouncer.yaml.local"
+    local.write_text(text)
+    # install(1) as the script calls it, without the chown a test cannot do.
+    prelude = (_assignments(BOUNCER, "BLOCK_BEGIN", "BLOCK_END") + f"LOCAL={local}\n"
+               'install() { : > "${@: -1}"; chmod 600 "${@: -1}"; }\n')
+    for _ in range(runs):
+        result = _bash_helper(BOUNCER, "write_bouncer_config", prelude=prelude)
+    return result
+
+
+def test_bouncer_only_fills_the_sets_of_the_ban_tables(tmp_path) -> None:
+    debian = "mode: nftables\napi_key: 0123abcd\n"       # what the package's postinst writes
+    result = _local(tmp_path, debian, runs=2)
+    assert result.returncode == 0, result.stderr
+    text = (tmp_path / "bouncer.yaml.local").read_text()
+    assert text.count("BEGIN boxmunge nftables hooks") == 1     # rewritten, not appended
+    assert text.count("mode:") == 1
+    config = yaml.safe_load(text)
+    assert config["api_key"] == "0123abcd" and config["mode"] == "nftables"
+    assert config["nftables"] == {
+        "ipv4": {"enabled": True, "set-only": True, "table": "crowdsec"},
+        "ipv6": {"enabled": True, "set-only": True, "table": "crowdsec6"},
+    }
+    rules = _rules(tmp_path)
+    for key, table in (("blacklists_ipv4", "crowdsec"), ("blacklists_ipv6", "crowdsec6")):
+        assert config[key] == f"{table}-blacklists"
+        assert f"table {'ip6' if '6' in table else 'ip'} {table} {{\n    set {config[key]} {{" \
+            in rules
+
+
+def test_bouncer_config_refuses_an_operators_own_nftables_keys(tmp_path) -> None:
+    result = _local(tmp_path, "api_key: x\nnftables:\n  ipv4:\n    table: mine\n")
+    assert result.returncode == 1
+    assert "sets nftables or blacklists_ipv4/6 itself" in result.stderr
+
+
+# --- the install's checks -------------------------------------------------------------
+
+def _ruleset(*hooks: str, set_ref: str = "@crowdsec-blacklists") -> dict:
+    """`nft -j -t list table ip crowdsec`, one dropping chain per hook."""
+    items: list[dict] = [{"table": {"family": "ip", "name": "crowdsec"}}]
+    for hook in hooks:
+        items.append({"chain": {"table": "crowdsec", "name": f"c-{hook}", "type": "filter",
+                                "hook": hook, "prio": 0, "policy": "accept"}})
+        items.append({"rule": {"chain": f"c-{hook}", "expr": [
+            {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}},
+                       "right": set_ref}}, {"counter": {"packets": 0}}, {"drop": None}]}})
+    return {"nftables": items}
+
+
+@pytest.mark.parametrize(("ruleset", "rc"), [
+    (_ruleset("input", "forward"), 0),
+    (_ruleset("input"), 1),                       # the package's own table
+    (_ruleset("forward"), 1),
+    (_ruleset("input", "forward", set_ref="@other"), 1),
+])
+def test_install_requires_drops_on_both_hooks(tmp_path, ruleset, rc) -> None:
+    (tmp_path / "table.json").write_text(json.dumps(ruleset))
+    body = (f"set -o pipefail\nnft() {{ cat {tmp_path}/table.json; }}\n"
+            + _function(BOUNCER, "hooks_drop") + "hooks_drop ip crowdsec crowdsec-blacklists")
+    result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, timeout=30,
+                            check=False)
+    assert result.returncode == rc, result.stderr
+
+
+def test_install_checks_a_ban_reaches_the_tables_after_the_pull() -> None:
+    main = BOUNCER[BOUNCER.index("deadline=$((SECONDS + VERIFY_SECONDS))\nuntil"):]
+    pulled = main.index("pulls CrowdSec's decisions\"")
+    assert pulled < main.index("hooks_drop ip crowdsec crowdsec-blacklists")
+    assert pulled < main.index("hooks_drop ip6 crowdsec6 crowdsec6-blacklists")
+    assert pulled < main.index("ban_reaches_set || fail")
+    probe = _function(BOUNCER, "ban_reaches_set")
+    assert "PROBE_IP=192.0.2.1\n" in BOUNCER                  # TEST-NET-1
+    assert 'nft get element ip crowdsec crowdsec-blacklists "{ ${PROBE_IP} }"' in probe
+    assert probe.index("decisions add") < probe.index("decisions delete")
+
+
+# --- sshd-session --------------------------------------------------------------------
+
+def test_sshd_session_parser_hands_its_lines_to_the_sshd_parser() -> None:
+    body = ACQUIS.split("\"${SSHD_PARSER}.tmp\" <<'YAML'\n", 1)[1].split("\nYAML\n", 1)[0]
+    doc = yaml.safe_load(body)
+    # A stage drops every event no node of it takes, so this node takes all.
+    assert doc["filter"] == "true" and doc["onsuccess"] == "next_stage"
+    assert doc["statics"] == [{
+        "parsed": "program",
+        "expression": "evt.Parsed.program == 'sshd-session' ? 'sshd' : evt.Parsed.program",
+    }]
+
+
+def test_sshd_session_stage_runs_between_syslog_and_the_hub_parsers() -> None:
+    path = re.search(r"^SSHD_PARSER=(\S+)$", ACQUIS, re.M).group(1)
+    stage = Path(path).parent.name
+    assert path.startswith("/etc/crowdsec/parsers/")
+    assert sorted(["s00-raw", "s01-parse", "s02-enrich", stage]) \
+        == ["s00-raw", stage, "s01-parse", "s02-enrich"]
+    assert ACQUIS.index("\nwrite_sshd_parser\n") < ACQUIS.index("\nrestart_and_verify\n")
+
+
+def test_acquis_verifies_sshd_journal_and_ssh_scenarios() -> None:
+    verify = _function(ACQUIS, "restart_and_verify")
+    assert 'logged_since "${offset}" "${SSHD_JOURNAL}"' in verify
+    assert ("boxmunge/sshd-session crowdsecurity/sshd-logs crowdsecurity/ssh-bf" in verify)
+    assert "sshd-session[" in ACQUIS and "Failed password for invalid user" in ACQUIS
+    pattern = re.search(r"^SSHD_JOURNAL='(.*)'$", ACQUIS, re.M).group(1)
+    # What CrowdSec 1.4.6 logs when it starts crowdsec.sh's journalctl source.
+    logged = ('level=info msg="Running journalctl command: /usr/bin/journalctl [journalctl '
+              '--follow -n 0 _SYSTEMD_UNIT=ssh.service]" type=journalctl')
+    assert re.search(pattern, logged)
+    assert not re.search(pattern, logged.replace("ssh.service", "sshd.service"))
+
+
+@pytest.mark.parametrize(("out", "rc"), [
+    ("├ s01-boxmunge\n|  └ 🟢 boxmunge/sshd-session\n|  └ 🟢 crowdsecurity/sshd-logs\n"
+     "├-------- parser success 🟢\n  ├ 🟢 crowdsecurity/ssh-bf\n", 0),
+    ("|  └ 🔴 crowdsecurity/sshd-logs\n├-------- parser failure 🔴\n", 1),
+    ("|  └ 🟢 crowdsecurity/sshd-logs\n├-------- parser success 🟢\n", 1),   # no scenario
+])
+def test_explain_takes_requires_every_named_item(tmp_path, out, rc) -> None:
+    (tmp_path / "out").write_text(out)
+    body = (f"cscli() {{ cat {tmp_path}/out; }}\n" + _function(ACQUIS, "explain_takes")
+            + "explain_takes syslog line boxmunge/sshd-session crowdsecurity/sshd-logs "
+              "crowdsecurity/ssh-bf")
+    result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, timeout=30,
+                            check=False)
+    assert result.returncode == rc, result.stdout

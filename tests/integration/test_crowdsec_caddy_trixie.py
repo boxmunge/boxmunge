@@ -96,6 +96,10 @@ def crowdsec(tmp_path: Path):
                   "apt-get update -qq >/dev/null\n"
                   # The box's docker CLI: crowdsec-acquis.sh inspects Caddy with it.
                   "apt-get install -y -qq ca-certificates curl docker-cli >/dev/null\n"
+                  # A box's journal, which crowdsec.sh's journalctl source reads sshd from.
+                  "apt-get install -y -qq systemd >/dev/null\n"
+                  "mkdir -p /run/systemd/journal\n"
+                  "setsid /usr/lib/systemd/systemd-journald >/dev/null 2>&1 &\n"
                   "bash /bootstrap/crowdsec.sh > /tmp/cs.log 2>&1 || { tail -20 /tmp/cs.log; exit 1; }\n"
                   # A box whose collection step failed: crowdsec-acquis.sh installs it.
                   "cscli collections remove crowdsecurity/caddy >/dev/null\n")
@@ -150,7 +154,12 @@ def test_caddy_access_lines_reach_crowdsec_through_docker(caddy, crowdsec, tmp_p
     _script_for(crowdsec, caddy, tmp_path)
     result = _sh(crowdsec, "bash /crowdsec-acquis.sh", check=False)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f"CrowdSec tails {caddy}" in result.stdout
+    assert f"CrowdSec tails {caddy} and sshd's journal" in result.stdout
+    # OpenSSH 10 logs a failed login as sshd-session; the hub's SSH scenario sees it.
+    explain = _sh(crowdsec, "cscli explain --type syslog --color no --log 'Dec 05 17:00:00 h "
+                            "sshd-session[7]: Failed password for root from 198.51.100.7 port 2 "
+                            "ssh2' 2>&1").stdout
+    assert "🟢 crowdsecurity/sshd-logs" in explain and "🟢 crowdsecurity/ssh-bf" in explain, explain
 
     limits = _sh(crowdsec,
                  "cat /etc/systemd/system/crowdsec.service.d/boxmunge-limits.conf").stdout
@@ -187,6 +196,15 @@ def test_crowdsec_acquis_refuses_a_boxmunge_caddy_compose_did_not_make(crowdsec,
         _run(["docker", "rm", "-f", name], check=False)
     assert result.returncode != 0
     assert f"{name} belongs to compose project 'myapp', not the" in result.stderr
+
+
+def test_crowdsec_acquis_fails_loudly_when_sshd_is_not_read(caddy, crowdsec, tmp_path) -> None:
+    _sh(crowdsec, "sed -i 's/_SYSTEMD_UNIT=ssh.service/_SYSTEMD_UNIT=other.service/'"
+                  " /etc/crowdsec/acquis.yaml")
+    _script_for(crowdsec, caddy, tmp_path, wait=10)
+    result = _sh(crowdsec, "bash /crowdsec-acquis.sh", check=False)
+    assert result.returncode != 0
+    assert "CrowdSec is not reading sshd's journal" in result.stderr
 
 
 def test_crowdsec_acquis_fails_loudly_when_caddy_is_not_tailed(crowdsec, tmp_path) -> None:

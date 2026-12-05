@@ -485,7 +485,14 @@ boxmunge hardens the VPS as part of installation:
   systemd has had to restart it. Its bans reach the firewall through
   `crowdsec-firewall-bouncer`: every install and upgrade registers the bouncer's key if CrowdSec
   does not hold it, bounds the bouncer (`MemoryMax=128M`, `Restart=on-failure`) and checks it pulls
-  CrowdSec's decisions; `health` (`crowdsec-bouncer`) warns when it is not active or not registered
+  CrowdSec's decisions; `health` (`crowdsec-bouncer`) warns when it is not active or not registered.
+  The bans are dropped on both the input hook and the forward hook (boxmunge's nftables tables
+  `crowdsec` and `crowdsec6`; the bouncer only fills their sets), so they also cover the ports
+  Docker publishes, Caddy's 80 and 443, which Docker forwards to the container rather than
+  delivering to the host; `health` (`crowdsec-firewall`) warns when either hook drops nothing.
+  OpenSSH 10's failed logins (logged as `sshd-session`) reach CrowdSec's SSH scenarios through
+  boxmunge's parser `s01-boxmunge/sshd-session.yaml`; `health` (`crowdsec-sshd`) warns when it
+  is missing
 - **fail2ban** — bans addresses that repeatedly fail SSH logins. Its sshd jail reads the systemd
   journal (`jail.d/boxmunge-sshd.local`; a box without rsyslog has no `auth.log`), and every install
   and upgrade checks the jail runs; `health` (`fail2ban`) warns when it does not

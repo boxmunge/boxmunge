@@ -1444,12 +1444,30 @@ those files and CrowdSec's limits drop-in (`MemoryMax` 15% of the host's memory,
 1 GiB, `GOMEMLIMIT` 80% of it), checks `boxmunge-caddy` belongs to the platform's
 `caddy` compose project, restarts CrowdSec, and fails unless CrowdSec tails `boxmunge-caddy` and a
 scanner's Caddy line reaches a scenario. Check it with `cscli metrics` (source
-`docker:boxmunge-caddy`). Then `crowdsec-firewall-bouncer`, which puts CrowdSec's bans into the
+`docker:boxmunge-caddy`).
+
+SSH logins reach CrowdSec from the journal (`_SYSTEMD_UNIT=ssh.service` in
+`/etc/crowdsec/acquis.yaml`). OpenSSH 10 logs failed logins as `sshd-session`, which the hub's
+sshd parser on Debian 13 does not read, so every install and upgrade also writes
+`parsers/s01-boxmunge/sshd-session.yaml`, which hands those lines to it, and fails unless CrowdSec
+reads sshd's journal and an `sshd-session` failed login reaches `crowdsecurity/ssh-bf`. Check it
+with `sudo cscli explain --type syslog --log '<a line from journalctl -u ssh>'`.
+
+Then `crowdsec-firewall-bouncer`, which puts CrowdSec's bans into the
 firewall: if the API key it reads (`/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local`
 on Debian's package) is not registered with CrowdSec, the installer registers
 `boxmunge-firewall-bouncer` and writes its key there, root-only; it bounds the bouncer
 (`MemoryMax=128M`, `Restart=on-failure`), restarts it, and the step is incomplete unless the bouncer
-pulls CrowdSec's decisions within 60 seconds. A healthy registration is never replaced. `health` (`caddy`) reports an error for a `boxmunge-caddy` from any other
+pulls CrowdSec's decisions within 60 seconds. A healthy registration is never replaced.
+Debian's bouncer drops banned addresses on the input hook only, which traffic to the ports Docker
+publishes (Caddy's 80 and 443) never takes: Docker forwards it to the container. So the bouncer
+only fills the sets (a block between `# BEGIN boxmunge nftables hooks` and `# END ...` in the
+`.local` file; keep your own `nftables` and `blacklists_ipv4/6` keys out of it), and boxmunge's
+nftables tables `crowdsec` and `crowdsec6` (`/etc/crowdsec/bouncers/boxmunge-nftables.nft`,
+loaded before each bouncer start) drop them on both the input and the forward hook. The step is
+incomplete unless both hooks drop the sets and a ban on `192.0.2.1` (a documentation address,
+removed again) reaches the set. `sudo nft list chains` shows the four chains. Containers cannot
+reach a banned address either: its replies are dropped on the forward hook. `health` (`caddy`) reports an error for a `boxmunge-caddy` from any other
 compose project.
 
 Caddy's container has no writable log path: its root filesystem is read-only and nothing is
@@ -2723,6 +2741,8 @@ unless `health` also ran past its budget before the upgrade.
 | `autofix-queue` | an urgent autofix has waited 2 hours since it was found without starting (the autofix unit does not start, or another operation keeps holding the project), or a queue entry cannot be read | the supervisor user runs `journalctl -u boxmunge-autofix` and `systemctl start boxmunge-autofix.service`; `log --component autofix` says why. The scans have stopped holding the quarantine back |
 | `ufw`, `crowdsec`, `aide`, `auditd`, `sysctl` | a host hardening component is off or misconfigured; `crowdsec` also warns while active when systemd has restarted it after a failure (its memory bound killing it among the causes; the count clears when it is restarted by hand) | `doctor`, then the supervisor user; `journalctl -u crowdsec` |
 | `crowdsec-bouncer` | `crowdsec-firewall-bouncer` is not active, so CrowdSec's bans do not reach the firewall, or (as root) no firewall bouncer registered with CrowdSec has pulled its decisions (warning) | the supervisor user runs `sudo systemctl status crowdsec-firewall-bouncer` and `sudo cscli bouncers list`, then re-runs the installer, which registers it and checks it pulls |
+| `crowdsec-firewall` | nftables table `crowdsec` or `crowdsec6` is not loaded, or does not drop CrowdSec's bans on both the input and the forward hook, so a banned address can still reach the host or the ports Docker publishes (warning; needs root) | the supervisor user runs `sudo nft list chains` and `sudo systemctl status crowdsec-firewall-bouncer`, then re-runs the installer, which loads the tables and checks a ban reaches them |
+| `crowdsec-sshd` | `/etc/crowdsec/parsers/s01-boxmunge/sshd-session.yaml` is missing, so CrowdSec's SSH scenarios see no failed login (OpenSSH logs them as `sshd-session`) (warning) | the supervisor user re-runs the installer, which writes it and checks a failed login reaches `crowdsecurity/ssh-bf` |
 | `fail2ban` | fail2ban's sshd jail is not running, so nothing bans repeated SSH login failures (warning; needs root) | the supervisor user runs `sudo journalctl -u fail2ban`, then re-runs the installer, which puts the jail on the systemd journal and checks it runs |
 | `swap` | no swap is on (warning) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
 | `auto-updates` | OS security updates are not being fetched or installed | see [OS security updates](#os-security-updates) |
