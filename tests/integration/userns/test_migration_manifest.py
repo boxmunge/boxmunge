@@ -211,10 +211,12 @@ def box(tmp_path_factory):
         (project / "compose.yml").write_text(COMPOSE)
         (project / "compose.boxmunge.yml").write_text("services:\n  db: {}\n")
         add_project(PROJECT, paths)
-        docker("pull", "-q", PG)
-        # The first migration drops untagged images, so one left by an earlier
+        # The first migration drops untagged images (a dangling one, or one
+        # pulled by digest, which `prune -f` leaves), so one left by an earlier
         # module would make the counting run longer than every run after it.
-        docker("image", "prune", "-f")
+        # Nothing runs yet, so -a leaves only what this test pulls next.
+        docker("image", "prune", "-af")
+        docker("pull", "-q", PG)
         docker("network", "create", "--subnet", "172.31.251.0/24", "boxmunge-proxy")
         up(paths)
         psql("create table t(i int); insert into t select generate_series(1,5000); checkpoint;")
