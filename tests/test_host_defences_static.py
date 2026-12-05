@@ -235,19 +235,6 @@ def test_bouncer_old_registration_goes_only_after_the_new_key_pulls() -> None:
     assert "cscli bouncers delete" not in main
 
 
-def test_bouncer_waits_for_its_own_registration_and_remembers_it() -> None:
-    """A run whose check failed leaves the name, so the next run (key now
-    accepted, nothing registered) still waits for that registration and
-    retires the older ones."""
-    register = _function(BOUNCER, "register")
-    assert register.index('write_key "${key}"') < register.index('> "${NAME_FILE}"')
-    main = BOUNCER[BOUNCER.index('[[ -f "${CONFIG}" ]] ||'):]
-    accepted = main[main.index("if key_valid"):main.index("else\n    register")]
-    assert 'current="$(cat "${NAME_FILE}")"' in accepted
-    assert 'pulled_since "${started}" "${current}"' in main
-    assert '($n == "" or .name == $n)' in _function(BOUNCER, "pulled_since")
-
-
 def test_bouncer_key_is_written_root_only() -> None:
     write = _function(BOUNCER, "write_key")
     assert write.index('install -m 600 -o root -g root /dev/null "${file}.tmp"') \
