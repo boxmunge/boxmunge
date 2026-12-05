@@ -3,25 +3,27 @@
 its bans apply, CrowdSec's sshd-session parser, swap.
 
 install.sh sets each up and checks it (bootstrap/fail2ban.sh,
-crowdsec-bouncer.sh, crowdsec-acquis.sh, swap.sh); these say whether that
-still holds. They warn,
-never error: the fix is the operator's, and `health` exiting 2 during an
+crowdsec-bouncer.sh, crowdsec-firewall.sh, crowdsec-acquis.sh, swap.sh); these
+say whether that still holds. They warn, never error: the fix is the operator's, and `health` exiting 2 during an
 upgrade's probation would roll the platform back.
 """
 from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 from boxmunge.commands.health_cmd import HealthCheck
-from boxmunge.health_checks.hardening import _run
+from boxmunge.config import load_config
+from boxmunge.health_checks.hardening import _hardening_env, _run
+from boxmunge.paths import BoxPaths
 
 BOUNCER = "crowdsec-firewall-bouncer"
 PROC_SWAPS = Path("/proc/swaps")
 # bootstrap/crowdsec-acquis.sh's parser handing sshd-session lines to the hub's.
 SSHD_PARSER = Path("/etc/crowdsec/parsers/s01-boxmunge/sshd-session.yaml")
-# bootstrap/crowdsec-bouncer.sh's tables: (family, table, the set its rules match).
+# bootstrap/crowdsec-firewall.sh's tables: (family, table, the set its rules match).
 BAN_TABLES = (("ip", "crowdsec", "@crowdsec-blacklists"),
               ("ip6", "crowdsec6", "@crowdsec6-blacklists"))
 BAN_HOOKS = ("input", "forward")
@@ -58,9 +60,15 @@ def _firewall_bouncers(stdout: str) -> list[dict]:
             and str(b.get("type") or "").startswith(BOUNCER)]
 
 
+def _cscli_installed() -> bool:
+    return shutil.which("cscli", path=_hardening_env()["PATH"]) is not None
+
+
 def check_crowdsec_bouncer(run=_run) -> HealthCheck:
     """The firewall bouncer is active and registered with CrowdSec."""
     name = "crowdsec-bouncer"
+    if not _cscli_installed():
+        return HealthCheck(name, "skip", "CrowdSec is not installed (--no-crowdsec)")
     try:
         active = run(["systemctl", "is-active", BOUNCER], timeout=10)
     except FileNotFoundError:
@@ -94,9 +102,8 @@ def check_crowdsec_bouncer(run=_run) -> HealthCheck:
 def check_crowdsec_sshd(parser: Path = SSHD_PARSER) -> HealthCheck:
     """CrowdSec hands OpenSSH's sshd-session lines to its sshd parser."""
     name = "crowdsec-sshd"
-    if not parser.parent.parent.is_dir():
-        return HealthCheck(name, "skip", f"CrowdSec is not installed ({parser.parent.parent} "
-                                         f"is missing)")
+    if not _cscli_installed():
+        return HealthCheck(name, "skip", "CrowdSec is not installed (--no-crowdsec)")
     if not parser.is_file():
         return HealthCheck(name, "warn",
                            f"{parser} is missing, so CrowdSec's SSH scenarios see no failed "
@@ -125,6 +132,8 @@ def check_crowdsec_firewall(run=_run) -> HealthCheck:
     """CrowdSec's bans are dropped on the input hook (the host's own ports)
     and the forward hook (the ports Docker publishes, DNAT'd to containers)."""
     name = "crowdsec-firewall"
+    if not _cscli_installed():
+        return HealthCheck(name, "skip", "CrowdSec is not installed (--no-crowdsec)")
     if os.geteuid() != 0:
         return HealthCheck(name, "skip", "needs root to read nftables "
                                          "(run `sudo boxmunge-server health`)")
@@ -152,8 +161,11 @@ def check_crowdsec_firewall(run=_run) -> HealthCheck:
     return HealthCheck(name, "ok", "CrowdSec's bans are dropped on the input and forward hooks")
 
 
-def check_swap(swaps: Path = PROC_SWAPS) -> HealthCheck:
-    """Swap is on (/proc/swaps lists a device or file after its header)."""
+def check_swap(paths: BoxPaths, swaps: Path = PROC_SWAPS) -> HealthCheck:
+    """Swap is on (/proc/swaps lists a device or file after its header),
+    unless boxmunge.yml leaves swap to the operator."""
+    if not load_config(paths, reads=("swap",))["swap"]["managed"]:
+        return HealthCheck("swap", "skip", "not managed (swap: {managed: false} in boxmunge.yml)")
     try:
         lines = swaps.read_text().splitlines()[1:]
     except FileNotFoundError:

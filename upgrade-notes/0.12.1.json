@@ -3,16 +3,40 @@
  "no_project_action": false,
  "entries": [
   {
+   "id": "0.12.1-check-bans-before-upgrade",
+   "scope": "box",
+   "when": "before",
+   "kind": "recommended",
+   "title": "CrowdSec's bans may start reaching the firewall: check your own address first",
+   "change": "The upgrade makes sure CrowdSec's firewall bouncer is registered and pulling. On a box where it was not, CrowdSec's existing decisions take effect in the firewall the moment it starts, including any against an address you connect from. Before upgrading, as the supervisor user, run 'sudo cscli decisions list' and remove any decision for your own addresses ('sudo cscli decisions delete --ip <address>'), and add those addresses to crowdsec.allowlist in boxmunge.yml so this box never bans them for what it detects (see 'CrowdSec settings' in OPERATIONS.md).",
+   "verify": "'sudo cscli decisions list' shows no decision for an address you use, and boxmunge.yml's crowdsec.allowlist names your own addresses.",
+   "files": [],
+   "superseded_by": null,
+   "refs": ["#333"]
+  },
+  {
+   "id": "0.12.1-swap-file",
+   "scope": "box",
+   "when": "before",
+   "kind": "recommended",
+   "title": "A box without swap gets /swapfile, unless boxmunge.yml says swap: {managed: false}",
+   "change": "On a box with no swap, install and upgrade make a root-only /swapfile: half the memory, 1 to 4 GiB, at most a tenth of the root filesystem's free space, with vm.swappiness 10. Existing swap (the provider's, zram) is left alone. It needs ext4 or xfs and room for at least 512 MiB; otherwise the step is reported incomplete. To leave swap to yourself, set 'swap: {managed: false}' in boxmunge.yml before upgrading. With swap on, a service's limits.memory caps only its RAM: Docker lets it use as much swap again unless its compose.yml sets memswap_limit to the same value.",
+   "verify": "'swapon --show' lists swap (or boxmunge.yml says swap: {managed: false}), and 'sudo boxmunge-server health' shows swap ok or skip.",
+   "files": [],
+   "superseded_by": null,
+   "refs": ["#333"]
+  },
+  {
    "id": "0.12.1-host-defences-verified",
    "scope": "box",
    "when": "after",
    "kind": "fact",
-   "title": "Install and upgrade check fail2ban, CrowdSec's firewall bouncer and swap",
-   "change": "Every install and upgrade now sets up and checks the host defences. fail2ban's sshd jail reads the systemd journal (jail.d/boxmunge-sshd.local) and must be running. If CrowdSec does not hold crowdsec-firewall-bouncer's API key, the bouncer is registered as boxmunge-firewall-bouncer, its key written root-only, and it must pull CrowdSec's decisions. CrowdSec's MemoryMax is 15% of the host's memory (256 MiB to 1 GiB), and the bouncer is capped at 128M. A box without swap gets /swapfile: half its memory, 1 to 4 GiB, at most a tenth of the free disk, with vm.swappiness 10; existing swap is left alone. A step that does not take is named at the end of the upgrade. New health checks: fail2ban, crowdsec-bouncer and swap; crowdsec also warns when systemd has restarted it.",
-   "verify": "As the supervisor user: 'sudo fail2ban-client status sshd' lists 'Journal matches', 'sudo cscli bouncers list' shows a bouncer with a recent last pull, 'swapon --show' lists swap, and 'sudo boxmunge-server health' shows fail2ban, crowdsec-bouncer and swap ok.",
+   "title": "Install and upgrade check fail2ban, CrowdSec's firewall bouncer and CrowdSec's memory bound",
+   "change": "Every install and upgrade now sets up and checks the host defences. fail2ban's sshd jail reads the systemd journal (jail.d/boxmunge-sshd.local) and must be running; a jail you turned off stays off. If CrowdSec's local API refuses the firewall bouncer's key, a new bouncer is registered, its key written root-only, and the old registration removed once it pulls; the bouncer must pull CrowdSec's decisions. CrowdSec's MemoryMax is 15% of the host's memory (256 MiB to 1 GiB) and the bouncer's 128M, both with no swap allowance. A step that does not take is named at the end of the upgrade. New health checks: fail2ban, crowdsec-bouncer and swap; crowdsec also warns when systemd has restarted it.",
+   "verify": "As the supervisor user: 'sudo fail2ban-client status sshd' lists 'Journal matches', 'sudo cscli bouncers list' shows a bouncer with a recent last pull, and 'sudo boxmunge-server health' shows fail2ban and crowdsec-bouncer ok.",
    "files": [],
    "superseded_by": null,
-   "refs": []
+   "refs": ["#333"]
   },
   {
    "id": "0.12.1-crowdsec-forward-hook-and-sshd-session",

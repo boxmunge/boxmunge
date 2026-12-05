@@ -479,14 +479,16 @@ boxmunge hardens the VPS as part of installation:
   open whatever Caddy put there (a FIFO, `/dev/zero`, a link to a root-only file). Caddy
   logs no request or response headers or TLS details and cuts every client-set field to a fixed length, so no
   request makes a line long enough to stop CrowdSec's tail. Its
-  unit runs with `MemoryMax` at 15% of the host's memory (256 MiB to 1 GiB), `TasksMax=256` and
+  unit runs with `MemoryMax` at 15% of the host's memory (256 MiB to 1 GiB), no swap allowance
+  (`MemorySwapMax=0`), `TasksMax=256` and
   `Restart=on-failure` (`crowdsec.service.d/boxmunge-limits.conf`), so a flood can neither
   exhaust the host's memory nor switch detection off for good; `health` (`crowdsec`) warns when
   systemd has had to restart it. Its bans reach the firewall through
-  `crowdsec-firewall-bouncer`: every install and upgrade registers the bouncer's key if CrowdSec
-  does not hold it, bounds the bouncer (`MemoryMax=128M`, `Restart=on-failure`) and checks it pulls
-  CrowdSec's decisions; `health` (`crowdsec-bouncer`) warns when it is not active or not registered.
-  The bans are dropped on both the input hook and the forward hook (boxmunge's nftables tables
+  `crowdsec-firewall-bouncer`: every install and upgrade asks CrowdSec's local API whether the
+  bouncer's key is accepted and registers a new one only if it is not (the old registration goes
+  once the new key pulls), bounds the bouncer (`MemoryMax=128M`, `MemorySwapMax=0`,
+  `Restart=on-failure`) and checks it pulls CrowdSec's decisions; `health` (`crowdsec-bouncer`)
+  warns when it is not active or not registered. The bans are dropped on both the input hook and the forward hook (boxmunge's nftables tables
   `crowdsec` and `crowdsec6`; the bouncer only fills their sets), so they also cover the ports
   Docker publishes, Caddy's 80 and 443, which Docker forwards to the container rather than
   delivering to the host; `health` (`crowdsec-firewall`) warns when either hook drops nothing.
@@ -495,9 +497,12 @@ boxmunge hardens the VPS as part of installation:
   is missing
 - **fail2ban** — bans addresses that repeatedly fail SSH logins. Its sshd jail reads the systemd
   journal (`jail.d/boxmunge-sshd.local`; a box without rsyslog has no `auth.log`), and every install
-  and upgrade checks the jail runs; `health` (`fail2ban`) warns when it does not
+  and upgrade checks the jail runs (a jail the operator turned off stays off); `health`
+  (`fail2ban`) warns when it does not
 - **Swap** — a swap file (`/swapfile`, root-only) when the host has none, so memory pressure pages
-  out instead of killing a process; `health` (`swap`) warns when no swap is on
+  out instead of killing a process; `swap: {managed: false}` in `boxmunge.yml` leaves swap to the
+  operator. With swap on, a project's `limits.memory` caps RAM only unless its compose.yml sets
+  `memswap_limit` to match; `health` (`swap`) warns when no swap is on
 - **Kernel hardening** — sysctl overrides (SYN cookies, ASLR, restricted BPF, etc.)
 - **AIDE** — file integrity monitoring on the control plane
 - **Auditd** — kernel audit logging for privilege escalation and sensitive file changes

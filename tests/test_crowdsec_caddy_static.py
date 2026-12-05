@@ -137,9 +137,9 @@ def test_crowdsec_policy_step_is_gated_on_cscli_runs_after_acquis_and_uses_the_r
     """The policy step replaces files crowdsec-acquis.sh installs and must not run
     on a box without CrowdSec (--no-crowdsec), where install.sh would fail."""
     install = (REPO / "install.sh").read_text()
-    gate = install.index("if command -v cscli >/dev/null 2>&1; then\n    BOXMUNGE_ROOT=")
+    gate = install.index("if command -v cscli >/dev/null 2>&1; then\n")
     branch = install[gate:install.index("\nfi\n", gate)]
-    acquis, call = branch.index("crowdsec-acquis.sh"), branch.index("\n    apply_crowdsec_policy")
+    acquis, call = branch.index("crowdsec-acquis.sh"), branch.index("\n        apply_crowdsec_policy")
     assert acquis < call < branch.index("\nelse\n")
     assert install.count("apply_crowdsec_policy\n") == 1       # the call, inside the gate
     body = install[install.index("apply_crowdsec_policy() {"):gate]

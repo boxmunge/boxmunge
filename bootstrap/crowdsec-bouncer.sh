@@ -5,63 +5,69 @@
 # restarted CrowdSec; idempotent.
 #
 # CrowdSec only decides; crowdsec-firewall-bouncer puts its bans into the
-# firewall, and only with an API key CrowdSec has registered. The package
-# registers one when it is configured after CrowdSec, and otherwise leaves the
-# key pending and its unit unable to start. So: the key the bouncer reads must
-# be registered (if not, one is registered and written, root-only), the bouncer
-# is bounded and restarted, and it must pull decisions from CrowdSec after
-# that restart. Anything short of that exits non-zero.
-#
-# Where the bans apply: Debian 13's bouncer (0.0.25) hooks its own nftables
-# chain on input only. Docker forwards the ports it publishes (Caddy's 80 and
-# 443) to containers after DNAT, so that traffic takes the forward hook and a
-# banned address still reached every site. So the bouncer only fills its sets
-# (set-only), and boxmunge's tables (RULES), loaded before each start, drop
-# what is in them on both hooks; a ban on a TEST-NET address must then reach
-# the set those rules match. An nftables drop is final whatever Docker's and
-# UFW's own chains accept, and their rule reloads leave these tables alone.
+# firewall, and only with an API key CrowdSec accepts. The package registers
+# one when it is configured after CrowdSec, and otherwise leaves the key
+# pending and its unit unable to start. So: CrowdSec's local API is asked
+# whether the key the bouncer reads is valid. If it is not, a new bouncer is
+# registered and its key written, root-only; the old registration is removed
+# only once the bouncer pulls with the new one. The bouncer is bounded,
+# restarted when anything changed, and must have pulled decisions recently.
+# Anything short of that exits non-zero.
 set -euo pipefail
 
 UNIT=crowdsec-firewall-bouncer
 CONFIG=/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
-# Debian's package keeps its key here, read over CONFIG; CrowdSec's own
-# packages write it into CONFIG.
+# Debian's package keeps its settings here, read over CONFIG; CrowdSec's own
+# packages write them into CONFIG.
 LOCAL="${CONFIG}.local"
 PENDING=/var/lib/crowdsec/pending-registration
-NAME=boxmunge-firewall-bouncer
+PREFIX=boxmunge-firewall-bouncer
 DROPIN=/etc/systemd/system/${UNIT}.service.d/boxmunge-limits.conf
-NFT_DROPIN=/etc/systemd/system/${UNIT}.service.d/boxmunge-nftables.conf
-RULES=/etc/crowdsec/bouncers/boxmunge-nftables.nft
-# boxmunge's keys in LOCAL sit between these lines.
-BLOCK_BEGIN="# BEGIN boxmunge nftables hooks"
-BLOCK_END="# END boxmunge nftables hooks"
-PROBE_IP=192.0.2.1
 VERIFY_SECONDS=60
+# Without a restart, a pull this recent shows the bouncer pulling (it pulls
+# every 10 seconds by default).
+RECENT_SECONDS=30
+# The name of the registration boxmunge last wrote a key for. While its key is
+# configured, the check waits for that registration to pull, and then the
+# older ones go, even when the run that registered it failed its check.
+NAME_FILE="${CONFIG}.boxmunge-name"
+REGISTERED=""
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
 bouncers() { cscli bouncers list -o json; }
 
-# The api_key the bouncer reads: LOCAL's if it sets one, else CONFIG's.
-configured_key() {
-    local file key
+# setting <name>: the bouncer's value for it, LOCAL's if it sets one.
+setting() {
+    local file value
     for file in "${LOCAL}" "${CONFIG}"; do
         [[ -f "${file}" ]] || continue
-        key="$(sed -n 's/^api_key:[[:space:]]*//p' "${file}" | tail -n 1)"
-        if [[ -n "${key}" ]]; then
-            printf '%s' "${key}"
+        value="$(sed -n "s/^$1:[[:space:]]*//p" "${file}" | tail -n 1)"
+        if [[ -n "${value}" ]]; then
+            printf '%s' "${value}"
             return 0
         fi
     done
 }
 
-# Whether CrowdSec holds key $1, unrevoked. It stores a key's SHA-512.
-key_registered() {
-    [[ -n "$1" ]] || return 1
-    local hash
-    hash="$(printf '%s' "$1" | sha512sum | cut -d ' ' -f 1)"
-    bouncers | jq -e --arg h "${hash}" \
-        '[.[]? | select(.api_key == $h and (.revoked | not))] | length > 0' >/dev/null
+# Whether CrowdSec's local API (at the bouncer's api_url) accepts key $1.
+# Fails when it cannot tell: an unreachable API is no reason to re-register.
+# The key goes to curl on stdin, never in its arguments.
+key_valid() {
+    local url code
+    url="$(setting api_url)"
+    [[ -n "${url}" ]] || fail "${CONFIG} sets no api_url"
+    code="$(printf 'header = "X-Api-Key: %s"\nuser-agent = "boxmunge-install"\n' "$1" \
+        | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --max-redirs 0 --noproxy '*' -K - \
+            "${url%/}/v1/decisions?ip=192.0.2.1")" \
+        || fail "cannot reach CrowdSec's local API at ${url} to check ${UNIT}'s key
+       (is crowdsec running? 'sudo systemctl status crowdsec')"
+    case "${code}" in
+        200) return 0 ;;
+        403) return 1 ;;
+        *) fail "CrowdSec's local API at ${url} answered HTTP ${code} when asked about
+       ${UNIT}'s key; 'sudo journalctl -u crowdsec' says why" ;;
+    esac
 }
 
 # Writes key $1 into the file the bouncer reads it from, root-only.
@@ -73,161 +79,77 @@ write_key() {
     mv -f "${file}.tmp" "${file}"
 }
 
+# Registers a bouncer under a new name and writes its key; the old
+# registration stays until the bouncer pulls with the new key.
 register() {
-    echo "  Registering ${UNIT} with CrowdSec (its API key is not registered)"
-    if bouncers | jq -e --arg n "${NAME}" '[.[]? | select(.name == $n)] | length > 0' >/dev/null; then
-        cscli bouncers delete "${NAME}" >/dev/null
+    local name key
+    name="${PREFIX}-$(date +%Y%m%d%H%M%S)"
+    echo "  Registering ${UNIT} with CrowdSec as ${name} (its API key is not accepted)"
+    key="$(cscli bouncers add "${name}" -o raw)" || fail "cscli bouncers add ${name} failed"
+    if [[ ! "${key}" =~ ^[A-Za-z0-9+/=_-]+$ ]]; then
+        cscli bouncers delete "${name}" >/dev/null
+        fail "cscli bouncers add ${name} returned no usable API key"
     fi
-    local key
-    key="$(cscli bouncers add "${NAME}" -o raw)"
-    [[ "${key}" =~ ^[[:alnum:]]+$ ]] || fail "cscli bouncers add ${NAME} returned no API key"
     write_key "${key}"
+    install -m 644 -o root -g root /dev/null "${NAME_FILE}"
+    printf '%s\n' "${name}" > "${NAME_FILE}"
     # The package's registration, left for a CrowdSec configured later: this
     # key replaces it, and while it is listed the unit will not start.
     if [[ -f "${PENDING}" ]]; then
         sed -i "/^${UNIT} /d" "${PENDING}"
         [[ -s "${PENDING}" ]] || rm -f "${PENDING}"
     fi
+    REGISTERED="${name}"
+}
+
+# Once the bouncer pulls with the new key: the registrations it replaces.
+# Ours by prefix, and the package's (named in CONFIG.id, which purging the
+# package reads to unregister it).
+retire_old() {
+    local old
+    if [[ -f "${CONFIG}.id" ]]; then
+        old="$(cat "${CONFIG}.id")"
+        printf '%s\n' "$1" > "${CONFIG}.id"
+        if [[ -n "${old}" && "${old}" != "$1" ]] \
+                && bouncers | jq -e --arg n "${old}" '[.[]? | select(.name == $n)] | length > 0' >/dev/null; then
+            cscli bouncers delete "${old}" >/dev/null
+        fi
+    fi
+    bouncers | jq -r --arg keep "$1" --arg p "${PREFIX}" \
+        '.[]? | select(.name != $keep and (.name | startswith($p))) | .name' \
+        | while read -r old; do cscli bouncers delete "${old}" >/dev/null; done
 }
 
 # The bouncer holds every decision in memory; Restart brings it back if the
-# bound kills it.
+# bound kills it, and with no swap allowance the bound is what it uses.
+# Echoes "changed" when the drop-in was rewritten.
 write_limits() {
     install -d -m 755 "$(dirname "${DROPIN}")"
     cat > "${DROPIN}.tmp" <<'UNIT'
 # Managed by boxmunge (bootstrap/crowdsec-bouncer.sh); rewritten on upgrade.
 [Service]
 MemoryMax=128M
+MemorySwapMax=0
 Environment=GOMEMLIMIT=100MiB
 Restart=on-failure
 RestartSec=5s
 UNIT
     chmod 644 "${DROPIN}.tmp"
+    if cmp -s "${DROPIN}.tmp" "${DROPIN}"; then
+        rm -f "${DROPIN}.tmp"
+        return 0
+    fi
     mv -f "${DROPIN}.tmp" "${DROPIN}"
     systemctl daemon-reload
+    echo changed
 }
 
-# The tables the bouncer fills. Replaced whole, in one transaction (`table`
-# first so the delete never fails), at every start: the bouncer pulls every
-# active decision when it starts.
-write_rules() {
-    local family table set addr
-    {
-        echo "# Managed by boxmunge (bootstrap/crowdsec-bouncer.sh); rewritten on upgrade."
-        for family in ip ip6; do
-            table=crowdsec set=crowdsec-blacklists addr=ipv4_addr
-            if [[ "${family}" == ip6 ]]; then
-                table=crowdsec6 set=crowdsec6-blacklists addr=ipv6_addr
-            fi
-            cat <<NFT
-table ${family} ${table}
-delete table ${family} ${table}
-table ${family} ${table} {
-    set ${set} {
-        type ${addr}
-        flags timeout
-    }
-    chain ${table}-input {
-        type filter hook input priority filter; policy accept;
-        ${family} saddr @${set} counter drop
-    }
-    chain ${table}-forward {
-        type filter hook forward priority filter; policy accept;
-        ${family} saddr @${set} counter drop
-    }
-}
-NFT
-        done
-    } > "${RULES}.tmp"
-    chmod 644 "${RULES}.tmp"
-    mv -f "${RULES}.tmp" "${RULES}"
-}
-
-# The bouncer fills those tables' sets and makes no chain of its own. The block
-# is boxmunge's; the package's `mode` line goes (the block sets it) and the rest
-# of LOCAL (the key, an operator's api_url) stays.
-write_bouncer_config() {
-    local rest
-    [[ -f "${LOCAL}" ]] || install -m 600 -o root -g root /dev/null "${LOCAL}"
-    rest="$(sed "/^${BLOCK_BEGIN}\$/,/^${BLOCK_END}\$/d; /^mode:/d" "${LOCAL}")"
-    if grep -qE '^(nftables|blacklists_ipv4|blacklists_ipv6):' <<<"${rest}"; then
-        fail "${LOCAL} sets nftables or blacklists_ipv4/6 itself, which boxmunge
-       manages there (between '${BLOCK_BEGIN}' and '${BLOCK_END}').
-       Remove those keys and run the installer again."
-    fi
-    install -m 600 -o root -g root /dev/null "${LOCAL}.tmp"
-    {
-        if [[ -n "${rest}" ]]; then printf '%s\n' "${rest}"; fi
-        cat <<YAML
-${BLOCK_BEGIN}
-# Managed by boxmunge (bootstrap/crowdsec-bouncer.sh); rewritten on upgrade.
-# The tables and their chains are ${RULES}'s.
-mode: nftables
-blacklists_ipv4: crowdsec-blacklists
-blacklists_ipv6: crowdsec6-blacklists
-nftables:
-  ipv4:
-    enabled: true
-    set-only: true
-    table: crowdsec
-  ipv6:
-    enabled: true
-    set-only: true
-    table: crowdsec6
-${BLOCK_END}
-YAML
-    } > "${LOCAL}.tmp"
-    mv -f "${LOCAL}.tmp" "${LOCAL}"
-}
-
-write_nft_dropin() {
-    install -d -m 755 "$(dirname "${NFT_DROPIN}")"
-    cat > "${NFT_DROPIN}.tmp" <<UNIT
-# Managed by boxmunge (bootstrap/crowdsec-bouncer.sh); rewritten on upgrade.
-# The tables the bouncer fills, hooked on input and forward.
-[Service]
-ExecStartPre=/usr/sbin/nft -f ${RULES}
-UNIT
-    chmod 644 "${NFT_DROPIN}.tmp"
-    mv -f "${NFT_DROPIN}.tmp" "${NFT_DROPIN}"
-}
-
-# Whether nftables table $2 (family $1) drops the sources in set $3 on both
-# the input hook and the forward hook (-t: without the set's elements).
-hooks_drop() {
-    nft -j -t list table "$1" "$2" 2>/dev/null | jq -e --arg set "@$3" '
-        [.nftables[] | .chain? // empty] as $chains
-        | [.nftables[] | .rule? // empty
-           | select(any(.expr[]; .match?.right == $set) and any(.expr[]; has("drop")))
-           | .chain] as $dropping
-        | all("input", "forward"; . as $hook
-            | any($chains[]; .hook == $hook and (.name as $n | any($dropping[]; . == $n))))' \
-        >/dev/null
-}
-
-# Whether a ban CrowdSec decides reaches the set those chains match: one on a
-# TEST-NET address, deleted again.
-ban_reaches_set() {
-    cscli --error decisions add --ip "${PROBE_IP}" --duration 2m \
-        --reason "boxmunge install check" >/dev/null \
-        || fail "cscli decisions add failed: CrowdSec's API did not take a ban"
-    local deadline=$((SECONDS + VERIFY_SECONDS)) found=0
-    while (( SECONDS < deadline )); do
-        if nft get element ip crowdsec crowdsec-blacklists "{ ${PROBE_IP} }" >/dev/null 2>&1; then
-            found=1
-            break
-        fi
-        sleep 2
-    done
-    cscli --error decisions delete --ip "${PROBE_IP}" >/dev/null \
-        || fail "cscli decisions delete --ip ${PROBE_IP} failed: delete that check's ban by hand"
-    [[ "${found}" == 1 ]]
-}
-
-# Whether a firewall bouncer pulled decisions after epoch second $1. A pull
-# sets the bouncer's type (from its User-Agent) and last_pull.
+# Whether a firewall bouncer pulled decisions after epoch second $1: the
+# registration named $2, or any when boxmunge has not registered one (the
+# package's). A pull sets the bouncer's type (from its User-Agent) and last_pull.
 pulled_since() {
-    bouncers | jq -e --argjson t "$1" '[.[]? | select((.revoked | not)
+    bouncers | jq -e --argjson t "$1" --arg n "$2" '[.[]? | select((.revoked | not)
+        and ($n == "" or .name == $n)
         and ((.type // "") | startswith("crowdsec-firewall-bouncer"))
         and ((try (.last_pull | sub("\\.[0-9]+"; "") | fromdateiso8601) catch 0) > $t))]
         | length > 0' >/dev/null
@@ -235,47 +157,37 @@ pulled_since() {
 
 [[ -f "${CONFIG}" ]] || fail "${CONFIG} is missing: run 'sudo apt-get install --reinstall ${UNIT}', then the installer again"
 
-# The package depends on nftables or iptables; boxmunge's tables need nft.
-if [[ ! -x /usr/sbin/nft ]]; then
-    echo "  Installing nftables (boxmunge's tables for CrowdSec's bans are loaded with nft)"
-    apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nftables
-fi
-
-write_bouncer_config
-if key_registered "$(configured_key)"; then
-    echo "  ${UNIT}'s API key is registered with CrowdSec"
+current=""
+if key_valid "$(setting api_key)"; then
+    echo "  CrowdSec accepts ${UNIT}'s API key"
+    if [[ -f "${NAME_FILE}" ]]; then
+        current="$(cat "${NAME_FILE}")"
+    fi
 else
     register
+    current="${REGISTERED}"
 fi
-write_rules
-write_nft_dropin
-write_limits
+limits="$(write_limits)"
 
-started="$(date +%s)"
 systemctl enable --quiet "${UNIT}"
-systemctl restart "${UNIT}"
+if [[ -n "${REGISTERED}" || -n "${limits}" ]] || ! systemctl is-active --quiet "${UNIT}"; then
+    started="$(date +%s)"
+    systemctl restart "${UNIT}"
+else
+    started=$(($(date +%s) - RECENT_SECONDS))
+fi
 deadline=$((SECONDS + VERIFY_SECONDS))
-until systemctl is-active --quiet "${UNIT}" && pulled_since "${started}"; do
+until systemctl is-active --quiet "${UNIT}" && pulled_since "${started}" "${current}"; do
     if (( SECONDS >= deadline )); then
-        fail "${UNIT} has not pulled CrowdSec's decisions within ${VERIFY_SECONDS}s of a
-       restart, so CrowdSec's bans do not reach the firewall.
+        fail "${UNIT} has not pulled CrowdSec's decisions${current:+ as ${current}} within ${VERIFY_SECONDS}s,
+       so CrowdSec's bans do not reach the firewall.
        'sudo systemctl status ${UNIT}', /var/log/crowdsec-firewall-bouncer.log and
        'sudo cscli bouncers list' show why; fix it and run the installer again."
     fi
     sleep 2
 done
-echo "  ${UNIT} is active and pulls CrowdSec's decisions"
-
-if ! hooks_drop ip crowdsec crowdsec-blacklists || ! hooks_drop ip6 crowdsec6 crowdsec6-blacklists; then
-    fail "nftables tables crowdsec and crowdsec6 do not drop CrowdSec's bans on both the
-       input and the forward hook, so a banned address still reaches the host or the
-       ports Docker publishes. ${NFT_DROPIN} loads ${RULES} before ${UNIT}
-       starts; 'sudo nft list table ip crowdsec' shows what is loaded. Fix it and run
-       the installer again."
+# The registration that pulled holds the configured key; the older ones go.
+if [[ -n "${current}" ]]; then
+    retire_old "${current}"
 fi
-ban_reaches_set || fail "a ban on ${PROBE_IP} did not reach nftables set ip crowdsec
-       crowdsec-blacklists within ${VERIFY_SECONDS}s, so ${UNIT} fills some other set.
-       ${LOCAL} (between '${BLOCK_BEGIN}' and '${BLOCK_END}') and
-       /var/log/crowdsec-firewall-bouncer.log show why; fix it and run the installer again."
-echo "  CrowdSec's bans are dropped on the input and forward hooks (the host's own ports and those Docker publishes)"
+echo "  ${UNIT} is active and pulls CrowdSec's decisions"

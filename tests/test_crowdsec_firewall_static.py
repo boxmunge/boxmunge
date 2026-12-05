@@ -1,8 +1,8 @@
 """Where CrowdSec's bans apply, and what its SSH scenarios read.
 
-Static checks on bootstrap/crowdsec-bouncer.sh's nftables tables and bouncer
+Static checks on bootstrap/crowdsec-firewall.sh's nftables tables and bouncer
 config and on crowdsec-acquis.sh's sshd-session parser, with the helpers run
-in bash. The runs on Debian 13 are in tests/integration/test_bootstrap_trixie.py
+in bash. The runs on Debian 13 are in tests/integration/test_host_defences_trixie.py
 (bans on a DNAT'd port) and tests/integration/test_crowdsec_caddy_trixie.py.
 """
 from __future__ import annotations
@@ -15,10 +15,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.test_host_defences_static import _bash_helper, _function, _unit
+from tests.test_host_defences_static import _function, _unit
 
 REPO = Path(__file__).resolve().parents[1]
-BOUNCER = (REPO / "bootstrap" / "crowdsec-bouncer.sh").read_text()
+FIREWALL = (REPO / "bootstrap" / "crowdsec-firewall.sh").read_text()
 ACQUIS = (REPO / "bootstrap" / "crowdsec-acquis.sh").read_text()
 
 
@@ -32,16 +32,20 @@ def _assignments(script: str, *names: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _bash(body: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", 'fail() { echo "ERROR: $*" >&2; exit 1; }\n' + body],
+                          capture_output=True, text=True, timeout=30, check=False)
+
+
 # --- the ban tables -------------------------------------------------------------
 
 def _rules(tmp_path: Path) -> str:
     # The function ends at the `}` a blank line follows: its heredoc closes
     # nftables blocks at the start of a line too.
-    found = re.search(r"^write_rules\(\) {\n.*?^}\n(?=\n)", BOUNCER, re.M | re.S)
+    found = re.search(r"^write_rules\(\) {\n.*?^}\n(?=\n)", FIREWALL, re.M | re.S)
     assert found
-    body = f"RULES={tmp_path}/rules.nft\n" + found.group(0) + "write_rules"
-    result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, timeout=30,
-                            check=False)
+    result = _bash(f"RULES={tmp_path}/rules.nft\n" + _function(FIREWALL, "install_if_changed")
+                   + found.group(0) + "write_rules")
     assert result.returncode == 0, result.stderr
     return (tmp_path / "rules.nft").read_text()
 
@@ -62,16 +66,34 @@ def test_ban_tables_drop_on_input_and_forward_hooks(tmp_path) -> None:
 
 
 def test_ban_tables_load_before_each_bouncer_start() -> None:
-    service = _unit(BOUNCER, "\"${NFT_DROPIN}.tmp\" <<UNIT", "UNIT")
+    service = _unit(FIREWALL, "\"${NFT_DROPIN}.tmp\" <<UNIT", "UNIT")
     assert service["ExecStartPre"] == "/usr/sbin/nft -f ${RULES}"
-    assert "NFT_DROPIN=/etc/systemd/system/${UNIT}.service.d/boxmunge-nftables.conf" in BOUNCER
-    main = BOUNCER[BOUNCER.index('[[ -f "${CONFIG}" ]] ||'):]
-    restart = main.index('systemctl restart "${UNIT}"')
-    for step in ("write_bouncer_config\n", "write_rules\n", "write_nft_dropin\n",
-                 "write_limits\n"):
+    assert "NFT_DROPIN=/etc/systemd/system/${UNIT}.service.d/boxmunge-nftables.conf" in FIREWALL
+    assert "systemctl daemon-reload" in _function(FIREWALL, "write_nft_dropin")
+
+
+def test_bouncer_restarts_when_anything_changed_or_the_tables_are_gone() -> None:
+    main = FIREWALL[FIREWALL.index('[[ -f "${CONFIG}" ]] ||'):]
+    restart = main.index('    systemctl restart "${UNIT}"')
+    for step in ('config="$(write_bouncer_config)"', 'rules="$(write_rules)"',
+                 'nft_dropin="$(write_nft_dropin)"'):
         assert main.index(step) < restart, step
-    # write_limits reloads systemd, after both drop-ins are written.
-    assert main.index("write_nft_dropin\n") < main.index("write_limits\n")
+    assert 'if [[ -n "${config}${rules}${nft_dropin}" ]] || ! both_hooks_drop; then' in main
+
+
+@pytest.mark.parametrize(("before", "after", "out"), [
+    (None, "new", "changed\n"),
+    ("same", "same", ""),
+    ("old", "new", "changed\n"),
+])
+def test_files_are_replaced_only_when_they_change(tmp_path, before, after, out) -> None:
+    target = tmp_path / "f"
+    if before is not None:
+        target.write_text(before)
+    (tmp_path / "f.tmp").write_text(after)
+    result = _bash(_function(FIREWALL, "install_if_changed") + f"install_if_changed {target}")
+    assert result.returncode == 0 and result.stdout == out
+    assert target.read_text() == after and not (tmp_path / "f.tmp").exists()
 
 
 # --- the bouncer's config -----------------------------------------------------------
@@ -80,17 +102,20 @@ def _local(tmp_path: Path, text: str, runs: int = 1) -> subprocess.CompletedProc
     local = tmp_path / "bouncer.yaml.local"
     local.write_text(text)
     # install(1) as the script calls it, without the chown a test cannot do.
-    prelude = (_assignments(BOUNCER, "BLOCK_BEGIN", "BLOCK_END") + f"LOCAL={local}\n"
-               'install() { : > "${@: -1}"; chmod 600 "${@: -1}"; }\n')
+    prelude = (_assignments(FIREWALL, "BLOCK_BEGIN", "BLOCK_END") + f"LOCAL={local}\n"
+               'install() { : > "${@: -1}"; chmod 600 "${@: -1}"; }\n'
+               + _function(FIREWALL, "install_if_changed"))
     for _ in range(runs):
-        result = _bash_helper(BOUNCER, "write_bouncer_config", prelude=prelude)
+        result = _bash(prelude + _function(FIREWALL, "write_bouncer_config")
+                       + "write_bouncer_config")
     return result
 
 
 def test_bouncer_only_fills_the_sets_of_the_ban_tables(tmp_path) -> None:
     debian = "mode: nftables\napi_key: 0123abcd\n"       # what the package's postinst writes
-    result = _local(tmp_path, debian, runs=2)
-    assert result.returncode == 0, result.stderr
+    assert _local(tmp_path, debian).stdout == "changed\n"
+    result = _local(tmp_path, (tmp_path / "bouncer.yaml.local").read_text())
+    assert result.returncode == 0 and result.stdout == "", result.stderr   # stable
     text = (tmp_path / "bouncer.yaml.local").read_text()
     assert text.count("BEGIN boxmunge nftables hooks") == 1     # rewritten, not appended
     assert text.count("mode:") == 1
@@ -135,21 +160,16 @@ def _ruleset(*hooks: str, set_ref: str = "@crowdsec-blacklists") -> dict:
 ])
 def test_install_requires_drops_on_both_hooks(tmp_path, ruleset, rc) -> None:
     (tmp_path / "table.json").write_text(json.dumps(ruleset))
-    body = (f"set -o pipefail\nnft() {{ cat {tmp_path}/table.json; }}\n"
-            + _function(BOUNCER, "hooks_drop") + "hooks_drop ip crowdsec crowdsec-blacklists")
-    result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, timeout=30,
-                            check=False)
+    result = _bash(f"set -o pipefail\nnft() {{ cat {tmp_path}/table.json; }}\n"
+                   + _function(FIREWALL, "hooks_drop") + "hooks_drop ip crowdsec crowdsec-blacklists")
     assert result.returncode == rc, result.stderr
 
 
-def test_install_checks_a_ban_reaches_the_tables_after_the_pull() -> None:
-    main = BOUNCER[BOUNCER.index("deadline=$((SECONDS + VERIFY_SECONDS))\nuntil"):]
-    pulled = main.index("pulls CrowdSec's decisions\"")
-    assert pulled < main.index("hooks_drop ip crowdsec crowdsec-blacklists")
-    assert pulled < main.index("hooks_drop ip6 crowdsec6 crowdsec6-blacklists")
-    assert pulled < main.index("ban_reaches_set || fail")
-    probe = _function(BOUNCER, "ban_reaches_set")
-    assert "PROBE_IP=192.0.2.1\n" in BOUNCER                  # TEST-NET-1
+def test_install_checks_both_hooks_then_that_a_ban_reaches_the_set() -> None:
+    main = FIREWALL[FIREWALL.index('    systemctl restart "${UNIT}"'):]
+    assert main.index("both_hooks_drop || fail") < main.index("ban_reaches_set || fail")
+    probe = _function(FIREWALL, "ban_reaches_set")
+    assert "PROBE_IP=192.0.2.1\n" in FIREWALL                  # TEST-NET-1
     assert 'nft get element ip crowdsec crowdsec-blacklists "{ ${PROBE_IP} }"' in probe
     assert probe.index("decisions add") < probe.index("decisions delete")
 

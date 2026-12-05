@@ -1441,7 +1441,8 @@ CrowdSec reads the same stream through the Docker API (`/etc/crowdsec/acquis.d/b
 stdout only) with boxmunge's parser (`parsers/s01-parse/boxmunge-caddy-logs.yaml`) into the hub's
 HTTP scenarios, and never opens a log file Caddy could replace. Every install and upgrade rewrites
 those files and CrowdSec's limits drop-in (`MemoryMax` 15% of the host's memory, 256 MiB to
-1 GiB, `GOMEMLIMIT` 80% of it), checks `boxmunge-caddy` belongs to the platform's
+1 GiB, `MemorySwapMax=0` so the bound holds on a box with swap, `GOMEMLIMIT` 80% of it), checks
+`boxmunge-caddy` belongs to the platform's
 `caddy` compose project, restarts CrowdSec, and fails unless CrowdSec tails `boxmunge-caddy` and a
 scanner's Caddy line reaches a scenario. Check it with `cscli metrics` (source
 `docker:boxmunge-caddy`).
@@ -1454,11 +1455,15 @@ reads sshd's journal and an `sshd-session` failed login reaches `crowdsecurity/s
 with `sudo cscli explain --type syslog --log '<a line from journalctl -u ssh>'`.
 
 Then `crowdsec-firewall-bouncer`, which puts CrowdSec's bans into the
-firewall: if the API key it reads (`/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local`
-on Debian's package) is not registered with CrowdSec, the installer registers
-`boxmunge-firewall-bouncer` and writes its key there, root-only; it bounds the bouncer
-(`MemoryMax=128M`, `Restart=on-failure`), restarts it, and the step is incomplete unless the bouncer
-pulls CrowdSec's decisions within 60 seconds. A healthy registration is never replaced.
+firewall. The installer asks CrowdSec's local API (at the bouncer's `api_url`) whether the key the
+bouncer reads (`/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local` on Debian's package,
+the `.yaml` itself on CrowdSec's own) is accepted. If not, it registers a new bouncer,
+`boxmunge-firewall-bouncer-<date>`, and writes its key there, root-only; the registration it
+replaces is removed only once the bouncer pulls with the new key. It bounds the bouncer
+(`MemoryMax=128M`, `MemorySwapMax=0`, `Restart=on-failure`), restarts it only when something
+changed or it is not running, and the step is incomplete unless the bouncer has pulled CrowdSec's
+decisions within the last 30 seconds (60 after a restart). An accepted key is never replaced, and
+a local API that cannot be reached is an error, not a reason to register.
 Debian's bouncer drops banned addresses on the input hook only, which traffic to the ports Docker
 publishes (Caddy's 80 and 443) never takes: Docker forwards it to the container. So the bouncer
 only fills the sets (a block between `# BEGIN boxmunge nftables hooks` and `# END ...` in the
@@ -1467,8 +1472,9 @@ nftables tables `crowdsec` and `crowdsec6` (`/etc/crowdsec/bouncers/boxmunge-nft
 loaded before each bouncer start) drop them on both the input and the forward hook. The step is
 incomplete unless both hooks drop the sets and a ban on `192.0.2.1` (a documentation address,
 removed again) reaches the set. `sudo nft list chains` shows the four chains. Containers cannot
-reach a banned address either: its replies are dropped on the forward hook. `health` (`caddy`) reports an error for a `boxmunge-caddy` from any other
-compose project.
+reach a banned address either: its replies are dropped on the forward hook. Each CrowdSec step
+that fails is reported as incomplete; under the upgrade shim it warns. `health` (`caddy`) reports
+an error for a `boxmunge-caddy` from any other compose project.
 
 Caddy's container has no writable log path: its root filesystem is read-only and nothing is
 mounted at `/var/log/caddy`. A `caddy.override.conf` or a hand-placed file in `caddy/sites/` that
@@ -2740,11 +2746,11 @@ unless `health` also ran past its budget before the upgrade.
 | `cve-hardening` | under posture `strict` or `paranoid`, a finding will quarantine from 0.12 because a compose-only service lacks `read_only: true` (or the manifest adds `cap_add` / `no_new_privileges: false`); not quarantined now | add `read_only: true` in compose.yml, or declare the service in the manifest; to accept the risk instead, suppress the CVE after review or choose `security.posture: balanced` (KEV-only quarantine); `security <project>` names it |
 | `autofix-queue` | an urgent autofix has waited 2 hours since it was found without starting (the autofix unit does not start, or another operation keeps holding the project), or a queue entry cannot be read | the supervisor user runs `journalctl -u boxmunge-autofix` and `systemctl start boxmunge-autofix.service`; `log --component autofix` says why. The scans have stopped holding the quarantine back |
 | `ufw`, `crowdsec`, `aide`, `auditd`, `sysctl` | a host hardening component is off or misconfigured; `crowdsec` also warns while active when systemd has restarted it after a failure (its memory bound killing it among the causes; the count clears when it is restarted by hand) | `doctor`, then the supervisor user; `journalctl -u crowdsec` |
-| `crowdsec-bouncer` | `crowdsec-firewall-bouncer` is not active, so CrowdSec's bans do not reach the firewall, or (as root) no firewall bouncer registered with CrowdSec has pulled its decisions (warning) | the supervisor user runs `sudo systemctl status crowdsec-firewall-bouncer` and `sudo cscli bouncers list`, then re-runs the installer, which registers it and checks it pulls |
+| `crowdsec-bouncer` | `crowdsec-firewall-bouncer` is not active, so CrowdSec's bans do not reach the firewall, or (as root) no firewall bouncer registered with CrowdSec has pulled its decisions (warning; skipped on a box without CrowdSec) | the supervisor user runs `sudo systemctl status crowdsec-firewall-bouncer` and `sudo cscli bouncers list`, then re-runs the installer, which registers it if CrowdSec refuses its key and checks it pulls |
 | `crowdsec-firewall` | nftables table `crowdsec` or `crowdsec6` is not loaded, or does not drop CrowdSec's bans on both the input and the forward hook, so a banned address can still reach the host or the ports Docker publishes (warning; needs root) | the supervisor user runs `sudo nft list chains` and `sudo systemctl status crowdsec-firewall-bouncer`, then re-runs the installer, which loads the tables and checks a ban reaches them |
 | `crowdsec-sshd` | `/etc/crowdsec/parsers/s01-boxmunge/sshd-session.yaml` is missing, so CrowdSec's SSH scenarios see no failed login (OpenSSH logs them as `sshd-session`) (warning) | the supervisor user re-runs the installer, which writes it and checks a failed login reaches `crowdsecurity/ssh-bf` |
-| `fail2ban` | fail2ban's sshd jail is not running, so nothing bans repeated SSH login failures (warning; needs root) | the supervisor user runs `sudo journalctl -u fail2ban`, then re-runs the installer, which puts the jail on the systemd journal and checks it runs |
-| `swap` | no swap is on (warning) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
+| `fail2ban` | fail2ban's sshd jail is not running, so nothing bans repeated SSH login failures (warning; needs root). A jail you turned off in `jail.local` stays off: the installer says so, and this warns | the supervisor user runs `sudo journalctl -u fail2ban`, then re-runs the installer, which puts the jail on the systemd journal and checks it runs |
+| `swap` | no swap is on (warning; skipped with `swap: {managed: false}`) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
 | `auto-updates` | OS security updates are not being fetched or installed | see [OS security updates](#os-security-updates) |
 | `docker-patching` | Docker is held for manual patching (`host_patching.docker: manual`) and an update is pending; the last window run failed or was rolled back; or an update has been pending for more than 2 nights (the window kept being deferred). The detail also names a newer Engine major when one is available | see [Docker patching](#docker-patching) |
 | `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch) is inactive | the supervisor user runs `systemctl enable --now <timer>` |
@@ -2956,10 +2962,27 @@ provider's, zram) is left as it is, as is a container. Otherwise the installer m
 half the host's memory, between 1 and 4 GiB, and never more than a tenth of the root filesystem's
 free space (with too little free space for 512 MiB it makes none and says so). The file is
 root-only (mode 600), listed in `/etc/fstab`, and `vm.swappiness` is 10
-(`/etc/sysctl.d/90-boxmunge-swap.conf`), so swap is used only under memory pressure. It is made only
-on ext4 or xfs; on another root filesystem (btrfs) the step is incomplete and names a way to add
-swap yourself, after which the next install leaves it alone. `swapon --show` lists it, and `health`
-(`swap`) warns while no swap is on.
+(`/etc/sysctl.d/90-boxmunge-swap.conf`, checked after every sysctl file is applied, so one read
+later that sets it differently is named), so swap is used only under memory pressure. It is made
+only on ext4 or xfs; on another root filesystem (btrfs, zfs) the step is incomplete and names a way
+to add swap yourself, after which the next install leaves it alone. `swapon --show` lists it, and
+`health` (`swap`) warns while no swap is on.
+
+To leave swap to yourself (another filesystem, little disk, or no swap by choice), set this in
+`boxmunge.yml`; the installer and `health` then skip swap. On a fresh install, `--no-swap` on the
+`install.sh` command line (passed on to `bootstrap/init-host.sh`) writes it for you; on an
+installed box `install.sh` ignores its arguments, so edit the file. `server-setup` has no such
+option:
+
+```yaml
+swap:
+  managed: false
+```
+
+With swap on, a project service's `limits.memory` caps its RAM, not its total: Docker lets a
+container with a memory limit and no `memswap_limit` use as much swap again. To keep a service out
+of swap, set `memswap_limit` to the same value as its memory limit in the project's compose.yml.
+CrowdSec and its firewall bouncer have no swap allowance (`MemorySwapMax=0`).
 
 ### OS security updates
 
