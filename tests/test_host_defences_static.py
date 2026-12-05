@@ -22,7 +22,9 @@ GIB = 1024 * 1024  # KiB
 
 
 def _function(script: str, name: str) -> str:
-    return re.search(rf"^{name}\(\) {{\n.*?^}}\n", script, re.M | re.S).group(0)
+    found = re.search(rf"^{name}\(\) {{\n.*?^}}\n", script, re.M | re.S)
+    assert found, name
+    return found.group(0)
 
 
 def _bash_helper(script: str, name: str, *args: str, prelude: str = "") -> subprocess.CompletedProcess:
