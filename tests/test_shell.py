@@ -249,6 +249,17 @@ class TestDispatchCommand:
             ["sudo", "-n", "/opt/boxmunge/bin/boxmunge-upgrade", "repair-deps"]
         )
 
+    @pytest.mark.parametrize("version", ["\u0668\u0668.\u0661.\u0661", "v0.3.5", "0.3", "0.3.5-beta"])
+    @patch("boxmunge.shell.subprocess.run")
+    def test_upgrade_target_must_be_an_ascii_release_name(
+        self, mock_run: MagicMock, version: str, capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A target that is not X.Y.Z or X.Y.Z-rc.N in ASCII digits is refused
+        before sudo, saying what a release name looks like."""
+        assert run_command("upgrade", ["--target", version]) == 2
+        mock_run.assert_not_called()
+        assert "--target takes a release version" in capsys.readouterr().err
+
     @patch("boxmunge.shell.subprocess.run")
     def test_upgrade_target_without_version_errors(self, mock_run: MagicMock) -> None:
         """`upgrade --target` without a version must fail noisily and must NOT

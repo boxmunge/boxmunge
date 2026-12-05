@@ -4,8 +4,9 @@ has its update discovery gone 48 hours without a usable answer, has
 boxmunge.yml turned version checks off, so that it discovers nothing, or
 does it run a pre-release, which auto-update never moves it off?
 
-Reads what auto-update last recorded (boxmunge.blocked_update and
-boxmunge.discovery_freshness). Warns, never errors: a security or break-fix release blocked by a breaking release needs
+Also: is auto-update skipping a release because this box's blocklist lists
+it? Reads what auto-update last recorded (boxmunge.blocked_update,
+boxmunge.blocklisted_update and boxmunge.discovery_freshness). Warns, never errors: a security or break-fix release blocked by a breaking release needs
 the operator, not a rollback, and ``health`` exiting 2 during upgrade
 probation would roll the platform back.
 """
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING
 from boxmunge.blocked_update import (
     CLASS_WORD, BlockedStateError, describe_reason, read_blocked_state,
 )
+from boxmunge.blocklisted_update import BlocklistedStateError, blocklisted_warning
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.config import ConfigError
 from boxmunge.manual_update import ManualStateError, notice_text, read_manual
@@ -43,7 +45,7 @@ def check_platform_updates(paths: BoxPaths) -> HealthCheck:
     except ConfigError as e:
         return HealthCheck(NAME, "warn", f"cannot read boxmunge.yml, so auto-update cannot "
                                          f"run: {e}")
-    check = _check_updates(paths)
+    check = _with_blocklisted(paths, _check_updates(paths))
     try:
         notice = _manual_notice(paths)
     except ManualStateError as e:
@@ -53,6 +55,21 @@ def check_platform_updates(paths: BoxPaths) -> HealthCheck:
         return check
     # The notice is information: it never changes the status.
     return HealthCheck(NAME, check.status, f"{check.detail}; {notice}")
+
+
+def _with_blocklisted(paths: BoxPaths, check: HealthCheck) -> HealthCheck:
+    """``check``, warning too while auto-update skips a release for this
+    box's blocklist (boxmunge.blocklisted_update)."""
+    installed, _ = parse_version_string(read_installed_version(paths))
+    try:
+        skipped = blocklisted_warning(paths, installed)
+    except BlocklistedStateError as e:
+        skipped = f"cannot read blocklisted-update state: {e}"
+    if skipped is None:
+        return check
+    if check.status == "ok":
+        return HealthCheck(NAME, "warn", skipped)
+    return HealthCheck(NAME, "warn", f"{check.detail}; {skipped}")
 
 
 def _manual_notice(paths: BoxPaths) -> str | None:

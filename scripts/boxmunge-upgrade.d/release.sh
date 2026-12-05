@@ -192,20 +192,22 @@ cosign_verify_failed() {
 }
 
 # download_failed <version>: an upgrade's fetch_release could not download
-# the bundle, SHA256SUMS or its signature or certificate (FETCH_STEP
-# bundle_download, checksum_download, signature_download or
-# certificate_download). That says nothing against the release: it may not
+# the bundle or SHA256SUMS (FETCH_STEP bundle_download or checksum_download),
+# or gate_prepare its upgrade-notes.json (notes_download, a transfer that
+# failed: fetch_notes). That says nothing against the release: it may not
 # be published yet (a 404: a version-check service listing it too early),
 # or the network failed. So it is never blocklisted or reported to the fleet
 # service, however often it repeats (a blocklisted release would stay
 # uninstallable once it is published); each failure is counted and logged,
 # alerted the first time and then at most once a day (download_failures), and
-# auto-update retries it. A verified download clears the record.
+# auto-update retries it. Once every download of an upgrade has succeeded,
+# gate_prepare clears the record (repair-deps, once its own have).
 # (A missing signature or certificate of a release whose bundle downloaded is
 # a defective release: upgrade_to sends that to cosign_verify_failed.)
 download_failed() {
-    local version="$1" count hours alert
-    read -r count hours alert <<<"$(download_failures "$version" record)"
+    local version="$1" counted count hours alert
+    counted="$(download_failures "$version" record)" || exit 1
+    read -r count hours alert <<<"$counted"
     log "$FETCH_ERROR ($FETCH_STEP; $count times in a row, failing for ${hours}h); $version not blocklisted: auto-update retries it"
     remove_slot "$(standby_slot)"
     bm_log warn upgrade "download of $version failed (not blocklisted): $FETCH_ERROR" \
@@ -275,7 +277,6 @@ fetch_release() {
     local out
     out="$(tar xzf "$dir/$bundle" -C "$dir" 2>&1)" \
         || { fetch_failed bundle_extract "Failed to extract the verified bundle in $dir: $out"; return 1; }
-    [[ "$mode" == readonly ]] || download_failures "$version" clear
 }
 
 # fetch_signed_sums <version> <dir> [readonly]: download release <version>'s
@@ -386,6 +387,7 @@ cmd_repair_deps() {
     log "Repairing the hash-pinned dependencies of $version in the live slot $ACTIVE_SLOT"
     start_download
     fetch_release "$version" "$TMP_DOWNLOAD" || die "$FETCH_ERROR (nothing was changed)"
+    download_failures "$version" clear
     if missing="$(missing_requirement "$TMP_DOWNLOAD/boxmunge")"; then
         die "Bundle $version has no hash-pinned $missing; refusing an unpinned install. Nothing was changed."
     fi

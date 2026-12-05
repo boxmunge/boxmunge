@@ -221,20 +221,32 @@ download_failures() {
     [[ -d "$UPGRADE_ROOT_DIR" ]] || mkdir -m 0700 "$UPGRADE_ROOT_DIR"
     BM_VERSION="$1" BM_ACTION="$2" BM_FILE="$DOWNLOAD_FAILURES_FILE" BM_SEMVER_RE="$SEMVER_RE" \
         BM_KEEP_DAYS="$DOWNLOAD_FAILURES_KEEP_DAYS" python3 - <<'PYDL' \
-        || die "$DOWNLOAD_FAILURES_FILE is malformed; inspect it and repair or remove it"
+        || die "Cannot update $DOWNLOAD_FAILURES_FILE (the reason is above); inspect it and repair or remove it"
 import json, os, re, sys, tempfile, time
 path, version, action = os.environ["BM_FILE"], os.environ["BM_VERSION"], os.environ["BM_ACTION"]
 now, day = int(time.time()), 86400
+pattern = re.compile(os.environ["BM_SEMVER_RE"], re.ASCII)
+if not pattern.fullmatch(version):
+    sys.exit(f"download_failures: {ascii(version)[:80]} is not a semver version; nothing recorded")
 entries = {}
 if os.path.exists(path):
     with open(path) as f:
-        entries = json.load(f)
-pattern = re.compile(os.environ["BM_SEMVER_RE"])
+        try:
+            entries = json.load(f)
+        except ValueError as e:
+            sys.exit(f"{os.path.basename(path)} is malformed: not JSON ({e})")
+if not isinstance(entries, dict):
+    sys.exit(f"{os.path.basename(path)} is malformed: not a JSON object")
 fields = {"count", "since", "last", "alerted"}
-if not isinstance(entries, dict) or not all(
-        isinstance(k, str) and pattern.fullmatch(k) and isinstance(v, dict) and set(v) == fields
-        and all(type(v[x]) is int for x in fields) for k, v in entries.items()):
-    sys.exit(f"{os.path.basename(path)} is not an object of semver version -> {sorted(fields)}")
+def usable(k, v):
+    return (pattern.fullmatch(k) and isinstance(v, dict) and set(v) == fields
+            and all(type(v[x]) is int for x in fields))
+# Throttling data only: an entry that is not semver version -> {fields} is
+# dropped, saying so, and never stops an upgrade.
+for k in [k for k, v in entries.items() if not usable(k, v)]:
+    print(f"WARN: {os.path.basename(path)}: dropped an entry that is not a semver version -> "
+          f"{sorted(fields)} ({ascii(k)[:80]})", file=sys.stderr)
+    del entries[k]
 entries = {k: v for k, v in entries.items()
            if now - v["last"] < int(os.environ["BM_KEEP_DAYS"]) * day}
 if action == "clear":
@@ -273,17 +285,27 @@ failure_count() {
     refuse_symlink "$file"
     [[ $# -eq 1 || -d "$UPGRADE_ROOT_DIR" ]] || mkdir -m 0700 "$UPGRADE_ROOT_DIR"
     BM_VERSION="$1" BM_COUNT="${2:-}" BM_FILE="$file" BM_SEMVER_RE="$SEMVER_RE" python3 - <<'PYINT' \
-        || die "$file is malformed; inspect it and repair or remove it"
+        || die "Cannot update $file (the reason is above); inspect it and repair or remove it"
 import json, os, re, sys, tempfile
 path, version, count = os.environ["BM_FILE"], os.environ["BM_VERSION"], os.environ["BM_COUNT"]
+pattern = re.compile(os.environ["BM_SEMVER_RE"], re.ASCII)
+if not pattern.fullmatch(version):
+    sys.exit(f"failure_count: {ascii(version)[:80]} is not a semver version; nothing counted")
 counts = {}
 if os.path.exists(path):
     with open(path) as f:
-        counts = json.load(f)
-pattern = re.compile(os.environ["BM_SEMVER_RE"])
-if not isinstance(counts, dict) or not all(
-        isinstance(k, str) and pattern.fullmatch(k) and type(v) is int for k, v in counts.items()):
-    sys.exit(f"{os.path.basename(path)} is not an object of semver version -> count")
+        try:
+            counts = json.load(f)
+        except ValueError as e:
+            sys.exit(f"{os.path.basename(path)} is malformed: not JSON ({e})")
+if not isinstance(counts, dict):
+    sys.exit(f"{os.path.basename(path)} is malformed: not a JSON object")
+# A count that is not semver version -> integer is dropped, saying so: one
+# bad entry must not stop every later upgrade.
+for k in [k for k, v in counts.items() if not (pattern.fullmatch(k) and type(v) is int)]:
+    print(f"WARN: {os.path.basename(path)}: dropped an entry that is not a semver version -> "
+          f"count ({ascii(k)[:80]})", file=sys.stderr)
+    del counts[k]
 if not count:
     print(counts.get(version, 0))
     sys.exit(0)
@@ -355,6 +377,8 @@ check_policy() {
     if is_blocklisted "$version"; then
         if [[ "$mode" == "run" ]]; then
             log "Version $version is blocklisted, skipping"
+            bm_log warn upgrade "Version $version is blocklisted on this box, so it was not installed. To install it, clear it as supervisor: sudo $BIN_DIR/boxmunge-upgrade clear-blocklist $version" \
+                "{\"version\": \"$version\"}"
             exit 0
         fi
         die "Version $version is blocklisted on this box (it failed an earlier upgrade). $operator_hint"

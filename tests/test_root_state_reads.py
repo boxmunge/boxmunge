@@ -60,7 +60,7 @@ from boxmunge.os_update_alert import read_os_update_state
 from boxmunge.paths import BoxPaths
 from boxmunge.project_registry import read_registry, unfinished_removals
 from boxmunge.project_alerts import alert_state, alert_once
-from boxmunge import manual_update, start_alerts
+from boxmunge import blocklisted_update, manual_update, start_alerts
 from boxmunge.state import StateError, read_state
 from boxmunge.supply_chain.decisions import read_decisions
 from boxmunge.supply_chain.inflight import read_inflight
@@ -352,6 +352,15 @@ READERS = [
     Reader("blocked_update", lambda p: p.platform_update_state,
            {"checked_at": ISO, "current_version": "0.1.0", "blocked": None, "alerted": None},
            read_blocked_state),
+    Reader("blocklisted_update", lambda p: p.blocklisted_update_state,
+           {"checked_at": ISO, "skipped": None},
+           lambda p: blocklisted_update.blocklisted_warning(p, "0.1.0")),
+    # Root-only upgrade-root/: an alert throttle, and root's blocklist record.
+    Reader("blocklisted alert", lambda p: p.blocklisted_alert, {"version": "0.1.0", "at": ISO},
+           blocklisted_update._last_alert, dangling=lambda o, p: _logged_unreadable(o, p, None)),
+    Reader("blocklist record", lambda p: p.blocklist_record,
+           {"0.1.0": {"reason": "r", "failed_at": ISO}},
+           lambda p: upgrade_state.recorded_blocklisting(p, "0.1.0")),
     Reader("os_update", lambda p: p.os_update_state,
            {"checked_at": ISO, "problems": [], "alerted": None}, read_os_update_state),
     Reader("manual_update", lambda p: p.platform_manual_update,

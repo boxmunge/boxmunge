@@ -3042,13 +3042,27 @@ Neither is available from the deploy shell or MCP. `force-target` cannot go belo
 release after 0.10.1: older bundles have no hash-pinned `requirements-mcp.txt`, which every
 install needs. It refuses them before downloading anything, without blocklisting.
 
+While auto-update skips a security or break-fix release because this box's blocklist lists it,
+nothing installs it, so the skip is never silent: each run logs a warning, an alert goes out
+(again at most once a day per version), and the `platform-updates` health check warns. Each
+says whether an upgrade on this box blocklisted that version (root keeps its own record of each
+version it blocklists, in `upgrade-root/`) or not, and gives the `clear-blocklist` command.
+
+`upgrade` (and `--target`, `--repair-deps`) runs apart from the session that started it: its
+output is relayed as it comes, a caller that stops reading its output no longer holds the
+upgrade, or the lock it takes, and a dropped ssh session no longer stops an upgrade part-way
+(it runs to the end; `log --component upgrade` shows how it went). Ctrl-C still stops it.
+
 How an upgrade is applied and undone:
 
 1. The new release is downloaded, its signature and checksum verified, and it is installed
    into the standby venv, built from scratch with every hash-pinned dependency the release
    ships (MCP included); the upgrade needs 250MB free under `/opt/boxmunge`.
-   `upgrade --dry-run` runs against it as a pre-flight. A failed download, checksum or dry run
-   drops the standby and blocklists the version. A bundle that passes its checksum but
+   `upgrade --dry-run` runs against it as a pre-flight. A checksum or dry run that fails drops
+   the standby and blocklists the version. A download that fails (the bundle, `SHA256SUMS`, or
+   `upgrade-notes.json` on a network error or any HTTP error but a 404) drops the standby and is
+   not blocklisted: it is counted, alerted at most once a day, and retried on the next run. A
+   bundle that passes its checksum but
    does not extract (a full disk where it is downloaded) drops the standby and sends a local
    alert without blocklisting, so auto-update retries it. If pip cannot install the
    dependencies (a network blip, a full disk), the standby is dropped and a local alert sent.

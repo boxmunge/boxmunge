@@ -137,6 +137,11 @@ class BoxPaths:
         self.upgrade_root = root / "upgrade-root"
         self.upgrade_lock = self.upgrade_root / "upgrade.lock"
         self.userns_journal = self.upgrade_root / "userns-migration.json"
+        # Root's record of each version an upgrade blocklisted, and of the
+        # last alert about a release auto-update skips for being blocklisted
+        # (upgrade_state, blocklisted_update).
+        self.blocklist_record = self.upgrade_root / "blocklist-record.json"
+        self.blocklisted_alert = self.upgrade_root / "blocklisted-alert.json"
         # Root's records about the audit log (api.audit_seal): that this host
         # cannot set its append-only attribute, and a rotation in progress.
         self.audit_append_unsupported = self.upgrade_root / "audit-append-unsupported"
@@ -179,6 +184,7 @@ class BoxPaths:
         # Last auto-update discovery that installed nothing: any security or
         # break-fix release it could not install, and the alert sent for it.
         self.platform_update_state = self.state / "platform-updates.json"
+        self.blocklisted_update_state = self.state / "blocklisted-update.json"
         # The release needing a manual upgrade that auto-update last said so
         # about (boxmunge.manual_update).
         self.platform_manual_update = self.state / "platform-manual-update.json"

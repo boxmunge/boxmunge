@@ -44,3 +44,12 @@ def test_a_trickling_body_is_cut_off_at_the_deadline(clock) -> None:
     with pytest.raises(TimeoutError, match="did not finish within 60s"):
         read_within(resp, 10_000, 60)
     assert clock[0] - 1000 <= 69  # the deadline, plus at most one read
+
+
+def test_a_deadline_left_has_no_watchdog_running() -> None:
+    """Leaving the deadline stops its watchdog before closing what it holds,
+    so the watchdog can never shut down a descriptor number reused after."""
+    from boxmunge.http_read import Deadline
+    with Deadline(0.05) as deadline:
+        pass
+    assert not deadline._timer.is_alive()

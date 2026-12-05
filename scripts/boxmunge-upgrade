@@ -15,6 +15,8 @@
 #                              box, changing nothing; prints JSON (check.sh)
 # * guide <version>            print a newer release's signed upgrade-notes.json
 #   _check-run <version> <installed>  check's part under upgrade.lock (check runs it)
+#   _detached <verb> [<args>]  auto, target and repair-deps themselves, run apart
+#                              from the caller's terminal (detach_from_caller)
 #   force-target <version>     operator only: ignore the blocklist and downgrade floor
 #   run <version> <url> <class>    auto-update timer: upgrade to a discovered
 #                              version of release class <class> (the bundle URL
@@ -38,6 +40,10 @@
 # later one. Every later shim must honour them before it deletes any slot.
 
 set -euo pipefail
+# The caller's locale reaches root through sudo, and in a collating locale a
+# bracket range such as [0-9] in a `=~` test matches more than ASCII digits.
+# Every version and state check here is byte-wise ASCII.
+export LC_ALL=C
 
 # Root starts in the caller's directory (sudo keeps it), which deploy may
 # control, and `python3 -c` / `python3 -` put the working directory first on
@@ -433,10 +439,15 @@ print("\x1f".join(words), message or "(no message given)", sep="\n")')" \
 }
 
 # target <version>: reachable by deploy through sudo, so exactly one argument
-# (sudo's `target *` would otherwise let extra words through).
-cmd_target() {
+# (sudo's `target *` would otherwise let extra words through). Checked
+# before detach_from_caller, so a refusal changes nothing.
+check_target_args() {
     [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade target <version>"
     require_release "$1" "requested version"
+}
+
+cmd_target() {
+    check_target_args "$@"
     log "Targeted upgrade: $1"
     upgrade_to "$1" target
 }
@@ -463,10 +474,23 @@ remove_from_blocklist(BoxPaths(), os.environ['BM_VERSION'])
     log "Cleared $version from blocklist"
 }
 
+# run_detached <verb> [<args>...]: the run detach_from_caller (locks.sh)
+# started for a verb deploy may sudo.
+run_detached() {
+    local verb="${1:-}"
+    shift || true
+    case "$verb" in
+        auto)        cmd_auto ;;
+        target)      cmd_target "$@" ;;
+        repair-deps) cmd_repair_deps "$@" ;;
+        *)           die "Usage: boxmunge-upgrade _detached {auto|target|repair-deps} [args]" ;;
+    esac
+}
+
 case "${1:-}" in
     run)             shift; cmd_run "$@" ;;
-    auto)            [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade auto"; cmd_auto ;;
-    target)          shift; cmd_target "$@" ;;
+    auto)            [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade auto"; detach_from_caller auto ;;
+    target)          shift; check_target_args "$@"; detach_from_caller target "$@" ;;
     force-target)    shift; cmd_force_target "$@" ;;
     check-probation) cmd_check_probation ;;
     clear-blocklist) shift; cmd_clear_blocklist "$@" ;;
@@ -475,9 +499,10 @@ case "${1:-}" in
     userns-migrate)  shift; cmd_userns_migrate "$@" ;;
     userns-rollback) shift; cmd_userns_rollback "$@" ;;
     userns-commit)   shift; cmd_userns_commit "$@" ;;
-    repair-deps)     shift; cmd_repair_deps "$@" ;;
+    repair-deps)     [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade repair-deps"; detach_from_caller repair-deps ;;
     check)           shift; cmd_check "$@" ;;
     guide)           shift; cmd_guide "$@" ;;
     _check-run)      shift; cmd_check_run "$@" ;;
+    _detached)       shift; run_detached "$@" ;;
     *)               die "Usage: boxmunge-upgrade {run|auto|target|force-target|check-probation|clear-blocklist|install-sudoers|install-docs|userns-migrate|userns-rollback|userns-commit|repair-deps|check|guide} [args]" ;;
 esac

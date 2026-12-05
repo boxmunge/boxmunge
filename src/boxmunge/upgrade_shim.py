@@ -12,6 +12,7 @@ import re
 from typing import TYPE_CHECKING
 
 from boxmunge.printable_text import printable
+from boxmunge.release_version import parse as parse_release
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -25,12 +26,14 @@ _SUDO_REFUSED = re.compile(r"sudo: a password is required|Sorry, user \S+ is not
 def shim_command(paths: BoxPaths, target: str | None = None) -> list[str]:
     """argv for `upgrade` (discover the latest) or `upgrade --target <version>`.
 
-    The shim validates the version and refuses downgrades and blocklisted
-    versions; this only builds the command line.
+    The shim refuses downgrades and blocklisted versions, and validates the
+    version itself; a target that is not a release name (ASCII X.Y.Z or
+    X.Y.Z-rc.N) is refused here first, ReleaseVersionError, before sudo.
     """
     shim = str(paths.bin / "boxmunge-upgrade")
     if target is None:
         return ["sudo", "-n", shim, "auto"]
+    parse_release(target)
     return ["sudo", "-n", shim, "target", target]
 
 

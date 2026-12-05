@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # bootstrap/upgrade-state-perms.sh — give each upgrade-state file the deploy
-# user reads group deploy and mode 0660. Run by install.sh as root on every
-# install and upgrade; idempotent.
+# user reads mode 0660, if it has group deploy. Run by install.sh as root on
+# every install and upgrade; idempotent.
 #
 # deploy reads active-slot and blocklist.json, and reads probation.json to end
 # a probation early. Re-owning the whole directory instead (chown -R) left
 # probation.json root:deploy 0600, so every deploy, rollback, restore and
-# backup during probation crashed on it (#107). Owners are left as they are.
+# backup during probation crashed on it (#107). Owners and groups are left as
+# they are: a file of another group is not opened up to deploy (it may be one
+# root wrote elsewhere, renamed in by deploy, which may rename within its own
+# directories), and is left with a note.
 #
 # upgrade-state/ is deploy-writable, so deploy may have put a link, a FIFO or
 # a socket at any of these names: each file is opened without following a
@@ -43,7 +46,12 @@ for name in ("active-slot", "blocklist.json", "probation.json"):
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
             print(f"  {state}/{name} is not a plain regular file; left as is", file=sys.stderr)
             continue
-        os.fchown(fd, -1, gid)
+        if st.st_gid != gid:
+            # install.sh, write_probation and a deploy-owned write give these
+            # files group deploy; the shim's own active-slot is 0644, read as
+            # it is. Anything else was renamed in from elsewhere.
+            print(f"  {state}/{name} is not of group {group}; left as is", file=sys.stderr)
+            continue
         os.fchmod(fd, 0o660)
     finally:
         os.close(fd)

@@ -338,12 +338,17 @@ def _open_archive(archive: Path) -> BinaryIO:
         what = ("a symlink" if e.errno == errno.ELOOP else
                 "not a plain file (a hard link, FIFO, socket or directory)")
         raise StashError(f"refusing to restore {archive}: it is {what}.{fix}") from e
-    owner, me = os.fstat(fd).st_uid, os.geteuid()
-    if owner != me:
+    st, me = os.fstat(fd), os.geteuid()
+    if st.st_uid != me:
         os.close(fd)
-        raise StashError(f"refusing to restore {archive}: it is owned by uid {owner}, "
+        raise StashError(f"refusing to restore {archive}: it is owned by uid {st.st_uid}, "
                          f"not by uid {me} that restores it, so this user did not "
                          f"make it.{fix}")
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        os.close(fd)
+        raise StashError(f"refusing to restore {archive}: its mode is "
+                         f"{stat.S_IMODE(st.st_mode):04o}, and a stash is made 0600, so "
+                         f"something has changed it since.{fix}")
     return os.fdopen(fd, "rb")
 
 

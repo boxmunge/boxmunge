@@ -46,11 +46,28 @@ def test_state_files_become_group_read_write(state):
     for name in ("active-slot", "blocklist.json", "probation.json"):
         (state / name).write_text("x")
         (state / name).chmod(0o600)
+        os.chown(state / name, -1, os.getgid())
     result = _run(state.parent)
     assert result.returncode == 0, result.stderr
     for name in ("active-slot", "blocklist.json", "probation.json"):
         assert _mode(state / name) == 0o660, name
         assert (state / name).stat().st_gid == os.getgid()
+
+
+def test_a_file_of_another_group_is_left_alone(state):
+    """A root file renamed in from elsewhere keeps its group and mode: only a
+    file already of group deploy is opened up to it."""
+    other = next(g for g in grp.getgrall() if g.gr_gid != os.getgid())
+    (state / "probation.json").write_text("x")
+    (state / "probation.json").chmod(0o600)
+    os.chown(state / "probation.json", -1, os.getgid())
+    env = {**os.environ, "BOXMUNGE_ROOT": str(state.parent), "DEPLOY_GROUP": other.gr_name}
+    result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True,
+                            text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert _mode(state / "probation.json") == 0o600
+    assert (state / "probation.json").stat().st_gid == os.getgid()
+    assert f"probation.json is not of group {other.gr_name}; left as is" in result.stderr
 
 
 def test_missing_files_are_fine(state):
@@ -93,3 +110,56 @@ def test_a_planted_socket_is_left_alone(state, monkeypatch):
 def test_install_sh_no_longer_reowns_the_whole_directory():
     assert 'chown -R root:deploy "${BOXMUNGE_ROOT}/upgrade-state"' not in INSTALL
     assert 'bootstrap/upgrade-state-perms.sh"' in INSTALL
+
+
+INIT = REPO / "bootstrap" / "upgrade-state-init.sh"
+
+
+def _init(root: Path) -> subprocess.CompletedProcess:
+    env = {**os.environ, "BOXMUNGE_ROOT": str(root),
+           "DEPLOY_GROUP": grp.getgrgid(os.getgid()).gr_name}
+    return subprocess.run(["bash", str(INIT)], env=env, capture_output=True,
+                          text=True, timeout=30)
+
+
+def test_init_makes_the_first_slots_state(tmp_path):
+    result = _init(tmp_path)
+    assert result.returncode == 0, result.stderr
+    state = tmp_path / "upgrade-state"
+    assert (state / "active-slot").read_text() == "a\n"
+    assert (state / "blocklist.json").read_text() == "{}\n"
+    for name in ("active-slot", "blocklist.json"):
+        assert _mode(state / name) == 0o660
+        assert (state / name).stat().st_gid == os.getgid()
+    assert sorted(p.name for p in state.iterdir()) == ["active-slot", "blocklist.json"]
+
+
+def test_init_replaces_a_planted_link_without_following_it(state, tmp_path):
+    """upgrade-state/ survives a reinstall and is deploy-writable: a link at
+    either name is replaced, and what it points at is never written."""
+    state.chmod(0o770)
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    victim.chmod(0o600)
+    (state / "active-slot").symlink_to(victim)
+    os.mkfifo(state / "blocklist.json")
+    result = _init(state.parent)
+    assert result.returncode == 0, result.stderr
+    assert victim.read_text() == "keep" and _mode(victim) == 0o600
+    assert not (state / "active-slot").is_symlink()
+    assert (state / "active-slot").read_text() == "a\n"
+    assert (state / "blocklist.json").read_text() == "{}\n"
+    assert _mode(state) == 0o700  # install.sh gives it back to deploy afterwards
+
+
+def test_install_sh_makes_the_first_slots_state_with_the_script():
+    assert 'echo "a" > "${BOXMUNGE_ROOT}/upgrade-state/active-slot"' not in INSTALL
+    assert 'bootstrap/upgrade-state-init.sh"' in INSTALL
+
+
+def test_init_refuses_a_directory_at_a_name_saying_how_to_fix_it(state):
+    (state / "active-slot").mkdir()
+    result = _init(state.parent)
+    assert result.returncode != 0
+    assert "active-slot is a directory, not a file; remove it as root" in result.stderr
+    assert "Traceback" not in result.stderr

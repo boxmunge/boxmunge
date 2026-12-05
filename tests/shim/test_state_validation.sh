@@ -185,4 +185,29 @@ for bad_blocklist in '["1.2.3"]' '{"../x": {}}' '{"1.2.3": {}, "evil\nkey": {}}'
     drop_root
 done
 
+# --- versions are ASCII, whatever the caller's locale ------------------------
+
+[[ "$(LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 with_shim_functions printenv LC_ALL)" == C ]] \
+    && pass "the shim runs in the C locale, not the caller's" || fail "the shim keeps the caller's locale"
+ARABIC_INDIC="$(printf '\xd9\xa8\xd9\xa8.\xd9\xa1.\xd9\xa1')"
+new_root a
+RC=0; OUT="$(LC_ALL=en_US.UTF-8 bash "$SHIM" target "$ARABIC_INDIC" 2>&1)" || RC=$?
+expect 1 "Invalid version" "a version in non-ASCII digits is refused under a UTF-8 locale"
+[[ ! -e "$BOXMUNGE_ROOT/upgrade-root/download-failures.json" ]] \
+    && pass "nothing is recorded for a refused version" || fail "a refused version was recorded"
+RC=0; OUT="$(with_shim_functions download_failures "$ARABIC_INDIC" record 2>&1)" || RC=$?
+expect 1 "is not a semver version; nothing recorded" "download_failures refuses a version that is not semver"
+RC=0; OUT="$(with_shim_functions failure_count "$BOXMUNGE_ROOT/upgrade-root/x.json" "$ARABIC_INDIC" 1 2>&1)" || RC=$?
+expect 1 "is not a semver version; nothing counted" "failure_count refuses a version that is not semver"
+# A stored entry that is not semver (or not the expected shape) is dropped,
+# saying so, and never stops the next record or clear.
+printf '{"\\u0668.1.1": {"count": 1, "since": 1, "last": 1, "alerted": 1}, "1.2.3": 7}' \
+    > "$BOXMUNGE_ROOT/upgrade-root/download-failures.json"
+RC=0; OUT="$(with_shim_functions download_failures 1.2.4 record 2>&1)" || RC=$?
+expect 0 "dropped an entry that is not a semver version" "a malformed download-failure entry is dropped, not fatal"
+[[ "$(python3 -c 'import json, sys; print(sorted(json.load(open(sys.argv[1]))))' \
+        "$BOXMUNGE_ROOT/upgrade-root/download-failures.json")" == "['1.2.4']" ]] \
+    && pass "only the new, well-formed entry is kept" || fail "$(cat "$BOXMUNGE_ROOT/upgrade-root/download-failures.json")"
+drop_root
+
 finish

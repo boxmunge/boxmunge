@@ -109,6 +109,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),
+    "upgrade_state.py:ensure_upgrade_root": (1, _ROOT_PARENT),
     "stash.py:create_stash": (1, "stashes/, made in root's /opt/boxmunge: no link on the way"),
     "api/dev/fixture.py:_write_caddy_log": (1, _DEV),
     "api/dev/fixture.py:_write_inbox": (2, _DEV),
@@ -143,7 +144,9 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
                                     "a name, so the write rule cannot read them)"),
     "userns/walk.py:open_parent_nofollow": (1, "/ itself, opened read-only (flags in a name)"),
     "cve/kev_http.py:_open": (1, _HTTP),
-    "upgrade_discovery.py:_check_endpoint": (1, _HTTP),
+    "http_read.py:Deadline.open": (1, _HTTP),
+    "upgrade_discovery.py:_endpoint_answer": (1, _HTTP),
+    "upgrade_discovery.py:_github_releases": (1, _HTTP),
     "webhooks.py:fire_webhook": (1, _HTTP),
     "fs_nofollow.py:_chmod_beneath": (1, "chmod of /proc/self/fd/<n>: the O_PATH descriptor "
                                          "just opened no-follow and checked"),

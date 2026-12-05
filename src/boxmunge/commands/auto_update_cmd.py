@@ -66,6 +66,7 @@ def run_auto_update(paths: BoxPaths) -> int:
     Hands off to the boxmunge-upgrade shim via os.execvp on success.
     """
     from boxmunge.blocked_update import record_blocked
+    from boxmunge.blocklisted_update import record_blocklisted
     from boxmunge.discovery_freshness import record_discovery
     from boxmunge.manual_update import record_manual
     from boxmunge.os_update_alert import record_os_updates
@@ -114,6 +115,7 @@ def run_auto_update(paths: BoxPaths) -> int:
     record_discovery(paths, result)
     if action in ("upgrade", "up_to_date", "blocklisted"):
         record_manual(paths, result)
+        record_blocklisted(paths, result)
 
     if result.get("endpoint_error"):
         print(f"WARNING: version-check endpoint not used ({result['endpoint_error']}); "
@@ -133,12 +135,7 @@ def run_auto_update(paths: BoxPaths) -> int:
         print(f"No {scope} updates available.")
         record_blocked(paths, result)
         return 0
-    if action == "blocklisted":
-        version = result["version"]
-        print(f"Version {version} is blocklisted on this box, skipping.")
-        log_operation("auto-update",
-                      f"Skipped blocklisted version: {version}", paths,
-                      detail={"version": version, "class": result["class"]})
+    if action == "blocklisted":  # said, logged and alerted by record_blocklisted
         record_blocked(paths, result)
         return 0
     if action == "error":

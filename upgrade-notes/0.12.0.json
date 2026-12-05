@@ -642,6 +642,30 @@
    "refs": []
   },
   {
+   "id": "0.12.0-blocklisted-release-alerts",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "A release auto-update skips for this box's blocklist is alerted and shown by health",
+   "change": "When auto-update does not install a security or break-fix release because upgrade-state/blocklist.json lists it, it now logs a warning, sends an alert (again at most once a day per version), and the platform-updates health check warns. Each says whether an upgrade on this box blocklisted that version (each one is now also recorded root-only, in upgrade-root/) and gives the clear-blocklist command. Entries made before this release have no record and are reported as such.",
+   "verify": "'health' shows platform-updates ok, or names the blocklisted release and how to clear it.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.0-upgrade-notes-download-retried",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "A failed download of a release's upgrade notes is retried, not blocklisted",
+   "change": "An upgrade whose upgrade-notes.json download fails with a network error or an HTTP error other than 404 is now counted, alerted at most once a day and retried on the next run, as a failed bundle download is; a 404, an oversized file or one that does not match the signed SHA256SUMS still fails the pre-flight. 'upgrade' runs apart from the session that started it and relays its output: a caller that stops reading its output no longer holds the upgrade lock, and a dropped ssh session no longer stops an upgrade part-way (Ctrl-C still does). 'upgrade --target' refuses a version that is not X.Y.Z or X.Y.Z-rc.N before calling sudo.",
+   "verify": "'log --component upgrade' shows a failed download as a warning naming the step.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
    "id": "0.12.0-self-test-canary-loopback",
    "scope": "box",
    "when": "after",

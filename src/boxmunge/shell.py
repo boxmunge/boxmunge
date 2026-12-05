@@ -376,6 +376,7 @@ def _run_upgrade(args: list[str]) -> int:
     not recognise.
     """
     from boxmunge.paths import BoxPaths
+    from boxmunge.release_version import ReleaseVersionError
     from boxmunge.upgrade_shim import repair_deps_command, shim_command
 
     if not args:
@@ -390,7 +391,12 @@ def _run_upgrade(args: list[str]) -> int:
                 file=sys.stderr,
             )
             return 2
-        argv = shim_command(BoxPaths(), target=args[1])
+        try:
+            argv = shim_command(BoxPaths(), target=args[1])
+        except ReleaseVersionError as e:
+            print(f"ERROR: --target takes a release version: {e} "
+                  f"(e.g. `upgrade --target 0.3.5`)", file=sys.stderr)
+            return 2
     elif args in _UPGRADE_IN_PROCESS:
         argv = ["boxmunge-server", "upgrade", *args]
     else:

@@ -151,6 +151,15 @@ and `_announce`. A quarantine landing (`cve.quarantine._complete_action`), a `pa
 global options and CrowdSec's allowlist (`_caddy-trust-apply`); `health_checks/cdn_trust` reports
 it.
 
+## HTTP reads under a deadline
+
+Root fetches over HTTP from timers, often holding upgrade.lock, and a socket timeout bounds each
+read only. `http_read.read_within` caps a body's size and time; `http_read.Deadline` bounds a
+whole exchange (connect, status line, headers, redirects, body): requests go through
+`deadline.opener()` and `deadline.open()` / `deadline.read()`, and when the time is up a watchdog
+shuts down every connection the opener made, raising `ReadDeadline` (a `TimeoutError`). Release
+discovery uses it for the version-check answer and for every page of GitHub's release list.
+
 ## Reader and lock inventory
 
 The `deploy` user can put anything at a name under `state/`, `projects/<p>/`, `inbox/` or
@@ -276,6 +285,9 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `compose_up_steps.py` | `restore_build_names` | the generated compose overlay | `projects/<p>/` |
 | `overlay_users.py` | `_overlay_users` | the generated compose overlay | `projects/<p>/` |
 | `upgrade_state.py` | `_read_json` | `probation.json`, `blocklist.json` | `upgrade-state/` |
+| `upgrade_state.py` | `_read_record` | `blocklist-record.json`, root's record of each version an upgrade blocklisted | `upgrade-root/` |
+| `blocklisted_update.py` | `blocklisted_warning` | `blocklisted-update.json`, what auto-update last skipped for the blocklist | `state/` |
+| `blocklisted_update.py` | `_last_alert` | `blocklisted-alert.json`, when that was last alerted | `upgrade-root/` |
 | `health_checks/upgrade_slot.py` | `check_upgrade_slot` | `active-slot` | `upgrade-state/` |
 | `project_yaml.py` | `read_project_bytes` | a project's YAML file (`manifest.yml`, `compose.yml` and the files it includes; the staging base and a release tree's): see below. Cap: 1 MiB | `projects/<p>/` |
 | `health_checks/projects.py` | `_drifted` | `<p>.conf`, compared with the generated site (capped at the size of a site file) | `caddy/sites/` |
@@ -563,7 +575,8 @@ The shim verifies a signature against the exact identity of the tag of the versi
 downloads anything. A signature from another release (another release's `SHA256SUMS`, and so
 its `upgrade-notes.json`, served under this release's name) does not verify. A bundle or
 `SHA256SUMS` that cannot be downloaded, for example a 404 for a release not published yet, is
-never blocklisted or reported, so it installs once it is published: it is counted and logged,
+never blocklisted or reported, so it installs once it is published (nor is an
+`upgrade-notes.json` download that fails with anything but a 404): it is counted and logged,
 alerted on the first failure and then at most once a day (saying how long it has failed), and
 forgotten after 30 days without a failure. A release whose bundle downloads but whose signature
 or certificate does not is defective, and is treated as a refused signature (the second time in
