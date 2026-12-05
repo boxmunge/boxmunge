@@ -484,8 +484,10 @@ auto-update would apply under this box's auto_update policy.""",
 Usage: boxmunge _audit-seal
 
 Make logs/audit.jsonl deploy's, mode 0640 and append-only (chattr +a),
-creating it if it is missing. install.sh runs it; run it again when health
-reports the audit log missing or not append-only. On a host that cannot set
+creating it if it is missing; a log that is so already is left alone. It
+also gives logs/ back if a rotation or seal was stopped while it had logs/
+closed. install.sh runs it; run it again when health reports the audit log
+missing or not append-only, or logs/ left closed. On a host that cannot set
 the attribute it records why and warns. Operator-only: run it as root, as
 boxmunge-server.""",
     "_supply-chain-caddy-seed": """\
@@ -518,8 +520,9 @@ global options block it can edit.""",
     "_audit-rotate": """\
 Usage: boxmunge _audit-rotate
 
-Internal: move the audit log to audit.jsonl.<date> and start a new sealed
-one, keeping 12 archives (the monthly boxmunge-audit-rotate timer, as root).""",
+Internal: copy the audit log to a sealed archive, audit.jsonl.<date>, and
+start a new sealed one, keeping 12 archives (the monthly
+boxmunge-audit-rotate timer, as root).""",
     "job": """\
 Usage: boxmunge job run <action> [<params-json>] [--detach]
        boxmunge job show <id> [--events] [--json]

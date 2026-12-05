@@ -143,9 +143,13 @@ class BoxPaths:
         self.blocklist_record = self.upgrade_root / "blocklist-record.json"
         self.blocklisted_alert = self.upgrade_root / "blocklisted-alert.json"
         # Root's records about the audit log (api.audit_seal): that this host
-        # cannot set its append-only attribute, and a rotation in progress.
+        # cannot set its append-only attribute, a rotation in progress, and
+        # logs/'s owner and mode while root has it closed, and the lock that
+        # keeps seals and rotations from running at once (lock_file.open_root_lock).
         self.audit_append_unsupported = self.upgrade_root / "audit-append-unsupported"
         self.audit_rotating = self.upgrade_root / "audit-rotating"
+        self.audit_logs_closed = self.upgrade_root / "audit-logs-closed"
+        self.audit_lock = self.upgrade_root / "audit.lock"
         # Root's, world-readable, in the root-only-writable top directory:
         # while it exists no command may change a project (lifecycle).
         self.userns_marker = root / "userns-migrating"
