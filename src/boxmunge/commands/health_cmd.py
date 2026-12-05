@@ -279,8 +279,9 @@ def _code_defect(e: Exception) -> str | None:
         return f"syntax error in {e.filename}:{e.lineno}"
     if isinstance(e, NameError):
         return f"name {e.name!r} is not defined"
-    if isinstance(e, AttributeError) and isinstance(getattr(e, "obj", None), types.ModuleType):
-        return f"module {e.obj.__name__} has no attribute {e.name!r}"
+    obj = getattr(e, "obj", None)
+    if isinstance(e, AttributeError) and isinstance(obj, types.ModuleType):
+        return f"module {obj.__name__} has no attribute {e.name!r}"
     return None
 
 
@@ -370,6 +371,9 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("cdn-trust", _in("cdn_trust", "check_cdn_trust", paths)),
         ("ufw", lambda: _in("hardening", "check_ufw", ssh_port=_ssh_port(paths))()),
         ("crowdsec", _in("hardening", "check_crowdsec")),
+        ("crowdsec-bouncer", _in("host_defences", "check_crowdsec_bouncer")),
+        ("fail2ban", _in("host_defences", "check_fail2ban")),
+        ("swap", _in("host_defences", "check_swap")),
         ("aide", _in("hardening", "check_aide_status")),
         ("auditd", _in("hardening", "check_auditd")),
         ("auto-updates", _in("os_updates", "check_os_updates")),

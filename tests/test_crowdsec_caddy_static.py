@@ -59,15 +59,16 @@ def test_acquisition_reads_caddys_stdout_through_docker() -> None:
 
 
 def test_limits_drop_in_bounds_crowdsec_and_restarts_it() -> None:
-    body = _heredoc(CROWDSEC_CADDY, "\"${DROPIN}.tmp\" <<'UNIT'", "UNIT")
+    """MemoryMax's value is sized from the host (tests/test_host_defences_static.py)."""
+    body = _heredoc(CROWDSEC_CADDY, "\"${DROPIN}.tmp\" <<UNIT", "UNIT")
     unit = configparser.ConfigParser(strict=False, interpolation=None)
     unit.optionxform = str
     unit.read_string(body)
     service = unit["Service"]
-    assert service["MemoryMax"] == "512M"
+    assert service["MemoryMax"] == "${max}M"
     assert service["TasksMax"] == "256"
     assert service["Restart"] == "on-failure"
-    assert service["Environment"] == "GOMEMLIMIT=400MiB"
+    assert service["Environment"] == "GOMEMLIMIT=$((max * 80 / 100))MiB"
 
 
 @pytest.mark.parametrize("script", ["crowdsec.sh", "init-host.sh"])

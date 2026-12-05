@@ -11,6 +11,7 @@ and CrowdSec's hub.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 import uuid
@@ -153,7 +154,10 @@ def test_caddy_access_lines_reach_crowdsec_through_docker(caddy, crowdsec, tmp_p
 
     limits = _sh(crowdsec,
                  "cat /etc/systemd/system/crowdsec.service.d/boxmunge-limits.conf").stdout
-    assert "MemoryMax=512M" in limits
+    # Sized from the host's memory: 15% of it, 256 MiB to 1 GiB, Go collecting at 80%.
+    bound = int(re.search(r"^MemoryMax=(\d+)M$", limits, re.M).group(1))
+    assert 256 <= bound <= 1024
+    assert f"Environment=GOMEMLIMIT={bound * 80 // 100}MiB" in limits
 
     starts = _tail_starts(crowdsec, caddy)
     _get(caddy, _HOSTILE, path=f"/{_FF}?q={_FF}")

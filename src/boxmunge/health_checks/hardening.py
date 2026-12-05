@@ -99,19 +99,36 @@ def check_ufw(ssh_port: int = 922) -> HealthCheck:
 
 
 def check_crowdsec() -> HealthCheck:
-    """Check if CrowdSec is running."""
+    """Check CrowdSec is running and systemd has not had to restart it.
+
+    Its unit restarts it when it fails, its memory bound
+    (crowdsec.service.d/boxmunge-limits.conf) killing it included, so an
+    active CrowdSec with restarts behind it is a warning.
+    """
     try:
         result = _run(["systemctl", "is-active", "crowdsec"], timeout=10)
-        if result.returncode == 0:
-            return HealthCheck("crowdsec", "ok", "CrowdSec active")
-        return HealthCheck(
-            "crowdsec", "warn",
-            "CrowdSec not active (threat intelligence offline)",
-        )
+        shown = _run(["systemctl", "show", "-p", "NRestarts", "-p", "Result", "crowdsec"],
+                     timeout=10)
     except FileNotFoundError:
         return HealthCheck("crowdsec", "warn", "systemctl not available")
     except subprocess.TimeoutExpired:
         return HealthCheck("crowdsec", "warn", "CrowdSec status timed out")
+    props = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+    restarts, outcome = props.get("NRestarts", ""), props.get("Result", "")
+    if shown.returncode != 0 or not restarts.isdigit():
+        return HealthCheck("crowdsec", "warn", f"`systemctl show crowdsec` did not give its "
+                                               f"restart count ({shown.stdout.strip()!r})")
+    if result.returncode != 0:
+        return HealthCheck("crowdsec", "warn",
+                           f"CrowdSec not active (last result: {outcome or 'unknown'}), so "
+                           f"nothing detects attacks; `sudo journalctl -u crowdsec` says why")
+    if int(restarts):
+        return HealthCheck("crowdsec", "warn",
+                           f"CrowdSec active, but systemd restarted it {restarts} time(s) after "
+                           f"it failed (an out-of-memory kill at its MemoryMax among the "
+                           f"possible causes); `sudo journalctl -u crowdsec` says why. The count "
+                           f"clears when CrowdSec is restarted by hand")
+    return HealthCheck("crowdsec", "ok", "CrowdSec active")
 
 
 def check_aide_status() -> HealthCheck:

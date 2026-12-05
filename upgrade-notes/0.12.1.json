@@ -1,0 +1,18 @@
+{
+ "version": "0.12.1",
+ "no_project_action": false,
+ "entries": [
+  {
+   "id": "0.12.1-host-defences-verified",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Install and upgrade check fail2ban, CrowdSec's firewall bouncer and swap",
+   "change": "Every install and upgrade now sets up and checks the host defences. fail2ban's sshd jail reads the systemd journal (jail.d/boxmunge-sshd.local) and must be running. If CrowdSec does not hold crowdsec-firewall-bouncer's API key, the bouncer is registered as boxmunge-firewall-bouncer, its key written root-only, and it must pull CrowdSec's decisions. CrowdSec's MemoryMax is 15% of the host's memory (256 MiB to 1 GiB), and the bouncer is capped at 128M. A box without swap gets /swapfile: half its memory, 1 to 4 GiB, at most a tenth of the free disk, with vm.swappiness 10; existing swap is left alone. A step that does not take is named at the end of the upgrade. New health checks: fail2ban, crowdsec-bouncer and swap; crowdsec also warns when systemd has restarted it.",
+   "verify": "As the supervisor user: 'sudo fail2ban-client status sshd' lists 'Journal matches', 'sudo cscli bouncers list' shows a bouncer with a recent last pull, 'swapon --show' lists swap, and 'sudo boxmunge-server health' shows fail2ban, crowdsec-bouncer and swap ok.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  }
+ ]
+}

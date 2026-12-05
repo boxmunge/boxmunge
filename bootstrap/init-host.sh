@@ -135,6 +135,7 @@ apt-get install -y -qq \
     lsb-release \
     ufw \
     fail2ban \
+    python3-systemd \
     unattended-upgrades \
     python3 \
     python3-pip \
@@ -268,9 +269,8 @@ maxretry = 10
 enabled = true
 port    = ${SSH_PORT}
 EOF
-
-systemctl enable fail2ban
-systemctl restart fail2ban
+# The jail's journal backend, its start and its check: install.sh runs
+# bootstrap/fail2ban.sh on every install and upgrade.
 
 # ---------------------------------------------------------------------------
 # Step 7b: CrowdSec, AIDE, Auditd, AppArmor

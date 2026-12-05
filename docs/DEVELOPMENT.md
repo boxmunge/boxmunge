@@ -46,7 +46,10 @@ src/boxmunge/            server package
   fileutil.py            atomic writes and the advisory locks every mutation uses
 cli/src/boxmunge_cli/    client package
 bootstrap/init-host.sh   one-time host provisioning (users, sshd, UFW, Docker, Caddy)
-install.sh               lays down /opt/boxmunge from a release bundle
+install.sh               lays down /opt/boxmunge from a release bundle; on every install and
+                         upgrade it also makes and checks the host defences: swap.sh,
+                         fail2ban.sh (sshd jail on the journal), crowdsec-acquis.sh and
+                         crowdsec-bouncer.sh (firewall bouncer registered and pulling)
 scripts/boxmunge-upgrade the root upgrade shim: download, verify signature, swap venvs, probation
 system/                  the boxmunge-system container (age, rclone)
 systemd/                 timers: backup, backup-sync, health, kev-watch (every 30 min), maintenance (scan then container-update), auto-update; boxmunge-autofix.service (no timer: the scans start it)

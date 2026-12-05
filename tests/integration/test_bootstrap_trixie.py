@@ -33,15 +33,16 @@ _PRELUDE = (
 )
 
 
-def _run_on_trixie(script: str, timeout: int = 900) -> subprocess.CompletedProcess:
+def _run_on_trixie(script: str, timeout: int = 900, image: str = IMAGE,
+                   docker_args: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
     name = f"bmtest-bootstrap-{uuid.uuid4().hex[:10]}"
     return subprocess.run(
-        ["docker", "run", "--rm", "--name", name,
+        ["docker", "run", "--rm", "--name", name, *docker_args,
          "-v", f"{REPO / 'bootstrap'}:/bootstrap:ro",
          "-v", f"{REPO / 'install.sh'}:/install.sh:ro",
          # sshd-hardening.sh installs the drop-in from the package (/bootstrap/../src).
          "-v", f"{REPO / 'src'}:/src:ro",
-         IMAGE, "bash", "-c", _PRELUDE + script],
+         image, "bash", "-c", _PRELUDE + script],
         capture_output=True, text=True, timeout=timeout, check=False,
     )
 
@@ -91,3 +92,120 @@ def test_install_sh_removes_the_dead_crowdsec_repo_on_trixie() -> None:
         "apt-get update -qq 2>&1 || { echo APT_UPDATE_FAILED; exit 1; }\n"
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# fail2ban runs in the foreground of the shim's restart; no journald in a
+# container, so the journal is empty, but the jail starts only on its backend.
+_F2B_SYSTEMCTL = (
+    "cat > /usr/local/bin/systemctl <<'SH'\n"
+    "#!/bin/sh\n"
+    "if [ \"$1 $2\" = 'restart fail2ban' ] && [ ! -e /tmp/f2b-broken ]; then\n"
+    "    fail2ban-client -x stop >/dev/null 2>&1; mkdir -p /run/fail2ban\n"
+    "    fail2ban-client -x start >/tmp/f2b.start 2>&1\n"
+    "fi\n"
+    "exit 0\n"
+    "SH\n"
+    "chmod +x /usr/local/bin/systemctl\n"
+)
+# init-host.sh's jail.local.
+_JAIL_LOCAL = "printf '[sshd]\\nenabled = true\\nport    = 922\\n' > /etc/fail2ban/jail.local\n"
+
+
+@pytest.mark.parametrize("image", [IMAGE, "debian:bookworm"])
+def test_fail2ban_sh_runs_the_sshd_jail_on_the_journal(image: str) -> None:
+    """Debian 12's fail2ban looks for /var/log/auth.log, which a box without
+    rsyslog lacks; fail2ban.sh moves the jail to the journal on 12 and 13."""
+    result = _run_on_trixie(
+        _F2B_SYSTEMCTL
+        + "apt-get install -y -qq fail2ban >/dev/null\n"
+        + _JAIL_LOCAL
+        + "mkdir -p /run/fail2ban\n"
+        "if fail2ban-client -x start >/tmp/before 2>&1; then echo BEFORE=started;"
+        " fail2ban-client -x stop >/dev/null; else echo BEFORE=failed; fi\n"
+        "bash /bootstrap/fail2ban.sh > /tmp/f.log 2>&1 || { cat /tmp/f.log; exit 1; }\n"
+        "cat /tmp/f.log\n"
+        "fail2ban-client status sshd\n"
+        "dpkg-query -W -f='${db:Status-Status}\\n' python3-systemd\n"
+        # Verifies, rather than trusts, a restart: a jail that does not come up fails.
+        "fail2ban-client -x stop >/dev/null; touch /tmp/f2b-broken\n"
+        "sed 's/^VERIFY_SECONDS=30$/VERIFY_SECONDS=3/' /bootstrap/fail2ban.sh > /tmp/short.sh\n"
+        "bash /tmp/short.sh && { echo BROKEN_JAIL_PASSED; exit 1; } || true\n",
+        image=image,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = result.stdout
+    if image == "debian:bookworm":
+        assert "BEFORE=failed" in out, out
+    assert "fail2ban's sshd jail is running on the systemd journal" in out
+    assert "Journal matches:\t_SYSTEMD_UNIT=ssh.service + _COMM=sshd + _COMM=sshd-session" in out
+    assert "installed" in out.splitlines()
+    assert "fail2ban's sshd jail is not running on the systemd journal 3s" in result.stderr
+
+
+# CrowdSec and the bouncer run in the background the way their units do; the
+# bouncer's start is skipped once /tmp/bouncer-broken exists.
+_CS_SYSTEMCTL = """cat > /usr/local/bin/systemctl <<'SH'
+#!/bin/sh
+for a in "$@"; do unit="$a"; done
+case "$1" in
+restart)
+    if [ -f "/run/$unit.pid" ]; then kill "$(cat "/run/$unit.pid")"; rm -f "/run/$unit.pid"; sleep 2; fi
+    case "$unit" in
+    crowdsec)
+        setsid crowdsec -c /etc/crowdsec/config.yaml >/tmp/cs.out 2>&1 &
+        echo $! > /run/crowdsec.pid; sleep 6 ;;
+    crowdsec-firewall-bouncer)
+        [ -e /tmp/bouncer-broken ] && exit 0
+        setsid crowdsec-firewall-bouncer -c /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml \\
+            >/tmp/b.out 2>&1 &
+        echo $! > /run/crowdsec-firewall-bouncer.pid; sleep 2 ;;
+    esac ;;
+is-active)
+    [ -f "/run/$unit.pid" ] && kill -0 "$(cat "/run/$unit.pid")" 2>/dev/null; exit $? ;;
+esac
+exit 0
+SH
+chmod +x /usr/local/bin/systemctl
+"""
+
+
+def test_crowdsec_bouncer_sh_registers_a_missing_key_once_and_checks_pulls() -> None:
+    result = _run_on_trixie(
+        _CS_SYSTEMCTL
+        + "apt-get install -y -qq crowdsec crowdsec-firewall-bouncer nftables jq >/dev/null\n"
+        "systemctl restart crowdsec\n"
+        # The package registered a key; CrowdSec forgetting it is the state to repair.
+        "for n in $(cscli bouncers list -o json | jq -r '.[].name'); do"
+        " cscli bouncers delete \"$n\" >/dev/null; done\n"
+        "bash /bootstrap/crowdsec-bouncer.sh > /tmp/1.log 2>&1 || { cat /tmp/1.log; exit 1; }\n"
+        "echo FIRST; cat /tmp/1.log\n"
+        "stat -c 'MODE=%a %U' /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local\n"
+        "bash /bootstrap/crowdsec-bouncer.sh > /tmp/2.log 2>&1 || { cat /tmp/2.log; exit 1; }\n"
+        "echo SECOND; cat /tmp/2.log\n"
+        "cscli bouncers list -o json | jq -r '.[] | \"BOUNCER=\" + .name + \" \" + .type'\n"
+        "grep -c MemoryMax=128M /etc/systemd/system/crowdsec-firewall-bouncer.service.d/"
+        "boxmunge-limits.conf\n"
+        "touch /tmp/bouncer-broken\n"
+        "sed 's/^VERIFY_SECONDS=60$/VERIFY_SECONDS=6/' /bootstrap/crowdsec-bouncer.sh > /tmp/short.sh\n"
+        "bash /tmp/short.sh && { echo STOPPED_BOUNCER_PASSED; exit 1; } || true\n",
+        docker_args=("--cap-add", "NET_ADMIN"),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    first, second = result.stdout.split("FIRST\n", 1)[1].split("SECOND\n", 1)
+    assert "Registering crowdsec-firewall-bouncer with CrowdSec" in first
+    assert "crowdsec-firewall-bouncer is active and pulls CrowdSec's decisions" in first
+    assert "MODE=600 root" in first
+    assert "Registering" not in second and "API key is registered with CrowdSec" in second
+    bouncers = [line for line in second.splitlines() if line.startswith("BOUNCER=")]
+    assert bouncers == ["BOUNCER=boxmunge-firewall-bouncer crowdsec-firewall-bouncer"]
+    assert "has not pulled CrowdSec's decisions within 6s" in result.stderr
+
+
+def test_swap_sh_leaves_a_container_alone() -> None:
+    result = subprocess.run(
+        ["docker", "run", "--rm", "-v", f"{REPO / 'bootstrap'}:/bootstrap:ro", IMAGE,
+         "bash", "-c", "bash /bootstrap/swap.sh && test ! -e /swapfile"],
+        capture_output=True, text=True, timeout=300, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "not managed in a container" in result.stdout

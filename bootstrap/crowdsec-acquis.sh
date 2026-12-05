@@ -4,7 +4,7 @@
 # Run by install.sh on every install and upgrade, once Caddy is up; idempotent.
 #
 # Checks boxmunge-caddy is the system Caddy, writes the Caddy acquisition and
-# parser and the crowdsec unit's limits, installs the HTTP scenarios if
+# parser and the crowdsec unit's limits (sized from the host's memory), installs the HTTP scenarios if
 # missing, restarts CrowdSec and checks that it tails boxmunge-caddy and
 # parses a Caddy access line into those scenarios.
 # Anything short of that exits non-zero: a CrowdSec that silently reads
@@ -127,17 +127,32 @@ install_scenarios() {
     fi
 }
 
-# MemoryMax bounds what a flood of lines can make CrowdSec hold; GOMEMLIMIT
+# MemoryMax bounds what a flood of lines can make CrowdSec hold: 15% of the
+# host's memory, at least 256 MiB and at most 1 GiB. GOMEMLIMIT (80% of it)
 # makes Go collect before reaching it; Restart brings it back if it is killed,
 # so hitting the bound never switches detection off for good.
+# crowdsec_memory_max_mib <meminfo file>: the bound in MiB.
+crowdsec_memory_max_mib() {
+    local kib mib
+    kib="$(awk '$1 == "MemTotal:" && $3 == "kB" { print $2 }' "$1")"
+    [[ "${kib}" =~ ^[0-9]+$ ]] \
+        || fail "cannot read MemTotal from $1: CrowdSec's memory bound is sized from it"
+    mib=$((kib * 15 / 100 / 1024))
+    if (( mib < 256 )); then mib=256; fi
+    if (( mib > 1024 )); then mib=1024; fi
+    echo "${mib}"
+}
+
 write_limits() {
+    local max
+    max="$(crowdsec_memory_max_mib /proc/meminfo)"
     install -d -m 755 "$(dirname "${DROPIN}")"
-    cat > "${DROPIN}.tmp" <<'UNIT'
+    cat > "${DROPIN}.tmp" <<UNIT
 # Managed by boxmunge (bootstrap/crowdsec-acquis.sh); rewritten on upgrade.
 [Service]
-MemoryMax=512M
+MemoryMax=${max}M
 TasksMax=256
-Environment=GOMEMLIMIT=400MiB
+Environment=GOMEMLIMIT=$((max * 80 / 100))MiB
 Restart=on-failure
 RestartSec=5s
 UNIT
