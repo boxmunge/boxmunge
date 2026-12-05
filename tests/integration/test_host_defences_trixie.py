@@ -162,9 +162,7 @@ def test_crowdsec_bouncer_sh_on_debian_crowdsec_1_4() -> None:
     assert len(bouncers) == 1 and bouncers[0].startswith("BOUNCER=boxmunge-firewall-bouncer-")
     assert bouncers[0].endswith(" crowdsec-firewall-bouncer")
     assert f"ID={bouncers[0].split()[0].removeprefix('BOUNCER=')}" in out
-    # The check waits for the registration it wrote the key for.
-    assert f"has not pulled CrowdSec's decisions as {bouncers[0].split()[0].removeprefix('BOUNCER=')}" \
-        " within 6s" in result.stderr
+    assert "has not pulled CrowdSec's decisions within 6s" in result.stderr
 
 
 # CrowdSec's packages before Debian's: the key in the main config, CrowdSec

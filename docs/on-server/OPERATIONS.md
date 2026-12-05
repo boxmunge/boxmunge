@@ -1459,7 +1459,12 @@ firewall. The installer asks CrowdSec's local API (at the bouncer's `api_url`) w
 bouncer reads (`/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local` on Debian's package,
 the `.yaml` itself on CrowdSec's own) is accepted. If not, it registers a new bouncer,
 `boxmunge-firewall-bouncer-<date>`, and writes its key there, root-only; the registration it
-replaces is removed only once the bouncer pulls with the new key. It bounds the bouncer
+replaces is removed only once the bouncer pulls with the new key. The name is kept in
+`crowdsec-firewall-bouncer.yaml.boxmunge-name`; a later run that finds it naming a registration
+CrowdSec no longer lists, or not the one pulling (the key was replaced outside boxmunge), forgets it
+with a warning and removes nothing. A `boxmunge-firewall-bouncer` registration left from before the
+name was kept is not removed: delete it with `sudo cscli bouncers delete <name>` once
+`sudo cscli bouncers list` shows another one pulling. It bounds the bouncer
 (`MemoryMax=128M`, `MemorySwapMax=0`, `Restart=on-failure`), restarts it only when something
 changed or it is not running, and the step is incomplete unless the bouncer has pulled CrowdSec's
 decisions within the last 30 seconds (60 after a restart). An accepted key is never replaced, and

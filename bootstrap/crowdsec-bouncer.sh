@@ -27,9 +27,10 @@ VERIFY_SECONDS=60
 # Without a restart, a pull this recent shows the bouncer pulling (it pulls
 # every 10 seconds by default).
 RECENT_SECONDS=30
-# The name of the registration boxmunge last wrote a key for. While its key is
-# configured, the check waits for that registration to pull, and then the
-# older ones go, even when the run that registered it failed its check.
+# The name of the registration boxmunge last wrote a key for. Once that
+# registration is seen pulling, the older ones go, even when the run that
+# registered it failed its check. A name CrowdSec no longer lists, or whose
+# registration is not the one pulling, is forgotten with a warning.
 NAME_FILE="${CONFIG}.boxmunge-name"
 REGISTERED=""
 
@@ -90,9 +91,12 @@ register() {
         cscli bouncers delete "${name}" >/dev/null
         fail "cscli bouncers add ${name} returned no usable API key"
     fi
+    # The name first, whole: a run stopped before the key is written leaves
+    # the old key, which the next run replaces (and the name with it).
+    install -m 644 -o root -g root /dev/null "${NAME_FILE}.tmp"
+    printf '%s\n' "${name}" > "${NAME_FILE}.tmp"
+    mv -f "${NAME_FILE}.tmp" "${NAME_FILE}"
     write_key "${key}"
-    install -m 644 -o root -g root /dev/null "${NAME_FILE}"
-    printf '%s\n' "${name}" > "${NAME_FILE}"
     # The package's registration, left for a CrowdSec configured later: this
     # key replaces it, and while it is listed the unit will not start.
     if [[ -f "${PENDING}" ]]; then
@@ -100,6 +104,23 @@ register() {
         [[ -s "${PENDING}" ]] || rm -f "${PENDING}"
     fi
     REGISTERED="${name}"
+}
+
+# The registration NAME_FILE names, if it is one of ours CrowdSec lists
+# unrevoked. Otherwise (deleted, revoked, empty, not a name boxmunge makes)
+# the file is dropped with a warning, and nothing is retired this run.
+saved_name() {
+    local name
+    [[ -f "${NAME_FILE}" ]] || return 0
+    name="$(head -c 100 "${NAME_FILE}" | tr -d '\n')"
+    if [[ "${name}" =~ ^${PREFIX}-[0-9]+$ ]] && bouncers | jq -e --arg n "${name}" \
+            '[.[]? | select(.name == $n and (.revoked | not))] | length > 0' >/dev/null; then
+        printf '%s' "${name}"
+        return 0
+    fi
+    echo "  WARNING: ${NAME_FILE} names no registration CrowdSec lists as active" \
+        "('$(tr -cd '[:alnum:]_.-' <<<"${name}")'); forgetting it, and keeping every registration" >&2
+    rm -f "${NAME_FILE}"
 }
 
 # Once the bouncer pulls with the new key: the registrations it replaces.
@@ -157,15 +178,19 @@ pulled_since() {
 
 [[ -f "${CONFIG}" ]] || fail "${CONFIG} is missing: run 'sudo apt-get install --reinstall ${UNIT}', then the installer again"
 
+
+# current: the registration boxmunge believes holds the configured key.
+# required: the one that must pull (only right after registering it); with
+# none, any firewall bouncer's pull shows the configured key works.
 current=""
+required=""
 if key_valid "$(setting api_key)"; then
     echo "  CrowdSec accepts ${UNIT}'s API key"
-    if [[ -f "${NAME_FILE}" ]]; then
-        current="$(cat "${NAME_FILE}")"
-    fi
+    current="$(saved_name)"
 else
     register
     current="${REGISTERED}"
+    required="${REGISTERED}"
 fi
 limits="$(write_limits)"
 
@@ -177,17 +202,26 @@ else
     started=$(($(date +%s) - RECENT_SECONDS))
 fi
 deadline=$((SECONDS + VERIFY_SECONDS))
-until systemctl is-active --quiet "${UNIT}" && pulled_since "${started}" "${current}"; do
+until systemctl is-active --quiet "${UNIT}" && pulled_since "${started}" "${required}"; do
     if (( SECONDS >= deadline )); then
-        fail "${UNIT} has not pulled CrowdSec's decisions${current:+ as ${current}} within ${VERIFY_SECONDS}s,
-       so CrowdSec's bans do not reach the firewall.
-       'sudo systemctl status ${UNIT}', /var/log/crowdsec-firewall-bouncer.log and
-       'sudo cscli bouncers list' show why; fix it and run the installer again."
+        fail "${UNIT} has not pulled CrowdSec's decisions${required:+ as ${required}} within ${VERIFY_SECONDS}s,
+       so CrowdSec's bans do not reach the firewall. Check 'sudo systemctl status ${UNIT}',
+       /var/log/crowdsec-firewall-bouncer.log and 'sudo cscli bouncers list' (is the
+       bouncer there, unrevoked, with a recent last pull?); fix that and run the installer
+       again. ${required:+Its key is written, so the next run checks it without registering again.}"
     fi
     sleep 2
 done
-# The registration that pulled holds the configured key; the older ones go.
+# The older registrations go only once the one boxmunge named has pulled: it
+# holds the configured key. If another pulled instead (the key was replaced
+# outside boxmunge), the name is forgotten and nothing is retired.
 if [[ -n "${current}" ]]; then
-    retire_old "${current}"
+    if pulled_since "${started}" "${current}"; then
+        retire_old "${current}"
+    else
+        echo "  WARNING: ${UNIT} pulls with a key that is not ${current}'s (was it reconfigured" \
+            "outside boxmunge?); forgetting ${current}, and keeping every registration" >&2
+        rm -f "${NAME_FILE}"
+    fi
 fi
 echo "  ${UNIT} is active and pulls CrowdSec's decisions"
