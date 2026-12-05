@@ -144,6 +144,12 @@ def test_crowdsec_bouncer_sh_on_debian_crowdsec_1_4() -> None:
         "echo PACKAGE=$(cat /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.id)\n"
         + _RUNS.replace("KEYFILE", "/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local")
         + "echo ID=$(cat /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.id)\n"
+        # CrowdSec's local API briefly down (a reload restarts it): the key
+        # check waits for it, a bounded while, rather than failing at once.
+        "kill \"$(cat /run/crowdsec.pid)\"; rm /run/crowdsec.pid; sleep 1\n"
+        "( bash /bootstrap/crowdsec-bouncer.sh > /tmp/4.log 2>&1; echo \"RC4=$?\" >> /tmp/4.log ) &\n"
+        "sleep 5; systemctl restart crowdsec; wait\n"
+        "echo FOURTH; cat /tmp/4.log\n"
         # Checked, not trusted: a bouncer that does not run fails.
         "kill \"$(cat /run/crowdsec-firewall-bouncer.pid)\"; rm /run/crowdsec-firewall-bouncer.pid\n"
         "touch /tmp/bouncer-broken\n"
@@ -159,6 +165,8 @@ def test_crowdsec_bouncer_sh_on_debian_crowdsec_1_4() -> None:
     assert len(bouncers) == 1 and bouncers[0].startswith("BOUNCER=boxmunge-firewall-bouncer-")
     assert bouncers[0].endswith(" crowdsec-firewall-bouncer")
     assert f"ID={bouncers[0].split()[0].removeprefix('BOUNCER=')}" in out
+    fourth = out.split("FOURTH\n", 1)[1]
+    assert "RC4=0" in fourth and "CrowdSec accepts" in fourth, fourth
     assert "has not pulled CrowdSec's decisions within 6s" in result.stderr
 
 
@@ -186,9 +194,11 @@ def test_crowdsec_bouncer_sh_on_crowdsec_1_6() -> None:
                    check=True, capture_output=True, timeout=600)
     try:
         deadline = time.monotonic() + 120
-        while subprocess.run(["docker", "exec", name, "cscli", "bouncers", "list"],
+        # The local API answering, not just its database: `cscli bouncers
+        # list` reads the database and succeeds before the API listens.
+        while subprocess.run(["docker", "exec", name, "cscli", "lapi", "status"],
                              capture_output=True, timeout=30).returncode != 0:
-            assert time.monotonic() < deadline, "CrowdSec 1.6 did not start"
+            assert time.monotonic() < deadline, "CrowdSec 1.6's local API did not start"
             time.sleep(2)
         script = (
             "set -u\napk add --no-cache -q curl jq coreutils >/dev/null\n"

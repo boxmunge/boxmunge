@@ -53,13 +53,15 @@ setting() {
 
 # Whether CrowdSec's local API (at the bouncer's api_url) accepts key $1.
 # Fails when it cannot tell: an unreachable API is no reason to re-register.
-# The key goes to curl on stdin, never in its arguments.
+# A reload restarts the API, so a refused connection is retried for about 20
+# seconds first. The key goes to curl on stdin, never in its arguments.
 key_valid() {
     local url code
     url="$(setting api_url)"
     [[ -n "${url}" ]] || fail "${CONFIG} sets no api_url"
     code="$(printf 'header = "X-Api-Key: %s"\nuser-agent = "boxmunge-install"\n' "$1" \
-        | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --max-redirs 0 --noproxy '*' -K - \
+        | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --max-redirs 0 --noproxy '*' \
+            --retry 10 --retry-delay 2 --retry-connrefused -K - \
             "${url%/}/v1/decisions?ip=192.0.2.1")" \
         || fail "cannot reach CrowdSec's local API at ${url} to check ${UNIT}'s key
        (is crowdsec running? 'sudo systemctl status crowdsec')"
