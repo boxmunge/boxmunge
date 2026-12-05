@@ -357,10 +357,11 @@ def restart_projects(paths: BoxPaths, *, refused: Collection[str],
 
 def _restart_locked(
     paths: BoxPaths, project_dir: Path, project_name: str,
-    refused: Collection[str], result: Restart,
+    refused: Collection[str], result: Restart, *, component: str = "upgrade",
 ) -> None:
     """Restart one project, recording the outcome in `result`. Caller holds
-    its project lock.
+    its project lock. `component` names the operation in the log (the Docker
+    patch run restarts projects this way too).
 
     Every reason to leave the project alone is checked here, under the
     lock: a pause or quarantine that completed while the upgrade waited for
@@ -375,7 +376,7 @@ def _restart_locked(
     block = is_blocked(project_name, paths)
     if block:
         if block.reason is BlockReason.QUARANTINED:
-            log_operation("upgrade", block.skip_message, paths, project=project_name)
+            log_operation(component, block.skip_message, paths, project=project_name)
         return
     # The health monitor stopped it after a critical result. Starting
     # it would leave the stop marker standing over a running project
@@ -383,18 +384,18 @@ def _restart_locked(
     # brings it back deliberately.
     if is_monitor_stopped(project_name, paths):
         result.monitor_stopped.append(project_name)
-        log_operation("upgrade", f"Not restarting {project_name}: the health "
+        log_operation(component, f"Not restarting {project_name}: the health "
                       f"monitor stopped it; run `recover {project_name}` once "
                       f"it is fixed", paths, project=project_name)
         return
     if project_name in refused:
-        log_operation("upgrade", f"Not restarting {project_name}: its compose.yml "
+        log_operation(component, f"Not restarting {project_name}: its compose.yml "
                       f"was refused; its containers are left as they are",
                       paths, project=project_name)
         return
 
     try:
-        compose_up_checked(paths, project_name, component="upgrade",
+        compose_up_checked(paths, project_name, component=component,
                            compose_files=_compose_files(paths, project_name))
         result.succeeded.append(project_name)
     except ComposeRefused:
@@ -404,5 +405,5 @@ def _restart_locked(
         result.start_refused.append(project_name)
     except DockerError as e:
         result.failed.append(project_name)
-        log_error("upgrade", f"Failed to restart {project_name}: {e}",
+        log_error(component, f"Failed to restart {project_name}: {e}",
                   paths, project=project_name)

@@ -127,6 +127,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "shell.py:handle_scp_upload": (2, _SHELL),
     "userns/images.py:_root_only_dir": (1, _USERNS),
     "userns/journal.py:_checked_dir": (1, "upgrade-root/, root's alone, under upgrade.lock"),
+    "docker_patch_record.py:_dir_ok": (1, "upgrade-root/, root's alone, made 0700 if missing"),
     "userns/switch.py:write_daemon_json": (1, _USERNS),
     "commands/autofix_upstream.py:_release_images": (1, _PRIVATE_TMP),
     "backup_offline.py:run_offline": (1, _PRIVATE_TMP),

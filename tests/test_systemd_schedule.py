@@ -125,3 +125,16 @@ def test_jobs_service_stops_every_worker_and_is_one_unit() -> None:
     assert service.get("KillMode", "control-group") == "control-group"
     assert sorted(p.name for p in UNITS.glob("boxmunge-jobs*")) == [
         "boxmunge-jobs.path", "boxmunge-jobs.service"]
+
+
+def test_the_docker_patch_unit_is_root_and_never_bound_to_the_daemon_it_restarts() -> None:
+    """The packages it installs restart docker.service; a Requires= or
+    BindsTo= on it would stop the run that is waiting for the daemon."""
+    unit = _unit("boxmunge-docker-patch.service")
+    assert "Requires" not in unit["Unit"] and "BindsTo" not in unit["Unit"]
+    assert "docker.service" in unit["Unit"]["After"]
+    service = unit["Service"]
+    assert (service["Type"], service["User"]) == ("oneshot", "root")
+    assert service["ExecStart"] == "/opt/boxmunge/bin/boxmunge docker-patch"
+    timer = _unit("boxmunge-docker-patch.timer")["Timer"]
+    assert timer["OnCalendar"] == "*:00/15" and "Persistent" not in timer

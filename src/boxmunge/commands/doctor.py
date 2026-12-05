@@ -114,6 +114,9 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
         from boxmunge.engine_version import engine_version_problem
         problem = engine_version_problem()
         check("Docker Engine version supported", problem is None, problem or "")
+        from boxmunge.health_checks.docker_patching import summary
+        status, detail = summary(paths)
+        (info if status in ("ok", "skip") else warn)("Docker patching", detail)
 
     # age and rclone run only inside the system container (no host fallback)
     from boxmunge.system_container import connect, stale_image, SystemContainerError

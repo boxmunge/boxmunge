@@ -2717,7 +2717,8 @@ unless `health` also ran past its budget before the upgrade.
 | `autofix-queue` | an urgent autofix has waited 2 hours since it was found without starting (the autofix unit does not start, or another operation keeps holding the project), or a queue entry cannot be read | the supervisor user runs `journalctl -u boxmunge-autofix` and `systemctl start boxmunge-autofix.service`; `log --component autofix` says why. The scans have stopped holding the quarantine back |
 | `ufw`, `crowdsec`, `aide`, `auditd`, `sysctl` | a host hardening component is off or misconfigured | `doctor`, then the supervisor user |
 | `auto-updates` | OS security updates are not being fetched or installed | see [OS security updates](#os-security-updates) |
-| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate) is inactive | the supervisor user runs `systemctl enable --now <timer>` |
+| `docker-patching` | Docker is held for manual patching (`host_patching.docker: manual`) and an update is pending; the last window run failed or was rolled back; or an update has been pending for more than 2 nights (the window kept being deferred). The detail also names a newer Engine major when one is available | see [Docker patching](#docker-patching) |
+| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch) is inactive | the supervisor user runs `systemctl enable --now <timer>` |
 
 Because an error during probation that was not there before the upgrade rolls it back, only three
 things report an error. One is a
@@ -2944,7 +2945,79 @@ replaces that file, if it is unedited, with the bundled
 `bootstrap/50unattended-upgrades-debian`. The next daily run then installs the backlog and, if a
 package needs it, reboots in the maintenance window.
 
-The check never runs `apt-get update` itself. To see the cause, as the supervisor user run
+These are the OS's own packages. Docker's come from Docker's apt repository, which
+unattended-upgrades does not cover: boxmunge patches them itself (next section).
+
+### Docker patching
+
+Docker Engine, its CLI, containerd (which carries runc), the rootless extras and the buildx and
+Compose plugins come from Docker's apt repository. boxmunge patches them once a night inside
+`host_patching.window` (default `05:00-06:00`, the box's local time; it may cross midnight). The
+default falls after the night's backups, maintenance and backup sync, the 04:00 OS reboot and the
+auto-update after it, and before Debian's own upgrades from 06:00, clear of the hours a
+daylight-saving change skips or repeats. A window that holds the OS reboot time
+(`Automatic-Reboot-Time` in `/etc/apt/apt.conf.d/20auto-upgrades`) is refused by the run, alerted,
+and warned of by `health`: move it. The `boxmunge-docker-patch.timer` ticks every 15 minutes; the
+run acts only in the window, once a night, and waits for the next tick while a backup, the
+nightly maintenance, an auto-update, autofix, the KEV watch, the job runner or apt's own upgrade
+is running, while an upgrade holds `upgrade.lock`, or while any project's lock is held.
+
+A run refreshes apt's lists and moves each package to the newest release of its installed major
+version. A newer major of any of them (the Engine 28 to 29, containerd.io 1.7 to 2.x, a Compose
+plugin major) is alerted once and never installed: read Docker's release notes, then as the
+supervisor user, at a quiet time, run the `apt-get install --only-upgrade` command the alert
+names. So this patching never brings an Engine older than boxmunge's minimum (28) up to it: that
+is the operator's upgrade (see [Upgrading the Platform](#upgrading-the-platform)). A package held
+with `apt-mark hold` is your own hold: while any Docker package is held, the run leaves them all
+alone, with a reminder at most once a week and a note in `health`; `apt-mark unhold` it to have
+them patched.
+
+The packages restart containerd and the Docker daemon, which stops every container for a minute
+or so. Before installing, the run refuses (alerted) if a paused, quarantined or monitor-stopped
+project has a stopped container with a restart policy other than `no`, which the restart could
+start. It
+holds every project's lock, keeps every configuration file (`/etc/docker/daemon.json`, with
+user-namespace remapping, is kept as it is), waits for the daemon, and restarts each project
+through the same checked start an upgrade uses: paused, quarantined and monitor-stopped
+projects stay down. Then it checks that the Engine meets the minimum, remapping is as it was,
+every container with a restart policy that was running is running again, and no held project
+came back.
+
+A failure alerts. When the daemon itself fails those checks, or apt fails after changing a
+package, the run installs the versions it recorded before and checks again, provided Docker's
+repository still offers them and no major version was crossed; the alert says which happened. An
+apt failure that changed nothing is reported and nothing is rolled back. When containers fail to
+come back, the alert names them and the rollback command, and nothing is rolled back: the daemon
+is healthy, and a rollback would restart every container again without fixing a project. A
+project its own start check refuses is named, with no rollback suggested: fix it and redeploy.
+A run cut short (a reboot) keeps its mark and starting versions through deferrals, and the next
+tick in the window finishes it or rolls it back. The record of the runs is root's, in
+`upgrade-root/docker-patch.json`; `health` (as root) warns when a patch has been pending with no
+successful run for 3 nights, naming what keeps deferring it.
+
+`sudo boxmunge-server docker-patch --status` shows the setting, what is pending and the last
+run; `sudo boxmunge-server docker-patch --now` patches at once, whatever the setting and the time.
+
+**Holding Docker for manual patching.** If you really must, set this in `boxmunge.yml` as the
+supervisor user:
+
+```yaml
+host_patching:
+  docker: manual
+  accept_unpatched_docker: true
+```
+
+`docker: manual` is refused without `accept_unpatched_docker: true` beside it. These packages
+are the boundary between every container and the host: until their updates are installed, each
+flaw fixed in them stays open on the box. `health` (`docker-patching`) and `doctor` warn while an
+update is pending, and `docker-patch --now` installs it. The setting is box-wide and the
+operator's alone: no project manifest, deploy-shell command, MCP tool or API action reads or
+changes it. A box installed with `--no-auto-updates` (it has no
+`/etc/apt/apt.conf.d/20auto-upgrades`) has Docker held: install writes the block, and the 0.12
+upgrade writes it, with a comment saying so, into a `boxmunge.yml` that has no `host_patching`
+yet.
+
+The `auto-updates` check never runs `apt-get update` itself. To see the cause, as the supervisor user run
 `sudo apt-get update`: the failing source is named in its `E:` and `W:` lines. Fix or remove that
 source under `/etc/apt/sources.list.d/` and run `sudo apt-get update` again until it succeeds. A
 manual `apt-get update` does not refresh the stamp; the next daily run does, or start it now with
@@ -3239,8 +3312,8 @@ A rollback swaps the venvs back, restores the stash the upgrade made (never just
 `stashes/`), and re-runs `upgrade --apply` with the previous release, so its overlays and Caddy sites are regenerated and projects restarted on
 them. It also puts back the previous release's systemd units: each venv slot keeps a copy of
 its release's units (`env-<slot>/boxmunge-systemd`), so the units the newer release added (in
-0.12, `boxmunge-maintenance.timer`, `boxmunge-kev-watch.timer`, `boxmunge-audit-rotate.timer`
-and `boxmunge-autofix.service`)
+0.12, `boxmunge-maintenance.timer`, `boxmunge-kev-watch.timer`, `boxmunge-audit-rotate.timer`,
+`boxmunge-docker-patch.timer` and `boxmunge-autofix.service`)
 are disabled and removed, and the ones it retired come back enabled. The next upgrade then runs
 the new release's `install.sh` again. Shims before 0.11.11 do not do this, which is why 0.12
 installs only over 0.11.11 or later: the shim running that upgrade is one that does. Every

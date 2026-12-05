@@ -321,6 +321,7 @@ Recurring operations run via systemd timers:
 | `boxmunge-backup-sync.timer` | Daily at 03:00 | `backup-sync` |
 | `boxmunge-maintenance.timer` | Daily at 02:30 (up to 30 min jitter) | `security scan`, then `container-update`, in one unit |
 | `boxmunge-kev-watch.timer` | Every 30 minutes (up to 2 min jitter) | `security kev-watch` |
+| `boxmunge-docker-patch.timer` | Every 15 minutes; acts once a night inside `host_patching.window` (default 05:00-06:00) | `docker-patch` |
 | `boxmunge-auto-update.timer` | Every 4 hours (up to 30 min jitter) | `auto-update` |
 | `boxmunge-audit-rotate.timer` | Monthly, 00:15 on the 1st | `_audit-rotate` (as root: rotates the append-only audit log) |
 
@@ -339,7 +340,7 @@ Container update leaves a service that runs a patched image alone, so before pat
 
 All timers but the KEV watch use `Persistent=true` so a missed run (e.g., server was rebooted) executes on next start rather than being silently skipped. A missed KEV watch tick is not replayed: the next one comes within half an hour.
 
-Host security patching is handled by unattended-upgrades, configured to install security updates automatically and reboot during a configurable maintenance window (default 04:00). Because an enabled service proves nothing about updates arriving, the `auto-updates` health check and every `auto-update` run look for evidence (a recent successful `apt-get update`, a recent successful `unattended-upgrade` run, successful apt-daily runs), and `auto-update` sends a Pushover alert when it is missing.
+Host security patching is handled by unattended-upgrades, configured to install security updates automatically and reboot during a configurable maintenance window (default 04:00). Because an enabled service proves nothing about updates arriving, the `auto-updates` health check and every `auto-update` run look for evidence (a recent successful `apt-get update`, a recent successful `unattended-upgrade` run, successful apt-daily runs), and `auto-update` sends a Pushover alert when it is missing. unattended-upgrades covers the OS's packages only: Docker Engine, containerd/runc and the Docker CLI plugins come from Docker's repository and are patched by `docker-patch` in the nightly window, each within its installed major version, with the daemon restart sequenced around the projects and verified afterwards (OPERATIONS.md, "Docker patching"). The operator can hold them (`host_patching.docker: manual`, with `accept_unpatched_docker: true`); `health` warns while an update is pending.
 
 `doctor` and the `timers` health check verify that every timer above is active; the `jobs-runner` health check verifies the job runner's path unit.
 

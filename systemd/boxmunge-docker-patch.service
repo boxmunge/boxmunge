@@ -1,0 +1,16 @@
+[Unit]
+Description=boxmunge Docker patch (Docker Engine, containerd, runc, CLI plugins)
+# Ordered after the daemon, never bound to it: the packages this installs
+# restart docker.service, which must not stop this run.
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/boxmunge/bin/boxmunge docker-patch
+StandardOutput=journal
+StandardError=journal
+# apt waits up to 15 min for the dpkg lock; the install, the daemon's return,
+# the projects' restarts and a rollback fit well inside this.
+TimeoutStartSec=2h

@@ -1,0 +1,12 @@
+[Unit]
+Description=boxmunge Docker patch timer (acts inside host_patching.window)
+
+[Timer]
+# Every 15 minutes: the run itself acts only inside the window set in
+# boxmunge.yml, once a night, and waits for the other boxmunge jobs. No
+# Persistent= on purpose: a missed tick is not replayed.
+OnCalendar=*:00/15
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

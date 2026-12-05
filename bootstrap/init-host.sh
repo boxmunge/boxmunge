@@ -388,6 +388,12 @@ chmod 640 "${BOXMUNGE_ROOT}/config/backup.key"
 chown root:"${DEPLOY_USER}" "${BOXMUNGE_ROOT}/config/backup.key"
 
 # Write boxmunge.yml from template values
+DOCKER_PATCHING=window
+ACCEPT_UNPATCHED_DOCKER=false
+if [[ "${INSTALL_AUTO_UPDATES}" != "true" ]]; then
+    DOCKER_PATCHING=manual
+    ACCEPT_UNPATCHED_DOCKER=true
+fi
 cat > "${BOXMUNGE_ROOT}/config/boxmunge.yml" <<EOF
 # boxmunge host configuration. Edited by hand, as root.
 
@@ -418,6 +424,15 @@ reboot:
 logging:
   docker_max_size: "50m"
   docker_max_file: 5
+
+# Docker Engine, containerd/runc and the Docker CLI plugins: patched nightly
+# in the window (boxmunge docker-patch), unless held for manual patching
+# (--no-auto-updates holds them). docker: manual stands only beside
+# accept_unpatched_docker: true; OPERATIONS.md, "Docker patching".
+host_patching:
+  docker: ${DOCKER_PATCHING}
+  window: "05:00-06:00"
+  accept_unpatched_docker: ${ACCEPT_UNPATCHED_DOCKER}
 
 # The choice about the version-check service at boxmunge.dev, recorded at
 # install: what it sends and what declining costs is in OPERATIONS.md

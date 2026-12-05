@@ -24,7 +24,7 @@ REPO_INSTALL_COMMAND="$(cat <<'EOF'
 sh -c '. /etc/os-release && install -m 0755 -d /etc/apt/keyrings && curl -fsSL --proto =https --proto-redir =https "https://download.docker.com/linux/$ID/gpg" | gpg --dearmor -o /etc/apt/keyrings/docker.gpg && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" > /etc/apt/sources.list.d/docker.list && apt-get update && apt-get install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin'
 EOF
 )"
-CAVEAT="Docker's repository installs its current release, which may be a newer major than this box runs (29.x, say, with containerd moving from 1.7 to 2.x): read Docker's release notes first. Run it as root at a quiet time: it restarts the Docker daemon and every container with it. Until the Engine is upgraded, this box installs no boxmunge release, security releases included; boxmunge does not upgrade the Engine itself."
+CAVEAT="Docker's repository installs its current release, which may be a newer major than this box runs (29.x, say, with containerd moving from 1.7 to 2.x): read Docker's release notes first. Run it as root at a quiet time: it restarts the Docker daemon and every container with it. Until the Engine is upgraded, this box installs no boxmunge release, security releases included; boxmunge does not upgrade the Engine itself, and its nightly Docker patching stays within the installed major version."
 
 # advice: how to reach the minimum, for where this Docker came from.
 advice() {

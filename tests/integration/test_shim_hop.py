@@ -184,7 +184,8 @@ FLOOR_SHIM = ("boxmunge-upgrade-v0.11.11", "0.11.11")
 # The units this release adds, and the timers it retires (shim_hop.sh's box
 # starts with the previous release's).
 ADDED = ("boxmunge-audit-rotate.service", "boxmunge-audit-rotate.timer",
-         "boxmunge-autofix.service", "boxmunge-jobs.path", "boxmunge-jobs.service",
+         "boxmunge-autofix.service", "boxmunge-docker-patch.service",
+         "boxmunge-docker-patch.timer", "boxmunge-jobs.path", "boxmunge-jobs.service",
          "boxmunge-kev-watch.service", "boxmunge-kev-watch.timer",
          "boxmunge-maintenance.service", "boxmunge-maintenance.timer")
 RETIRED = ("boxmunge-container-update.timer", "boxmunge-cve-scan.timer")

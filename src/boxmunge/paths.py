@@ -158,6 +158,9 @@ class BoxPaths:
         self.container_update_state = self.state / "container-updates"
         # Root's alone: only root runs container-update (lock_file.open_root_lock).
         self.container_update_lock = self.upgrade_root / "container-update.lock"
+        # One Docker patch run at a time (docker_patch), and its record.
+        self.docker_patch_lock = self.upgrade_root / "docker-patch.lock"
+        self.docker_patch_state = self.upgrade_root / "docker-patch.json"
         # CISA KEV catalog cache (singleton, fleet-wide). Refreshed best-effort
         # before each scan; consumed by the CVE policy engine as the
         # active-exploitation signal.

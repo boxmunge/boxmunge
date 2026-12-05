@@ -373,6 +373,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("aide", _in("hardening", "check_aide_status")),
         ("auditd", _in("hardening", "check_auditd")),
         ("auto-updates", _in("os_updates", "check_os_updates")),
+        ("docker-patching", _in("docker_patching", "check_docker_patching", paths)),
         ("sysctl", _in("hardening", "check_sysctl_hardening")),
         ("timers", _in("hardening", "check_systemd_timers")),
     ]

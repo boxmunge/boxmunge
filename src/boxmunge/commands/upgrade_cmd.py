@@ -27,11 +27,13 @@ from boxmunge.commands.upgrade_steps import (
 from boxmunge.commands.upgrade_notify import (
     notify_locked_skips, notify_refused,
 )
+from boxmunge.config import ConfigError
 from boxmunge.deploy_dirs import prepare_deploy_dirs
 from boxmunge.docker import caddy_reload, DockerError
 from boxmunge.log import log_operation, log_error
 from boxmunge.manifest import ManifestError
 from boxmunge.migration import MigrationError
+from boxmunge.host_patching_carry import carry_over_no_auto_updates
 from boxmunge.paths import BoxPaths
 from boxmunge.stash import create_stash, prune_stashes
 from boxmunge.upgrade_floor import BelowUpgradeFloor, require_upgrade_floor
@@ -80,6 +82,11 @@ def _migrate_regenerate_reload(
     ones, is not an upgrade that should report success. Excluded projects
     are reported and alerted, and do not fail it."""
     print(f"[{step}/{total}] Migrating manifests and regenerating configs, project by project...")
+    if carry_over_no_auto_updates(paths):
+        print("  boxmunge.yml: Docker patching held (host_patching.docker: manual), as this "
+              "box was installed with --no-auto-updates")
+        log_operation("upgrade", "Docker patching held in boxmunge.yml: the box was "
+                      "installed with --no-auto-updates", paths)
     for problem in prepare_deploy_dirs(paths):
         print(f"  WARNING: {problem}", file=sys.stderr)
     migrated, regen, excluded = apply_projects(paths)
@@ -180,7 +187,7 @@ def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:
     print(f"  New:     {new_version}\n")
     try:
         migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 3)
-    except (ManifestError, MigrationError, UpgradeGateError) as e:
+    except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
     restart = _restart(paths, 3, 3, regen.refused, excluded)
     return _finish(paths, f"Apply {current_version} -> {new_version}",
@@ -204,7 +211,7 @@ def _run_full(
 
     try:
         migrated, regen, excluded = _migrate_regenerate_reload(paths, 2, 5)
-    except (ManifestError, MigrationError, UpgradeGateError) as e:
+    except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
     restart = _restart(paths, 4, 5, regen.refused, excluded)
     prune_stashes(paths, keep=5)
