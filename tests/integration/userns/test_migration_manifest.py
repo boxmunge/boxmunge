@@ -15,6 +15,7 @@ import os
 import socket
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -45,6 +46,32 @@ COMPOSE = f"""services:
 volumes:
   pgdata:
 """
+
+
+# TEMPORARY DIAGNOSTIC (remove with the fix): which entries each run scans.
+def _dbg(*a):
+    print("DBGSCAN", *a, file=sys.__stderr__, flush=True)
+
+
+def _dbg_state(tag):
+    from boxmunge.userns.inventory import take_inventory
+    from boxmunge.userns.preflight_checks import shifted_trees
+    from boxmunge.userns.walk import walk
+    _dbg(tag, "ps:", docker("ps", "-a", "--format", "{{.Names}} {{.Status}} {{.Mounts}}").stdout)
+    _dbg(tag, "volumes:", docker("volume", "ls", "-q").stdout.split())
+    inv = take_inventory(_DBG_PATHS[0])
+    out = []
+    for t in shifted_trees(inv, []):
+        ents = []
+        if os.path.lexists(t):
+            walk(t, lambda rel, st, fd, dfd, name: ents.append(str(rel)))
+        _dbg(tag, "tree", t, len(ents))
+        out += [f"{t}::{e}" for e in ents]
+    _dbg(tag, "total", len(out))
+    return out
+
+
+_DBG_PATHS = []
 
 
 def docker(*args, check=True, cwd=None):
@@ -252,10 +279,13 @@ def _stopped_snapshot(paths):
 
 def test_every_entry_comes_back_bit_for_bit(box) -> None:
     paths, img = box
+    _DBG_PATHS[:] = [paths]
+    first = _dbg_state('pre-count')
     before = _stopped_snapshot(paths)
     assert psql("select count(*) from t") == "5000"
     labels = count(lambda: _m(paths, img))
     s = load_journal(paths).offset
+    _dbg_state('post-migrate')
     assert psql("select count(*) from t") == "5000"
     docker("compose", "-p", PROJECT, "stop", cwd=paths.project_dir(PROJECT))
     after = norm(snapshot(paths))
@@ -268,6 +298,8 @@ def test_every_entry_comes_back_bit_for_bit(box) -> None:
     d = diff(_stopped_snapshot(paths), before)
     print("rollback diff:", d)
     assert not d
+    second = _dbg_state('post-rollback')
+    _dbg("ONLY-FIRST", sorted(set(first) - set(second)), "ONLY-SECOND", sorted(set(second) - set(first)))
     chowns = [i + 1 for i, l in enumerate(labels) if l.startswith("fchown") or l.startswith("chown")]
     chmods = [i + 1 for i, l in enumerate(labels) if l == "fchmod@visit"]
     loads = [i + 1 for i, l in enumerate(labels) if l.startswith("docker load")]
