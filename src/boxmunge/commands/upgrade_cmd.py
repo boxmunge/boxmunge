@@ -6,8 +6,8 @@ reload Caddy -> restart projects -> self-test -> health -> report.
 
 Dispatch modes:
   --dry-run   render migrated manifests + configs in memory; writes nothing
-  --apply     migrate/regen/reload/restart/version-write only (shim
-              handles stash, health, rollback)
+  --apply     migrate/regen/reload/restart/version-write, then start the
+              timers (shim handles stash, health, rollback)
   (default)   full five-step flow with stash, self-test, and health check
 """
 
@@ -38,6 +38,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.stash import create_stash, prune_stashes
 from boxmunge.upgrade_floor import BelowUpgradeFloor, require_upgrade_floor
 from boxmunge.upgrade_exclusions import Exclusions, apply_projects, notify_exclusions
+from boxmunge.userns.daemon_ctl import ControlError, SystemdTimers
 from boxmunge.version import read_installed_version, write_installed_version, get_build_version, parse_version_string
 
 
@@ -111,8 +112,8 @@ def _migrate_regenerate_reload(
     for name, why in sorted({**excluded.install, **excluded.unreadable}.items()):
         print(f"  LEFT AS IS: {name}: {why}")
     if excluded.busy:
-        print(f"  Skipped (busy; keeps its previous configs until its next deploy, resume "
-              f"or recover): {', '.join(excluded.busy)}")
+        print(f"  WARNING: Skipped (busy; keeps its previous configs until its next deploy, "
+              f"resume or recover): {', '.join(excluded.busy)}", file=sys.stderr)
     notify_exclusions(paths, excluded)
 
     print(f"[{step + 1}/{total}] Reloading Caddy...")
@@ -131,7 +132,8 @@ def _restart(paths: BoxPaths, step: int, total: int, refused: dict[str, str],
     if restart.succeeded:
         print(f"  Restarted: {', '.join(restart.succeeded)}")
     if restart.skipped_locked:
-        print(f"  Skipped (locked): {', '.join(restart.skipped_locked)}")
+        print(f"  WARNING: Skipped (locked): {', '.join(restart.skipped_locked)}",
+              file=sys.stderr)
     if restart.monitor_stopped:
         print(f"  Not restarted (stopped by the health monitor; use `recover`): "
               f"{', '.join(restart.monitor_stopped)}")
@@ -174,24 +176,57 @@ def _finish(paths: BoxPaths, label: str, migrated: ManifestMigration, regen: Reg
     return 0
 
 
+def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
+    """The timers and the job runner's path unit, (re)started on this
+    release's code. Under the upgrade shim, bootstrap/systemd-units.sh only
+    enables them: started before the swap, a new Persistent= timer fires at
+    once on the previous release's code and takes the project locks the
+    apply needs. A failure makes the shim roll back."""
+    print(f"[{step}/{total}] Starting the boxmunge timers...")
+    try:
+        started, disabled = SystemdTimers().restart_enabled()
+    except ControlError as e:
+        return _gate_failed(paths, UpgradeGateError(f"starting the boxmunge timers failed: {e}"))
+    print(f"  Started: {', '.join(started) or 'none'}")
+    if disabled:
+        print(f"  WARNING: Not started (not enabled): {', '.join(disabled)}", file=sys.stderr)
+    return 0
+
+
+def _report_busy(excluded: Exclusions, restart: Restart) -> None:
+    """Last in the apply's output, where it is read: the projects another
+    operation held, which this release has not fully reached."""
+    busy = sorted(set(excluded.busy) | set(restart.skipped_locked))
+    if busy:
+        print(f"\nWARNING: {len(busy)} project(s) were busy with another operation and were "
+              f"not fully upgraded: {', '.join(busy)}. Each picks up this release at its next "
+              f"deploy, resume or recover; redeploy it once that operation ends.",
+              file=sys.stderr)
+
+
 def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:
-    """Run migrate/regen/reload/restart/version-write only.
+    """Run migrate/regen/reload/restart/version-write, then start the timers.
 
     The upgrade shim handles stash creation, health checks, and rollback
     externally, so we skip those here. Returns 0 on success and 1 if any
-    step failed, which makes the shim roll back.
+    step failed, which makes the shim roll back. The timers start last, once
+    every project lock the apply took is released.
     """
     print("boxmunge upgrade --apply")
     print("========================\n")
     print(f"  Current: {current_version}")
     print(f"  New:     {new_version}\n")
     try:
-        migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 3)
+        migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 4)
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
-    restart = _restart(paths, 3, 3, regen.refused, excluded)
-    return _finish(paths, f"Apply {current_version} -> {new_version}",
-                   migrated, regen, excluded, restart, new_version)
+    restart = _restart(paths, 3, 4, regen.refused, excluded)
+    rc = _finish(paths, f"Apply {current_version} -> {new_version}",
+                 migrated, regen, excluded, restart, new_version)
+    if rc == 0:
+        rc = _start_timers(paths, 4, 4)
+    _report_busy(excluded, restart)
+    return rc
 
 
 def _run_full(

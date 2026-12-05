@@ -3304,7 +3304,10 @@ How an upgrade is applied and undone:
    Two kinds of project are left exactly as they are (not migrated, regenerated or
    restarted), reported as `LEFT AS IS` or `Skipped (busy)`, alerted, and do not fail the
    upgrade: one with an open install, and one busy with another operation (it keeps its
-   previous configs until its next deploy, resume or recover). A bundle project's manifest
+   previous configs until its next deploy, resume or recover). The upgrade waits up to 60
+   seconds in all for busy projects first, printing `<project> is busy (held by ...)`; one
+   still busy is named again in a `WARNING` that ends the upgrade's output, and alerted at
+   priority 1. Redeploy it once that operation ends. A bundle project's manifest
    is rewritten at the new schema. A git project's is not: its `manifest.yml` links into
    `repo/`, so it is migrated in memory and you are alerted once to update it in the
    repository (see "Deploying a New Project (Git)"). A failure in any of these
@@ -3334,6 +3337,12 @@ How an upgrade is applied and undone:
    0.10.1 needs a redeploy (or the next upgrade) instead: its previous overlay names its
    image by the old name, which the upgrade dropped, and its previous record lacks this
    release's mounts, so the scan and the start checks refuse it.
+   Last, once every project has restarted, `upgrade --apply` restarts boxmunge's enabled
+   timers and the job runner's path unit (`[4/4] Starting the boxmunge timers`), so each
+   runs this release's code on this release's schedule. Before the swap, the upgrade's
+   `install.sh` only installs and enables them: a timer the new release adds never runs on
+   the previous release's code, nor holds a project the apply needs. A timer that fails to
+   start fails the upgrade and triggers a rollback.
 4. A health check runs, then a 6-hour probation. A health error during probation that was not
    there before the upgrade rolls back (see [Verifying Platform Health](#verifying-platform-health)
    for what counts). So does a live environment whose `boxmunge-server` no longer starts, once two

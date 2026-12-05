@@ -613,6 +613,14 @@ floor it proves the refusal leaves the box on its release and still able to inst
 release; at the floor, that the hop completes, and that a hop rolled back after the swap puts
 the previous release's units back.
 
+The running shim is the previous release's, so whatever an upgrade must do differently lives in
+the bundle: `install.sh` and the new release's `upgrade --apply`. One such rule: under the shim
+(`FROM_UPGRADE_SHIM=1`), `bootstrap/systemd-units.sh` installs and enables the timers and the
+job runner's path unit but starts none of them, since that runs before the swap and a new
+`Persistent=` timer with no last-run record fires at once, on the old code. `upgrade --apply`
+restarts the enabled ones as its last step (`SystemdTimers.restart_enabled`), after every
+project restart; a failure there fails the apply.
+
 Code that exists only for a source below the floor is deleted. Code kept for a source above it
 says, where it lives, which floor retires it. Today there is none.
 

@@ -4,6 +4,7 @@
 systemd on a box; a direct dockerd process in the dind CI job
 (tests/integration/userns/dockerd.py), where there is no systemd. Both
 stop and start are idempotent: a resumed migration repeats them.
+`upgrade --apply` starts the timers through SystemdTimers too.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import time
 from typing import Protocol
 
 from boxmunge.docker_run import DockerError, run as _run
-from boxmunge.health_checks.hardening import BOXMUNGE_TIMERS
+from boxmunge.health_checks.hardening import BOXMUNGE_TIMERS, JOBS_PATH_UNIT
 
 _START_TIMEOUT = 120
 _INFO_TIMEOUT = 10
@@ -95,3 +96,18 @@ class SystemdTimers:
             result = _systemctl("enable", "--now", *enabled)
             if result.returncode != 0:
                 raise ControlError(f"re-enabling timers {enabled} failed: {result.stderr.strip()}")
+
+    def restart_enabled(self) -> tuple[list[str], list[str]]:
+        """Restart every enabled boxmunge timer and the job runner's path
+        unit, so each runs on the schedule or watch its unit file now holds.
+        A disabled one is left as it is (a userns migration cut short leaves
+        them so). Returns (restarted, disabled)."""
+        units = (*BOXMUNGE_TIMERS, JOBS_PATH_UNIT)
+        enabled = [u for u in units if _systemctl("is-enabled", "--quiet", u).returncode == 0]
+        disabled = [u for u in units if u not in enabled]
+        if enabled:
+            result = _systemctl("restart", *enabled)
+            if result.returncode != 0:
+                raise ControlError(f"systemctl restart {' '.join(enabled)} failed: "
+                                   f"{result.stderr.strip()}")
+        return enabled, disabled

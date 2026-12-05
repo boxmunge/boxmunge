@@ -21,7 +21,7 @@ def notify_locked_skips(paths: BoxPaths, skipped_locked: list[str]) -> None:
     notify(paths, "upgrade — projects skipped restart",
            f"Upgrade applied but {len(skipped_locked)} project(s) skipped "
            f"restart (locked): {names}. They will pick up new config on next "
-           f"deploy.", component="upgrade")
+           f"deploy.", component="upgrade", priority=1)
 
 
 def notify_refused(paths: BoxPaths, refused: dict[str, str]) -> None:
