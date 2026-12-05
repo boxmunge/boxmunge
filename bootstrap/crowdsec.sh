@@ -57,7 +57,7 @@ fi
 
 systemctl enable crowdsec
 systemctl restart crowdsec
-systemctl enable crowdsec-firewall-bouncer
-systemctl restart crowdsec-firewall-bouncer
+# The firewall bouncer's registration, start and first pull are checked by
+# install.sh (bootstrap/crowdsec-bouncer.sh) on every install and upgrade.
 
 echo "CrowdSec installed and configured."

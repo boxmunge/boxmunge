@@ -59,15 +59,16 @@ def test_acquisition_reads_caddys_stdout_through_docker() -> None:
 
 
 def test_limits_drop_in_bounds_crowdsec_and_restarts_it() -> None:
-    body = _heredoc(CROWDSEC_CADDY, "\"${DROPIN}.tmp\" <<'UNIT'", "UNIT")
+    """MemoryMax's value is sized from the host (tests/test_host_defences_static.py)."""
+    body = _heredoc(CROWDSEC_CADDY, "\"${DROPIN}.tmp\" <<UNIT", "UNIT")
     unit = configparser.ConfigParser(strict=False, interpolation=None)
     unit.optionxform = str
     unit.read_string(body)
     service = unit["Service"]
-    assert service["MemoryMax"] == "512M"
+    assert service["MemoryMax"] == "${max}M"
     assert service["TasksMax"] == "256"
     assert service["Restart"] == "on-failure"
-    assert service["Environment"] == "GOMEMLIMIT=400MiB"
+    assert service["Environment"] == "GOMEMLIMIT=$((max * 80 / 100))MiB"
 
 
 @pytest.mark.parametrize("script", ["crowdsec.sh", "init-host.sh"])
@@ -136,9 +137,9 @@ def test_crowdsec_policy_step_is_gated_on_cscli_runs_after_acquis_and_uses_the_r
     """The policy step replaces files crowdsec-acquis.sh installs and must not run
     on a box without CrowdSec (--no-crowdsec), where install.sh would fail."""
     install = (REPO / "install.sh").read_text()
-    gate = install.index("if command -v cscli >/dev/null 2>&1; then\n    BOXMUNGE_ROOT=")
+    gate = install.index("if command -v cscli >/dev/null 2>&1; then\n")
     branch = install[gate:install.index("\nfi\n", gate)]
-    acquis, call = branch.index("crowdsec-acquis.sh"), branch.index("\n    apply_crowdsec_policy")
+    acquis, call = branch.index("crowdsec-acquis.sh"), branch.index("\n        apply_crowdsec_policy")
     assert acquis < call < branch.index("\nelse\n")
     assert install.count("apply_crowdsec_policy\n") == 1       # the call, inside the gate
     body = install[install.index("apply_crowdsec_policy() {"):gate]

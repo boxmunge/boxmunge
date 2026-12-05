@@ -392,6 +392,15 @@ apply_cdn_trust() {
 }
 apply_cdn_trust
 
+# Host defences, made and checked on every install and upgrade, so a box
+# bootstrapped by any earlier release gets them too: swap, and fail2ban's sshd
+# jail on the systemd journal. Each exits non-zero unless it is in effect.
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/swap.sh" \
+    || note_incomplete "the host has no swap (see above); fix the cause and run install.sh again"
+bash "${SCRIPT_DIR}/bootstrap/fail2ban.sh" \
+    || note_incomplete "fail2ban's sshd jail is not running (see above); fix the cause and run" \
+        "install.sh again"
+
 # CrowdSec reads Caddy's stdout through Docker; verified after the restart.
 # Then CrowdSec's operator allowlist and gentler generic 401/403 tuning (the
 # `crowdsec` block of boxmunge.yml): after the acquisition step, which installs
@@ -408,9 +417,17 @@ apply_crowdsec_policy() {
             "sudo systemctl restart crowdsec, and see journalctl -u crowdsec)"
     fi
 }
+# Last, the firewall bouncer: registered with CrowdSec and pulling its decisions.
 if command -v cscli >/dev/null 2>&1; then
-    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"
-    apply_crowdsec_policy
+    if BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"; then
+        apply_crowdsec_policy
+    else
+        note_incomplete "CrowdSec is not reading Caddy's access log, and the crowdsec block and" \
+            "401/403 tuning were not applied (see above); fix the cause and run install.sh again"
+    fi
+    bash "${SCRIPT_DIR}/bootstrap/crowdsec-bouncer.sh" \
+        || note_incomplete "CrowdSec's firewall bouncer is not registered and pulling (see above);" \
+            "fix the cause and run install.sh again"
 else
     echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log, and the crowdsec block and generic 401/403 tuning are not applied"
     if grep -q '^crowdsec:' "${BOXMUNGE_ROOT}/config/boxmunge.yml" 2>/dev/null; then

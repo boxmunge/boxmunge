@@ -33,15 +33,16 @@ _PRELUDE = (
 )
 
 
-def _run_on_trixie(script: str, timeout: int = 900) -> subprocess.CompletedProcess:
+def _run_on_trixie(script: str, timeout: int = 900, image: str = IMAGE,
+                   docker_args: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
     name = f"bmtest-bootstrap-{uuid.uuid4().hex[:10]}"
     return subprocess.run(
-        ["docker", "run", "--rm", "--name", name,
+        ["docker", "run", "--rm", "--name", name, *docker_args,
          "-v", f"{REPO / 'bootstrap'}:/bootstrap:ro",
          "-v", f"{REPO / 'install.sh'}:/install.sh:ro",
          # sshd-hardening.sh installs the drop-in from the package (/bootstrap/../src).
          "-v", f"{REPO / 'src'}:/src:ro",
-         IMAGE, "bash", "-c", _PRELUDE + script],
+         image, "bash", "-c", _PRELUDE + script],
         capture_output=True, text=True, timeout=timeout, check=False,
     )
 

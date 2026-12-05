@@ -31,6 +31,7 @@ INSTALL_CROWDSEC=true
 INSTALL_AUTO_UPDATES=true
 SELF_SIGNED_TLS=false
 VERSION_CHECK=true
+MANAGE_SWAP=true
 
 # ---------------------------------------------------------------------------
 # Argument parsing
@@ -45,6 +46,7 @@ while [[ $# -gt 0 ]]; do
         --no-crowdsec)    INSTALL_CROWDSEC=false;    shift ;;
         --no-auto-updates) INSTALL_AUTO_UPDATES=false; shift ;;
         --no-version-check) VERSION_CHECK=false;        shift ;;
+        --no-swap)        MANAGE_SWAP=false;         shift ;;
         --self-signed-tls)    SELF_SIGNED_TLS=true;           shift ;;
         *)
             echo "Unknown argument: $1" >&2
@@ -135,6 +137,7 @@ apt-get install -y -qq \
     lsb-release \
     ufw \
     fail2ban \
+    python3-systemd \
     unattended-upgrades \
     python3 \
     python3-pip \
@@ -268,9 +271,8 @@ maxretry = 10
 enabled = true
 port    = ${SSH_PORT}
 EOF
-
-systemctl enable fail2ban
-systemctl restart fail2ban
+# The jail's journal backend, its start and its check: install.sh runs
+# bootstrap/fail2ban.sh on every install and upgrade.
 
 # ---------------------------------------------------------------------------
 # Step 7b: CrowdSec, AIDE, Auditd, AppArmor
@@ -440,8 +442,14 @@ host_patching:
 # failure reports, and security releases are then NOT installed automatically.
 version_check:
   enabled: ${VERSION_CHECK}
+
+# Whether the installer makes /swapfile when the box has no swap
+# (bootstrap/swap.sh); false leaves swap to you.
+swap:
+  managed: ${MANAGE_SWAP}
 EOF
 echo "  Version checks: ${VERSION_CHECK} (recorded in boxmunge.yml; install.sh --no-version-check turns them off)"
+echo "  Swap managed: ${MANAGE_SWAP} (recorded in boxmunge.yml as swap.managed; install.sh --no-swap turns it off)"
 userns_record "${USERNS_OFFSET}"
 chmod 640 "${BOXMUNGE_ROOT}/config/boxmunge.yml"
 chown root:"${DEPLOY_USER}" "${BOXMUNGE_ROOT}/config/boxmunge.yml"

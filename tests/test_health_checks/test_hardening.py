@@ -107,18 +107,42 @@ class TestCheckAideNonRoot:
         assert "root" in check.detail.lower()
 
 
+def _crowdsec_unit(active: int, shown: str, show_rc: int = 0):
+    """subprocess.run for `systemctl is-active` then `systemctl show`."""
+    def run(args, **_):
+        if args[1] == "is-active":
+            return MagicMock(returncode=active, stdout="", stderr="")
+        return MagicMock(returncode=show_rc, stdout=shown, stderr="")
+    return run
+
+
 class TestCheckCrowdSec:
     @patch("boxmunge.health_checks.hardening.subprocess.run")
     def test_running(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = MagicMock(returncode=0, stdout="")
+        mock_run.side_effect = _crowdsec_unit(0, "NRestarts=0\nResult=success\n")
         check = check_crowdsec()
         assert check.status == "ok"
 
     @patch("boxmunge.health_checks.hardening.subprocess.run")
-    def test_not_running(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = MagicMock(returncode=3, stdout="")
+    def test_not_running_names_the_last_result(self, mock_run: MagicMock) -> None:
+        mock_run.side_effect = _crowdsec_unit(3, "NRestarts=0\nResult=oom-kill\n")
         check = check_crowdsec()
         assert check.status == "warn"
+        assert "oom-kill" in check.detail
+
+    @patch("boxmunge.health_checks.hardening.subprocess.run")
+    def test_restarted_by_systemd_warns_while_active(self, mock_run: MagicMock) -> None:
+        mock_run.side_effect = _crowdsec_unit(0, "NRestarts=3\nResult=success\n")
+        check = check_crowdsec()
+        assert check.status == "warn"
+        assert "restarted it 3 time(s)" in check.detail and "MemoryMax" in check.detail
+
+    @patch("boxmunge.health_checks.hardening.subprocess.run")
+    def test_an_unreadable_restart_count_warns(self, mock_run: MagicMock) -> None:
+        mock_run.side_effect = _crowdsec_unit(0, "", show_rc=1)
+        check = check_crowdsec()
+        assert check.status == "warn"
+        assert "restart count" in check.detail
 
 
 class TestCheckAuditd:

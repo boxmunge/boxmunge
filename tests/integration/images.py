@@ -30,6 +30,8 @@ IMAGES = frozenset({
     "busybox:1.36",
     "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
     "caddy:2-alpine",
+    "crowdsecurity/crowdsec:v1.6.8",
+    "debian:bookworm",
     "debian:bookworm-20240110-slim",
     "debian:trixie",
     "mysql:8.4",
@@ -52,6 +54,7 @@ NOT_IMAGES = frozenset({
     "boxmunge-remap:boxmunge-remap",   # user:group
     "boxmunge.invalid/projb/web:latest",  # built by the test
     "container:projb-db-1",            # network_mode
+    "db:Status-Status",                # dpkg-query's ${db:Status-Status} field
     "deploy:deploy", "root:docker",    # user:group
     "example.com/app:c", "example.com/app:cache",  # never pulled: config only
     "host:port.", "host:repo",         # prose
