@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# bootstrap/crowdsec-acquis.sh — the CrowdSec acquisition boxmunge manages.
+# bootstrap/crowdsec-acquis.sh — the CrowdSec acquisition and parsers boxmunge manages.
 # Run by install.sh on every install and upgrade, once Caddy is up; idempotent.
 #
 # Checks boxmunge-caddy is the system Caddy, writes the Caddy acquisition and
-# parser and the crowdsec unit's limits (sized from the host's memory), installs the HTTP scenarios if
-# missing, restarts CrowdSec and checks that it tails boxmunge-caddy and
-# parses a Caddy access line into those scenarios.
+# parser, the sshd-session parser and the crowdsec unit's limits (sized from the
+# host's memory), installs the HTTP scenarios if missing, restarts CrowdSec and
+# checks that it tails boxmunge-caddy and sshd's journal, and parses a Caddy
+# access line and an sshd-session failed login into their scenarios.
 # Anything short of that exits non-zero: a CrowdSec that silently reads
-# nothing is worse than a failed install.
+# nothing is worse than a failed install. Exit 3 when only the sshd side
+# fails, so install.sh still applies the Caddy-side policy.
 #
 # Why the Docker API and not a file: Caddy runs remapped and owns any directory
 # it logs into, so it decides what such a file is (a FIFO, /dev/zero, a link to
@@ -24,6 +26,7 @@ CADDY_DIR="${BOXMUNGE_ROOT:-/opt/boxmunge}/caddy"
 CADDY_UP="docker compose -f ${CADDY_DIR}/compose.yml -f ${CADDY_DIR}/compose.override.yml up -d"
 ACQUIS=/etc/crowdsec/acquis.d/boxmunge-caddy.yaml
 PARSER=/etc/crowdsec/parsers/s01-parse/boxmunge-caddy-logs.yaml
+SSHD_PARSER=/etc/crowdsec/parsers/s01-boxmunge/sshd-session.yaml
 DROPIN=/etc/systemd/system/crowdsec.service.d/boxmunge-limits.conf
 CROWDSEC_LOG=/var/log/crowdsec.log
 VERIFY_SECONDS=60
@@ -31,6 +34,11 @@ VERIFY_SECONDS=60
 # A Caddy access line as boxmunge's site config logs it, from a TEST-NET address
 # (not whitelisted) with a scanner's User-Agent, which a scenario must see.
 SAMPLE='{"level":"info","ts":1792200000.5,"logger":"http.log.access.log0","msg":"handled request","request":{"remote_ip":"192.0.2.10","remote_port":"40000","client_ip":"192.0.2.10","proto":"HTTP/1.1","method":"GET","host":"example.com","uri":"/"},"bytes_read":0,"user_id":"","duration":0.0001,"size":2,"status":200,"user_agent":"Nikto/2.5.0"}'
+# A failed SSH login as OpenSSH 10 logs it (as sshd-session) and crowdsec.sh's
+# journalctl acquisition reads it, from a TEST-NET address.
+SSHD_SAMPLE='Dec 05 17:00:00 boxmunge sshd-session[4242]: Failed password for invalid user admin from 192.0.2.10 port 40000 ssh2'
+# What CrowdSec logs when it starts that acquisition (an extended regex).
+SSHD_JOURNAL='Running journalctl command: .*_SYSTEMD_UNIT=ssh\.service\]'
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -92,6 +100,30 @@ statics:
 YAML
     chmod 644 "${PARSER}.tmp"
     mv -f "${PARSER}.tmp" "${PARSER}"
+}
+
+# Since OpenSSH 9.8 the process that logs failed logins is sshd-session, not
+# sshd. Debian 13's hub parser (crowdsecurity/sshd-logs 2.0, the newest in its
+# hub index) reads only program 'sshd', so without this CrowdSec's SSH scenarios
+# see no failed login. A stage of its own, between syslog parsing (s00-raw) and
+# s01-parse, renames the program for crowdsecurity/sshd-logs: stages run in name
+# order, the nodes within a stage in no set order. Every event passes through
+# it (an event no node of a stage takes is dropped), unchanged unless it came
+# from sshd-session.
+write_sshd_parser() {
+    install -d -m 755 "$(dirname "${SSHD_PARSER}")"
+    cat > "${SSHD_PARSER}.tmp" <<'YAML'
+# Managed by boxmunge (bootstrap/crowdsec-acquis.sh); rewritten on upgrade.
+filter: "true"
+onsuccess: next_stage
+name: boxmunge/sshd-session
+description: "Hand OpenSSH's sshd-session lines to the sshd parser"
+statics:
+  - parsed: program
+    expression: "evt.Parsed.program == 'sshd-session' ? 'sshd' : evt.Parsed.program"
+YAML
+    chmod 644 "${SSHD_PARSER}.tmp"
+    mv -f "${SSHD_PARSER}.tmp" "${SSHD_PARSER}"
 }
 
 # The docker source follows a container by name. One of that name from any
@@ -164,21 +196,34 @@ UNIT
     systemctl daemon-reload
 }
 
-# Whether CrowdSec logged, after byte offset $1 of its log, that it tails Caddy.
-# Process substitution, not a pipe: grep -q exiting early would SIGPIPE tail
-# and, under pipefail, read as no match. Until CrowdSec first starts the log
-# may not exist; the caller's timeout reports that.
-tails_caddy() {
-    grep -qF "start tail for container ${CADDY_CONTAINER}\"" \
-        < <(tail -c "+$(($1 + 1))" "${CROWDSEC_LOG}" 2>/dev/null)
+# Whether CrowdSec logged a line matching extended regex $2 after byte offset $1
+# of its log. Process substitution, not a pipe: grep -q exiting early would
+# SIGPIPE tail and, under pipefail, read as no match. Until CrowdSec first
+# starts the log may not exist; the caller's timeout reports that.
+logged_since() {
+    grep -qE "$2" < <(tail -c "+$(($1 + 1))" "${CROWDSEC_LOG}" 2>/dev/null)
+}
+
+# explain_takes <type> <line> <parser or scenario>...: prints cscli explain's
+# verdict on the line and fails unless it parsed and each one named took it.
+explain_takes() {
+    local type="$1" line="$2" out item
+    shift 2
+    out="$(cscli explain --log "${line}" --type "${type}" --color no 2>&1)" \
+        || { echo "cscli explain failed: ${out}"; return 1; }
+    echo "${out}"
+    grep -qF "parser success" <<<"${out}" || return 1
+    for item in "$@"; do
+        grep -qF "🟢 ${item}" <<<"${out}" || return 1
+    done
 }
 
 restart_and_verify() {
-    local offset size
-    offset="$(stat -c %s "${CROWDSEC_LOG}" 2>/dev/null || echo 0)"
+    local size
+    OFFSET="$(stat -c %s "${CROWDSEC_LOG}" 2>/dev/null || echo 0)"
     systemctl restart crowdsec
     local deadline=$((SECONDS + VERIFY_SECONDS))
-    until tails_caddy "${offset}"; do
+    until logged_since "${OFFSET}" "start tail for container ${CADDY_CONTAINER}\""; do
         if (( SECONDS >= deadline )); then
             fail "CrowdSec is not reading ${CADDY_CONTAINER}'s access log: ${CROWDSEC_LOG}
        shows no 'start tail for container ${CADDY_CONTAINER}' within ${VERIFY_SECONDS}s
@@ -188,24 +233,49 @@ restart_and_verify() {
         sleep 1
         # CrowdSec rotated its log: the new file holds only lines since then.
         size="$(stat -c %s "${CROWDSEC_LOG}" 2>/dev/null || echo 0)"
-        (( size >= offset )) || offset=0
+        (( size >= OFFSET )) || OFFSET=0
     done
     local out
-    out="$(cscli explain --log "${SAMPLE}" --type boxmunge-caddy --color no 2>&1)" \
-        || fail "cscli explain failed: ${out}"
-    if ! grep -qF "🟢 boxmunge/caddy-logs" <<<"${out}" \
-            || ! grep -qF "parser success" <<<"${out}" \
-            || ! grep -qF "🟢 crowdsecurity/http-bad-user-agent" <<<"${out}"; then
-        fail "CrowdSec does not parse Caddy's access log into its HTTP scenarios
+    out="$(explain_takes boxmunge-caddy "${SAMPLE}" \
+            boxmunge/caddy-logs crowdsecurity/http-bad-user-agent)" \
+        || fail "CrowdSec does not parse Caddy's access log into its HTTP scenarios
        (${PARSER}, crowdsecurity/caddy). cscli explain said:
 ${out}"
-    fi
     echo "  CrowdSec tails ${CADDY_CONTAINER} and parses its access log"
+}
+
+# After restart_and_verify: whether CrowdSec reads sshd's journal (it starts
+# that source with the docker one) and parses an sshd-session failed login into
+# its SSH scenarios. Prints why not and returns 1.
+verify_sshd() {
+    local deadline=$((SECONDS + 10)) out
+    until logged_since "${OFFSET}" "${SSHD_JOURNAL}"; do
+        if (( SECONDS >= deadline )); then
+            echo "ERROR: CrowdSec is not reading sshd's journal: ${CROWDSEC_LOG} shows no
+       'Running journalctl command' for _SYSTEMD_UNIT=ssh.service since the restart.
+       /etc/crowdsec/acquis.yaml needs a journalctl source with that filter
+       (bootstrap/crowdsec.sh writes one); check ${CROWDSEC_LOG} for the journalctl
+       datasource's errors." >&2
+            return 1
+        fi
+        sleep 1
+    done
+    if ! out="$(explain_takes syslog "${SSHD_SAMPLE}" \
+            boxmunge/sshd-session crowdsecurity/sshd-logs crowdsecurity/ssh-bf)"; then
+        echo "ERROR: CrowdSec does not parse sshd-session's failed logins into its SSH
+       scenarios (${SSHD_PARSER}, crowdsecurity/sshd). cscli explain said:
+${out}" >&2
+        return 1
+    fi
+    echo "  CrowdSec reads sshd's journal and parses its failed logins"
 }
 
 require_system_caddy
 write_acquisition
 write_parser
+write_sshd_parser
 install_scenarios
 write_limits
 restart_and_verify
+# Exit 3: Caddy is read (install.sh still applies the crowdsec block), sshd is not.
+verify_sshd || exit 3
