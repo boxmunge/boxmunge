@@ -75,9 +75,17 @@ if [[ "$user" != root ]]; then
 fi
 case "$out" in truncate:*) exec >"${out#truncate:}" ;; null) exec >/dev/null ;; esac
 case "$err" in truncate:*) exec 2>"${err#truncate:}" ;; null) exec 2>/dev/null ;; inherit) exec 2>&1 ;; esac
+# systemd expands $ in a unit's command line: ${NAME} anywhere and a whole-word
+# $NAME become the (here unset) variable, and $$ is a literal $.
+mapfile -d '' -t cmd < <(python3 -c 'import re, sys
+for a in sys.argv[1:]:
+    a = a.replace("$$", "\0")
+    a = re.sub(r"\$\{[^}]*\}", "", a)
+    a = re.sub(r"^\$[A-Za-z_][A-Za-z0-9_]*$", "", a)
+    sys.stdout.write(a.replace("\0", "$") + "\0")' "$@")
 cd "$dir"
 rc=0
-timeout --kill-after=5 "$secs" "${as[@]}" env -i "${envs[@]}" "$@" </dev/null || rc=$?
+timeout --kill-after=5 "$secs" "${as[@]}" env -i "${envs[@]}" "${cmd[@]}" </dev/null || rc=$?
 mkdir -p /e2e/units
 case "$rc" in
     0) exit 0 ;;
