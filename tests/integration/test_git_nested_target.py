@@ -128,20 +128,34 @@ def test_two_targets_of_one_repo_deploy_stage_promote_and_roll_back_apart(
         assert _runs(f"{prod}-app-1", "prod", "v2") and _runs(f"{uat}-app-1", "uat", "v1")
 
 
+def _swap_to_the_other_target(pdir, linked: str) -> None:
+    (pdir / linked).unlink()
+    os.symlink(pdir / "repo" / "deploy" / "prod" / linked, pdir / linked)
+
+
 @pytest.mark.parametrize("linked", ["compose.yml", "manifest.yml"])
-def test_a_link_to_the_other_targets_file_is_refused_at_deploy_and_at_start(
+def test_a_link_to_the_other_targets_file_is_refused_at_deploy(
         paths, tmp_path, capsys, linked) -> None:
     with nested_projects(paths, tmp_path, ("uat", "prod")) as (names, _work, _origin), no_caddy():
-        name, pdir = names["uat"], paths.project_dir(names["uat"])
-        assert run_deploy(name, paths) == 0
-        inspect = ("inspect", "--format", "{{.Id}} {{.State.StartedAt}}", f"{name}-app-1")
-        before = docker(*inspect)
-        (pdir / linked).unlink()
-        os.symlink(pdir / "repo" / "deploy" / "prod" / linked, pdir / linked)
+        name = names["uat"]
+        _swap_to_the_other_target(paths.project_dir(name), linked)
         capsys.readouterr()
         assert run_deploy(name, paths) != 0
         seen = capsys.readouterr()
         assert "repo/deploy/uat/" in seen.out + seen.err
+        assert docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={name}") == ""
+
+
+@pytest.mark.parametrize("linked", ["compose.yml", "manifest.yml"])
+def test_a_link_to_the_other_targets_file_is_refused_at_start(paths, tmp_path, linked) -> None:
+    """After a normal deploy (no install left open), the start check reaches
+    the link check and refuses; the running container is left alone."""
+    with nested_projects(paths, tmp_path, ("uat", "prod")) as (names, _work, _origin), no_caddy():
+        name = names["uat"]
+        assert run_deploy(name, paths) == 0
+        inspect = ("inspect", "--format", "{{.Id}} {{.State.StartedAt}}", f"{name}-app-1")
+        before = docker(*inspect)
+        _swap_to_the_other_target(paths.project_dir(name), linked)
         with pytest.raises(ComposeRefused, match="not a link"):
             check_start(paths, name, component="upgrade", compose_files=["compose.yml"])
         assert docker(*inspect) == before
