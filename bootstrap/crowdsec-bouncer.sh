@@ -143,9 +143,12 @@ retire_old() {
         | while read -r old; do cscli bouncers delete "${old}" >/dev/null; done
 }
 
-# The bouncer holds every decision in memory; Restart brings it back if the
-# bound kills it, and with no swap allowance the bound is what it uses.
-# Echoes "changed" when the drop-in was rewritten.
+# The bouncer holds every decision in memory; with no swap allowance the bound
+# is what it uses. Restart=always, not on-failure: when CrowdSec's local API
+# fails its first pull (as it can while CrowdSec reloads, which an install
+# does just before this), the bouncer logs "stream api init failed" and exits
+# 0, and Debian's unit never restarts it. Echoes "changed" when the drop-in
+# was rewritten.
 write_limits() {
     install -d -m 755 "$(dirname "${DROPIN}")"
     cat > "${DROPIN}.tmp" <<'UNIT'
@@ -154,7 +157,7 @@ write_limits() {
 MemoryMax=128M
 MemorySwapMax=0
 Environment=GOMEMLIMIT=100MiB
-Restart=on-failure
+Restart=always
 RestartSec=5s
 UNIT
     chmod 644 "${DROPIN}.tmp"

@@ -161,6 +161,8 @@ class BoxPaths:
         # One Docker patch run at a time (docker_patch), and its record.
         self.docker_patch_lock = self.upgrade_root / "docker-patch.lock"
         self.docker_patch_state = self.upgrade_root / "docker-patch.json"
+        # Projects an upgrade apply could not regenerate (regen_pending).
+        self.regen_pending = self.upgrade_root / "regen-pending.json"
         # CISA KEV catalog cache (singleton, fleet-wide). Refreshed best-effort
         # before each scan; consumed by the CVE policy engine as the
         # active-exploitation signal.

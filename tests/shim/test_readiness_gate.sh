@@ -326,7 +326,7 @@ todo="$(grep -A3 "^alert p=-1 title=boxmunge 1.5.0: project to-dos before their 
 [[ "$todo" == *"msg=app: pull_policy must be set (add pull_policy: never)
 Run validate <project> before deploying each one."* && "$todo" != *quiet* ]] \
     && pass "upgrade: post-install to-do alerts at priority -1, one line per project with a to-do" || fail "to-do alert: $(calls)"
-grep -n "^alert" "$BOXMUNGE_ROOT/calls" | tail -1 | grep -q "title=boxmunge break-fix update applied\|title=boxmunge upgrade applied" \
+grep -n "^alert" "$BOXMUNGE_ROOT/calls" | tail -1 | grep -q "title=boxmunge update applied\|title=boxmunge upgrade applied" \
     && pass "the applied alert still goes out, last" || fail "applied alert: $(grep '^alert' "$BOXMUNGE_ROOT/calls")"
 drop_root
 

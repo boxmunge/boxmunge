@@ -18,6 +18,7 @@ from boxmunge.compose_mounts import SMOKE_SOURCE
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.image_pins import ImagePin, read_pins
 from boxmunge.log import log_operation
+from boxmunge.overlay_stamp import stamp_line
 from boxmunge.paths import BoxPaths
 from boxmunge.proxy_names import PROXY_GW_PRIORITY, PROXY_NETWORK
 from boxmunge.published_ports import overlay_ports
@@ -442,7 +443,8 @@ def prepare_compose_override(
     user_compose = load_user_compose(project_dir / "compose.yml", project_name)
     content = render_compose_override(paths, manifest, user_compose, users,
                                       installing=installing, digests=digests, bases=bases)
-    atomic_write_text(override_path, content)
+    # The stamp ends an upgrade's pending entry for it (regen_pending).
+    atomic_write_text(override_path, stamp_line() + content)
     refresh_control_hash(project_dir, paths.project_bind_record(project_name), OVERLAY)
     # Before the overlay named built images under boxmunge.invalid/, Compose
     # tagged them `<project>-<service>` or the service's own `image:`, names

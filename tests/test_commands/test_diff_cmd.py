@@ -287,3 +287,22 @@ def test_bundle_refusal_reads_as_one_sentence_of_advice(paths, capsys) -> None:
     err = capsys.readouterr().err
     assert ".." not in err and "upload the bundle again" not in err
     assert err.rstrip().endswith("upload it again.")
+
+
+def test_the_overlay_is_unchanged_right_after_a_deploy(paths, capsys) -> None:
+    """The deployed overlay starts with its stamp (overlay_stamp), which the
+    comparison leaves out."""
+    from boxmunge.commands.deploy import run_deploy
+    from boxmunge.project_registry import add_project
+    from tests.bundle_helpers import place_bundle
+    from tests.txn_helpers import docker_off
+    add_project("myapp", paths)
+    place_bundle(paths, timestamp="2026-10-13T100000000000")
+    with docker_off():
+        assert run_deploy("myapp", paths, ref="myapp-2026-10-13T100000000000") == 0
+    assert paths.project_compose_override("myapp").read_text().startswith(
+        "# boxmunge overlay generation")
+    place_bundle(paths, timestamp="2026-10-14T100000000000", files={"notes.txt": "new\n"})
+    capsys.readouterr()
+    assert run_diff("myapp", paths) == 0
+    assert "Compose overlay:  unchanged" in capsys.readouterr().out

@@ -261,7 +261,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `start_alerts.py` | `alerted_recently`, `record`, `forget` | `start-refused/<p>.json` | `state/` |
 | `container_update_dir.py` | `read_record` | `container-updates/<target>.json` (`read_target_state`), beneath a descriptor of the directory | `state/` |
 | `health_checks/container_updates.py` | `check_container_updates` | the same, for the health check, beneath the same descriptor | `state/` |
-| `docker_patch_record.py` | `read_record` | `upgrade-root/docker-patch.json`, the Docker patch runs' record (root-only, refused unless root's directory) | `upgrade-root/` |
+| `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) and `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) | `upgrade-root/` |
 | `host_patching.py` | `reboot_time` | `/etc/apt/apt.conf.d/20auto-upgrades`, the OS reboot time a patch window must not hold | `/etc/` |
 | `host_patching_carry.py` | `carry_over_no_auto_updates` | `boxmunge.yml`, before the upgrade writes the held `host_patching` block of a box without automatic updates | `config/` |
 | `cve/breaker.py` | `read_held`, `alert_pending` | `cve-breaker.json` | `state/` |
@@ -287,6 +287,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `user_drift.py` | `held_back` | a project's user-drift record | `state/` |
 | `cve/suppressions.py` | `load_suppressions`, `_load_history` | `security/suppressions.yml` and its history | `projects/<p>/` (the host's list is in `config/`) |
 | `release.py` | `_read_meta` | `.releases/live.json`, `previous.json` | `projects/<p>/` |
+| `overlay_stamp.py` | `read_stamp` | `compose.boxmunge.yml`'s first line, the overlay rules' generation and the release that wrote it (`health`'s `overlay-regen`, `regen_pending`). Cap: 1 MiB | `projects/<p>/` |
 | `image_pins.py` | `_overlay_images` | `compose.boxmunge.yml`, the images a start's pins must run (`pinned_image_problem`) | `projects/<p>/` |
 | `release_keep.py` | `_reads_as` | `.releases/previous.json`, compared before it is rewritten | `projects/<p>/` |
 | `release_txn.py` | `load_txn`, `_sha` | `.releases/install.json` | `projects/<p>/` |
