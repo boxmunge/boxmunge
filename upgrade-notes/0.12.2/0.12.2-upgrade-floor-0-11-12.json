@@ -1,0 +1,14 @@
+{
+ "id": "0.12.2-upgrade-floor-0-11-12",
+ "scope": "box",
+ "when": "before",
+ "kind": "required",
+ "title": "An upgrade must start from 0.11.12 or later; a box on 0.11.11 or older goes there first",
+ "change": "From this release, an upgrade starts only from 0.11.12 or later. A box on 0.11.0 to 0.11.11 is refused before anything changes, and the refusal names the way through: sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.11.12 (auto-update installs 0.11.12 by itself, as a break-fix release, so most boxes are already there). The reason is that 0.11.11's own readiness check is broken: an upgrade that starts from it fails confusingly. 0.11.12 fixes it. A box on 0.9 or 0.10 still goes to 0.11.6 first, as UPGRADING.md says.",
+ "verify": "Run version before upgrading: it reports 0.11.12 or later. upgrade-check --version <this release> then passes its box prerequisites, including bootstrap/upgrade-floor.sh.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#357"
+ ]
+}
