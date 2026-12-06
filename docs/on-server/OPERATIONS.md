@@ -65,7 +65,7 @@ For projects hosted in a git repository.
 1. Register the project:
 
    ```
-   add-git-project <name> <repo-url> [--ref REF]
+   add-git-project <name> <repo-url> [--ref REF] [--manifest PATH]
    ```
 
    For example:
@@ -73,6 +73,9 @@ For projects hosted in a git repository.
    ```
    add-git-project myapp https://github.com/example/myapp.git
    ```
+
+   `--manifest` takes a manifest in a subdirectory of the repository (see "A manifest in a
+   subdirectory" below); the default is `manifest.yml` at the top.
 
 2. Set what the box must supply: `secrets set myapp KEY=value` for each value. A git project has
    no bundle to carry `project.env`, and boxmunge does not copy a `project.env.example` from the
@@ -147,6 +150,46 @@ use:
 diff /opt/boxmunge/projects/myapp/manifest.yml /opt/boxmunge/projects/myapp/repo/manifest.yml
 ln -sfn repo/manifest.yml /opt/boxmunge/projects/myapp/manifest.yml
 ```
+
+### A manifest in a subdirectory
+
+A repository that keeps one deploy definition per target (`deploy/uat/`, `deploy/prod/`) registers
+each target as its own project, naming the target's manifest with `--manifest`:
+
+```
+add-git-project foo-uat https://github.com/example/foo.git --ref main --manifest deploy/uat/manifest.yml
+add-git-project foo-prod https://github.com/example/foo.git --ref main --manifest deploy/prod/manifest.yml
+```
+
+- The file is always named `manifest.yml`. The path is relative to the top of the repository: at
+  most 8 components of ASCII letters, digits, `.`, `_` and `-`, with no empty, `.` or `..`
+  component, no component starting with `-`, and no `.git` or `boxmunge-scripts` component.
+- The manifest's directory holds the project's `compose.yml` (required) and its
+  `boxmunge-scripts/`. Nothing is read from the top of the repository, and there is no fallback
+  to a top-level manifest.
+- Each target's manifest names its own project (`project: foo-uat`) and has its own `id`. A
+  manifest that names another project is refused, naming both.
+- The manifest is read from the cloned commit, not the work tree, and every directory on the way
+  must be a directory in the commit: a symbolic link or a submodule at any component is refused,
+  naming the component and the commit. A registration refused after the clone removes the clone,
+  so the corrected command can run again.
+- The path is recorded at registration, in the project's deploy state (never in the repository),
+  and stays fixed. `<p>/manifest.yml` and `<p>/compose.yml` link to the target's files
+  (`repo/deploy/uat/...`); a deploy or stage refuses a link to any other file. A commit that lacks
+  the path is refused before anything changes, naming the path and the commit.
+- Relative paths in the target's `compose.yml` resolve against the project directory, where the
+  checkout is `./repo`, not against the directory holding the file: write `build: ./repo` and
+  `./repo/deploy/uat/conf:/etc/app:ro`, not `./conf`. Registration warns about a relative path
+  that is missing in the project directory but present in the target's directory, with the path it
+  most likely meant. So a compose file with relative paths cannot be shared as-is between a
+  `deploy/uat/` bundle and the git target.
+- A `project.env` committed in the target's directory is not read. Registration prints a note when
+  there is one: put configuration that belongs with the code in `compose.yml` (`environment:`),
+  and values this box sets with `secrets set <project> KEY=value`.
+
+Git or bundle? A git project deploys and stages any ref on the box, with no bundle to build or
+upload; it suits a repository the box can fetch from. A bundle suits code the box cannot fetch, a
+release built elsewhere, or a deploy definition that should travel as one tested archive.
 
 ---
 

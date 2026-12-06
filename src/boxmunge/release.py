@@ -45,7 +45,7 @@ from boxmunge.fs_nofollow import (
     open_writable_dir, read_text_nofollow_or_none,
 )
 from boxmunge.fs_walk import open_dir_path
-from boxmunge.git_target import DEFAULT_MANIFEST, GitTarget
+from boxmunge.git_target import GitTarget, links_to_target, recorded_target
 from boxmunge.staged_release import SLOT, release_dir
 
 if TYPE_CHECKING:
@@ -96,19 +96,25 @@ def _kept_trees(project_dir: Path) -> list[Path]:
     return [project_dir / ".releases" / _PREVIOUS]
 
 
-def _slot_compose_rel(link: str) -> str | None:
+def _slot_compose_rel(release: Path, project_dir: Path) -> str | None:
     """The clone-relative compose.yml a git slot's release/compose.yml link
-    names (git_slot): ``repo/compose.yml``, or ``repo/<dir>/compose.yml``
-    for a nested target, the directory held to git_target's path rules.
-    None for any other link text."""
-    rel = link.removeprefix("repo/")
-    if rel == link or not (rel == "compose.yml" or rel.endswith("/compose.yml")):
-        return None
-    try:
-        target = GitTarget(rel.removesuffix("compose.yml") + DEFAULT_MANIFEST)
-    except ValueError:
+    names (git_slot): the project's recorded target's (``repo/compose.yml``,
+    or ``repo/<dir>/compose.yml`` for a nested target), and only that. None
+    for any other link, which data_dirs then refuses unread."""
+    target = _recorded_target(project_dir)
+    if not links_to_target(release, "compose.yml", target):
         return None
     return target.repo_rel("compose.yml")
+
+
+def _recorded_target(project_dir: Path) -> GitTarget:
+    from boxmunge.paths import BoxPaths
+    from boxmunge.state import StateError
+    try:
+        return recorded_target(BoxPaths(root=project_dir.parent.parent), project_dir.name)
+    except (StateError, ValueError) as e:
+        raise ReleaseStateError(f"cannot tell which compose.yml the staged release of "
+                                f"{project_dir.name} reads: {e}") from e
 
 
 def _staged_compose(project_dir: Path) -> Path | None:
@@ -125,7 +131,7 @@ def _staged_compose(project_dir: Path) -> Path | None:
                                 f"Unstage, or remove it by hand and stage again")
     compose = release_dir(slot) / "compose.yml"
     clone = release_dir(slot) / "repo"
-    rel = _slot_compose_rel(os.readlink(compose)) if os.path.islink(compose) else None
+    rel = _slot_compose_rel(release_dir(slot), project_dir) if os.path.islink(compose) else None
     if rel is not None and clone.is_dir() and not clone.is_symlink():
         # A git slot's own link into its clone (git_slot.copy_project_entries):
         # the clone's file is read, still without following a link at any

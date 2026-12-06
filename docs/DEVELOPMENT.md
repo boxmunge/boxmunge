@@ -381,6 +381,16 @@ upgrade's alert uses `alert_unlinked`; all three take their advice from the same
 (`relink_advice` for a wrong link, `checkout_advice` for a nested target's file gone from the
 checkout), each with the exact commands.
 
+`add-git-project --manifest` parses the path with `parse_manifest_path` before the clone, then
+reads the manifest from the cloned commit (`manifest_as_written_at`), never the work tree. It
+records the target with `record_target` only once the project directory and its links exist (a
+deploy record with no project directory reads as an unfinished removal), and before the nested
+compose check, which reads the recorded target. `git_target.links_to_target` judges a link by its
+normalised text, never by following it: `intake.target_links_problem` (every release tree a git
+deploy, stage or start validates) and `release._staged_compose` accept a nested target's
+`manifest.yml`/`compose.yml` only as links to the recorded target's files, and `git_layout` uses
+the same test for a nested target.
+
 **Adding a reader.** Use a helper, add a row to `READERS` in `tests/test_root_state_reads.py` (its
 link, FIFO and dangling-link tests then run on your reader), and add a row above.
 `tests/test_root_reader_inventory.py` fails until all three are done. It also counts the reads

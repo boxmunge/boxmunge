@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from boxmunge.git_target import LINKED_FILES, GitTarget, recorded_target
+from boxmunge.git_target import LINKED_FILES, GitTarget, links_to_target, recorded_target
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION, ManifestError, load_manifest_as_written
 from boxmunge.paths import BoxPaths
 from boxmunge.project_alerts import alert_once, clear_alert
@@ -37,13 +37,11 @@ def links_into_repo(project_dir: Path, name: str) -> bool:
 def _links_to_target(project_dir: Path, name: str, target: GitTarget) -> bool:
     """True if `<p>/<name>` is a link that suits the target. For the default
     target, any link into repo/ (as always); for a nested one, a link to
-    exactly the target's file, however it is spelled (absolute, as
-    add-git-project makes it, or relative, as relink_advice does)."""
-    path = project_dir / name
+    exactly the target's file (git_target.links_to_target), as deploys
+    and stages require it."""
     if target.is_default:
         return links_into_repo(project_dir, name)
-    return path.is_symlink() and (os.path.realpath(path)
-                                  == os.path.realpath(project_dir / target.link_text(name)))
+    return links_to_target(project_dir, name, target)
 
 
 def unlinked_files(project_dir: Path, manifest: dict[str, Any], target: GitTarget) -> list[str]:
