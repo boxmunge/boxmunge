@@ -21,9 +21,9 @@ run_shim install-sudoers
 expect 0 "Wrote deploy sudo rule" "install-sudoers writes the rule"
 shim="$BOXMUNGE_ROOT/bin/boxmunge-upgrade"
 # The exact paths and argument patterns of every entry, as before, now named
-# by an alias that carries its own env_reset and secure_path.
+# by an alias that carries its own env_reset, !setenv and secure_path.
 entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *"
-defaults='Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
+defaults='Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
 expected_rule="Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $entries
 $defaults
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"

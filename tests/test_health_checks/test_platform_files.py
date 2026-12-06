@@ -60,7 +60,61 @@ def test_clean_tree_is_ok(box):
 
 
 def test_not_an_installed_box_is_a_skip(paths):
-    assert check_platform_files(paths, sudoers=Path("/nonexistent"), owner=ME).status == "skip"
+    check = check_platform_files(paths, sudoers=Path("/nonexistent"), owner=ME)
+    assert check.status == "skip" and "not an installed box" in check.detail
+
+
+def test_env_active_missing_mid_swap_is_a_neutral_skip(box):
+    (box.root / "env-active").unlink()  # `ln -sfn` replacing it
+    check = _check(box)
+    assert check.status == "skip" and "not an installed box" not in check.detail
+    assert "swaps slots" in check.detail
+
+
+def test_a_missing_bin_dir_on_an_installed_box_warns(box):
+    import shutil
+    shutil.rmtree(box.bin)
+    check = _check(box)
+    assert check.status == "warn" and f"{box.bin} is missing" in check.detail
+
+
+def test_a_directory_removed_mid_walk_is_skipped(box, monkeypatch):
+    """A health run while the standby slot is rebuilt: os.walk reports the
+    vanished directory to onerror, which must not warn or raise."""
+    real_walk = os.walk
+
+    def walk(top, onerror=None, followlinks=False):
+        if str(top).endswith("env-b"):
+            onerror(FileNotFoundError(2, "No such file or directory", str(top)))
+            return iter(())
+        return real_walk(top, onerror=onerror, followlinks=followlinks)
+    monkeypatch.setattr(os, "walk", walk)
+    assert _check(box).status == "ok"
+
+
+def test_an_unreadable_directory_raises_rather_than_passing(box, monkeypatch):
+    def walk(top, onerror=None, followlinks=False):
+        onerror(OSError(5, "I/O error", str(top)))
+        return iter(())
+    monkeypatch.setattr(os, "walk", walk)
+    with pytest.raises(OSError):
+        check_platform_files(box, sudoers=box.sudoers, owner=ME)
+
+
+def test_the_sudo_rule_is_read_before_any_walk(box, monkeypatch):
+    """As deploy, /etc/sudoers.d is unreadable: the check skips at once
+    instead of walking both slots first."""
+    import boxmunge.health_checks.platform_files as mod
+
+    def denied(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    def walked(*_a, **_k):
+        raise AssertionError("walked before reading the sudo rule")
+    monkeypatch.setattr(mod, "_sudoers", denied)
+    monkeypatch.setattr(mod, "_walk", walked)
+    with pytest.raises(PermissionError):
+        check_platform_files(box, sudoers=box.sudoers, owner=ME)
 
 
 def test_group_writable_file_deep_in_a_slot_warns(box):
@@ -69,7 +123,7 @@ def test_group_writable_file_deep_in_a_slot_warns(box):
     check = _check(box)
     assert check.status == "warn"
     assert f"{deep} is group- or other-writable (mode 0664)" in check.detail
-    assert "sudo chmod go-w" in check.detail
+    assert "sudo chmod -R go-w" in check.detail
 
 
 def test_other_writable_directory_in_the_standby_slot_warns(box):

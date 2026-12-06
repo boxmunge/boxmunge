@@ -66,7 +66,7 @@ NEW = "0.12.0"
 SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
 RULE = [f"Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = {SHIM} auto, {SHIM} target *, {SHIM} repair-deps, "
         f"{SHIM} check *, {SHIM} guide *",
-        'Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, '
+        'Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, '
         'secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
         "deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"]
 PREPARE = f"""set -e

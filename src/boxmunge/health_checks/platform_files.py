@@ -5,7 +5,8 @@ Root runs the venv slots (env-a, env-b, through env-active) and the wrappers
 in bin/: the health and auto-update timers, an operator's sudo, and deploy's
 sudo rule, which reaches the upgrade shim. install.sh and the shim make them
 root-owned and not group- or other-writable (both set umask 022), and the
-shim writes deploy's sudo rule with its own env_reset and secure_path. This
+shim writes deploy's sudo rule with its own env_reset, !setenv and
+secure_path. This
 check reports drift from that: a path under /opt/boxmunge itself, bin/ or a
 slot (walked without following links) owned by another user or writable by
 group or other; env-active not root's link to env-a or env-b; the sudo rule
@@ -31,7 +32,7 @@ NAME = "platform-files"
 SUDOERS_FILE = Path("/etc/sudoers.d/boxmunge-deploy")
 # The line sudoers_rule (scripts/boxmunge-upgrade.d/system.sh) writes;
 # tests/shim/test_upgrade_policy.sh checks the two agree.
-SUDOERS_DEFAULTS = ('Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, '
+SUDOERS_DEFAULTS = ('Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, '
                     'secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"')
 _SHOWN = 5
 
@@ -40,22 +41,29 @@ def check_platform_files(paths: BoxPaths, *, sudoers: Path = SUDOERS_FILE,
                          owner: int = 0) -> HealthCheck:
     """*owner* is the uid everything must belong to: root, or a test's own."""
     link = paths.root / "env-active"
+    slots = (paths.root / "env-a", paths.root / "env-b")
     try:
         link_st = os.lstat(link)
     except FileNotFoundError:
-        return HealthCheck(NAME, "skip", f"no {link}: not an installed box")
+        if any(os.path.lexists(slot) for slot in slots):
+            return HealthCheck(NAME, "skip", f"no {link} at the moment (an upgrade replaces it "
+                                             "as it swaps slots); the next health run checks")
+        return HealthCheck(NAME, "skip", f"no {link}, env-a or env-b: not an installed box")
+    # First: as deploy it raises PermissionError (a skip) before any walk.
+    sudoers_issues = _sudoers(sudoers, owner, paths)
     issues = _env_active(paths, link, link_st, owner)
     issues += _path_issues(paths.root, os.lstat(paths.root), owner)
-    for top in (paths.bin, paths.root / "env-a", paths.root / "env-b"):
-        issues += _walk(top, owner)
-    issues += _sudoers(sudoers, owner, paths)
+    issues += _walk(paths.bin, owner, required=True)
+    for slot in slots:
+        issues += _walk(slot, owner)
+    issues += sudoers_issues
     if not issues:
         return HealthCheck(NAME, "ok", "bin/, env-a, env-b and deploy's sudo rule are root's alone")
     more = f" (and {len(issues) - _SHOWN} more)" if len(issues) > _SHOWN else ""
     return HealthCheck(NAME, "warn", (
         "; ".join(issues[:_SHOWN]) + more + ". Root runs this code, so find out what changed it"
         " (nothing boxmunge runs does), then as the supervisor user put it back: `sudo chown"
-        " root:root <path>` and `sudo chmod go-w <path>`"))
+        " -R root:root <path>` and `sudo chmod -R go-w <path>`"))
 
 
 def _env_active(paths: BoxPaths, link: Path, st: os.stat_result, owner: int) -> list[str]:
@@ -77,19 +85,22 @@ def _path_issues(path: Path, st: os.stat_result, owner: int) -> list[str]:
     return issues
 
 
-def _walk(top: Path, owner: int) -> list[str]:
-    """Every path under *top*, *top* included, never following a link.
-    A slot not made yet is fine; a directory it cannot read raises."""
+def _walk(top: Path, owner: int, *, required: bool = False) -> list[str]:
+    """Every path under *top*, *top* included, never following a link. A
+    missing *top* is an issue only if *required* (a slot not made yet is
+    fine); a directory removed mid-walk (a slot being rebuilt) is skipped,
+    and one it cannot read raises."""
     try:
         st = os.lstat(top)
     except FileNotFoundError:
-        return []
+        return [f"{top} is missing"] if required else []
     if not stat.S_ISDIR(st.st_mode):
         return [f"{top} is not a directory"]
     issues = _path_issues(top, st, owner)
 
     def unreadable(e: OSError) -> None:
-        raise e
+        if not isinstance(e, FileNotFoundError):
+            raise e
     for dirpath, dirnames, filenames in os.walk(top, onerror=unreadable, followlinks=False):
         for name in (*dirnames, *filenames):
             path = Path(dirpath, name)
@@ -114,5 +125,5 @@ def _sudoers(sudoers: Path, owner: int, paths: BoxPaths) -> list[str]:
         issues.append(f"{sudoers} has mode {stat.S_IMODE(st.st_mode):04o}, not 0440 "
                       f"(`sudo chmod 0440 {sudoers}`)")
     if SUDOERS_DEFAULTS not in read_text_nofollow(sudoers).splitlines():
-        issues.append(f"{sudoers} lacks its Defaults line (env_reset, secure_path); {rewrite}")
+        issues.append(f"{sudoers} lacks its Defaults line (env_reset, !setenv, secure_path); {rewrite}")
     return issues

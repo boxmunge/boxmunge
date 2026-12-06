@@ -354,12 +354,13 @@ On a host with no deploy user the hook is not run and the deploy fails, saying s
 
 ```text
 Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *
-Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 ```
 
 The `Defaults` line gives these commands a reset environment and a fixed `PATH` (Debian's own)
-whatever `/etc/sudoers` says. Variables a sudoers file names in `env_keep` still pass, as they
+whatever `/etc/sudoers` says, and `!setenv` refuses `sudo -E` and `sudo VAR=value` for them even
+where a `Defaults setenv` allows it elsewhere. Variables a sudoers file names in `env_keep` still pass, as they
 would under Debian's defaults. The shim and `install.sh` set `umask 022`, so the venv slots and
 `bin/` they write are root's and not group- or other-writable; `health` (`platform-files`) warns
 if that, or this rule, drifts.
