@@ -27,9 +27,8 @@ from boxmunge.dns_preflight import release_ready
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError, discard_dir, durable_rename_dir, project_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
-from boxmunge.git_slot import (
-    GitRefError, fetch, materialise, require_regular_control_files, resolve_ref,
-)
+from boxmunge.git_slot import GitRefError, fetch, materialise, resolve_ref
+from boxmunge.git_target import recorded_target, require_target_files
 from boxmunge.identity import register_project_identity
 from boxmunge.intake import (
     IntakeError, check_installable, extract_candidate, incoming_workspace,
@@ -179,11 +178,12 @@ def _intake_git(project: str, paths: BoxPaths, ref: str | None,
     HEAD are never touched."""
     project_dir = paths.project_dir(project)
     try:
+        target = recorded_target(paths, project)
         wanted = ref or load_manifest(paths.project_manifest(project)).get("ref", "main")
         print(f"  Fetching {wanted}...")
         fetch(project_dir / "repo")
         sha = resolve_ref(project_dir / "repo", wanted)
-        require_regular_control_files(project_dir / "repo", sha)
+        require_target_files(project_dir / "repo", sha, target, wanted)
         with incoming_workspace(paths, project) as workspace:
             tree = workspace / "release"
             mkdir_nofollow(tree)
@@ -200,7 +200,7 @@ def _intake_git(project: str, paths: BoxPaths, ref: str | None,
                 return 1
     except IntakeError as e:
         return report_refusal(e)
-    except (GitRefError, ManifestError, ReleaseStateError, OSError) as e:
+    except (GitRefError, ManifestError, ReleaseStateError, StateError, OSError) as e:
         print(f"ERROR: {e}\nNothing was changed.", file=sys.stderr)
         log_error("stage", f"Stage refused: {e}", paths, project=project)
         return 1

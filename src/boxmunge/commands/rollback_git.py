@@ -24,13 +24,14 @@ from boxmunge.commands.rollback import (
 from boxmunge.crashpoint import crash_point
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.git_slot import (
-    GitRefError, checkout_release, head_sha, manifest_at, resolve_recorded_ref,
+    GitRefError, checkout_release, head_sha, resolve_recorded_ref,
 )
+from boxmunge.git_target import manifest_at, recorded_target
 from boxmunge.intake import IntakeError, report_refusal, validate_release_tree
 from boxmunge.log import log_error
 from boxmunge.manifest import ManifestError
 from boxmunge.release_txn import InstallTxn, advance, open_txn, supersede_txn
-from boxmunge.state import read_state
+from boxmunge.state import StateError, read_state
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -56,8 +57,9 @@ def git_rollback_target(paths: BoxPaths, project_name: str,
         ref, snapshot, note = history[0]["ref"], state.get("pre_deploy_snapshot", ""), ""
     try:
         sha = resolve_recorded_ref(repo, ref or "")
-        backup = manifest_at(repo, sha).get("backup", {}).get("type", "none")
-    except (GitRefError, ManifestError) as e:
+        manifest = manifest_at(repo, sha, recorded_target(paths, project_name))
+        backup = manifest.get("backup", {}).get("type", "none")
+    except (GitRefError, ManifestError, StateError) as e:
         raise RollbackUnavailable(f"cannot read the release to roll back to ({ref}): {e}") from e
     return RollbackTarget(ref=sha, snapshot=required_snapshot(snapshot, backup, paths,
                                                               project_name),

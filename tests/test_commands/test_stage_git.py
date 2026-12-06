@@ -149,7 +149,7 @@ def test_a_slot_staged_before_the_rule_is_refused_by_promote_and_unstaged(paths,
     head = git("rev-parse", "HEAD", cwd=pdir / "repo")
     _link_compose(work)
     with staging_docker_off(), \
-            patch("boxmunge.commands.stage_cmd.require_regular_control_files"):
+            patch("boxmunge.commands.stage_cmd.require_target_files"):
         assert run_stage("myapp", paths) == 0
     capsys.readouterr()
     with staging_docker_off():

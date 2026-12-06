@@ -104,3 +104,64 @@ def run_as_deploy(argv: Sequence[str], cwd: Path, *, supplementary_groups: bool,
     if check and proc.returncode != 0:
         raise subprocess.CalledProcessError(proc.returncode, proc.args, stdout, stderr)
     return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+
+
+_STDERR_KEPT = 64 * 1024
+
+
+class OverLimit(RuntimeError):
+    """A command wrote more than the caller would read; it was stopped."""
+
+
+def read_as_deploy(argv: Sequence[str], cwd: Path, *, supplementary_groups: bool,
+                   limit: int, timeout: float) -> subprocess.CompletedProcess:
+    """run_as_deploy, with stdout read as bytes and at most `limit` of them:
+    past that the command's process group is killed and OverLimit raised,
+    so nothing more than `limit` bytes is ever held. stderr is kept up to
+    64 KiB. Raises TimeoutExpired (the group killed), NoDeployUser or
+    OSError as run_as_deploy does."""
+    proc = subprocess.Popen(list(argv), shell=False, cwd=cwd, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            **deploy_spawn_args(supplementary_groups=supplementary_groups))
+    try:
+        stdout, stderr = _read_bounded(proc, list(argv), limit, timeout)
+        proc.wait(timeout=timeout)
+    except BaseException:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass  # the group has already gone (macOS: EPERM for a group of zombies)
+        proc.wait()
+        raise
+    finally:
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout,
+                                       stderr.decode(errors="replace"))
+
+
+def _read_bounded(proc: subprocess.Popen, argv: list[str], limit: int,
+                  timeout: float) -> tuple[bytes, bytes]:
+    import selectors
+    import time
+    deadline = time.monotonic() + timeout
+    out, err = bytearray(), bytearray()
+    with selectors.DefaultSelector() as sel:
+        sel.register(proc.stdout, selectors.EVENT_READ, out)   # type: ignore[arg-type]
+        sel.register(proc.stderr, selectors.EVENT_READ, err)   # type: ignore[arg-type]
+        while sel.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            for key, _ in sel.select(remaining):
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                elif key.data is out:
+                    out += chunk
+                    if len(out) > limit:
+                        raise OverLimit(f"{argv[0]} wrote more than {limit} bytes")
+                elif len(err) < _STDERR_KEPT:
+                    err += chunk[:_STDERR_KEPT - len(err)]
+    return bytes(out), bytes(err)

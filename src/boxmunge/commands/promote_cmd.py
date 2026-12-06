@@ -30,7 +30,8 @@ from boxmunge.cve.quarantine import is_quarantined
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.dns_preflight import release_ready
 from boxmunge.fileutil import LockError, project_lock
-from boxmunge.git_slot import GitRefError, is_full_sha, require_regular_control_files, rev_parse
+from boxmunge.git_slot import GitRefError, is_full_sha, rev_parse
+from boxmunge.git_target import recorded_target, require_target_files
 from boxmunge.intake import IntakeError, check_installable, report_refusal, validate_release_tree
 from boxmunge.log import log_error, log_operation
 from boxmunge.manifest import ManifestError, load_manifest
@@ -252,8 +253,9 @@ def _require_commit(paths: BoxPaths, project: str, sha: str) -> None:
     if found != sha:
         raise IntakeError(f"production's repository no longer has the staged commit {sha}")
     try:
-        require_regular_control_files(paths.project_dir(project) / "repo", sha)
-    except GitRefError as e:
+        require_target_files(paths.project_dir(project) / "repo", sha,
+                             recorded_target(paths, project), "the staged commit")
+    except (GitRefError, StateError) as e:
         raise IntakeError(str(e)) from e
 
 

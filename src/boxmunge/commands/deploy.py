@@ -169,18 +169,19 @@ def _deploy_repo(
     """Fetch origin, resolve the ref (--ref, else the live manifest's) to a
     full SHA, and deploy exactly that commit (commands/git_deploy.py)."""
     from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
-    from boxmunge.git_slot import (
-        GitRefError, fetch, manifest_at, require_regular_control_files, resolve_ref,
-    )
+    from boxmunge.git_slot import GitRefError, fetch, resolve_ref
+    from boxmunge.git_target import manifest_at, recorded_target, require_target_files
+    from boxmunge.state import StateError
     repo_dir = paths.project_dir(project_name) / "repo"
     try:
+        git_target = recorded_target(paths, project_name)
         wanted = ref or load_manifest(paths.project_manifest(project_name)).get("ref", "main")
         print(f"  Fetching {wanted}...")
         fetch(repo_dir)
         sha = resolve_ref(repo_dir, wanted)
-        require_regular_control_files(repo_dir, sha)
-        target = manifest_at(repo_dir, sha)
-    except (ManifestError, GitRefError) as e:
+        require_target_files(repo_dir, sha, git_target, wanted)
+        target = manifest_at(repo_dir, sha, git_target)
+    except (ManifestError, GitRefError, StateError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     if not release_ready(paths, project_name, target, command="prod-deploy"):

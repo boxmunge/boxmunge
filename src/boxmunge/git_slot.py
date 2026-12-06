@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Git for git-sourced projects: fetching, ref resolution, HEAD, detached
-checkouts, manifest reads, and the staged clone (materialise).
+checkouts and the staged clone (materialise). A project's files are read
+from a commit by git_target.
 
 An operator's ref is resolved once, to a full SHA, from origin's refs after
 a fetch: 40 hex characters name that commit; otherwise exactly one of
@@ -23,10 +24,11 @@ import stat
 import subprocess
 from pathlib import Path
 from collections.abc import Collection
-from typing import Any
 
 from boxmunge.fs_tree import mkdir_nofollow
-from boxmunge.as_deploy import NoDeployUser, deploy_account, run_as_deploy
+from boxmunge.as_deploy import (
+    NoDeployUser, OverLimit, deploy_account, read_as_deploy, run_as_deploy,
+)
 from boxmunge.fs_nofollow import (
     chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy,
 )
@@ -90,6 +92,24 @@ def _git(args: list[str], cwd: Path, *, timeout: int = 60) -> subprocess.Complet
         raise GitRefError(f"git {args[0]} in {cwd} timed out after {timeout}s") from e
     except UnicodeDecodeError as e:
         raise GitRefError(f"git {args[0]} in {cwd} wrote output that is not UTF-8: {e}") from e
+
+
+def _git_bytes(args: list[str], cwd: Path, *, limit: int,
+               timeout: int = 60) -> subprocess.CompletedProcess:
+    """_git, with stdout as bytes and never more than `limit` of them held:
+    git writing more is stopped and refused (GitRefError)."""
+    try:
+        if running_as_root():
+            _require_deploy_owned(cwd, deploy_account().pw_uid)
+        return read_as_deploy(["git", *_FORCED_CONFIG, *args], cwd,
+                              supplementary_groups=False, limit=limit, timeout=timeout)
+    except NoDeployUser as e:
+        raise GitRefError(str(e)) from e
+    except OverLimit as e:
+        raise GitRefError(f"git {args[0]} in {cwd} wrote more than {limit} bytes; it was "
+                          f"stopped") from e
+    except subprocess.TimeoutExpired as e:
+        raise GitRefError(f"git {args[0]} in {cwd} timed out after {timeout}s") from e
 
 
 def _check_name(name: str) -> None:
@@ -297,62 +317,9 @@ def checkout_release(project_dir: Path, sha: str) -> None:
                           f"failed: {e}") from e
 
 
-CONTROL_FILES = ("compose.yml", "manifest.yml")
-_REGULAR_MODES = ("100644", "100755")
-
-
-def require_regular_control_files(repo: Path, sha: str) -> None:
-    """Refuse a commit whose top-level compose.yml or manifest.yml is not a
-    regular file (a link, say), read from the commit before anything is
-    checked out. boxmunge reads a staged release's files as root without
-    following links, so a git stage and a git deploy hold to one rule. A
-    missing file is left for validation to name."""
-    _require_full_sha(sha, "check")
-    result = _git(["ls-tree", "-z", "--end-of-options", sha, "--", *CONTROL_FILES], repo)
-    if result.returncode != 0:
-        raise GitRefError(f"cannot list {', '.join(CONTROL_FILES)} at {sha}: "
-                          f"{result.stderr.strip()}")
-    for entry in filter(None, result.stdout.split("\0")):
-        meta, _, name = entry.partition("\t")
-        mode = meta.split(" ", 1)[0]
-        if mode not in _REGULAR_MODES:
-            what = "a symbolic link" if mode == "120000" else f"not a regular file (mode {mode})"
-            raise GitRefError(
-                f"{name} at {sha} is {what}. boxmunge reads a git project's {name} "
-                f"without following links: commit the file itself at the top of the "
-                f"repository (not a link to it), then deploy or stage that commit")
-
-
 def is_full_sha(ref: str) -> bool:
     """A git install's ref: deploys and stages record full commit SHAs."""
     return bool(_FULL_SHA.fullmatch(ref or ""))
-
-
-def show_manifest(repo: Path, sha: str) -> str:
-    """manifest.yml as committed at `sha` (not the work tree's)."""
-    _require_full_sha(sha, "read manifest.yml at")
-    result = _git(["cat-file", "blob", "--end-of-options", f"{sha}:manifest.yml"], repo)
-    if result.returncode != 0:
-        raise GitRefError(f"cannot read manifest.yml at {sha}: {result.stderr.strip()}")
-    return result.stdout
-
-
-def manifest_at(repo: Path, sha: str) -> dict[str, Any]:
-    """manifest.yml as committed at ``sha``, loaded in memory at the current
-    schema. Raises ManifestError, naming it, when it cannot be read."""
-    import yaml
-
-    from boxmunge.manifest import ManifestError, at_current_schema
-    where = Path(f"{repo}@{sha}:manifest.yml")
-    try:
-        doc = yaml.safe_load(show_manifest(repo, sha))
-    except GitRefError as e:
-        raise ManifestError(f"Cannot read manifest {where}: {e}") from e
-    except yaml.YAMLError as e:
-        raise ManifestError(f"Manifest is not valid YAML: {where}: {e}") from e
-    if not isinstance(doc, dict):
-        raise ManifestError(f"Manifest is not a YAML mapping: {where}")
-    return at_current_schema(doc, where)
 
 
 SUBMODULE_WARN = ("submodules are not checked out; neither production nor staging "
