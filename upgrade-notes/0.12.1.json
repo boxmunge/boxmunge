@@ -12,7 +12,9 @@
    "verify": "'sudo cscli decisions list' shows no decision for an address you use, and boxmunge.yml's crowdsec.allowlist names your own addresses.",
    "files": [],
    "superseded_by": null,
-   "refs": ["#333"]
+   "refs": [
+    "#333"
+   ]
   },
   {
    "id": "0.12.1-swap-file",
@@ -24,7 +26,9 @@
    "verify": "'swapon --show' lists swap (or boxmunge.yml says swap: {managed: false}), and 'sudo boxmunge-server health' shows swap ok or skip.",
    "files": [],
    "superseded_by": null,
-   "refs": ["#333"]
+   "refs": [
+    "#333"
+   ]
   },
   {
    "id": "0.12.1-host-defences-verified",
@@ -36,7 +40,9 @@
    "verify": "As the supervisor user: 'sudo fail2ban-client status sshd' lists 'Journal matches', 'sudo cscli bouncers list' shows a bouncer with a recent last pull, and 'sudo boxmunge-server health' shows fail2ban and crowdsec-bouncer ok.",
    "files": [],
    "superseded_by": null,
-   "refs": ["#333"]
+   "refs": [
+    "#333"
+   ]
   },
   {
    "id": "0.12.1-crowdsec-forward-hook-and-sshd-session",
@@ -51,6 +57,18 @@
    "refs": []
   },
   {
+   "id": "0.12.1-old-scan-results-rescanned",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Scan results saved by 0.11.x are scanned afresh by the nightly autofix, not reported as an error",
+   "change": "A project's saved scan from 0.11.x lacks the CVSS score that 0.12 stores. The nightly autofix now notes in the log that the saved scan is from an older version, scans the project's images afresh for that night, and carries on. The next security scan replaces the saved result. A saved scan that is corrupt in any other way is still reported as unreadable.",
+   "verify": "The log has no 'stored finding has no cvss_score' error from the autofix after the upgrade.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
    "id": "0.12.1-timers-start-after-apply",
    "scope": "box",
    "when": "after",
@@ -60,7 +78,9 @@
    "verify": "'systemctl list-timers \"boxmunge-*\"' lists every boxmunge timer with a next run, and 'systemctl --failed' names no boxmunge unit.",
    "files": [],
    "superseded_by": null,
-   "refs": ["#341"]
+   "refs": [
+    "#341"
+   ]
   },
   {
    "id": "0.12.1-busy-projects-reported",
@@ -72,7 +92,9 @@
    "verify": "The upgrade's output ends without a 'were busy with another operation' WARNING, or each project it names has been redeployed since.",
    "files": [],
    "superseded_by": null,
-   "refs": ["#341"]
+   "refs": [
+    "#341"
+   ]
   }
  ]
 }

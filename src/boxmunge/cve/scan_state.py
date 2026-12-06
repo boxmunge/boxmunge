@@ -229,6 +229,13 @@ def _stored_exploited_by(raw: dict[str, Any]) -> frozenset[ExploitedSource]:
     return frozenset(stored_enum(ExploitedSource, v, "exploited_by") for v in stored)
 
 
+class OutdatedScanState(StateError):
+    """The stored scan is in a format an earlier release wrote (a finding
+    without 'cvss_score') and is otherwise unread: it holds no usable scan,
+    and a fresh scan replaces it. Anything else wrong with a stored scan is
+    a plain StateError."""
+
+
 def _required_key(raw: dict[str, Any], key: str) -> Any:
     """A stored finding's value for a key every current scan writes (null is
     a valid value); StateError when the key is absent, i.e. the state was
@@ -256,7 +263,11 @@ def _stored_patch_gate(raw: dict[str, Any]) -> bool:
 
 
 def _stored_cvss_score(raw: dict[str, Any]) -> float | None:
-    score = _required_key(raw, "cvss_score")
+    if "cvss_score" not in raw:
+        raise OutdatedScanState(
+            "stored finding has no 'cvss_score': the scan state was written by an "
+            "earlier release; the next `boxmunge security scan` rewrites it")
+    score = raw["cvss_score"]
     if score is None:
         return None
     if isinstance(score, bool) or not isinstance(score, (int, float)):
@@ -306,6 +317,8 @@ def decisions_from_scan_state(
                 status=stored_enum(VulnStatus, raw.get("status"), "status"),
                 pkg_class=stored_enum(PkgClass, raw.get("pkg_class"), "pkg_class"),
                 pkg_type=raw.get("pkg_type"),
+                # Read first: a 0.11.x finding lacks this and the keys below it,
+                # and only a missing cvss_score is recognised as an older state.
                 cvss_score=_stored_cvss_score(raw),
                 vendor_severities=_stored_vendor_severities(raw),
                 severity_source=_required_key(raw, "severity_source"),

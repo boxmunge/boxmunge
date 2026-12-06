@@ -7,6 +7,7 @@ to tell (boxmunge.version_check_optout).
 """
 import json
 import sys
+import urllib.error
 import urllib.request
 
 from boxmunge.config import ConfigError
@@ -20,6 +21,19 @@ DETAIL_MAX = 200
 
 def _printable_detail(detail: str) -> str:
     return "".join(c if " " <= c <= "~" else "?" for c in detail)[:DETAIL_MAX]
+
+
+def _refusal(e: urllib.error.HTTPError) -> str:
+    """The service's JSON `error` text, or what could be read of the body."""
+    try:
+        text = e.read(1024).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 — the body is a courtesy; the status already says it failed
+        return e.reason
+    try:
+        err = json.loads(text).get("error")
+    except (ValueError, AttributeError):
+        err = None
+    return _printable_detail(str(err or text or e.reason))
 
 
 def report_failure(version: str, installed_from: str, stage: str, detail: str = "",
@@ -64,6 +78,10 @@ def report_failure(version: str, installed_from: str, stage: str, detail: str = 
             if resp.status == 204:
                 return True
             reason = f"the service answered HTTP {resp.status}"
+    except urllib.error.HTTPError as e:
+        # The service says why it refused (e.g. "version 0.12.0 is not a
+        # release listed in releases.json"); a bare "HTTP Error 400" hides it.
+        reason = f"the service answered HTTP {e.code}: {_refusal(e)}"
     except Exception as e:  # noqa: BLE001 — best-effort: any failure is reported, not raised
         reason = f"{type(e).__name__}: {e}"
     print(f"boxmunge: could not send the upgrade failure report to {url}: {reason}",
