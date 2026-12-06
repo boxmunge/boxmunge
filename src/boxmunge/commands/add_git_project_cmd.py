@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from boxmunge.fs_tree import symlink_nofollow
 from boxmunge.fs_nofollow import mkdir_p_deploy
 from boxmunge.git_slot import GitRefError, clone
+from boxmunge.git_target import GitTarget
 from boxmunge.identity import check_project_identity, register_project_identity
 from boxmunge.intake import scripts_problems
 from boxmunge.log import log_operation
@@ -70,7 +71,7 @@ def run_add_git_project(
         return 1
     for w in warnings:
         print(f"  WARN: {w}")
-    for problem in scripts_problems(project_dir, manifest):
+    for problem in scripts_problems(project_dir, manifest, GitTarget()):
         print(f"  WARN: {problem}. prod-deploy refuses the project until it is fixed.")
 
     manifest_id = manifest.get("id", "")

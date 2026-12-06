@@ -187,7 +187,7 @@ def _intake_git(project: str, paths: BoxPaths, ref: str | None,
         with incoming_workspace(paths, project) as workspace:
             tree = workspace / "release"
             mkdir_nofollow(tree)
-            warnings = materialise(project_dir, sha, tree, target,
+            warnings = materialise(project_dir, sha, tree, target=target,
                                    made=slot_made(paths, project))
             manifest = validate_release_tree(tree, project, paths, "stage", staging=True)
             if not _precheck(project, paths, manifest, tree, workspace):

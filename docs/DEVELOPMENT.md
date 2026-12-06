@@ -363,14 +363,18 @@ manifest and `compose.yml` regular files, refused naming the component, the comm
 1 MiB, and the read itself stopped at 1 MiB, `git_slot._git_bytes`). These are not file reads by
 root: git runs as `deploy` (`git_slot._git`). The target is `git_manifest` in the project's deploy
 record (absent for `manifest.yml`); `recorded_target` validates it on every read and raises
-`StateError` for a bad value, never falling back to the default.
+`StateError` for a bad value, never falling back to the default. Code that reads or protects the
+checkout takes the target from its caller, never a default: `commit_scripts.install_commit_scripts`
+copies `repo/<dir>/boxmunge-scripts` reached one component at a time without following a link
+(`fs_walk.descend`), and `compose_own_files.target_entries` puts the target's manifest,
+`compose.yml` and `boxmunge-scripts/` among the entries no container may mount read-write.
 
 For a nested target, a staged git release's `manifest.yml` and `compose.yml` are relative links to
 the target's files in the slot's clone (`repo/deploy/uat/compose.yml`), made from the recorded
 target by `git_slot.materialise`, not copied from production. For the default target the slot takes
-production's entries as it always has. `release._staged_compose` reads the clone's file only for
-`repo/compose.yml` or the recorded nested target's link, and without following a link at any
-component. `git_layout` checks a nested target's links against the recorded target exactly; the
+production's entries as it always has. `release._staged_compose` reads the file a slot's
+`repo/compose.yml` or `repo/<dir>/compose.yml` link names in the clone, without following a link
+at any component. `git_layout` checks a nested target's links against the recorded target exactly; the
 default target keeps the "any link into `repo/`" test (`links_into_repo`, which the stash also
 uses). Check and the upgrade report use `layout_problem`, doctor uses `unlinked_projects`, and the
 upgrade's alert uses `alert_unlinked`; all three take their advice from the same check

@@ -129,7 +129,7 @@ def prove_disjoint_git(project_name: str, paths: BoxPaths, sha: str,
                 release = Path(scratch) / "release"
                 mkdir_nofollow(release)
                 materialise(paths.project_dir(project_name), sha, release,
-                            recorded_target(paths, project_name),
+                            target=recorded_target(paths, project_name),
                             made=slot_made(paths, project_name))
                 _prove(paths, project_name, release)
     except (StagingIsolationError, GitRefError, ManifestError, ReleaseStateError,
@@ -223,8 +223,9 @@ def _checkout_and_switch(project_name: str, paths: BoxPaths, req: GitDeploy,
                                 f"recording its progress failed: {e}")
     crash_point("txn.previous_kept")
     try:  # idempotent, so a resume at any phase makes sure the tree is the SHA
-        checkout_release(paths.project_dir(project_name), req.sha)
-    except GitRefError as e:
+        checkout_release(paths.project_dir(project_name), req.sha,
+                         recorded_target(paths, project_name))
+    except (GitRefError, StateError) as e:
         return report_left_open(project_name, paths, txn, tree_req,
                                 f"checking out {req.sha} failed: {e}")
     try:

@@ -13,11 +13,10 @@ from unittest.mock import patch
 
 import pytest
 
-from boxmunge import release as release_mod
 from boxmunge.commands import deploy_window_git
 from boxmunge.commands.git_deploy import prove_disjoint_git
 from boxmunge.git_slot import materialise
-from boxmunge.git_target import GitTarget, record_target
+from boxmunge.git_target import GitTarget
 from tests.git_helpers import git, origin_with
 
 FROZEN = "services: {frozen: {}}\n"
@@ -48,7 +47,7 @@ def test_stage_takes_productions_files(project, tmp_path) -> None:
     pdir, sha = project
     release = tmp_path / "slot" / "release"
     release.mkdir(parents=True)
-    materialise(pdir, sha, release, GitTarget())
+    materialise(pdir, sha, release, target=GitTarget())
     _as_production(release)
 
 
@@ -73,19 +72,3 @@ def test_the_isolation_proof_takes_productions_files(paths, project) -> None:
         assert prove_disjoint_git("myapp", paths, sha, advice="") is True
     assert seen == [True]
 
-
-@pytest.mark.parametrize("link", ["repo/other/compose.yml", "repo/deploy/uat/compose.yml"])
-def test_a_default_slots_other_link_is_passed_on_not_read_from_the_clone(
-        paths, link) -> None:
-    """Only repo/compose.yml, or the recorded nested target's link, is read
-    from the clone; any other link is passed on, for data_dirs to refuse."""
-    slot = paths.project_dir("myapp") / ".releases" / "staged" / "release"
-    (slot / "repo" / "deploy" / "uat").mkdir(parents=True)
-    (slot / "repo" / "other").mkdir()
-    os.symlink(link, slot / "compose.yml")
-    assert release_mod._staged_compose(paths.project_dir("myapp")) == slot / "compose.yml"
-    record_target(paths, "myapp", GitTarget("deploy/uat/manifest.yml"))
-    expected = (slot / "repo" / "deploy" / "uat" / "compose.yml"
-                if "deploy/uat" in link else slot / "compose.yml")
-    (slot / "repo" / "deploy" / "uat" / "compose.yml").write_text("services: {}\n")
-    assert release_mod._staged_compose(paths.project_dir("myapp")) == expected

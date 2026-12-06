@@ -25,12 +25,14 @@ from boxmunge.compose_isolation import isolation_problems
 from boxmunge.compose_mounts import has_named_volume
 from boxmunge.compose_own_files import own_file_problems, pre_deploy_files
 from boxmunge.compose_service_rules import namespace_refusals, pull_policy_problem, service_findings
+from boxmunge.git_target import recorded_target
 from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
 from boxmunge.project_yaml import home_of, load_project_yaml
 from boxmunge.proxy_names import hostname_problems, routed_services
 from boxmunge.published_ports import declared_ports
 from boxmunge.run_as import compose_user_problems, unmappable_users
+from boxmunge.state import StateError
 from boxmunge.user_entries import entries_missing_from
 from boxmunge.security_overlay import (
     PROFILE_DEFAULT,
@@ -345,7 +347,8 @@ def validate_user_compose(
     `pull_policy` once accepted unchecked is a logged warning, not an error.
 
     `pre_deploy`: the manifest's deploy.pre_deploy command. The project
-    files it runs may not be mounted read-write (compose_own_files).
+    files it runs may not be mounted read-write (compose_own_files), nor
+    may the files of the project's recorded git target (git_target).
 
     With `lenient_values`, what is refused only since 0.12 (a read-write
     mount of backups/ or the pre_deploy script, a security_opt off the
@@ -418,9 +421,14 @@ def validate_user_compose(
     except ValueError as e:
         raise ComposeSecurityError(f"deploy.pre_deploy {pre_deploy!r} cannot be split "
                                    f"into words: {e}") from e
+    try:
+        target = recorded_target(paths, project_name)
+    except StateError as e:
+        raise ComposeSecurityError(str(e)) from e
     own = own_file_problems(doc, base_dir, paths.project_dir(project_name), read_files,
-                            in_place=project_directory is not None, run_files=run_files,
-                            installed=lenient_values, runs_pre_deploy=runs_pre_deploy)
+                            target=target, in_place=project_directory is not None,
+                            run_files=run_files, installed=lenient_values,
+                            runs_pre_deploy=runs_pre_deploy)
     isolation += own.refused
     kept: list[str] = list(own.tolerated)
     addressing = network_problems(doc)

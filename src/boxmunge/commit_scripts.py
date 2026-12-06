@@ -3,9 +3,10 @@
 
 The overlay mounts ``./boxmunge-scripts`` from the release's top directory
 (the project dir, or a git slot's release) and a relative pre_deploy runs
-from there, but a git project commits its scripts in ``repo/``. So after
-every checkout of a commit that has ``boxmunge-scripts/``, the release's
-copy is refreshed from it. A commit without one leaves an existing copy as
+from there, but a git project commits its scripts in ``repo/``, in its
+manifest's directory (git_target). So after every checkout of a commit
+that has ``boxmunge-scripts/`` there, the release's copy is refreshed from
+it. A commit without one leaves an existing copy as
 it is (scripts placed by hand before 0.12, which a rollback target may
 need).
 
@@ -22,11 +23,15 @@ import errno
 import os
 import stat
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.fs_nofollow import chown_open_tree_deploy, copy_entry_nofollow, open_writable_dir
 from boxmunge.fs_tree import clear_dir_nofollow
 from boxmunge.fs_walk import descend, open_dir_path
+
+if TYPE_CHECKING:
+    from boxmunge.git_target import GitTarget
 
 SCRIPTS = "boxmunge-scripts"
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -54,24 +59,57 @@ def links_refusal(links: list[str], where: str) -> str:
             f"the scripts as regular files, then deploy that commit")
 
 
-def install_commit_scripts(tree: Path) -> None:
-    """Refresh ``tree/boxmunge-scripts`` from ``tree/repo/boxmunge-scripts``
-    (module docstring). Raises ReleaseStateError for a committed entry that
-    is not a directory of regular files and directories; OSError if copying
-    fails."""
-    src_path = tree / "repo" / SCRIPTS
+def target_dir_problem(tree: Path, target: GitTarget) -> str | None:
+    """Why the target's directory in ``tree/repo`` (git_target; the top of
+    the repository for the default), ``repo`` itself included, is not
+    reached through directories only, or None. Each component is looked at
+    with lstat, never followed: the commit was checked
+    (git_target.require_target_files), so a link or a missing directory
+    here was put in the work tree after its checkout."""
+    parts = ("repo", *target.parts[:-1])
+    path = tree
+    for i, part in enumerate(parts):
+        path = path / part
+        shown = "/".join(parts[:i + 1])
+        try:
+            st = os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return f"{shown} is missing"
+        if stat.S_ISLNK(st.st_mode):
+            return f"{shown} is a symbolic link"
+        if not stat.S_ISDIR(st.st_mode):
+            return f"{shown} is not a directory"
+    return None
+
+
+def install_commit_scripts(tree: Path, target: GitTarget) -> None:
+    """Refresh ``tree/boxmunge-scripts`` from the commit's scripts in the
+    target's directory (``tree/repo/boxmunge-scripts`` for a manifest at
+    the top of the repository; module docstring). Raises ReleaseStateError
+    for a committed entry that is not a directory of regular files and
+    directories, or a target directory reached through anything but
+    directories; OSError if copying fails."""
+    rel = target.repo_rel(SCRIPTS)
+    src_path = tree / "repo" / rel
+    problem = target_dir_problem(tree, target)
+    if problem:
+        raise ReleaseStateError(
+            f"{problem} in {tree}. boxmunge copies a git project's {rel}/ from the "
+            f"checked-out commit without following links: check that commit out again "
+            f"(deploy or stage it again)")
     try:
         st = os.lstat(src_path)
     except FileNotFoundError:
         if os.path.lexists(tree / SCRIPTS):
-            print(f"  NOTE: the checked-out commit carries no {SCRIPTS}/; the existing "
+            print(f"  NOTE: the checked-out commit carries no {rel}/; the existing "
                   f"{tree / SCRIPTS} was left in place")
         return
     if not stat.S_ISDIR(st.st_mode):
         what = "a symbolic link" if stat.S_ISLNK(st.st_mode) else "not a directory"
+        where = f"in {target.dir}/ of" if target.dir else "at the top of"
         raise ReleaseStateError(
             f"{src_path} is {what}. boxmunge copies a git project's {SCRIPTS}/ from the "
-            f"checked-out commit: commit it as a directory of scripts at the top of the "
+            f"checked-out commit: commit it as a directory of scripts {where} the "
             f"repository, then deploy that commit")
     links = script_links(src_path)
     if links:
@@ -80,7 +118,7 @@ def install_commit_scripts(tree: Path) -> None:
     # link meanwhile (.releases, say) redirects neither.
     top = open_dir_path(tree)
     try:
-        src = descend(top, ["repo", SCRIPTS], tree)
+        src = descend(top, ["repo", *target.parts[:-1], SCRIPTS], tree)
         try:
             dest = _open_dest(top, tree)
             try:

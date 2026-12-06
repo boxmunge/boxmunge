@@ -12,6 +12,7 @@ import sys
 from typing import NamedTuple
 
 from boxmunge.compose_validate import ComposeSecurityError
+from boxmunge.git_target import recorded_target
 from boxmunge.identity import check_project_identity
 from boxmunge.intake import (
     EXIT_COMPOSE_REJECTED, IntakeError, check_release_compose, cooldown_floor_check,
@@ -21,6 +22,7 @@ from boxmunge.manifest import (
     ManifestError, at_current_schema, load_manifest_as_written, validate_manifest,
 )
 from boxmunge.paths import BoxPaths
+from boxmunge.state import StateError
 from boxmunge.user_entries import split_user_entries
 
 # Read by nothing: the overlay always names ./project.env (compose.py).
@@ -101,7 +103,12 @@ def gather_validation(project_name: str, paths: BoxPaths) -> Validation:
     except ValueError as e:
         errors.append(str(e))
         return done()
-    errors.extend(scripts_problems(project_dir, manifest))
+    try:
+        target = recorded_target(paths, project_name)
+    except StateError as e:
+        errors.append(str(e))
+        return done()
+    errors.extend(scripts_problems(project_dir, manifest, target))
     if errors:
         return done()  # deploy refuses these first (exit 1), before compose.yml's checks
     try:

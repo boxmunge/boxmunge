@@ -14,7 +14,7 @@ from boxmunge import git_slot
 from boxmunge.git_slot import GitRefError
 from boxmunge.git_target import (
     DEFAULT_MANIFEST, STATE_KEY, GitTarget, manifest_at, parse_manifest_path,
-    record_target, recorded_target, require_target_files, show_target_blob, target_linked_by,
+    record_target, recorded_target, require_target_files, show_target_blob,
 )
 from boxmunge.manifest import ManifestError
 from boxmunge.state import StateError
@@ -126,24 +126,6 @@ def test_a_nested_target_names_its_directorys_files() -> None:
     assert target.control_entries() == ("repo/deploy/uat/manifest.yml",
                                          "repo/deploy/uat/compose.yml",
                                          "repo/deploy/uat/boxmunge-scripts")
-
-
-@pytest.mark.parametrize("text, manifest", [
-    ("repo/compose.yml", "manifest.yml"),
-    ("repo/deploy/uat/compose.yml", NESTED),
-])
-def test_a_targets_own_link_text_names_it(text, manifest) -> None:
-    target = target_linked_by(text, "compose.yml")
-    assert target == GitTarget(manifest) and target.link_text("compose.yml") == text
-
-
-@pytest.mark.parametrize("text", [
-    "compose.yml", "/repo/compose.yml", "repo//compose.yml", "repo/deploy/../compose.yml",
-    "repo/deploy/uat/xcompose.yml", "repo/boxmunge-scripts/compose.yml",
-    "repo/.git/compose.yml", "repo/deploy/uat/manifest.yml", "../repo/compose.yml",
-])
-def test_any_other_link_text_names_no_target(text) -> None:
-    assert target_linked_by(text, "compose.yml") is None
 
 
 # -- the record -------------------------------------------------------------

@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from boxmunge.compose_validate import ComposeSecurityError, validate_user_compose
+from boxmunge.git_target import GitTarget
 from boxmunge.paths import BoxPaths
 
 
@@ -159,7 +160,7 @@ def test_existing_containers_holding_backups_rw_are_tolerated(paths: BoxPaths) -
     project_dir = paths.project_dir("myapp")
     problems = container_bind_problems(
         [(str(project_dir / "backups"), True), (str(project_dir / "compose.yml"), True)],
-        project_dir, [])
+        project_dir, [], target=GitTarget())
     assert [p for p in problems.tolerated if "backups" in p]
     assert [p for p in problems.refused if "compose.yml" in p]
     assert not [p for p in problems.refused if "rewrite backups" in p]
