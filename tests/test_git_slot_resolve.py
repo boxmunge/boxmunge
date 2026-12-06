@@ -18,8 +18,8 @@ from boxmunge.git_slot import (
     resolve_recorded_ref,
     resolve_ref,
     rev_parse,
-    show_manifest,
 )
+from boxmunge.git_target import show_target_blob
 from tests.git_helpers import commit, git, origin_with
 
 HOSTILE = ["--upload-pack=touch /tmp/x", "main..HEAD", "../x", "a b", "", "main^", "-",
@@ -142,25 +142,25 @@ def test_checkout_detached_of_an_unknown_sha_fails_noisily(repos) -> None:
         checkout_detached(repos[2], "0" * 40)
 
 
-def test_show_manifest_reads_the_commit_not_the_work_tree(repos) -> None:
+def test_show_target_blob_reads_the_commit_not_the_work_tree(repos) -> None:
     _origin, work, prod = repos
     first = git("rev-parse", "HEAD", cwd=prod)
     (prod / "manifest.yml").write_text("project: edited\n")
-    assert show_manifest(prod, first) == "project: g\n"
+    assert show_target_blob(prod, first, "manifest.yml") == "project: g\n"
 
 
-def test_show_manifest_without_a_manifest_fails(repos) -> None:
+def test_show_target_blob_without_a_manifest_fails(repos) -> None:
     _origin, work, _prod = repos
     git("rm", "-q", "manifest.yml", cwd=work)
     git("commit", "-q", "-m", "rm", cwd=work)
     with pytest.raises(GitRefError, match="manifest.yml"):
-        show_manifest(work, git("rev-parse", "HEAD", cwd=work))
+        show_target_blob(work, git("rev-parse", "HEAD", cwd=work), "manifest.yml")
 
 
 @pytest.mark.parametrize("sha", ["abcdef12", "HEAD", "main", "--output=/tmp/x"])
-def test_show_manifest_refuses_anything_but_a_full_sha(tmp_path, sha) -> None:
+def test_show_target_blob_refuses_anything_but_a_full_sha(tmp_path, sha) -> None:
     with patch.object(git_slot, "_git") as run, pytest.raises(GitRefError, match="full SHA"):
-        show_manifest(tmp_path, sha)
+        show_target_blob(tmp_path, sha, "manifest.yml")
     run.assert_not_called()
 
 
@@ -175,7 +175,7 @@ def test_hostile_refs_refused_before_git_runs(tmp_path, ref) -> None:
         with pytest.raises(GitRefError):
             checkout_detached(tmp_path, ref)
         with pytest.raises(GitRefError):
-            show_manifest(tmp_path, ref)
+            show_target_blob(tmp_path, ref, "manifest.yml")
     run.assert_not_called()
 
 
@@ -193,7 +193,6 @@ def test_every_ref_taking_call_ends_options(repos) -> None:
         rev_parse(prod, "main")
         resolve_recorded_ref(prod, sha[:8])
         head_sha(prod)
-        show_manifest(prod, sha)
         checkout_detached(prod, sha)
     # --disambiguate=<hex> takes a validated hex prefix in its one argument.
     ref_calls = [a for a in seen if a[1] != f"--disambiguate={sha[:8]}"]
@@ -225,7 +224,7 @@ def test_a_manifest_that_is_not_utf8_is_a_git_ref_error(repos) -> None:
     (work / "manifest.yml").write_bytes(b"project: \xff\xfe\n")
     sha = commit(work, {}, "binary manifest")
     with pytest.raises(GitRefError, match="UTF-8"):
-        show_manifest(work, sha)
+        show_target_blob(work, sha, "manifest.yml")
 
 
 def test_run_as_root_git_runs_as_the_deploy_user(repos, monkeypatch) -> None:
