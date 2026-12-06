@@ -109,6 +109,21 @@ for new in "exit 1" "echo not-json" "health-report 2; exit 0"; do
     drop_root
 done
 
+# platform-files is warn-capped: it is new, so it has no baseline, and a
+# warning from it must keep the release, after the swap and on probation.
+WARNBIN="$(mktemp -d)"
+cat > "$WARNBIN/platform-files-warns" <<'EOF'
+#!/usr/bin/env bash
+echo '{"healthy": false, "exit_code": 1, "checks": [{"name": "docker", "status": "ok", "detail": ""}, {"name": "platform-files", "status": "warn", "detail": "env-a/x is group- or other-writable"}]}'
+exit 1
+EOF
+chmod +x "$WARNBIN/platform-files-warns"
+PATH="$WARNBIN:$PATH" upgrade "health-report 0" "platform-files-warns"
+expect 0 "probation started" "a platform-files warning after the swap keeps the release"
+[[ "$(live)" == b && "$OUT" != *"Rollback"* && "$OUT" != *"no verdict"* ]] && pass "platform-files warning: 1.5.0 is live, on probation" \
+    || fail "live $(live): $OUT"
+drop_root
+
 rm -rf "$FIXTURE"
 
 # --- the probation ---------------------------------------------------------
@@ -141,6 +156,18 @@ expect 0 "" "a 140 KB health report is judged"
     && pass "a large report keeps the probation going" || fail "out: $OUT"
 drop_root
 rm -rf "$BIGBIN"
+
+# No baseline at all (every error would count): a platform-files warning
+# still keeps the release on probation.
+PATH="$WARNBIN:$PATH" on_probation "platform-files-warns"
+PATH="$WARNBIN:$PATH" run_shim check-probation
+expect 0 "" "probation: a platform-files warning is judged healthy"
+[[ "$OUT" != *"no valid report"* && "$OUT" != *"in a row"* && "$OUT" != *"could not run"* ]] && pass "probation: the platform-files report was judged" \
+    || fail "not judged: $OUT"
+! rolled_back && [[ -f "$BOXMUNGE_ROOT/upgrade-state/probation.json" && ! -s "$BOXMUNGE_ROOT/upgrade-state/blocklist.json" ]] \
+    && pass "probation: no rollback or blocklist for a platform-files warning" || fail "rolled back: $OUT"
+drop_root
+rm -rf "$WARNBIN"
 
 on_probation "health-report 2 ufw" "a report ufw"
 run_shim check-probation
