@@ -138,6 +138,21 @@ def test_a_wedged_docker_call_is_cut_and_refused_loudly(tmp_path) -> None:
     assert caddyfile.read_text() == INSTALLED     # put back: nothing was validated
 
 
+def test_the_wedged_verdict_survives_the_watcher_being_descheduled(tmp_path) -> None:
+    # The cut is a watcher that sends TERM and then records the timeout. On a loaded
+    # machine it can be descheduled between the two; the verdict must not depend on
+    # it getting to run again. Here every TERM is followed by a stall.
+    hang = 'case "$1" in inspect) echo true;; exec) exec sleep 30;; esac\nexit 0\n'
+    caddyfile, env = _box(tmp_path, INSTALLED, hang)
+    stall = tmp_path / "stall.sh"
+    stall.write_text('kill() { builtin kill "$@"; [ "$1" = -TERM ] && sleep 1; return 0; }\n')
+    env.update(CADDY_ISSUER_DOCKER_TIMEOUT="1", BASH_ENV=str(stall))
+    result = _run(env)
+    assert result.returncode == 1
+    assert "did not finish within 1s; Caddy may be wedged" in result.stderr
+    assert "refused the configuration" not in result.stderr
+
+
 def test_later_runs_keep_listing_zerossl_hosts(tmp_path) -> None:
     docker = ('case "$1" in inspect) echo true;; exec) [ "$3" = ls ] && '
               'printf "example.com\\\\n";; esac\nexit 0\n')
