@@ -96,10 +96,15 @@ SORT_DEFAULT_DESCENDING = {"name": False, "status": False, "last_check": False,
 
 
 def _timestamp(iso: str) -> datetime | None:
-    """An ISO timestamp as an aware datetime; None when there is none."""
+    """An ISO timestamp as an aware datetime; None when there is none or it
+    cannot be read (its row shows "-", as relative_time does, and it sorts
+    last: one project's bad value must not take the whole console down)."""
     if not iso:
         return None
-    then = datetime.fromisoformat(iso)
+    try:
+        then = datetime.fromisoformat(iso)
+    except ValueError:
+        return None
     return then if then.tzinfo else then.replace(tzinfo=timezone.utc)
 
 
@@ -107,8 +112,8 @@ def sort_projects(projects: list[ProjectStatus], key: str,
                   descending: bool) -> list[ProjectStatus]:
     """The projects ordered by `key` (one of SORT_KEYS), ties by name.
     A project with no value for a time key (never checked or deployed) is
-    listed last whichever way the rest run. An unknown key raises KeyError;
-    a timestamp boxmunge never writes raises ValueError."""
+    listed last whichever way the rest run, as is one whose value cannot be read.
+    An unknown key raises KeyError."""
     if key not in SORT_DEFAULT_DESCENDING:
         raise KeyError(f"unknown sort key {key!r}")
     by_name = sorted(projects, key=lambda p: p.name)

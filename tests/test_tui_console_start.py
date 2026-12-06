@@ -7,11 +7,13 @@ import sys
 
 import pytest
 
-from boxmunge.commands import console
-from boxmunge.release_version import ReleaseVersionError
-from boxmunge.tui import dashboard
-from boxmunge.tui.app import BoxmungeApp
-from boxmunge.tui.data import HostInfo
+pytest.importorskip("textual")
+
+from boxmunge.commands import console  # noqa: E402
+from boxmunge.release_version import ReleaseVersionError  # noqa: E402
+from boxmunge.tui import dashboard  # noqa: E402
+from boxmunge.tui.app import BoxmungeApp  # noqa: E402
+from boxmunge.tui.data import HostInfo  # noqa: E402
 
 
 class _Tty:

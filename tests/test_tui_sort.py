@@ -6,9 +6,11 @@ import asyncio
 
 import pytest
 
-from boxmunge.tui import dashboard
-from boxmunge.tui.app import BoxmungeApp
-from boxmunge.tui.data import HostInfo, ProjectStatus, sort_projects
+pytest.importorskip("textual")
+
+from boxmunge.tui import dashboard  # noqa: E402
+from boxmunge.tui.app import BoxmungeApp  # noqa: E402
+from boxmunge.tui.data import HostInfo, ProjectStatus, sort_projects  # noqa: E402
 
 
 def _p(name, status="ok", last_check="", deployed_at=""):
@@ -52,6 +54,14 @@ def test_deployed_never_deployed_last_either_way():
 def test_a_status_boxmunge_does_not_write_sorts_with_unknown():
     odd = [_p("z", "weird"), _p("y", "ok"), _p("x", "unknown")]
     assert [p.name for p in sort_projects(odd, "status", False)] == ["x", "z", "y"]
+
+
+def test_an_unreadable_timestamp_sorts_last_instead_of_raising():
+    projects = [_p("a", last_check="not-a-time", deployed_at="garbage"),
+                _p("b", last_check="2026-01-02T00:00:00Z", deployed_at="2026-01-02T00:00:00Z")]
+    for key in ("last_check", "deployed"):
+        for descending in (False, True):
+            assert [p.name for p in sort_projects(projects, key, descending)] == ["b", "a"]
 
 
 def test_unknown_key_raises():
