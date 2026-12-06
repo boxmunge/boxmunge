@@ -417,17 +417,28 @@ apply_crowdsec_policy() {
             "sudo systemctl restart crowdsec, and see journalctl -u crowdsec)"
     fi
 }
-# Last, the firewall bouncer: registered with CrowdSec and pulling its decisions.
+# Last, the firewall bouncer: registered and pulling, then its bans dropped on input and forward.
 if command -v cscli >/dev/null 2>&1; then
-    if BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"; then
+    acquis_rc=0; BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh" || acquis_rc=$?
+    # 3: Caddy's log is read and parsed; only sshd's failed logins are not.
+    if [[ "${acquis_rc}" == 0 || "${acquis_rc}" == 3 ]]; then
         apply_crowdsec_policy
     else
         note_incomplete "CrowdSec is not reading Caddy's access log, and the crowdsec block and" \
             "401/403 tuning were not applied (see above); fix the cause and run install.sh again"
     fi
-    bash "${SCRIPT_DIR}/bootstrap/crowdsec-bouncer.sh" \
-        || note_incomplete "CrowdSec's firewall bouncer is not registered and pulling (see above);" \
-            "fix the cause and run install.sh again"
+    if [[ "${acquis_rc}" == 3 ]]; then
+        note_incomplete "CrowdSec does not see sshd's failed logins, so its SSH scenarios ban" \
+            "nobody (see above); fix the cause and run install.sh again"
+    fi
+    if bash "${SCRIPT_DIR}/bootstrap/crowdsec-bouncer.sh"; then
+        bash "${SCRIPT_DIR}/bootstrap/crowdsec-firewall.sh" \
+            || note_incomplete "CrowdSec's bans are not dropped on both the input and forward" \
+                "hooks (see above); fix the cause and run install.sh again"
+    else
+        note_incomplete "CrowdSec's firewall bouncer is not registered and pulling (see above)," \
+            "so its bans were not checked either; fix the cause and run install.sh again"
+    fi
 else
     echo "  CrowdSec is not installed (--no-crowdsec): nothing watches Caddy's access log, and the crowdsec block and generic 401/403 tuning are not applied"
     if grep -q '^crowdsec:' "${BOXMUNGE_ROOT}/config/boxmunge.yml" 2>/dev/null; then

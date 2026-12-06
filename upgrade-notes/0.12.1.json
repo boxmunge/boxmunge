@@ -12,7 +12,9 @@
    "verify": "'sudo cscli decisions list' shows no decision for an address you use, and boxmunge.yml's crowdsec.allowlist names your own addresses.",
    "files": [],
    "superseded_by": null,
-   "refs": ["#333"]
+   "refs": [
+    "#333"
+   ]
   },
   {
    "id": "0.12.1-swap-file",
@@ -24,7 +26,9 @@
    "verify": "'swapon --show' lists swap (or boxmunge.yml says swap: {managed: false}), and 'sudo boxmunge-server health' shows swap ok or skip.",
    "files": [],
    "superseded_by": null,
-   "refs": ["#333"]
+   "refs": [
+    "#333"
+   ]
   },
   {
    "id": "0.12.1-host-defences-verified",
@@ -36,19 +40,33 @@
    "verify": "As the supervisor user: 'sudo fail2ban-client status sshd' lists 'Journal matches', 'sudo cscli bouncers list' shows a bouncer with a recent last pull, and 'sudo boxmunge-server health' shows fail2ban and crowdsec-bouncer ok.",
    "files": [],
    "superseded_by": null,
-   "refs": ["#333"]
+   "refs": [
+    "#333"
+   ]
   },
   {
-     "id": "0.12.1-old-scan-results-rescanned",
-     "scope": "box",
-     "when": "after",
-     "kind": "fact",
-     "title": "Scan results saved by 0.11.x are scanned afresh by the nightly autofix, not reported as an error",
-     "change": "A project's saved scan from 0.11.x lacks the CVSS score that 0.12 stores. The nightly autofix now notes in the log that the saved scan is from an older version, scans the project's images afresh for that night, and carries on. The next security scan replaces the saved result. A saved scan that is corrupt in any other way is still reported as unreadable.",
-     "verify": "The log has no 'stored finding has no cvss_score' error from the autofix after the upgrade.",
-     "files": [],
-     "superseded_by": null,
-     "refs": []
+   "id": "0.12.1-crowdsec-forward-hook-and-sshd-session",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "CrowdSec's bans also cover Caddy's ports, and its SSH scenarios read OpenSSH 10's logins",
+   "change": "CrowdSec's bans are now dropped on the forward hook as well as input, so they apply to the ports Docker publishes (Caddy's 80 and 443). boxmunge's nftables tables crowdsec and crowdsec6 (/etc/crowdsec/bouncers/boxmunge-nftables.nft) hold the rules; the bouncer only fills their sets, set in a managed block of its .local file. OpenSSH 10 logs failed logins as sshd-session, which Debian 13's hub sshd parser ignored; parsers/s01-boxmunge/sshd-session.yaml hands them to it. The upgrade checks both. New health checks: crowdsec-firewall and crowdsec-sshd.",
+   "verify": "As the supervisor user: 'sudo nft list chains' shows crowdsec-input and crowdsec-forward (and the crowdsec6 pair), and 'sudo boxmunge-server health' shows crowdsec-firewall and crowdsec-sshd ok.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
+  },
+  {
+   "id": "0.12.1-old-scan-results-rescanned",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "Scan results saved by 0.11.x are scanned afresh by the nightly autofix, not reported as an error",
+   "change": "A project's saved scan from 0.11.x lacks the CVSS score that 0.12 stores. The nightly autofix now notes in the log that the saved scan is from an older version, scans the project's images afresh for that night, and carries on. The next security scan replaces the saved result. A saved scan that is corrupt in any other way is still reported as unreadable.",
+   "verify": "The log has no 'stored finding has no cvss_score' error from the autofix after the upgrade.",
+   "files": [],
+   "superseded_by": null,
+   "refs": []
   }
  ]
 }
