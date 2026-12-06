@@ -135,7 +135,7 @@ own (one cloned, or fetched into, as root), naming the fix: `chown -R deploy:dep
 
 A git project deploys the `manifest.yml` at the top of its repository unless it was registered
 with another one (a `manifest.yml` in a subdirectory, such as `deploy/uat/manifest.yml`). A
-non-default path shows in `status` (a "Git manifests" section, and `git_manifest` in `status
+non-default path shows in `status` (a "Git manifests" section, present only when a project has one, and `git_manifest` in `status
 --json`) and in `project-list` (`myapp (git: deploy/uat/manifest.yml)`); a project on the default
 shows nothing new. `project.get` reports `git_manifest` for every git project (`manifest.yml` for
 the default, null for a bundle project). A `project.env` committed in the manifest's folder is

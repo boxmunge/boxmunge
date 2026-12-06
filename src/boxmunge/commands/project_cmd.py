@@ -53,9 +53,13 @@ def cmd_project_list(args: list[str]) -> None:
     if not projects:
         print("No projects registered. Use 'project-add <name>' to register one.")
         return
-    try:
-        listing = [name + _git_suffix(name, paths) for name in projects]
-    except StateError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+    failed = False
+    for name in projects:
+        try:
+            print(name + _git_suffix(name, paths))
+        except StateError as e:
+            print(name)
+            print(f"ERROR: {name}: {e}", file=sys.stderr)
+            failed = True
+    if failed:
         sys.exit(1)
-    print("\n".join(listing))

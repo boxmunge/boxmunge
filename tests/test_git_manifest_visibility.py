@@ -120,14 +120,27 @@ def test_project_list_json_is_unchanged(paths, capsys) -> None:
     assert json.loads(capsys.readouterr().out) == {"projects": ["alpha"]}
 
 
-def test_project_list_fails_noisily_on_a_bad_record(paths, capsys) -> None:
-    add_project("alpha", paths)
+def test_a_bad_record_does_not_hide_the_other_projects(paths, capsys) -> None:
+    for name in ("alpha", "beta", "gamma"):
+        add_project(name, paths)
+    record_target(paths, "gamma", GitTarget(NESTED))
     write_state(paths.project_deploy_state("alpha"), {"git_manifest": "/abs/manifest.yml"})
     with patch("boxmunge.commands.project_cmd.BoxPaths", return_value=paths):
         with pytest.raises(SystemExit) as exc:
             cmd_project_list([])
     assert exc.value.code == 1
-    assert "git_manifest" in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert captured.out == f"alpha\nbeta\ngamma (git: {NESTED})\n"
+    assert "ERROR: alpha:" in captured.err and "git_manifest" in captured.err
+
+
+def test_project_list_json_lists_every_name_even_with_a_bad_record(paths, capsys) -> None:
+    """--json is the registry's names only (it reads no records)."""
+    add_project("alpha", paths)
+    write_state(paths.project_deploy_state("alpha"), {"git_manifest": "/abs/manifest.yml"})
+    with patch("boxmunge.commands.project_cmd.BoxPaths", return_value=paths):
+        cmd_project_list(["--json"])
+    assert json.loads(capsys.readouterr().out) == {"projects": ["alpha"]}
 
 
 # -- the project.env NOTE ---------------------------------------------------
@@ -172,3 +185,17 @@ def test_the_default_target_gets_the_note_but_no_path_warning(tmp_path, capsys) 
     print_commit_notices(tmp_path, sha, GitTarget())
     out = capsys.readouterr().out
     assert "NOTE: the commit has project.env" in out and "WARN" not in out
+
+
+def test_a_notice_failure_prints_one_line_and_does_not_stop_the_deploy(tmp_path, capsys,
+                                                                       monkeypatch) -> None:
+    from boxmunge import git_target
+    from boxmunge.compose_path_hints import print_commit_notices
+    from boxmunge.git_slot import GitRefError
+
+    def boom(*a, **k):
+        raise GitRefError("cannot list x")
+    monkeypatch.setattr(git_target, "project_env_note", boom)
+    print_commit_notices(tmp_path, "0" * 40, GitTarget())
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and "were skipped: cannot list x" in out
