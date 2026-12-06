@@ -109,6 +109,50 @@
    "refs": [
     "#343"
    ]
+  },
+  {
+   "id": "0.12.1-version-record-owner",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "config/version is written root:deploy 0640 so a breaking release's readiness check can read it",
+   "change": "Upgrade runs as root, and until 0.11.12 it left /opt/boxmunge/config/version owned by deploy with mode 0600. The readiness check of a breaking release runs its prerequisite scripts as root with no capabilities, and root without them cannot read a file owned by deploy, so bootstrap/upgrade-floor.sh failed with 'Permission denied'. The record is now written root:deploy 0640: root reads it as owner and deploy through the group. A box that has been through 0.11.12 or later has it already; a box still on a deploy-owned 0600 record is corrected by its next upgrade.",
+   "verify": "'sudo ls -l /opt/boxmunge/config/version' shows root deploy -rw-r-----.",
+   "files": [],
+   "superseded_by": null,
+   "refs": [
+    "#330",
+    "#331"
+   ]
+  },
+  {
+   "id": "0.12.1-readiness-gate-runs",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "upgrade-check and the breaking-release readiness gate now run on a real box",
+   "change": "In shims up to 0.11.11 two faults kept the readiness check from ever passing on a real box: systemd expanded the ${...} inside the command line of the check's venv build, so pip got no requirements ('CAN'T VERIFY (venv)'), and the upgrade's gate downloaded the bundle into /tmp while running its prerequisite scripts in units with a private /tmp, so a breaking release was refused with 'No such file or directory'. The shim now passes a literal $ to units and keeps its download directory under /opt/boxmunge/upgrade-root. A refusal changed nothing and blocklisted nothing; with the fix, 'upgrade-check --version X' returns a real verdict and 'upgrade --target X' runs the gate.",
+   "verify": "'upgrade-check --version <release>' (deploy shell) finishes with PASS, BLOCKED or a CAN'T VERIFY that names a real cause, not (venv) or 'No such file or directory'.",
+   "files": [],
+   "superseded_by": null,
+   "refs": [
+    "#335",
+    "#336"
+   ]
+  },
+  {
+   "id": "0.12.1-shim-restored-on-failed-install",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "A failed install no longer leaves the new upgrade shim in place",
+   "change": "From this release on, if a later release's installer fails during an upgrade, the box goes back to the upgrade shim it was running before, so the next attempt runs the version you trust, not the failed release's. Upgrades made by an older shim, including the hop to 0.12.1 itself, are not covered: the running shim cannot restore itself.",
+   "verify": "After a failed upgrade made by 0.12.1 or later, the upgrade shim on the box is the one from before the attempt.",
+   "files": [],
+   "superseded_by": null,
+   "refs": [
+    "#340"
+   ]
   }
  ]
 }
