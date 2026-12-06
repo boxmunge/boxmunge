@@ -622,13 +622,15 @@ cannot map the version).
 
 ### The upgrade floor
 
-A release installs only over 0.11.11 or later: `UPGRADE_FLOOR` in `src/boxmunge/upgrade_floor.py`,
+A release installs only over 0.11.12 or later: `UPGRADE_FLOOR` in `src/boxmunge/upgrade_floor.py`,
 and the same value in `bootstrap/upgrade-floor.sh` for an `install.sh` run by hand (a test keeps
-the two equal). The floor is 0.11.11 because a failed upgrade is rolled back by the shim that
+the two equal). The floor is 0.11.12 for two reasons. A failed upgrade is rolled back by the shim that
 started it, and 0.11.11's is the first that puts the previous release's systemd units back
 (`scripts/boxmunge-upgrade.d/units.sh`), which 0.12 needs: it adds units and retires others.
+And 0.11.11's readiness check is broken (its `upgrade-check` venv build and the gate's private
+/tmp), so an upgrade that starts from it fails confusingly; 0.11.12 fixes both.
 Below the floor the release refuses in the old shim's pre-flight, before that shim changes
-anything, and names the bridge release (`BRIDGE_RELEASE`, 0.11.11), the one release to
+anything, and names the bridge release (`BRIDGE_RELEASE`, 0.11.12), the one release to
 install first. The bridge has a floor of its own (0.11.0, bridge 0.11.6), so a box below 0.11.0
 is refused by it in turn and pointed at 0.11.6: every box reaches the floor in at most three
 steps. `tests/integration/test_shim_hop.py` runs released shims against the tree. Below the

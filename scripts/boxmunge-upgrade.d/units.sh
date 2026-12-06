@@ -18,7 +18,7 @@
 # path units) or stops (services) and removes every boxmunge unit the slot
 # does not ship, and enables its timers and path
 # units (restore_slot_units). A shim from before 0.11.11 does not, so 0.12
-# installs only over 0.11.11 or later (src/boxmunge/upgrade_floor.py): the upgrade that
+# installs only over 0.11.12 or later (src/boxmunge/upgrade_floor.py): the upgrade that
 # adds 0.12's units is run by a shim that can take them away again. Every
 # check-probation and upgrade, holding the upgrade lock with nothing in
 # flight, also puts the live slot's units back where they differ

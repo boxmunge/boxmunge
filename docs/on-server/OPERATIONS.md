@@ -3153,10 +3153,10 @@ self-test
 
 ## Upgrading the Platform
 
-An upgrade to 0.12 or later starts from 0.11.11 or later: a release refuses to be installed
+An upgrade to 0.12 or later starts from 0.11.12 or later: a release refuses to be installed
 over anything older, the upgrade stops at its pre-flight with the box unchanged, and it names
-the way through, `sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.11.11`. On 0.11.0 to 0.11.10,
-run that, then upgrade (auto-update installs 0.11.11 by itself, as a break-fix release). 0.11.11
+the way through, `sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.11.12`. On 0.11.0 to 0.11.11,
+run that, then upgrade (auto-update installs 0.11.12 by itself, as a break-fix release). 0.11.12
 installs only over 0.11.0 or later, so for a box still on 0.9 or 0.10, follow
 [UPGRADING.md](UPGRADING.md), "Upgrading from 0.9 or 0.10", first.
 
@@ -3418,7 +3418,7 @@ its release's units (`env-<slot>/boxmunge-systemd`), so the units the newer rele
 `boxmunge-docker-patch.timer` and `boxmunge-autofix.service`)
 are disabled and removed, and the ones it retired come back enabled. The next upgrade then runs
 the new release's `install.sh` again. Shims before 0.11.11 do not do this, which is why 0.12
-installs only over 0.11.11 or later: the shim running that upgrade is one that does. Every
+installs only over 0.11.12 or later (0.11.11 does, but its readiness check is broken): the shim running that upgrade is one that does. Every
 `check-probation` and upgrade also checks that the live units are the live slot's and, if not,
 puts the slot's back (within minutes, on the health timer). So it also reverts hand edits
 to the `boxmunge-*` unit files in `/etc/systemd/system`: put local changes in drop-ins

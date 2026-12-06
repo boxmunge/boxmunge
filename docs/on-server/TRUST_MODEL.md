@@ -295,7 +295,7 @@ lock, which deploy cannot replace. Should something hold it anyway, an hour
 of `check-probation` runs that cannot take the lock is an error in the
 operational log, repeated every hour it lasts. `upgrade-state/upgrade.lock`,
 the lock of shims up to 0.10.1, is no lock any more: an upgrade starts from
-0.11.11 or later, and the shim never opens that name.
+0.11.12 or later, and the shim never opens that name.
 
 ### Files root writes in deploy-writable directories
 
