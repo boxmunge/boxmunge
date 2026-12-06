@@ -84,6 +84,49 @@ def relative_time(iso_timestamp: str) -> str:
         return "-"
 
 
+# Worst first: a project that needs attention sorts before one that does not.
+_STATUS_RANK = {"critical_stopped": 0, "failing": 1, "error": 2, "damaged": 3,
+                "unknown": 4, "ok": 5}
+
+# Sort keys in the order `s` cycles them, each with the direction it starts in:
+# names A-Z, worst status first, stalest check first, newest deploy first.
+SORT_KEYS = ("name", "status", "last_check", "deployed")
+SORT_DEFAULT_DESCENDING = {"name": False, "status": False, "last_check": False,
+                           "deployed": True}
+
+
+def _timestamp(iso: str) -> datetime | None:
+    """An ISO timestamp as an aware datetime; None when there is none."""
+    if not iso:
+        return None
+    then = datetime.fromisoformat(iso)
+    return then if then.tzinfo else then.replace(tzinfo=timezone.utc)
+
+
+def sort_projects(projects: list[ProjectStatus], key: str,
+                  descending: bool) -> list[ProjectStatus]:
+    """The projects ordered by `key` (one of SORT_KEYS), ties by name.
+    A project with no value for a time key (never checked or deployed) is
+    listed last whichever way the rest run. An unknown key raises KeyError;
+    a timestamp boxmunge never writes raises ValueError."""
+    if key not in SORT_DEFAULT_DESCENDING:
+        raise KeyError(f"unknown sort key {key!r}")
+    by_name = sorted(projects, key=lambda p: p.name)
+    if key == "name":
+        return by_name[::-1] if descending else by_name
+    if key == "status":
+        def value(p: ProjectStatus):
+            # A status boxmunge does not write shows as written in its row;
+            # it sorts with unknown rather than hiding every other row.
+            return _STATUS_RANK.get(p.status, _STATUS_RANK["unknown"])
+    else:
+        def value(p: ProjectStatus):
+            return _timestamp(p.last_check if key == "last_check" else p.deployed_at)
+    have = [p for p in by_name if value(p) is not None]
+    lacking = [p for p in by_name if value(p) is None]
+    return sorted(have, key=value, reverse=descending) + lacking
+
+
 def load_all_project_status(paths: BoxPaths) -> list[ProjectStatus]:
     """Load status for all registered projects."""
     projects_dir = paths.projects

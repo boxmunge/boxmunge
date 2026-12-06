@@ -5,9 +5,12 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
 
 from boxmunge.tui.data import (
+    SORT_DEFAULT_DESCENDING,
+    SORT_KEYS,
     load_all_project_status,
     load_host_info,
     relative_time,
+    sort_projects,
 )
 from boxmunge.paths import BoxPaths
 from boxmunge.safe_text import tui
@@ -35,12 +38,24 @@ class DashboardScreen(Screen):
         ("D", "redeploy_project", "Redeploy"),
         ("b", "backup_project", "Backup"),
         ("r", "refresh", "Refresh"),
+        ("s", "cycle_sort", "Sort by"),
+        ("S", "reverse_sort", "Reverse sort"),
     ]
+
+    # Table column key -> sort key; REF is not sortable.
+    COLUMNS = (("PROJECT", "name"), ("STATUS", "status"),
+               ("LAST CHECK", "last_check"), ("DEPLOYED", "deployed"), ("REF", "ref"))
+    SORT_LABELS = {"name": "PROJECT", "status": "STATUS", "last_check": "LAST CHECK",
+                   "deployed": "DEPLOYED"}
 
     def __init__(self, paths: BoxPaths, **kwargs) -> None:
         super().__init__(**kwargs)
         self.paths = paths
         self._selected_project: str | None = None
+        # The default order: project names A-Z (as load_all_project_status
+        # returns them), kept across refreshes until the operator changes it.
+        self._sort_key = "name"
+        self._descending = False
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -50,14 +65,17 @@ class DashboardScreen(Screen):
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
-        table.add_columns("PROJECT", "STATUS", "LAST CHECK", "DEPLOYED", "REF")
+        for label, key in self.COLUMNS:
+            table.add_column(label, key=key)
         self._refresh_data()
 
     def _refresh_data(self) -> None:
         table = self.query_one(DataTable)
+        keep = self._selected_project
         table.clear()
 
-        projects = load_all_project_status(self.paths)
+        projects = sort_projects(load_all_project_status(self.paths),
+                                 self._sort_key, self._descending)
         for p in projects:
             status_text = STATUS_DISPLAY.get(p.status, f"● {p.status.upper()}")
             if p.autofixing:
@@ -72,6 +90,11 @@ class DashboardScreen(Screen):
                 tui(p.current_ref or "-"),
                 key=p.name,
             )
+
+        if keep is not None and any(p.name == keep for p in projects):
+            table.move_cursor(row=table.get_row_index(keep))
+        self.sub_title = (f"sorted by {self.SORT_LABELS[self._sort_key]} "
+                          f"{'▼' if self._descending else '▲'}")
 
         host = load_host_info(self.paths)
         caddy_status = "running" if host.caddy_running else "stopped"
@@ -97,6 +120,28 @@ class DashboardScreen(Screen):
 
     def action_refresh(self) -> None:
         self._refresh_data()
+
+    def _sort_by(self, key: str, descending: bool) -> None:
+        self._sort_key, self._descending = key, descending
+        self._refresh_data()
+
+    def action_cycle_sort(self) -> None:
+        """Next sort key, in that key's own starting direction."""
+        key = SORT_KEYS[(SORT_KEYS.index(self._sort_key) + 1) % len(SORT_KEYS)]
+        self._sort_by(key, SORT_DEFAULT_DESCENDING[key])
+
+    def action_reverse_sort(self) -> None:
+        self._sort_by(self._sort_key, not self._descending)
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        """A column header sorts by it; the same header again reverses."""
+        key = event.column_key.value
+        if key not in SORT_DEFAULT_DESCENDING:
+            return
+        if key == self._sort_key:
+            self.action_reverse_sort()
+        else:
+            self._sort_by(key, SORT_DEFAULT_DESCENDING[key])
 
     def action_deploy_project(self) -> None:
         if self._selected_project:
