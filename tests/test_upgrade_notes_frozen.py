@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from boxmunge.release_version import final
 from tests.release_lint_helpers import REPO, lint
 
 REQUIRE = os.environ.get("BOXMUNGE_REQUIRE_INTEGRATION") == "1"
@@ -43,16 +44,19 @@ def _tagged_files(repo: Path, tag: str, directory: str) -> set[str] | None:
 
 def late_notes(repo: Path, shipped: set[str], preparing: str) -> tuple[list[str], list[str]]:
     """(files under a shipped release's directory that its tag lacks, the
-    tags missing here). `preparing` is the release this checkout bumps to:
-    releases.json may list it before its tag exists."""
+    tags missing here). A release has shipped once releases.json lists it or
+    its vX.Y.Z tag exists (releases.json may be updated after the tag).
+    `preparing` is the release this checkout bumps to (pyproject's, perhaps
+    a candidate X.Y.Z-rc.N): releases.json may list its X.Y.Z before the
+    tag exists."""
     late: list[str] = []
     untagged: list[str] = []
-    notes = repo / "upgrade-notes"
-    for d in sorted(p for p in notes.iterdir() if p.is_dir() and p.name in shipped):
+    preparing_final = final(preparing)
+    for d in sorted(p for p in (repo / "upgrade-notes").iterdir() if p.is_dir()):
         directory = f"upgrade-notes/{d.name}/"
         at_tag = _tagged_files(repo, f"v{d.name}", directory)
         if at_tag is None:
-            if d.name != preparing:
+            if d.name in shipped and d.name != preparing_final:
                 untagged.append(f"v{d.name}")
             continue
         late += [directory + f.name for f in sorted(d.iterdir())
@@ -119,3 +123,10 @@ class TestLateNotes:
         assert _git(repo, "tag", "-d", "v0.12.2").returncode == 0
         assert late_notes(repo, {"0.12.2"}, "0.12.3") == ([], ["v0.12.2"])
         assert late_notes(repo, {"0.12.2"}, "0.12.2") == ([], [])
+        # A candidate of it: pyproject says 0.12.2rc1, the tag is v0.12.2-rc.1.
+        assert late_notes(repo, {"0.12.2"}, "0.12.2-rc.1") == ([], [])
+
+    def test_a_tagged_release_is_frozen_before_releases_json_lists_it(self, repo):
+        (repo / "upgrade-notes" / "0.12.2" / "0.12.2-b.json").write_text("{}")
+        assert late_notes(repo, set(), "0.12.3") == (
+            ["upgrade-notes/0.12.2/0.12.2-b.json"], [])
