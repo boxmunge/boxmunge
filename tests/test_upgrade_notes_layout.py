@@ -131,6 +131,34 @@ class TestNotesDir:
                                              r"upgrade-notes/0\.12\.2.* both hold"):
             un.load_notes_dir(notes)
 
+    def test_refuses_symbolic_links(self, notes, tmp_path):
+        d = _dir(notes, "0.12.2", _raw("0.12.2-a"))
+        outside = tmp_path / "elsewhere.json"
+        outside.write_text(json.dumps(_raw("0.12.2-b")))
+        (d / "0.12.2-b.json").symlink_to(outside)
+        with pytest.raises(NotesError, match=r"0\.12\.2/0\.12\.2-b\.json: a symbolic link"):
+            un.load_notes_dir(notes)
+        (d / "0.12.2-b.json").unlink()
+        (d / "release.json").rename(tmp_path / "meta.json")
+        (d / "release.json").symlink_to(tmp_path / "meta.json")
+        with pytest.raises(NotesError, match="release.json: a symbolic link"):
+            un.load_notes_dir(notes)
+        (notes / "0.12.2").rename(tmp_path / "real")
+        (notes / "0.12.2").symlink_to(tmp_path / "real", target_is_directory=True)
+        with pytest.raises(NotesError, match=r"upgrade-notes/0\.12\.2: a symbolic link"):
+            un.load_notes_dir(notes)
+
+    def test_a_gitkeep_is_the_only_dot_file_allowed(self, notes):
+        d = _dir(notes, "0.12.2", _raw("0.12.2-a"))
+        (d / ".gitkeep").write_text("")
+        (notes / ".gitkeep").write_text("")
+        assert [e.id for e in un.load_notes_dir(notes)["0.12.2"].entries] == ["0.12.2-a"]
+        for where in (d, notes):
+            (where / ".DS_Store").write_text("x")
+            with pytest.raises(NotesError, match=r"\.DS_Store: a hidden file"):
+                un.load_notes_dir(notes)
+            (where / ".DS_Store").unlink()
+
     def test_refuses_a_stray_file(self, notes):
         (notes / "README").write_text("x")
         with pytest.raises(NotesError, match="upgrade-notes/README"):
@@ -239,3 +267,29 @@ class TestNewUpgradeNote:
                               "--notes-dir", str(notes), "--releases", str(RELEASES_JSON)]) == 1
         assert capsys.readouterr().err.startswith("ERROR: slug 'Bad'")
 
+
+    @pytest.mark.parametrize("content", [None, "{", '{"releases": [{"v": 1}]}',
+                                         '{"releases": [{"version": "latest"}]}'])
+    def test_main_explains_an_unreadable_releases_json(self, notes, tmp_path, capsys,
+                                                         content):
+        releases = tmp_path / "releases.json"
+        if content is not None:
+            releases.write_text(content)
+        assert new_note.main(["pin", "--scope", "box", "--when", "after", "--kind", "fact",
+                              "--title", "t", "--change", "c", "--verify", "v",
+                              "--version", "0.12.2", "--notes-dir", str(notes),
+                              "--releases", str(releases)]) == 1
+        assert capsys.readouterr().err.startswith("ERROR: ")
+        assert not (notes / "0.12.2").exists()
+
+    def test_a_failed_write_is_rolled_back(self, notes, monkeypatch):
+        real = new_note._write
+
+        def failing(path, doc):
+            if path.name != "release.json":
+                raise OSError(28, "No space left on device")
+            real(path, doc)
+        monkeypatch.setattr(new_note, "_write", failing)
+        with pytest.raises(NotesError, match="cannot write .*No space left"):
+            new_note.add_note(notes, SHIPPED, _args("pin", "0.12.2"))
+        assert sorted(p.name for p in notes.iterdir()) == ["0.11.8.json"]

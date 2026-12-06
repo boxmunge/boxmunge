@@ -50,6 +50,7 @@ TEXT_LIMITS = {"title": 100, "change": 1000, "verify": 500}
 FILE_KEYS = ("version", "no_project_action", "entries")
 META = "release.json"  # a release directory's own file; every other one is an entry
 META_KEYS = ("version", "no_project_action")
+KEEP = (".gitkeep",)  # the only dot file a notes directory may hold
 ENTRY_KEYS = ("id", "scope", "when", "kind", "title", "change", "verify", "files",
               "superseded_by", "refs")
 DOC_KEYS = ("format", "release", "floor", "bridge", "releases", "no_action", "entries")
@@ -298,15 +299,32 @@ def load_entry_file(path: Path) -> EntryFile:
     return EntryFile(version, no_action, entries, where)
 
 
+def _children(path: Path, where: str) -> list[Path]:
+    """What a notes directory holds, sorted: never a symbolic link (a note
+    must be what git tracks there), nor a dot file but a .gitkeep."""
+    children = []
+    for child in sorted(path.iterdir()):
+        if child.name in KEEP:
+            continue
+        if child.is_symlink():
+            raise NotesError(f"{where}{child.name}: a symbolic link; notes are plain files")
+        if child.name.startswith("."):
+            raise NotesError(f"{where}{child.name}: a hidden file has no place in {where} "
+                             f"(only {', '.join(KEEP)} is allowed); remove it")
+        children.append(child)
+    return children
+
+
 def load_release_dir(path: Path) -> EntryFile:
     """One release's directory, validated: META, {"version": "X.Y.Z",
     "no_project_action": false}, and one entry object per <id>.json. A
     release still in progress may have no entries yet; compile_notes
-    refuses that of a release it ships. Dot files are left alone."""
+    refuses that of a release it ships."""
     where = f"{path.parent.name}/{path.name}/"
     version = _version(path.name, f"{where}: the directory name")
     meta_where = where + META
-    if not (path / META).is_file():
+    children = _children(path, where)
+    if path / META not in children or not (path / META).is_file():
         raise NotesError(f"{meta_where}: missing; write {{\"version\": \"{version}\", "
                          f"\"no_project_action\": false}} (scripts/new-upgrade-note.py does)")
     meta = _read_json(path / META, meta_where)
@@ -318,8 +336,8 @@ def load_release_dir(path: Path) -> EntryFile:
                          f"directory name, {version}")
     no_action = _no_action(meta["no_project_action"], meta_where)
     entries = []
-    for child in sorted(path.iterdir()):
-        if child.name == META or child.name.startswith("."):
+    for child in children:
+        if child.name == META:
             continue
         child_where = where + child.name
         if not child.is_file() or child.suffix != ".json":
@@ -343,9 +361,7 @@ def load_notes_dir(notes_dir: Path) -> dict[str, EntryFile]:
     if not notes_dir.is_dir():
         raise NotesError(f"{notes_dir}: no upgrade-notes directory")
     releases: dict[str, EntryFile] = {}
-    for child in sorted(notes_dir.iterdir()):
-        if child.name.startswith("."):
-            continue
+    for child in _children(notes_dir, f"{notes_dir.name}/"):
         if child.is_dir():
             notes = load_release_dir(child)
         elif child.suffix == ".json":

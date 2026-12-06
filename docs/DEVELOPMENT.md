@@ -675,17 +675,21 @@ by hand:
 - `refs`: the PRs or issues behind the entry, like `#231`.
 - A release that asks nothing says so in its `release.json`: `"no_project_action": true`, and
   no note files.
-- A note file whose name is not its `id`, a release with both `X.Y.Z.json` and `X.Y.Z/`, and
-  anything else in `upgrade-notes/` are refused.
+- A note file whose name is not its `id`, a release with both `X.Y.Z.json` and `X.Y.Z/`, a
+  symbolic link, a dot file other than `.gitkeep`, and anything else in `upgrade-notes/` are
+  refused.
 
 `release-lint.py check` refuses a tag whose notes are missing or invalid, or that has neither a
 note nor `"no_project_action": true` (a release still in progress may have neither yet), and a
 unit test loads every release's notes on every pull request. The rule from 0.12 on: a PR with
 project or box impact adds its note to the next release's directory in the same PR. When a
 release is prepared, its `release.json` is settled (`no_project_action` becomes `true` only if it
-has no notes). The first note for the release after it creates that release's directory
-(`--version`): the script writes the same `release.json` bytes every time, so two PRs that both
-create it merge cleanly. Releases before 0.11.8 have no notes: `upgrade-howto` first ships in
+has no notes; a PR that adds a note meanwhile turns main red until one of the two is
+reconciled). A shipped release's directory is frozen: a test in CI's integration job fails
+for a note file its tag lacks, such as one from a PR branched before the release that merged
+after it, which no box would ever be shown. The first note for the release after it creates
+that release's directory (`--version`): the script writes the same `release.json` bytes every
+time, so two PRs that both create it merge cleanly. Releases before 0.11.8 have no notes: `upgrade-howto` first ships in
 0.11.8, and a box is only shown entries newer than its own release, so no box could ever be
 shown them.
 

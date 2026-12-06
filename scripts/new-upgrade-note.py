@@ -34,8 +34,16 @@ def _write(path: Path, doc: dict) -> None:
 
 
 def shipped_releases(releases_json: Path) -> set[str]:
-    doc = json.loads(releases_json.read_text(encoding="utf-8"))
-    return {row["version"] for row in doc["releases"]}
+    """The versions releases.json lists: the releases that have shipped."""
+    try:
+        rows = json.loads(releases_json.read_text(encoding="utf-8"))["releases"]
+        versions = {row["version"] for row in rows}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise un.NotesError(f"{releases_json}: cannot read the shipped releases "
+                            f"({type(e).__name__}: {e})") from e
+    for v in versions:
+        un.version_key(v)
+    return versions
 
 
 def add_note(notes_dir: Path, shipped: set[str], args: argparse.Namespace) -> Path:
@@ -51,24 +59,30 @@ def add_note(notes_dir: Path, shipped: set[str], args: argparse.Namespace) -> Pa
     if version in shipped:
         raise un.NotesError(f"{version} has shipped; a note goes to the next release")
     release_dir = notes_dir / version
-    created = not release_dir.is_dir()
-    if created:
-        release_dir.mkdir()
-        _write(release_dir / un.META, {"version": version, "no_project_action": False})
     path = release_dir / f"{version}-{args.slug}.json"
     if path.exists():
         raise un.NotesError(f"{path} exists already")
-    _write(path, {"id": f"{version}-{args.slug}", "scope": args.scope, "when": args.when,
-                  "kind": args.kind, "title": args.title, "change": args.change,
-                  "verify": args.verify, "files": args.file, "superseded_by": None,
-                  "refs": args.ref})
+    made: list[Path] = []  # what this run created, removed again on any failure
     try:
+        if not release_dir.is_dir():
+            release_dir.mkdir()
+            made.append(release_dir)
+            made.append(release_dir / un.META)
+            _write(release_dir / un.META, {"version": version, "no_project_action": False})
+        made.append(path)
+        _write(path, {"id": f"{version}-{args.slug}", "scope": args.scope, "when": args.when,
+                      "kind": args.kind, "title": args.title, "change": args.change,
+                      "verify": args.verify, "files": args.file, "superseded_by": None,
+                      "refs": args.ref})
         un.load_notes_dir(notes_dir)
-    except un.NotesError:
-        path.unlink()
-        if created:
-            (release_dir / un.META).unlink()
-            release_dir.rmdir()
+    except (OSError, un.NotesError) as e:
+        for made_path in reversed(made):
+            if made_path.is_dir():
+                made_path.rmdir()
+            else:
+                made_path.unlink(missing_ok=True)
+        if isinstance(e, OSError):
+            raise un.NotesError(f"cannot write {path}: {e}") from e
         raise
     return path
 
@@ -91,7 +105,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         path = add_note(args.notes_dir, shipped_releases(args.releases), args)
-    except un.NotesError as e:
+    except (un.NotesError, OSError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
     print(f"wrote {path}")
