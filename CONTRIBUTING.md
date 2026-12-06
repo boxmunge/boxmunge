@@ -158,7 +158,8 @@ the tests you are changing:
 pytest tests/test_thing.py -q -x            # the tests for what you are changing, stop at the first failure
 pytest tests/ -q -k "rollback and not git"  # or select by name
 pytest tests/ -q --lf -n auto               # rerun only what failed last time
-make lint && make test                      # before pushing: ruff, then the whole unit suite (-n auto)
+make check                                  # before pushing, about 90 seconds: ruff, every repo-wide guard test, the tests of the modules you changed
+make test                                   # the whole unit suite (-n auto), once before the pull request
 ```
 
 `make test` runs one pytest-xdist worker per CPU. On a machine shared with other test runs, cap

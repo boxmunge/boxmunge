@@ -35,7 +35,7 @@ BUNDLE_STAGED_DIRS  := $(BUNDLE_DIRS) $(foreach pair,$(BUNDLE_RENAMED_DIRS),$(wo
 BUNDLE_SRC_DIRS     := $(BUNDLE_DIRS) $(foreach pair,$(BUNDLE_RENAMED_DIRS),$(word 1,$(subst =, ,$(pair))))
 BUNDLE_DEPS         := $(shell find $(BUNDLE_SRC_DIRS) -type f 2>/dev/null) $(BUNDLE_TOP_FILES)
 
-.PHONY: bundle installer test test-serial test-cli test-integration test-all lint clean
+.PHONY: bundle installer check test test-serial test-cli test-integration test-all lint clean
 
 bundle: $(BUNDLE)
 
@@ -88,6 +88,15 @@ test-integration:
 
 lint:
 	ruff check src tests cli/src cli/tests
+
+# The pre-push check: lint, then every repo-wide guard test (tests/guards.py),
+# then the unit tests of the modules you changed against BASE (best effort,
+# by import text; CI's full run stays the authority).
+BASE ?= origin/main
+check: lint
+	python3 -m pytest tests/ -q -n auto -m guard --ignore=tests/integration --ignore=tests/vm
+	@t=$$(python3 scripts/changed-tests.py $(BASE)); \
+	if [ -n "$$t" ]; then python3 -m pytest $$t -q -n auto -m 'not guard and not integration'; fi
 
 test-all:
 	python3 -m pytest tests/ -v
