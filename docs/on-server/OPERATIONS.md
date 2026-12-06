@@ -3157,7 +3157,12 @@ self-test
 An upgrade to 0.12 or later starts from 0.11.12 or later: a release refuses to be installed
 over anything older, the upgrade stops at its pre-flight with the box unchanged, and it names
 the way through, `sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.11.12`. On 0.11.0 to 0.11.11,
-run that, then upgrade (auto-update installs 0.11.12 by itself, as a break-fix release). 0.11.12
+run that, then upgrade (auto-update installs 0.11.12 by itself, as a break-fix release). On
+0.11.11 itself, ask with `upgrade-check --version X.Y.Z` first: `upgrade --target X.Y.Z` is refused
+there too, but 0.11.11's own upgrader prints a missing-file error for the prerequisite scripts and
+suggests `force-target`, which skips the checks; ignore that. 0.11.12 starts a six-hour probation
+in which upgrades wait: a `backup` ends it early, and `upgrade-check` can then run again after ten
+minutes. 0.11.12
 installs only over 0.11.0 or later, so for a box still on 0.9 or 0.10, follow
 [UPGRADING.md](UPGRADING.md), "Upgrading from 0.9 or 0.10", first.
 
