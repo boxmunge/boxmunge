@@ -406,3 +406,20 @@ def test_an_unconfirmed_caddy_digest_is_noted_and_caddy_starts(tmp_path: Path,
     calls = (tmp_path / "calls").read_text().splitlines()
     assert calls[1].split(" ", 2)[1] == "_supply-chain-caddy-seed"
     assert calls[2].startswith("docker compose ")
+
+
+@pytest.mark.parametrize("from_shim", [0, 1])
+def test_a_busy_project_is_noted_gently_and_the_install_carries_on(tmp_path: Path,
+                                                                    from_shim: int) -> None:
+    """Exit 4: a project stayed busy; the step is incomplete (the fingerprint
+    is not kept, so the next run retries) but it is no failure."""
+    proc = _policy(tmp_path, from_shim=from_shim, script_rc=0, grandfather_rc=4)
+    assert "rest of the install" in proc.stdout
+    assert proc.returncode == (0 if from_shim else 1), proc.stderr
+    assert "a busy project's digests are not yet recorded" in proc.stderr
+    assert "not all recorded" not in proc.stderr
+    assert "the running digests were not all recorded" not in proc.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls[1].split(" ", 2)[1] == "_supply-chain-caddy-seed"
+    assert calls[2].startswith("docker compose ")
+    assert not _fingerprint_kept(tmp_path)

@@ -52,8 +52,9 @@ project lock. A held project lock is waited for, up to the upgrade apply's
 budget in all (upgrade_exclusions.BUSY_WAIT_SECONDS); a project still busy
 after it is no failure: it is listed in `Grandfathered.busy`, runs on
 unchanged, and is recorded by tonight's container-update, a redeploy or the
-next run. A target that cannot be read or locked otherwise fails alone: the others are still recorded, and GrandfatherFailed names
-each failure after all have run.
+next run. A target that cannot be read or locked otherwise fails alone: the
+others are still recorded, and GrandfatherFailed names each failure after all
+have run.
 """
 from __future__ import annotations
 
