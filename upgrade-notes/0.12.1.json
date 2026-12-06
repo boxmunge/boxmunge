@@ -132,8 +132,8 @@
    "when": "after",
    "kind": "fact",
    "title": "A failed install no longer leaves the new upgrade shim in place",
-   "change": "If a release's installer fails during an upgrade, the box now goes back to the upgrade shim it was running before, so the next attempt runs the version you trust, not the failed release's.",
-   "verify": "After a failed upgrade, the upgrade shim on the box is the one from before the attempt.",
+   "change": "From this release on, if a later release's installer fails during an upgrade, the box goes back to the upgrade shim it was running before, so the next attempt runs the version you trust, not the failed release's. Upgrades made by an older shim, including the hop to 0.12.1 itself, are not covered: the running shim cannot restore itself.",
+   "verify": "After a failed upgrade made by 0.12.1 or later, the upgrade shim on the box is the one from before the attempt.",
    "files": [],
    "superseded_by": null,
    "refs": [
