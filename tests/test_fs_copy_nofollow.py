@@ -8,6 +8,7 @@ import pytest
 
 from boxmunge.fs_nofollow import copy_entry_nofollow
 from boxmunge.git_slot import copy_project_entries
+from boxmunge.git_target import GitTarget
 
 
 @pytest.fixture
@@ -127,7 +128,7 @@ def test_a_stage_gets_the_whole_script_after_a_short_write(tmp_path, monkeypatch
     """What the copy is for: a git stage's auxiliary files (git_slot)."""
     project, release = _project_and_slot(tmp_path)
     _short_writes(monkeypatch, [3])
-    copy_project_entries(project, release)
+    copy_project_entries(project, release, GitTarget())
     assert (release / "boxmunge-scripts" / "smoke.sh").read_bytes() == PAYLOAD
 
 
@@ -135,7 +136,7 @@ def test_a_stage_fails_rather_than_carry_a_truncated_script(tmp_path, monkeypatc
     project, release = _project_and_slot(tmp_path)
     _short_writes(monkeypatch, [3, OSError(errno.ENOSPC, "No space left on device")])
     with pytest.raises(OSError) as refused:
-        copy_project_entries(project, release)
+        copy_project_entries(project, release, GitTarget())
     assert refused.value.errno == errno.ENOSPC
 
 

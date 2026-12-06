@@ -222,10 +222,10 @@ def check_with_reason(project_name: str, paths: BoxPaths, verbose: bool = True,
         print(f"{project_name}: checking...")
         # Not a health result: the running containers are fine, the next
         # deploy is not. Reported on every check until it is re-linked.
-        from boxmunge.git_layout import relink_advice, unlinked_files
-        unlinked = unlinked_files(project_dir, manifest)
-        if unlinked:
-            print(f"  git:      WARNING {relink_advice(project_dir, unlinked)}")
+        from boxmunge.git_layout import layout_problem
+        problem = layout_problem(paths, project_dir, manifest)
+        if problem:
+            print(f"  git:      WARNING {problem}")
 
     worst_status = 0
     smoke_message = ""

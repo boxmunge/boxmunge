@@ -364,6 +364,16 @@ root: git runs as `deploy` (`git_slot._git`). The target is `git_manifest` in th
 record (absent for `manifest.yml`); `recorded_target` validates it on every read and raises
 `StateError` for a bad value, never falling back to the default.
 
+A staged git release's `manifest.yml` and `compose.yml` are relative links to the target's files in
+the slot's clone (`repo/deploy/uat/compose.yml`), made from the recorded target by
+`git_slot.materialise`, never copied from production. `release._staged_compose` recognises such a
+link with `git_target.target_linked_by` and reads the clone's file without following a link at any
+component. `git_layout` checks the project directory's links against the recorded target exactly:
+`layout_problem` (check, doctor, the upgrade report and its alert) gives `relink_advice` for a link
+to any other file, and `checkout_advice` when the target's file is gone from the checkout, each
+with the exact commands. `links_into_repo` stays the generic "any link into `repo/`" test that the
+stash uses.
+
 **Adding a reader.** Use a helper, add a row to `READERS` in `tests/test_root_state_reads.py` (its
 link, FIFO and dangling-link tests then run on your reader), and add a row above.
 `tests/test_root_reader_inventory.py` fails until all three are done. It also counts the reads

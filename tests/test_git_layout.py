@@ -19,11 +19,13 @@ from boxmunge.commands.check import run_check
 from boxmunge.commands.upgrade_report import check_upgrade
 from boxmunge.fileutil import project_lock
 from boxmunge.git_layout import relink_advice, unlinked_files, unlinked_projects
+from boxmunge.git_target import GitTarget
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION, ManifestError, write_manifest
 from boxmunge.paths import BoxPaths
 from boxmunge.project_alerts import alert_state
 from boxmunge.upgrade_exclusions import apply_projects
 
+TOP = GitTarget()
 NAME = "gitapp"
 MANIFEST = {
     "schema_version": CURRENT_SCHEMA_VERSION, "id": "01HZZZZZZZZZZZZZZZZZZZZZZZ",
@@ -55,37 +57,37 @@ def _damage(pdir: Path) -> None:
 
 class TestDetection:
     def test_intact_layout(self, project: Path) -> None:
-        assert unlinked_files(project, MANIFEST) == []
+        assert unlinked_files(project, MANIFEST, TOP) == []
 
     def test_regular_file_is_unlinked(self, project: Path) -> None:
         _damage(project)
-        assert unlinked_files(project, MANIFEST) == ["manifest.yml"]
+        assert unlinked_files(project, MANIFEST, TOP) == ["manifest.yml"]
 
     def test_link_outside_repo_is_unlinked(self, project: Path, tmp_path: Path) -> None:
         elsewhere = tmp_path / "elsewhere.yml"
         elsewhere.write_text("services: {}\n")
         (project / "compose.yml").unlink()
         (project / "compose.yml").symlink_to(elsewhere)
-        assert unlinked_files(project, MANIFEST) == ["compose.yml"]
+        assert unlinked_files(project, MANIFEST, TOP) == ["compose.yml"]
 
     def test_bundle_project_is_not_checked(self, project: Path) -> None:
         _damage(project)
-        assert unlinked_files(project, {**MANIFEST, "source": "bundle"}) == []
+        assert unlinked_files(project, {**MANIFEST, "source": "bundle"}, TOP) == []
 
     def test_git_manifest_without_checkout_is_not_checked(self, project: Path) -> None:
         _damage(project)
         (project / "compose.yml").unlink()
         subprocess.run(["rm", "-r", str(project / "repo")], check=True)
-        assert unlinked_files(project, MANIFEST) == []
+        assert unlinked_files(project, MANIFEST, TOP) == []
 
     def test_advice_commands_restore_the_layout(self, project: Path) -> None:
         _damage(project)
-        advice = relink_advice(project, ["manifest.yml"])
+        advice = relink_advice(project, ["manifest.yml"], TOP)
         command = f"ln -sfn repo/manifest.yml {project}/manifest.yml"
         assert command in advice
         assert f"diff {project}/manifest.yml {project}/repo/manifest.yml" in advice
         subprocess.run(command, shell=True, check=True, cwd="/")
-        assert unlinked_files(project, MANIFEST) == []
+        assert unlinked_files(project, MANIFEST, TOP) == []
 
     def test_doctor_lists_damaged_projects(self, paths: BoxPaths, project: Path) -> None:
         assert unlinked_projects(paths) == {}

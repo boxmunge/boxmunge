@@ -3,14 +3,17 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
+from boxmunge import fs_walk
 from boxmunge.commands.deploy import run_deploy
 from boxmunge.compose_guard import compose_up_checked
-from boxmunge.data_dirs import classify
+from boxmunge.data_dirs import ReleaseStateError, classify
 from boxmunge.release import project_data_dirs
 from boxmunge.staging_cleanup import retired_staging_copies
 from boxmunge.staging_copies import slot_made
 from tests.bundle_helpers import SAFE_COMPOSE, place_bundle
-from tests.stage_helpers import V3, prod_and_stage, staging_docker_off
+from tests.stage_helpers import V3, nest_slot, prod_and_stage, staging_docker_off
 
 UPLOADS = SAFE_COMPOSE + "    volumes: ['./uploads:/u']\n"
 
@@ -24,6 +27,28 @@ def test_staged_mount_makes_its_copy_box_state(paths) -> None:
     with staging_docker_off():
         assert run_deploy("myapp", paths, ref=V3) == 0
     assert (pdir / "uploads-staging" / "f").read_text() == "staging data"
+
+
+def test_a_nested_git_slots_compose_is_read_from_its_clone(paths) -> None:
+    """A git slot's compose.yml links to its target's file (repo/deploy/uat/
+    for a nested target): that file's mounts are staging's."""
+    pdir = prod_and_stage(paths, staged_files={"compose.yml": UPLOADS})
+    nest_slot(pdir)
+    assert "uploads-staging" in project_data_dirs(pdir).box_state()
+
+
+def test_a_link_on_the_way_to_a_nested_slots_compose_is_not_followed(
+        paths, tmp_path, monkeypatch) -> None:
+    pdir = prod_and_stage(paths, staged_files={"compose.yml": UPLOADS})
+    nested = nest_slot(pdir)
+    elsewhere = tmp_path / "elsewhere"
+    nested.rename(elsewhere)
+    nested.symlink_to(elsewhere)   # repo/deploy/uat is a link now
+    # As root, where the slot is deploy's: no link in it is followed.
+    monkeypatch.setattr(fs_walk, "_trusted_dir",
+                        lambda st: st.st_uid == 0 and not st.st_mode & 0o022)
+    with pytest.raises(ReleaseStateError, match="Cannot tell which project directories"):
+        project_data_dirs(pdir)
 
 
 def test_classify_reads_the_staged_compose_only_when_given(tmp_path) -> None:

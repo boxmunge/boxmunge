@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """A git project's link layout, and what to tell the operator about it.
 
-`add-git-project` links `<p>/manifest.yml` and `<p>/compose.yml` into the
-checkout at `<p>/repo/`, so every deploy reads the repository's files.
+`add-git-project` links `<p>/manifest.yml` and `<p>/compose.yml` to the
+files of the project's target (git_target) in the checkout at `<p>/repo/`
+(`repo/manifest.yml`, or `repo/deploy/uat/manifest.yml` for a manifest
+recorded in a subdirectory), so every deploy reads the repository's files.
 boxmunge never writes those links (manifest.write_manifest refuses) and
 never stashes them. Upgrades by earlier releases replaced the manifest link with a
 regular file; such a project keeps deploying a frozen copy until the link
@@ -12,14 +14,15 @@ from __future__ import annotations
 
 import os
 import pwd
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from boxmunge.git_target import LINKED_FILES, GitTarget, recorded_target
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION, ManifestError, load_manifest_as_written
 from boxmunge.paths import BoxPaths
 from boxmunge.project_alerts import alert_once, clear_alert
-
-LINKED_FILES = ("manifest.yml", "compose.yml")
+from boxmunge.state import StateError, read_state
 
 
 def links_into_repo(project_dir: Path, name: str) -> bool:
@@ -30,31 +33,118 @@ def links_into_repo(project_dir: Path, name: str) -> bool:
     return path.resolve().is_relative_to((project_dir / "repo").resolve())
 
 
-def unlinked_files(project_dir: Path, manifest: dict[str, Any]) -> list[str]:
-    """The LINKED_FILES of a git project that are not links into repo/.
+def _links_to_target(project_dir: Path, name: str, target: GitTarget) -> bool:
+    """True if `<p>/<name>` is a symlink to exactly the target's file, however
+    the link spells it (absolute, as add-git-project makes it, or relative,
+    as relink_advice does)."""
+    path = project_dir / name
+    return path.is_symlink() and (os.path.realpath(path)
+                                  == os.path.realpath(project_dir / target.link_text(name)))
+
+
+def unlinked_files(project_dir: Path, manifest: dict[str, Any], target: GitTarget) -> list[str]:
+    """The LINKED_FILES of a git project that are not links to its target's
+    files in repo/.
 
     Only a project with a checkout counts: a bundle may declare
     `source: git` without ever having had one.
     """
     if manifest.get("source") != "git" or not (project_dir / "repo").is_dir():
         return []
-    return [n for n in LINKED_FILES if not links_into_repo(project_dir, n)]
+    return [n for n in LINKED_FILES if not _links_to_target(project_dir, n, target)]
 
 
-def relink_advice(project_dir: Path, unlinked: list[str]) -> str:
+def missing_files(project_dir: Path, target: GitTarget) -> list[str]:
+    """The LINKED_FILES linked to the target whose file the checkout lacks."""
+    return [n for n in LINKED_FILES if _links_to_target(project_dir, n, target)
+            and not os.path.exists(project_dir / n)]
+
+
+def relink_advice(project_dir: Path, unlinked: list[str], target: GitTarget) -> str:
     """What is wrong and the exact commands that fix it."""
     p = project_dir.name
     steps = "; ".join(
-        f"diff {project_dir}/{n} {project_dir}/repo/{n} && "
-        f"ln -sfn repo/{n} {project_dir}/{n}" for n in unlinked)
-    return (f"{p}: source is git, but {', '.join(unlinked)} "
-            f"{'is' if len(unlinked) == 1 else 'are'} not a link into repo/, so "
-            f"deploys read a frozen copy instead of the repository. Confirm the "
-            f"repository's file is the one to use, then re-link: {steps}")
+        f"diff {project_dir}/{n} {project_dir}/{target.link_text(n)} && "
+        f"ln -sfn {target.link_text(n)} {project_dir}/{n}" for n in unlinked)
+    names = f"{', '.join(unlinked)} {'is' if len(unlinked) == 1 else 'are'}"
+    if target.is_default:
+        what = (f"{p}: source is git, but {names} not a link into repo/, so deploys "
+                f"read a frozen copy instead of the repository")
+    else:
+        what = (f"{p}: source is git and its manifest is {target.manifest} in the "
+                f"repository (recorded at registration), but {names} not a link into "
+                f"repo/{target.dir}/, so deploys do not read that directory's files")
+    return f"{what}. Confirm the repository's file is the one to use, then re-link: {steps}"
+
+
+def checkout_advice(project_dir: Path, missing: list[str], target: GitTarget,
+                    sha: str) -> str:
+    """The target's files are gone from the checkout: the command that puts
+    back the commit's (git runs as the deploy user, as boxmunge runs it)."""
+    files = ", ".join(target.link_text(n) for n in missing)
+    return (f"{project_dir.name}: {files} {'is' if len(missing) == 1 else 'are'} missing "
+            f"from the checkout, so deploys cannot read the project's files. Restore "
+            f"the checkout as the deploy user: "
+            f"git -C {project_dir / 'repo'} checkout -f --detach {sha}")
+
+
+@dataclass(frozen=True)
+class _Problem:
+    key: dict[str, Any]   # project_alerts key: what makes it this problem
+    title: str
+    advice: str
+
+
+def _deployed(paths: BoxPaths, project: str) -> str:
+    """The commit production runs, or HEAD (the checkout's own commit)
+    before the project's first deploy records one."""
+    return str(read_state(paths.project_deploy_state(project)).get("current_ref") or "HEAD")
+
+
+def _problem(paths: BoxPaths, project_dir: Path, manifest: dict[str, Any]) -> _Problem | None:
+    if manifest.get("source") != "git" or not (project_dir / "repo").is_dir():
+        return None
+    p = project_dir.name
+    try:
+        target = recorded_target(paths, p)
+        unlinked = unlinked_files(project_dir, manifest, target)
+        if unlinked:
+            key: dict[str, Any] = {"files": unlinked}
+            if not target.is_default:
+                key["manifest"] = target.manifest
+            return _Problem(key, f"{p}: git project not linked to its repository",
+                            relink_advice(project_dir, unlinked, target))
+        missing = missing_files(project_dir, target)
+        if missing:
+            return _Problem({"missing": missing, "manifest": target.manifest},
+                            f"{p}: git project's checkout is missing its files",
+                            checkout_advice(project_dir, missing, target, _deployed(paths, p)))
+    except StateError as e:
+        return _Problem({"state": str(e)}, f"{p}: git project's layout cannot be checked",
+                        f"{p}: cannot check its git layout: {e}")
+    return None
+
+
+def layout_problem(paths: BoxPaths, project_dir: Path, manifest: dict[str, Any]) -> str | None:
+    """What is wrong with a git project's layout and the exact commands that
+    fix it (relink_advice, checkout_advice), or None when nothing is."""
+    problem = _problem(paths, project_dir, manifest)
+    return problem.advice if problem else None
+
+
+def _unreadable(paths: BoxPaths, project_dir: Path, error: ManifestError) -> str:
+    """Why a project's manifest cannot be read. A link that dangles beside a
+    checkout is a git project's (only add-git-project makes them): its fix."""
+    path = project_dir / "manifest.yml"
+    if path.is_symlink() and not path.exists() and (project_dir / "repo").is_dir():
+        problem = _problem(paths, project_dir, {"source": "git"})
+        if problem is not None:
+            return problem.advice
+    return f"cannot check its git layout: {error}"
 
 
 def unlinked_projects(paths: BoxPaths) -> dict[str, str]:
-    """Every project with a broken git layout, mapped to relink_advice (or
+    """Every project with a broken git layout, mapped to layout_problem (or
     to why its manifest could not be read to tell)."""
     found: dict[str, str] = {}
     if not paths.projects.is_dir():
@@ -66,26 +156,26 @@ def unlinked_projects(paths: BoxPaths) -> dict[str, str]:
         try:
             manifest = load_manifest_as_written(manifest_path)
         except ManifestError as e:
-            found[project_dir.name] = f"cannot check its git layout: {e}"
+            found[project_dir.name] = _unreadable(paths, project_dir, e)
             continue
-        unlinked = unlinked_files(project_dir, manifest)
-        if unlinked:
-            found[project_dir.name] = relink_advice(project_dir, unlinked)
+        problem = layout_problem(paths, project_dir, manifest)
+        if problem:
+            found[project_dir.name] = problem
     return found
 
 
-def alert_unlinked(paths: BoxPaths, project_dir: Path, manifest: dict[str, Any]) -> list[str]:
+def alert_unlinked(paths: BoxPaths, project_dir: Path,
+                   manifest: dict[str, Any]) -> str | None:
     """Alert once about a broken layout (clearing the record once it is
-    fixed, so a recurrence alerts). Returns the unlinked files."""
+    fixed, so a recurrence alerts). Returns layout_problem's advice."""
     p = project_dir.name
-    unlinked = unlinked_files(project_dir, manifest)
-    if not unlinked:
+    problem = _problem(paths, project_dir, manifest)
+    if problem is None:
         clear_alert(paths, p, "git-layout")
-        return []
-    alert_once(paths, p, "git-layout", {"files": unlinked},
-               title=f"{p}: git project not linked to its repository",
-               message=relink_advice(project_dir, unlinked), component="upgrade")
-    return unlinked
+        return None
+    alert_once(paths, p, "git-layout", problem.key, title=problem.title,
+               message=problem.advice, component="upgrade")
+    return problem.advice
 
 
 def schema_advice(project: str, written: object) -> str:

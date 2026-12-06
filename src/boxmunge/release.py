@@ -45,6 +45,7 @@ from boxmunge.fs_nofollow import (
     open_writable_dir, read_text_nofollow_or_none,
 )
 from boxmunge.fs_walk import open_dir_path
+from boxmunge.git_target import target_linked_by
 from boxmunge.staged_release import SLOT, release_dir
 
 if TYPE_CHECKING:
@@ -95,15 +96,12 @@ def _kept_trees(project_dir: Path) -> list[Path]:
     return [project_dir / ".releases" / _PREVIOUS]
 
 
-# The relative link a git slot's release/compose.yml is (git_slot).
-GIT_SLOT_COMPOSE = "repo/compose.yml"
-
-
 def _staged_compose(project_dir: Path) -> Path | None:
     """The staged release's compose.yml, while a release is staged. A linked
     slot is refused by its own cores; nothing is read through it. Whatever
     lies at the name is passed on: data_dirs reads it without following a
-    link or blocking on a FIFO, and refuses anything but a regular file."""
+    link at any component or blocking on a FIFO, and refuses anything but
+    a regular file."""
     slot = project_dir / ".releases" / SLOT
     if not slot.is_dir() or slot.is_symlink():
         return None
@@ -113,11 +111,13 @@ def _staged_compose(project_dir: Path) -> Path | None:
                                 f"Unstage, or remove it by hand and stage again")
     compose = release_dir(slot) / "compose.yml"
     clone = release_dir(slot) / "repo"
-    if (os.path.islink(compose) and os.readlink(compose) == GIT_SLOT_COMPOSE
-            and clone.is_dir() and not clone.is_symlink()):
-        # A git slot's own link into its clone (git_slot.copy_project_entries):
-        # the clone's file is read, still without following a link.
-        compose = clone / "compose.yml"
+    target = (target_linked_by(os.readlink(compose), "compose.yml")
+              if os.path.islink(compose) else None)
+    if target is not None and clone.is_dir() and not clone.is_symlink():
+        # A git slot's own link to its target's file in its clone
+        # (git_slot.copy_project_entries): the clone's file is read, still
+        # without following a link at any component.
+        compose = clone.joinpath(*target.repo_rel("compose.yml").split("/"))
     return compose if os.path.lexists(compose) else None
 
 

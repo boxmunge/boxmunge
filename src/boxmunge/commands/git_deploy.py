@@ -31,6 +31,7 @@ from boxmunge.commands.quarantine_gate import manifest_in_force
 from boxmunge.crashpoint import crash_point
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.git_slot import GitRefError, checkout_release, head_sha, materialise
+from boxmunge.git_target import recorded_target
 from boxmunge.intake import IntakeError, validate_release_tree
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.release_txn import (
@@ -41,7 +42,7 @@ from boxmunge.log import log_error
 from boxmunge.staged_release import has_slot, sweep_debris
 from boxmunge.staging_copies import slot_made
 from boxmunge.staging_isolation import StagingIsolationError, check_install_isolation
-from boxmunge.state import read_state
+from boxmunge.state import StateError, read_state
 from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 if TYPE_CHECKING:
@@ -128,10 +129,11 @@ def prove_disjoint_git(project_name: str, paths: BoxPaths, sha: str,
                 release = Path(scratch) / "release"
                 mkdir_nofollow(release)
                 materialise(paths.project_dir(project_name), sha, release,
+                            recorded_target(paths, project_name),
                             made=slot_made(paths, project_name))
                 _prove(paths, project_name, release)
     except (StagingIsolationError, GitRefError, ManifestError, ReleaseStateError,
-            OSError) as e:
+            StateError, OSError) as e:
         print(f"ERROR: {e}\n  Nothing was changed. {advice}", file=sys.stderr)
         return False
     return True

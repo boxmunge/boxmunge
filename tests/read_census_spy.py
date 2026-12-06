@@ -20,8 +20,12 @@ from boxmunge import docker, docker_run, project_yaml
 
 SLOT = "/.releases/staged/"
 # Resolved ambiguity 8: the meta (status summaries) and the staged
-# compose.yml (DataDirs.staged), opened as files.
-ALWAYS = ("/.releases/staged/meta.json", "/.releases/staged/release/compose.yml")
+# compose.yml (DataDirs.staged), opened as files. A git slot's compose.yml
+# is a link to its target's file in the slot's clone (git_slot.materialise),
+# and that file is what is opened: the census's nested slot (stage_helpers.
+# nest_slot) has it in deploy/uat/.
+ALWAYS = ("/.releases/staged/meta.json", "/.releases/staged/release/compose.yml",
+          "/.releases/staged/release/repo/deploy/uat/compose.yml")
 # Deploy and rollback also resolve staging's model for the D8 isolation
 # proof; in the unit tier the stand-in for `compose config` opens these.
 D8 = ALWAYS + ("/.releases/staged/compose.staging-base.yml",

@@ -29,7 +29,7 @@ from boxmunge.commands.upgrade_steps import (
 )
 from boxmunge.compose_guard import ComposeRefused, check_kept_files
 from boxmunge.fileutil import LockError, project_lock_wait
-from boxmunge.git_layout import alert_old_schema, alert_unlinked, relink_advice
+from boxmunge.git_layout import alert_old_schema, alert_unlinked
 from boxmunge.log import log_error, log_warning
 from boxmunge.manifest import load_manifest, load_manifest_as_written, write_manifest
 from boxmunge.migration import MigrationError
@@ -97,10 +97,10 @@ def migrate_one(paths: BoxPaths, project_dir: Path) -> str | None:
 def _apply_locked(paths: BoxPaths, project_dir: Path, migration: ManifestMigration,
                   regen: Regeneration) -> None:
     name = project_dir.name
-    unlinked = alert_unlinked(paths, project_dir,
-                              load_manifest_as_written(require_manifest(project_dir)))
-    if unlinked:
-        migration.unlinked[name] = relink_advice(project_dir, unlinked)
+    problem = alert_unlinked(paths, project_dir,
+                             load_manifest_as_written(require_manifest(project_dir)))
+    if problem:
+        migration.unlinked[name] = problem
     try:  # before anything is migrated or regenerated from its files (D-02)
         check_kept_files(paths, name, component="upgrade")
     except ComposeRefused as e:

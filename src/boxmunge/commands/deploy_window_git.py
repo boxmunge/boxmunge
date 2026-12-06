@@ -66,6 +66,7 @@ def commit_tree(paths: BoxPaths, project_name: str, sha: str) -> Iterator[Path]:
         release = scratch / "release"
         mkdir_nofollow(release)
         materialise(paths.project_dir(project_name), sha, release,
+                    recorded_target(paths, project_name),
                     made=slot_made(paths, project_name))
         yield release
     finally:

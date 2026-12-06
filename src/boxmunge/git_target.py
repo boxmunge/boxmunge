@@ -35,6 +35,9 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 DEFAULT_MANIFEST = "manifest.yml"
+# The project dir's links to the target's files (`<p>/<name>`), and a
+# staged release's (`release/<name>`).
+LINKED_FILES = (DEFAULT_MANIFEST, "compose.yml")
 STATE_KEY = "git_manifest"
 MAX_PATH_BYTES = 255
 MAX_COMPONENTS = 8
@@ -140,6 +143,22 @@ class GitTarget:
 def parse_manifest_path(raw: str) -> GitTarget:
     """The target `raw` names. Raises ValueError with the reason."""
     return GitTarget(raw)
+
+
+def target_linked_by(text: str, name: str) -> GitTarget | None:
+    """The target whose ``link_text(name)`` is exactly ``text`` (a staged
+    release's own link, say), or None for any other text."""
+    rel = text.removeprefix("repo/")
+    if rel == text:
+        return None
+    if rel == name:
+        return GitTarget()
+    if not rel.endswith(f"/{name}"):
+        return None
+    try:
+        return GitTarget(rel[:-len(name)] + DEFAULT_MANIFEST)
+    except ValueError:
+        return None
 
 
 def recorded_target(paths: BoxPaths, project: str) -> GitTarget:
