@@ -58,8 +58,8 @@ class TestCheck:
         (files["notes"] / "0.12.0.json").unlink()
         proc = _check(files, tmp_path)
         assert proc.returncode == 1
-        assert proc.stderr.startswith("ERROR: no upgrade-notes/0.12.0.json")
-        assert "entries" in proc.stderr and '"no_project_action": true' in proc.stderr
+        assert proc.stderr.startswith("ERROR: no upgrade-notes/0.12.0/")
+        assert "0.12.0/release.json" in proc.stderr and "no_project_action" in proc.stderr
         assert not (tmp_path / "o").exists(), "outputs written for a refused release"
 
     @pytest.mark.parametrize("version", ["0.11.8", "0.12.0", "0.12.1"])

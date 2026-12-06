@@ -482,7 +482,7 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
    `"security"`; `"breaking": true` or `false`), and tags `vX.Y.Z`. A unit test fails if the
    `pyproject.toml` version is not listed. The version-check service refuses to start if any entry
    lacks either field, and the release workflow refuses a breaking release whose version is not
-   `X.Y.0`, or one without `upgrade-notes/X.Y.Z.json` (see "Upgrade notes" below). To smoke a
+   `X.Y.0`, or one without upgrade notes (see "Upgrade notes" below). To smoke a
    release on a test box first, tag a release candidate (see "Release candidates" below).
 3. `.github/workflows/release.yml` checks the tag with `scripts/release-lint.py` (listed in
    `releases.json` with a valid class, matching `pyproject.toml`), then, in a read-only job, runs
@@ -539,7 +539,7 @@ support: shims of 0.11.x and earlier pin the signing identity to `vX.Y.Z` tags a
 candidate's signature, so a candidate can only be tested on a box already upgraded to such a
 release.
 
-1. Prepare as for the release (step 1 above, and `upgrade-notes/X.Y.Z.json`), but do not list
+1. Prepare as for the release (step 1 above, and `upgrade-notes/X.Y.Z/`), but do not list
    `X.Y.Z` in `releases.json`: that is what boxes are offered, and `X.Y.Z` enters it only with
    the release itself. Name it instead in `pending-release.json` at the repository root,
    `{"version": "X.Y.Z", "class": "feature|breakfix|security", "breaking": true|false}`. The
@@ -633,18 +633,33 @@ and delete what the new floor retires.
 
 ### Upgrade notes
 
-Every release from 0.11.8 has `upgrade-notes/X.Y.Z.json`: what it asks of projects and boxes, as
-data. The release workflow's publish job compiles every file up to the tag into
+Every release from 0.11.8 has upgrade notes: what it asks of projects and boxes, as data. From
+0.12.2 a release's notes are a directory, `upgrade-notes/X.Y.Z/`, with one file per note,
+`X.Y.Z-<slug>.json` (named after its `id`), and `release.json`,
+`{"version": "X.Y.Z", "no_project_action": false}`. Pull requests that each add a note never
+touch the same file, so they do not conflict. Releases up to 0.12.1 keep the single file they
+shipped with, `upgrade-notes/X.Y.Z.json` (`{"version", "no_project_action", "entries": [...]}`).
+The release workflow's publish job compiles every release's notes up to the tag into
 `upgrade-notes.json` (`scripts/release-lint.py upgrade-notes`, stdlib only) and lists it in the
 signed `SHA256SUMS`. On a box, `upgrade-howto` verifies it as an upgrade verifies a bundle, then
 shows the entries introduced after the box's release, up to the target, minus superseded ones.
 A box below the upgrade floor is shown none: it is told to reach the bridge release by hand first.
 
+To add a note to the release in progress (the newest directory whose release is not in
+`releases.json` yet; `--version X.Y.Z` names it, and creates its directory if needed):
+
+```sh
+scripts/new-upgrade-note.py python-floor --scope box --when before --kind required \
+    --title "..." --change "..." --verify "..." --ref '#231'
+```
+
+It writes `upgrade-notes/0.12.2/0.12.2-python-floor.json`, validated, which you can also write
+by hand:
+
 ```json
-{"version": "0.12.0", "no_project_action": false, "entries": [
-  {"id": "0.12.0-python-floor", "scope": "box", "when": "before", "kind": "required",
-   "title": "...", "change": "...", "verify": "...",
-   "files": [], "superseded_by": null, "refs": ["#231"]}]}
+{"id": "0.12.2-python-floor", "scope": "box", "when": "before", "kind": "required",
+ "title": "...", "change": "...", "verify": "...",
+ "files": [], "superseded_by": null, "refs": ["#231"]}
 ```
 
 - `scope` is `box` or `project`; `when` is `before` or `after` the box upgrade; `kind` is
@@ -658,19 +673,27 @@ A box below the upgrade floor is shown none: it is told to reach the bridge rele
 - `superseded_by`: when a later release replaces an entry's advice, the PR that does so sets the
   old entry's `superseded_by` to the new release, and the guide shows only the new entry.
 - `refs`: the PRs or issues behind the entry, like `#231`.
-- A release that asks nothing says so:
-  `{"version": "X.Y.Z", "no_project_action": true, "entries": []}`.
+- A release that asks nothing says so in its `release.json`: `"no_project_action": true`, and
+  no note files.
+- A note file whose name is not its `id`, a release with both `X.Y.Z.json` and `X.Y.Z/`, and
+  anything else in `upgrade-notes/` are refused.
 
-`release-lint.py check` refuses a tag whose file is missing or invalid, and a unit test loads
-every file on every pull request. The rule from 0.12 on: a PR with project or box impact adds
-its entry to the next release's file in the same PR. Releases before 0.11.8 have no file:
-`upgrade-howto` first ships in 0.11.8, and a box is only shown entries newer than its own
-release, so no box could ever be shown them.
+`release-lint.py check` refuses a tag whose notes are missing or invalid, or that has neither a
+note nor `"no_project_action": true` (a release still in progress may have neither yet), and a
+unit test loads every release's notes on every pull request. The rule from 0.12 on: a PR with
+project or box impact adds its note to the next release's directory in the same PR. When a
+release is prepared, its `release.json` is settled (`no_project_action` becomes `true` only if it
+has no notes). The first note for the release after it creates that release's directory
+(`--version`): the script writes the same `release.json` bytes every time, so two PRs that both
+create it merge cleanly. Releases before 0.11.8 have no notes: `upgrade-howto` first ships in
+0.11.8, and a box is only shown entries newer than its own release, so no box could ever be
+shown them.
 
-Boxes on older releases read the compiled file, so `src/boxmunge/upgrade_notes.py` ignores keys
-it does not know. Adding a key is fine; a new `scope`, `when`, `kind` or class value, or a key
-whose meaning changes, needs `FORMAT` 2, and boxes on earlier releases then cannot compose a
-guide from that release's notes.
+The compiled `upgrade-notes.json` is the same whichever layout a release's notes use, so the
+upgrade shims already on boxes read it as before. Boxes on older releases read the compiled
+file, so `src/boxmunge/upgrade_notes.py` ignores keys it does not know. Adding a key is fine; a
+new `scope`, `when`, `kind` or class value, or a key whose meaning changes, needs `FORMAT` 2,
+and boxes on earlier releases then cannot compose a guide from that release's notes.
 
 ## The version-check admin pages
 

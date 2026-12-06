@@ -185,14 +185,15 @@ class TestCompile:
 
     def test_compile_notes_refuses_missing_release_file(self, notes_dir):
         (notes_dir / "0.12.0.json").unlink()
-        with pytest.raises(NotesError, match="no upgrade-notes/0.12.0.json") as e:
+        with pytest.raises(NotesError, match="no upgrade-notes/0.12.0/") as e:
             compile_notes(notes_dir, "0.12.0", RELEASES, FLOOR, BRIDGE)
-        assert '"no_project_action": true' in str(e.value) and "entries" in str(e.value)
+        assert "0.12.0/release.json" in str(e.value) and "<id>.json" in str(e.value)
+        assert "scripts/new-upgrade-note.py" in str(e.value)
 
     def test_compile_refuses_a_listed_release_without_notes(self, notes_dir):
         releases = _releases(("0.11.0", "feature", True), ("0.11.8", "breakfix"),
                              ("0.11.9", "security"), ("0.12.0", "feature", True))
-        with pytest.raises(NotesError, match="no upgrade-notes/0.11.9.json"):
+        with pytest.raises(NotesError, match="no upgrade-notes/0.11.9/"):
             compile_notes(notes_dir, "0.12.0", releases, FLOOR, BRIDGE)
 
     def test_releases_before_the_first_need_no_notes(self, tmp_path):
@@ -368,14 +369,22 @@ class TestSelect:
             select(_notes(), "0.11.8+abc1234")
 
 
-def test_repository_notes_files_are_valid():
-    """Every entry file in the repository loads, so a bad one fails the PR
-    that adds it, not the release."""
-    files = sorted((REPO / "upgrade-notes").glob("*.json"), key=lambda p: version_key(p.stem))
-    assert [p.name for p in files][:1] == [f"{un.FIRST_NOTES_RELEASE}.json"]
-    for path in files:
-        load_entry_file(path)
-    assert load_entry_file(files[0]).no_project_action is True
+def test_repository_notes_are_valid():
+    """Every release's notes in the repository load, so a bad one fails the
+    PR that adds it, not the release."""
+    releases = un.load_notes_dir(REPO / "upgrade-notes")
+    first = min(releases, key=version_key)
+    assert first == un.FIRST_NOTES_RELEASE and releases[first].no_project_action is True
+
+
+def test_repository_notes_take_one_file_per_note_from_0_12_2():
+    """Releases up to 0.12.1 shipped with one notes file each. From 0.12.2 a
+    release's notes are a directory with a file per note, so pull requests
+    that each add one never conflict: a new <X.Y.Z>.json would bring the
+    conflicts back."""
+    flat = [p.name for p in (REPO / "upgrade-notes").glob("*.json")
+            if version_key(p.stem) >= version_key("0.12.2")]
+    assert flat == [], f"use upgrade-notes/<X.Y.Z>/<id>.json (scripts/new-upgrade-note.py): {flat}"
 
 
 def test_module_imports_nothing_from_boxmunge_but_release_version():
