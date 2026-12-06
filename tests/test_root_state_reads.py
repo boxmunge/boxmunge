@@ -32,7 +32,7 @@ import pytest
 
 from boxmunge import (
     bind_mounts, bind_sources, compose_up_steps, data_dirs, fs_nofollow, fs_walk, image_pins,
-    overlay_users, pause, release, release_txn, run_as, staged_release,
+    overlay_stamp, overlay_users, pause, release, release_txn, run_as, staged_release,
     upgrade_state, user_drift,
 )
 from boxmunge.api import job_writer
@@ -319,6 +319,10 @@ READERS = [
     Reader("image_pins overlay", lambda p: p.project_compose_override(P),
            f"services:\n  web:\n    image: {_PIN_REF}\n", _pinned_start,
            dangling=lambda o, _p: o[0] == "value" and o[1].startswith("cannot read")),
+    # The overlay's stamp (health's overlay-regen, regen_pending).
+    Reader("overlay stamp", lambda p: p.project_compose_override(P),
+           "# boxmunge overlay generation 1, written by 0.12.1 (generated)\nservices: {}\n",
+           lambda p: overlay_stamp.read_stamp(p, P)),
     Reader("kev_source_history", lambda p: p.kev_sources,
            {"sources": {"https://cisa.example/kev.json":
                         {"released_at": ISO, "disagreed_runs": 0}}},

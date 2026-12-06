@@ -347,6 +347,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("certificates", _in("certificates", "check_certificates", paths)),
         ("lifecycle", _in("projects", "check_lifecycle_blocked", paths)),
         ("config-drift", _in("projects", "check_config_drift", paths)),
+        ("overlay-regen", _in("overlay_regen", "check_overlay_regen", paths)),
         ("recent-errors", lambda: check_recent_errors(paths)),
         ("operational-log", _in("operational_log", "check_operational_log", paths)),
         ("audit-log", _in("audit_log", "check_audit_log", paths)),
