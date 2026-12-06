@@ -64,19 +64,25 @@ def write_installed_version(
     )
 
 
-def get_build_version() -> str:
-    """Get version from package metadata (as semver) + git commit if available.
+def get_release_semver() -> str:
+    """The running release's semver, from package metadata alone (no git).
     Raises ReleaseVersionError when the metadata is not a release's version."""
     from importlib.metadata import version, PackageNotFoundError
-    import subprocess
 
     from boxmunge.release_version import from_pep440
 
     try:
-        semver = from_pep440(version("boxmunge-server"))
+        return from_pep440(version("boxmunge-server"))
     except PackageNotFoundError:
-        semver = FALLBACK_VERSION
+        return FALLBACK_VERSION
 
+
+def get_build_version() -> str:
+    """Get version from package metadata (as semver) + git commit if available.
+    Raises ReleaseVersionError when the metadata is not a release's version."""
+    import subprocess
+
+    semver = get_release_semver()
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],

@@ -38,7 +38,9 @@ from boxmunge.host_patching_carry import carry_over_no_auto_updates
 from boxmunge.paths import BoxPaths
 from boxmunge.stash import create_stash, prune_stashes
 from boxmunge.upgrade_floor import BelowUpgradeFloor, require_upgrade_floor
-from boxmunge.upgrade_exclusions import Exclusions, apply_projects, notify_exclusions
+from boxmunge.upgrade_exclusions import (
+    Exclusions, apply_projects, notify_exclusions, pending_text,
+)
 from boxmunge.userns.daemon_ctl import ControlError, SystemdTimers
 from boxmunge.version import read_installed_version, write_installed_version, get_build_version, parse_version_string
 
@@ -113,8 +115,8 @@ def _migrate_regenerate_reload(
     for name, why in sorted({**excluded.install, **excluded.unreadable}.items()):
         print(f"  LEFT AS IS: {name}: {why}")
     if excluded.busy:
-        print(f"  WARNING: Skipped (busy; keeps its previous configs until its next deploy, "
-              f"resume or recover): {', '.join(excluded.busy)}", file=sys.stderr)
+        print(f"  WARNING: Skipped (busy through the wait and a retry; not regenerated): "
+              f"{', '.join(excluded.busy)}", file=sys.stderr)
     notify_exclusions(paths, excluded)
 
     print(f"[{step + 1}/{total}] Reloading Caddy...")
@@ -194,15 +196,18 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     return 0
 
 
-def _report_busy(excluded: Exclusions, restart: Restart) -> None:
+def _report_busy(paths: BoxPaths, excluded: Exclusions, restart: Restart) -> None:
     """Last in the apply's output, where it is read: the projects another
-    operation held, which this release has not fully reached."""
+    operation held, which this release has not fully reached. Those not
+    regenerated at all are named with their fix and the pending record."""
     busy = sorted(set(excluded.busy) | set(restart.skipped_locked))
     if busy:
+        stale = (f" Not regenerated (overlay still an older release's): "
+                 f"{pending_text(paths, excluded)}" if excluded.busy else "")
         sys.stdout.flush()  # journald interleaves the two streams: this line must be last
         print(f"\nWARNING: {len(busy)} project(s) were busy with another operation and were "
               f"not fully upgraded: {', '.join(busy)}. Each picks up this release at its next "
-              f"deploy, resume or recover; redeploy it once that operation ends.",
+              f"deploy, resume or recover; redeploy it once that operation ends.{stale}",
               file=sys.stderr, flush=True)
 
 
@@ -227,7 +232,7 @@ def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:
                  migrated, regen, excluded, restart, new_version)
     if rc == 0:
         rc = _start_timers(paths, 4, 4)
-    _report_busy(excluded, restart)
+    _report_busy(paths, excluded, restart)
     return rc
 
 

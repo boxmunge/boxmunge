@@ -261,7 +261,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `start_alerts.py` | `alerted_recently`, `record`, `forget` | `start-refused/<p>.json` | `state/` |
 | `container_update_dir.py` | `read_record` | `container-updates/<target>.json` (`read_target_state`), beneath a descriptor of the directory | `state/` |
 | `health_checks/container_updates.py` | `check_container_updates` | the same, for the health check, beneath the same descriptor | `state/` |
-| `docker_patch_record.py` | `read_record` | `upgrade-root/docker-patch.json`, the Docker patch runs' record (root-only, refused unless root's directory) | `upgrade-root/` |
+| `root_record.py` | `read_json` | root's JSON records, refused unless root's directory: `upgrade-root/docker-patch.json` (the Docker patch runs: `docker_patch_record`) and `upgrade-root/regen-pending.json` (the projects an upgrade could not regenerate: `regen_pending`) | `upgrade-root/` |
 | `host_patching.py` | `reboot_time` | `/etc/apt/apt.conf.d/20auto-upgrades`, the OS reboot time a patch window must not hold | `/etc/` |
 | `host_patching_carry.py` | `carry_over_no_auto_updates` | `boxmunge.yml`, before the upgrade writes the held `host_patching` block of a box without automatic updates | `config/` |
 | `cve/breaker.py` | `read_held`, `alert_pending` | `cve-breaker.json` | `state/` |
@@ -287,6 +287,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `user_drift.py` | `held_back` | a project's user-drift record | `state/` |
 | `cve/suppressions.py` | `load_suppressions`, `_load_history` | `security/suppressions.yml` and its history | `projects/<p>/` (the host's list is in `config/`) |
 | `release.py` | `_read_meta` | `.releases/live.json`, `previous.json` | `projects/<p>/` |
+| `overlay_stamp.py` | `read_stamp` | `compose.boxmunge.yml`'s first line, the overlay rules' generation and the release that wrote it (`health`'s `overlay-regen`, `regen_pending`). Cap: 1 MiB | `projects/<p>/` |
 | `image_pins.py` | `_overlay_images` | `compose.boxmunge.yml`, the images a start's pins must run (`pinned_image_problem`) | `projects/<p>/` |
 | `release_keep.py` | `_reads_as` | `.releases/previous.json`, compared before it is rewritten | `projects/<p>/` |
 | `release_txn.py` | `load_txn`, `_sha` | `.releases/install.json` | `projects/<p>/` |
@@ -396,6 +397,7 @@ There are two kinds, and every new lock is one of them:
 | `state/.certs-retry.lock` | `certs_retry._cooldown_lock` (blocks; a small file's read and write), inside the project lock, never across the reload | read, check and write of the box's `certs retry` cooldown, `state/certs-retry.json` | kept for good |
 | `state/.legacy-stages.lock` | nothing since 0.11.7: `legacy-stage` took it, up to 0.11.6 | (the legacy-stage records) | left on a box where an older release made it |
 | `upgrade-root/container-update.lock` | `commands/container_update_cmd.py`, through `lock_file.open_root_lock` (doesn't wait). Root-only | one container-update run at a time | kept for good |
+| `upgrade-root/regen-pending.lock` | `regen_pending._locked`, through `lock_file.open_root_lock`, exclusive (blocks; one small file's read and write). Root-only | the upgrade apply's record of the projects it could not regenerate, and a root regeneration's clearing of its own entry, against each other | kept for good |
 | `state/container-updates/.lock` | nothing since 0.12: container-update took it up to 0.11.11 | (container-update runs) | left on a box where an older release made it; inert |
 | `state/supply-chain/locks/<project>.lock` | `supply_chain.decisions.update_decisions` (and its wrappers `add_decision`, `remove_decision`) through `supply_chain.locks.write_lock`, exclusive (blocks; one small file's update; taking it again in the same thread raises), inside the project lock and outside any ledger lock | read, change and save of `decisions/<project>.json`, and of `notices/<project>.json` (a trust or untrust appends its event in the same transaction; the nightly run removes the events it told) | kept for good, after `project-delete` and `project-forget` too |
 | `state/supply-chain/locks/.host.lock` | the same, for the host's decisions: `supply_chain.trust.trust_host` and `untrust_host` (supervisor-only, inline as root) hold it for the decision only, never with a project or ledger lock held inside it; they then update each project's ledger under its project lock, and Caddy's under its ledger lock alone (not container-update's lock: a nightly Caddy plan that overlaps fails loudly, "changed while container-update planned caddy; run it again") | read, change and save of `decisions/.host.json` | kept for good |

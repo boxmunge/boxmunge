@@ -6,9 +6,10 @@ A held lock is waited for, up to BUSY_WAIT_SECONDS in all across the apply
 made under it. Excluded, and reported, rather than touched: a project with
 an open install transaction (the core that finishes or abandons it migrates
 what it keeps), one whose pause or quarantine record cannot be read (whether
-it is meant to be offline cannot be told), and one whose lock stays held (it
-keeps its old configs until its next deploy, resume or recover). Excluded
-projects do not fail the upgrade.
+it is meant to be offline cannot be told), and one whose lock stays held
+through the wait and a retry at the end (it keeps its old configs and is
+recorded as pending regeneration, regen_pending, until a deploy, resume or
+recover regenerates them). Excluded projects do not fail the upgrade.
 """
 from __future__ import annotations
 
@@ -33,6 +34,8 @@ from boxmunge.log import log_error, log_warning
 from boxmunge.manifest import load_manifest, load_manifest_as_written, write_manifest
 from boxmunge.migration import MigrationError
 from boxmunge.notify import notify
+from boxmunge import regen_pending
+from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.release_txn import InstallTxn
 
 if TYPE_CHECKING:
@@ -49,6 +52,8 @@ class Exclusions:
     busy: list[str] = field(default_factory=list)
     # name -> its pause or quarantine record that cannot be read, and the fix
     unreadable: dict[str, str] = field(default_factory=dict)
+    # Why the busy projects could not be recorded as pending regeneration.
+    unrecorded: str | None = None
 
     def names(self) -> set[str]:
         return set(self.install) | set(self.busy) | set(self.unreadable)
@@ -131,29 +136,61 @@ class _WaitBudget:
             yield
 
 
+def _apply_one(paths: BoxPaths, project_dir: Path, budget: _WaitBudget,
+               migration: ManifestMigration, regen: Regeneration,
+               excluded: Exclusions) -> LockError | None:
+    """Apply one project under its lock; the LockError when it stays held."""
+    name = project_dir.name
+    try:
+        with budget.lock(name, paths):
+            why = exclusion(paths, name)
+            if why is None:
+                _apply_locked(paths, project_dir, migration, regen)
+            elif isinstance(why, InstallTxn):
+                excluded.install[name] = install_exclusion_text(paths, name, why)
+            elif isinstance(why, UnreadableRecord):
+                excluded.unreadable[name] = why.text
+            else:
+                excluded.install[name] = str(why)
+    except LockError as e:
+        return e
+    return None
+
+
+def _record_pending(paths: BoxPaths, excluded: Exclusions) -> None:
+    """Record the busy projects as pending regeneration (regen_pending). A
+    record that cannot be written does not fail the apply; it is said."""
+    try:
+        regen_pending.record(paths, excluded.busy)
+    except (regen_pending.RecordError, OSError) as e:
+        excluded.unrecorded = f"{type(e).__name__}: {e}"
+        log_error("upgrade", f"Could not record {', '.join(excluded.busy)} as pending "
+                  f"regeneration in {paths.regen_pending}: {excluded.unrecorded}", paths)
+
+
 def apply_projects(paths: BoxPaths) -> tuple[ManifestMigration, Regeneration, Exclusions]:
-    """Migrate and regenerate every project that is not excluded. Raises
+    """Migrate and regenerate every project that is not excluded. A project
+    still busy after the wait is retried once at the end, with a further
+    wait; one busy then too is recorded as pending regeneration. Raises
     (ManifestError, MigrationError, UpgradeGateError) where the upgrade
     cannot succeed; the shim then rolls back."""
     migration, regen, excluded = ManifestMigration(), Regeneration(), Exclusions()
     budget = _WaitBudget()
-    for project_dir in list(_project_dirs(paths)):
-        name = project_dir.name
-        try:
-            with budget.lock(name, paths):
-                why = exclusion(paths, name)
-                if why is None:
-                    _apply_locked(paths, project_dir, migration, regen)
-                elif isinstance(why, InstallTxn):
-                    excluded.install[name] = install_exclusion_text(paths, name, why)
-                elif isinstance(why, UnreadableRecord):
-                    excluded.unreadable[name] = why.text
-                else:
-                    excluded.install[name] = str(why)
-        except LockError as e:
-            excluded.busy.append(name)
-            log_warning("upgrade", f"Skipped {name}: {e} It keeps its current configs "
-                        f"until its next deploy, resume or recover", paths, project=name)
+    busy = [d for d in list(_project_dirs(paths))
+            if _apply_one(paths, d, budget, migration, regen, excluded) is not None]
+    if busy:
+        print(f"  Retrying the busy project(s) once more: "
+              f"{', '.join(d.name for d in busy)}", flush=True)
+        retry = _WaitBudget()
+        held = {d.name: _apply_one(paths, d, retry, migration, regen, excluded) for d in busy}
+        excluded.busy = [n for n, e in held.items() if e is not None]
+        for name in excluded.busy:
+            log_warning("upgrade", f"Skipped {name}: {held[name]} (after a retry). It keeps "
+                        f"the configs an older release wrote, recorded as pending "
+                        f"regeneration; `{redeploy_or_bare(paths, name)}` regenerates them",
+                        paths, project=name)
+    if excluded.busy:
+        _record_pending(paths, excluded)
     for name, why in {**excluded.install, **excluded.unreadable}.items():
         log_warning("upgrade", f"Left {name} as it is (not migrated, regenerated or "
                     f"restarted): {why}", paths, project=name)
@@ -175,9 +212,21 @@ def notify_exclusions(paths: BoxPaths, excluded: Exclusions) -> None:
                  f"The upgrade did not migrate, regenerate or restart these projects; their "
                  f"containers keep running as they are:\n{lines}", priority=1)
     if excluded.busy:
-        _summary(paths, "upgrade: busy projects skipped",
-                 f"These projects were busy and keep their previous configs until their next "
-                 f"deploy, resume or recover: {', '.join(sorted(excluded.busy))}", priority=1)
+        _summary(paths, "upgrade: busy projects skipped, not regenerated",
+                 f"These projects stayed busy through the wait and a retry, and keep the "
+                 f"configs an older release wrote until their next deploy, resume or "
+                 f"recover: {pending_text(paths, excluded)}",
+                 priority=1)
+
+
+def pending_text(paths: BoxPaths, excluded: Exclusions) -> str:
+    """Each busy project with its fix, and whether it is recorded."""
+    fixes = "; ".join(f"{n}: run `{redeploy_or_bare(paths, n)}`" for n in sorted(excluded.busy))
+    if excluded.unrecorded is None:
+        return (f"{fixes}. Each is recorded as pending regeneration (health warns, and the "
+                f"Docker patch waits for it) until that runs.")
+    return (f"{fixes}. They could NOT be recorded as pending regeneration "
+            f"({excluded.unrecorded}), so the Docker patch will not wait for them.")
 
 
 def _summary(paths: BoxPaths, title: str, body: str, *, priority: int = 0) -> None:
