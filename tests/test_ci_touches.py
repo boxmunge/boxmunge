@@ -143,6 +143,20 @@ def test_the_scope_step_fails_on_any_other_exit(tmp_path: Path, rc: int, job: st
     assert "relevant=" not in proc.stdout
 
 
+GATE = "steps.scope.outputs.relevant == 'true'"
+
+
+def _gated(step: dict) -> bool:
+    """A work step runs only when the scope step found the change relevant:
+    on the gate alone, on the gate and a further condition (the Docker Hub
+    login: and the credentials exist), or, for a step that must also run
+    after a failure (the test report's upload), on the gate unless cancelled."""
+    cond = step.get("if", "")
+    return "||" not in cond and (
+        cond == GATE or cond.startswith(f"{GATE} && ")
+        or cond == f"${{{{ !cancelled() && {GATE} }}}}")
+
+
 def test_the_arm64_job_always_runs_and_gates_its_steps() -> None:
     """No workflow-level paths filter and no job-level `if`: a required check
     that never reports blocks every merge."""
@@ -157,7 +171,7 @@ def test_the_arm64_job_always_runs_and_gates_its_steps() -> None:
     assert scope["run"].startswith("bash scripts/ci-scope.sh \"$BASE\" ")
     for path in PATHS:
         assert path in scope["run"]
-    assert work and all(s["if"] == "steps.scope.outputs.relevant == 'true'" for s in work)
+    assert work and all(_gated(s) for s in work)
 
 
 # What the Docker jobs may skip on: files none of their tests reads.
@@ -209,7 +223,7 @@ def test_the_docker_jobs_always_run_and_gate_their_steps(job: str) -> None:
     words = scope["run"].replace("\\\n", " ").split()
     call = words[words.index("scripts/ci-scope.sh") - 1:]
     assert call == ["bash", "scripts/ci-scope.sh", "--outside", '"$BASE"', *DOCKER_SKIPPABLE]
-    assert work and all(s["if"] == "steps.scope.outputs.relevant == 'true'" for s in work)
+    assert work and all(_gated(s) for s in work)
 
 
 @pytest.mark.parametrize("job", ["integration", "userns-dind"])
