@@ -76,7 +76,8 @@ def test_fail2ban_sh_runs_the_sshd_jail_on_the_journal(image: str) -> None:
 
 
 # CrowdSec and the bouncer start in the background the way their units do;
-# the bouncer's start is skipped once /tmp/bouncer-broken exists.
+# the bouncer's start is skipped once /tmp/bouncer-broken exists. The
+# ExecStartPre lines of boxmunge's drop-ins run first, as systemd runs them.
 _CS_SYSTEMCTL = """cat > /usr/local/bin/systemctl <<'SH'
 #!/bin/sh
 echo "$@" >> /tmp/systemctl.calls
@@ -90,6 +91,8 @@ restart)
         echo $! > /run/crowdsec.pid; sleep 6 ;;
     crowdsec-firewall-bouncer)
         [ -e /tmp/bouncer-broken ] && exit 0
+        cat /etc/systemd/system/crowdsec-firewall-bouncer.service.d/*.conf \\
+            | sed -n 's/^ExecStartPre=//p' | sh -e || exit 1
         setsid BOUNCER >/tmp/b.out 2>&1 &
         echo $! > /run/crowdsec-firewall-bouncer.pid; sleep 2 ;;
     esac ;;
@@ -216,6 +219,74 @@ def test_crowdsec_bouncer_sh_on_crowdsec_1_6() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     bouncers = _check_runs(result.stdout, "pkg-bouncer")
     assert len(bouncers) == 1 and bouncers[0].startswith("BOUNCER=boxmunge-firewall-bouncer-")
+
+
+# A client (198.51.100.2) reaches a port of the host's own (8081: the input
+# hook) and one DNAT'd to an address behind the host (8080: the forward hook),
+# the path Docker gives a published port such as Caddy's 80 and 443.
+_NETWORK = """set -e
+ip netns add client; ip netns add app
+ip link add vcli type veth peer name vcli0 netns client
+ip link add vapp type veth peer name vapp0 netns app
+ip addr add 198.51.100.1/24 dev vcli; ip link set vcli up
+ip addr add 10.99.0.1/24 dev vapp; ip link set vapp up
+ip -n client addr add 198.51.100.2/24 dev vcli0; ip -n client link set vcli0 up
+ip -n client route add default via 198.51.100.1
+ip -n app addr add 10.99.0.2/24 dev vapp0; ip -n app link set vapp0 up
+ip -n app route add default via 10.99.0.1
+echo 1 > /proc/sys/net/ipv4/ip_forward
+nft add table ip publish
+nft 'add chain ip publish pre { type nat hook prerouting priority dstnat; }'
+nft add rule ip publish pre tcp dport 8080 dnat to 10.99.0.2:80
+ip netns exec app python3 -m http.server 80 --bind 10.99.0.2 >/dev/null 2>&1 &
+python3 -m http.server 8081 --bind 198.51.100.1 >/dev/null 2>&1 &
+set +e
+reach() { ip netns exec client curl -s -o /dev/null -w '%{http_code}' -m 3 "http://198.51.100.1:$1/"; }
+# Both servers answer the host before the client tries.
+for _ in $(seq 60); do
+    curl -sf -o /dev/null -m 2 http://10.99.0.2:80/ \\
+        && curl -sf -o /dev/null -m 2 http://198.51.100.1:8081/ && break
+    sleep 1
+done
+"""
+
+
+def test_crowdsec_bans_reach_the_ports_docker_publishes() -> None:
+    result = _run_on_trixie(
+        _CS_SYSTEMCTL.replace("BOUNCER", _REAL_BOUNCER)
+        + "apt-get install -y -qq crowdsec crowdsec-firewall-bouncer nftables jq iproute2"
+          " python3 >/dev/null\n"
+        "systemctl restart crowdsec\n"
+        "bash /bootstrap/crowdsec-bouncer.sh > /tmp/b.log 2>&1 || { cat /tmp/b.log; exit 1; }\n"
+        "bash /bootstrap/crowdsec-firewall.sh > /tmp/f.log 2>&1 || { cat /tmp/f.log; exit 1; }\n"
+        "cat /tmp/f.log\n"
+        # Nothing changed and the tables are in place: no restart.
+        "bash /bootstrap/crowdsec-firewall.sh >/dev/null 2>&1 || { echo RERUN_FAILED; exit 1; }\n"
+        "echo RESTARTS=$(grep -c 'restart crowdsec-firewall-bouncer' /tmp/systemctl.calls)\n"
+        # Set-only took: the bouncer made no chain of its own.
+        "echo \"CHAINS=$(nft list chains | sed -n 's/^\\s*chain \\(\\S*\\) {$/\\1/p' | sort"
+        " | tr '\\n' ' ')\"\n"
+        + _NETWORK
+        + "echo \"OPEN=$(reach 8081) $(reach 8080)\"\n"
+        "cscli --error decisions add --ip 198.51.100.2 --duration 10m --reason test\n"
+        "for _ in $(seq 30); do nft get element ip crowdsec crowdsec-blacklists"
+        " '{ 198.51.100.2 }' >/dev/null 2>&1 && break; sleep 2; done\n"
+        "echo \"BANNED=$(reach 8081) $(reach 8080)\"\n"
+        # Tables someone removed come back with a restart.
+        "nft delete table ip crowdsec\n"
+        "bash /bootstrap/crowdsec-firewall.sh >/dev/null 2>&1 || { echo RELOAD_FAILED; exit 1; }\n"
+        "echo \"RELOADED=$(reach 8081) $(reach 8080)\"\n",
+        docker_args=("--privileged",),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = result.stdout
+    assert "CrowdSec's bans are dropped on the input and forward hooks" in out
+    # crowdsec-bouncer.sh's start (not active), then crowdsec-firewall.sh's (new config).
+    assert "RESTARTS=2" in out, out
+    assert "CHAINS=crowdsec-forward crowdsec-input crowdsec6-forward crowdsec6-input \n" in out, out
+    assert "OPEN=200 200" in out, out
+    assert "BANNED=000 000" in out, out
+    assert "RELOADED=000 000" in out, out
 
 
 # Stand-ins for what a container cannot do (make or turn on swap) or would

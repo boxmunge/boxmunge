@@ -394,8 +394,9 @@ Pairs registered before that rule keep working; `doctor` warns about them.
 ### Published ports (opt-in)
 
 All ingress is meant to go through Caddy. Docker publishes `ports:` with its own
-firewall rules, so a published port bypasses UFW and the CrowdSec bouncer. That
-is why `compose.yml` may not contain `ports:`. When a port really must be
+firewall rules, so a published port bypasses UFW, and CrowdSec sees none of its
+traffic: only bans CrowdSec made from other traffic (Caddy's log, SSH) apply to
+it. That is why `compose.yml` may not contain `ports:`. When a port really must be
 reachable from the host (an admin tool reached over an SSH tunnel, say),
 declare it at the manifest's top level, with a reason:
 
@@ -413,7 +414,7 @@ security:
 boxmunge publishes the port in the generated overlay, bound to `127.0.0.1`
 unless `host_ip` says otherwise, and prints a `[WARNING]` naming the port and
 the reason on every deploy. A `host_ip` other than loopback makes the port
-reachable from the network with no UFW or CrowdSec protection, and the warning
+reachable from the network with no UFW rule and no CrowdSec detection, and the warning
 says so. Staging never publishes ports, so it cannot collide with production.
 
 ## Wildcard hosts and routing isolation
