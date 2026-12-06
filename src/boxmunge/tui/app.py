@@ -2,7 +2,10 @@
 
 import asyncio
 
-from textual.app import App
+from collections.abc import Iterable
+
+from textual.app import App, SystemCommand
+from textual.screen import Screen
 
 from boxmunge.paths import BoxPaths
 from boxmunge.safe_text import tui
@@ -24,6 +27,15 @@ class BoxmungeApp(App):
             self.title = f"boxmunge {version}"
         self.paths = paths or BoxPaths()
         self._refresh_timer = None
+
+    def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
+        """The command palette's commands, without Screenshot: Textual saves
+        the SVG on the machine the app runs on, which here is the box (the
+        deploy user has no Downloads folder, so it fails), never the
+        operator's machine. Delivering it there needs the CLI's help."""
+        for command in super().get_system_commands(screen):
+            if "screenshot" not in command.title.lower():
+                yield command
 
     def on_mount(self) -> None:
         self.push_screen(DashboardScreen(self.paths))
