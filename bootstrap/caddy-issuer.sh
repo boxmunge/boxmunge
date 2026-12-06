@@ -72,10 +72,13 @@ capped() {
     flag="$(mktemp)"
     "$@" &
     pid=$!
+    # The verdict is written before the TERM: once the command dies, the main
+    # shell stops the watcher, which on a busy machine may not have run again.
     # Its output goes nowhere, so a command substitution never waits on it,
     # and it closes the lock's descriptor, so its sleep never holds the lock.
     ( eval "exec ${CADDY_ISSUER_LOCK_FD}>&-"
-      sleep "${DOCKER_TIMEOUT}" && kill -TERM "${pid}" 2>/dev/null && echo x > "${flag}" ) \
+      sleep "${DOCKER_TIMEOUT}" && kill -0 "${pid}" 2>/dev/null \
+          && echo x > "${flag}" && kill -TERM "${pid}" 2>/dev/null ) \
         >/dev/null 2>&1 &
     watcher=$!
     wait "${pid}" || rc=$?
