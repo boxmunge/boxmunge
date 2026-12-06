@@ -106,7 +106,9 @@
    "verify": "'sudo boxmunge-server health' shows overlay-regen ok; for a project it names, run the redeploy it gives.",
    "files": [],
    "superseded_by": null,
-   "refs": []
+   "refs": [
+    "#343"
+   ]
   }
  ]
 }
