@@ -60,7 +60,7 @@
    "verify": "'systemctl list-timers \"boxmunge-*\"' lists every boxmunge timer with a next run, and 'systemctl --failed' names no boxmunge unit.",
    "files": [],
    "superseded_by": null,
-   "refs": []
+   "refs": ["#341"]
   },
   {
    "id": "0.12.1-busy-projects-reported",
@@ -72,7 +72,7 @@
    "verify": "The upgrade's output ends without a 'were busy with another operation' WARNING, or each project it names has been redeployed since.",
    "files": [],
    "superseded_by": null,
-   "refs": []
+   "refs": ["#341"]
   }
  ]
 }
