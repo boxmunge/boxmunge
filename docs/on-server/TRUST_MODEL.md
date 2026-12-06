@@ -487,7 +487,8 @@ boxmunge hardens the VPS as part of installation:
   `crowdsec-firewall-bouncer`: every install and upgrade asks CrowdSec's local API whether the
   bouncer's key is accepted and registers a new one only if it is not (the old registration goes
   once the new key pulls), bounds the bouncer (`MemoryMax=128M`, `MemorySwapMax=0`,
-  `Restart=on-failure`) and checks it pulls CrowdSec's decisions; `health` (`crowdsec-bouncer`)
+  `Restart=always`, since it exits 0 when CrowdSec's API fails its first pull) and checks it
+  pulls CrowdSec's decisions; `health` (`crowdsec-bouncer`)
   warns when it is not active or not registered. The bans are dropped on both the input hook and the forward hook (boxmunge's nftables tables
   `crowdsec` and `crowdsec6`; the bouncer only fills their sets), so they also cover the ports
   Docker publishes, Caddy's 80 and 443, which Docker forwards to the container rather than

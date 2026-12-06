@@ -202,9 +202,16 @@ def test_bouncer_and_crowdsec_bounds_leave_no_swap_allowance() -> None:
     service = _unit(BOUNCER, "\"${DROPIN}.tmp\" <<'UNIT'", "UNIT")
     assert service["MemoryMax"] == "128M"
     assert service["MemorySwapMax"] == "0"
-    assert service["Restart"] == "on-failure"
     assert "DROPIN=/etc/systemd/system/${UNIT}.service.d/boxmunge-limits.conf" in BOUNCER
     assert _unit(ACQUIS, "\"${DROPIN}.tmp\" <<UNIT", "UNIT")["MemorySwapMax"] == "0"
+
+
+def test_bouncer_restarts_even_when_it_exits_zero() -> None:
+    """The bouncer exits 0 when its first pull fails (CrowdSec reloading), and
+    Debian's unit sets no Restart=: on-failure would leave it down for good."""
+    service = _unit(BOUNCER, "\"${DROPIN}.tmp\" <<'UNIT'", "UNIT")
+    assert service["Restart"] == "always"
+    assert service["RestartSec"] == "5s"
 
 
 def test_bouncer_key_is_checked_against_the_local_api_not_cscli_json() -> None:
