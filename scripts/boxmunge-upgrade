@@ -160,7 +160,7 @@ applied_alert() {
     local version="$1" mode="$2" class="$3" title how=""
     case "$class" in
         security) title="boxmunge security update applied" ;;
-        breakfix) title="boxmunge break-fix update applied" ;;
+        breakfix) title="boxmunge update applied" ;;
         feature)  title="boxmunge feature update applied" ;;
         "")       title="boxmunge upgrade applied" ;;
     esac
