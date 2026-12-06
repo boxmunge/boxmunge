@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,7 +20,7 @@ from boxmunge.commands.stage_cmd import run_stage
 from boxmunge.commands.unstage_cmd import run_unstage
 from boxmunge.staged_release import manual_teardown, slot_dir
 from tests.bundle_helpers import manifest_text, place_bundle
-from tests.stage_helpers import V3, prod_and_stage
+from tests.stage_helpers import V3, nest_slot, prod_and_stage
 
 SLOT = "/myapp/.releases/staged"
 # A smoke runs after every start; staging's fails, and that failure fetches
@@ -114,3 +115,31 @@ def test_every_staging_invocation_names_the_slot(paths, fake_containers) -> None
     slot = slot_dir(paths, "myapp")
     _staging_configs_name_their_release(configs, slot, paths.project_dir("myapp"))
     assert f"--project-directory {slot}/release " in manual_teardown(paths, "myapp")
+
+
+def test_a_nested_git_slot_runs_from_its_release(paths, fake_containers) -> None:
+    """A git slot of a nested target links compose.yml to the clone's
+    deploy/uat/compose.yml: staging still runs with the release as its
+    project directory, so ./ in that file is the release (as ./ in
+    production's is the project directory), never deploy/uat/."""
+    prod_and_stage(paths)
+    nest_slot(paths)
+    fake_containers.run("myapp-staging", "web", "sha256:2")
+    calls: list[tuple[list[str], str]] = []
+
+    def run(cmd, cwd=None, **kw):
+        calls.append((list(cmd), str(cwd or "")))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    seams = [patch.object(mod, "_run", run) for name, mod in list(sys.modules.items())
+             if name.startswith("boxmunge") and getattr(mod, "_run", None) is docker_run.run]
+    with ExitStack() as stack:
+        for seam in [*seams, patch("boxmunge.commands.unstage_cmd.caddy_reload")]:
+            stack.enter_context(seam)
+        assert run_unstage("myapp", paths) == 0
+    staging = [cmd for cmd, cwd in calls if _staging(cmd, cwd)]
+    assert staging
+    for cmd in staging:
+        assert cmd[cmd.index("--project-directory") + 1].endswith(SLOT + "/release"), cmd
+        files = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-f"]
+        assert files and all(SLOT in f and "deploy/uat" not in f for f in files), cmd

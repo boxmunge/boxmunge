@@ -18,7 +18,7 @@ import pytest
 from boxmunge.commands.smoke_result import SmokeResult
 from tests.bundle_helpers import manifest_text, place_bundle
 from tests.read_census_spy import Seen, reads
-from tests.stage_helpers import V3, prod_and_stage, staging_docker_off
+from tests.stage_helpers import V3, nest_slot, prod_and_stage, staging_docker_off
 
 SMOKE = "    port: 8080\n    smoke: boxmunge-scripts/{}\n"
 PROD = {"manifest.yml": manifest_text(backup="postgres").replace(
@@ -41,8 +41,10 @@ class Box:
     ran: list[str] = field(default_factory=list)
 
 
-@pytest.fixture
-def box(paths, fake_containers, monkeypatch):
+@pytest.fixture(params=["bundle-slot", "nested-git-slot"])
+def box(request, paths, fake_containers, monkeypatch):
+    """The nested-git-slot box's staged manifest and compose file are links
+    to its clone's deploy/uat/ (stage_helpers.nest_slot)."""
     the_box = Box(paths)
 
     def smoke_one(container, script, service, periodic=False):
@@ -52,6 +54,8 @@ def box(paths, fake_containers, monkeypatch):
     monkeypatch.setattr("boxmunge.commands.check._smoke_one", smoke_one)
     fake_containers.run("myapp", "web", "sha256:1")
     prod_and_stage(paths, prod_files=PROD, staged_files=POISON)
+    if request.param == "nested-git-slot":
+        nest_slot(paths)
     paths.backup_key.parent.mkdir(parents=True, exist_ok=True)
     paths.backup_key.write_text("key")
     from tests.host_config_helpers import write_host_config

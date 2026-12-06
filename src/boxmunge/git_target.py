@@ -35,6 +35,9 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 DEFAULT_MANIFEST = "manifest.yml"
+# The project dir's links to the target's files (`<p>/<name>`), and a
+# staged release's (`release/<name>`).
+LINKED_FILES = (DEFAULT_MANIFEST, "compose.yml")
 STATE_KEY = "git_manifest"
 MAX_PATH_BYTES = 255
 MAX_COMPONENTS = 8

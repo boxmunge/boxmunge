@@ -8,10 +8,11 @@ import os
 import pytest
 
 from boxmunge.git_slot import SUBMODULE_WARN, GitRefError, checkout_detached, materialise
-from tests.git_helpers import commit, git, origin_with
 from boxmunge.git_target import GitTarget
+from tests.git_helpers import commit, git, origin_with
 
 T = GitTarget()
+UAT = GitTarget("deploy/uat/manifest.yml")
 
 
 @pytest.fixture
@@ -85,6 +86,35 @@ def test_project_entries_copied_and_links_made_relative(project, tmp_path) -> No
     assert (release / "boxmunge-scripts" / "smoke.sh").read_text() == "true\n"
     for state in ("secrets.env", "data", "data-staging"):                # box state stays
         assert not os.path.lexists(release / state)
+
+
+def _nested(pdir, work) -> str:
+    return _push(pdir, work, {"deploy/uat/manifest.yml": "project: myapp-uat\n",
+                              "deploy/uat/compose.yml": "services: {uat: {}}\n"}, "nested")
+
+
+def test_a_nested_targets_slot_links_to_its_directorys_files(project, tmp_path) -> None:
+    """The slot's links come from the recorded target, not from production's,
+    which may name another file (here the top-level one)."""
+    pdir, work = project
+    release = _release(tmp_path)
+    materialise(pdir, _nested(pdir, work), release, target=UAT)
+    assert os.readlink(release / "manifest.yml") == "repo/deploy/uat/manifest.yml"
+    assert os.readlink(release / "compose.yml") == "repo/deploy/uat/compose.yml"
+    assert (release / "compose.yml").read_text() == "services: {uat: {}}\n"
+    assert (release / ".env").read_text() == "X=1\n"     # other entries as before
+
+
+def test_the_slot_never_takes_productions_frozen_copies(project, tmp_path) -> None:
+    pdir, work = project
+    sha = _nested(pdir, work)
+    for name in ("manifest.yml", "compose.yml"):
+        (pdir / name).unlink()
+        (pdir / name).write_text("services: {frozen: {}}\n")
+    release = _release(tmp_path)
+    materialise(pdir, sha, release, target=UAT)
+    for name in ("manifest.yml", "compose.yml"):
+        assert os.readlink(release / name) == f"repo/deploy/uat/{name}"
 
 
 def test_the_staged_commits_scripts_are_installed_beside_its_clone(project, tmp_path) -> None:

@@ -369,6 +369,18 @@ copies `repo/<dir>/boxmunge-scripts` reached one component at a time without fol
 (`fs_walk.descend`), and `compose_own_files.target_entries` puts the target's manifest,
 `compose.yml` and `boxmunge-scripts/` among the entries no container may mount read-write.
 
+For a nested target, a staged git release's `manifest.yml` and `compose.yml` are relative links to
+the target's files in the slot's clone (`repo/deploy/uat/compose.yml`), made from the recorded
+target by `git_slot.materialise`, not copied from production. For the default target the slot takes
+production's entries as it always has. `release._staged_compose` reads the file a slot's
+`repo/compose.yml` or `repo/<dir>/compose.yml` link names in the clone, without following a link
+at any component. `git_layout` checks a nested target's links against the recorded target exactly; the
+default target keeps the "any link into `repo/`" test (`links_into_repo`, which the stash also
+uses). Check and the upgrade report use `layout_problem`, doctor uses `unlinked_projects`, and the
+upgrade's alert uses `alert_unlinked`; all three take their advice from the same check
+(`relink_advice` for a wrong link, `checkout_advice` for a nested target's file gone from the
+checkout), each with the exact commands.
+
 **Adding a reader.** Use a helper, add a row to `READERS` in `tests/test_root_state_reads.py` (its
 link, FIFO and dangling-link tests then run on your reader), and add a row above.
 `tests/test_root_reader_inventory.py` fails until all three are done. It also counts the reads

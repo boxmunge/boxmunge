@@ -23,7 +23,7 @@ from boxmunge.commands.upgrade_steps import (
     _links_into_repository, _migrated, _project_dirs, _unreadable_release_files,
     compose_refusal, exclusion, install_exclusion_text, require_manifest,
 )
-from boxmunge.git_layout import relink_advice, repo_ownership_advice, unlinked_files
+from boxmunge.git_layout import layout_problem, repo_ownership_advice
 from boxmunge.lifecycle import is_blocked
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION, load_manifest_as_written
 from boxmunge.pause import render_maintenance_caddy_config
@@ -126,9 +126,9 @@ def _project_lines(paths: BoxPaths, project_dir: Path) -> list[DryRunLine]:
         return [*lines, left]
     manifest = load_manifest_as_written(require_manifest(project_dir))
     migrated = _migrated(project_dir, manifest)
-    unlinked = unlinked_files(project_dir, manifest)
-    if unlinked:
-        lines.append(DryRunLine(name, WARNING, f"WARNING {relink_advice(project_dir, unlinked)}"))
+    problem = layout_problem(paths, project_dir, manifest)
+    if problem:
+        lines.append(DryRunLine(name, WARNING, f"WARNING {problem}"))
     if migrated is not None:
         written = manifest.get("schema_version")
         if _links_into_repository(project_dir):
