@@ -343,6 +343,7 @@ grandfather_digests() {
         3) note_incomplete "Docker Hub did not confirm the digest Caddy runs (see the WARNING" \
                "above), so Caddy starts on the release floor digest instead; the nightly" \
                "container-update moves it on from there as for any approved digest." ;;
+        4) note_incomplete "a busy project's digests are not yet recorded (see the WARNING above); it runs on unchanged and the next run retries." ;;
         *) note_incomplete "the running digests were not all recorded as approved (see above);" \
                "every container keeps running, and tonight's container-update identifies them." \
                "To record them now, once the cause is fixed: sudo ${GRANDFATHER}" ;;

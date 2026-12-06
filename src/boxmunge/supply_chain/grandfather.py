@@ -46,10 +46,13 @@ moved it, then the upgrade again): it was never an operator's or a
 deploy's decision. Any other entry is never touched; one that disagrees
 with what runs is reported as a warning. A target with nothing to add or
 refresh is not written, and one with no running registry container takes
-no ledger lock. A project's ledger is changed under its project lock (taken
-without waiting) and then the ledger lock, the order every ledger writer
-keeps; Caddy has no project lock. A target that cannot be read or locked
-fails alone: the others are still recorded, and GrandfatherFailed names
+no ledger lock. A project's ledger is changed under its project lock and
+then the ledger lock, the order every ledger writer keeps; Caddy has no
+project lock. A held project lock is waited for, up to the upgrade apply's
+budget in all (upgrade_exclusions.BUSY_WAIT_SECONDS); a project still busy
+after it is no failure: it is listed in `Grandfathered.busy`, runs on
+unchanged, and is recorded by tonight's container-update, a redeploy or the
+next run. A target that cannot be read or locked otherwise fails alone: the others are still recorded, and GrandfatherFailed names
 each failure after all have run.
 """
 from __future__ import annotations
@@ -61,7 +64,7 @@ from typing import TYPE_CHECKING
 from boxmunge import docker_containers
 from boxmunge.compose_images import is_platform_image
 from boxmunge.docker_run import DockerError
-from boxmunge.fileutil import LockError, project_lock
+from boxmunge.fileutil import LockError, LockWaitTimeout
 from boxmunge.paths import InvalidProjectName
 from boxmunge.project_inventory import project_dir_names
 from boxmunge.state import StateError
@@ -72,6 +75,7 @@ from boxmunge.supply_chain.ledger import (
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import probe_digest
 from boxmunge.supply_chain.timestamps import utc_aware
+from boxmunge.upgrade_exclusions import _WaitBudget
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -99,6 +103,9 @@ class TargetResult:
 @dataclass
 class Grandfathered:
     targets: dict[str, TargetResult] = field(default_factory=dict)
+    # project -> its lock holder's description, for projects whose lock stayed
+    # held through the wait: not recorded, not a failure.
+    busy: dict[str, str] = field(default_factory=dict)
 
     @property
     def changed(self) -> list[str]:
@@ -140,9 +147,12 @@ def grandfather(paths: BoxPaths, now: datetime) -> Grandfathered:
     utc_aware(now, "now")
     result = Grandfathered()
     failures: dict[str, str] = {}
+    budget = _WaitBudget()
     for target in [CADDY, *project_dir_names(paths)]:
         try:
-            result.targets[target] = _target(paths, target, now)
+            result.targets[target] = _target(paths, target, now, budget)
+        except LockWaitTimeout as e:
+            result.busy[target] = str(e)
         except (DockerError, StateError, LockError, InvalidProjectName, OSError) as e:
             failures[target] = str(e)
     if failures:
@@ -150,10 +160,10 @@ def grandfather(paths: BoxPaths, now: datetime) -> Grandfathered:
     return result
 
 
-def _target(paths: BoxPaths, target: str, now: datetime) -> TargetResult:
+def _target(paths: BoxPaths, target: str, now: datetime, budget: _WaitBudget) -> TargetResult:
     if target == CADDY:
         return _record(paths, target, now)
-    with project_lock(target, paths):
+    with budget.lock(target, paths):
         return _record(paths, target, now)
 
 
