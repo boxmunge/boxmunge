@@ -6,15 +6,63 @@ The client works with boxmunge-server 0.10.0 or newer; a feature that needs a
 newer server says which, and the client refuses it on an older server before
 anything is sent.
 
-## Unreleased
+## 0.4.0
+
+Console:
 
 - `remote console` runs with a terminal (`ssh -t`), so the server's console
   draws at your terminal's size and takes keys and the mouse. Before, it ran
   without one: the display was the wrong size and quitting left your terminal
   broken (no echo, mouse movements typed as characters). It also resets your
-  terminal's mouse, paste and cursor modes after the console ends,
-  however it ends. With no terminal on stdin and stdout it is refused before
-  anything is sent.
+  terminal's mouse, paste and cursor modes after the console ends, however
+  it ends. With no terminal on stdin and stdout it is refused before
+  anything is sent. Works with any server.
+
+Server setup:
+
+- `server-setup` shows the server's version-check explanation (what the box
+  sends to boxmunge.dev, what is kept, what declining costs) before "Are you
+  sure?", and says whether the check is on or off.
+- `server-setup --no-version-check` installs with the version check turned
+  off: the box never contacts the version-check service and installs no
+  release automatically. Needs boxmunge-server 0.12.1 or newer. The flag is
+  passed to the installer; if the release being installed predates it, the
+  client says so and names the two ways forward (`--release vX.Y.Z` of a
+  release that has it, or install without the flag and set
+  `version_check.enabled: false` in `boxmunge.yml` as root).
+- With an IP target and `--hostname`, the verified host key is recorded for
+  the hostname as well as the IP, on the new ssh port, and the names recorded
+  are listed.
+
+SSH and host keys:
+
+- ssh and scp now use `StrictHostKeyChecking=yes` instead of `accept-new`. A
+  server's host key must already be in `known_hosts` (`server-setup` records
+  it); an unknown or changed key fails the connection with nothing sent. If
+  you never ran `server-setup` from this machine, record the key once with
+  `ssh -o StrictHostKeyChecking=ask -p PORT USER@SERVER true` after checking
+  its fingerprint.
+- A host key failure during the handshake now explains how to verify and
+  record the key, and how to remove a stale entry.
+- ssh and scp put `--` before the destination, so a server name cannot be
+  read as an option. `remote` refuses a command name that starts with `-`.
+
+Project files:
+
+- `init` checks every file it would create before writing any, and refuses
+  when a nested destination's directory is a symlink or not a directory. It
+  never writes through a symlink, replaces an existing `.boxmunge` instead of
+  writing into it, refuses a `.boxmunge` that is a symlink or a directory,
+  and says "Kept existing FILE" for files it leaves alone.
+- Config discovery refuses a `.boxmunge` that another user owns or anyone can
+  write, or a link that does not lead to a regular file, and names the fix
+  (`chown` or `chmod o-w`). It stops at the first directory you do not own,
+  and prints the path to stderr when it uses a `.boxmunge` from a parent
+  directory. The "no .boxmunge found" message says where the search stopped.
+
+Dependencies:
+
+- The locked runtime dependencies are re-locked (`pyyaml` 6.0.4).
 
 ## 0.3.0
 
