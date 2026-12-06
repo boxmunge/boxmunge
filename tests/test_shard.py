@@ -77,7 +77,7 @@ def _tier(job: str) -> tuple[list[str], int]:
     else:
         args = words[words.index("pytest") + 1:]
     keep = [a for a in args if a not in ("-q", "-p", "no:cacheprovider")
-            and not a.startswith("--durations")]
+            and not a.startswith(("--durations", "--junitxml"))]
     return keep, shards
 
 
@@ -95,7 +95,7 @@ def _selected(tier: str, *args: str) -> list[str]:
 
 def test_the_tiers_are_read_as_ci_runs_them() -> None:
     assert _tier("integration") == (
-        ["tests/", "--ignore=tests/vm", "-m", "integration and not userns_dind"], 3)
+        ["tests/", "--ignore=tests/vm", "-m", "integration and not userns_dind"], 6)
     assert _tier("userns-dind") == (["tests/integration/userns", "-m", "userns_dind"], 3)
 
 
@@ -128,5 +128,6 @@ def test_a_sharded_ci_job_runs_every_shard(job: str) -> None:
     assert m, f"{job} does not pass --shard K/N"
     n = int(m.group(1))
     assert spec["strategy"]["matrix"]["shard"] == list(range(1, n + 1))
-    assert spec["strategy"]["fail-fast"] is False
+    # Only a pull request stops at its first failing shard; main runs them all.
+    assert spec["strategy"]["fail-fast"] == "${{ github.event_name == 'pull_request' }}"
     assert f"{{{{ matrix.shard }}}}/{n})" in spec["name"]

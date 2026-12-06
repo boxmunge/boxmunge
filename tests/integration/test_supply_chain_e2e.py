@@ -39,6 +39,7 @@ from boxmunge.supply_chain.decide import updates_target
 from boxmunge.supply_chain.decisions import read_decisions
 from boxmunge.supply_chain.gate import StepKind
 from boxmunge.supply_chain.ledger import read_ledger
+from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import probe_digest
 from tests.api.fakes import make_invoker, read_audit
 from tests.integration import image_identity_cases as ic
@@ -54,25 +55,35 @@ _SUPERVISOR = Principal.operator(SUPERVISOR_VIA)   # sudo boxmunge-server
 
 
 def _docker(*args: str) -> str:
-    return subprocess.run(["docker", *args], check=True, capture_output=True, text=True,
-                          timeout=300).stdout.strip()
+    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, f"docker {' '.join(args)}: {result.stderr.strip()}"
+    return result.stdout.strip()
 
 
 def _push(tmp_path: Path, ref: str, path: str, text: str) -> str:
     """Push an image holding `path` with `text` as `ref`; returns its digest.
     The box's local store is left as it was: `ref` names what it named
     before, or nothing. (On the containerd store a deployed image's tag is
-    its only name, so losing it would lose `<repository>@<digest>` too.)"""
-    before = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", ref],
-                            capture_output=True, text=True, timeout=60)
-    d = tmp_path / f"img-{uuid.uuid4().hex[:8]}"
-    d.mkdir()
-    (d / "Dockerfile").write_text(f"FROM {nc.BUSYBOX}\nRUN echo {text} > {path}\n")
-    _docker("build", "-q", "--provenance=false", "--sbom=false", "-t", ref, str(d))
-    _docker("push", "-q", ref)
-    _docker("image", "rm", ref)
-    if before.returncode == 0:
-        _docker("tag", before.stdout.strip(), ref)
+    its only name, so losing it would lose `<repository>@<digest>` too.)
+    The image `ref` named is held by a second name meanwhile: nameless, the
+    containerd store may collect it before it is tagged back."""
+    had = subprocess.run(["docker", "image", "inspect", ref], capture_output=True,
+                         timeout=60).returncode == 0
+    keep = f"{parse_image_ref(ref).repository}:keep-{uuid.uuid4().hex[:8]}"
+    if had:
+        _docker("tag", ref, keep)
+    try:
+        d = tmp_path / f"img-{uuid.uuid4().hex[:8]}"
+        d.mkdir()
+        (d / "Dockerfile").write_text(f"FROM {nc.BUSYBOX}\nRUN echo {text} > {path}\n")
+        _docker("build", "-q", "--provenance=false", "--sbom=false", "-t", ref, str(d))
+        _docker("push", "-q", ref)
+        _docker("image", "rm", ref)
+        if had:
+            _docker("tag", keep, ref)
+    finally:
+        if had:
+            subprocess.run(["docker", "image", "rm", keep], capture_output=True, timeout=60)
     return probe_digest(ref)
 
 

@@ -43,6 +43,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements*.txt
       - name: Install pinned dependencies
         run: |
           pip install --require-hashes -r requirements.txt
@@ -123,18 +125,29 @@ jobs:
   integration:
     # Split into shards of whole test files that run in parallel, one runner
     # (and one Docker daemon) each; tests/shard.py balances them by measured
-    # time. Every shard's job is `integration` to ci-ok.
+    # time (six shards: the slowest lands near the unit job). Every shard's
+    # job is `integration` to ci-ok.
     # The heavy Docker jobs always run and report (see arm64). On a pull
     # request they skip their work only for a change made solely of files no
     # test of theirs reads: the client, the version-check service,
     # contributor docs. Any other path runs them, including one added later
     # and never listed here. A push to main always runs them.
-    name: integration (${{ matrix.shard }}/3)
+    name: integration (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
+    env:
+      # 'true' when the repository has Docker Hub credentials (a fork's pull
+      # request gets no secrets): pulls then count against that account, not
+      # the runner's shared address. Without them the login step skips.
+      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     strategy:
-      fail-fast: false
+      # A pull request's first failing shard cancels the rest of this matrix,
+      # so the run ends (and `gh run view --log-failed` works) minutes sooner;
+      # a push to main runs every shard. Infrastructure failures are retried
+      # inside the test step (scripts/ci-infra-retry.py), never failing it, so
+      # they cancel nothing.
+      fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
-        shard: [1, 2, 3]  # every K of --shard K/3 below
+        shard: [1, 2, 3, 4, 5, 6]  # every K of --shard K/6 below
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -162,9 +175,20 @@ jobs:
         if: steps.scope.outputs.relevant == 'true'
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Log in to Docker Hub
+        if: steps.scope.outputs.relevant == 'true' && env.DOCKERHUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Install age
         if: steps.scope.outputs.relevant == 'true'
-        run: sudo apt-get update && sudo apt-get install -y age
+        # apt retries a failed mirror download itself.
+        run: >-
+          sudo apt-get -o Acquire::Retries=3 update &&
+          sudo apt-get -o Acquire::Retries=3 install -y age
       - name: Install the boxes' cosign (bootstrap/cosign.sh)
         # tests/integration/test_verify_live.py runs the box's pinned cosign
         # at /usr/local/bin/cosign, installed as install.sh installs it.
@@ -183,10 +207,21 @@ jobs:
         env:
           # Turn "prerequisite missing" into a failure instead of a silent skip.
           BOXMUNGE_REQUIRE_INTEGRATION: '1'
-        # Selects every test marked `integration`, wherever it lives.
+        # Selects every test marked `integration`, wherever it lives. Run once
+        # more only on an infrastructure failure; the job summary lists each
+        # failed test and says why (scripts/ci-infra-retry.py).
         run: >-
+          python scripts/ci-infra-retry.py reports/junit.xml --
           python -m pytest tests/ --ignore=tests/vm -m "integration and not userns_dind" -q
-          --shard ${{ matrix.shard }}/3 --durations=15
+          --shard ${{ matrix.shard }}/6 --durations=15 --junitxml=reports/junit.xml
+      - name: Upload the test report
+        # As soon as this shard ends, whether it passed or failed.
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-${{ matrix.shard }}
+          path: reports/
+          retention-days: 7
 
   arm64:
     # boxmunge supports arm64 hosts. Builds the system image natively on
@@ -199,6 +234,11 @@ jobs:
     # workflow `paths:` filter or job `if:`, which would leave the check
     # waiting forever on every other PR.
     runs-on: ubuntu-24.04-arm
+    env:
+      # 'true' when the repository has Docker Hub credentials (a fork's pull
+      # request gets no secrets): pulls then count against that account, not
+      # the runner's shared address. Without them the login step skips.
+      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -213,6 +253,12 @@ jobs:
         run: >-
           bash scripts/ci-scope.sh "$BASE" system/ install.sh bootstrap/ scripts/
           .github/workflows/ tests/fixtures/age-v1.2.1/
+      - name: Log in to Docker Hub
+        if: steps.scope.outputs.relevant == 'true' && env.DOCKERHUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Build the system image
         if: steps.scope.outputs.relevant == 'true'
         run: docker build -t boxmunge-system:ci system/
@@ -254,17 +300,30 @@ jobs:
     # skipped by the same scope rule.
     name: userns-dind (${{ matrix.daemon.label }}, ${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
+    env:
+      # 'true' when the repository has Docker Hub credentials (a fork's pull
+      # request gets no secrets): pulls then count against that account, not
+      # the runner's shared address. Without them the login step skips.
+      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     strategy:
-      fail-fast: false
+      # A pull request's first failing shard cancels the rest of this matrix,
+      # so the run ends (and `gh run view --log-failed` works) minutes sooner;
+      # a push to main runs every shard. Infrastructure failures are retried
+      # inside the test step (scripts/ci-infra-retry.py), never failing it, so
+      # they cancel nothing.
+      fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
         daemon:
           - label: docker 29, containerd store
+            slug: docker29-containerd
             image: docker:29.9.0-dind@sha256:0b6d18a4a222e71c88be6034926b4f6cde2fc33c2218643d03ccfddc65995470
             prior_store: containerd
           - label: docker 29, overlay2
+            slug: docker29-overlay2
             image: docker:29.9.0-dind@sha256:0b6d18a4a222e71c88be6034926b4f6cde2fc33c2218643d03ccfddc65995470
             prior_store: overlay2
           - label: docker 28, overlay2
+            slug: docker28-overlay2
             image: docker:28.5.2-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
             prior_store: overlay2
         shard: [1, 2, 3]  # every K of --shard K/3 below
@@ -290,14 +349,32 @@ jobs:
           bash scripts/ci-scope.sh --outside "$BASE" cli/ services/version-check/ \
             docs/DEVELOPMENT.md docs/PLUGIN_API.md README.md CONTRIBUTING.md \
             CODE_OF_CONDUCT.md SECURITY.md INSTALL.md
+      - name: Log in to Docker Hub (run-in-dind.sh hands the login to the dind daemon's client)
+        if: steps.scope.outputs.relevant == 'true' && env.DOCKERHUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Remapped-daemon tests (privileged dind)
         if: steps.scope.outputs.relevant == 'true'
+        # Run once more only on an infrastructure failure, as integration's.
         run: >-
+          mkdir -p "$HOME/.docker" &&
+          python3 scripts/ci-infra-retry.py reports/junit.xml --
           docker run --rm --privileged
           -e BOXMUNGE_DIND_PRIOR_STORE=${{ matrix.daemon.prior_store }}
-          -v "$PWD:/src:ro" --entrypoint sh "${{ matrix.daemon.image }}"
+          -v "$PWD:/src:ro" -v "$PWD/reports:/reports" -v "$HOME/.docker:/run/host-docker:ro"
+          --entrypoint sh "${{ matrix.daemon.image }}"
           /src/tests/integration/userns/run-in-dind.sh
           tests/integration/userns --shard ${{ matrix.shard }}/3 --durations=15
+          --junitxml=/reports/junit.xml
+      - name: Upload the test report
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: userns-dind-${{ matrix.daemon.slug }}-${{ matrix.shard }}
+          path: reports/
+          retention-days: 7
 
   dco:
     if: github.event_name == 'pull_request'

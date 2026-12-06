@@ -11,6 +11,15 @@ set -eu
 # Alpine packages are not version-pinned, as the integration job's apt
 # packages are not: Alpine offers no practical hash pinning.
 apk add -q python3 py3-pip bash age attr acl e2fsprogs-extra libcap-setcap shadow shadow-subids >/dev/null
+# Docker Hub credentials, when CI logged in (ci.yml mounts the runner's
+# ~/.docker here): root's pulls then count against that account, not the
+# runner's shared address. Only the stored logins: a credential helper the
+# runner names does not exist in here.
+if [ -f /run/host-docker/config.json ]; then
+    mkdir -p /root/.docker
+    python3 -c 'import json, sys; auths = json.load(open(sys.argv[1])).get("auths", {})
+json.dump({"auths": auths}, open("/root/.docker/config.json", "w"))' /run/host-docker/config.json
+fi
 cp -a /src /work
 cd /work
 python3 -m venv /venv
