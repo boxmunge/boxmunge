@@ -318,7 +318,9 @@ What each autofix alert means, and the one step for it:
 
 ### New project from git
 
-1. `add-git-project <name> <repo-url> [--ref REF]` -- register the project
+1. `add-git-project <name> <repo-url> [--ref REF] [--manifest PATH]` -- register the project
+   (`--manifest deploy/uat/manifest.yml` for a manifest in a subdirectory; its compose.yml's
+   relative paths start from the project directory: `./repo/deploy/uat/conf`)
 2. `secrets set <project> KEY=value` -- set required secrets, and any configuration this box needs
    (a git project has no bundle to carry `project.env`; see `agent-help conventions`)
 3. `prod-deploy <project>` -- the first release goes straight to production. Staging is checked

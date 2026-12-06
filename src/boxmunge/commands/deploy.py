@@ -170,9 +170,8 @@ def _deploy_repo(
     full SHA, and deploy exactly that commit (commands/git_deploy.py)."""
     from boxmunge.commands.git_deploy import GitDeploy, deploy_git_locked
     from boxmunge.git_slot import GitRefError, fetch, resolve_ref
-    from boxmunge.git_target import (
-        manifest_at, project_env_note, recorded_target, require_target_files,
-    )
+    from boxmunge.compose_path_hints import print_commit_notices
+    from boxmunge.git_target import manifest_at, recorded_target, require_target_files
     from boxmunge.state import StateError
     repo_dir = paths.project_dir(project_name) / "repo"
     try:
@@ -182,9 +181,7 @@ def _deploy_repo(
         fetch(repo_dir)
         sha = resolve_ref(repo_dir, wanted)
         require_target_files(repo_dir, sha, git_target, wanted)
-        note = project_env_note(repo_dir, sha, git_target)
-        if note:
-            print(f"  {note}")
+        print_commit_notices(repo_dir.parent, sha, git_target)
         target = manifest_at(repo_dir, sha, git_target)
     except (ManifestError, GitRefError, StateError) as e:
         print(f"ERROR: {e}", file=sys.stderr)

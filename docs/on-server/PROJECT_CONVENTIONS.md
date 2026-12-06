@@ -734,7 +734,9 @@ repository (`add-git-project` notes one it finds). Configuration that belongs wi
 `compose.yml` (`environment:`), committed with it. Values this box sets for the project are set from
 the deploy shell with `secrets set <project> KEY=value`: `secrets.env` reaches every service the
 manifest declares exactly as `project.env` does, and wins over it. A `project.env` a **supervisor**
-places in a git project's directory is read too.
+places in a git project's directory is read too. For a project registered with `--manifest`
+(OPERATIONS.md, "A manifest in a subdirectory"), a `project.env` committed beside its manifest is
+not read either: registration notes it.
 
 The manifest has no key that names other env files: an `env_files:` list (in manifests written
 before 0.12) is ignored, and `validate` warns about it.

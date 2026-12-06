@@ -32,7 +32,7 @@ from boxmunge.manifest import (
     ManifestError, at_current_schema, load_manifest_as_written, validate_manifest,
 )
 from boxmunge.commit_scripts import SCRIPTS, links_refusal, script_links, target_dir_problem
-from boxmunge.git_target import recorded_target
+from boxmunge.git_target import LINKED_FILES, links_to_target, recorded_target
 from boxmunge.state import StateError
 from boxmunge.security_overlay import services_with_off_profile
 from boxmunge.user_entries import USER_ENTRIES
@@ -134,6 +134,10 @@ def validate_release_tree(
     Raises IntakeError (exit 1, or 3 for a compose hardening rejection).
     Warnings are printed; nothing on disk is changed.
     """
+    target = _target(paths, project_name)
+    links = target_links_problem(tree, target, project_name)
+    if links:
+        raise IntakeError(links)
     manifest_path = tree / "manifest.yml"
     if not manifest_path.exists():
         raise IntakeError("Release is missing manifest.yml")
@@ -170,10 +174,6 @@ def validate_release_tree(
     # A start of an installed release (lenient) is not refused for a script
     # it was deployed without: its smoke check says so instead.
     if not lenient_values:
-        try:
-            target = recorded_target(paths, project_name)
-        except StateError as e:
-            raise IntakeError(str(e)) from e
         problems = scripts_problems(tree, manifest, target)
         if problems:
             raise IntakeError("\n".join(problems))
@@ -187,6 +187,33 @@ def validate_release_tree(
         raise IntakeError(str(e), exit_code=EXIT_COMPOSE_REJECTED,
                           standing=isinstance(e, StandingRefusal)) from e
     return manifest
+
+
+def _target(paths: BoxPaths, project_name: str) -> GitTarget:
+    try:
+        return recorded_target(paths, project_name)
+    except StateError as e:
+        raise IntakeError(str(e)) from e
+
+
+def target_links_problem(tree: Path, target: GitTarget, project_name: str) -> str | None:
+    """Why a git release's manifest.yml and compose.yml (`tree` is the
+    project directory or a staged release) are not links to the files of a
+    nested target (git_target.links_to_target), or None. The default
+    target keeps any link into repo/, and a regular file, as always."""
+    if target.is_default or not (tree / "repo").is_dir():
+        return None
+    wrong = [n for n in LINKED_FILES if not links_to_target(tree, n, target)]
+    if not wrong:
+        return None
+    one = len(wrong) == 1
+    return (f"{' and '.join(f'{tree}/{n}' for n in wrong)} {'is' if one else 'are'} not "
+            f"{'a link' if one else 'links'} to the file of the same name in "
+            f"repo/{target.dir}/, the directory of {project_name}'s manifest recorded at "
+            f"registration ({target.manifest}); nothing is read through "
+            f"{'it' if one else 'them'}. For production, `check {project_name}` gives the "
+            f"commands that re-link it; a staged release is made again by "
+            f"`stage {project_name}`")
 
 
 def _backup_service(manifest: dict[str, Any]) -> str | None:

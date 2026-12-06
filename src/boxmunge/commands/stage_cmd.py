@@ -26,9 +26,10 @@ from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.dns_preflight import release_ready
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError, discard_dir, durable_rename_dir, project_lock
+from boxmunge.compose_path_hints import print_commit_notices
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.git_slot import GitRefError, fetch, materialise, resolve_ref
-from boxmunge.git_target import project_env_note, recorded_target, require_target_files
+from boxmunge.git_target import recorded_target, require_target_files
 from boxmunge.identity import register_project_identity
 from boxmunge.intake import (
     IntakeError, check_installable, extract_candidate, incoming_workspace,
@@ -184,9 +185,7 @@ def _intake_git(project: str, paths: BoxPaths, ref: str | None,
         fetch(project_dir / "repo")
         sha = resolve_ref(project_dir / "repo", wanted)
         require_target_files(project_dir / "repo", sha, target, wanted)
-        note = project_env_note(project_dir / "repo", sha, target)
-        if note:
-            print(f"  {note}")
+        print_commit_notices(project_dir, sha, target)
         with incoming_workspace(paths, project) as workspace:
             tree = workspace / "release"
             mkdir_nofollow(tree)

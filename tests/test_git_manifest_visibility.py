@@ -149,3 +149,26 @@ def test_the_default_target_looks_at_the_top_of_the_repository(tmp_path) -> None
     note = project_env_note(repo, sha, GitTarget())
     assert note is not None and "commit has project.env," in note
     assert git("rev-parse", "HEAD", cwd=repo) == sha
+
+
+def test_deploy_and_stage_print_the_note_and_the_relative_path_warning(tmp_path, capsys) -> None:
+    from boxmunge.compose_path_hints import print_commit_notices
+    repo, _ = _nested(tmp_path)
+    sha = _commit(repo, {"deploy/uat/project.env": "A=1\n", "deploy/uat/conf/app.conf": "x\n",
+                         "deploy/uat/compose.yml":
+                         "services:\n  web:\n    image: x\n    volumes: ['./conf:/etc/app:ro']\n"})
+    print_commit_notices(tmp_path, sha, GitTarget(NESTED))
+    out = capsys.readouterr().out
+    assert "NOTE: the commit has deploy/uat/project.env" in out
+    assert "WARN: compose.yml: './conf' is relative to the project directory" in out
+    assert "did you mean './repo/deploy/uat/conf'?" in out
+
+
+def test_the_default_target_gets_the_note_but_no_path_warning(tmp_path, capsys) -> None:
+    from boxmunge.compose_path_hints import print_commit_notices
+    repo = _repo(tmp_path)
+    sha = _commit(repo, {"project.env": "A=1\n", "conf/a": "x\n",
+                         "compose.yml": "services:\n  web:\n    volumes: ['./conf:/c:ro']\n"})
+    print_commit_notices(tmp_path, sha, GitTarget())
+    out = capsys.readouterr().out
+    assert "NOTE: the commit has project.env" in out and "WARN" not in out
