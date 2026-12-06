@@ -22,6 +22,7 @@ from boxmunge.commands.status import HEALTH_STATES
 from boxmunge.cve.autofix_record import read_autofixing, read_records
 from boxmunge.cve.quarantine import read_quarantine_state
 from boxmunge.data_dirs import ReleaseStateError
+from boxmunge.git_target import recorded_target
 from boxmunge.pause import read_paused_state
 from boxmunge.project_registry import is_registered
 from boxmunge.paths import BoxPaths
@@ -37,6 +38,9 @@ INSTALL_VIEW = nullable(obj({"id": STRING, "source": enum(*SOURCES), "ref": STRI
 
 PROJECT_VIEW = obj({
     "project": STRING,
+    # The manifest's repository path (manifest.yml unless registered with
+    # another); null for a project that is not a git project.
+    "git_manifest": NULLABLE_STRING,
     "lifecycle": enum(*LIFECYCLES),
     "health": obj({
         "status": enum(*HEALTH_STATES),
@@ -106,6 +110,8 @@ def _project_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     deploy_file = paths.project_deploy_state(name)
     return {
         "project": name,
+        "git_manifest": (recorded_target(paths, name).manifest
+                         if (project_dir / "repo").is_dir() else None),
         "lifecycle": _lifecycle(name, paths, has_dir=has_dir, deployed=deployed,
                                 staged=slot is not None, paused=paused is not None,
                                 quarantined=quarantine is not None),
@@ -176,7 +182,7 @@ ACTIONS = (
     Action(
         name="project.get", tier=Tier.OBSERVE,
         summary="One project: lifecycle state, health, deploy history, staging, "
-                "pause, quarantine and autofix patches.",
+                "pause, quarantine, autofix patches and, for a git project, its manifest path.",
         params=obj({"project": PROJECT_PARAM}), result=PROJECT_VIEW,
         handler=_project_get, mcp=True,
     ),

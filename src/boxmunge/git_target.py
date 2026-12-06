@@ -356,3 +356,13 @@ def manifest_at(repo: Path, sha: str, target: GitTarget) -> dict[str, Any]:
     if not isinstance(doc, dict):
         raise ManifestError(f"Manifest is not a YAML mapping: {where}")
     return at_current_schema(doc, where)
+
+
+def project_env_note(repo: Path, sha: str, target: GitTarget) -> str | None:
+    """A one-line NOTE when commit `sha` has a project.env in the target's
+    folder (boxmunge never reads it), else None."""
+    rel = target.repo_rel("project.env")
+    if rel not in _tree_entries(repo, sha, [rel]):
+        return None
+    return (f"NOTE: the commit has {rel}, which boxmunge does not read: move its values to "
+            f"the compose.yml environment: or set them with 'secrets set <project> KEY=value'.")

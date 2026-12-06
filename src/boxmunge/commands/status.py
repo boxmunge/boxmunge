@@ -15,6 +15,7 @@ from boxmunge.cve.autofix_view import (
 from boxmunge.cve.quarantine import (
     checked_quarantine_record, is_quarantined, read_quarantine_state,
 )
+from boxmunge.git_target import recorded_target
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.manifest import ManifestError
@@ -65,7 +66,7 @@ class StatusSnapshot:
     Rows hold machine values: "state" is one of ROW_STATES, timestamps are
     as stored or None when absent, "quarantine", "patched" (the project runs
     images autofix patched: cve.autofix_view.patched_summary), "autofixing"
-    (a patch is in progress), "open_install" (why production starts wait
+    (a patch is in progress), "git_manifest" (a non-default manifest path), "open_install" (why production starts wait
     for an install transaction left open: release_txn.open_install_reason)
     and "error" are None unless they apply.
     "supply_chain" counts a deployed project's services by protection tier
@@ -88,12 +89,13 @@ def _row(name: str, state: str, *, last_check: str | None = None,
          patched: dict[str, Any] | None = None, autofixing: dict[str, Any] | None = None,
          supply_chain: dict[str, Any] | None = None, supply_chain_error: str | None = None,
          error: str | None = None, next_step: str | None = None,
-         open_install: str | None = None) -> dict[str, Any]:
+         open_install: str | None = None,
+         git_manifest: str | None = None) -> dict[str, Any]:
     return {"project": name, "state": state, "last_check": last_check,
             "deployed_at": deployed_at, "quarantine": quarantine, "patched": patched,
             "autofixing": autofixing, "supply_chain": supply_chain,
             "supply_chain_error": supply_chain_error, "error": error, "next_step": next_step,
-            "open_install": open_install}
+            "open_install": open_install, "git_manifest": git_manifest}
 
 
 @dataclass(frozen=True)
@@ -165,6 +167,11 @@ def collect_status(paths: BoxPaths) -> StatusSnapshot:
     return snapshot
 
 
+def _non_default_manifest(paths: BoxPaths, name: str) -> str | None:
+    target = recorded_target(paths, name)
+    return None if target.is_default else target.manifest
+
+
 def _never_deployed_row(paths: BoxPaths, name: str) -> dict[str, Any]:
     """Never deployed: "staged" when a release is in the staging slot (its
     next step depends on how far the stage or a promote got), else
@@ -177,10 +184,11 @@ def _never_deployed_row(paths: BoxPaths, name: str) -> dict[str, Any]:
         raise StateError(f"the staged release is unreadable: {e}") from e
     # A first install stopped before its files were in place.
     install = open_install_reason(paths, name)
+    manifest = _non_default_manifest(paths, name)
     if slot is None:
-        return _row(name, "pre_registered", open_install=install)
+        return _row(name, "pre_registered", open_install=install, git_manifest=manifest)
     return _row(name, "staged", next_step=staged_next_step(name, slot.state),
-                open_install=install)
+                open_install=install, git_manifest=manifest)
 
 
 def staged_next_step(name: str, slot_state: str) -> str:
@@ -217,6 +225,8 @@ def display_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "next_step": row["next_step"],
             "open_install": row["open_install"],
         }
+        if row["git_manifest"] is not None:   # only a non-default target shows
+            item["git_manifest"] = row["git_manifest"]
         if row["quarantine"] is not None:
             item.update(row["quarantine"])
         if row["error"] is not None:
@@ -271,6 +281,7 @@ def _project_row(name: str, paths: BoxPaths, supply_chain: _SupplyChain) -> dict
              "supply_chain": counts, "supply_chain_error": counts_error,
              "open_install": open_install_reason(paths, name)}
     deployed_at = deploy.get("deployed_at")
+    facts["git_manifest"] = _non_default_manifest(paths, name)
     # Quarantine takes precedence over pause if both markers exist
     # (mirrors lifecycle.is_blocked ordering — the security action is
     # the more specific one).
@@ -342,10 +353,23 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
                 print(f"    reason: {explanation}")
             print(f"    lift with: a deploy of a fixed release, or security resume "
                   f"{row['project']}")
+    _print_git_manifests(rows)
     _print_staged(rows)
     _print_open_installs(rows)
     _print_autofix(rows)
     _print_supply_chain_errors(rows)
+
+
+def _print_git_manifests(rows: list[dict[str, Any]]) -> None:
+    """Which manifest of its repository each git project deploys, when it
+    is not the repository's top-level manifest.yml."""
+    nested = [r for r in rows if "git_manifest" in r]
+    if not nested:
+        return
+    print()
+    print("Git manifests (a path other than manifest.yml):")
+    for row in nested:
+        print(f"  {row['project']}: {row['git_manifest']}")
 
 
 def _print_staged(rows: list[dict[str, Any]]) -> None:
