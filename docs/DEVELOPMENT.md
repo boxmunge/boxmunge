@@ -363,7 +363,11 @@ manifest and `compose.yml` regular files, refused naming the component, the comm
 1 MiB, and the read itself stopped at 1 MiB, `git_slot._git_bytes`). These are not file reads by
 root: git runs as `deploy` (`git_slot._git`). The target is `git_manifest` in the project's deploy
 record (absent for `manifest.yml`); `recorded_target` validates it on every read and raises
-`StateError` for a bad value, never falling back to the default.
+`StateError` for a bad value, never falling back to the default. Code that reads or protects the
+checkout takes the target from its caller, never a default: `commit_scripts.install_commit_scripts`
+copies `repo/<dir>/boxmunge-scripts` reached one component at a time without following a link
+(`fs_walk.descend`), and `compose_own_files.target_entries` puts the target's manifest,
+`compose.yml` and `boxmunge-scripts/` among the entries no container may mount read-write.
 
 **Adding a reader.** Use a helper, add a row to `READERS` in `tests/test_root_state_reads.py` (its
 link, FIFO and dangling-link tests then run on your reader), and add a row above.

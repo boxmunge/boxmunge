@@ -18,11 +18,13 @@ from boxmunge.data_dirs import ReleaseStateError, log_kept, set_aside_announcer
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError, discard_dir, fsync_dir, project_lock, sweep_discarded
 from boxmunge.git_slot import checkout_release
+from boxmunge.git_target import recorded_target
 from boxmunge.log import log_error, log_operation
 from boxmunge.release import (
     _remove, install_release, live_code_entries, mark_live, previous_dir, sync_release_code,
 )
 from boxmunge.release_keep import restore_superseded
+from boxmunge.state import StateError
 from boxmunge.release_txn import (
     ABANDONING, CODE_RESTORED, InstallTxn, close_txn, load_txn, mark_abandon, stale_reason,
     start_refusal,
@@ -41,7 +43,7 @@ def _put_code_back(project_name: str, paths: BoxPaths, txn: InstallTxn) -> None:
     if (project_dir / "repo").is_dir():
         # A first deploy replaced nothing that ran: its checkout stays.
         if txn.replaced_ref is not None:
-            checkout_release(project_dir, txn.replaced_ref)
+            checkout_release(project_dir, txn.replaced_ref, recorded_target(paths, project_name))
         return
     if txn.replaced_ref is None:
         for entry in live_code_entries(project_dir):
@@ -111,7 +113,7 @@ def abandon_locked(project_name: str, paths: BoxPaths) -> int:
         discard_dir(releases / "incoming")
         sweep_discarded(releases)
         release_config.remove_candidates(project_name)  # the images its users were decided from
-    except (OSError, ValueError, DockerError) as e:
+    except (OSError, ValueError, DockerError, StateError) as e:
         print(f"ERROR: Abandoning the install of {txn.ref} failed: {e}. The install stays "
               f"open; run 'prod-deploy {project_name} --abandon' again once the cause is "
               f"fixed.", file=sys.stderr)

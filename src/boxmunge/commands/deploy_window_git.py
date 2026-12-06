@@ -35,7 +35,6 @@ from boxmunge.git_slot import (
 )
 from boxmunge.git_target import manifest_at, recorded_target
 from boxmunge.manifest import load_manifest
-from boxmunge.state import StateError
 from boxmunge.staging_copies import slot_made
 
 if TYPE_CHECKING:
@@ -66,6 +65,7 @@ def commit_tree(paths: BoxPaths, project_name: str, sha: str) -> Iterator[Path]:
         release = scratch / "release"
         mkdir_nofollow(release)
         materialise(paths.project_dir(project_name), sha, release,
+                    target=recorded_target(paths, project_name),
                     made=slot_made(paths, project_name))
         yield release
     finally:
@@ -178,7 +178,7 @@ def commit_refused(paths: BoxPaths, project_name: str, component: str,
                     else manifest_at(repo, sha, recorded_target(paths, project_name)))
         window = candidate_commit_window(paths, project_name, sha, candidate, replaced,
                                          hooked=pre_deploy_command(manifest) is not None)
-    except (*WINDOW_ERRORS, StateError) as e:
+    except WINDOW_ERRORS as e:
         return window_failed(command, e), ()
     if window.writes:
         message = refusal(what, command, window.writes, two_steps=two_steps)

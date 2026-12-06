@@ -37,21 +37,27 @@ import re
 import shlex
 import stat
 from pathlib import Path
-from typing import Any, Iterable, NamedTuple
+from typing import TYPE_CHECKING, Any, Iterable, NamedTuple
 
 from boxmunge.compose_build import local_build_inputs
 from boxmunge.compose_mounts import (
     file_entries, path_within, project_rel, service_bind_entries,
 )
 
+if TYPE_CHECKING:
+    from boxmunge.git_target import GitTarget
+
 _READ_AS_ROOT = "a file boxmunge reads when it restarts the project as root"
 _PRE_DEPLOY = ("code the deploy.pre_deploy command runs, which deploy runs on the host on "
                "every deploy")
+_COMMIT_SCRIPTS = ("the commit's scripts, which every checkout installs as "
+                   "boxmunge-scripts/ for deploy to run")
 
 # Project entries boxmunge reads, runs or writes, relative to the project
 # directory, each with why a container may not write it. Every box-owned
 # entry (bundle.BOX_OWNED_ENTRIES, BOXMUNGE_ENTRIES) but data/ is here.
 # repo/.git, not repo/: git runs hooks from it on the next deploy's fetch.
+# The entries of a git project's target directory are target_entries'.
 CONTROL_ENTRIES: dict[str, str] = {
     **{name: _READ_AS_ROOT for name in (
         "compose.yml", "manifest.yml", ".env", "project.env", "secrets.env",
@@ -62,19 +68,15 @@ CONTROL_ENTRIES: dict[str, str] = {
     # backup key) reads and writes its temps here by name.
     "backups": "the project's encrypted snapshots and their plaintext temps, which "
                "boxmunge writes and restores from as deploy or root",
-    # commit_scripts copies it over boxmunge-scripts/ on every checkout.
-    "repo/boxmunge-scripts": "the commit's scripts, which every checkout installs as "
-                             "boxmunge-scripts/ for deploy to run",
 }
 # Entries protected since 0.12 (audit 2026-11-30), with the pre_deploy
-# script: an installed release that mounts one read-write keeps starting,
-# with an alert (installed=True); deploy, stage and validate refuse it.
-_SINCE_0_12 = frozenset({"backups", "repo/boxmunge-scripts"})
-# Among them, what the pre_deploy hook may run.
-_RUN_ENTRIES = frozenset({"repo/boxmunge-scripts"})
+# script and the commit's scripts: an installed release that mounts one
+# read-write keeps starting, with an alert (installed=True); deploy, stage
+# and validate refuse it.
+_SINCE_0_12 = frozenset({"backups"})
 # The directories among them: guarded by these rules, never content-hashed.
 CONTROL_DIRS = frozenset({"security", ".releases", "boxmunge-scripts", "repo/.git",
-                          "backups", "repo/boxmunge-scripts"})
+                          "backups"})
 
 
 def pre_deploy_command(manifest: dict[str, Any]) -> str | None:
@@ -226,12 +228,27 @@ class BindProblems(NamedTuple):
     tolerated: list[str]
 
 
+def target_entries(target: GitTarget) -> dict[str, Protected]:
+    """The entries of a git project's checkout that boxmunge reads or runs
+    for its target (git_target), relative to the project directory: the
+    manifest and compose.yml it reads as root (the project's own links lead
+    there), and the commit's scripts every checkout installs (commit_scripts),
+    which the pre_deploy hook may run. The top level's scripts are protected
+    since 0.12, so tolerated for an installed release; a nested target's
+    cannot predate the rule, so they never are."""
+    manifest, compose, scripts = target.control_entries()
+    return {manifest: Protected(_READ_AS_ROOT, False),
+            compose: Protected(_READ_AS_ROOT, False),
+            scripts: Protected(_COMMIT_SCRIPTS, target.is_default, True)}
+
+
 def _protected(base_dir: Path, project_dir: Path, read_files: Iterable[Path],
-               run_files: Iterable[Path] = ()) -> dict[str, Protected]:
+               run_files: Iterable[Path] = (), *, target: GitTarget) -> dict[str, Protected]:
     """Project-relative path of each protected entry, with why."""
     protected: dict[str, Protected] = {}
-    entries = [(base_dir / e, Protected(why, e in _SINCE_0_12, e in _RUN_ENTRIES))
+    entries = [(base_dir / e, Protected(why, e in _SINCE_0_12))
                for e, why in CONTROL_ENTRIES.items()]
+    entries += [(base_dir / e, prot) for e, prot in target_entries(target).items()]
     for path, prot in (entries + [(p, Protected(_READ_AS_ROOT, False)) for p in read_files]
                        + [(p, Protected(_PRE_DEPLOY, True, True)) for p in run_files]):
         for rel in _project_rels(str(path), base_dir, project_dir):
@@ -297,13 +314,15 @@ def _bind_problems(
 
 def own_file_problems(
     doc: dict[str, Any], base_dir: Path, project_dir: Path, read_files: Iterable[Path],
-    *, in_place: bool = False, run_files: Iterable[Path] = (), installed: bool = False,
-    runs_pre_deploy: bool = False,
+    *, target: GitTarget, in_place: bool = False, run_files: Iterable[Path] = (),
+    installed: bool = False, runs_pre_deploy: bool = False,
 ) -> BindProblems:
     """Every bind mount that would let a container change what boxmunge
     reads, or redirect another mount. `read_files` are the compose, include,
     extends, env and label files the compose file makes Compose read;
-    `run_files` the files deploy runs (pre_deploy_files).
+    `run_files` the files deploy runs (pre_deploy_files); `target` the
+    project's git target, whose checkout entries are protected too
+    (target_entries).
 
     By default `base_dir` stands in for the project dir the release will be
     installed in (a bundle under intake). `in_place`: the model runs from
@@ -315,14 +334,14 @@ def own_file_problems(
     refused, unless `runs_pre_deploy` (a rollback runs the hook next) and
     it is something the hook runs."""
     stand_in = project_dir if in_place else base_dir
-    protected = _protected(stand_in, project_dir, read_files, run_files)
+    protected = _protected(stand_in, project_dir, read_files, run_files, target=target)
     return _bind_problems(service_binds(doc, base_dir), stand_in, project_dir, protected,
                           installed=installed, runs_pre_deploy=runs_pre_deploy)
 
 
 def container_bind_problems(
     container_binds: Iterable[tuple[str, bool]], project_dir: Path,
-    read_files: Iterable[Path],
+    read_files: Iterable[Path], *, target: GitTarget,
 ) -> BindProblems:
     """Run the own-file and nesting rules over the bind mounts a project's
     EXISTING containers hold (abs source, read-write). This catches a
@@ -330,7 +349,7 @@ def container_bind_problems(
     project directory (or a control file) read-write: the record alone would
     bless that mount, so the running state is inspected directly. These
     containers exist, so an entry protected since 0.12 is tolerated."""
-    protected = _protected(project_dir, project_dir, read_files)
+    protected = _protected(project_dir, project_dir, read_files, target=target)
     binds = [("an existing container", "bind source", src, rw) for src, rw in container_binds]
     return _bind_problems(binds, project_dir, project_dir, protected, installed=True)
 
@@ -358,7 +377,7 @@ def writable_sources(doc: dict[str, Any], base_dir: Path, project_dir: Path) -> 
 def held_write_problems(
     held: Iterable[tuple[str, str, str]], doc: dict[str, Any], base_dir: Path,
     project_dir: Path, read_files: Iterable[Path], run_files: Iterable[Path],
-    code_rels: Iterable[str] = (),
+    code_rels: Iterable[str] = (), *, target: GitTarget,
 ) -> list[HeldWrite]:
     """The read-write bind mounts in `held` ((service, container, absolute
     source) for the project's live containers) through which a container of
@@ -375,7 +394,8 @@ def held_write_problems(
     binds = service_binds(doc, base_dir)
     kept = writable_sources(doc, base_dir, project_dir)
     protected = {rel: prot for rel, prot
-                 in _protected(base_dir, project_dir, read_files, run_files).items()
+                 in _protected(base_dir, project_dir, read_files, run_files,
+                               target=target).items()
                  if prot.runs or not prot.tolerated}
     for rel in code_rels:
         protected.setdefault(rel, Protected(_RELEASE_CODE, False, True))

@@ -294,6 +294,7 @@ def test_chown_tree_deploy_follows_no_swapped_ancestor(paths, tmp_path, as_root,
 def test_commit_scripts_follow_no_swapped_ancestor(paths, tmp_path, as_root,
                                                    monkeypatch) -> None:
     from boxmunge import commit_scripts
+    from boxmunge.git_target import GitTarget
     tree = paths.project_releases(P) / "staged"
     (tree / "repo" / "boxmunge-scripts").mkdir(parents=True)
     (tree / "repo" / "boxmunge-scripts" / "smoke.sh").write_text("#!/bin/sh\n")
@@ -309,7 +310,7 @@ def test_commit_scripts_follow_no_swapped_ancestor(paths, tmp_path, as_root,
         return []
     monkeypatch.setattr(commit_scripts, "script_links", checked_then_swapped)
     with pytest.raises(OSError):
-        commit_scripts.install_commit_scripts(tree)
+        commit_scripts.install_commit_scripts(tree, GitTarget())
     assert _state(outside) == before
 
 

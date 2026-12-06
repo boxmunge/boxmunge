@@ -100,8 +100,9 @@ def roll_back_git(project_name: str, paths: BoxPaths, target: RollbackTarget,
     crash_point("rollback.committed")
     print(f"--- Checking out {target.ref} ---")
     try:  # idempotent: a resume makes sure the tree is the target
-        checkout_release(paths.project_dir(project_name), target.ref)
-    except GitRefError as e:
+        checkout_release(paths.project_dir(project_name), target.ref,
+                         recorded_target(paths, project_name))
+    except (GitRefError, StateError) as e:
         print(f"ERROR: {e}. Rerun 'rollback {project_name}' once the cause is fixed.",
               file=sys.stderr)
         log_error("rollback", f"Checkout of {target.ref} failed: {e}", paths,

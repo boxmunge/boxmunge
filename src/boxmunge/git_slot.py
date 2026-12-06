@@ -24,6 +24,7 @@ import stat
 import subprocess
 from pathlib import Path
 from collections.abc import Collection
+from typing import TYPE_CHECKING
 
 from boxmunge.fs_tree import mkdir_nofollow
 from boxmunge.as_deploy import (
@@ -34,6 +35,9 @@ from boxmunge.fs_nofollow import (
 )
 from boxmunge.fs_walk import open_dir_path, running_as_root
 from boxmunge.safe_text import without_credentials
+
+if TYPE_CHECKING:
+    from boxmunge.git_target import GitTarget
 
 GIT_TIMEOUT = 300
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
@@ -303,15 +307,16 @@ def checkout_detached(repo: Path, sha: str) -> None:
             f"run 'git -C {repo} checkout -f --detach {sha}' as the deploy user, then retry")
 
 
-def checkout_release(project_dir: Path, sha: str) -> None:
+def checkout_release(project_dir: Path, sha: str, target: GitTarget) -> None:
     """Check ``sha`` out in production's ``repo/`` (checkout_detached) and
-    install its boxmunge-scripts/ beside it (commit_scripts.install_commit_scripts).
-    Idempotent, so a resume at any phase makes sure the tree is the SHA's."""
+    install the boxmunge-scripts/ of its ``target`` directory beside it
+    (commit_scripts.install_commit_scripts). Idempotent, so a resume at any
+    phase makes sure the tree is the SHA's."""
     from boxmunge.data_dirs import ReleaseStateError
     from boxmunge.commit_scripts import install_commit_scripts
     checkout_detached(project_dir / "repo", sha)
     try:
-        install_commit_scripts(project_dir)
+        install_commit_scripts(project_dir, target)
     except (OSError, ReleaseStateError) as e:
         raise GitRefError(f"{sha} is checked out, but installing its boxmunge-scripts/ "
                           f"failed: {e}") from e
@@ -326,11 +331,12 @@ SUBMODULE_WARN = ("submodules are not checked out; neither production nor stagin
                   "will have them")
 
 
-def materialise(project_dir: Path, sha: str, release: Path, *,
+def materialise(project_dir: Path, sha: str, release: Path, *, target: GitTarget,
                 made: Collection[str] = ()) -> list[str]:
     """Check ``sha`` out in ``release/repo``, a local clone of production's
     repository, and copy production's other release-code entries beside it
-    (spec 'Git-sourced projects', steps 3-4). ``release`` is an empty
+    (spec 'Git-sourced projects', steps 3-4), with the scripts of the
+    project's ``target`` directory installed. ``release`` is an empty
     directory. Returns the warnings to print. Production's HEAD, work tree
     and refs are never changed.
 
@@ -359,7 +365,7 @@ def materialise(project_dir: Path, sha: str, release: Path, *,
     _refuse_filters(clone, sha)
     checkout_detached(clone, sha)
     copy_project_entries(project_dir, release)
-    install_commit_scripts(release)
+    install_commit_scripts(release, target)
     _refuse_escaping_links(release)
     chown_tree_deploy(release)  # the slot is deploy's, as the user's own stage makes it
     return [SUBMODULE_WARN] if os.path.lexists(clone / ".gitmodules") else []
