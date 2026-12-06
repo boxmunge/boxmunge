@@ -84,6 +84,18 @@ confined() {  # confined <secs> <cmd...>: confined_run's return code; the output
     echo "rc=$rc"
 }
 unit_out() { cat "$BOXMUNGE_ROOT/unit.out"; }
+# The venv build's unit is exempt from the stand-in's short cap (it is real
+# work, and a loaded machine must not cut it); any other unit is still cut.
+confined_as() {  # confined_as <name> <secs> <cmd...>
+    local rc=0 name="$1" secs="$2"
+    shift 2
+    confined_run "$name" "$secs" root - "$BOXMUNGE_ROOT/unit.out" + -- "$@" || rc=$?
+    echo "rc=$rc"
+}
+out="$(STUB_MAX_SECS=1 with_shim_functions confined_as venv 300 sleep 3 2>&1)"
+[[ "$out" == *"rc=0" ]] && pass "the venv build's unit outlasts the stand-in's cap" || fail "venv unit cut: $out"
+out="$(STUB_MAX_SECS=1 with_shim_functions confined_as readiness 300 sleep 30 2>&1)"
+[[ "$out" == *"rc=124" ]] && pass "any other unit is still cut at the stand-in's cap" || fail "other unit not cut: $out"
 out="$(STUB_MAX_SECS=1 with_shim_functions confined 300 sleep 30 2>&1)"
 [[ "$out" == *"rc=124" ]] && pass "confined_run returns 124 on RuntimeMaxSec" || fail "timeout: $out"
 [[ -z "$(ls "$BOXMUNGE_ROOT/units")" ]] && pass "the timed-out unit is reset" || fail "units left: $(ls "$BOXMUNGE_ROOT/units")"

@@ -62,8 +62,9 @@ mock="$BOXMUNGE_ROOT/mock/$run"
 exit "$(cat "$mock.rc" 2>/dev/null || echo 0)"'
 export PATH="$FIXTURE/bin:$PATH"
 export STUB_UNIT_PATH="$FIXTURE/bin"
-# Every confined run is cut to this in the stand-in; the mocks that sleep
-# outlast it, so a time limit is met in seconds.
+# Every confined run but the venv build is cut to this in the stand-in; the
+# mocks that sleep outlast it, so a time limit is met in seconds. The build is
+# real work and takes as long as the machine needs.
 export STUB_MAX_SECS=3
 
 PASSING='{"contract": 1, "release": "1.5.0", "installed": "1.4.0", "result": "pass", "box": [], "projects": [{"name": "app", "result": "pass", "findings": []}]}'

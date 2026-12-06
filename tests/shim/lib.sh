@@ -160,7 +160,7 @@ chmod +x "$BUSYLOCK/flock"
 # User= HOME (/home/<user>), LOGNAME and SHELL. It honours
 # --working-directory, StandardOutput= and StandardError= (truncate:<file>,
 # null, inherit), LimitFSIZE= and RuntimeMaxSec= (cut to STUB_MAX_SECS when
-# that is lower): at the limit, SIGTERM to every process of the unit, then
+# that is lower, except for the venv build's unit, which is real work): at the limit, SIGTERM to every process of the unit, then
 # SIGKILL TimeoutStopSec later (default 90). It ends as `systemd-run --wait`
 # does: the command's exit code, 255 for a signal, 1 for Result=timeout; a
 # unit that failed stays loaded for `systemctl show` until `systemctl
@@ -194,7 +194,9 @@ done
 [[ -n "$unit" && -n "$secs" && -n "$dir" && $# -gt 0 ]] || { echo "systemd-run stand-in: no unit, limit, directory or command" >&2; exit 64; }
 mkdir -p "$BOXMUNGE_ROOT/units"
 [[ ! -e "$BOXMUNGE_ROOT/units/$unit" ]] || { echo "Failed to start transient service unit: Unit $unit.service was already loaded" >&2; exit 1; }
-[[ -z "${STUB_MAX_SECS:-}" || "$secs" -le "$STUB_MAX_SECS" ]] || secs="$STUB_MAX_SECS"
+# The cap simulates a hung command being cut; the venv build is real work (a
+# python -m venv and pip stand-ins), so a loaded machine must not cut it.
+[[ -z "${STUB_MAX_SECS:-}" || "$secs" -le "$STUB_MAX_SECS" || "$unit" == boxmunge-check-venv-* ]] || secs="$STUB_MAX_SECS"
 envs+=("INVOCATION_ID=stand-in" "LANG=C.UTF-8" "SYSTEMD_EXEC_PID=$$" "USER=$user")
 [[ "$user" == root ]] || envs+=("HOME=/home/$user" "LOGNAME=$user" "SHELL=/bin/sh")
 cd "$dir"
