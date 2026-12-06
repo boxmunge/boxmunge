@@ -20,10 +20,20 @@ new_root a
 run_shim install-sudoers
 expect 0 "Wrote deploy sudo rule" "install-sudoers writes the rule"
 shim="$BOXMUNGE_ROOT/bin/boxmunge-upgrade"
-expected_rule="deploy ALL=(root) NOPASSWD: $shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *"
+# The exact paths and argument patterns of every entry, as before, now named
+# by an alias that carries its own env_reset and secure_path.
+entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *"
+defaults='Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
+expected_rule="Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $entries
+$defaults
+deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"
 rules="$(grep -v '^#' "$BOXMUNGE_SUDOERS_FILE")"
 [[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check and guide" \
     || fail "unexpected sudoers rule: $rules"
+# The shim finds cosign on PATH: secure_path must keep its directory.
+cosign_dir="$(sed -n 's/^COSIGN_BIN="\(.*\)\/cosign"$/\1/p' "$REPO_DIR/bootstrap/cosign.sh")"
+[[ -n "$cosign_dir" && ":$(sed 's/.*secure_path="\(.*\)"$/\1/' <<<"$defaults"):" == *":$cosign_dir:"* ]] \
+    && pass "secure_path keeps $cosign_dir, where cosign is" || fail "secure_path lacks cosign's directory '$cosign_dir'"
 for forbidden in "upgrade run" "check-probation" "clear-blocklist" "force-target" "install-sudoers" "_check-run"; do
     grep -v "^#" "$BOXMUNGE_SUDOERS_FILE" | grep -q -- "$forbidden" && fail "sudoers mentions $forbidden" \
         || pass "sudoers does not grant $forbidden"
@@ -39,6 +49,32 @@ fi
 run_shim install-sudoers
 expect 0 "" "install-sudoers is idempotent"
 [[ "$OUT" != *"Wrote"* ]] && pass "unchanged rule is not rewritten" || fail "unchanged rule rewritten"
+
+# The rule the previous release wrote (no alias, no Defaults) is replaced on
+# the next install-sudoers, which every upgrade runs, and only once.
+rm -f "$BOXMUNGE_SUDOERS_FILE"
+printf '%s\n' "# Managed by boxmunge-upgrade install-sudoers; rewritten on every install and upgrade." \
+    "deploy ALL=(root) NOPASSWD: $entries" > "$BOXMUNGE_SUDOERS_FILE"
+chmod 0440 "$BOXMUNGE_SUDOERS_FILE"
+run_shim install-sudoers
+expect 0 "Wrote deploy sudo rule" "install-sudoers replaces the previous release's rule"
+[[ "$(grep -v '^#' "$BOXMUNGE_SUDOERS_FILE")" == "$expected_rule" ]] && pass "previous rule rewritten with its Defaults" \
+    || fail "previous rule not rewritten: $(cat "$BOXMUNGE_SUDOERS_FILE")"
+run_shim install-sudoers
+[[ "$RC" -eq 0 && "$OUT" != *"Wrote"* ]] && pass "the rewritten rule is left alone after" || fail "rewritten again: $OUT"
+
+# The shim runs with umask 022 whatever its caller's (visudo, run by the
+# shim, reports the umask it inherited).
+UMASKBIN="$(mktemp -d)"
+printf '#!/usr/bin/env bash\numask > "%s/seen"\n' "$UMASKBIN" > "$UMASKBIN/visudo"
+chmod +x "$UMASKBIN/visudo"
+for caller in 077 000; do
+    rm -f "$BOXMUNGE_SUDOERS_FILE" "$UMASKBIN/seen"
+    (umask "$caller"; PATH="$UMASKBIN:$PATH" run_shim install-sudoers)
+    [[ "$(cat "$UMASKBIN/seen" 2>/dev/null)" == 0022 ]] && pass "caller umask $caller: the shim runs with 022" \
+        || fail "caller umask $caller: the shim ran with $(cat "$UMASKBIN/seen" 2>/dev/null)"
+done
+rm -rf "$UMASKBIN"
 
 # An older, wider rule is tightened.
 rm -f "$BOXMUNGE_SUDOERS_FILE"

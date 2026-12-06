@@ -64,8 +64,11 @@ BASE = "python:3.13-slim"
 NEW = "0.12.0"
 # deploy's sudo rule as this release's shim writes it (sudoers_rule).
 SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
-RULE = (f"deploy ALL=(root) NOPASSWD: {SHIM} auto, {SHIM} target *, {SHIM} repair-deps, "
-        f"{SHIM} check *, {SHIM} guide *")
+RULE = [f"Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = {SHIM} auto, {SHIM} target *, {SHIM} repair-deps, "
+        f"{SHIM} check *, {SHIM} guide *",
+        'Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, '
+        'secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
+        "deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"]
 PREPARE = f"""set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
@@ -229,7 +232,7 @@ def test_old_shim_hop_leaves_a_working_shim(
         # nothing else in it.
         after = [line for line in facts["sudoers_after_hop"].splitlines()
                  if line and not line.startswith("#")]
-        assert after == [RULE], log
+        assert after == RULE, log
         # The live units are this release's, and the new shim leaves them be.
         assert facts["UNITS"] == facts["UNITS_AFTER_INSTALL_SH"], log
         assert "restoring them" not in facts["check-probation_out"], log

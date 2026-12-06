@@ -11,11 +11,18 @@
 # `target *`, `check *` and `guide *` cannot reach force-target, _check-run
 # or any other subcommand (each verb takes exactly one version), and `auto`
 # and `repair-deps` take no further words.
+# The rule carries its own env_reset and secure_path for exactly these
+# commands, so it does not depend on /etc/sudoers keeping Debian's. The path
+# is Debian's own: the shim finds cosign in /usr/local/bin. A sudoers file
+# that already says env_keep keeps those variables, as with Debian's.
+# platform-files health checks the Defaults line (SUDOERS_DEFAULTS there).
 # ---------------------------------------------------------------------------
 sudoers_rule() {
     cat <<EOF
 # Managed by boxmunge-upgrade install-sudoers; rewritten on every install and upgrade.
-deploy ALL=(root) NOPASSWD: $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $BIN_DIR/boxmunge-upgrade auto, $BIN_DIR/boxmunge-upgrade target *, $BIN_DIR/boxmunge-upgrade repair-deps, $BIN_DIR/boxmunge-upgrade check *, $BIN_DIR/boxmunge-upgrade guide *
+Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 EOF
 }
 

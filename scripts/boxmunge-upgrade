@@ -44,6 +44,11 @@ set -euo pipefail
 # bracket range such as [0-9] in a `=~` test matches more than ASCII digits.
 # Every version and state check here is byte-wise ASCII.
 export LC_ALL=C
+# The venv slots, bin/ wrappers and docs this shim makes are root's, 0755 and
+# 0644, which every caller already gives on a stock box (sudo applies 022 on
+# top of the caller's umask, systemd defaults to 022). Set, so a stricter or
+# looser caller umask cannot change them; platform-files health checks them.
+umask 022
 
 # Root starts in the caller's directory (sudo keeps it), which deploy may
 # control, and `python3 -c` / `python3 -` put the working directory first on
