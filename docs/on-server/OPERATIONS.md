@@ -1645,6 +1645,8 @@ If a snapshot was stored but the server could not confirm it was flushed to disk
 
 `backup-sync` needs `backup_remote` in `boxmunge.yml` (for example `offsite:my-bucket/boxmunge`). A named remote such as `offsite` is defined in `/opt/boxmunge/config/rclone/rclone.conf`, which `install.sh` creates empty (`root:deploy`, mode 0640). Edit it as root, for example:
 
+On a box with no `backup_remote` the nightly all-projects `backup-sync` prints `No remote backup configured; nothing to sync.` and exits 0: no failed unit, no alert, and `health` does not report it. Setting `backup_remote` is all it takes to start copying; a remote that is set but fails (bad name, unreachable, rejected credentials) still fails and alerts. `backup-sync <project>` with no remote is an error, since you asked for a copy.
+
 ```ini
 [offsite]
 type = s3

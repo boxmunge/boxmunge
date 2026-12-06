@@ -46,7 +46,10 @@ def _sync(paths: BoxPaths, project_name: str | None) -> int:
     remote = config.get("backup_remote", "")
     if not remote:
         if project_name is None:
+            # The timer runs on every box: no remote is not a failure.
             record_sync_not_expected(paths)
+            print("No remote backup configured; nothing to sync.")
+            return 0
         print("ERROR: backup_remote not configured in boxmunge.yml", file=sys.stderr)
         return 1
 
