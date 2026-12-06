@@ -17,8 +17,11 @@ class BoxmungeApp(App):
     TITLE = "boxmunge"
     CSS_PATH = "boxmunge.tcss"
 
-    def __init__(self, paths: BoxPaths | None = None, **kwargs) -> None:
+    def __init__(self, paths: BoxPaths | None = None, version: str | None = None,
+                 **kwargs) -> None:
         super().__init__(**kwargs)
+        if version is not None:
+            self.title = f"boxmunge {version}"
         self.paths = paths or BoxPaths()
         self._refresh_timer = None
 
