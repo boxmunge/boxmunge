@@ -1,0 +1,14 @@
+{
+ "id": "0.12.2-grandfather-busy-project",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "A busy project at install time is reported gently and its digests recorded later",
+ "change": "The installer records the digests each project already runs as approved. It now waits up to a minute in total for a project that is busy (a backup, a deploy or a scan), and a project still busy afterwards is reported as a warning, not an error: it keeps running unchanged on its tags, nothing is quarantined or blocked, and tonight's container update records it. A project with container updates switched off is recorded by a redeploy or by running the grandfather command once it is idle. The install still counts as incomplete so the next run tries again.",
+ "verify": "After an upgrade, the installer's output shows no ERROR for a project that was busy; at most a warning that it will be recorded later.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#346"
+ ]
+}
