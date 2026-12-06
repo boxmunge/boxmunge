@@ -1,0 +1,12 @@
+{
+ "id": "0.12.2-deploy-sudo-rule-environment",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "deploy's sudo rule now sets its own environment handling",
+ "change": "The sudo rule the upgrade shim writes for deploy (/etc/sudoers.d/boxmunge-deploy) now names its five commands by an alias and gives exactly those commands their own env_reset, !setenv and secure_path (Debian's default PATH), so it no longer depends on the host's sudoers defaults. The environment is reset and PATH fixed for them, and caller-set variables (sudo VAR=value) and sudo -E are refused for them. The commands deploy may run, and their arguments, are unchanged.",
+ "verify": "As the supervisor user, 'sudo -l -U deploy' shows the Defaults line (env_reset, !setenv, secure_path) for the boxmunge-upgrade entries; from the deploy shell, upgrade-check, upgrade --target and sudo boxmunge-upgrade auto still work.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
