@@ -75,7 +75,7 @@ $(BUNDLE): $(BUNDLE_DEPS)
 # Parallel (pytest-xdist, one worker per CPU; PYTEST_XDIST_AUTO_NUM_WORKERS
 # caps it on a shared machine). `make test-serial` for a debugger or pdb.
 test:
-	python3 -m pytest tests/ -q -n auto --ignore=tests/integration --ignore=tests/vm -m 'not integration'
+	python3 -m pytest tests/ -q -n 6 --ignore=tests/integration --ignore=tests/vm -m 'not integration'
 
 test-serial:
 	python3 -m pytest tests/ -v --ignore=tests/integration --ignore=tests/vm -m 'not integration'
@@ -94,9 +94,9 @@ lint:
 # by import text; CI's full run stays the authority).
 BASE ?= origin/main
 check: lint
-	python3 -m pytest tests/ -q -n auto -m guard --ignore=tests/integration --ignore=tests/vm
+	python3 -m pytest tests/ -q -n 6 -m guard --ignore=tests/integration --ignore=tests/vm
 	@t=$$(python3 scripts/changed-tests.py $(BASE)); \
-	if [ -n "$$t" ]; then python3 -m pytest $$t -q -n auto -m 'not guard and not integration'; fi
+	if [ -n "$$t" ]; then python3 -m pytest $$t -q -n 6 -m 'not guard and not integration'; fi
 
 test-all:
 	python3 -m pytest tests/ -v
