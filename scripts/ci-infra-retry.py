@@ -36,6 +36,7 @@ from pathlib import Path
 INFRA = {
     "Docker Hub pull rate limit": r"toomanyrequests",
     "registry unreachable": r"failed to fetch anonymous token|TLS handshake timeout"
+                            r"|unexpected status from \w+ request to https://\S*docker\.io\S*: 5\d\d"
                             r"|(?:registry-1|auth|index)\.docker\.io\S*:? .*"
                             r"(?:i/o timeout|connection reset|connection refused|no such host)",
     "image pull failed": r"Command '\['docker', 'pull'|cannot pull \S+ \(named by ",
@@ -86,7 +87,9 @@ def decide(failed: list[tuple[str, str]] | None, output: str) -> tuple[str | Non
     for test, text in failed:
         cause = infra_cause(text)
         causes.add(cause)
-        first = text.strip().splitlines()[0][:200] if text.strip() else ""
+        shown = [ln for ln in text.strip().splitlines()
+                 if cause is None or re.search(INFRA[cause], ln)] or [""]
+        first = shown[0].removeprefix("E").strip()[:300]
         label = f"infrastructure ({cause})" if cause else "test failure"
         lines.append(f"- `{test}`: {label}: {first}")
     if len(lines) > LISTED:

@@ -20,6 +20,9 @@ PULL = ("E   subprocess.CalledProcessError: Command '['docker', 'pull', '-q', 'b
         "returned non-zero exit status 1.")
 TOKEN = ('E   ERROR: failed to authorize: failed to fetch anonymous token: Get "https://auth.docker'
          '.io/token?scope=repository": net/http: TLS handshake timeout')
+AUTH_5XX = ("E   ERROR: registry probe of busybox:1.36 failed (exit 1): ERROR: failed to authorize: "
+            "failed to fetch oauth token: unexpected status from POST request to "
+            "https://auth.docker.io/token: 520")
 MIRROR = "E   E: Failed to fetch http://deb.debian.org/debian/pool/x.deb  Connection failed [IP: 1]"
 MISSING = "E   E: Failed to fetch http://deb.debian.org/debian/pool/x.deb  404  Not Found [IP: 1]"
 ASSERT = "E   AssertionError: assert {} == {'myapp': '0.12.0'}"
@@ -36,7 +39,7 @@ def _junit(tmp_path: Path, *cases: tuple[str, str, str]) -> Path:
     return path
 
 
-@pytest.mark.parametrize("text", [RATE_LIMIT, PULL, TOKEN, MIRROR])
+@pytest.mark.parametrize("text", [RATE_LIMIT, PULL, TOKEN, AUTH_5XX, MIRROR])
 def test_only_infrastructure_failures_are_retried(tmp_path: Path, text: str) -> None:
     failed = retry.failed_tests(_junit(tmp_path, ("a", "error", text), ("b", "failure", text)))
     cause, lines = retry.decide(failed, "")
