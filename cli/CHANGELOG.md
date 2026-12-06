@@ -6,6 +6,16 @@ The client works with boxmunge-server 0.10.0 or newer; a feature that needs a
 newer server says which, and the client refuses it on an older server before
 anything is sent.
 
+## Unreleased
+
+- `remote console` runs with a terminal (`ssh -t`), so the server's console
+  draws at your terminal's size and takes keys and the mouse. Before, it ran
+  without one: the display was the wrong size and quitting left your terminal
+  broken (no echo, mouse movements typed as characters). It also resets your
+  terminal's mouse, paste and cursor modes after the console ends,
+  however it ends. With no terminal on stdin and stdout it is refused before
+  anything is sent.
+
 ## 0.3.0
 
 Deploying without an upload:

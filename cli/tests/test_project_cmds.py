@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """secrets / rollback / validate / remote, through the real entry point."""
 
+import argparse
 import io
 import json
 import shlex
@@ -245,3 +246,101 @@ def test_a_terminal_is_one_that_can_answer(monkeypatch, stdin_tty, stdout_tty, e
     monkeypatch.setattr(confirming.sys.stdin, "isatty", lambda: stdin_tty)
     monkeypatch.setattr(confirming.sys.stdout, "isatty", lambda: stdout_tty)
     assert confirming.have_terminal() is expected
+
+
+@pytest.fixture
+def screen(monkeypatch):
+    monkeypatch.setattr("boxmunge_cli.confirming.have_screen", lambda: True)
+
+
+def test_remote_console_runs_with_a_terminal(project, fake_remote, screen) -> None:
+    assert run_cli(["remote", "console"]) == 0
+    (call,) = [a for a in fake_remote.calls("ssh") if a[-1] != "handshake"]
+    assert "-t" in call[:-1] and call[-1] == "console"
+
+
+@pytest.mark.parametrize("stdin_tty, stdout_tty", [(False, True), (True, False), (False, False)])
+def test_remote_console_without_a_terminal_is_refused_before_ssh(
+        project, fake_remote, monkeypatch, capsys, stdin_tty, stdout_tty) -> None:
+    from boxmunge_cli import confirming
+    monkeypatch.setattr(confirming.sys.stdin, "isatty", lambda: stdin_tty)
+    monkeypatch.setattr(confirming.sys.stdout, "isatty", lambda: stdout_tty)
+    assert run_cli(["remote", "console"]) == 2
+    assert fake_remote.calls() == []
+    err = capsys.readouterr().err
+    assert "boxmunge remote console" in err and "needs a terminal" in err
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_remote_console_help_needs_no_terminal(project, fake_remote, no_terminal, flag) -> None:
+    assert run_cli(["remote", "console", flag]) == 0
+    (call,) = [a for a in fake_remote.calls("ssh") if a[-1] != "handshake"]
+    assert "-t" not in call[:-1]
+
+
+class _Out:
+    def __init__(self, tty: bool) -> None:
+        self.tty, self.written = tty, ""
+
+    def isatty(self) -> bool:
+        return self.tty
+
+    def write(self, text: str) -> None:
+        self.written += text
+
+    def flush(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 4])
+def test_the_terminal_is_reset_after_console_however_ssh_ends(
+        project, screen, monkeypatch, exit_code) -> None:
+    from boxmunge_cli import project_cmds
+    from boxmunge_cli.terminal_reset import reset_sequence
+    out = _Out(True)
+    monkeypatch.setattr(project_cmds.sys, "stdout", out)
+    monkeypatch.setattr(project_cmds, "connect", lambda: {})
+    monkeypatch.setattr(project_cmds, "run_ssh", lambda *a, **k: exit_code)
+    assert project_cmds._cmd_remote(argparse.Namespace(command=["console"])) == exit_code
+    assert out.written == reset_sequence().decode()
+
+
+def test_the_terminal_is_reset_when_ssh_is_interrupted(project, screen, monkeypatch) -> None:
+    from boxmunge_cli import project_cmds
+    out = _Out(True)
+
+    def _interrupted(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(project_cmds.sys, "stdout", out)
+    monkeypatch.setattr(project_cmds, "connect", lambda: {})
+    monkeypatch.setattr(project_cmds, "run_ssh", _interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        project_cmds._cmd_remote(argparse.Namespace(command=["console"]))
+    assert "\x1b[?1000l" in out.written
+
+
+def test_nothing_is_written_when_stdout_is_not_a_terminal_or_the_command_is_not_interactive(
+        project, monkeypatch) -> None:
+    from boxmunge_cli import project_cmds
+    monkeypatch.setattr(project_cmds, "connect", lambda: {})
+    monkeypatch.setattr(project_cmds, "run_ssh", lambda *a, **k: 0)
+    monkeypatch.setattr("boxmunge_cli.confirming.have_screen", lambda: True)
+    out = _Out(False)
+    monkeypatch.setattr(project_cmds.sys, "stdout", out)
+    project_cmds._cmd_remote(argparse.Namespace(command=["console"]))
+    out = _Out(True)
+    monkeypatch.setattr(project_cmds.sys, "stdout", out)
+    project_cmds._cmd_remote(argparse.Namespace(command=["status"]))
+    assert out.written == ""
+
+
+def test_the_reset_turns_off_mouse_and_paste_shows_the_cursor_and_leaves_the_screen_alone() -> None:
+    from boxmunge_cli.terminal_reset import reset_sequence
+    seq = reset_sequence().decode()
+    for mode in (1000, 1002, 1003, 1006, 1015, 2004):
+        assert f"\x1b[?{mode}l" in seq
+    # ?1049l restores the saved cursor even when the alternate screen is off,
+    # which would put the next prompt over an error message.
+    assert "\x1b[?1049" not in seq
+    assert seq.endswith("\x1b[?25h\x1b[0m")
