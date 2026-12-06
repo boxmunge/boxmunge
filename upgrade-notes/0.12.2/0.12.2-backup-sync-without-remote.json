@@ -1,0 +1,14 @@
+{
+ "id": "0.12.2-backup-sync-without-remote",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "A box with no remote backup no longer shows a failed backup-sync unit every night",
+ "change": "The nightly off-site backup sync now exits quietly with an information line when no backup_remote is configured, instead of failing and leaving a failed systemd unit. A remote that is configured and fails still fails and alerts as before. Asking for one project's sync by name with no remote still reports an error.",
+ "verify": "On a box with no backup_remote, 'systemctl --failed' does not list boxmunge-backup-sync.service after the next nightly run.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#347"
+ ]
+}
