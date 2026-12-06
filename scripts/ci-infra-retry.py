@@ -5,12 +5,19 @@ known infrastructure failure, never when any test failed on its own.
 
 Infrastructure means the runner or a registry, not boxmunge: an image pull
 refused or cut off (Docker Hub's rate limit, a registry timeout), the Docker
-daemon unreachable, a package mirror download. The decision reads the JUnit
-report the command writes: every failed or errored test must show one of
-those signatures in its error lines (the `E` lines and the message, never the
-test's source). A command that failed before writing a report (the tests
-never ran) is judged by its output instead. A clean report with a non-zero
-exit, a report it cannot parse, or any one test failure: no retry.
+daemon unreachable before any test, a package mirror download. The decision
+reads the JUnit report the command writes: every failed or errored test must
+show one of those signatures in its error lines (the `E` lines and the
+message, never the test's source). Without a report, the output decides only
+when no test ever ran (no progress or section line of pytest's), and only
+the lines before any dockerd log the dind entry point prints. A clean report
+with a non-zero exit, a report it cannot parse, a run whose tests started but
+wrote no report, or any one test failure: no retry.
+
+"Cannot connect to the Docker daemon" is no signature: in the userns-dind
+tier the daemon is one boxmunge itself reconfigures and restarts. The
+conftest's own "the Docker daemon is not reachable" is: it is raised at
+session start, before any test.
 
 Each failed attempt, and why it was or was not retried, goes to the job
 summary ($GITHUB_STEP_SUMMARY), so a job's failures are readable the moment
@@ -40,13 +47,17 @@ INFRA = {
                             r"|(?:registry-1|auth|index)\.docker\.io\S*:? .*"
                             r"(?:i/o timeout|connection reset|connection refused|no such host)",
     "image pull failed": r"Command '\['docker', 'pull'|cannot pull \S+ \(named by ",
-    "Docker daemon unreachable": r"Cannot connect to the Docker daemon"
-                                 r"|the Docker daemon is not reachable",
+    "Docker daemon unreachable": r"the Docker daemon is not reachable",
     # Not a 404: a missing package is a real failure, not a mirror's hiccup.
     "package mirror download failed": r"Failed to fetch \S+\s+(?!\s|404)|Temporary failure resolving"
                                       r"|Hash Sum mismatch|dl-cdn\.alpinelinux\.org\S*: "
                                       r"(?:temporary error|network error|DNS)",
 }
+MISSING, UNPARSEABLE = "missing", "unparseable"  # failed_tests without a report
+# pytest's own progress (`[ 42%]`) or section (`=== FAILURES ===`) lines: a test ran.
+STARTED = re.compile(r"\[\s*\d+%\]|^=+ .+ =+$", re.M)
+# run-in-dind.sh prints dockerd's log after a failure; its old errors decide nothing.
+DOCKERD_LOG = re.compile(r"^--- last lines of /var/log/dockerd\.log ---$|level=", re.M)
 ATTEMPTS = 2
 LISTED = 30  # failed tests named in the summary, at most
 
@@ -58,13 +69,15 @@ def infra_cause(text: str) -> str | None:
     return None
 
 
-def failed_tests(junit: Path) -> list[tuple[str, str]] | None:
-    """(test id, error lines) of each failed or errored test; None when the
-    report is missing or unreadable."""
+def failed_tests(junit: Path) -> list[tuple[str, str]] | str:
+    """(test id, error lines) of each failed or errored test; MISSING without
+    a report, UNPARSEABLE for one that does not parse (cut short, say)."""
+    if not junit.exists():
+        return MISSING
     try:
         root = ET.parse(junit).getroot()
     except (OSError, ET.ParseError):
-        return None
+        return UNPARSEABLE
     out = []
     for case in root.iter("testcase"):
         for bad in [*case.findall("failure"), *case.findall("error")]:
@@ -74,13 +87,25 @@ def failed_tests(junit: Path) -> list[tuple[str, str]] | None:
     return out
 
 
-def decide(failed: list[tuple[str, str]] | None, output: str) -> tuple[str | None, list[str]]:
+def before_any_test(output: str) -> str | None:
+    """The output, when no test ever ran, up to any dockerd log; else None."""
+    if STARTED.search(output):
+        return None
+    return DOCKERD_LOG.split(output, 1)[0]
+
+
+def decide(failed: list[tuple[str, str]] | str, output: str) -> tuple[str | None, list[str]]:
     """The infrastructure cause(s) to retry for (None: do not retry), and the
     summary lines that explain the attempt."""
-    if failed is None:
-        cause = infra_cause(output)
+    if failed == UNPARSEABLE:
+        return None, ["The test report does not parse (cut short?): not retried."]
+    if failed == MISSING:
+        early = before_any_test(output)
+        if early is None:
+            return None, ["Tests ran but wrote no report: not retried."]
+        cause = infra_cause(early)
         why = f"infrastructure: {cause}" if cause else "not a known infrastructure failure"
-        return cause, [f"No test report was written (the tests did not run); {why}."]
+        return cause, [f"No test ran and no report was written; {why}."]
     if not failed:
         return None, ["The command failed, but its report holds no failed test: not retried."]
     lines, causes = [], set()

@@ -67,10 +67,12 @@ def box():
     with pytest.MonkeyPatch.context() as mp:
         # The closing report needs a scanner and the canary; it only reports.
         mp.setattr(engine, "_final", lambda paths, j, results: None)
-        # Its own pull, not whatever an earlier module of this shard left: a
-        # migration test's save and load (test_migration_manifest) can leave
-        # postgres on the containerd store under a digest the registry does
-        # not serve, and the start's registry check then refuses it.
+        # Its own pull, not whatever an earlier module of this shard left:
+        # test_migration_manifest starts postgres with compose, outside any
+        # ledger, so its migration reloads it without the re-pull by
+        # approved digest a deployed project gets (userns/images.py). On the
+        # containerd store that leaves a local digest the registry does not
+        # serve, and this first deploy's registry check refuses it.
         sb.sh("docker", "pull", "-q", sb.PG)
         assert sb.deploy(paths, "shop", sb.shop_files("shop"), "2026-10-16T090000000000") == 0
         sb.wait_for_db("shop")

@@ -70,11 +70,34 @@ def test_a_report_with_no_failed_test_is_not_retried(tmp_path: Path) -> None:
     ("RuntimeError: BOXMUNGE_REQUIRE_INTEGRATION=1 but the Docker daemon is not reachable", True),
     ("ERROR: fetching https://dl-cdn.alpinelinux.org/alpine/v3.22/main: temporary error", True),
     ("ImportError while loading conftest", False),
+    # The userns-dind daemon is one boxmunge restarts: no signature of its own.
+    ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock", False),
+    # A test ran (progress, a section line): its failure blocks hold test source.
+    (f"..F.  [ 50%]\n{RATE_LIMIT}", False),
+    (f"=================================== FAILURES ===\n{RATE_LIMIT}", False),
+    # dockerd's log, printed after a failure, may hold errors it survived.
+    (f"ImportError\n--- last lines of /var/log/dockerd.log ---\n{RATE_LIMIT}", False),
+    (f'ImportError\ntime="x" level=error msg="{RATE_LIMIT}"', False),
 ])
-def test_without_a_report_the_output_decides(tmp_path: Path, output: str, retried: bool) -> None:
+def test_without_a_report_only_output_before_any_test_decides(tmp_path: Path, output: str,
+                                                              retried: bool) -> None:
     failed = retry.failed_tests(tmp_path / "absent.xml")
-    assert failed is None
+    assert failed == retry.MISSING
     assert bool(retry.decide(failed, output)[0]) is retried
+
+
+def test_a_report_that_does_not_parse_is_never_retried(tmp_path: Path) -> None:
+    junit = _junit(tmp_path, ("a", "error", RATE_LIMIT))
+    junit.write_text(junit.read_text()[:150])  # cut short
+    failed = retry.failed_tests(junit)
+    assert failed == retry.UNPARSEABLE
+    assert retry.decide(failed, RATE_LIMIT) == (
+        None, ["The test report does not parse (cut short?): not retried."])
+
+
+def test_the_runner_daemon_message_is_no_signature_in_a_report(tmp_path: Path) -> None:
+    text = "E   docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock."
+    assert retry.decide(retry.failed_tests(_junit(tmp_path, ("a", "error", text))), "")[0] is None
 
 
 def _command(tmp_path: Path, *exits: tuple[int, str]) -> list[str]:

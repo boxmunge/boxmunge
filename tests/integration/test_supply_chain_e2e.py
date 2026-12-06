@@ -39,6 +39,7 @@ from boxmunge.supply_chain.decide import updates_target
 from boxmunge.supply_chain.decisions import read_decisions
 from boxmunge.supply_chain.gate import StepKind
 from boxmunge.supply_chain.ledger import read_ledger
+from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.registry_probe import probe_digest
 from tests.api.fakes import make_invoker, read_audit
 from tests.integration import image_identity_cases as ic
@@ -68,18 +69,21 @@ def _push(tmp_path: Path, ref: str, path: str, text: str) -> str:
     containerd store may collect it before it is tagged back."""
     had = subprocess.run(["docker", "image", "inspect", ref], capture_output=True,
                          timeout=60).returncode == 0
-    keep = f"{ref.rsplit(':', 1)[0]}:keep-{uuid.uuid4().hex[:8]}"
+    keep = f"{parse_image_ref(ref).repository}:keep-{uuid.uuid4().hex[:8]}"
     if had:
         _docker("tag", ref, keep)
-    d = tmp_path / f"img-{uuid.uuid4().hex[:8]}"
-    d.mkdir()
-    (d / "Dockerfile").write_text(f"FROM {nc.BUSYBOX}\nRUN echo {text} > {path}\n")
-    _docker("build", "-q", "--provenance=false", "--sbom=false", "-t", ref, str(d))
-    _docker("push", "-q", ref)
-    _docker("image", "rm", ref)
-    if had:
-        _docker("tag", keep, ref)
-        _docker("image", "rm", keep)
+    try:
+        d = tmp_path / f"img-{uuid.uuid4().hex[:8]}"
+        d.mkdir()
+        (d / "Dockerfile").write_text(f"FROM {nc.BUSYBOX}\nRUN echo {text} > {path}\n")
+        _docker("build", "-q", "--provenance=false", "--sbom=false", "-t", ref, str(d))
+        _docker("push", "-q", ref)
+        _docker("image", "rm", ref)
+        if had:
+            _docker("tag", keep, ref)
+    finally:
+        if had:
+            subprocess.run(["docker", "image", "rm", keep], capture_output=True, timeout=60)
     return probe_digest(ref)
 
 

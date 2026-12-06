@@ -148,13 +148,16 @@ GATE = "steps.scope.outputs.relevant == 'true'"
 
 def _gated(step: dict) -> bool:
     """A work step runs only when the scope step found the change relevant:
-    on the gate alone, on the gate and a further condition (the Docker Hub
-    login: and the credentials exist), or, for a step that must also run
-    after a failure (the test report's upload), on the gate unless cancelled."""
+    on the gate alone; the Docker Hub login also only when the credentials
+    exist; the test report's upload, which must also run after a failure, on
+    the gate unless cancelled."""
     cond = step.get("if", "")
-    return "||" not in cond and (
-        cond == GATE or cond.startswith(f"{GATE} && ")
-        or cond == f"${{{{ !cancelled() && {GATE} }}}}")
+    uses = step.get("uses", "")
+    if uses.startswith("docker/login-action@"):
+        return cond == f"{GATE} && env.DOCKERHUB_LOGIN == 'true'"
+    if uses.startswith("actions/upload-artifact@"):
+        return cond == f"${{{{ !cancelled() && {GATE} }}}}"
+    return cond == GATE
 
 
 def test_the_arm64_job_always_runs_and_gates_its_steps() -> None:
