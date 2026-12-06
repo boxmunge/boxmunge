@@ -335,9 +335,12 @@ def test_nothing_is_written_when_stdout_is_not_a_terminal_or_the_command_is_not_
     assert out.written == ""
 
 
-def test_the_reset_turns_off_mouse_paste_and_alt_screen_and_shows_the_cursor() -> None:
+def test_the_reset_turns_off_mouse_and_paste_shows_the_cursor_and_leaves_the_screen_alone() -> None:
     from boxmunge_cli.terminal_reset import reset_sequence
     seq = reset_sequence().decode()
-    for mode in (1000, 1002, 1003, 1006, 1015, 2004, 1049):
+    for mode in (1000, 1002, 1003, 1006, 1015, 2004):
         assert f"\x1b[?{mode}l" in seq
+    # ?1049l restores the saved cursor even when the alternate screen is off,
+    # which would put the next prompt over an error message.
+    assert "\x1b[?1049" not in seq
     assert seq.endswith("\x1b[?25h\x1b[0m")

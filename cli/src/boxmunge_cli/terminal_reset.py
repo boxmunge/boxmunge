@@ -6,7 +6,8 @@ modes with escape sequences it writes through ssh. If the program or the
 connection dies uncleanly it never switches them off, and the terminal is
 left reporting mouse movement as typed characters. This is cleanup for that
 case; a program that exited cleanly has already done all of it, and each
-sequence below is a no-op for a mode that is not on.
+sequence below is a no-op for a mode that is not on (see the note on
+?1049l below for the one left out).
 """
 
 from __future__ import annotations
@@ -14,9 +15,12 @@ from __future__ import annotations
 from typing import IO
 
 # Mouse reporting (X10 click, button-drag, any-motion, SGR and urxvt
-# encodings), bracketed paste, the alternate screen, then show the cursor
-# and reset attributes.
-_MODES_OFF = (1000, 1002, 1003, 1006, 1015, 2004, 1049)
+# encodings) and bracketed paste, then show the cursor and reset attributes.
+# Not the alternate screen (?1049l): it is not a no-op when that screen is
+# already off, it restores the saved cursor position, so after a refusal or
+# an ssh error the next prompt would be drawn over the message. A console
+# that died while on the alternate screen leaves it; `reset` clears that.
+_MODES_OFF = (1000, 1002, 1003, 1006, 1015, 2004)
 
 
 def reset_sequence() -> bytes:

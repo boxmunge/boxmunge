@@ -12,7 +12,7 @@ anything is sent.
   draws at your terminal's size and takes keys and the mouse. Before, it ran
   without one: the display was the wrong size and quitting left your terminal
   broken (no echo, mouse movements typed as characters). It also resets your
-  terminal's mouse, paste, screen and cursor modes after the console ends,
+  terminal's mouse, paste and cursor modes after the console ends,
   however it ends. With no terminal on stdin and stdout it is refused before
   anything is sent.
 
