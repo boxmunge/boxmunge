@@ -72,6 +72,7 @@ from typing import Any
 
 from boxmunge.commands.autofix_upstream import UpstreamResult, reconcile_upstream
 from boxmunge.commands.health_state import is_monitor_stopped
+from boxmunge.commands.security_scan_core import scan_one_project_locked
 from boxmunge.commands.security_scan_inputs import ProjectScanError, load_project_meta
 from boxmunge.container_update import SKIPPED_LOCKED
 from boxmunge.cve.alerting import (
@@ -87,8 +88,12 @@ from boxmunge.cve.autofix_policy import (
 )
 from boxmunge.cve.autofix_run import AutofixOutcome, autofix_project_locked
 from boxmunge.cve.autofix_record import FailedPatch
+from boxmunge.cve.kev import load_kev
 from boxmunge.cve.policy import FindingDisposition, ProjectDecision
-from boxmunge.cve.scan_state import decisions_from_scan_state, read_scan_state
+from boxmunge.cve.scanner import ScannerError
+from boxmunge.cve.scan_state import (
+    OutdatedScanState, decisions_from_scan_state, read_scan_state,
+)
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lifecycle import Block, BlockReason, is_blocked
 from boxmunge.log import log_error, log_operation, log_warning
@@ -98,6 +103,11 @@ from boxmunge.project_inventory import Inventory, classify, project_dir_names
 from boxmunge.state import StateError
 
 _COMPONENT = "autofix"
+
+
+class FreshScanFailed(Exception):
+    """The scan made because the stored one is from an older version failed."""
+
 _READ_PROBLEMS = (StateError, ValueError, KeyError, TypeError, ManifestError,
                   ProjectScanError, OSError)
 # A patch starts only with this much more than its budget left of the window.
@@ -220,7 +230,7 @@ def busy_attempt(paths: BoxPaths, project: str) -> NightlyAttempt | None:
     """The project is locked: listed when it has something to patch (read
     without the lock, for the digest only)."""
     try:
-        cves = _cves(_nightly_findings(paths, project))
+        cves = _cves(_nightly_findings(paths, project, rescan=False))
     except _READ_PROBLEMS:
         cves = ()
     log_operation(_COMPONENT, f"{project}: nightly autofix skipped: another operation holds "
@@ -246,8 +256,11 @@ def run_nightly_autofix(paths: BoxPaths, project: str, *, until: datetime,
     upstream = _catch_up(paths, project, block, update, until)
     try:
         pairs = _nightly_pairs(paths, project)
-    except _READ_PROBLEMS as e:
-        reason = f"its stored scan or manifest cannot be read: {type(e).__name__}: {e}"
+    except (*_READ_PROBLEMS, FreshScanFailed) as e:
+        what = ("its stored scan is from an older version and the fresh scan failed"
+                if isinstance(e, FreshScanFailed)
+                else "its stored scan or manifest cannot be read")
+        reason = f"{what}: {type(e).__name__}: {e}"
         log_error(_COMPONENT, f"{project}: nightly autofix could not run: {reason}", paths,
                   project=project)
         return NightlyAttempt(project, (), AutofixOutcome(False, None, reason, ()),
@@ -350,23 +363,47 @@ def _skip_reason(paths: BoxPaths, project: str, block: Block | None) -> str | No
     return None
 
 
-def _nightly_findings(paths: BoxPaths, project: str) -> list[FindingDisposition]:
-    return [fd for _, fd in _nightly_pairs(paths, project)]
+def _nightly_findings(paths: BoxPaths, project: str, *,
+                      rescan: bool = True) -> list[FindingDisposition]:
+    return [fd for _, fd in _nightly_pairs(paths, project, rescan=rescan)]
 
 
-def _nightly_pairs(paths: BoxPaths, project: str
+def _nightly_pairs(paths: BoxPaths, project: str, *, rescan: bool = True
                    ) -> list[tuple[ProjectDecision, FindingDisposition]]:
     """The findings of the stored scan to patch tonight, with the decision
-    (image) of each. Raises what the reads raise (_READ_PROBLEMS)."""
+    (image) of each. A stored scan from an older version is scanned afresh
+    (needs the project lock), or, with `rescan` False, raises OutdatedScanState.
+    Raises what the reads raise (_READ_PROBLEMS), FreshScanFailed."""
     meta = load_project_meta(paths, project)
     if not meta.autofix:
         return []
     state = read_scan_state(paths.project_scan_state(project))
     if state is None:   # the security health check reports a project never scanned
         return []
-    decisions = decisions_from_scan_state(state, project_name=project)
+    try:
+        decisions = decisions_from_scan_state(state, project_name=project)
+    except OutdatedScanState:
+        if not rescan:
+            raise
+        log_operation(_COMPONENT, f"{project}: its stored scan is from an older version; "
+                      f"scanning it afresh for tonight's autofix", paths, project=project)
+        decisions = _fresh_decisions(paths, project)
     return [(d, fd) for d in decisions for fd in d.findings
             if urgency(fd, meta.posture) is AutofixUrgency.NIGHTLY]
+
+
+def _fresh_decisions(paths: BoxPaths, project: str) -> tuple[ProjectDecision, ...]:
+    """The project's findings from a scan made now, which records and enforces
+    nothing (the nightly scan does). Raises FreshScanFailed (this project's
+    autofix fails, reported in the digest; the run goes on) when the scan fails
+    or is incomplete."""
+    try:
+        scan = scan_one_project_locked(paths, project, kev=load_kev(paths), audit_only=True)
+    except (RuntimeError, ScannerError) as e:   # all images failed; Trivy missing
+        raise FreshScanFailed(f"{type(e).__name__}: {e}") from e
+    if scan.failed_images or scan.skipped_images or scan.unidentified:
+        raise FreshScanFailed("it did not cover every image; autofix waits for the nightly scan")
+    return scan.decisions
 
 
 def send_nightly_results(paths: BoxPaths, attempts: Sequence[NightlyAttempt]) -> None:
