@@ -63,17 +63,23 @@ def _push(tmp_path: Path, ref: str, path: str, text: str) -> str:
     """Push an image holding `path` with `text` as `ref`; returns its digest.
     The box's local store is left as it was: `ref` names what it named
     before, or nothing. (On the containerd store a deployed image's tag is
-    its only name, so losing it would lose `<repository>@<digest>` too.)"""
-    before = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", ref],
-                            capture_output=True, text=True, timeout=60)
+    its only name, so losing it would lose `<repository>@<digest>` too.)
+    The image `ref` named is held by a second name meanwhile: nameless, the
+    containerd store may collect it before it is tagged back."""
+    had = subprocess.run(["docker", "image", "inspect", ref], capture_output=True,
+                         timeout=60).returncode == 0
+    keep = f"{ref.rsplit(':', 1)[0]}:keep-{uuid.uuid4().hex[:8]}"
+    if had:
+        _docker("tag", ref, keep)
     d = tmp_path / f"img-{uuid.uuid4().hex[:8]}"
     d.mkdir()
     (d / "Dockerfile").write_text(f"FROM {nc.BUSYBOX}\nRUN echo {text} > {path}\n")
     _docker("build", "-q", "--provenance=false", "--sbom=false", "-t", ref, str(d))
     _docker("push", "-q", ref)
     _docker("image", "rm", ref)
-    if before.returncode == 0:
-        _docker("tag", before.stdout.strip(), ref)
+    if had:
+        _docker("tag", keep, ref)
+        _docker("image", "rm", keep)
     return probe_digest(ref)
 
 
