@@ -44,8 +44,11 @@ REFUSED = {
     "scripts": ("./repo/deploy/uat/boxmunge-scripts:/x", "repo/deploy/uat/boxmunge-scripts"),
     "manifest": ("./repo/deploy/uat/manifest.yml:/x", "repo/deploy/uat/manifest.yml"),
     "compose": ("./repo/deploy/uat/compose.yml:/x", "repo/deploy/uat/compose.yml"),
-    "target dir": ("./repo/deploy/uat:/x", "repo/deploy/uat/compose.yml"),
-    "a dir above it": ("./repo/deploy:/x", "repo/deploy/uat/compose.yml"),
+    "target dir": ("./repo/deploy/uat:/x", "repo/deploy/uat/boxmunge-scripts"),
+    "a dir above it": ("./repo/deploy:/x", "repo/deploy/uat/boxmunge-scripts"),
+    "trailing slash": ("./repo/deploy/uat/:/x", "repo/deploy/uat/boxmunge-scripts"),
+    "scripts, trailing slash": ("./repo/deploy/uat/boxmunge-scripts/:/x",
+                                "repo/deploy/uat/boxmunge-scripts"),
 }
 
 
@@ -57,6 +60,8 @@ def test_a_rw_mount_of_the_targets_files_is_refused(paths, volume, named) -> Non
 
 
 @pytest.mark.parametrize("volume", ["./repo/deploy/prod:/x", "./repo/boxmunge-scripts:/x",
+                                    "./repo/deploy/uat2:/x", "./repo/deploy/uat2/:/x",
+                                    "./repo/deploy/uat-data:/x",
                                     "./repo/deploy/uat/boxmunge-scripts:/x:ro"])
 def test_another_targets_files_and_read_only_mounts_are_allowed(paths, volume) -> None:
     _validate(paths, [volume])
@@ -70,19 +75,22 @@ def test_the_manifest_is_protected_even_when_the_link_points_elsewhere(paths) ->
         _validate(paths, ["./repo/deploy/uat/manifest.yml:/x"])
 
 
-def test_an_installed_release_keeps_a_scripts_mount_unless_the_hook_runs_next(
-        paths) -> None:
-    """As for the top level's scripts: tolerated at a start (protected since
-    0.12), refused before a rollback runs the pre_deploy hook."""
+def _scripts_mount(pdir: Path, rel: str) -> dict:
+    return {"services": {"web": {"image": "nginx", "volumes": [
+        {"type": "bind", "source": str(pdir / rel), "target": "/x"}]}}}
+
+
+def test_an_installed_release_never_keeps_a_nested_scripts_mount(paths) -> None:
+    """The top level's scripts are tolerated at a start (protected since
+    0.12, so a release may predate the rule); a nested target's cannot."""
     pdir = _project(paths)
-    doc = {"services": {"web": {"image": "nginx", "volumes": [
-        {"type": "bind", "source": str(pdir / "repo/deploy/uat/boxmunge-scripts"),
-         "target": "/x"}]}}}
+    doc = _scripts_mount(pdir, "repo/deploy/uat/boxmunge-scripts")
     started = own_file_problems(doc, pdir, pdir, [], target=UAT, installed=True)
-    assert not started.refused and "boxmunge-scripts" in started.tolerated[0]
-    rolled = own_file_problems(doc, pdir, pdir, [], target=UAT, installed=True,
-                               runs_pre_deploy=True)
-    assert "repo/deploy/uat/boxmunge-scripts" in rolled.refused[0]
+    assert not started.tolerated
+    assert "repo/deploy/uat/boxmunge-scripts" in started.refused[0]
+    top = own_file_problems(_scripts_mount(pdir, "repo/boxmunge-scripts"), pdir, pdir, [],
+                            target=GitTarget(), installed=True)
+    assert not top.refused and "boxmunge-scripts" in top.tolerated[0]
 
 
 def test_an_existing_container_holding_the_targets_compose_rw_must_be_replaced(

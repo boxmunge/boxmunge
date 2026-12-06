@@ -61,14 +61,16 @@ def links_refusal(links: list[str], where: str) -> str:
 
 def target_dir_problem(tree: Path, target: GitTarget) -> str | None:
     """Why the target's directory in ``tree/repo`` (git_target; the top of
-    the repository for the default) is not reached through directories
-    only, or None. Each component is looked at with lstat, never followed:
-    the commit was checked (git_target.require_target_files), so a link or
-    a missing directory here was put in the work tree after its checkout."""
-    path = tree / "repo"
-    for i, part in enumerate(target.parts[:-1]):
+    the repository for the default), ``repo`` itself included, is not
+    reached through directories only, or None. Each component is looked at
+    with lstat, never followed: the commit was checked
+    (git_target.require_target_files), so a link or a missing directory
+    here was put in the work tree after its checkout."""
+    parts = ("repo", *target.parts[:-1])
+    path = tree
+    for i, part in enumerate(parts):
         path = path / part
-        shown = "repo/" + "/".join(target.parts[:i + 1])
+        shown = "/".join(parts[:i + 1])
         try:
             st = os.lstat(path)
         except (FileNotFoundError, NotADirectoryError):

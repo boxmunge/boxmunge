@@ -14,9 +14,12 @@ from boxmunge import commit_scripts
 from boxmunge.commands.deploy import run_deploy
 from boxmunge.commit_scripts import install_commit_scripts
 from boxmunge.data_dirs import ReleaseStateError
+from boxmunge.git_slot import materialise
 from boxmunge.git_target import GitTarget, record_target
 from boxmunge.intake import scripts_problems
 from boxmunge.project_registry import add_project
+from boxmunge.release import project_data_dirs
+from boxmunge.staged_release import SLOT, release_dir
 from tests.git_helpers import commit, git, origin_with
 from tests.git_project_helpers import git_manifest
 from tests.stage_helpers import staging_docker_off
@@ -118,6 +121,15 @@ def test_a_link_on_the_way_is_a_problem(tree, tmp_path) -> None:
     assert problems and "repo/deploy/uat is a symbolic link" in problems[0]
 
 
+@pytest.mark.parametrize("target", [UAT, GitTarget()], ids=["nested", "default"])
+def test_a_linked_repo_is_refused(tree, tmp_path, target) -> None:
+    _swap_for_link(tree / "repo", tmp_path)
+    assert "repo is a symbolic link" in scripts_problems(tree, SMOKE, target)[0]
+    with pytest.raises(ReleaseStateError, match="repo is a symbolic link"):
+        install_commit_scripts(tree, target)
+    assert not os.path.lexists(tree / "boxmunge-scripts")
+
+
 def test_a_link_inside_the_nested_scripts_is_a_problem(tree, tmp_path) -> None:
     (tree / NESTED / "smoke.sh").unlink()
     os.symlink(tmp_path / "elsewhere.sh", tree / NESTED / "smoke.sh")
@@ -136,12 +148,14 @@ def test_a_pre_deploy_script_outside_the_scripts_names_the_nested_directory(tree
 HOOK = "deploy:\n  pre_deploy: './boxmunge-scripts/migrate.sh'\n"
 
 
-def test_a_deploy_of_a_nested_target_runs_its_directorys_scripts(paths, tmp_path) -> None:
+def _nested_project(paths, tmp_path, compose: str = "services:\n  web:\n    image: nginx\n"):
+    """myapp registered from deploy/uat/ of its repository, as a nested
+    registration would leave it; returns (project dir, HEAD)."""
     origin, work = origin_with(tmp_path, {"README": "x\n"})
-    commit(work, {"deploy/uat/manifest.yml": git_manifest(origin, extra=HOOK),
-                  "deploy/uat/compose.yml": "services:\n  web:\n    image: nginx\n",
-                  "deploy/uat/boxmunge-scripts/migrate.sh": "#!/bin/sh\necho uat\n",
-                  "boxmunge-scripts/migrate.sh": "#!/bin/sh\necho top\n"}, "nested")
+    sha = commit(work, {"deploy/uat/manifest.yml": git_manifest(origin, extra=HOOK),
+                        "deploy/uat/compose.yml": compose,
+                        "deploy/uat/boxmunge-scripts/migrate.sh": "#!/bin/sh\necho uat\n",
+                        "boxmunge-scripts/migrate.sh": "#!/bin/sh\necho top\n"}, "nested")
     add_project("myapp", paths)
     pdir = paths.project_dir("myapp")
     pdir.mkdir(parents=True)
@@ -149,6 +163,23 @@ def test_a_deploy_of_a_nested_target_runs_its_directorys_scripts(paths, tmp_path
     for name in ("compose.yml", "manifest.yml"):
         os.symlink(pdir / "repo" / "deploy" / "uat" / name, pdir / name)
     record_target(paths, "myapp", UAT)
+    return pdir, sha
+
+
+def test_a_staged_nested_release_is_classified_through_its_clone(paths, tmp_path) -> None:
+    """The slot's compose.yml links to repo/deploy/uat/compose.yml in its
+    clone: production's data-dir classification reads it from there."""
+    pdir, sha = _nested_project(paths, tmp_path, compose=(
+        "services:\n  web:\n    image: nginx\n    volumes:\n      - ./uploads:/u\n"))
+    release = release_dir(pdir / ".releases" / SLOT)
+    release.mkdir(parents=True)
+    materialise(pdir, sha, release, target=UAT)
+    assert os.readlink(release / "compose.yml") == "repo/deploy/uat/compose.yml"
+    assert "uploads" in project_data_dirs(pdir).staged
+
+
+def test_a_deploy_of_a_nested_target_runs_its_directorys_scripts(paths, tmp_path) -> None:
+    pdir, _sha = _nested_project(paths, tmp_path)
     with staging_docker_off(), \
             patch("boxmunge.commands.deploy.run_pre_deploy_hook", return_value=0):
         assert run_deploy("myapp", paths) == 0

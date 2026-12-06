@@ -233,11 +233,13 @@ def target_entries(target: GitTarget) -> dict[str, Protected]:
     for its target (git_target), relative to the project directory: the
     manifest and compose.yml it reads as root (the project's own links lead
     there), and the commit's scripts every checkout installs (commit_scripts),
-    which the pre_deploy hook may run."""
+    which the pre_deploy hook may run. The top level's scripts are protected
+    since 0.12, so tolerated for an installed release; a nested target's
+    cannot predate the rule, so they never are."""
     manifest, compose, scripts = target.control_entries()
     return {manifest: Protected(_READ_AS_ROOT, False),
             compose: Protected(_READ_AS_ROOT, False),
-            scripts: Protected(_COMMIT_SCRIPTS, True, True)}
+            scripts: Protected(_COMMIT_SCRIPTS, target.is_default, True)}
 
 
 def _protected(base_dir: Path, project_dir: Path, read_files: Iterable[Path],
