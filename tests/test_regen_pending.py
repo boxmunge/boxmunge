@@ -26,7 +26,12 @@ from tests.test_docker_patch import (  # noqa: F401 - box is a fixture
 )
 
 P = "myapp"
-RUNNING = overlay_stamp.running_release()
+RUNNING = "9.9.1"   # never an older release's version, whatever the checkout's
+
+
+@pytest.fixture(autouse=True)
+def _running_release(monkeypatch) -> None:
+    monkeypatch.setattr(overlay_stamp, "get_release_semver", lambda: RUNNING)
 
 
 def _old_overlay(paths: BoxPaths, name: str = P) -> None:
