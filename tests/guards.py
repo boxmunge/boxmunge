@@ -24,7 +24,8 @@ GUARD_PATTERNS = (
     "test_release_dir_links", "test_release_lint*", "test_release_notes",
     "test_release_pinning", "test_release_version", "test_release_workflow_notes",
     "test_remaining_raw_reads", "test_root_*", "test_system_image_*",
-    "test_upgrade_notes",
+    "test_upgrade_notes", "test_start_paths_parity", "test_image_pin_start_paths",
+    "test_registry_invariants", "test_plugin_api_doc",
 )
 
 

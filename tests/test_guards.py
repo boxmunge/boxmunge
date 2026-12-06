@@ -13,7 +13,7 @@ TESTS = Path(__file__).parent
 
 @pytest.mark.parametrize("pattern", GUARD_PATTERNS)
 def test_pattern_matches_a_test_file(pattern):
-    assert any(matches(p, pattern) for p in TESTS.glob("test_*.py")), (
+    assert any(matches(p, pattern) for p in TESTS.rglob("test_*.py")), (
         f"{pattern!r} in tests/guards.py matches no test file; remove or fix it")
 
 

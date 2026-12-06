@@ -23,12 +23,12 @@ SKIP_DIRS = {"integration", "vm"}
 
 def git(*args: str) -> list[str]:
     out = subprocess.run(["git", *args], cwd=REPO, check=True, capture_output=True, text=True)
-    return out.stdout.split()
+    return [line for line in out.stdout.split("\0") if line]
 
 
 def changed_files(base: str) -> set[str]:
     # Committed and uncommitted changes against the base, plus new untracked files.
-    return set(git("diff", "--name-only", base)) | set(git("ls-files", "-o", "--exclude-standard"))
+    return set(git("diff", "--name-only", "-z", base)) | set(git("ls-files", "-z", "-o", "--exclude-standard"))
 
 
 def module_of(path: str) -> str | None:
