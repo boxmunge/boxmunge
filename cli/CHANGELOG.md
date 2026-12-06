@@ -33,8 +33,6 @@ Server setup:
 - With an IP target and `--hostname`, the verified host key is recorded for
   the hostname as well as the IP, on the new ssh port, and the names recorded
   are listed.
-- The installer's release-signature check also accepts a release
-  candidate's tag; a fresh install still never takes one.
 
 SSH and host keys:
 
