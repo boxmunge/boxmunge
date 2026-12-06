@@ -67,6 +67,34 @@
    "files": [],
    "superseded_by": null,
    "refs": []
+  },
+  {
+   "id": "0.12.1-timers-start-after-apply",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "boxmunge's timers start only once an upgrade is applied",
+   "change": "An upgrade used to start new timers while the previous release was still live, so a timer added by the new release could run at once on the old code (failing, and left in 'systemctl --failed') or hold a project the upgrade then skipped. Now the upgrade installs and enables the timers and the job runner's path unit, and starts them as the last step of applying the upgrade, on the new release, after every project has restarted. A fresh install starts them at once, as before. A boxmunge-audit-rotate.service failure left from an earlier upgrade clears with 'sudo systemctl reset-failed boxmunge-audit-rotate.service'.",
+   "verify": "'systemctl list-timers \"boxmunge-*\"' lists every boxmunge timer with a next run, and 'systemctl --failed' names no boxmunge unit.",
+   "files": [],
+   "superseded_by": null,
+   "refs": [
+    "#341"
+   ]
+  },
+  {
+   "id": "0.12.1-busy-projects-reported",
+   "scope": "box",
+   "when": "after",
+   "kind": "fact",
+   "title": "An upgrade waits briefly for a busy project, and reports any it skips",
+   "change": "When another operation (a deploy, a backup) holds a project while the upgrade applies, the upgrade now waits up to 60 seconds in all for such projects before leaving one on its previous configs. A project still busy is named in a WARNING at the end of the upgrade's output, as well as in the log and a priority alert. It picks up the new release at its next deploy, resume or recover.",
+   "verify": "The upgrade's output ends without a 'were busy with another operation' WARNING, or each project it names has been redeployed since.",
+   "files": [],
+   "superseded_by": null,
+   "refs": [
+    "#341"
+   ]
   }
  ]
 }

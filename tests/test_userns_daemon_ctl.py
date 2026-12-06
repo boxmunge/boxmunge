@@ -59,3 +59,14 @@ def test_answering_asks_docker_info(monkeypatch) -> None:
         raise daemon_ctl.DockerError("Cannot connect to the Docker daemon")
     monkeypatch.setattr(daemon_ctl, "_run", down)
     assert not daemon_ctl.daemon_answers()
+
+
+def test_the_enabled_timers_and_path_unit_are_restarted_and_a_failure_is_loud(monkeypatch) -> None:
+    calls = _systemctl(monkeypatch, lambda a: 3 if a[-1] == "boxmunge-backup.timer" else 0)
+    started, disabled = SystemdTimers().restart_enabled()
+    assert disabled == ["boxmunge-backup.timer"]
+    assert "boxmunge-jobs.path" in started and "boxmunge-backup.timer" not in started
+    assert calls[-1] == ("restart", *started)
+    _systemctl(monkeypatch, lambda a: 1 if a[0] == "restart" else 0)
+    with pytest.raises(ControlError, match="systemctl restart"):
+        SystemdTimers().restart_enabled()

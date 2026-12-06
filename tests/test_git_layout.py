@@ -159,6 +159,7 @@ class TestWriteGuards:
         assert path.is_symlink() and target.read_text() == "# the repository's\n"
         assert not list(tmp_path.glob(".manifest.*.tmp"))
 
+    @pytest.mark.usefixtures("no_busy_wait")
     def test_migration_skips_a_locked_project(self, paths: BoxPaths) -> None:
         pdir = paths.project_dir("bundled")
         pdir.mkdir(parents=True)

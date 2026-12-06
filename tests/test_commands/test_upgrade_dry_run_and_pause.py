@@ -313,6 +313,7 @@ class TestOfflineOverlayRefused:
 
 
 class TestRegenTakesProjectLock:
+    @pytest.mark.usefixtures("no_busy_wait")
     def test_locked_project_configs_are_left_alone(self, tmp_path: Path) -> None:
         paths = _setup(tmp_path)
         _project(paths, "alpha")

@@ -1,21 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 """The upgrade apply, per project, under that project's lock.
 
-The lock is taken without waiting, and the checks below are made under it.
-Excluded, and reported, rather than touched: a project with an open install
-transaction (the core that finishes or abandons it migrates what it keeps),
-one whose pause or quarantine record cannot be read (whether it is meant to
-be offline cannot be told), and one whose lock is held (it keeps its old
-configs until its next deploy, resume or recover). Excluded projects do not
-fail the upgrade.
+A held lock is waited for, up to BUSY_WAIT_SECONDS in all across the apply
+(a short operation, a backup say, ends within it), and the checks below are
+made under it. Excluded, and reported, rather than touched: a project with
+an open install transaction (the core that finishes or abandons it migrates
+what it keeps), one whose pause or quarantine record cannot be read (whether
+it is meant to be offline cannot be told), and one whose lock stays held (it
+keeps its old configs until its next deploy, resume or recover). Excluded
+projects do not fail the upgrade.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterator
 
 import sys
+import time
 
 from boxmunge import bind_sources
 from boxmunge.commands.upgrade_offline import UnreadableRecord
@@ -24,7 +27,7 @@ from boxmunge.commands.upgrade_steps import (
     _regenerate_project, exclusion, install_exclusion_text, require_manifest,
 )
 from boxmunge.compose_guard import ComposeRefused, check_kept_files
-from boxmunge.fileutil import LockError, project_lock
+from boxmunge.fileutil import LockError, project_lock_wait
 from boxmunge.git_layout import alert_old_schema, alert_unlinked, relink_advice
 from boxmunge.log import log_error, log_warning
 from boxmunge.manifest import load_manifest, load_manifest_as_written, write_manifest
@@ -34,6 +37,9 @@ from boxmunge.release_txn import InstallTxn
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
+
+# How long the apply waits, in all, for projects whose lock is held.
+BUSY_WAIT_SECONDS = 60
 
 
 @dataclass
@@ -103,15 +109,38 @@ def _apply_locked(paths: BoxPaths, project_dir: Path, migration: ManifestMigrati
     _regenerate_project(paths, name, load_manifest(project_dir / "manifest.yml"), regen)
 
 
+class _WaitBudget:
+    """BUSY_WAIT_SECONDS in all for the apply's busy projects: only the time
+    spent waiting for a lock is counted, never the time spent applying."""
+
+    def __init__(self) -> None:
+        self.left = float(BUSY_WAIT_SECONDS)
+
+    @contextmanager
+    def lock(self, name: str, paths: BoxPaths) -> Iterator[None]:
+        def waiting(holder: str | None) -> None:
+            print(f"  {name} is busy (held by {holder or 'another operation'}); waiting up "
+                  f"to {round(self.left)}s for it...", flush=True)
+        asked = time.monotonic()
+        with ExitStack() as held:
+            try:
+                held.enter_context(project_lock_wait(name, paths, timeout=self.left,
+                                                     on_wait=waiting))
+            finally:
+                self.left = max(0.0, self.left - (time.monotonic() - asked))
+            yield
+
+
 def apply_projects(paths: BoxPaths) -> tuple[ManifestMigration, Regeneration, Exclusions]:
     """Migrate and regenerate every project that is not excluded. Raises
     (ManifestError, MigrationError, UpgradeGateError) where the upgrade
     cannot succeed; the shim then rolls back."""
     migration, regen, excluded = ManifestMigration(), Regeneration(), Exclusions()
+    budget = _WaitBudget()
     for project_dir in list(_project_dirs(paths)):
         name = project_dir.name
         try:
-            with project_lock(name, paths):
+            with budget.lock(name, paths):
                 why = exclusion(paths, name)
                 if why is None:
                     _apply_locked(paths, project_dir, migration, regen)
@@ -121,11 +150,10 @@ def apply_projects(paths: BoxPaths) -> tuple[ManifestMigration, Regeneration, Ex
                     excluded.unreadable[name] = why.text
                 else:
                     excluded.install[name] = str(why)
-        except LockError:
+        except LockError as e:
             excluded.busy.append(name)
-            log_warning("upgrade", f"Skipped {name}: held by another operation; it keeps its "
-                        f"current configs until its next deploy, resume or recover",
-                        paths, project=name)
+            log_warning("upgrade", f"Skipped {name}: {e} It keeps its current configs "
+                        f"until its next deploy, resume or recover", paths, project=name)
     for name, why in {**excluded.install, **excluded.unreadable}.items():
         log_warning("upgrade", f"Left {name} as it is (not migrated, regenerated or "
                     f"restarted): {why}", paths, project=name)
@@ -149,7 +177,7 @@ def notify_exclusions(paths: BoxPaths, excluded: Exclusions) -> None:
     if excluded.busy:
         _summary(paths, "upgrade: busy projects skipped",
                  f"These projects were busy and keep their previous configs until their next "
-                 f"deploy, resume or recover: {', '.join(sorted(excluded.busy))}")
+                 f"deploy, resume or recover: {', '.join(sorted(excluded.busy))}", priority=1)
 
 
 def _summary(paths: BoxPaths, title: str, body: str, *, priority: int = 0) -> None:

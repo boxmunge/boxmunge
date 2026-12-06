@@ -24,6 +24,14 @@
 # OnCalendar would take effect only at the next reboot. So each timer whose
 # unit file this run changes is restarted once the units are reloaded, and so
 # is a changed path unit, which keeps the watch it loaded the same way.
+#
+# Run by the upgrade shim, the timers and the path unit are only enabled
+# (they start at boot), never started or restarted here: this runs before the
+# swap, while the previous release's code is live, and a new Persistent=
+# timer with no record of a last run fires at once. It would run this
+# release's units on that code, and take the project locks the apply needs.
+# `boxmunge-server upgrade --apply` restarts them as its last step, on this
+# release's code (src/boxmunge/commands/upgrade_cmd.py).
 set -euo pipefail
 
 SRC="${1:?Usage: systemd-units.sh <bundle_dir>}/systemd"
@@ -94,26 +102,32 @@ for old in boxmunge-cve-scan.timer boxmunge-container-update.timer; do
     fi
 done
 
-changed=()
-for watcher in "${SRC}/"*.timer "${SRC}/"*.path; do
-    cmp -s "${watcher}" "${DEST}/${watcher##*/}" || changed+=("${watcher##*/}")
-done
 # Every service is copied, and none is enabled itself: the timers start most;
 # the scans start boxmunge-autofix.service when they queue a patch; and
 # boxmunge-jobs.path starts boxmunge-jobs.service, at boot and whenever a job
 # is queued.
+STARTED_UNITS=(
+    boxmunge-audit-rotate.timer
+    boxmunge-auto-update.timer
+    boxmunge-backup-sync.timer
+    boxmunge-backup.timer
+    boxmunge-docker-patch.timer
+    boxmunge-health.timer
+    boxmunge-jobs.path
+    boxmunge-kev-watch.timer
+    boxmunge-maintenance.timer
+)
+changed=()
+for watcher in "${SRC}/"*.timer "${SRC}/"*.path; do
+    cmp -s "${watcher}" "${DEST}/${watcher##*/}" || changed+=("${watcher##*/}")
+done
 cp "${SRC}/"*.service "${SRC}/"*.timer "${SRC}/"*.path "${DEST}/"
 systemctl daemon-reload
-systemctl enable --now \
-    boxmunge-audit-rotate.timer \
-    boxmunge-auto-update.timer \
-    boxmunge-backup-sync.timer \
-    boxmunge-backup.timer \
-    boxmunge-docker-patch.timer \
-    boxmunge-health.timer \
-    boxmunge-jobs.path \
-    boxmunge-kev-watch.timer \
-    boxmunge-maintenance.timer
-if [[ "${#changed[@]}" -gt 0 ]]; then
-    systemctl restart "${changed[@]}"
+if [[ "${FROM_UPGRADE_SHIM:-0}" == 1 ]]; then
+    systemctl enable "${STARTED_UNITS[@]}"   # upgrade --apply restarts them
+else
+    systemctl enable --now "${STARTED_UNITS[@]}"
+    if [[ "${#changed[@]}" -gt 0 ]]; then
+        systemctl restart "${changed[@]}"
+    fi
 fi

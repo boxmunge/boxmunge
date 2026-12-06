@@ -22,13 +22,14 @@ from typing import TYPE_CHECKING, Callable
 from boxmunge.api.actions import build_registry
 from boxmunge.api.jobs import JobStore
 from boxmunge.commands.health_cmd import HealthCheck
+from boxmunge.health_checks.hardening import JOBS_PATH_UNIT
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 NAME = "jobs-runner"
 JOB_QUEUE_STALE = timedelta(minutes=10)
-PATH_UNIT = "boxmunge-jobs.path"
+PATH_UNIT = JOBS_PATH_UNIT
 SERVICE = "boxmunge-jobs.service"
 SHOW = ["systemctl", "show", PATH_UNIT, SERVICE, "-p", "Id", "-p", "ActiveState", "-p", "Result"]
 SHOW_TIMEOUT = 10

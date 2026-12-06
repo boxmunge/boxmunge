@@ -219,3 +219,26 @@ def test_under_the_shim_an_unknown_live_slot_fails_loudly(tmp_path, active) -> N
              BOXMUNGE_SLOT_UNITS=str(tmp_path / "env-a" / "boxmunge-systemd"),
              FROM_UPGRADE_SHIM="1")
     assert b"not env-a or env-b" in raised.value.stderr
+
+
+def test_under_the_shim_the_units_are_enabled_and_never_started(tmp_path) -> None:
+    """Run by the upgrade shim, before the swap: a new Persistent= timer
+    started here fires at once on the previous release's code. `upgrade
+    --apply` restarts them all, last, on this release's."""
+    bundle = _bundle(tmp_path)
+    _run(tmp_path, bundle)
+    changed = bundle / "systemd" / "boxmunge-backup.timer"
+    changed.write_text(changed.read_text().replace("OnCalendar=", "OnCalendar=*-*-* 05:00\n#"))
+    calls = _run(tmp_path, bundle, FROM_UPGRADE_SHIM="1")
+    assert calls == ["daemon-reload", "enable " + " ".join(ENABLED)]
+    assert (tmp_path / "etc-systemd" / "boxmunge-backup.timer").read_text() == changed.read_text()
+
+
+def test_the_units_started_are_those_the_apply_restarts() -> None:
+    """bootstrap/systemd-units.sh's STARTED_UNITS, which `upgrade --apply`
+    restarts as SystemdTimers.restart_enabled: one list, kept in step."""
+    from boxmunge.health_checks.hardening import BOXMUNGE_TIMERS, JOBS_PATH_UNIT
+    text = SCRIPT.read_text()
+    block = text[text.index("STARTED_UNITS=(\n"):]
+    started = block[len("STARTED_UNITS=(\n"):block.index("\n)\n")].split()
+    assert sorted(started) == sorted([*BOXMUNGE_TIMERS, JOBS_PATH_UNIT]) == ENABLED

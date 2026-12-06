@@ -163,6 +163,7 @@ class TestLockSkipPushoverNotification:
         }))
         (pdir / "compose.yml").write_text("services:\n  web:\n    image: nginx:1.25\n")
 
+    @pytest.mark.usefixtures("no_busy_wait")
     @patch("boxmunge.commands.upgrade_cmd.caddy_reload")
     @patch("boxmunge.compose_guard.compose_up")
     @patch("boxmunge.notify.send_notification")

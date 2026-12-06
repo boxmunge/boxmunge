@@ -50,11 +50,16 @@ def test_open_install_excluded(paths) -> None:
     assert regen.processed == [] and overlay.read_text() == before
 
 
-def test_busy_project_excluded_without_waiting(paths) -> None:
+def test_busy_project_excluded_after_a_bounded_wait(paths, monkeypatch, capsys) -> None:
+    from boxmunge import fileutil, upgrade_exclusions
+    monkeypatch.setattr(upgrade_exclusions, "BUSY_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(fileutil, "LOCK_POLL_SECONDS", 0.02)
+    monkeypatch.setattr(fileutil, "lock_holder", lambda _p: None)
     _deployed(paths)
     with project_lock("myapp", paths):
         _m, regen, excluded = apply_projects(paths)
     assert excluded.busy == ["myapp"] and regen.processed == []
+    assert "myapp is busy" in capsys.readouterr().out
 
 
 def test_excluded_projects_are_not_restarted(paths) -> None:
