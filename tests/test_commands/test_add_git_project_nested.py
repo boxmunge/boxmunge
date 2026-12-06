@@ -104,6 +104,7 @@ def test_the_record_is_written_once_the_project_dir_exists(paths, origin) -> Non
     ("deploy//manifest.yml", "empty component"),
     ("deploy/uat/compose.yml", "does not end in /manifest.yml"),
     ("a/b/c/d/e/f/g/h/manifest.yml", "more than 8 components"),
+    ("deploy./manifest.yml", "ends with '.'"),
 ])
 def test_a_bad_path_is_refused_before_the_clone(paths, manifest, why, capsys) -> None:
     with patch.object(add_git_project_cmd, "clone") as clone:
@@ -247,3 +248,29 @@ def test_an_interrupt_in_an_existing_project_dir_removes_only_this_runs_entries(
 def test_a_failed_clone_leaves_no_project_dir(paths, tmp_path) -> None:
     assert _add(paths, str(tmp_path / "nowhere")) == 1
     assert not os.path.lexists(paths.project_dir("foo-uat"))
+
+
+def test_a_failed_cleanup_reports_what_remains_and_keeps_the_interrupt(
+        paths, origin, capsys) -> None:
+    def no_removal(path):
+        raise OSError("read-only file system")
+    with patch.object(add_git_project_cmd, "record_target", side_effect=KeyboardInterrupt), \
+            patch.object(add_git_project_cmd, "remove_nofollow", no_removal), \
+            pytest.raises(KeyboardInterrupt):
+        _add(paths, origin[0])
+    err = capsys.readouterr().err
+    assert "could not remove what this run made (read-only file system)" in err
+    assert str(paths.project_dir("foo-uat")) in err
+
+
+def test_an_interrupt_once_the_target_is_recorded_keeps_the_project(paths, origin) -> None:
+    real = add_git_project_cmd.record_target
+
+    def record_then_stop(p, name, target):
+        real(p, name, target)
+        raise KeyboardInterrupt
+    with patch.object(add_git_project_cmd, "record_target", record_then_stop), \
+            pytest.raises(KeyboardInterrupt):
+        _add(paths, origin[0])
+    assert (paths.project_dir("foo-uat") / "repo").is_dir()
+    assert unfinished_removals({"foo-uat"}, paths) == []

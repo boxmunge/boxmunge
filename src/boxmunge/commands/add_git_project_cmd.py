@@ -22,8 +22,8 @@ from boxmunge.fs_tree import remove_nofollow, symlink_nofollow
 from boxmunge.fs_nofollow import mkdir_p_deploy
 from boxmunge.git_slot import GitRefError, clone, head_sha
 from boxmunge.git_target import (
-    DEFAULT_MANIFEST, GitTarget, manifest_as_written_at, parse_manifest_path, record_target,
-    require_target_files, show_target_blob,
+    DEFAULT_MANIFEST, STATE_KEY, GitTarget, manifest_as_written_at, parse_manifest_path,
+    record_target, require_target_files, show_target_blob,
 )
 from boxmunge.identity import check_project_identity, register_project_identity
 from boxmunge.intake import scripts_problems
@@ -31,7 +31,7 @@ from boxmunge.log import log_operation
 from boxmunge.manifest import ManifestError, validate_manifest
 from boxmunge.project_registry import add_project, check_new_name, is_registered
 from boxmunge.safe_text import without_credentials
-from boxmunge.state import StateError
+from boxmunge.state import StateError, read_state
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,8 +66,9 @@ def run_add_git_project(
     try:
         checked = _clone_and_link(name, repo_url, shown_url, target, ref, paths, made)
     except BaseException:
-        _remove_made(made, failed=True)
-        raise
+        if not _was_recorded(paths, name, target):   # stopped right after the record
+            _remove_made(made, failed=True)
+        raise   # always the original: a failed cleanup only prints what remains
     if checked is None:
         _remove_made(made, failed=False)
         return 1
@@ -103,12 +104,15 @@ def _clone_and_link(name: str, repo_url: str, shown_url: str, target: GitTarget,
     project_dir = paths.project_dir(name)
     repo_dir = project_dir / "repo"
     print(f"Cloning {shown_url}...")
+    # Each entry is tracked before it is made, so nothing made goes
+    # untracked; one that exists already is never tracked (clone refuses it).
+    if not os.path.lexists(repo_dir):
+        made.append(repo_dir)
     try:
         clone(repo_url, repo_dir, ref or None)
     except GitRefError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return None
-    made.append(repo_dir)
 
     checked = _checked_manifest(name, repo_dir, target, ref, paths)
     if checked is None:
@@ -118,8 +122,8 @@ def _clone_and_link(name: str, repo_url: str, shown_url: str, target: GitTarget,
     # clone made repo/ as deploy, and the rest is handed over here.
     for sub in ("backups", "data"):
         if not os.path.lexists(project_dir / sub):
-            mkdir_p_deploy(project_dir / sub)
             made.append(project_dir / sub)
+            mkdir_p_deploy(project_dir / sub)
 
     # Symlink compose.yml and manifest.yml from the target's directory in
     # repo to the project root. The links stay root's: owning a link grants
@@ -127,24 +131,44 @@ def _clone_and_link(name: str, repo_url: str, shown_url: str, target: GitTarget,
     for link, src in (("compose.yml", repo_dir / target.repo_rel("compose.yml")),
                       ("manifest.yml", repo_dir / target.manifest)):
         dst = project_dir / link
-        if (link == "manifest.yml" or src.exists()) and not dst.exists():
-            symlink_nofollow(src, dst)
+        if (link == "manifest.yml" or src.exists()) and not os.path.lexists(dst):
             made.append(dst)
+            symlink_nofollow(src, dst)
 
     # Recorded once the project directory exists: a deploy record without
     # one reads as a half-finished removal (project_registry). Nothing made
-    # is removed after this: the project is complete but for registration.
+    # is removed after this: the project is complete but for registration
+    # (and an interrupt before the clear is caught by _was_recorded).
     record_target(paths, name, target)
     made.clear()
     return checked
 
 
+def _was_recorded(paths: BoxPaths, name: str, target: GitTarget) -> bool:
+    """Whether this run's nested target is in the deploy record (the default
+    is recorded as nothing): the project directory then stays with it."""
+    if target.is_default:
+        return False
+    try:
+        return read_state(paths.project_deploy_state(name)).get(STATE_KEY) == target.manifest
+    except StateError:
+        return False
+
+
 def _remove_made(made: list[Path], *, failed: bool) -> None:
-    """Remove what this run made (newest first), never following a link."""
+    """Remove what this run made (newest first), never following a link.
+    A removal that fails is reported with what remains, never raised: the
+    caller's own error or interrupt is the one that counts."""
     if not made:
         return
-    for path in reversed(made):
-        remove_nofollow(path)
+    try:
+        for path in reversed(made):
+            remove_nofollow(path)
+    except OSError as e:
+        left = ", ".join(str(p) for p in made if os.path.lexists(p))
+        print(f"  ERROR: could not remove what this run made ({e}); remove by hand: {left}",
+              file=sys.stderr)
+        return
     if failed:
         print(f"  Stopped: removed what this run made ({made[0]}).", file=sys.stderr)
     elif len(made) > 1 or made[0].name == "repo":
