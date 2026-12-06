@@ -148,9 +148,9 @@ def test_writable_bin_dir_and_root_warn(box):
 
 def test_env_active_pointing_outside_the_slots_warns(box):
     (box.root / "env-active").unlink()
-    (box.root / "env-active").symlink_to("/tmp/evil")
+    (box.root / "env-active").symlink_to("/tmp/elsewhere")
     check = _check(box)
-    assert check.status == "warn" and "points at /tmp/evil, not env-a or env-b" in check.detail
+    assert check.status == "warn" and "points at /tmp/elsewhere, not env-a or env-b" in check.detail
 
 
 def test_env_active_not_a_link_warns(box):

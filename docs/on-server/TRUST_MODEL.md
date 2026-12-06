@@ -358,10 +358,12 @@ Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 ```
 
-The `Defaults` line gives these commands a reset environment and a fixed `PATH` (Debian's own)
-whatever `/etc/sudoers` says, and `!setenv` refuses `sudo -E` and `sudo VAR=value` for them even
-where a `Defaults setenv` allows it elsewhere. Variables a sudoers file names in `env_keep` still pass, as they
-would under Debian's defaults. The shim and `install.sh` set `umask 022`, so the venv slots and
+The `Defaults` line gives exactly these commands their own environment handling, so the rule does
+not depend on the host's sudoers defaults: `env_reset` and `secure_path` (Debian's own) give a
+reset environment and a fixed `PATH`, and `!setenv` refuses caller-set variables
+(`sudo VAR=value`) and `sudo -E` even where a `Defaults setenv` allows them for other commands.
+Variables a sudoers file names in `env_keep` still pass, as they would under Debian's defaults.
+The shim and `install.sh` set `umask 022`, so the venv slots and
 `bin/` they write are root's and not group- or other-writable; `health` (`platform-files`) warns
 if that, or this rule, drifts.
 

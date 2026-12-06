@@ -12,11 +12,12 @@
 # or any other subcommand (each verb takes exactly one version), and `auto`
 # and `repair-deps` take no further words.
 # The rule carries its own env_reset, !setenv and secure_path for exactly
-# these commands, so it does not depend on /etc/sudoers keeping Debian's:
-# !setenv refuses `sudo -E` and `sudo VAR=value` (PATH, BASH_ENV) even where
-# a `Defaults setenv` would allow them for deploy's other commands. The path
-# is Debian's own: the shim finds cosign in /usr/local/bin. A sudoers file
-# that already says env_keep keeps those variables, as with Debian's.
+# these commands, so it does not depend on the host's sudoers defaults:
+# env_reset and secure_path give them a reset environment and a fixed PATH,
+# and !setenv refuses caller-set variables (`sudo VAR=value`) and `sudo -E`
+# even where a `Defaults setenv` allows them for other commands. The path is
+# Debian's own: the shim finds cosign in /usr/local/bin. Variables a sudoers
+# file names in env_keep still pass, as with Debian's defaults.
 # platform-files health checks the Defaults line (SUDOERS_DEFAULTS there).
 # ---------------------------------------------------------------------------
 sudoers_rule() {

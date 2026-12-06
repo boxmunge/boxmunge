@@ -2,10 +2,11 @@
 
 A throwaway `debian:trixie` container installs sudo, writes the rule from
 scripts/boxmunge-upgrade.d/system.sh, and runs a stand-in shim as deploy. The
-rule's own Defaults must hold even when the host's sudoers is weakened: no
-env_reset or secure_path, or `Defaults:deploy setenv`, which would otherwise let
-`sudo PATH=... BASH_ENV=...` or `sudo -E` reach the bash shim as root. Needs
-Docker and network access to the Debian mirror.
+rule's own Defaults apply whatever the host's sudoers defaults are: with no
+env_reset or secure_path there the environment is still reset and PATH fixed,
+and with `Defaults:deploy setenv` caller-set variables (`sudo VAR=value`) and
+`sudo -E` are still refused. Needs Docker and network access to the Debian
+mirror.
 """
 from __future__ import annotations
 
@@ -37,15 +38,15 @@ sudoers_rule > /etc/sudoers.d/boxmunge-deploy
 chmod 0440 /etc/sudoers.d/boxmunge-deploy
 visudo -cf /etc/sudoers.d/boxmunge-deploy && visudo -c >/dev/null && echo VISUDO_OK
 as_deploy() {{ echo "== $1"; su deploy -s /bin/bash -c "$2" 2>&1 || true; }}
-as_deploy stock "export FOO=x PATH=/evil:\\$PATH; sudo -n {SHIM} auto"
+as_deploy stock "export FOO=x PATH=/caller/bin:\\$PATH; sudo -n {SHIM} auto"
 as_deploy force-target "sudo -n {SHIM} force-target 1.2.3"
 sed -i -e 's/^Defaults\\s*env_reset/Defaults !env_reset/' -e '/secure_path/d' /etc/sudoers
-as_deploy weakened "export FOO=x PATH=/evil:\\$PATH; sudo -n {SHIM} auto"
+as_deploy host-defaults-off "export FOO=x PATH=/caller/bin:\\$PATH; sudo -n {SHIM} auto"
 echo 'Defaults:deploy setenv' > /etc/sudoers.d/zz-setenv
 chmod 0440 /etc/sudoers.d/zz-setenv
 visudo -c >/dev/null
-as_deploy setenv-vars "sudo -n PATH=/evil BASH_ENV=/tmp/x {SHIM} auto"
-as_deploy setenv-E "export FOO=x BASH_ENV=/tmp/x PATH=/evil:\\$PATH; sudo -n -E {SHIM} auto"
+as_deploy setenv-vars "sudo -n PATH=/caller/bin BASH_ENV=/tmp/x {SHIM} auto"
+as_deploy setenv-E "export FOO=x BASH_ENV=/tmp/x PATH=/caller/bin:\\$PATH; sudo -n -E {SHIM} auto"
 echo "== list"
 sudo -l -U deploy
 """
@@ -63,7 +64,7 @@ def _sections(out: str) -> dict[str, str]:
     return parts
 
 
-def test_the_rule_holds_its_own_environment_under_a_weakened_sudoers() -> None:
+def test_the_rule_keeps_its_own_environment_whatever_the_host_defaults() -> None:
     result = subprocess.run(
         ["docker", "run", "--rm", "--name", f"bmtest-sudoers-{uuid.uuid4().hex[:10]}",
          "-v", f"{REPO / 'scripts' / 'boxmunge-upgrade.d' / 'system.sh'}:/system.sh:ro",
@@ -76,7 +77,7 @@ def test_the_rule_holds_its_own_environment_under_a_weakened_sudoers() -> None:
     assert s["stock"].strip() == clean, out
     assert "RAN" not in s["force-target"], out
     # /etc/sudoers without env_reset or secure_path: the rule's own still apply.
-    assert s["weakened"].strip() == clean, out
+    assert s["host-defaults-off"].strip() == clean, out
     # Defaults:deploy setenv: !setenv refuses caller-set variables and -E.
     assert "RAN" not in s["setenv-vars"] and "not allowed to set" in s["setenv-vars"], out
     assert "RAN" not in s["setenv-E"] and "not allowed to preserve" in s["setenv-E"], out
