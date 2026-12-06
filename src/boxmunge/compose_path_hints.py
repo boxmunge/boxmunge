@@ -34,11 +34,20 @@ def _volume_source(volume: Any) -> Any:
     return None
 
 
+def _path_like(value: Any) -> bool:
+    """A relative file path as written (``web``, ``./web``, ``a.env``): not
+    absolute, interpolated, or a URL or git address (``:``)."""
+    return (isinstance(value, str) and value != "" and not value.startswith(("/", "~"))
+            and ":" not in value and "$" not in value)
+
+
 def relative_sources(compose: Any) -> list[str]:
-    """The relative paths (``./x``, ``../x``) the literal compose file names
-    as build contexts, bind sources, env files and secret or config files,
-    in file order, each once."""
+    """The relative paths the literal compose file names as build contexts,
+    env files and secret or config files (bare or ``./``-prefixed), and as
+    bind sources (``./x`` or ``../x``: a bare word there is a named
+    volume), in file order, each once."""
     found: list[Any] = []
+    binds: list[Any] = []
     services = compose.get("services") if isinstance(compose, dict) else None
     for svc in (services.values() if isinstance(services, dict) else ()):
         if not isinstance(svc, dict):
@@ -46,14 +55,15 @@ def relative_sources(compose: Any) -> list[str]:
         build = svc.get("build")
         found.append(build.get("context") if isinstance(build, dict) else build)
         volumes = svc.get("volumes")
-        found += [_volume_source(v) for v in (volumes if isinstance(volumes, list) else ())]
+        binds += [_volume_source(v) for v in (volumes if isinstance(volumes, list) else ())]
         if "env_file" in svc:
             found += _env_files(svc["env_file"])
     for section in ("secrets", "configs"):
         entries = compose.get(section) if isinstance(compose, dict) else None
         for entry in (entries.values() if isinstance(entries, dict) else ()):
             found.append(entry.get("file") if isinstance(entry, dict) else None)
-    relative = [s for s in found if isinstance(s, str) and s.startswith(("./", "../"))]
+    binds = [b for b in binds if isinstance(b, str) and b.startswith(("./", "../"))]
+    relative = [s for s in found + binds if _path_like(s)]
     return list(dict.fromkeys(relative))
 
 
@@ -67,8 +77,8 @@ def relative_path_hints(project_dir: Path, compose: Any, target: GitTarget) -> l
     hints = []
     for source in relative_sources(compose):
         rel = os.path.normpath(source)
-        if "$" in rel or rel == ".." or rel.startswith("../"):
-            continue   # interpolated, or outside the project dir (validation names it)
+        if rel == ".." or rel.startswith("../"):
+            continue   # outside the project dir (validation names it)
         if os.path.lexists(project_dir / rel):
             continue
         if os.path.lexists(project_dir / "repo" / target.dir / rel):

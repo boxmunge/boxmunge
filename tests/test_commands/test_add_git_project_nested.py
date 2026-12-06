@@ -206,3 +206,44 @@ def test_the_cli_passes_the_manifest_path() -> None:
             pytest.raises(SystemExit):
         cmd_add_git_project(["foo-uat", "u"])
     assert run.call_args.kwargs["manifest"] == "manifest.yml"
+
+
+def test_an_empty_manifest_option_is_refused_not_read_as_the_default(paths, capsys) -> None:
+    with patch("boxmunge.paths.BoxPaths", lambda: paths), \
+            patch.object(add_git_project_cmd, "clone") as clone, \
+            pytest.raises(SystemExit) as exc:
+        cmd_add_git_project(["foo-uat", "u", "--manifest", ""])
+    assert exc.value.code == 1
+    clone.assert_not_called()
+    assert "manifest path '' is empty" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("where", ["record_target", "symlink_nofollow", "_checked_manifest"])
+@pytest.mark.parametrize("raised", [KeyboardInterrupt, OSError])
+def test_an_interrupt_or_error_before_the_record_removes_what_was_made(
+        paths, origin, where, raised, capsys) -> None:
+    def stop(*_a, **_k):
+        raise raised("stopped")
+    with patch.object(add_git_project_cmd, where, stop), pytest.raises(raised):
+        _add(paths, origin[0])
+    err = capsys.readouterr().err
+    assert "removed what this run made" in err and "project-add" not in err
+    assert not paths.project_dir("foo-uat").exists()
+    assert not os.path.lexists(paths.project_deploy_state("foo-uat"))
+    assert _add(paths, origin[0]) == 0   # and the command runs again
+
+
+def test_an_interrupt_in_an_existing_project_dir_removes_only_this_runs_entries(
+        paths, origin) -> None:
+    pdir = paths.project_dir("foo-uat")
+    (pdir / "data").mkdir(parents=True)
+    (pdir / "data" / "kept").write_text("x\n")
+    with patch.object(add_git_project_cmd, "record_target", side_effect=KeyboardInterrupt), \
+            pytest.raises(KeyboardInterrupt):
+        _add(paths, origin[0])
+    assert sorted(os.listdir(pdir)) == ["data"] and (pdir / "data" / "kept").exists()
+
+
+def test_a_failed_clone_leaves_no_project_dir(paths, tmp_path) -> None:
+    assert _add(paths, str(tmp_path / "nowhere")) == 1
+    assert not os.path.lexists(paths.project_dir("foo-uat"))

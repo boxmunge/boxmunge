@@ -376,10 +376,10 @@ def links_to_target(tree: Path, name: str, target: GitTarget) -> bool:
     """True if ``tree/<name>`` is a link naming exactly the target's file in
     ``tree/repo/``: as add-git-project writes it (absolute) or as
     relink_advice and a staged slot do (``repo/<dir>/<name>``). Judged on
-    the link's text, normalised, never by following it, so a link to the
-    same name in another directory of the repository is not one."""
+    the link's exact text, never followed or normalised: a ``.`` or ``..``
+    component, a doubled or trailing ``/`` or another directory's file is
+    not one (``..`` after a component that is a link leaves it)."""
     path = tree / name
     if not os.path.islink(path):
         return False
-    return (os.path.normpath(os.path.join(tree, os.readlink(path)))
-            == os.path.normpath(tree / target.link_text(name)))
+    return os.readlink(path) in (target.link_text(name), str(tree / target.link_text(name)))

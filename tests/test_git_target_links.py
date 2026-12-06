@@ -36,14 +36,38 @@ def _link(tree: Path, name: str, text: str) -> None:
     os.symlink(text, tree / name)
 
 
-@pytest.mark.parametrize("spelling", ["absolute", "repo/deploy/uat/{}", "./repo/deploy/uat/{}"])
-def test_the_targets_own_links_pass_however_spelt(tree, spelling) -> None:
+@pytest.mark.parametrize("spelling", ["absolute", "repo/deploy/uat/{}"])
+def test_the_targets_own_links_pass_as_written(tree, spelling) -> None:
     for name in ("manifest.yml", "compose.yml"):
         text = (str(tree / "repo/deploy/uat" / name) if spelling == "absolute"
                 else spelling.format(name))
         _link(tree, name, text)
         assert links_to_target(tree, name, UAT)
     assert target_links_problem(tree, UAT, "foo-uat") is None
+
+
+@pytest.mark.parametrize("spelling", [
+    "./repo/deploy/uat/{}", "repo/deploy/./uat/{}", "repo/deploy/prod/../uat/{}",
+    "repo//deploy/uat/{}", "repo/deploy/uat/{}/", "{tree}/repo/deploy/prod/../uat/{}",
+])
+def test_a_link_needing_normalising_is_refused(tree, spelling) -> None:
+    for name in ("manifest.yml", "compose.yml"):
+        _link(tree, name, spelling.replace("{tree}", str(tree)).format(name))
+        assert not links_to_target(tree, name, UAT)
+
+
+def test_dot_dot_after_a_linked_directory_is_not_taken_lexically(tree) -> None:
+    """repo/deploy/prod a link elsewhere: prod/../uat is not deploy/uat."""
+    (tree / "repo" / "other" / "x").mkdir(parents=True)
+    (tree / "repo" / "other" / "uat").mkdir()
+    (tree / "repo" / "other" / "uat" / "manifest.yml").write_text("other\n")
+    for name in ("manifest.yml", "compose.yml"):
+        os.unlink(tree / "repo" / "deploy" / "prod" / name)
+    os.rmdir(tree / "repo" / "deploy" / "prod")
+    os.symlink("../other/x", tree / "repo" / "deploy" / "prod")
+    _link(tree, "manifest.yml", "repo/deploy/prod/../uat/manifest.yml")
+    assert (tree / "manifest.yml").read_text() == "other\n"   # where a read would go
+    assert not links_to_target(tree, "manifest.yml", UAT)
 
 
 def test_a_link_to_another_directorys_file_is_refused(tree) -> None:
@@ -117,6 +141,8 @@ COMPOSE = {
                             {"type": "bind", "source": "./long", "target": "/l"},
                             {"type": "volume", "source": "./not-a-bind", "target": "/v"}]},
         "api": {"build": {"context": "./repo/api"}, "env_file": "./a.env"},
+        "bare": {"build": "worker", "env_file": "c.env", "volumes": ["cache:/c", "./x"]},
+        "remote": {"build": "https://example.com/r.git#main", "env_file": "${ENV}/d.env"},
     },
     "secrets": {"s": {"file": "./secret.txt"}},
     "configs": {"c": {"file": "../outside"}},
@@ -124,8 +150,9 @@ COMPOSE = {
 
 
 def test_relative_sources_are_every_literal_relative_path_once() -> None:
-    assert relative_sources(COMPOSE) == ["./web", "./conf", "./long", "./a.env", "./b.env",
-                                         "./repo/api", "./secret.txt", "../outside"]
+    assert relative_sources(COMPOSE) == [
+        "./web", "./a.env", "./b.env", "./repo/api", "worker", "c.env", "./secret.txt",
+        "../outside", "./conf", "./long", "./x"]
 
 
 def test_a_path_only_the_targets_directory_has_gets_a_hint(tmp_path) -> None:
@@ -134,8 +161,12 @@ def test_a_path_only_the_targets_directory_has_gets_a_hint(tmp_path) -> None:
     (pdir / "repo" / "deploy" / "uat" / "web").mkdir()
     (pdir / "web").mkdir()                       # present in the project dir: fine
     (pdir / "repo" / "api").mkdir()
+    (pdir / "repo" / "deploy" / "uat" / "c.env").write_text("A=1\n")
     hints = relative_path_hints(pdir, COMPOSE, UAT)
-    assert hints == [f"compose.yml: './conf' is relative to the project directory "
+    assert hints == [f"compose.yml: 'c.env' is relative to the project directory "
+                     f"({pdir}/c.env), not to deploy/uat/; did you mean "
+                     f"'./repo/deploy/uat/c.env'?",
+                     f"compose.yml: './conf' is relative to the project directory "
                      f"({pdir}/conf), not to deploy/uat/; did you mean "
                      f"'./repo/deploy/uat/conf'?"]
     assert relative_path_hints(pdir, COMPOSE, GitTarget()) == []

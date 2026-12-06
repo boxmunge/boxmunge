@@ -18,7 +18,7 @@ import os
 import sys
 from typing import TYPE_CHECKING, Any
 
-from boxmunge.fs_tree import rmtree_nofollow, symlink_nofollow
+from boxmunge.fs_tree import remove_nofollow, symlink_nofollow
 from boxmunge.fs_nofollow import mkdir_p_deploy
 from boxmunge.git_slot import GitRefError, clone, head_sha
 from boxmunge.git_target import (
@@ -58,53 +58,28 @@ def run_add_git_project(
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
 
-    repo_dir = project_dir / "repo"
-    made_dir = not os.path.lexists(project_dir)
     shown_url = without_credentials(repo_url)   # a URL may carry a password: never shown or logged
-    print(f"Cloning {shown_url}...")
+    # What this run makes, removed again if it stops before the target is
+    # recorded (a refusal, an error, an interrupt), so the corrected command
+    # runs without "already exists" and no half-made project is left.
+    made: list[Path] = [] if os.path.lexists(project_dir) else [project_dir]
     try:
-        clone(repo_url, repo_dir, ref or None)
-    except GitRefError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
-
-    checked = _checked_manifest(name, repo_dir, target, ref, paths)
+        checked = _clone_and_link(name, repo_url, shown_url, target, ref, paths, made)
+    except BaseException:
+        _remove_made(made, failed=True)
+        raise
     if checked is None:
-        # Nothing but the clone exists yet: remove it, so the corrected
-        # command runs without "already exists".
-        rmtree_nofollow(project_dir if made_dir else repo_dir)
-        print(f"  Removed the clone ({project_dir if made_dir else repo_dir}); "
-              f"correct the command and run it again.", file=sys.stderr)
+        _remove_made(made, failed=False)
         return 1
     written, sha = checked
-    manifest_id = written.get("id", "")
 
-    # The project tree is deploy's whoever adds it (an operator's sudo):
-    # clone made repo/ as deploy, and the rest is handed over here.
-    mkdir_p_deploy(project_dir / "backups")
-    mkdir_p_deploy(project_dir / "data")
-
-    # Symlink compose.yml and manifest.yml from the target's directory in
-    # repo to the project root. The links stay root's: owning a link grants
-    # nothing, and deploy owns the directory holding them.
-    compose_src = repo_dir / target.repo_rel("compose.yml")
-    compose_dst = project_dir / "compose.yml"
-    if compose_src.exists() and not compose_dst.exists():
-        symlink_nofollow(compose_src, compose_dst)
-
-    manifest_dst = project_dir / "manifest.yml"
-    if not manifest_dst.exists():
-        symlink_nofollow(repo_dir / target.manifest, manifest_dst)
-
-    # Recorded once the project directory exists: a deploy record without
-    # one reads as a half-finished removal (project_registry).
-    record_target(paths, name, target)
-    register_project_identity(name, manifest_id, paths)
-    if not target.is_default:
-        _warn_nested_compose(name, project_dir, sha, target, written, paths)
     try:
+        register_project_identity(name, written.get("id", ""), paths)
+        if not target.is_default:
+            _warn_nested_compose(name, project_dir, sha, target, written, paths)
         add_project(name, paths)
     except (ValueError, StateError, OSError) as e:
+        # The target is recorded: project-add finishes the registration.
         print(f"ERROR: Project '{name}' was created from {shown_url} but not registered: "
               f"{e}\n  Fix that, then run: project-add {name}", file=sys.stderr)
         return 1
@@ -113,10 +88,68 @@ def run_add_git_project(
     log_operation("add-git-project", f"Added git project from {shown_url}{shown_target}",
                   paths, project=name)
     print(f"Project '{name}' created from {shown_url}{shown_target}.")
-    _print_env_notes(name, repo_dir, target)
+    _print_env_notes(name, project_dir / "repo", target)
     print(f"  Run 'prod-deploy {name}' to deploy its first release; stage the releases "
           f"after it.")
     return 0
+
+
+def _clone_and_link(name: str, repo_url: str, shown_url: str, target: GitTarget,
+                    ref: str | None, paths: BoxPaths,
+                    made: list[Path]) -> tuple[dict[str, Any], str] | None:
+    """Clone, check the target's manifest in the cloned commit, link the
+    project dir to the target's files and record the target. Appends what
+    it makes to `made`. None, having printed why, on a refusal."""
+    project_dir = paths.project_dir(name)
+    repo_dir = project_dir / "repo"
+    print(f"Cloning {shown_url}...")
+    try:
+        clone(repo_url, repo_dir, ref or None)
+    except GitRefError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return None
+    made.append(repo_dir)
+
+    checked = _checked_manifest(name, repo_dir, target, ref, paths)
+    if checked is None:
+        return None
+
+    # The project tree is deploy's whoever adds it (an operator's sudo):
+    # clone made repo/ as deploy, and the rest is handed over here.
+    for sub in ("backups", "data"):
+        if not os.path.lexists(project_dir / sub):
+            mkdir_p_deploy(project_dir / sub)
+            made.append(project_dir / sub)
+
+    # Symlink compose.yml and manifest.yml from the target's directory in
+    # repo to the project root. The links stay root's: owning a link grants
+    # nothing, and deploy owns the directory holding them.
+    for link, src in (("compose.yml", repo_dir / target.repo_rel("compose.yml")),
+                      ("manifest.yml", repo_dir / target.manifest)):
+        dst = project_dir / link
+        if (link == "manifest.yml" or src.exists()) and not dst.exists():
+            symlink_nofollow(src, dst)
+            made.append(dst)
+
+    # Recorded once the project directory exists: a deploy record without
+    # one reads as a half-finished removal (project_registry). Nothing made
+    # is removed after this: the project is complete but for registration.
+    record_target(paths, name, target)
+    made.clear()
+    return checked
+
+
+def _remove_made(made: list[Path], *, failed: bool) -> None:
+    """Remove what this run made (newest first), never following a link."""
+    if not made:
+        return
+    for path in reversed(made):
+        remove_nofollow(path)
+    if failed:
+        print(f"  Stopped: removed what this run made ({made[0]}).", file=sys.stderr)
+    elif len(made) > 1 or made[0].name == "repo":
+        print(f"  Removed the clone ({made[0]}); correct the command and run it again.",
+              file=sys.stderr)
 
 
 def _checked_manifest(name: str, repo_dir: Path, target: GitTarget, ref: str | None,
@@ -210,5 +243,8 @@ def cmd_add_git_project(args: list[str]) -> None:
     )
     name, repo_url = parsed.positional
     paths = BoxPaths()
+    # Only an absent --manifest is the default: an empty one (an unset
+    # variable in a script) is refused by parse_manifest_path.
+    manifest = parsed.get("--manifest")
     sys.exit(run_add_git_project(name, repo_url, paths, ref=parsed.get("--ref"),
-                                 manifest=parsed.get("--manifest") or DEFAULT_MANIFEST))
+                                 manifest=DEFAULT_MANIFEST if manifest is None else manifest))

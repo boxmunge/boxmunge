@@ -163,7 +163,8 @@ add-git-project foo-prod https://github.com/example/foo.git --ref main --manifes
 
 - The file is always named `manifest.yml`. The path is relative to the top of the repository: at
   most 8 components of ASCII letters, digits, `.`, `_` and `-`, with no empty, `.` or `..`
-  component, no component starting with `-`, and no `.git` or `boxmunge-scripts` component.
+  component, no component starting with `-` or ending in `.`, and no `.git` or
+  `boxmunge-scripts` component.
 - The manifest's directory holds the project's `compose.yml` (required) and its
   `boxmunge-scripts/`. Nothing is read from the top of the repository, and there is no fallback
   to a top-level manifest.
