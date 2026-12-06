@@ -3,9 +3,9 @@
  "scope": "box",
  "when": "after",
  "kind": "fact",
- "title": "The deploy user's sudo rule sets its own environment, and health checks platform file ownership",
- "change": "The sudo rule the upgrade shim writes for deploy (/etc/sudoers.d/boxmunge-deploy) now names its five commands by an alias and gives them their own env_reset, !setenv (a caller cannot pass variables with sudo -E or VAR=value) and secure_path (Debian's default PATH), so it no longer relies on /etc/sudoers keeping Debian's defaults; the commands deploy may run are unchanged. The installer and the upgrade shim also set umask 022 explicitly; file modes on a standard box are unchanged. A new health check, platform-files, warns (never errors) if /opt/boxmunge, bin/, the venv slots, env-active or the sudo rule stop being root's alone.",
- "verify": "As the supervisor user, 'sudo -l -U deploy' shows env_reset, !setenv and secure_path under deploy's command-specific defaults, and 'sudo boxmunge-server health' shows platform-files OK.",
+ "title": "Health checks that the platform's own files stay root's alone",
+ "change": "The installer and the upgrade shim now set umask 022 explicitly; file modes on a standard box are unchanged. A new health check, platform-files, warns (never errors) if /opt/boxmunge, bin/, the venv slots or env-active stop being owned by root and not writable by group or other. OPERATIONS.md lists everything it checks and how to put it back.",
+ "verify": "As the supervisor user, 'sudo boxmunge-server health' shows platform-files OK.",
  "files": [],
  "superseded_by": null,
  "refs": [

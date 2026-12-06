@@ -41,6 +41,7 @@ NOT_DOCKER = {
     ("health_checks/jobs_runner.py", "unit_states", "?"): "systemctl show of the jobs units; never talks to Docker",
     ("api/job_runner.py", "_spawn_worker", "?"): "boxmunge-server _run-job <id>: the job worker, which builds its own docker_env() for any compose call",
     ("as_deploy.py", "run_as_deploy", "?"): "the manifest's pre_deploy hook, and git in the project's repo or the slot's clone",
+    ("as_deploy.py", "read_as_deploy", "?"): "git cat-file in the project's repo, its output bounded (git_slot._git_bytes)",
     ("bounded_run.py", "run_bounded", "?"): "the caller's argv and env; service_exec passes docker_env()",
     ("commands/autofix_queue_cmd.py", "start_autofix_unit", "systemctl"): "starts the autofix unit without waiting",
     ("commands/auto_update_cmd.py", "run_auto_update", "?"): "execs the upgrade shim, whose boxmunge-server scrubs its own docker calls",

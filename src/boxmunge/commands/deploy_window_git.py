@@ -31,9 +31,11 @@ from boxmunge.fs_nofollow import chmod_nofollow
 from boxmunge.fs_tree import mkdir_nofollow, rmtree_nofollow
 from boxmunge.compose_own_files import pre_deploy_command
 from boxmunge.git_slot import (
-    has_untracked, head_sha, manifest_at, materialise, tracked_files, untracked_files,
+    has_untracked, head_sha, materialise, tracked_files, untracked_files,
 )
+from boxmunge.git_target import manifest_at, recorded_target
 from boxmunge.manifest import load_manifest
+from boxmunge.state import StateError
 from boxmunge.staging_copies import slot_made
 
 if TYPE_CHECKING:
@@ -173,10 +175,10 @@ def commit_refused(paths: BoxPaths, project_name: str, component: str,
     try:
         replaced = txn.replaced_ref if txn is not None else head_sha(repo)
         manifest = (load_manifest(candidate / "manifest.yml") if candidate is not None
-                    else manifest_at(repo, sha))
+                    else manifest_at(repo, sha, recorded_target(paths, project_name)))
         window = candidate_commit_window(paths, project_name, sha, candidate, replaced,
                                          hooked=pre_deploy_command(manifest) is not None)
-    except WINDOW_ERRORS as e:
+    except (*WINDOW_ERRORS, StateError) as e:
         return window_failed(command, e), ()
     if window.writes:
         message = refusal(what, command, window.writes, two_steps=two_steps)

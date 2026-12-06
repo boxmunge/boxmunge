@@ -363,9 +363,8 @@ not depend on the host's sudoers defaults: `env_reset` and `secure_path` (Debian
 reset environment and a fixed `PATH`, and `!setenv` refuses caller-set variables
 (`sudo VAR=value`) and `sudo -E` even where a `Defaults setenv` allows them for other commands.
 Variables a sudoers file names in `env_keep` still pass, as they would under Debian's defaults.
-The shim and `install.sh` set `umask 022`, so the venv slots and
-`bin/` they write are root's and not group- or other-writable; `health` (`platform-files`) warns
-if that, or this rule, drifts.
+The shim and `install.sh` set `umask 022`, so the venv slots and `bin/` they write are root's and
+not group- or other-writable; `health` (`platform-files`) warns if that, or this rule, drifts.
 
 - `auto` discovers the latest release and upgrades to it.
 - `target <version>` takes exactly one strict-semver argument. It refuses a

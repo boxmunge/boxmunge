@@ -18,7 +18,6 @@
 # even where a `Defaults setenv` allows them for other commands. The path is
 # Debian's own: the shim finds cosign in /usr/local/bin. Variables a sudoers
 # file names in env_keep still pass, as with Debian's defaults.
-# platform-files health checks the Defaults line (SUDOERS_DEFAULTS there).
 # ---------------------------------------------------------------------------
 sudoers_rule() {
     cat <<EOF

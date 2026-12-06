@@ -20,8 +20,8 @@ new_root a
 run_shim install-sudoers
 expect 0 "Wrote deploy sudo rule" "install-sudoers writes the rule"
 shim="$BOXMUNGE_ROOT/bin/boxmunge-upgrade"
-# The exact paths and argument patterns of every entry, as before, now named
-# by an alias that carries its own env_reset, !setenv and secure_path.
+# The exact paths and argument patterns of every entry, named by an alias that
+# carries its own env_reset, !setenv and secure_path.
 entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *"
 defaults='Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
 expected_rule="Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $entries
@@ -30,6 +30,10 @@ deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"
 rules="$(grep -v '^#' "$BOXMUNGE_SUDOERS_FILE")"
 [[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check and guide" \
     || fail "unexpected sudoers rule: $rules"
+# Every NOPASSWD command is the alias the Defaults line covers, nothing else.
+nopasswd="$(grep 'NOPASSWD:' "$BOXMUNGE_SUDOERS_FILE" | sed 's/.*NOPASSWD:[[:space:]]*//')"
+[[ "$nopasswd" == "BOXMUNGE_DEPLOY_CMDS" ]] && pass "every NOPASSWD command is covered by the Defaults alias" \
+    || fail "NOPASSWD commands outside the Defaults alias: $nopasswd"
 # The shim finds cosign on PATH: secure_path must keep its directory.
 cosign_dir="$(sed -n 's/^COSIGN_BIN="\(.*\)\/cosign"$/\1/p' "$REPO_DIR/bootstrap/cosign.sh")"
 [[ -n "$cosign_dir" && ":$(sed 's/.*secure_path="\(.*\)"$/\1/' <<<"$defaults"):" == *":$cosign_dir:"* ]] \
