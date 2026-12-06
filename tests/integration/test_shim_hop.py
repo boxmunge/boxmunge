@@ -19,7 +19,8 @@ bundle's shim must be one self-contained file; the new shim, once installed,
 must wait for the old shim's upgrade and honour the probation it starts. A
 hop whose apply fails after the swap is rolled back by the old shim, which
 must take away the units this release added and put back the ones it
-retired: that is why the floor is 0.11.11, the first shim that does.
+retired: that is why the floor is at least 0.11.11, the first shim that does
+(0.11.12 is the floor because 0.11.11's readiness check is broken).
 
 The old shims in old_shims/ are released files. Below the floor: v0.11.10
 (the shim of the release before the floor) and v0.11.0, each tag's
@@ -27,13 +28,13 @@ The old shims in old_shims/ are released files. Below the floor: v0.11.10
 every release from v0.9.2 to v0.10.0 shipped, so also that of a box on
 v0.9.16); v0.9.1 (the shim of every release from v0.7.0 to v0.9.1, whose
 import test reads `boxmunge.__version__`); and v0.6.3 (the same import test,
-and it never runs install.sh). At the floor: v0.11.11, extracted from the
+and it never runs install.sh). At the floor: v0.11.12, extracted from the
 published release bundle (its SHA256SUMS checked), the shim of the floor and
 bridge release, which every box below the floor arrives with.
 
-The bridge release here is a stand-in that ships the real v0.11.11 shim: its
+The bridge release here is a stand-in that ships the real v0.11.12 shim: its
 own pre-flight is not run. A box below 0.11.0 told to install it is refused
-by the real 0.11.11 in turn, which names 0.11.6 (tests/test_upgrade_floor.py
+by the real 0.11.12 in turn, which names 0.11.6 (tests/test_upgrade_floor.py
 of that release).
 
 The image has sudo, so each sudo rule a shim writes is checked by the real
@@ -180,7 +181,7 @@ def test_below_the_floor_the_release_is_refused_and_the_bridge_release_still_ins
     assert facts["clear_rc"] == "0" and facts["CLEARED_BLOCKLIST"] == "none", log
 
 
-FLOOR_SHIM = ("boxmunge-upgrade-v0.11.11", "0.11.11")
+FLOOR_SHIM = ("boxmunge-upgrade-v0.11.12", "0.11.12")
 # The units this release adds, and the timers it retires (shim_hop.sh's box
 # starts with the previous release's).
 ADDED = ("boxmunge-audit-rotate.service", "boxmunge-audit-rotate.timer",
@@ -204,7 +205,7 @@ def test_old_shim_hop_leaves_a_working_shim(
     # function that was never defined.
     assert "unbuilt source shim" not in log and "command not found" not in log, log
     assert facts["check-probation_rc"] == "0", log
-    # 0.11.11 had no jobs gate: the new shim made it, deploy's, as install does.
+    # 0.11.12 had no jobs gate: the new shim made it, deploy's, as install does.
     assert facts["JOBS_GATE"] == "deploy:deploy:750,deploy:deploy:660", log
     # install.sh, run by the shim, leaves the previous release (the rollback
     # target) alone: nothing installed into it.
@@ -243,7 +244,7 @@ def test_old_shim_hop_leaves_a_working_shim(
 
 
 def test_a_failed_hop_from_the_floor_puts_the_previous_units_back(bundle: Path, image: str) -> None:
-    """The apply fails after the swap: the 0.11.11 shim that started the
+    """The apply fails after the swap: the 0.11.12 shim that started the
     upgrade rolls it back, and with it the units this release's install.sh
     put in place."""
     old_shim, installed = FLOOR_SHIM
@@ -257,7 +258,7 @@ def test_a_failed_hop_from_the_floor_puts_the_previous_units_back(bundle: Path, 
     after_install = facts["UNITS_AFTER_INSTALL_SH"].split(",")
     assert set(ADDED) <= set(after_install) and not set(RETIRED) & set(after_install), log
     # ...and the rollback put back the previous release's: the added timers
-    # disabled and removed, the retired ones back and enabled. 0.11.11's
+    # disabled and removed, the retired ones back and enabled. 0.11.12's
     # restore knows only .service and .timer units, so it leaves the job
     # runner's path unit behind...
     assert facts["UNITS"].split(",") == sorted(

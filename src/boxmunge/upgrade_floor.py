@@ -10,10 +10,14 @@ left exactly as it was, still able to install the bridge release.
 Shims of 0.5.8 to 0.9.1 never reach the dry run. Their pre-flight first
 reads `boxmunge.__version__`, which fails with package_version_refusal().
 
-The floor is 0.11.11 because a failed upgrade is rolled back by the shim
-that started it, and only shims from 0.11.11 on put the previous release's
-systemd units back (scripts/boxmunge-upgrade.d/units.sh); 0.12 adds and
-retires units. The refusal names one release to install first, the bridge.
+The floor is 0.11.12 for two reasons. A failed upgrade is rolled back by the
+shim that started it, and only shims from 0.11.11 on put the previous
+release's systemd units back (scripts/boxmunge-upgrade.d/units.sh); 0.12 adds
+and retires units. That holds for everything below 0.11.11. And 0.11.11's own
+readiness check is broken: its `upgrade-check` venv build gets no
+requirements, and its gate downloads into a private /tmp that the prerequisite
+scripts cannot see, so an upgrade to 0.12 that starts from it fails
+confusingly. 0.11.12 fixes both. The refusal names one release to install first, the bridge.
 The bridge has a floor of its own: a box below 0.11.0 that targets it is
 refused in turn and told to install 0.11.6 first, so every box gets here.
 """
@@ -28,9 +32,9 @@ from boxmunge.version import get_build_version, parse_version_string
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
-UPGRADE_FLOOR = "0.11.11"
+UPGRADE_FLOOR = "0.11.12"
 # The last release that installs over a box below the floor.
-BRIDGE_RELEASE = "0.11.11"
+BRIDGE_RELEASE = "0.11.12"
 SHIM = "sudo /opt/boxmunge/bin/boxmunge-upgrade"
 BRIDGE_COMMAND = f"{SHIM} target {BRIDGE_RELEASE}"
 

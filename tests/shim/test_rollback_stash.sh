@@ -87,10 +87,10 @@ run_shim check-probation
 expect 2 "stashes/$RECORDED cannot be opened" "a missing recorded stash is refused"
 drop_root
 
-# The record a released shim's own record_stash writes (0.11.11, the upgrade
+# The record a released shim's own record_stash writes (0.11.12, the upgrade
 # floor) is the one this shim's rollback restores, not the newer-named stash
 # planted beside it.
-for released in v0.11.11; do
+for released in v0.11.12; do
     box none
     echo "deploy's stash" > "$BOXMUNGE_ROOT/stashes/$PLANTED"
     written="$(
