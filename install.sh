@@ -13,7 +13,7 @@
 #   bash install.sh --upgrade-shim
 
 set -euo pipefail
-
+umask 022  # what a stock box gives already; slots and bin/ stay 0755/0644 whatever the caller's
 BOXMUNGE_ROOT="/opt/boxmunge"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 

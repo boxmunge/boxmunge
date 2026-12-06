@@ -67,6 +67,19 @@ expect 0 "Wrote deploy sudo rule" "install-sudoers replaces the previous release
 run_shim install-sudoers
 [[ "$RC" -eq 0 && "$OUT" != *"Wrote"* ]] && pass "the rewritten rule is left alone after" || fail "rewritten again: $OUT"
 
+# The shim runs with umask 022 whatever its caller's (visudo, run by the
+# shim, reports the umask it inherited).
+UMASKBIN="$(mktemp -d)"
+printf '#!/usr/bin/env bash\numask > "%s/seen"\n' "$UMASKBIN" > "$UMASKBIN/visudo"
+chmod +x "$UMASKBIN/visudo"
+for caller in 077 000; do
+    rm -f "$BOXMUNGE_SUDOERS_FILE" "$UMASKBIN/seen"
+    (umask "$caller"; PATH="$UMASKBIN:$PATH" run_shim install-sudoers)
+    [[ "$(cat "$UMASKBIN/seen" 2>/dev/null)" == 0022 ]] && pass "caller umask $caller: the shim runs with 022" \
+        || fail "caller umask $caller: the shim ran with $(cat "$UMASKBIN/seen" 2>/dev/null)"
+done
+rm -rf "$UMASKBIN"
+
 # An older, wider rule is tightened.
 rm -f "$BOXMUNGE_SUDOERS_FILE"
 echo "deploy ALL=(root) NOPASSWD: $BOXMUNGE_ROOT/bin/boxmunge-upgrade" > "$BOXMUNGE_SUDOERS_FILE"
