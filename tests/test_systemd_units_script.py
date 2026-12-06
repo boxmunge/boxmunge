@@ -232,3 +232,13 @@ def test_under_the_shim_the_units_are_enabled_and_never_started(tmp_path) -> Non
     calls = _run(tmp_path, bundle, FROM_UPGRADE_SHIM="1")
     assert calls == ["daemon-reload", "enable " + " ".join(ENABLED)]
     assert (tmp_path / "etc-systemd" / "boxmunge-backup.timer").read_text() == changed.read_text()
+
+
+def test_the_units_started_are_those_the_apply_restarts() -> None:
+    """bootstrap/systemd-units.sh's STARTED_UNITS, which `upgrade --apply`
+    restarts as SystemdTimers.restart_enabled: one list, kept in step."""
+    from boxmunge.health_checks.hardening import BOXMUNGE_TIMERS, JOBS_PATH_UNIT
+    text = SCRIPT.read_text()
+    block = text[text.index("STARTED_UNITS=(\n"):]
+    started = block[len("STARTED_UNITS=(\n"):block.index("\n)\n")].split()
+    assert sorted(started) == sorted([*BOXMUNGE_TIMERS, JOBS_PATH_UNIT]) == ENABLED

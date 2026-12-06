@@ -510,20 +510,19 @@ def _no_real_dns_or_tls_probe():
 class FakeTimers:
     """Stands in for userns.daemon_ctl.SystemdTimers where `upgrade --apply`
     restarts the boxmunge timers last: off a box there is no systemd. Each
-    restart is recorded in ``events``; ``fail`` makes it raise."""
+    restart is recorded in ``events``; set ``fail`` to an exception to raise."""
 
     def __init__(self, events: list[str]) -> None:
         self.events = events
-        self.fail = False
+        self.fail: Exception | None = None
 
     def __call__(self) -> "FakeTimers":
         return self
 
     def restart_enabled(self) -> tuple[list[str], list[str]]:
         from boxmunge.health_checks.hardening import BOXMUNGE_TIMERS, JOBS_PATH_UNIT
-        from boxmunge.userns.daemon_ctl import ControlError
-        if self.fail:
-            raise ControlError("systemctl restart failed: test stub")
+        if self.fail is not None:
+            raise self.fail
         self.events.append("timers restarted")
         return [*BOXMUNGE_TIMERS, JOBS_PATH_UNIT], []
 

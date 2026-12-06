@@ -11,6 +11,7 @@ Dispatch modes:
   (default)   full five-step flow with stash, self-test, and health check
 """
 
+import subprocess
 import sys
 
 from boxmunge.commands.health_cmd import run_health
@@ -185,7 +186,7 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     print(f"[{step}/{total}] Starting the boxmunge timers...")
     try:
         started, disabled = SystemdTimers().restart_enabled()
-    except ControlError as e:
+    except (ControlError, subprocess.TimeoutExpired) as e:
         return _gate_failed(paths, UpgradeGateError(f"starting the boxmunge timers failed: {e}"))
     print(f"  Started: {', '.join(started) or 'none'}")
     if disabled:
@@ -198,10 +199,11 @@ def _report_busy(excluded: Exclusions, restart: Restart) -> None:
     operation held, which this release has not fully reached."""
     busy = sorted(set(excluded.busy) | set(restart.skipped_locked))
     if busy:
+        sys.stdout.flush()  # journald interleaves the two streams: this line must be last
         print(f"\nWARNING: {len(busy)} project(s) were busy with another operation and were "
               f"not fully upgraded: {', '.join(busy)}. Each picks up this release at its next "
               f"deploy, resume or recover; redeploy it once that operation ends.",
-              file=sys.stderr)
+              file=sys.stderr, flush=True)
 
 
 def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:

@@ -12,9 +12,10 @@ projects do not fail the upgrade.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterator
 
 import sys
 import time
@@ -108,22 +109,38 @@ def _apply_locked(paths: BoxPaths, project_dir: Path, migration: ManifestMigrati
     _regenerate_project(paths, name, load_manifest(project_dir / "manifest.yml"), regen)
 
 
+class _WaitBudget:
+    """BUSY_WAIT_SECONDS in all for the apply's busy projects: only the time
+    spent waiting for a lock is counted, never the time spent applying."""
+
+    def __init__(self) -> None:
+        self.left = float(BUSY_WAIT_SECONDS)
+
+    @contextmanager
+    def lock(self, name: str, paths: BoxPaths) -> Iterator[None]:
+        def waiting(holder: str | None) -> None:
+            print(f"  {name} is busy (held by {holder or 'another operation'}); waiting up "
+                  f"to {round(self.left)}s for it...", flush=True)
+        asked = time.monotonic()
+        with ExitStack() as held:
+            try:
+                held.enter_context(project_lock_wait(name, paths, timeout=self.left,
+                                                     on_wait=waiting))
+            finally:
+                self.left = max(0.0, self.left - (time.monotonic() - asked))
+            yield
+
+
 def apply_projects(paths: BoxPaths) -> tuple[ManifestMigration, Regeneration, Exclusions]:
     """Migrate and regenerate every project that is not excluded. Raises
     (ManifestError, MigrationError, UpgradeGateError) where the upgrade
     cannot succeed; the shim then rolls back."""
     migration, regen, excluded = ManifestMigration(), Regeneration(), Exclusions()
-    deadline = time.monotonic() + BUSY_WAIT_SECONDS
+    budget = _WaitBudget()
     for project_dir in list(_project_dirs(paths)):
         name = project_dir.name
-
-        def waiting(holder: str | None, name: str = name) -> None:
-            left = max(0, round(deadline - time.monotonic()))
-            print(f"  {name} is busy (held by {holder or 'another operation'}); waiting up "
-                  f"to {left}s for it...", flush=True)
         try:
-            with project_lock_wait(name, paths, on_wait=waiting,
-                                   timeout=max(0.0, deadline - time.monotonic())):
+            with budget.lock(name, paths):
                 why = exclusion(paths, name)
                 if why is None:
                     _apply_locked(paths, project_dir, migration, regen)

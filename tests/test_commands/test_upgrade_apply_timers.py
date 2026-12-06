@@ -9,6 +9,7 @@ Persistent= timer fired at once on the previous release's code, and its
 maintenance run held project locks the apply then skipped."""
 from __future__ import annotations
 
+import subprocess
 import threading
 import time
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from boxmunge.commands.upgrade_cmd import _run_apply
 from boxmunge.commands.upgrade_steps import ManifestMigration, Regeneration, Restart
 from boxmunge.fileutil import project_lock
 from boxmunge.upgrade_exclusions import Exclusions
+from boxmunge.userns.daemon_ctl import ControlError
 
 
 def _apply(paths, events: list[str], restart: Restart | None = None,
@@ -46,8 +48,13 @@ def test_the_timers_start_last_after_the_project_restarts(paths, fake_timers, ca
     assert "boxmunge-maintenance.timer" in out and "boxmunge-jobs.path" in out
 
 
-def test_a_failed_timer_start_fails_the_apply_loudly(paths, fake_timers, capsys) -> None:
-    fake_timers.fail = True
+@pytest.mark.parametrize("failure", [
+    ControlError("systemctl restart failed: test stub"),
+    subprocess.TimeoutExpired(["systemctl", "restart"], 300),
+], ids=["refused", "timed-out"])
+def test_a_failed_timer_start_fails_the_apply_loudly(paths, fake_timers, capsys,
+                                                     failure) -> None:
+    fake_timers.fail = failure
     assert _apply(paths, fake_timers.events) == 1
     assert "starting the boxmunge timers failed" in capsys.readouterr().err
 
@@ -104,3 +111,33 @@ def test_a_project_released_within_the_wait_is_applied(paths, quick_wait, capsys
     assert excluded.busy == [] and regen.processed == ["myapp"]
     assert time.monotonic() - started < 2
     assert "myapp is busy (held by pid 4242: boxmunge backup)" in capsys.readouterr().out
+
+
+def test_time_spent_applying_does_not_use_up_the_busy_wait(paths, quick_wait, tmp_path,
+                                                          monkeypatch) -> None:
+    """The budget is for waiting: a slow project early in the loop leaves a
+    busy one later its whole wait."""
+    monkeypatch.setattr(upgrade_exclusions, "BUSY_WAIT_SECONDS", 0.4)
+    dirs = [tmp_path / "aaa", tmp_path / "zzz"]
+    held, release = threading.Event(), threading.Event()
+    applied = []
+
+    def hold() -> None:
+        with project_lock("zzz", paths):
+            held.set()
+            release.wait(5)
+
+    def slow_apply(p, project_dir, migration, regen) -> None:
+        if project_dir.name == "aaa":
+            time.sleep(0.6)  # longer than the whole budget
+            threading.Timer(0.15, release.set).start()
+        applied.append(project_dir.name)
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(5)
+    with patch.object(upgrade_exclusions, "_project_dirs", lambda p: iter(dirs)), \
+            patch.object(upgrade_exclusions, "exclusion", lambda p, n: None), \
+            patch.object(upgrade_exclusions, "_apply_locked", slow_apply):
+        _m, _regen, excluded = upgrade_exclusions.apply_projects(paths)
+    holder.join()
+    assert excluded.busy == [] and applied == ["aaa", "zzz"]
