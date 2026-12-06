@@ -383,3 +383,13 @@ def links_to_target(tree: Path, name: str, target: GitTarget) -> bool:
     if not os.path.islink(path):
         return False
     return os.readlink(path) in (target.link_text(name), str(tree / target.link_text(name)))
+
+
+def project_env_note(repo: Path, sha: str, target: GitTarget) -> str | None:
+    """A one-line NOTE when commit `sha` has a project.env in the target's
+    folder (boxmunge never reads it), else None."""
+    rel = target.repo_rel("project.env")
+    if rel not in _tree_entries(repo, sha, [rel]):
+        return None
+    return (f"NOTE: the commit has {rel}, which boxmunge does not read: move its values to "
+            f"the compose.yml environment: or set them with 'secrets set <project> KEY=value'.")

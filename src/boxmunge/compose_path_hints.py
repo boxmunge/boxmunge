@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from boxmunge.git_slot import GitRefError
 from boxmunge.git_target import GitTarget
 
 
@@ -86,3 +87,40 @@ def relative_path_hints(project_dir: Path, compose: Any, target: GitTarget) -> l
                          f"({project_dir}/{rel}), not to {target.dir}/; did you mean "
                          f"'./repo/{target.dir}/{rel}'?")
     return hints
+
+
+def _commit_notices(project_dir: Path, sha: str, target: GitTarget) -> None:
+    """Lines a deploy or stage tells about commit `sha` before it goes on: a
+    NOTE for a project.env in the target's folder (never read) and, for a
+    nested target, the relative-path hints. A compose.yml that cannot be
+    parsed gets no hints: the release checks that follow refuse it, naming
+    the problem."""
+    import yaml
+
+    from boxmunge.git_target import project_env_note, show_target_blob
+    repo = project_dir / "repo"
+    lines = []
+    note = project_env_note(repo, sha, target)
+    if note:
+        lines.append(note)
+    if target.is_default:
+        return lines
+    try:
+        compose = yaml.safe_load(show_target_blob(repo, sha, target.repo_rel("compose.yml")))
+    except (yaml.YAMLError, GitRefError):
+        return lines
+    return lines + [f"WARN: {h}" for h in relative_path_hints(project_dir, compose, target)]
+
+
+def print_commit_notices(project_dir: Path, sha: str, target: GitTarget) -> None:
+    """Print the commit's notices. Advice only: when they cannot be read,
+    one line says so and the deploy or stage goes on (its own checks refuse
+    anything that matters)."""
+    try:
+        lines = _commit_notices(project_dir, sha, target)
+    except (GitRefError, OSError) as e:
+        print(f"  NOTE: notices about the commit's project.env and relative paths were "
+              f"skipped: {e}")
+        return
+    for line in lines:
+        print(f"  {line}")

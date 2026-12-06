@@ -8,8 +8,10 @@ import json
 import sys
 
 from boxmunge.commands.argv import parse_args
+from boxmunge.git_target import recorded_target
 from boxmunge.log import log_operation
 from boxmunge.paths import BoxPaths
+from boxmunge.state import StateError
 from boxmunge.project_registry import (
     ProjectRegistryError, add_project, load_registered_projects,
 )
@@ -29,6 +31,13 @@ def cmd_project_add(args: list[str]) -> None:
     print(f"Project '{name}' registered.")
 
 
+def _git_suffix(name: str, paths: BoxPaths) -> str:
+    """" (git: deploy/uat/manifest.yml)" for a project with a non-default
+    manifest path, else nothing. A bad record raises StateError."""
+    target = recorded_target(paths, name)
+    return "" if target.is_default else f" (git: {target.manifest})"
+
+
 def cmd_project_list(args: list[str]) -> None:
     """List all registered project names."""
     as_json = parse_args("project-list", args, flags={"--json"}).has("--json")
@@ -44,5 +53,13 @@ def cmd_project_list(args: list[str]) -> None:
     if not projects:
         print("No projects registered. Use 'project-add <name>' to register one.")
         return
+    failed = False
     for name in projects:
-        print(name)
+        try:
+            print(name + _git_suffix(name, paths))
+        except StateError as e:
+            print(name)
+            print(f"ERROR: {name}: {e}", file=sys.stderr)
+            failed = True
+    if failed:
+        sys.exit(1)

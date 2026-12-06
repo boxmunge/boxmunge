@@ -171,3 +171,12 @@ def test_every_mcp_tool_is_an_allowlisted_shell_command() -> None:
     for tool, (command, form) in SHELL_FORMS.items():
         assert command in ALLOWED_COMMANDS, f"MCP tool {tool} has no shell command"
         assert operator_only_reason(command, form) is None, f"MCP tool {tool} is operator-only"
+
+
+def test_no_action_backs_registration_or_a_manifest_path_change() -> None:
+    """Choosing which manifest a project deploys is an operator decision made
+    when it is registered: no API action or MCP tool reaches it."""
+    from boxmunge.api.actions import build_registry
+    clis = {a.cli for a in build_registry().actions()}
+    assert not clis & {"add-git-project", "git-manifest"}
+    assert not {d["name"] for d in _TOOL_DEFS} & {"add_git_project", "git_manifest"}

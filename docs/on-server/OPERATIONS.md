@@ -133,6 +133,15 @@ deploy's own config and the system's (`/etc/gitconfig`), the same in the deploy 
 `sudo`. An upgrade's dry run and apply warn about each git project whose `repo/` deploy does not
 own (one cloned, or fetched into, as root), naming the fix: `chown -R deploy:deploy <p>/repo`.
 
+A git project deploys the `manifest.yml` at the top of its repository unless it was registered
+with another one (a `manifest.yml` in a subdirectory, such as `deploy/uat/manifest.yml`). A
+non-default path shows in `status` (a "Git manifests" section, present only when a project has one, and `git_manifest` in `status
+--json`) and in `project-list` (`myapp (git: deploy/uat/manifest.yml)`); a project on the default
+shows nothing new. `project.get` reports `git_manifest` for every git project (`manifest.yml` for
+the default, null for a bundle project). A `project.env` committed in the manifest's folder is
+never read: `prod-deploy` and `stage` print a NOTE naming it, and its values belong in the
+`compose.yml` `environment:` or in `secrets set`.
+
 A git project's `manifest.yml` and `compose.yml` are symlinks into `repo/`, so every deploy
 reads the repository's files. boxmunge never writes them. When an upgrade raises the manifest
 schema, a git project's manifest is migrated in memory each time it is read, and the upgrade
