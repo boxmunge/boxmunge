@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Server commands that print their plan and ask 'Proceed? [y/N]' before
-they act (the server's commands/confirm.py).
+"""Server commands that need a terminal here: those that print their plan and
+ask 'Proceed? [y/N]' before they act (the server's commands/confirm.py), and
+full-screen ones (the console).
 
 ssh gives a remote command no terminal unless asked to (-t), and the server
 refuses to ask without one, so without --yes such a command could never
@@ -18,6 +19,9 @@ from boxmunge_cli.exitcodes import USAGE, CliExit
 # Commands that ask whenever --yes is absent. `resume --no-start` hands the
 # pause to a deploy without asking; `inbox` asks only for `inbox clean`.
 _ASKING = frozenset({"rollback", "pause", "resume", "recover", "restore", "project-delete"})
+
+# Full-screen commands: they need a terminal on stdin and stdout, always.
+INTERACTIVE = frozenset({"console"})
 
 
 def have_terminal() -> bool:
@@ -38,10 +42,26 @@ def asks(command: str, args: list[str] | tuple[str, ...]) -> bool:
     return command in _ASKING
 
 
+def is_interactive(command: str, args: list[str] | tuple[str, ...]) -> bool:
+    """Whether the server command is a full-screen program (help is not)."""
+    return command in INTERACTIVE and not any(a in ("-h", "--help") for a in args)
+
+
+def have_screen() -> bool:
+    """Whether a full-screen program can run here: stdin and stdout are terminals."""
+    return have_terminal() and sys.stdout is not None and sys.stdout.isatty()
+
+
 def needs_terminal(command: str, args: list[str] | tuple[str, ...], shown: str) -> bool:
-    """True when the command must run with ssh -t so the server can ask.
-    Raises CliExit (usage) when it would ask and nobody here can answer;
-    `shown` is how the operator typed it, for the message."""
+    """True when the command must run with ssh -t so the server can ask or
+    draw. Raises CliExit (usage) when it needs a terminal and there is none
+    here; `shown` is how the operator typed it, for the message."""
+    if is_interactive(command, args):
+        if have_screen():
+            return True
+        raise CliExit(USAGE, f"'{shown}' is a full-screen program and needs a terminal on "
+                             f"both stdin and stdout, and there is none here. Nothing was "
+                             f"sent. Run it again from a terminal.")
     if not asks(command, args):
         return False
     if have_terminal():
