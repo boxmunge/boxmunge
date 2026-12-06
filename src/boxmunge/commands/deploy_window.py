@@ -35,17 +35,20 @@ from boxmunge.compose_resolve import (
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.docker_run import DockerError
 from boxmunge.git_slot import head_sha, tracked_files
+from boxmunge.git_target import recorded_target
 from boxmunge.log import log_error
 from boxmunge.manifest import ManifestError
 from boxmunge.release import live_code_entries, project_data_dirs
 from boxmunge.release_txn import InstallTxn, rewind_install
+from boxmunge.state import StateError
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 Held = list[tuple[str, str, str]]
 # What a check of the window raises when it cannot tell (see below).
-WINDOW_ERRORS = (DockerError, ComposeResolveError, ManifestError, OSError, ValueError)
+WINDOW_ERRORS = (DockerError, ComposeResolveError, ManifestError, OSError, ValueError,
+                 StateError)
 
 
 def held_binds(project_name: str) -> Held:
@@ -67,12 +70,14 @@ def judge(paths: BoxPaths, project_name: str, held: Held, tree: Path,
     hook = pre_deploy_command(manifest)
     return held_write_problems(
         held, model, tree, project_dir, [*read_files, *model_env_files(model, tree)],
-        pre_deploy_files(hook, tree, project_dir), code() if hook else [])
+        pre_deploy_files(hook, tree, project_dir), code() if hook else [],
+        target=recorded_target(paths, project_name))
 
 
-# Each raises DockerError, ComposeResolveError, ManifestError, OSError or
+# Each raises DockerError, ComposeResolveError, ManifestError, OSError,
 # ValueError (GitRefError, ReleaseStateError, a pre_deploy command shlex
-# cannot split) when what the containers could change cannot be told.
+# cannot split) or StateError (a recorded git_manifest that is not valid)
+# when what the containers could change cannot be told.
 
 def installed_writes(paths: BoxPaths, project_name: str,
                      manifest: dict[str, Any]) -> list[HeldWrite]:

@@ -43,6 +43,7 @@ from boxmunge.compose_own_files import BindProblems, container_bind_problems
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.docker import compose_up, start_containers
 from boxmunge.docker_run import DockerError
+from boxmunge.git_target import GitTarget, recorded_target
 from boxmunge.image_pins import pinned_image_problem
 from boxmunge.intake import IntakeError, validate_release_tree
 from boxmunge.log import log_error
@@ -57,6 +58,7 @@ from boxmunge.staged_release import (
 )
 from boxmunge.staging_copies import foreign_copies
 from boxmunge.staging_isolation import separation_problems
+from boxmunge.state import StateError
 from boxmunge.supply_chain.start_check import digest_identity_problem
 
 if TYPE_CHECKING:
@@ -260,7 +262,7 @@ def check_start(
         # refusal of anything changed.
         earlier = checked_start.of_start(earlier, project_name, compose_files)
         held = [] if deploying else _container_problems(
-            project_name, project_dir, list(earlier.walked)).refused
+            paths, project_name, component, project_dir, list(earlier.walked)).refused
         if checked_start.unchanged(earlier, project_name, project_dir, compose_files):
             if held:
                 raise _refused(paths, project_name, component, held[0] + _REDEPLOY)
@@ -274,7 +276,8 @@ def check_start(
         _, walked = compose_references.walk_references(
             project_dir / compose_files[0], (project_dir,))
         if not deploying:
-            problems = _container_problems(project_name, project_dir, walked)
+            problems = _container_problems(paths, project_name, component, project_dir,
+                                           walked)
             if problems.refused:
                 raise BindSourceError(problems.refused[0] + _REDEPLOY)
         model = compose_resolve.resolve_deployed_config(
@@ -342,10 +345,20 @@ def _renewal_redo(paths: BoxPaths, project_name: str) -> str:
 _REDEPLOY = " The project's containers hold this mount; redeploy to replace it."
 
 
-def _container_problems(project_name: str, project_dir: Path,
-                        read_files: list[Path]) -> BindProblems:
+def _git_target(paths: BoxPaths, project_name: str, component: str) -> GitTarget:
+    """The project's recorded git target (git_target.recorded_target);
+    ComposeRefused when its deploy record holds no valid one."""
+    try:
+        return recorded_target(paths, project_name)
+    except StateError as e:
+        raise _refused(paths, project_name, component, str(e), tampering=False) from e
+
+
+def _container_problems(paths: BoxPaths, project_name: str, component: str,
+                        project_dir: Path, read_files: list[Path]) -> BindProblems:
     existing = docker_containers.container_bind_sources(project_name)
-    return container_bind_problems(existing, project_dir, read_files)
+    return container_bind_problems(existing, project_dir, read_files,
+                                   target=_git_target(paths, project_name, component))
 
 
 def stale_containers(paths: BoxPaths, project_name: str, *, component: str,
@@ -362,7 +375,8 @@ def stale_containers(paths: BoxPaths, project_name: str, *, component: str,
             project_dir / compose_files[0], (project_dir,))
     except (compose_resolve.ComposeResolveError, OSError) as e:
         raise _refused(paths, project_name, component, str(e)) from e
-    problems = _container_problems(project_name, project_dir, read_files).refused
+    problems = _container_problems(paths, project_name, component, project_dir,
+                                   read_files).refused
     return problems[0] if problems else None
 
 
@@ -466,7 +480,8 @@ def check_containers_start(paths: BoxPaths, project_name: str, names: list[str],
     project_dir = paths.project_dir(project_name)
     try:
         existing = docker_containers.container_bind_sources(project_name)
-        problems = container_bind_problems(existing, project_dir, [])
+        problems = container_bind_problems(existing, project_dir, [],
+                                           target=_git_target(paths, project_name, component))
         if problems.refused:
             raise BindSourceError(problems.refused[0] + _REDEPLOY)
         # Logged, not alerted: the start check that made these containers

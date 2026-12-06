@@ -31,11 +31,14 @@ from boxmunge.log import log_error, log_warning
 from boxmunge.manifest import (
     ManifestError, at_current_schema, load_manifest_as_written, validate_manifest,
 )
-from boxmunge.commit_scripts import SCRIPTS, links_refusal, script_links
+from boxmunge.commit_scripts import SCRIPTS, links_refusal, script_links, target_dir_problem
+from boxmunge.git_target import recorded_target
+from boxmunge.state import StateError
 from boxmunge.security_overlay import services_with_off_profile
 from boxmunge.user_entries import USER_ENTRIES
 
 if TYPE_CHECKING:
+    from boxmunge.git_target import GitTarget
     from boxmunge.paths import BoxPaths
 
 # Exit code reserved for compose hardening rejections (audit H-N2).
@@ -166,9 +169,14 @@ def validate_release_tree(
 
     # A start of an installed release (lenient) is not refused for a script
     # it was deployed without: its smoke check says so instead.
-    problems = [] if lenient_values else scripts_problems(tree, manifest)
-    if problems:
-        raise IntakeError("\n".join(problems))
+    if not lenient_values:
+        try:
+            target = recorded_target(paths, project_name)
+        except StateError as e:
+            raise IntakeError(str(e)) from e
+        problems = scripts_problems(tree, manifest, target)
+        if problems:
+            raise IntakeError("\n".join(problems))
     try:
         check_release_compose(tree, project_name, paths, manifest,
                               lenient_values=lenient_values, tolerated=tolerated,
@@ -235,7 +243,7 @@ def check_release_compose(tree: Path, project_name: str, paths: BoxPaths,
             log_warning("compose-validate", warning, paths, project=project_name)
 
 
-def scripts_problems(tree: Path, manifest: dict[str, Any]) -> list[str]:
+def scripts_problems(tree: Path, manifest: dict[str, Any], target: GitTarget) -> list[str]:
     """Each script the manifest runs that the release does not have as a
     regular file (a link is not one: it dangles in the container).
 
@@ -243,30 +251,39 @@ def scripts_problems(tree: Path, manifest: dict[str, Any]) -> list[str]:
     container, which mounts the release's ``boxmunge-scripts/``, and a
     relative pre_deploy command is run from the release's top directory.
     A git project's ``boxmunge-scripts/`` is its commit's when the commit
-    has one (in ``repo/``; commit_scripts.install_commit_scripts copies it
+    has one (in ``repo/``, in the directory of the project's ``target``
+    manifest: git_target; commit_scripts.install_commit_scripts copies it
     beside), else the project directory's own. Refused before compose runs:
     Docker would otherwise create a missing ``boxmunge-scripts/`` as an
     empty root-owned directory."""
     git = (tree / "repo").is_dir()
-    from_repo = git and os.path.lexists(tree / "repo" / SCRIPTS)
+    if git:
+        problem = target_dir_problem(tree, target)
+        if problem:
+            return [f"{problem}: boxmunge reads a git project's "
+                    f"{target.repo_rel(SCRIPTS)}/ without following links; check its "
+                    f"commit out again (deploy or stage it again)"]
+    repo_scripts = tree / "repo" / target.repo_rel(SCRIPTS)
+    from_repo = git and os.path.lexists(repo_scripts)
     if from_repo:
-        links = script_links(tree / "repo" / SCRIPTS)
+        links = script_links(repo_scripts)
         if links:
             return [links_refusal(links, "the repository")]
+    commit = target if git else None
     problems = []
     services = manifest.get("services")
     for name, svc in (services.items() if isinstance(services, dict) else ()):
         smoke = svc.get("smoke") if isinstance(svc, dict) else None
         if isinstance(smoke, str) and smoke:
             rel = f"{SCRIPTS}/{PurePosixPath(smoke).name}"
-            problem = _script_problem(tree, rel, git, from_repo, within=SCRIPTS)
+            problem = _script_problem(tree, rel, commit, from_repo, within=SCRIPTS)
             if problem:
                 problems.append(f"service {name}: smoke {smoke!r} runs /{rel} in its "
                                 f"container, but {problem}")
     program = _pre_deploy_program(manifest.get("deploy"))
     if "/" in program and not program.startswith("/"):
         rel = os.path.normpath(program)
-        problem = _script_problem(tree, rel, git, from_repo, within=".")
+        problem = _script_problem(tree, rel, commit, from_repo, within=".")
         if problem:
             problems.append(f"deploy.pre_deploy runs {program!r} from the project "
                             f"directory, but {problem}")
@@ -282,19 +299,20 @@ def _pre_deploy_program(deploy: object) -> str:
     return words[0] if words else ""
 
 
-def _script_problem(tree: Path, rel: str, git: bool, from_repo: bool, *,
+def _script_problem(tree: Path, rel: str, commit: GitTarget | None, from_repo: bool, *,
                     within: str) -> str | None:
     """Why ``rel`` cannot run, or None. A regular file runs. So does a link
     (a bundle may ship one) whose target is a regular file inside
     ``tree/within``: the container sees only boxmunge-scripts/, and
     pre_deploy runs in the project. A git commit's own scripts hold no
-    link at all (script_links, checked first)."""
-    in_repo = from_repo and rel.split("/")[0] == SCRIPTS
-    path = tree / "repo" / rel if in_repo else tree / rel
+    link at all (script_links, checked first). ``commit``: a git release's
+    target, None for a bundle."""
+    in_repo = commit is not None and from_repo and rel.split("/")[0] == SCRIPTS
+    path = tree / "repo" / commit.repo_rel(rel) if in_repo else tree / rel
     try:
         st = os.lstat(path)
     except FileNotFoundError:
-        return _missing(rel, git, from_repo)
+        return _missing(rel, commit, from_repo)
     except OSError as e:
         return f"{rel} cannot be read ({e})"
     if stat.S_ISREG(st.st_mode):
@@ -312,18 +330,23 @@ def _script_problem(tree: Path, rel: str, git: bool, from_repo: bool, *,
     return f"{rel} is not a regular file: replace it with the script itself"
 
 
-def _missing(rel: str, git: bool, from_repo: bool) -> str:
-    if not git:
+def _missing(rel: str, commit: GitTarget | None, from_repo: bool) -> str:
+    if commit is None:
         return (f"the release has no {rel}: add it to the project, then upload a new "
                 f"bundle and deploy it")
+    scripts = commit.repo_rel(SCRIPTS)
     if rel.split("/")[0] == SCRIPTS:
         where = ("the repository has" if from_repo else
-                 f"the commit has no {SCRIPTS}/, and the project directory has")
-        return (f"{where} no {rel} as a regular file: commit it in the repository, then "
+                 f"the commit has no {scripts}/, and the project directory has")
+        shown = commit.repo_rel(rel) if from_repo else rel
+        return (f"{where} no {shown} as a regular file: commit it in the repository, then "
                 f"deploy that commit")
+    placed = f" (as {SCRIPTS}/)" if commit.dir else ""
     return (f"the project directory has no {rel}: of a git project's repository, only "
-            f"{SCRIPTS}/ is put there, so commit the script under {SCRIPTS}/ and name it "
-            f"as {SCRIPTS}/<script>")
+            f"{scripts}/ is put there{placed}, so commit the script under {scripts}/ and "
+            f"name it as {SCRIPTS}/<script>")
+
+
 def check_installable(tree: Path, project_dir: Path) -> None:
     """Refuse, before anything changes, a release install_release would refuse."""
     from boxmunge.release import check_install

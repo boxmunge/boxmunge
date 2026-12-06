@@ -9,6 +9,9 @@ import pytest
 
 from boxmunge.git_slot import SUBMODULE_WARN, GitRefError, checkout_detached, materialise
 from tests.git_helpers import commit, git, origin_with
+from boxmunge.git_target import GitTarget
+
+T = GitTarget()
 
 
 @pytest.fixture
@@ -48,7 +51,7 @@ def test_materialise_checks_out_the_sha_in_an_independent_clone(project, tmp_pat
     head = git("rev-parse", "HEAD", cwd=pdir / "repo")
     target = _push(pdir, work, {"compose.yml": "services: {web: {image: nginx}}\n"})
     release = _release(tmp_path)
-    assert materialise(pdir, target, release) == []
+    assert materialise(pdir, target, release, target=T) == []
     assert git("rev-parse", "HEAD", cwd=release / "repo") == target
     assert git("rev-parse", "HEAD", cwd=pdir / "repo") == head          # production untouched
     assert git("status", "--porcelain", cwd=pdir / "repo") == ""
@@ -73,7 +76,7 @@ def test_checkout_detached_discards_local_edits_to_tracked_files(project) -> Non
 def test_project_entries_copied_and_links_made_relative(project, tmp_path) -> None:
     pdir, _work = project
     release = _release(tmp_path)
-    materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), release)
+    materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), release, target=T)
     assert os.readlink(release / "compose.yml") == "repo/compose.yml"
     assert os.readlink(release / "manifest.yml") == "repo/manifest.yml"
     assert (release / "compose.yml").read_text() == "services: {}\n"
@@ -90,7 +93,7 @@ def test_the_staged_commits_scripts_are_installed_beside_its_clone(project, tmp_
     pdir, work = project
     sha = _push(pdir, work, {"boxmunge-scripts/smoke.sh": "echo staged\n"})
     release = _release(tmp_path)
-    materialise(pdir, sha, release)
+    materialise(pdir, sha, release, target=T)
     smoke = release / "boxmunge-scripts" / "smoke.sh"
     assert smoke.read_text() == "echo staged\n"
     assert not smoke.is_symlink() and os.stat(smoke).st_mode & 0o111
@@ -100,7 +103,7 @@ def test_the_staged_commits_scripts_are_installed_beside_its_clone(project, tmp_
 def test_gitmodules_warns(project, tmp_path) -> None:
     pdir, work = project
     sha = _push(pdir, work, {".gitmodules": "[submodule \"x\"]\n"}, "S")
-    assert materialise(pdir, sha, _release(tmp_path)) == [SUBMODULE_WARN]
+    assert materialise(pdir, sha, _release(tmp_path), target=T) == [SUBMODULE_WARN]
 
 
 def test_productions_hooks_and_config_never_run(project, tmp_path) -> None:
@@ -119,7 +122,7 @@ def test_productions_hooks_and_config_never_run(project, tmp_path) -> None:
     git("config", "filter.evil.smudge", str(script), cwd=pdir / "repo")
     git("config", "--add", "include.path", str(tmp_path / "nowhere"), cwd=pdir / "repo")
     release = _release(tmp_path)
-    materialise(pdir, sha, release)
+    materialise(pdir, sha, release, target=T)
     assert not marker.exists()
     config = (release / "repo" / ".git" / "config").read_text()
     assert "evil" not in config and "fsmonitor" not in config
@@ -131,13 +134,13 @@ def test_a_commit_that_assigns_a_filter_is_refused(project, tmp_path) -> None:
     pdir, work = project
     sha = _push(pdir, work, {"sub/.gitattributes": "# lfs\n*.bin filter=lfs -text\n"})
     with pytest.raises(GitRefError, match=r"sub/\.gitattributes assigns a git filter"):
-        materialise(pdir, sha, _release(tmp_path))
+        materialise(pdir, sha, _release(tmp_path), target=T)
 
 
 def test_filter_unset_and_comments_are_fine(project, tmp_path) -> None:
     pdir, work = project
     sha = _push(pdir, work, {".gitattributes": "# filter=lfs\n*.bin -filter !filter\n"})
-    assert materialise(pdir, sha, _release(tmp_path)) == []
+    assert materialise(pdir, sha, _release(tmp_path), target=T) == []
 
 
 @pytest.mark.parametrize("target", ["/etc", "../../../outside", "../../x"])
@@ -146,7 +149,7 @@ def test_a_link_out_of_the_staged_release_is_refused(project, tmp_path, target) 
     os.symlink(target, work / "escape")
     sha = _push(pdir, work, {})
     with pytest.raises(GitRefError, match="escape is a link that resolves outside"):
-        materialise(pdir, sha, _release(tmp_path))
+        materialise(pdir, sha, _release(tmp_path), target=T)
 
 
 def test_links_inside_the_staged_release_are_fine(project, tmp_path) -> None:
@@ -155,7 +158,7 @@ def test_links_inside_the_staged_release_are_fine(project, tmp_path) -> None:
     os.symlink("../.env", work / "env-link")
     sha = _push(pdir, work, {})
     release = _release(tmp_path)
-    materialise(pdir, sha, release)
+    materialise(pdir, sha, release, target=T)
     assert (release / "repo" / "env-link").read_text() == "X=1\n"
 
 
@@ -163,13 +166,15 @@ def test_a_production_entry_linking_out_of_the_project_is_refused(project, tmp_p
     pdir, _work = project
     os.symlink(tmp_path / "elsewhere", pdir / "conf")
     with pytest.raises(GitRefError, match="conf is a link that resolves outside"):
-        materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), _release(tmp_path))
+        materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), _release(tmp_path),
+                    target=T)
 
 
 def test_only_a_full_sha_is_materialised(project, tmp_path) -> None:
     pdir, _work = project
     with pytest.raises(GitRefError, match="full SHA"):
-        materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo")[:12], _release(tmp_path))
+        materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo")[:12], _release(tmp_path),
+                    target=T)
 
 
 def test_only_the_clone_is_deploys_while_root_copies(project, tmp_path, monkeypatch) -> None:
@@ -183,7 +188,7 @@ def test_only_the_clone_is_deploys_while_root_copies(project, tmp_path, monkeypa
     monkeypatch.setattr(git_slot, "chown_tree_deploy", lambda path: calls.append(
         (path.name, os.path.lexists(path / ".git"), os.path.lexists(path / ".env"))))
     release = _release(tmp_path)
-    materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), release)
+    materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), release, target=T)
     assert calls == [("repo", False, False), ("release", False, True)]
 
 
@@ -191,7 +196,7 @@ def test_a_copy_the_slot_made_stays_in_the_project_dir(project, tmp_path) -> Non
     pdir, _work = project
     (pdir / "media-staging").mkdir()
     release = _release(tmp_path)
-    materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), release,
+    materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), release, target=T,
                 made=("media-staging",))
     assert not os.path.lexists(release / "media-staging")
 
@@ -203,7 +208,7 @@ def test_a_project_entry_named_staging_is_refused(project, tmp_path, entry) -> N
     (pdir / entry).mkdir()
     release = _release(tmp_path)
     with pytest.raises(GitRefError, match=f"{entry}: the -staging suffix is reserved"):
-        materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), release)
+        materialise(pdir, git("rev-parse", "HEAD", cwd=pdir / "repo"), release, target=T)
     assert not os.path.lexists(release / "repo")
 
 
@@ -213,5 +218,5 @@ def test_the_suffix_only_counts_at_the_project_top(project, tmp_path) -> None:
     pdir, work = project
     sha = _push(pdir, work, {"cache-staging/x": "nested is fine"})
     release = _release(tmp_path)
-    materialise(pdir, sha, release)
+    materialise(pdir, sha, release, target=T)
     assert (release / "repo" / "cache-staging" / "x").read_text() == "nested is fine"

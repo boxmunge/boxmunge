@@ -25,9 +25,11 @@ HOOK = "deploy:\n  pre_deploy: './boxmunge-scripts/migrate.sh'\n"
 
 def _as_before_0_12():
     """Deploy as a box before 0.12 did: repo/boxmunge-scripts unprotected."""
-    entries = {k: v for k, v in compose_own_files.CONTROL_ENTRIES.items()
-               if k != "repo/boxmunge-scripts"}
-    return patch.object(compose_own_files, "CONTROL_ENTRIES", entries)
+    real = compose_own_files.target_entries
+
+    def entries(target):
+        return {k: v for k, v in real(target).items() if k != "repo/boxmunge-scripts"}
+    return patch.object(compose_own_files, "target_entries", entries)
 
 
 def test_git_rollback_with_a_container_editable_hook_script_is_refused(
