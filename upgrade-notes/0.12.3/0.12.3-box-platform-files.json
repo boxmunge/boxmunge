@@ -8,5 +8,7 @@
  "verify": "As the supervisor user, 'sudo -l -U deploy' shows env_reset and secure_path under deploy's command-specific defaults, and 'sudo boxmunge-server health' shows platform-files OK.",
  "files": [],
  "superseded_by": null,
- "refs": []
+ "refs": [
+  "#365"
+ ]
 }
