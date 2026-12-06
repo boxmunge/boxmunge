@@ -54,9 +54,17 @@ Usage: boxmunge test-alert
 
 Send a test Pushover notification.""",
     "add-git-project": """\
-Usage: boxmunge add-git-project <name> <repo-url> [--ref REF]
+Usage: boxmunge add-git-project <name> <repo-url> [--ref REF] [--manifest PATH]
 
-Register a git-backed project.""",
+Register a git-backed project. --manifest names the project's manifest in the
+repository (default manifest.yml): a manifest.yml in a subdirectory, such as
+deploy/uat/manifest.yml, whose directory also holds the project's compose.yml
+and boxmunge-scripts/. The path is recorded at registration: up to 8
+components of ASCII letters, digits, '.', '_' and '-', none of them empty,
+'.' or '..', starting with '-' or ending in '.'. Relative paths in that
+compose.yml resolve against the project directory, where the checkout is
+./repo: write ./repo/deploy/uat/conf, not ./conf. The repository's
+project.env is not read.""",
     "stage": """\
 Usage: boxmunge stage <project> [--ref REF] [--no-pull] [--dry-run] [--dns-pending]
                      [--public-staging] [--allow-security-regression --reason TEXT]

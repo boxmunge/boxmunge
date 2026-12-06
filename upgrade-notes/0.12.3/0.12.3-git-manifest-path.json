@@ -1,0 +1,14 @@
+{
+ "id": "0.12.3-git-manifest-path",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Git projects can register a manifest in a subdirectory",
+ "change": "add-git-project takes --manifest PATH, the repository path of a manifest.yml in a subdirectory (deploy/uat/manifest.yml). That directory holds the project's compose.yml and boxmunge-scripts/; relative paths in that compose.yml start from the project directory (./repo/deploy/uat/conf). The path is recorded at registration and stays fixed. Existing projects and registrations without --manifest are unchanged.",
+ "verify": "As the supervisor user, 'sudo boxmunge-server help add-git-project' lists --manifest PATH.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#332"
+ ]
+}

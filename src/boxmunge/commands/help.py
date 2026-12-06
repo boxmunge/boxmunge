@@ -21,7 +21,8 @@ Host operations:
   test-alert              Send a test Pushover notification
 
 Project lifecycle:
-  add-git-project <name> <repo>  Register a git-backed project
+  add-git-project <name> <repo> [--ref REF] [--manifest PATH]
+                          Register a git-backed project
   stage <project>         Stage alongside production for verification
   promote <project>       Promote staging to production
   unstage <project>       Tear down staging

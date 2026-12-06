@@ -20,6 +20,7 @@ naming the component and the commit (and the ref, where there is one).
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -339,14 +340,18 @@ def show_target_blob(repo: Path, sha: str, rel: str, *,
         raise GitRefError(f"{rel} at {sha} is not UTF-8 text: {e}") from e
 
 
-def manifest_at(repo: Path, sha: str, target: GitTarget) -> dict[str, Any]:
-    """The target's manifest as committed at ``sha``, loaded in memory at
-    the current schema. Raises ManifestError, naming it, when it cannot be
-    read."""
+def _where(repo: Path, sha: str, target: GitTarget) -> Path:
+    return Path(f"{repo}@{sha}:{target.manifest}")
+
+
+def manifest_as_written_at(repo: Path, sha: str, target: GitTarget) -> dict[str, Any]:
+    """The target's manifest as committed at ``sha``, exactly as written
+    (not migrated), for validating the author's file. Raises ManifestError,
+    naming it, when it cannot be read."""
     import yaml
 
-    from boxmunge.manifest import ManifestError, at_current_schema
-    where = Path(f"{repo}@{sha}:{target.manifest}")
+    from boxmunge.manifest import ManifestError
+    where = _where(repo, sha, target)
     try:
         doc = yaml.safe_load(show_target_blob(repo, sha, target.manifest))
     except GitRefError as e:
@@ -355,4 +360,26 @@ def manifest_at(repo: Path, sha: str, target: GitTarget) -> dict[str, Any]:
         raise ManifestError(f"Manifest is not valid YAML: {where}: {e}") from e
     if not isinstance(doc, dict):
         raise ManifestError(f"Manifest is not a YAML mapping: {where}")
-    return at_current_schema(doc, where)
+    return doc
+
+
+def manifest_at(repo: Path, sha: str, target: GitTarget) -> dict[str, Any]:
+    """The target's manifest as committed at ``sha``, loaded in memory at
+    the current schema. Raises ManifestError, naming it, when it cannot be
+    read."""
+    from boxmunge.manifest import at_current_schema
+    return at_current_schema(manifest_as_written_at(repo, sha, target),
+                             _where(repo, sha, target))
+
+
+def links_to_target(tree: Path, name: str, target: GitTarget) -> bool:
+    """True if ``tree/<name>`` is a link naming exactly the target's file in
+    ``tree/repo/``: as add-git-project writes it (absolute) or as
+    relink_advice and a staged slot do (``repo/<dir>/<name>``). Judged on
+    the link's exact text, never followed or normalised: a ``.`` or ``..``
+    component, a doubled or trailing ``/`` or another directory's file is
+    not one (``..`` after a component that is a link leaves it)."""
+    path = tree / name
+    if not os.path.islink(path):
+        return False
+    return os.readlink(path) in (target.link_text(name), str(tree / target.link_text(name)))

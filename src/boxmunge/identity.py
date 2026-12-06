@@ -15,7 +15,8 @@ def check_project_identity(project_name: str, manifest_id: str, paths: BoxPaths)
     if stored_id and stored_id != manifest_id:
         raise ValueError(
             f"Project name '{project_name}' is already registered with a "
-            f"different ID ({stored_id}). Use a different name or verify "
+            f"different ID ({stored_id}) than the manifest's ({manifest_id}). "
+            f"Use a different name or verify "
             f"you have the correct manifest."
         )
 
