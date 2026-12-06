@@ -46,8 +46,12 @@ COMMAND = "_supply-chain-grandfather"
 # confirmed (containerd store): install.sh notes that the seed approves the
 # release floor.
 CADDY_UNCONFIRMED = 3
+# Exit status when everything else was recorded but a project stayed busy
+# through the lock wait: not an error, install.sh retries it on its next run.
+PROJECT_BUSY = 4
 COMPONENT = "supply-chain"
-_TONIGHT = "tonight's container-update identifies them"
+_TONIGHT = ("tonight's container-update identifies them (a project with container "
+          "updates disabled needs a redeploy)")
 
 
 def cmd_supply_chain_grandfather(args: list[str]) -> None:
@@ -77,7 +81,9 @@ def cmd_supply_chain_grandfather(args: list[str]) -> None:
     if not parsed.has("--no-render") and not _render(paths, result.changed):
         rc = 1
     _report(paths, result)
-    if rc == 0 and result.unconfirmed:
+    if rc == 0 and result.busy:
+        rc = PROJECT_BUSY
+    elif rc == 0 and result.unconfirmed:
         rc = CADDY_UNCONFIRMED
     sys.exit(rc)
 
@@ -148,3 +154,11 @@ def _report(paths: BoxPaths, result: Grandfathered) -> None:
         print(f"Not yet identified ({_TONIGHT}):")
         for target, services in result.unidentified.items():
             print(f"  {target}: {', '.join(services)}")
+    for project in sorted(result.busy):
+        line = (f"{project}: its lock stayed held, so its running digests were not recorded as "
+                f"approved. It keeps running unchanged on its tags; nothing is quarantined or "
+                f"blocked. Tonight's container-update records them; if container updates are "
+                f"disabled for it, run: {redeploy_command(paths, project)} (or "
+                f"`sudo boxmunge-server {COMMAND}` once it is idle)")
+        print(f"WARNING: {line}", file=sys.stderr)
+        log_warning(COMPONENT, line, paths, project=project)

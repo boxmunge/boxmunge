@@ -994,10 +994,16 @@ upgrade would leave alone (an open install, a compose file or override this rele
 not rendered and is named: redeploy it. Under the upgrade shim, install.sh passes `--no-render`,
 because the shim's `upgrade --apply` regenerates every overlay after the slot swap.
 
-A target it cannot record (Docker cannot be asked, its ledger is corrupt, another operation
-holds the project's lock) is named in an `ERROR:` line, the others are still recorded, and the
-install notes the step as incomplete and carries on. To record it at once, fix the cause and
-run:
+A project whose lock is held is waited for, up to 60 seconds in all across the run. One still
+busy after that is not an error: a `WARNING:` names it, says it keeps running unchanged on its
+tags (nothing is quarantined or blocked), and that tonight's container-update records its
+digests, or, if container updates are disabled for it, `boxmunge prod-deploy <project>
+--redeploy`. The command exits 4, and the install notes the step as incomplete so that its next
+run retries it.
+
+A target it cannot record (Docker cannot be asked, its ledger is corrupt) is named in an
+`ERROR:` line, the others are still recorded, and the install notes the step as incomplete and
+carries on. To record it at once, fix the cause and run:
 
 ```
 sudo boxmunge-server _supply-chain-grandfather
