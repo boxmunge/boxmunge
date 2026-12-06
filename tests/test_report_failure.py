@@ -95,3 +95,13 @@ class TestDetailAndDiagnostics:
         err = capsys.readouterr().err
         assert err.count("\n") == 1
         assert "could not send" in err and "connection refused" in err
+
+    def test_a_refusal_says_what_the_service_objected_to(self, capsys):
+        import io
+        import urllib.error
+        body = io.BytesIO(json.dumps({"error": "version 0.12.0 is not a release listed in releases.json"}).encode())
+        refusal = urllib.error.HTTPError("http://x/v1/report-failure", 400, "Bad Request", {}, body)
+        with patch("boxmunge.report_failure.urllib.request.urlopen", side_effect=refusal):
+            assert report_failure("0.12.0", "0.11.12", "system_upgrade") is False
+        err = capsys.readouterr().err
+        assert "HTTP 400" in err and "not a release listed in releases.json" in err

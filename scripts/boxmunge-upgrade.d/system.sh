@@ -164,10 +164,26 @@ self_update_shim() {
 # included.
 new_shim_sudoers() {
     "$BIN_DIR/boxmunge-upgrade" install-sudoers && return 0
-    install_by_rename "$1" "$BIN_DIR/boxmunge-upgrade" \
-        || log "ERROR: could not put the previous shim back from $1; reinstall the installed release (sudo bash boxmunge-install.sh)"
+    restore_previous_shim "$1"
     preflight_fail "$2" "$3" "preflight_failed: install_sudoers" \
         "The new shim could not write deploy's sudo rule; the previous shim is back in place"
+}
+
+# restore_previous_shim <previous shim>: put back the shim the box ran before
+# self_update_shim replaced it (atomically, by rename), so a release that
+# fails before its swap leaves the installed release's shim, not an unproven
+# new one, to run the next attempt. This running process is the old shim
+# already; only the file on disk changes. The shim is a single built file:
+# its libraries are inlined, and the other bin/ wrapper is not the upgrade's
+# to gate on. If the restore fails the box is left on the new shim: say so,
+# and how to recover, and stop.
+restore_previous_shim() {
+    if install_by_rename "$1" "$BIN_DIR/boxmunge-upgrade"; then
+        log "Restored the previous upgrade shim at $BIN_DIR/boxmunge-upgrade (from $1)"
+        return 0
+    fi
+    log "ERROR: could not put the previous shim back from $1; $BIN_DIR/boxmunge-upgrade is still the new, unproven one. Recover with: sudo install -m 0755 $1 $BIN_DIR/boxmunge-upgrade (or reinstall the installed release: sudo bash boxmunge-install.sh)"
+    exit 1
 }
 
 # ---------------------------------------------------------------------------
@@ -193,18 +209,20 @@ installer_fingerprint() {
     read_untrusted "$INSTALLER_HASH_FILE"
 }
 
-# system_upgrade <bundle_dir> <version> <from_version>: install.sh is gated on
+# system_upgrade <bundle_dir> <version> <from_version> <previous shim>: install.sh is gated on
 # `bash -n` like the shim's self-update: a syntactically broken one must not
 # brick the box. If it fails, the upgrade fails before the swap (the version
-# is blocklisted, the previous venv stays live) and the operator diagnoses it.
+# is blocklisted, the previous venv stays live, the previous shim is put
+# back) and the operator diagnoses it.
 # Called with --upgrade-shim, install.sh touches no venv: the shim has built
 # the standby from the bundle's hash-pinned requirements already.
 system_upgrade() {
-    local bundle="$1" version="$2" from_version="$3"
+    local bundle="$1" version="$2" from_version="$3" previous_shim="$4"
     local new_install_sh="$1/install.sh" new_hash current_hash sysup_exit=0
     [[ -f "$new_install_sh" ]] || return 0
     if ! bash -n "$new_install_sh" 2>/dev/null; then
         bm_log error upgrade "system upgrade skipped: bash -n failed" "{\"version\": \"$version\"}"
+        restore_previous_shim "$previous_shim"
         preflight_fail "$version" "$from_version" "system_upgrade_failed: install_sh_syntax" \
             "ERROR: bundled install.sh has syntax errors; refusing to run system upgrade" system_upgrade
     fi
@@ -224,6 +242,7 @@ system_upgrade() {
     bash "$new_install_sh" --upgrade-shim || sysup_exit=$?
     if [[ "$sysup_exit" -ne 0 ]]; then
         bm_log error upgrade "system upgrade failed" "{\"exit_code\": $sysup_exit}"
+        restore_previous_shim "$previous_shim"
         preflight_fail "$version" "$from_version" "system_upgrade_failed: install_sh_exit_${sysup_exit}" \
             "ERROR: install.sh failed (exit ${sysup_exit}); aborting upgrade before slot swap" system_upgrade
     fi
