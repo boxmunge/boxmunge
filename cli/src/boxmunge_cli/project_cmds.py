@@ -8,10 +8,11 @@ import argparse
 import re
 import sys
 
-from boxmunge_cli.confirming import needs_terminal
+from boxmunge_cli.confirming import is_interactive, needs_terminal
 from boxmunge_cli.remote_cmds import connect
 from boxmunge_cli.secret_input import checked_value, read_value
 from boxmunge_cli.ssh import run_ssh
+from boxmunge_cli.terminal_reset import restore_terminal
 
 _SECRET_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -81,7 +82,13 @@ def _cmd_remote(args: argparse.Namespace) -> int:
         return 2
     tty = needs_terminal(command[0], command[1:], "boxmunge remote " + " ".join(command))
     config = connect()
-    return run_ssh(config, command[0], *command[1:], tty=tty, forward_stdin=True)
+    try:
+        return run_ssh(config, command[0], *command[1:], tty=tty, forward_stdin=True)
+    finally:
+        # A full-screen program that died uncleanly leaves the terminal in
+        # its modes (mouse reporting); this runs on success, failure and ^C.
+        if is_interactive(command[0], command[1:]):
+            restore_terminal(sys.stdout)
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:

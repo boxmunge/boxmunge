@@ -12,7 +12,7 @@ from boxmunge.paths import BoxPaths
 # `--shard K/N` (tests/shard.py) and spreads the long tests through a run
 # (tests/spread_long.py), and provides `lock_attempts` (tests/conftest_locks.py).
 pytest_plugins = ["tests.fake_system_container", "tests.real_docker_guard", "tests.fake_root",
-                  "tests.shard", "tests.spread_long", "tests.conftest_locks"]
+                  "tests.shard", "tests.guards", "tests.spread_long", "tests.conftest_locks"]
 
 
 @pytest.fixture(autouse=True)

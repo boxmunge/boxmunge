@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Upgrade notes as data: what each release asks of projects and boxes.
 
-Every release from FIRST_NOTES_RELEASE has an entry file in the repository,
-upgrade-notes/<X.Y.Z>.json. The release workflow compiles them
-(compile_notes, through scripts/release-lint.py) into upgrade-notes.json, a
-release asset listed in the cosign-signed SHA256SUMS. On a box,
+Every release from FIRST_NOTES_RELEASE has its notes in the repository:
+releases up to 0.12.1 as one entry file, upgrade-notes/<X.Y.Z>.json; later
+ones as a directory, upgrade-notes/<X.Y.Z>/, holding release.json (version
+and no_project_action) and one <id>.json per entry, so pull requests that
+each add a note never touch the same file. The release workflow compiles
+both (compile_notes, through scripts/release-lint.py) into
+upgrade-notes.json, a release asset listed in the cosign-signed SHA256SUMS. On a box,
 `upgrade-howto` reads the verified bytes (parse_notes) and picks the entries
 between the box's release and the target (select).
 
@@ -45,13 +48,16 @@ MAX_BYTES = 1_048_576
 TEXT_LIMITS = {"title": 100, "change": 1000, "verify": 500}
 
 FILE_KEYS = ("version", "no_project_action", "entries")
+META = "release.json"  # a release directory's own file; every other one is an entry
+META_KEYS = ("version", "no_project_action")
+KEEP = (".gitkeep",)  # the only dot file a notes directory may hold
 ENTRY_KEYS = ("id", "scope", "when", "kind", "title", "change", "verify", "files",
               "superseded_by", "refs")
 DOC_KEYS = ("format", "release", "floor", "bridge", "releases", "no_action", "entries")
 COMPILED = "upgrade-notes.json"
 
 _VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})")
-_SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"  # an id is <X.Y.Z>-<slug>
 _REF_RE = re.compile(r"#[1-9][0-9]{0,6}")
 
 
@@ -92,9 +98,12 @@ class Notes:
 
 @dataclass(frozen=True)
 class EntryFile:
+    """One release's notes, from its entry file or its directory (`source`,
+    as errors name it)."""
     version: str
     no_project_action: bool
     entries: tuple[Entry, ...]
+    source: str
 
 
 @dataclass(frozen=True)
@@ -209,7 +218,7 @@ def _entry(raw: object, introduced: str, where: str, *, strict: bool) -> Entry:
     if not isinstance(raw, dict):
         raise NotesError(f"{where}: an entry must be an object")
     entry_id = raw.get("id")
-    if not isinstance(entry_id, str) or not re.fullmatch(re.escape(introduced) + "-" + _SLUG,
+    if not isinstance(entry_id, str) or not re.fullmatch(re.escape(introduced) + "-" + SLUG,
                                                          entry_id):
         raise NotesError(f"{where}: id {_show(entry_id)} must be {introduced}-<slug>, the "
                          f"slug in lowercase letters, digits and hyphens")
@@ -247,6 +256,19 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
     return doc
 
 
+def _read_json(path: Path, where: str) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+    except (OSError, ValueError) as e:  # JSONDecodeError and NotesError are ValueErrors
+        raise NotesError(f"{where}: not readable JSON: {e}") from e
+
+
+def _no_action(value: object, where: str) -> bool:
+    if not isinstance(value, bool):
+        raise NotesError(f"{where}: no_project_action must be true or false")
+    return value
+
+
 def load_entry_file(path: Path) -> EntryFile:
     """One release's entry file, validated. Every error names the file, and
     the entry id and field where there is one."""
@@ -255,19 +277,14 @@ def load_entry_file(path: Path) -> EntryFile:
     if stem == path.name:
         raise NotesError(f"{where}: an entry file is named <X.Y.Z>.json")
     version = _version(stem, f"{where}: the file name")
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
-    except (OSError, ValueError) as e:  # JSONDecodeError and NotesError are ValueErrors
-        raise NotesError(f"{where}: not readable JSON: {e}") from e
+    doc = _read_json(path, where)
     if not isinstance(doc, dict):
         raise NotesError(f"{where}: must be a JSON object with {', '.join(FILE_KEYS)}")
     _keys(doc, FILE_KEYS, where, strict=True)
     if doc["version"] != version:
         raise NotesError(f"{where}: version {_show(doc['version'])} must match the file "
                          f"name, {version}")
-    no_action, raw_entries = doc["no_project_action"], doc["entries"]
-    if not isinstance(no_action, bool):
-        raise NotesError(f"{where}: no_project_action must be true or false")
+    no_action, raw_entries = _no_action(doc["no_project_action"], where), doc["entries"]
     if not isinstance(raw_entries, list):
         raise NotesError(f"{where}: entries must be a list")
     if no_action and raw_entries:
@@ -279,7 +296,84 @@ def load_entry_file(path: Path) -> EntryFile:
     entries = tuple(_entry(raw, version, f"{where}: entries[{i}]", strict=True)
                     for i, raw in enumerate(raw_entries))
     _unique_ids(entries, where)
-    return EntryFile(version, no_action, entries)
+    return EntryFile(version, no_action, entries, where)
+
+
+def _children(path: Path, where: str) -> list[Path]:
+    """What a notes directory holds, sorted: never a symbolic link (a note
+    must be what git tracks there), nor a dot file but a .gitkeep."""
+    children = []
+    for child in sorted(path.iterdir()):
+        if child.name in KEEP:
+            continue
+        if child.is_symlink():
+            raise NotesError(f"{where}{child.name}: a symbolic link; notes are plain files")
+        if child.name.startswith("."):
+            raise NotesError(f"{where}{child.name}: a hidden file has no place in {where} "
+                             f"(only {', '.join(KEEP)} is allowed); remove it")
+        children.append(child)
+    return children
+
+
+def load_release_dir(path: Path) -> EntryFile:
+    """One release's directory, validated: META, {"version": "X.Y.Z",
+    "no_project_action": false}, and one entry object per <id>.json. A
+    release still in progress may have no entries yet; compile_notes
+    refuses that of a release it ships."""
+    where = f"{path.parent.name}/{path.name}/"
+    version = _version(path.name, f"{where}: the directory name")
+    meta_where = where + META
+    children = _children(path, where)
+    if path / META not in children or not (path / META).is_file():
+        raise NotesError(f"{meta_where}: missing; write {{\"version\": \"{version}\", "
+                         f"\"no_project_action\": false}} (scripts/new-upgrade-note.py does)")
+    meta = _read_json(path / META, meta_where)
+    if not isinstance(meta, dict):
+        raise NotesError(f"{meta_where}: must be a JSON object with {', '.join(META_KEYS)}")
+    _keys(meta, META_KEYS, meta_where, strict=True)
+    if meta["version"] != version:
+        raise NotesError(f"{meta_where}: version {_show(meta['version'])} must match the "
+                         f"directory name, {version}")
+    no_action = _no_action(meta["no_project_action"], meta_where)
+    entries = []
+    for child in children:
+        if child.name == META:
+            continue
+        child_where = where + child.name
+        if not child.is_file() or child.suffix != ".json":
+            raise NotesError(f"{child_where}: {where} holds only {META} and one <id>.json "
+                             f"per entry")
+        entry = _entry(_read_json(child, child_where), version, child_where, strict=True)
+        if child.name != f"{entry.id}.json":
+            raise NotesError(f"{child_where}: holds the entry {entry.id}; an entry file is "
+                             f"named after its id, {entry.id}.json")
+        entries.append(entry)
+    if no_action and entries:
+        raise NotesError(f"{meta_where}: no_project_action is true, so {where} must hold no "
+                         f"entries; set it to false to publish them")
+    _unique_ids(tuple(entries), where)
+    return EntryFile(version, no_action, tuple(entries), where)
+
+
+def load_notes_dir(notes_dir: Path) -> dict[str, EntryFile]:
+    """Every release's notes in an upgrade-notes directory, by version: its
+    <X.Y.Z>.json files and <X.Y.Z>/ directories, never both for a release."""
+    if not notes_dir.is_dir():
+        raise NotesError(f"{notes_dir}: no upgrade-notes directory")
+    releases: dict[str, EntryFile] = {}
+    for child in _children(notes_dir, f"{notes_dir.name}/"):
+        if child.is_dir():
+            notes = load_release_dir(child)
+        elif child.suffix == ".json":
+            notes = load_entry_file(child)
+        else:
+            raise NotesError(f"{notes_dir.name}/{child.name}: {notes_dir.name}/ holds only "
+                             f"<X.Y.Z>.json files and <X.Y.Z>/ directories")
+        if notes.version in releases:
+            raise NotesError(f"{releases[notes.version].source} and {notes.source} both hold "
+                             f"the notes of {notes.version}; keep one")
+        releases[notes.version] = notes
+    return releases
 
 
 def _release_info(raw: object, where: str) -> ReleaseInfo:
@@ -350,35 +444,40 @@ def compile_notes(notes_dir: Path, release: str, releases_doc: dict, floor: str,
     if final not in listed:
         raise NotesError(f"{final} is not listed in releases.json; add it with its "
                          f"class and breaking flag")
-    if not notes_dir.is_dir():
-        raise NotesError(f"{notes_dir}: no upgrade-notes directory")
-    files = {f.version: f for f in map(load_entry_file, sorted(notes_dir.glob("*.json")))}
+    files = load_notes_dir(notes_dir)
     top = version_key(final)
     shipped = {v: f for v, f in files.items() if version_key(v) <= top}
     for version in sorted(shipped, key=version_key):
+        f = shipped[version]
         if version not in listed:
-            raise NotesError(f"upgrade-notes/{version}.json: {version} is not listed in "
-                             f"releases.json; list the release, or remove the file")
+            raise NotesError(f"{f.source}: {version} is not listed in releases.json; list "
+                             f"the release, or remove its notes")
+        if not f.no_project_action and not f.entries:
+            raise NotesError(f"{f.source}: no entries; add what {version} asks of projects "
+                             f"and boxes (scripts/new-upgrade-note.py), or set "
+                             f"\"no_project_action\": true in {f.source}{META} if it asks "
+                             f"nothing")
     first = version_key(FIRST_NOTES_RELEASE)
     for version in sorted(listed, key=version_key):
         if first <= version_key(version) <= top and version not in files:
             raise NotesError(
-                f"no upgrade-notes/{version}.json (looked in {notes_dir}): every release "
-                f"from {FIRST_NOTES_RELEASE} has one. Add it with the entries {version} "
-                f"asks of projects and boxes, or, if it asks nothing, as "
-                f"{{\"version\": \"{version}\", \"no_project_action\": true, "
-                f"\"entries\": []}}")
+                f"no upgrade-notes/{version}/ (looked in {notes_dir}): every release from "
+                f"{FIRST_NOTES_RELEASE} has notes. Add {version}/{META}, {{\"version\": "
+                f"\"{version}\", \"no_project_action\": false}}, and an <id>.json per "
+                f"entry {version} asks of projects and boxes (scripts/new-upgrade-note.py); "
+                f"if it asks nothing, set no_project_action to true")
     entries = _ordered(e for f in shipped.values() for e in f.entries)
     for e in entries:
         if e.superseded_by is None:
             continue
+        where = f"{files[e.introduced].source} ({e.id})"
         if version_key(e.superseded_by) > top:
-            raise NotesError(f"upgrade-notes/{e.introduced}.json ({e.id}): superseded_by "
-                             f"{e.superseded_by} is later than the release being built, "
-                             f"{final}; set it in the release that supersedes the entry")
+            raise NotesError(f"{where}: superseded_by {e.superseded_by} is later than the "
+                             f"release being built, {final}; set it in the release that "
+                             f"supersedes the entry")
         if e.superseded_by not in listed:
-            raise NotesError(f"upgrade-notes/{e.introduced}.json ({e.id}): superseded_by "
-                             f"{e.superseded_by} is not listed in releases.json")
+            raise NotesError(f"{where}: superseded_by {e.superseded_by} is not listed in "
+                             f"releases.json")
     doc = {"format": FORMAT, "release": release, "floor": floor, "bridge": bridge,
            "releases": _release_table(listed, release, final, floor),
            "no_action": [v for v in sorted(shipped, key=version_key)

@@ -294,12 +294,46 @@ def test_a_failing_target_fails_alone_and_is_named(box, fake_containers, monkeyp
     assert read_ledger(box, "myapp").services["db"].approved.how == "grandfather"
 
 
-def test_a_project_another_operation_holds_is_a_failure_not_a_wait(
-        box, fake_containers) -> None:
+@pytest.fixture
+def quick_wait(monkeypatch) -> None:
+    from boxmunge import fileutil, upgrade_exclusions
+    monkeypatch.setattr(upgrade_exclusions, "BUSY_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(fileutil, "LOCK_POLL_SECONDS", 0.02)
+    monkeypatch.setattr(fileutil, "lock_holder", lambda _p: "pid 4242: boxmunge backup")
+
+
+def test_a_project_busy_only_briefly_is_waited_for_and_recorded(
+        box, fake_containers, quick_wait) -> None:
+    import threading
     _run(fake_containers, "myapp", "db", "postgres:16", ID2, f"postgres@{D2}")
-    with project_lock("myapp", box), pytest.raises(GrandfatherFailed) as e:
-        grandfather(box, T0)
-    assert "Another operation is in progress for 'myapp'" in e.value.failures["myapp"]
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with project_lock("myapp", box):
+            held.set()
+            release.wait(5)
+    t = threading.Thread(target=hold)
+    t.start()
+    held.wait(5)
+    threading.Timer(0.1, release.set).start()
+    try:
+        result = grandfather(box, T0)
+    finally:
+        release.set()
+        t.join()
+    assert result.busy == {} and result.changed == ["myapp"]
+    assert read_ledger(box, "myapp").services["db"].approved.how == "grandfather"
+
+
+def test_a_project_still_busy_after_the_wait_is_reported_not_failed(
+        box, fake_containers, quick_wait) -> None:
+    _run(fake_containers, "myapp", "db", "postgres:16", ID2, f"postgres@{D2}")
+    _caddy(fake_containers)
+    with project_lock("myapp", box):
+        result = grandfather(box, T0)
+    assert list(result.busy) == ["myapp"]
+    assert "'myapp' stayed locked" in result.busy["myapp"]
+    assert result.changed == ["caddy"]
     assert not box.supply_chain_ledger("myapp").exists()
 
 
@@ -399,14 +433,33 @@ def test_no_render_records_and_renders_nothing(box, fake_containers, monkeypatch
     assert read_ledger(box, "myapp").services["db"].approved.how == "grandfather"
 
 
-def test_the_command_fails_loudly_naming_the_target(box, fake_containers, monkeypatch,
-                                                    capsys) -> None:
+def test_a_busy_project_warns_and_exits_4_without_an_error(
+        box, fake_containers, quick_wait, monkeypatch, capsys) -> None:
     _run(fake_containers, "myapp", "db", "postgres:16", ID2, f"postgres@{D2}")
+    with project_lock("myapp", box):
+        assert _cmd(monkeypatch, box, rendered=[]) == 4
+    err = capsys.readouterr().err
+    assert "ERROR" not in err
+    assert "WARNING: myapp: its lock stayed held" in err
+    assert "keeps running unchanged on its tags" in err
+    assert "nothing is quarantined or blocked" in err
+    assert "container updates are disabled" in err and "--redeploy" in err
+
+
+def test_a_genuine_failure_is_still_an_error_and_wins_over_busy(
+        box, fake_containers, quick_wait, monkeypatch, capsys) -> None:
+    _run(fake_containers, "myapp", "db", "postgres:16", ID2, f"postgres@{D2}")
+    (box.projects / "other").mkdir()
+    (box.projects / "other" / "manifest.yml").write_text("project: other\n")
+    fake_containers.by_project["other"] = []
+    box.supply_chain_ledger("other").parent.mkdir(parents=True, exist_ok=True)
+    box.supply_chain_ledger("other").write_text("{not json")
+    _run(fake_containers, "other", "db", "postgres:16", ID2, f"postgres@{D2}")
     with project_lock("myapp", box):
         assert _cmd(monkeypatch, box, rendered=[]) == 1
     err = capsys.readouterr().err
-    assert "ERROR: the running digests of myapp were not recorded" in err
-    assert "sudo boxmunge-server _supply-chain-grandfather" in err
+    assert "ERROR: the running digests of other were not recorded" in err
+    assert "WARNING: myapp: its lock stayed held" in err
 
 
 def test_the_command_is_root_only(box, monkeypatch, capsys) -> None:

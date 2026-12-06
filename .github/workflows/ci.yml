@@ -51,6 +51,10 @@ jobs:
           pip install --require-hashes -r requirements-tui.txt
           pip install --require-hashes -r requirements-dev.txt
           pip install --no-build-isolation -e . --no-deps
+      - name: Guard tests first (repo-wide scans; same set as `make check`, tests/guards.py)
+        # Fails in about a minute, before the full run below; `make check` is
+        # this step plus ruff, run before pushing.
+        run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m guard -q -n auto
       - name: Server unit tests (includes pinning, file-length, and DCO-script lints)
         # One pytest-xdist worker per CPU; the suite is parallel-safe.
         run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m 'not integration' -q -n auto

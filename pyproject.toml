@@ -35,6 +35,7 @@ markers = [
     "decides_users: runs deploy's image build, user decision and storage steps (unit tier stubs them otherwise)",
     "deploy_guard: runs the deploy guard's scan of a release's images (stubbed to pass otherwise)",
     "runs_long: takes tens of seconds; collected first, so a parallel (-n) run starts it early instead of finishing on it",
+    "guard: repo-wide guard test (scans the tree); `make check` runs these first (tests/guards.py)",
     "shard_by_test: CI's --shard places each test of this module on its own, not the module whole (tests/shard.py)",
 ]
 testpaths = ["tests"]

@@ -19,8 +19,9 @@ Five subcommands, each exits 1 with an ERROR: line on any violation:
       with the release (and a candidate of a shipped release is refused). A
       breaking
       release must be X.Y.0: breaking changes bump the minor version. The
-      upgrade notes must compile for it (as `upgrade-notes` below): every file
-      in upgrade-notes/ is valid, and X.Y.Z has its own. Writes `class`,
+      upgrade notes must compile for it (as `upgrade-notes` below): every
+      release's notes in upgrade-notes/ are valid, and X.Y.Z has its own
+      entries or says it asks nothing. Writes `class`,
       `breaking`, `prerelease` and `title` to the GitHub step output file and
       the release-notes preamble to --notes-out. The markers ([security] or
       [breakfix], and [breaking]) are generated from releases.json, so the
@@ -57,7 +58,8 @@ Five subcommands, each exits 1 with an ERROR: line on any violation:
 
   upgrade-notes --tag vX.Y.Z[-rc.N] --out FILE
          [--notes-dir PATH] [--releases PATH] [--pending PATH] [--floor-module PATH]
-      In the publish job, before signing: compiles upgrade-notes/*.json, the
+      In the publish job, before signing: compiles upgrade-notes/ (X.Y.Z.json up
+      to 0.12.1, X.Y.Z/ with a file per note from 0.12.2), the
       class and breaking flag of every release from the upgrade floor, and
       UPGRADE_FLOOR and BRIDGE_RELEASE (src/boxmunge/upgrade_floor.py) into
       the upgrade-notes.json the release lists in its signed SHA256SUMS.

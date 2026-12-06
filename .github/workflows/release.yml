@@ -61,7 +61,8 @@ jobs:
         # title and notes preamble (with the [security] or [breakfix] and
         # [breaking] markers that GitHub-fallback boxes read) are generated
         # from that entry, never typed by hand. Its upgrade notes
-        # (upgrade-notes/<version>.json) must exist and compile. A release
+        # (upgrade-notes/<version>.json up to 0.12.1, the directory
+        # upgrade-notes/<version>/ from 0.12.2) must exist and compile. A release
         # candidate vX.Y.Z-rc.N (pyproject X.Y.ZrcN) takes X.Y.Z's entry and
         # notes, and sets the prerelease output.
         run: >-
@@ -133,7 +134,8 @@ jobs:
 
       - name: Build upgrade notes
         # What each release asks of projects and boxes, compiled from
-        # upgrade-notes/*.json at this tag by stdlib-only code. Built here,
+        # upgrade-notes/ at this tag (X.Y.Z.json files, and X.Y.Z/ directories
+        # with a file per note) by stdlib-only code. Built here,
         # not in build, so nothing build installed can shape it; listed in
         # SHA256SUMS below, so `upgrade-howto` on a box verifies it as an
         # upgrade verifies the bundle.
