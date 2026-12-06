@@ -159,8 +159,25 @@ def test_with_no_remote_no_off_site_copy_is_expected(box) -> None:
     deliver(box, alerts, now=late)
     assert alerts.sent == [] and check_backup_freshness(box, now=late).status == "ok"
     # The nightly timer runs backup-sync on every box: no remote is not a failure.
-    assert _sync(box, alerts) == 1
+    assert _sync(box, alerts) == 0
     assert alerts.sent == [] and sync_evidence(box).failing_since is None
+
+
+@pytest.mark.parametrize("remote", ["", 'backup_remote: ""\n', "backup_remote:\n"])
+def test_the_nightly_sync_with_no_remote_is_quiet_and_succeeds(paths, capsys, remote) -> None:
+    paths.config_file.write_text(CONFIG + remote)
+    alerts = Alerts()
+    assert _sync(paths, alerts) == 0
+    out = capsys.readouterr()
+    assert "nothing to sync" in out.out and out.err == ""
+    assert alerts.sent == []
+    assert check_backup_freshness(paths).status == "ok"
+
+
+def test_a_one_project_sync_with_no_remote_still_errors(paths, capsys) -> None:
+    paths.config_file.write_text(CONFIG)
+    assert _sync(paths, Alerts(), P) == 1
+    assert "backup_remote not configured" in capsys.readouterr().err
 
 
 def test_a_remote_set_later_starts_the_clock_at_its_first_scheduled_sync(box) -> None:

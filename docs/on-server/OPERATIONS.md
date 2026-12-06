@@ -1662,6 +1662,8 @@ region = eu-west-1
 
 The directory is mounted read-only into the `boxmunge-system` container, so edits take effect on the next sync without a restart. Backends that rewrite their config to refresh OAuth tokens cannot save the refreshed token there; prefer static-key backends (S3, B2 and similar).
 
+On a box with no `backup_remote` the nightly all-projects `backup-sync` prints `No remote backup configured; nothing to sync.` and exits 0: no failed unit, no alert, and `health` does not report it. Setting `backup_remote` is all it takes to start copying; a remote that is set but fails (bad name, unreachable, rejected credentials) still fails and alerts. `backup-sync <project>` with no remote is an error, since you asked for a copy.
+
 age and rclone run only inside the `boxmunge-system` container. If it is not running, `backup`, `backup-all`, `restore`, `test-restore` and `backup-sync` fail with an error rather than falling back to host tools. Start it with:
 
 ```
