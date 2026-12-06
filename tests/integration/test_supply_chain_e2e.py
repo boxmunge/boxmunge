@@ -54,8 +54,9 @@ _SUPERVISOR = Principal.operator(SUPERVISOR_VIA)   # sudo boxmunge-server
 
 
 def _docker(*args: str) -> str:
-    return subprocess.run(["docker", *args], check=True, capture_output=True, text=True,
-                          timeout=300).stdout.strip()
+    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, f"docker {' '.join(args)}: {result.stderr.strip()}"
+    return result.stdout.strip()
 
 
 def _push(tmp_path: Path, ref: str, path: str, text: str) -> str:
