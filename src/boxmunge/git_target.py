@@ -39,6 +39,7 @@ STATE_KEY = "git_manifest"
 MAX_PATH_BYTES = 255
 MAX_COMPONENTS = 8
 _COMPONENT = re.compile(r"[A-Za-z0-9._-]+")
+_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")   # SHA-1 or SHA-256 object names
 _REGULAR_MODES = ("100644", "100755")
 _TREE_MODE = "040000"
 _LINK_MODE = "120000"
@@ -190,8 +191,16 @@ def _tree_entries(repo: Path, sha: str, rels: list[str]) -> dict[str, _Entry]:
         raise GitRefError(f"cannot list {', '.join(rels)} at {sha}: {result.stderr.strip()}")
     entries: dict[str, _Entry] = {}
     for line in filter(None, result.stdout.split("\0")):
-        meta, _, name = line.partition("\t")
-        mode, kind, oid, size = meta.split()
+        meta, tab, name = line.partition("\t")
+        fields = meta.split()
+        if not tab or len(fields) != 4 or not _OID.fullmatch(fields[2]):
+            raise GitRefError(f"git ls-tree at {sha} listed an entry boxmunge cannot read: "
+                              f"{line[:200]!r}")
+        if name in entries:
+            # A tree git itself would not write: which entry would a checkout use?
+            raise GitRefError(f"{name} is listed twice in commit {sha}; refusing a tree "
+                              f"with duplicate names")
+        mode, kind, oid, size = fields
         entries[name] = _Entry(mode, kind, oid, int(size) if size.isdigit() else None)
     return entries
 
@@ -311,13 +320,20 @@ def show_target_blob(repo: Path, sha: str, rel: str, *,
     if entry.size > limit:
         raise GitRefError(f"{rel} at {sha} is {entry.size} bytes, over the {limit}-byte "
                           f"limit for a file boxmunge reads from a commit")
-    result = git_slot._git(["cat-file", "blob", "--end-of-options", entry.oid], repo)
+    # The listed size is git's word for the object; the read is bounded on
+    # its own, so a blob larger than listed (a replace ref, say) is stopped
+    # at the limit, not held in memory.
+    try:
+        result = git_slot._git_bytes(["cat-file", "blob", "--end-of-options", entry.oid],
+                                     repo, limit=limit)
+    except GitRefError as e:
+        raise GitRefError(f"cannot read {rel} at {sha}: {e}") from e
     if result.returncode != 0:
         raise GitRefError(f"cannot read {rel} at {sha}: {result.stderr.strip()}")
-    if len(result.stdout.encode()) > limit:   # the object changed under the listing
-        raise GitRefError(f"{rel} at {sha} is over the {limit}-byte limit for a file "
-                          f"boxmunge reads from a commit")
-    return result.stdout
+    try:
+        return result.stdout.decode()
+    except UnicodeDecodeError as e:
+        raise GitRefError(f"{rel} at {sha} is not UTF-8 text: {e}") from e
 
 
 def manifest_at(repo: Path, sha: str, target: GitTarget) -> dict[str, Any]:

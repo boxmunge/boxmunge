@@ -389,21 +389,70 @@ def test_manifest_at_names_a_missing_manifest(tmp_path) -> None:
         manifest_at(repo, sha, TARGET)
 
 
+def _spied(seen: list[list[str]]):
+    """Both of git_slot's runners, recording each call's arguments."""
+    from contextlib import ExitStack
+    stack = ExitStack()
+    for name in ("_git", "_git_bytes"):
+        real = getattr(git_slot, name)
+
+        def spy(args, cwd, _real=real, **kw):
+            seen.append(args)
+            return _real(args, cwd, **kw)
+
+        stack.enter_context(patch.object(git_slot, name, side_effect=spy))
+    return stack
+
+
 def test_a_blob_past_the_cap_is_refused_before_it_is_read(tmp_path) -> None:
     repo = _repo(tmp_path)
     sha = _commit(repo, {NESTED: "x" * (1024 * 1024 + 1)})
-    real, seen = git_slot._git, []
-
-    def spy(args, cwd, **kw):
-        seen.append(args[0])
-        return real(args, cwd, **kw)
-
-    with patch.object(git_slot, "_git", side_effect=spy), \
+    seen: list[list[str]] = []
+    with _spied(seen), \
             pytest.raises(GitRefError, match="1048577 bytes, over the 1048576-byte limit"):
         show_target_blob(repo, sha, NESTED)
-    assert "cat-file" not in seen
+    assert "cat-file" not in [args[0] for args in seen]
     with pytest.raises(ManifestError, match="over the 1048576-byte limit"):
         manifest_at(repo, sha, TARGET)
+
+
+def test_a_blob_larger_than_listed_is_stopped_at_the_cap(tmp_path) -> None:
+    """The read is bounded on its own: a listing that understates the size
+    (a replace ref, say) cannot make boxmunge hold more than the cap."""
+    from boxmunge import git_target
+    repo = _repo(tmp_path)
+    sha = _commit(repo, {NESTED: "x" * (1024 * 1024 + 1)})
+    real = git_target._tree_entries
+
+    def understated(*args):
+        return {name: git_target._Entry(e.mode, e.kind, e.oid, 10 if e.size else e.size)
+                for name, e in real(*args).items()}
+
+    with patch.object(git_target, "_tree_entries", side_effect=understated), \
+            pytest.raises(GitRefError, match="wrote more than 1048576 bytes; it was stopped"):
+        show_target_blob(repo, sha, NESTED)
+
+
+def _listing(stdout: str):
+    import subprocess
+    return patch.object(git_slot, "_git", return_value=subprocess.CompletedProcess(
+        [], 0, stdout, ""))
+
+
+def test_a_name_listed_twice_is_refused(tmp_path) -> None:
+    oid = "a" * 40
+    tree = f"040000 tree {oid}       -\tdeploy\0"
+    blob = f"100644 blob {oid}      12\tdeploy\0"
+    with _listing(tree + blob), pytest.raises(GitRefError, match="deploy is listed twice"):
+        require_target_files(tmp_path, "b" * 40, TARGET, "main")
+
+
+@pytest.mark.parametrize("line", ["garbage", "100644 blob x 12\tdeploy",
+                                  "100644 blob 12\tdeploy", f"100644 blob {'a' * 40} 12 deploy",
+                                  f"100644 blob {'a' * 40} 12 extra\tdeploy"])
+def test_a_listing_boxmunge_cannot_read_is_a_git_ref_error(tmp_path, line) -> None:
+    with _listing(line + "\0"), pytest.raises(GitRefError, match="cannot read"):
+        require_target_files(tmp_path, "b" * 40, TARGET, "main")
 
 
 def test_a_blob_at_the_cap_is_read(tmp_path) -> None:
@@ -417,24 +466,21 @@ def test_a_blob_at_the_cap_is_read(tmp_path) -> None:
 @pytest.mark.parametrize("rel", ["../x", "/etc/passwd", "a//b", "a\x00b", "-x", "x:y",
                                  ".git/config", "a/./b", "dеploy/x"])
 def test_a_hostile_path_is_refused_before_git_runs(tmp_path, rel) -> None:
-    with patch.object(git_slot, "_git") as run, pytest.raises(GitRefError, match="refusing"):
+    with patch.object(git_slot, "_git") as run, patch.object(git_slot, "_git_bytes") as read, \
+            pytest.raises(GitRefError, match="refusing"):
         show_target_blob(tmp_path, "a" * 40, rel)
     run.assert_not_called()
+    read.assert_not_called()
 
 
 def test_every_git_call_ends_options_before_the_commit_or_object(tmp_path) -> None:
     repo, sha = _nested(tmp_path)
-    real, seen = git_slot._git, []
-
-    def spy(args, cwd, **kw):
-        seen.append(args)
-        return real(args, cwd, **kw)
-
-    with patch.object(git_slot, "_git", side_effect=spy):
+    seen: list[list[str]] = []
+    with _spied(seen):
         require_target_files(repo, sha, TARGET, "main")
         require_target_files(repo, sha, GitTarget(), "main")
         show_target_blob(repo, sha, NESTED)
-    assert len(seen) == 4
+    assert [args[0] for args in seen] == ["ls-tree", "ls-tree", "ls-tree", "cat-file"]
     for args in seen:
         after = args[args.index("--end-of-options") + 1]
         assert len(after) == 40 and all(c in "0123456789abcdef" for c in after)

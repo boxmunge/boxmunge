@@ -31,3 +31,25 @@ def test_check_false_returns_a_failing_result(tmp_path: Path) -> None:
     result = run_as_deploy(["sh", "-c", "echo out; echo err >&2; exit 3"], tmp_path,
                            supplementary_groups=False, check=False)
     assert (result.returncode, result.stdout, result.stderr) == (3, "out\n", "err\n")
+
+
+def test_a_bounded_read_stops_a_command_past_its_limit(tmp_path: Path) -> None:
+    from boxmunge.as_deploy import OverLimit, read_as_deploy
+    started = time.monotonic()
+    with pytest.raises(OverLimit, match="more than 4096 bytes"):
+        read_as_deploy(["yes"], tmp_path, supplementary_groups=False, limit=4096, timeout=30)
+    assert time.monotonic() - started < 10   # stopped, not run to the timeout
+
+
+def test_a_bounded_read_returns_output_within_its_limit(tmp_path: Path) -> None:
+    from boxmunge.as_deploy import read_as_deploy
+    result = read_as_deploy(["sh", "-c", "printf abc; echo oops >&2; exit 3"], tmp_path,
+                            supplementary_groups=False, limit=3, timeout=30)
+    assert (result.returncode, result.stdout, result.stderr) == (3, b"abc", "oops\n")
+
+
+def test_a_bounded_read_times_out(tmp_path: Path) -> None:
+    from boxmunge.as_deploy import read_as_deploy
+    with pytest.raises(subprocess.TimeoutExpired):
+        read_as_deploy(["sleep", "30"], tmp_path, supplementary_groups=False, limit=10,
+                       timeout=0.5)

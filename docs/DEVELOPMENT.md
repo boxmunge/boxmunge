@@ -332,14 +332,6 @@ never a line of the file (`yaml.safe_load` of a string quotes one, which would p
 file's content for a link to it). Root's `docker compose config` follows the same links on its own;
 that is for 0.12.
 
-A git project's files at a commit are read from git's objects, not the work tree, through
-`git_target`: `require_target_files` (every component of the target's path a directory, the
-manifest and `compose.yml` regular files, refused naming the component, the commit and the ref) and
-`show_target_blob`/`manifest_at` (the same checks, then the blob, refused past 1 MiB before it is
-read). git runs as `deploy` (`git_slot._git`). The target is `git_manifest` in the project's deploy
-record (absent for `manifest.yml`); `recorded_target` validates it on every read and raises
-`StateError` for a bad value, never falling back to the default.
-
 These open a no-follow, non-blocking descriptor themselves (`open_regular_nofollow` or
 `open_resolved_nofollow`, read-only) and read from it, so each sets its own bound:
 
@@ -362,6 +354,15 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 
 An uploaded bundle in `inbox/` is the other deploy-written input. `bundle.inspect_bundle` is its
 one bounded reader, shared by reception and extraction (the limits are at the top of `bundle.py`).
+
+A git project's files at a commit are read from git's objects, not the work tree, through
+`git_target`: `require_target_files` (every component of the target's path a directory, the
+manifest and `compose.yml` regular files, refused naming the component, the commit and the ref) and
+`show_target_blob`/`manifest_at` (the same checks, then the blob: refused when git lists it past
+1 MiB, and the read itself stopped at 1 MiB, `git_slot._git_bytes`). These are not file reads by
+root: git runs as `deploy` (`git_slot._git`). The target is `git_manifest` in the project's deploy
+record (absent for `manifest.yml`); `recorded_target` validates it on every read and raises
+`StateError` for a bad value, never falling back to the default.
 
 **Adding a reader.** Use a helper, add a row to `READERS` in `tests/test_root_state_reads.py` (its
 link, FIFO and dangling-link tests then run on your reader), and add a row above.

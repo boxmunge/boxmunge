@@ -26,7 +26,9 @@ from pathlib import Path
 from collections.abc import Collection
 
 from boxmunge.fs_tree import mkdir_nofollow
-from boxmunge.as_deploy import NoDeployUser, deploy_account, run_as_deploy
+from boxmunge.as_deploy import (
+    NoDeployUser, OverLimit, deploy_account, read_as_deploy, run_as_deploy,
+)
 from boxmunge.fs_nofollow import (
     chmod_nofollow, chown_tree_deploy, copy_entry_nofollow, mkdir_p_deploy,
 )
@@ -90,6 +92,24 @@ def _git(args: list[str], cwd: Path, *, timeout: int = 60) -> subprocess.Complet
         raise GitRefError(f"git {args[0]} in {cwd} timed out after {timeout}s") from e
     except UnicodeDecodeError as e:
         raise GitRefError(f"git {args[0]} in {cwd} wrote output that is not UTF-8: {e}") from e
+
+
+def _git_bytes(args: list[str], cwd: Path, *, limit: int,
+               timeout: int = 60) -> subprocess.CompletedProcess:
+    """_git, with stdout as bytes and never more than `limit` of them held:
+    git writing more is stopped and refused (GitRefError)."""
+    try:
+        if running_as_root():
+            _require_deploy_owned(cwd, deploy_account().pw_uid)
+        return read_as_deploy(["git", *_FORCED_CONFIG, *args], cwd,
+                              supplementary_groups=False, limit=limit, timeout=timeout)
+    except NoDeployUser as e:
+        raise GitRefError(str(e)) from e
+    except OverLimit as e:
+        raise GitRefError(f"git {args[0]} in {cwd} wrote more than {limit} bytes; it was "
+                          f"stopped") from e
+    except subprocess.TimeoutExpired as e:
+        raise GitRefError(f"git {args[0]} in {cwd} timed out after {timeout}s") from e
 
 
 def _check_name(name: str) -> None:
