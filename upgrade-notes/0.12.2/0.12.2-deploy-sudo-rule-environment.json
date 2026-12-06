@@ -8,5 +8,7 @@
  "verify": "As the supervisor user, 'sudo -l -U deploy' shows the Defaults line (env_reset, !setenv, secure_path) for the boxmunge-upgrade entries; from the deploy shell, upgrade-check, upgrade --target and sudo boxmunge-upgrade auto still work.",
  "files": [],
  "superseded_by": null,
- "refs": []
+ "refs": [
+  "#367"
+ ]
 }
