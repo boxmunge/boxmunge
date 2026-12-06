@@ -44,6 +44,11 @@ def stamp_line() -> str:
             f"(generated: a redeploy rewrites it)\n")
 
 
+def without_stamp(text: str) -> str:
+    """The overlay's content without its stamp line, to compare with a render."""
+    return text.split("\n", 1)[1] if _LINE.match(text) else text
+
+
 def read_stamp(paths: BoxPaths, project: str) -> Stamp | None:
     """The stamp of `project`'s overlay; None when it has none at all.
     Raises OSError for one that cannot be read safely (deploy can put

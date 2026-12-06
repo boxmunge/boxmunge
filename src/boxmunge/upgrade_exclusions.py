@@ -224,7 +224,8 @@ def pending_text(paths: BoxPaths, excluded: Exclusions) -> str:
     fixes = "; ".join(f"{n}: run `{redeploy_or_bare(paths, n)}`" for n in sorted(excluded.busy))
     if excluded.unrecorded is None:
         return (f"{fixes}. Each is recorded as pending regeneration (health warns, and the "
-                f"Docker patch waits for it) until that runs.")
+                f"Docker patch waits for it if its configs predate this release's overlay "
+                f"rules) until that runs.")
     return (f"{fixes}. They could NOT be recorded as pending regeneration "
             f"({excluded.unrecorded}), so the Docker patch will not wait for them.")
 

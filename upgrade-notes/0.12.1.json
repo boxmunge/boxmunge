@@ -102,7 +102,7 @@
    "when": "after",
    "kind": "fact",
    "title": "A project the upgrade could not regenerate is recorded until it is redeployed",
-   "change": "A project still busy after the upgrade's wait is retried once at the end of the apply. One still busy then keeps the configs an older release wrote and is recorded as pending regeneration; the upgrade still succeeds, and its closing WARNING names each such project and its redeploy command. Until that redeploy, 'health' warns (the new overlay-regen check, which also warns for any project whose compose.boxmunge.yml predates the running release's overlay rules), and the nightly Docker patch waits instead of restarting the daemon onto configs the project's start check could refuse. Generated overlays now begin with a comment naming the rules' generation and the release that wrote them.",
+   "change": "A project still busy after the upgrade's wait is retried once at the end of the apply. One still busy then keeps the configs an older release wrote and is recorded as pending regeneration; the upgrade still succeeds, and its closing WARNING names each such project and its redeploy command. Until that redeploy, 'health' warns (the new overlay-regen check, which also warns for any project whose compose.boxmunge.yml predates the running release's overlay rules), and the nightly Docker patch waits rather than restart the daemon onto configs older than the running release's overlay rules ('docker-patch --now' goes ahead, with a warning). Generated overlays now begin with a comment naming the rules' generation and the release that wrote them.",
    "verify": "'sudo boxmunge-server health' shows overlay-regen ok; for a project it names, run the redeploy it gives.",
    "files": [],
    "superseded_by": null,

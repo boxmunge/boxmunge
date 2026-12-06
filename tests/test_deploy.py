@@ -75,8 +75,6 @@ class TestComposeOverrideEmitsOffWarning:
         # get_logger reads paths.logs; the deploy warning path logs, and
         # a pristine logger (no warm cache) triggers a cold build.
         paths.logs = tmp_path / "logs"
-        paths.upgrade_root = tmp_path / "upgrade-root"  # no upgrade's pending record
-        paths.regen_pending = paths.upgrade_root / "regen-pending.json"
 
         manifest = {
             "project": "demo",
@@ -113,8 +111,6 @@ class TestComposeOverrideEmitsOffWarning:
         # get_logger reads paths.logs; the deploy warning path logs, and
         # a pristine logger (no warm cache) triggers a cold build.
         paths.logs = tmp_path / "logs"
-        paths.upgrade_root = tmp_path / "upgrade-root"  # no upgrade's pending record
-        paths.regen_pending = paths.upgrade_root / "regen-pending.json"
 
         manifest = {
             "project": "demo",
@@ -147,8 +143,6 @@ class TestComposeOverrideEmitsOffWarning:
         # get_logger reads paths.logs; the deploy warning path logs, and
         # a pristine logger (no warm cache) triggers a cold build.
         paths.logs = tmp_path / "logs"
-        paths.upgrade_root = tmp_path / "upgrade-root"  # no upgrade's pending record
-        paths.regen_pending = paths.upgrade_root / "regen-pending.json"
 
         manifest = {
             "project": "demo",

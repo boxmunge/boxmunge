@@ -17,9 +17,8 @@ from boxmunge.compose_images import built_image_name, describe_image
 from boxmunge.compose_mounts import SMOKE_SOURCE
 from boxmunge.fileutil import atomic_write_text
 from boxmunge.image_pins import ImagePin, read_pins
-from boxmunge.log import log_operation, log_warning
+from boxmunge.log import log_operation
 from boxmunge.overlay_stamp import stamp_line
-from boxmunge import regen_pending
 from boxmunge.paths import BoxPaths
 from boxmunge.proxy_names import PROXY_GW_PRIORITY, PROXY_NETWORK
 from boxmunge.published_ports import overlay_ports
@@ -417,18 +416,6 @@ def render_compose_override(paths: BoxPaths, manifest: dict[str, Any],
                              f"approves what the release runs") from e
 
 
-def _clear_pending(paths: BoxPaths, project: str, component: str) -> None:
-    """The overlay was regenerated: an upgrade's pending entry for it ends
-    (regen_pending). A record that cannot be read is logged, not fatal: the
-    overlay is written, and `health` reports the record."""
-    try:
-        regen_pending.clear(paths, project)
-    except (regen_pending.RecordError, OSError) as e:
-        log_warning(component, f"{project}'s overlay was regenerated, but its entry in "
-                    f"{paths.regen_pending} could not be cleared ({e}); `health` reports "
-                    f"the record until it is repaired or removed", paths, project=project)
-
-
 def prepare_compose_override(
     paths: BoxPaths,
     manifest: dict[str, Any],
@@ -456,9 +443,9 @@ def prepare_compose_override(
     user_compose = load_user_compose(project_dir / "compose.yml", project_name)
     content = render_compose_override(paths, manifest, user_compose, users,
                                       installing=installing, digests=digests, bases=bases)
+    # The stamp ends an upgrade's pending entry for it (regen_pending).
     atomic_write_text(override_path, stamp_line() + content)
     refresh_control_hash(project_dir, paths.project_bind_record(project_name), OVERLAY)
-    _clear_pending(paths, project_name, component)
     # Before the overlay named built images under boxmunge.invalid/, Compose
     # tagged them `<project>-<service>` or the service's own `image:`, names
     # any other project could run. Drop those names from images whose

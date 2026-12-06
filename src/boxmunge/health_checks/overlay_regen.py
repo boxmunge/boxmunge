@@ -46,7 +46,7 @@ def check_overlay_regen(paths: BoxPaths) -> HealthCheck:
         stale, skipped = {}, f"the pending-regeneration record needs root ({e})"
     except regen_pending.RecordError as e:
         stale = {}
-        problems.append(f"{e}; while it cannot be read, the Docker patch does not run")
+        problems.append(f"{e}; while it cannot be read, the Docker patch installs nothing")
     problems += [f"{n}: the upgrade to {r} did not regenerate it (its lock stayed held), so it "
                  f"runs configs an older release wrote; run `{redeploy_or_bare(paths, n)}`"
                  for n, r in stale.items()]

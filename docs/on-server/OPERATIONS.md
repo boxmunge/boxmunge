@@ -2735,7 +2735,7 @@ unless `health` also ran past its budget before the upgrade.
 | `permissions`, `age-key` | the backup key or host secrets have the wrong mode, or the backup key is missing or invalid | fix as the supervisor user |
 | `project-containers`, `lifecycle` | a deployed project has no running containers, or is quarantined or stopped by the health monitor, or its state cannot be read (warning; the detail names the file and the fix) | `check <project>`, `logs <project>`, `recover <project>` |
 | `config-drift` | a project's Caddy site config differs from what its manifest generates, or its manifest cannot be read | redeploy the project; `validate <project>` names a manifest problem |
-| `overlay-regen` | an upgrade could not regenerate a project because its lock stayed held through the wait and a retry, so it is recorded as pending regeneration (root's `upgrade-root/regen-pending.json`, which needs root to read); or a project's `compose.boxmunge.yml` predates this release's overlay rules (its first line names the rules' generation and the release that wrote it). Either can fail the project's next start, after a Docker daemon restart say, and the Docker patch waits while a project is pending (warning) | run the redeploy the detail names (`prod-deploy <project> --redeploy`, or `--ref` for a git project); a redeploy run as deploy ends the record entry at root's next read, the 5-minute health tick |
+| `overlay-regen` | an upgrade could not regenerate a project because its lock stayed held through the wait and a retry, so it is recorded as pending regeneration (root's `upgrade-root/regen-pending.json`, which needs root to read); or a project's `compose.boxmunge.yml` predates this release's overlay rules (its first line names the rules' generation and the release that wrote it). Either can fail the project's next start, after a Docker daemon restart say (warning). The Docker patch waits only for a recorded project whose overlay is below this release's rules; a project the upgrade left as is (`LEFT AS IS`: an open install, an unreadable record) or refused is not recorded, so it warns here but does not hold the patch | run the redeploy the detail names (`prod-deploy <project> --redeploy`, or `--ref` for a git project). Once it rewrites the overlay, the entry is no longer counted, though it stays in the file until the next upgrade rewrites the record |
 | `recent-errors` | more than 10 errors in the log in the last 24 hours, or torn lines in the log that may have been errors | `log --level error --since 24h --all` (`log --since 24h` lists torn lines) |
 | `alerts` | Pushover is not configured, or `boxmunge.yml` cannot be loaded, so nothing on this box can alert you | see [Alerts not configured](#alerts-not-configured) |
 | `host-config` | a setting in `boxmunge.yml` is of the wrong type or out of range (warning; the detail names each setting, never its value) | see [A wrong setting in boxmunge.yml](#a-wrong-setting-in-boxmungeyml) |
@@ -3051,11 +3051,13 @@ them patched.
 The packages restart containerd and the Docker daemon, which stops every container for a minute
 or so. Before installing, the run refuses (alerted) if a paused, quarantined or monitor-stopped
 project has a stopped container with a restart policy other than `no`, which the restart could
-start. With an update to install, it waits (deferred, alerted once a night) while an upgrade has
-left a project pending regeneration (`health`'s `overlay-regen`): that project still runs
-configs an older release wrote, which its start check after the restart could refuse. The alert
-names each project and its redeploy; once they are redeployed, the next tick in the window
-patches. It
+start. With a new update to install, it waits (deferred, alerted once a night) while an upgrade
+has left a project pending regeneration (`health`'s `overlay-regen`) on an overlay below this
+release's rules: that project still runs configs an older release wrote, which its start check
+after the restart could refuse. The alert names each project and its redeploy; once they are
+redeployed, the next tick in the window patches. Finishing a run cut short never waits, and
+`docker-patch --now` goes ahead with a warning, naming afterwards any project its start check
+refused. It
 holds every project's lock, keeps every configuration file (`/etc/docker/daemon.json`, with
 user-namespace remapping, is kept as it is), waits for the daemon, and restarts each project
 through the same checked start an upgrade uses: paused, quarantined and monitor-stopped

@@ -12,7 +12,8 @@ from unittest.mock import patch
 import pytest
 
 from boxmunge import (
-    docker_patch_record, fileutil, overlay_stamp, regen_pending, upgrade_exclusions,
+    docker_patch, docker_patch_record, fileutil, overlay_stamp, regen_pending,
+    upgrade_exclusions,
 )
 from boxmunge.commands.upgrade_cmd import _run_apply
 from boxmunge.commands.upgrade_steps import Restart
@@ -20,7 +21,9 @@ from boxmunge.fileutil import project_lock
 from boxmunge.health_checks.overlay_regen import check_overlay_regen
 from boxmunge.paths import BoxPaths
 from boxmunge.root_record import read_json
-from tests.test_docker_patch import NIGHT, TARGETS, Box, _run, box  # noqa: F401 - fixture
+from tests.test_docker_patch import (  # noqa: F401 - box is a fixture
+    IN_WINDOW, NIGHT, PREVIOUS, TARGETS, Box, _run, box,
+)
 
 P = "myapp"
 RUNNING = overlay_stamp.running_release()
@@ -157,9 +160,9 @@ def test_a_record_that_cannot_be_written_is_said_and_the_apply_goes_on(
     assert "could NOT be recorded" in upgrade_exclusions.pending_text(paths, excluded)
 
 
-# --- clearing ---
+# --- ending an entry ---
 
-def test_the_next_regeneration_clears_the_entry(paths) -> None:
+def test_the_next_regeneration_ends_the_entry(paths) -> None:
     _deployed(paths)
     paths.project_compose_override(P).write_text("services: {}\n")
     regen_pending.record(paths, [P])
@@ -169,26 +172,41 @@ def test_the_next_regeneration_clears_the_entry(paths) -> None:
     from tests.txn_helpers import docker_off
     with docker_off():
         prepare_compose_override(paths, load_manifest(paths.project_manifest(P)))
-    assert P not in read_json(paths, paths.regen_pending, "x")
     assert regen_pending.pending(paths) == {}
+    assert P in read_json(paths, paths.regen_pending, "x")  # kept, no longer counted
+    regen_pending.record(paths, [])  # the next apply's record drops it
+    assert read_json(paths, paths.regen_pending, "x") == {}
 
 
-def test_a_regeneration_as_deploy_ends_the_entry_by_its_stamp(paths, monkeypatch) -> None:
-    """deploy cannot write upgrade-root/: the entry stays in the file, and
-    root's next read sees the overlay the running release wrote."""
+def test_an_older_releases_write_does_not_end_the_entry(paths) -> None:
     _old_overlay(paths)
     regen_pending.record(paths, [P])
-
-    def not_root(*_a, **_k):
-        raise PermissionError("upgrade-root/ is root's alone")
-    with monkeypatch.context() as m:
-        m.setattr(regen_pending, "read_json", not_root)
-        regen_pending.clear(paths, P)  # as deploy: nothing written, nothing raised
-    assert P in read_json(paths, paths.regen_pending, "x")
-    _stamped_overlay(paths, release="0.12.0")  # an older release's process wrote it
+    _stamped_overlay(paths, release="0.12.0")  # an older release's process still running
     assert regen_pending.pending(paths) == {P: RUNNING}
     _stamped_overlay(paths)
     assert regen_pending.pending(paths) == {}
+
+
+def test_a_regeneration_put_back_keeps_the_entry(paths, monkeypatch) -> None:
+    """A paused project's offline regeneration that its start check refuses
+    puts the previous overlay back: the entry still counts."""
+    from boxmunge.commands import upgrade_offline
+    from boxmunge.manifest import load_manifest
+    from tests.txn_helpers import docker_off
+    _deployed(paths)
+    old = "services: {}\n"
+    paths.project_compose_override(P).write_text(old)
+    regen_pending.record(paths, [P])
+
+    def refused(*_a, **_k):
+        raise RuntimeError("start check refused")
+    monkeypatch.setattr(upgrade_offline, "check_start", refused)
+    with docker_off():
+        why = upgrade_offline.regenerate_offline(
+            paths, P, load_manifest(paths.project_manifest(P)))
+    assert why is not None and "start check refused" in why
+    assert paths.project_compose_override(P).read_text() == old
+    assert regen_pending.pending(paths) == {P: RUNNING}
 
 
 def test_a_deleted_project_no_longer_counts(paths) -> None:
@@ -234,8 +252,13 @@ def test_health_warns_for_a_record_it_cannot_read(paths) -> None:
 
 # --- the Docker patch ---
 
-def test_the_docker_patch_waits_for_a_pending_project(paths, box: Box) -> None:  # noqa: F811
+def _pending_shop(paths: BoxPaths) -> None:
+    paths.project_compose_override("shop").write_text("services: {}\n")  # generation 0
     regen_pending.record(paths, ["shop"])
+
+
+def test_the_docker_patch_waits_for_a_pending_project(paths, box: Box) -> None:  # noqa: F811
+    _pending_shop(paths)
     assert _run(paths) == 0 and _run(paths) == 0
     assert box.installs == [] and box.restarted == []
     record = docker_patch_record.read_record(paths)
@@ -247,11 +270,38 @@ def test_the_docker_patch_waits_for_a_pending_project(paths, box: Box) -> None: 
 
 
 def test_the_docker_patch_proceeds_once_the_project_is_regenerated(paths, box: Box) -> None:  # noqa: F811
-    regen_pending.record(paths, ["shop"])
+    _pending_shop(paths)
     assert _run(paths) == 0 and box.installs == []
     _stamped_overlay(paths, "shop")
     assert _run(paths) == 0
     assert box.installs == [(TARGETS, False)]
+
+
+def test_an_overlay_at_this_generation_does_not_hold_the_patch(paths, box: Box) -> None:  # noqa: F811
+    """Pending (another release wrote it), but under the same rules: health
+    warns, the patch goes on."""
+    _pending_shop(paths)
+    _stamped_overlay(paths, "shop", release="0.12.0")
+    assert regen_pending.pending(paths) == {"shop": RUNNING}
+    assert _run(paths) == 0 and box.installs == [(TARGETS, False)]
+
+
+def test_docker_patch_now_goes_ahead_saying_so(paths, box: Box, capsys) -> None:  # noqa: F811
+    _pending_shop(paths)
+    assert docker_patch.run_now(paths) == 0
+    assert box.installs == [(TARGETS, False)]
+    err = capsys.readouterr().err
+    assert "WARNING: patching anyway (docker-patch --now)" in err and "shop" in err
+
+
+def test_an_interrupted_run_recovers_with_a_project_pending(paths, box: Box) -> None:  # noqa: F811
+    _pending_shop(paths)
+    docker_patch_record.record(paths, NIGHT, "running", "installing",
+                               changes={n: (PREVIOUS[n], TARGETS[n]) for n in TARGETS},
+                               in_progress=True)
+    assert _run(paths, IN_WINDOW.replace(minute=45)) == 0
+    assert box.installs == [(TARGETS, False)] and len(box.restarted) == 2
+    assert docker_patch_record.read_record(paths)["result"] == "patched"
 
 
 def test_the_docker_patch_proceeds_with_none_pending(paths, box: Box) -> None:  # noqa: F811

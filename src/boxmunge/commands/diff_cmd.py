@@ -151,6 +151,7 @@ def run_diff(project_name: str, paths: BoxPaths, ref: str | None = None) -> int:
         from boxmunge.compose import (
             generate_compose_override, load_user_compose, recorded_users,
         )
+        from boxmunge.overlay_stamp import without_stamp
 
         new_caddy, override = site_config(paths, project_name, manifest)
         source = f" (from {override.name})" if override is not None else ""
@@ -180,7 +181,7 @@ def run_diff(project_name: str, paths: BoxPaths, ref: str | None = None) -> int:
             users=recorded_users(paths, project_name),
         )
         if current_overlay is not None:
-            if new_compose != current_overlay:
+            if new_compose != without_stamp(current_overlay):
                 print("  Compose overlay:  would change")
             else:
                 print("  Compose overlay:  unchanged")
