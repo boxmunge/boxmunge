@@ -121,7 +121,7 @@ for class in security breakfix feature; do
     expect 0 "probation started" "run: a $class release installs"
     case "$class" in
         security) title="boxmunge security update applied" ;;
-        breakfix) title="boxmunge break-fix update applied" ;;
+        breakfix) title="boxmunge update applied" ;;
         feature) title="boxmunge feature update applied" ;;
     esac
     grep -qx "notify title=$title msg=Updated to 1.5.0 (probation: 6h)" "$BOXMUNGE_ROOT/calls" \
