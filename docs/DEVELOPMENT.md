@@ -447,6 +447,26 @@ integration tier.
 
 Lint with `make lint` (ruff, configured in `ruff.toml`).
 
+### The pre-push check: `make check`
+
+Run `make check` before every push (about 90 seconds on a laptop). It runs ruff, then every
+repo-wide guard test, then the unit tests of the modules you changed against `origin/main`
+(`BASE=<ref> make check` to compare with another ref).
+
+- Guard tests scan the tree (image declarations, inventories and censuses, file length, upgrade
+  notes, help text, release and pinning lints, the MCP surface) instead of testing one module, so
+  any change can break one, and they used to fail only after CI's full run. They carry the pytest
+  marker `guard`: `pytest -m guard`. `tests/guards.py` applies it by file name (`GUARD_PATTERNS`),
+  so a new `*inventory*`, `*census*`, `*_static`, `test_mcp_*` or `test_root_*` file is a guard
+  with no further step. Name a new guard otherwise, or add it to the list, or set
+  `pytestmark = pytest.mark.guard` in it. `tests/test_guards.py` fails if a pattern goes stale.
+- The changed-module tests come from `scripts/changed-tests.py`, a best-effort match of changed
+  `src/boxmunge/` modules to the test files that import them by name. Indirect users are not
+  found, so name the tests you know are affected yourself; CI's full run is the authority.
+- CI's unit job runs the same guard set as its first test step, so a guard failure shows early.
+
+Agent briefs: tell the agent to run `make check` before pushing, not a list of test names.
+
 ## Dependencies are hash-pinned
 
 Every install in CI uses `pip install --require-hashes` against checked-in requirements files, and
