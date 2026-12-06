@@ -123,7 +123,7 @@ def test_a_nested_git_slot_runs_from_its_release(paths, fake_containers) -> None
     project directory, so ./ in that file is the release (as ./ in
     production's is the project directory), never deploy/uat/."""
     prod_and_stage(paths)
-    nest_slot(paths.project_dir("myapp"))
+    nest_slot(paths)
     fake_containers.run("myapp-staging", "web", "sha256:2")
     calls: list[tuple[list[str], str]] = []
 

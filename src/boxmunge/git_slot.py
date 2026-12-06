@@ -333,9 +333,10 @@ SUBMODULE_WARN = ("submodules are not checked out; neither production nor stagin
 def materialise(project_dir: Path, sha: str, release: Path, target: GitTarget, *,
                 made: Collection[str] = ()) -> list[str]:
     """Check ``sha`` out in ``release/repo``, a local clone of production's
-    repository, link ``release/manifest.yml`` and ``release/compose.yml`` to
-    ``target``'s files in it, and copy production's other release-code
-    entries beside it (spec 'Git-sourced projects', steps 3-4). ``release``
+    repository, and copy production's other release-code entries beside it
+    (for a nested ``target``, link ``release/manifest.yml`` and
+    ``release/compose.yml`` to its files in the clone: copy_project_entries)
+    (spec 'Git-sourced projects', steps 3-4). ``release``
     is an empty directory. Returns the warnings to print. Production's HEAD,
     work tree and refs are never changed.
 
@@ -421,33 +422,35 @@ def copy_project_entries(project_dir: Path, release: Path, target: GitTarget) ->
     boxmunge-scripts/, operator-placed files) are copied verbatim, links as
     links and never through one (fs_nofollow.copy_entry_nofollow); a link
     into repo/ (production's are absolute) is recreated as a relative link
-    to the slot's repo/. manifest.yml and compose.yml are not production's,
-    whatever production has at those names: each is a relative link to
-    ``target``'s file in the slot's repo/, when the staged commit has it.
-    Box state and staging's ``-staging`` copies stay in the project dir
-    (materialise refused any other ``-staging`` entry). The current slot is
-    not read (a re-stage replaces it). materialise then refreshes
+    to the slot's repo/. For a nested ``target`` (a manifest recorded in a
+    subdirectory), manifest.yml and compose.yml are not production's: each
+    is a relative link to the target's file in the slot's repo/, when the
+    staged commit has it, as production's own links name the target's
+    files. Box state and staging's ``-staging`` copies stay in the project
+    dir (materialise refused any other ``-staging`` entry). The current
+    slot is not read (a re-stage replaces it). materialise then refreshes
     boxmunge-scripts/ from the staged commit, when it has one."""
     from boxmunge.bundle import STAGING_SUFFIX
     from boxmunge.git_target import LINKED_FILES
     from boxmunge.release import project_data_dirs
     state = project_data_dirs(project_dir, with_staged=False).box_state()
+    linked = () if target.is_default else LINKED_FILES
     repo = os.path.normpath(project_dir / "repo")
     src = open_dir_path(project_dir)
     try:
         dest = open_dir_path(release)
         try:
-            for name in LINKED_FILES:
+            for name in linked:
                 if os.path.lexists(release / target.link_text(name)):
                     os.symlink(target.link_text(name), name, dir_fd=dest)
             for name in sorted(os.listdir(src)):
-                if name in state or name.endswith(STAGING_SUFFIX) or name in LINKED_FILES:
+                if name in state or name.endswith(STAGING_SUFFIX) or name in linked:
                     continue  # box state, staging's copy of it (checked above), or linked
                 if stat.S_ISLNK(os.stat(name, dir_fd=src, follow_symlinks=False).st_mode):
-                    target = os.path.normpath(os.path.join(project_dir,
-                                                           os.readlink(name, dir_fd=src)))
-                    if target == repo or target.startswith(repo + os.sep):
-                        os.symlink(os.path.relpath(target, project_dir), name, dir_fd=dest)
+                    into = os.path.normpath(os.path.join(project_dir,
+                                                         os.readlink(name, dir_fd=src)))
+                    if into == repo or into.startswith(repo + os.sep):
+                        os.symlink(os.path.relpath(into, project_dir), name, dir_fd=dest)
                         continue
                 copy_entry_nofollow(src, name, dest)
         finally:

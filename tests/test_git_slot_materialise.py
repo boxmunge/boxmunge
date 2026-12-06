@@ -117,17 +117,6 @@ def test_the_slot_never_takes_productions_frozen_copies(project, tmp_path) -> No
         assert os.readlink(release / name) == f"repo/deploy/uat/{name}"
 
 
-def test_a_file_the_staged_commit_lacks_is_not_linked(project, tmp_path) -> None:
-    """A default target's compose.yml is optional: no dangling link for it."""
-    pdir, work = project
-    git("rm", "-q", "compose.yml", cwd=work)
-    sha = _push(pdir, work, {}, "no compose")
-    release = _release(tmp_path)
-    materialise(pdir, sha, release, TOP)
-    assert os.readlink(release / "manifest.yml") == "repo/manifest.yml"
-    assert not os.path.lexists(release / "compose.yml")
-
-
 def test_the_staged_commits_scripts_are_installed_beside_its_clone(project, tmp_path) -> None:
     """The overlay mounts the release's ./boxmunge-scripts: a git slot's is
     the staged commit's, never production's."""

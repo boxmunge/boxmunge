@@ -15,7 +15,7 @@ import yaml
 from boxmunge.commands.check import run_check
 from boxmunge.commands.upgrade_report import check_upgrade
 from boxmunge.git_layout import (
-    layout_problem, relink_advice, unlinked_files, unlinked_projects,
+    checkout_advice, layout_problem, relink_advice, unlinked_files, unlinked_projects,
 )
 from boxmunge.git_target import GitTarget, record_target
 from boxmunge.paths import BoxPaths
@@ -65,7 +65,7 @@ def test_nested_advice_names_the_target_and_its_commands(tmp_path: Path) -> None
     assert relink_advice(pdir, ["manifest.yml", "compose.yml"], UAT) == (
         f"{NAME}: source is git and its manifest is deploy/uat/manifest.yml in the "
         f"repository (recorded at registration), but manifest.yml, compose.yml are not "
-        f"a link into repo/deploy/uat/, so deploys do not read that directory's files. "
+        f"links into repo/deploy/uat/, so deploys do not read that directory's files. "
         f"Confirm the repository's file is the one to use, then re-link: "
         f"diff {pdir}/manifest.yml {pdir}/repo/deploy/uat/manifest.yml && "
         f"ln -sfn repo/deploy/uat/manifest.yml {pdir}/manifest.yml; "
@@ -92,11 +92,27 @@ def test_a_link_to_another_targets_file_is_reported_and_its_fix_works(
     assert layout_problem(paths, project, MANIFEST) is None
 
 
-def test_the_default_target_reports_a_link_to_a_nested_file(
-        paths: BoxPaths, project: Path) -> None:
+def test_the_default_target_keeps_any_link_into_repo(paths: BoxPaths, project: Path) -> None:
+    """As before nested targets: only a nested target's links must name its
+    files exactly, and a default target's missing files are left to the
+    reads that need them."""
     record_target(paths, NAME, GitTarget())
-    assert unlinked_files(project, MANIFEST, GitTarget()) == ["manifest.yml", "compose.yml"]
-    assert "ln -sfn repo/manifest.yml" in layout_problem(paths, project, MANIFEST)
+    assert unlinked_files(project, MANIFEST, GitTarget()) == []
+    (project / "repo" / "deploy" / "uat" / "compose.yml").unlink()
+    assert layout_problem(paths, project, MANIFEST) is None
+
+
+def test_a_nested_one_line_advice_reads_in_the_singular(tmp_path: Path) -> None:
+    assert ("but compose.yml is not a link into repo/deploy/uat/, so"
+            in relink_advice(tmp_path / NAME, ["compose.yml"], UAT))
+
+
+def test_advice_commands_quote_their_paths(tmp_path: Path) -> None:
+    pdir = tmp_path / "a dir" / NAME
+    advice = relink_advice(pdir, ["compose.yml"], UAT)
+    assert f"ln -sfn repo/deploy/uat/compose.yml '{pdir}/compose.yml'" in advice
+    assert f"diff '{pdir}/compose.yml' '{pdir}/repo/deploy/uat/compose.yml'" in advice
+    assert f"git -C '{pdir}/repo' checkout" in checkout_advice(pdir, ["compose.yml"], UAT, SHA)
 
 
 def test_a_file_gone_from_the_checkout_gives_the_checkout_command(
@@ -106,8 +122,9 @@ def test_a_file_gone_from_the_checkout_gives_the_checkout_command(
     (project / "repo" / "deploy" / "uat" / "compose.yml").unlink()
     assert layout_problem(paths, project, MANIFEST) == (
         f"{NAME}: repo/deploy/uat/compose.yml is missing from the checkout, so deploys "
-        f"cannot read the project's files. Restore the checkout as the deploy user: "
-        f"git -C {project}/repo checkout -f --detach {SHA}")
+        f"cannot read the project's files. Restore the checkout as the deploy user (this "
+        f"discards any local edits to the repository's tracked files): "
+        f"sudo -u deploy git -C {project}/repo checkout -f --detach {SHA}")
 
 
 def test_doctor_gives_the_checkout_command_for_a_dangling_manifest(
@@ -139,3 +156,10 @@ def test_check_and_upgrade_give_the_targets_commands(
     with patch("boxmunge.project_alerts.notify", return_value=True) as notify:
         assert command in apply_projects(paths)[0].unlinked[NAME]
     assert command in notify.call_args.args[2]
+
+
+def test_doctor_keeps_its_message_for_a_default_targets_dangling_manifest(
+        paths: BoxPaths, project: Path) -> None:
+    record_target(paths, NAME, GitTarget())
+    subprocess.run(["rm", "-r", str(project / "repo" / "deploy")], check=True)
+    assert unlinked_projects(paths)[NAME].startswith("cannot check its git layout: ")

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from boxmunge.commands.deploy import run_deploy
 from boxmunge.commands.stage_cmd import run_stage
+from boxmunge.git_target import GitTarget, record_target
 from boxmunge.project_registry import add_project
 from tests.bundle_helpers import place_bundle
 
@@ -42,11 +43,13 @@ def prod_and_stage(paths, *, prod_files=None, staged_files=None):
 NESTED_DIR = "deploy/uat"
 
 
-def nest_slot(project_dir):
+def nest_slot(paths, project="myapp"):
     """Reshape the staged release as a git slot of a nested target
-    (git_slot.materialise): its manifest.yml and compose.yml move to the
-    clone's deploy/uat/, and the release's names become relative links."""
-    release = project_dir / ".releases" / "staged" / "release"
+    (git_slot.materialise), recorded for the project: its manifest.yml and
+    compose.yml move to the clone's deploy/uat/, and the release's names
+    become relative links."""
+    record_target(paths, project, GitTarget(f"{NESTED_DIR}/manifest.yml"))
+    release = paths.project_dir(project) / ".releases" / "staged" / "release"
     nested = release / "repo" / NESTED_DIR
     nested.mkdir(parents=True)
     for name in ("manifest.yml", "compose.yml"):

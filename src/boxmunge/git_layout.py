@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,17 +35,20 @@ def links_into_repo(project_dir: Path, name: str) -> bool:
 
 
 def _links_to_target(project_dir: Path, name: str, target: GitTarget) -> bool:
-    """True if `<p>/<name>` is a symlink to exactly the target's file, however
-    the link spells it (absolute, as add-git-project makes it, or relative,
-    as relink_advice does)."""
+    """True if `<p>/<name>` is a link that suits the target. For the default
+    target, any link into repo/ (as always); for a nested one, a link to
+    exactly the target's file, however it is spelled (absolute, as
+    add-git-project makes it, or relative, as relink_advice does)."""
     path = project_dir / name
+    if target.is_default:
+        return links_into_repo(project_dir, name)
     return path.is_symlink() and (os.path.realpath(path)
                                   == os.path.realpath(project_dir / target.link_text(name)))
 
 
 def unlinked_files(project_dir: Path, manifest: dict[str, Any], target: GitTarget) -> list[str]:
     """The LINKED_FILES of a git project that are not links to its target's
-    files in repo/.
+    files in repo/ (_links_to_target).
 
     Only a project with a checkout counts: a bundle may declare
     `source: git` without ever having had one.
@@ -55,7 +59,10 @@ def unlinked_files(project_dir: Path, manifest: dict[str, Any], target: GitTarge
 
 
 def missing_files(project_dir: Path, target: GitTarget) -> list[str]:
-    """The LINKED_FILES linked to the target whose file the checkout lacks."""
+    """The LINKED_FILES linked to a nested target whose file the checkout
+    lacks (the default target's are left to the reads that need them)."""
+    if target.is_default:
+        return []
     return [n for n in LINKED_FILES if _links_to_target(project_dir, n, target)
             and not os.path.exists(project_dir / n)]
 
@@ -63,16 +70,19 @@ def missing_files(project_dir: Path, target: GitTarget) -> list[str]:
 def relink_advice(project_dir: Path, unlinked: list[str], target: GitTarget) -> str:
     """What is wrong and the exact commands that fix it."""
     p = project_dir.name
+    q = shlex.quote
     steps = "; ".join(
-        f"diff {project_dir}/{n} {project_dir}/{target.link_text(n)} && "
-        f"ln -sfn {target.link_text(n)} {project_dir}/{n}" for n in unlinked)
-    names = f"{', '.join(unlinked)} {'is' if len(unlinked) == 1 else 'are'}"
+        f"diff {q(f'{project_dir}/{n}')} {q(f'{project_dir}/{target.link_text(n)}')} && "
+        f"ln -sfn {q(target.link_text(n))} {q(f'{project_dir}/{n}')}" for n in unlinked)
     if target.is_default:
-        what = (f"{p}: source is git, but {names} not a link into repo/, so deploys "
-                f"read a frozen copy instead of the repository")
+        what = (f"{p}: source is git, but {', '.join(unlinked)} "
+                f"{'is' if len(unlinked) == 1 else 'are'} not a link into repo/, so "
+                f"deploys read a frozen copy instead of the repository")
     else:
+        names = (f"{unlinked[0]} is not a link" if len(unlinked) == 1
+                 else f"{', '.join(unlinked)} are not links")
         what = (f"{p}: source is git and its manifest is {target.manifest} in the "
-                f"repository (recorded at registration), but {names} not a link into "
+                f"repository (recorded at registration), but {names} into "
                 f"repo/{target.dir}/, so deploys do not read that directory's files")
     return f"{what}. Confirm the repository's file is the one to use, then re-link: {steps}"
 
@@ -80,12 +90,15 @@ def relink_advice(project_dir: Path, unlinked: list[str], target: GitTarget) -> 
 def checkout_advice(project_dir: Path, missing: list[str], target: GitTarget,
                     sha: str) -> str:
     """The target's files are gone from the checkout: the command that puts
-    back the commit's (git runs as the deploy user, as boxmunge runs it)."""
+    back the commit's. It runs as the deploy user, who owns the checkout
+    and runs its git: run as root it would leave root-owned files there."""
     files = ", ".join(target.link_text(n) for n in missing)
+    repo = shlex.quote(str(project_dir / "repo"))
     return (f"{project_dir.name}: {files} {'is' if len(missing) == 1 else 'are'} missing "
             f"from the checkout, so deploys cannot read the project's files. Restore "
-            f"the checkout as the deploy user: "
-            f"git -C {project_dir / 'repo'} checkout -f --detach {sha}")
+            f"the checkout as the deploy user (this discards any local edits to the "
+            f"repository's tracked files): "
+            f"sudo -u deploy git -C {repo} checkout -f --detach {shlex.quote(sha)}")
 
 
 @dataclass(frozen=True)
@@ -133,11 +146,15 @@ def layout_problem(paths: BoxPaths, project_dir: Path, manifest: dict[str, Any])
 
 
 def _unreadable(paths: BoxPaths, project_dir: Path, error: ManifestError) -> str:
-    """Why a project's manifest cannot be read. A link that dangles beside a
-    checkout is a git project's (only add-git-project makes them): its fix."""
+    """Why a project's manifest cannot be read. For a project with a nested
+    target, a link that dangles beside its checkout: the fix."""
     path = project_dir / "manifest.yml"
     if path.is_symlink() and not path.exists() and (project_dir / "repo").is_dir():
-        problem = _problem(paths, project_dir, {"source": "git"})
+        try:
+            nested = not recorded_target(paths, project_dir.name).is_default
+        except StateError:
+            nested = True   # _problem names the unreadable record
+        problem = _problem(paths, project_dir, {"source": "git"}) if nested else None
         if problem is not None:
             return problem.advice
     return f"cannot check its git layout: {error}"

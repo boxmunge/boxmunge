@@ -45,7 +45,7 @@ from boxmunge.fs_nofollow import (
     open_writable_dir, read_text_nofollow_or_none,
 )
 from boxmunge.fs_walk import open_dir_path
-from boxmunge.git_target import target_linked_by
+from boxmunge.git_target import recorded_target, target_linked_by
 from boxmunge.staged_release import SLOT, release_dir
 
 if TYPE_CHECKING:
@@ -111,14 +111,38 @@ def _staged_compose(project_dir: Path) -> Path | None:
                                 f"Unstage, or remove it by hand and stage again")
     compose = release_dir(slot) / "compose.yml"
     clone = release_dir(slot) / "repo"
-    target = (target_linked_by(os.readlink(compose), "compose.yml")
-              if os.path.islink(compose) else None)
-    if target is not None and clone.is_dir() and not clone.is_symlink():
-        # A git slot's own link to its target's file in its clone
-        # (git_slot.copy_project_entries): the clone's file is read, still
-        # without following a link at any component.
-        compose = clone.joinpath(*target.repo_rel("compose.yml").split("/"))
+    rel = (_git_slot_compose(project_dir, os.readlink(compose))
+           if os.path.islink(compose) else None)
+    if rel is not None and clone.is_dir() and not clone.is_symlink():
+        # A git slot's own link into its clone (git_slot.copy_project_entries):
+        # the clone's file is read, still without following a link at any
+        # component.
+        compose = clone.joinpath(*rel.split("/"))
     return compose if os.path.lexists(compose) else None
+
+
+# The relative link a git slot's release/compose.yml is, for a project
+# whose manifest is at the top of its repository (git_slot).
+GIT_SLOT_COMPOSE = "repo/compose.yml"
+
+
+def _git_slot_compose(project_dir: Path, link: str) -> str | None:
+    """The clone-relative compose.yml a git slot's ``link`` names: the top
+    level's, or that of the nested target recorded for the project (the
+    link copy_project_entries makes for it). None for any other link."""
+    if link == GIT_SLOT_COMPOSE:
+        return "compose.yml"
+    target = target_linked_by(link, "compose.yml")
+    if target is None or target.is_default:
+        return None
+    from boxmunge.paths import BoxPaths
+    from boxmunge.state import StateError
+    try:
+        recorded = recorded_target(BoxPaths(root=project_dir.parent.parent), project_dir.name)
+    except StateError as e:
+        raise ReleaseStateError(f"Cannot tell which compose file the staged release "
+                                f"runs: {e}") from e
+    return target.repo_rel("compose.yml") if target == recorded else None
 
 
 def _classify(project_dir: Path, release_tree: Path | None, *,

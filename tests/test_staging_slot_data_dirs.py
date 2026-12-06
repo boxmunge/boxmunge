@@ -33,14 +33,14 @@ def test_a_nested_git_slots_compose_is_read_from_its_clone(paths) -> None:
     """A git slot's compose.yml links to its target's file (repo/deploy/uat/
     for a nested target): that file's mounts are staging's."""
     pdir = prod_and_stage(paths, staged_files={"compose.yml": UPLOADS})
-    nest_slot(pdir)
+    nest_slot(paths)
     assert "uploads-staging" in project_data_dirs(pdir).box_state()
 
 
 def test_a_link_on_the_way_to_a_nested_slots_compose_is_not_followed(
         paths, tmp_path, monkeypatch) -> None:
     pdir = prod_and_stage(paths, staged_files={"compose.yml": UPLOADS})
-    nested = nest_slot(pdir)
+    nested = nest_slot(paths)
     elsewhere = tmp_path / "elsewhere"
     nested.rename(elsewhere)
     nested.symlink_to(elsewhere)   # repo/deploy/uat is a link now

@@ -55,7 +55,7 @@ def box(request, paths, fake_containers, monkeypatch):
     fake_containers.run("myapp", "web", "sha256:1")
     prod_and_stage(paths, prod_files=PROD, staged_files=POISON)
     if request.param == "nested-git-slot":
-        nest_slot(paths.project_dir("myapp"))
+        nest_slot(paths)
     paths.backup_key.parent.mkdir(parents=True, exist_ok=True)
     paths.backup_key.write_text("key")
     from tests.host_config_helpers import write_host_config
