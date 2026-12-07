@@ -79,6 +79,41 @@ def test_informational_nights_say_no_action_needed() -> None:
         assert "Action may be needed" not in alert.body
 
 
+def test_long_probe_errors_do_not_push_the_held_commands_out() -> None:
+    from boxmunge.pushover import MESSAGE_LIMIT
+    long = " ".join(["registry"] * 100)
+    steps = (*(_step(f"r{i}", StepKind.PROBE_FAILED, detail=long) for i in range(3)),
+             _step("cache", StepKind.PENDING))
+    alert = digest_alert([TargetOutcome("a", steps, ())])
+    assert alert is not None
+    kept = alert.body[:MESSAGE_LIMIT - 40]
+    assert kept.startswith("What the nightly container update did to your approved images. "
+                           "Action may be needed")
+    assert "`boxmunge supply-chain approve <project> <service>`" in kept
+    assert "- a/r0: registry" in kept and "...\n" in kept
+
+
+def test_held_and_not_yet_identified_is_not_told_to_approve() -> None:
+    step = Step("db", StepKind.PENDING, D2, None, None, "d", held="pinned", unidentified=True)
+    alert = digest_alert([TargetOutcome("a", (step,), ())])
+    assert alert is not None
+    assert "supply-chain approve" not in alert.body and "Action may be needed" not in alert.body
+    assert "No action needed." in alert.body.splitlines()[0]
+    assert "Held, not yet identified:" in alert.body
+    assert "- a/db: 222222222222 (pinned)" in alert.body
+
+
+def test_a_note_that_may_need_action_is_not_a_no_action_night() -> None:
+    for note, action in (("rebuild on web FROM x failed; the push says why", True),
+                         ("web runs its autofix patch (built on x)", False),
+                         ("rebuilt on web FROM x at 1a2b3c4d5e6f", False)):
+        alert = digest_alert([TargetOutcome("a", (), (), (note,))])
+        assert alert is not None
+        first = alert.body.splitlines()[0]
+        assert ("Action may be needed: see the notes below." in first) is action
+        assert ("No action needed." in first) is not action
+
+
 def test_manual_stance_hold_has_no_unpin_hint() -> None:
     step = Step("db", StepKind.PENDING, D2, None, None, "d", held="manual update stance")
     alert = digest_alert([TargetOutcome("a", (step,), ())])

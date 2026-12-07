@@ -60,13 +60,16 @@ _WAITING = ("Waiting: a newer image is soaking (a safety delay) and is applied "
 _HELD = ("Held: a newer image is ready but is not applied until you say so. To apply it: "
          "`boxmunge supply-chain approve <project> <service>`.")
 _HELD_PINNED = " To stop holding a pinned service: `boxmunge supply-chain unpin <project> <service>`."
+_HELD_UNIDENTIFIED = ("Held, not yet identified: a newer image is ready, but boxmunge has not "
+                      "yet identified the image these services run, so approve cannot move "
+                      "them. Tonight's container-update identifies them; no action needed.")
 _COULD_NOT_CHECK = ("Could not check: boxmunge could not ask the registry about these, so nothing "
                     "was changed for them. It is tried again next night; to retry now run "
                     "`boxmunge container-update <project>`.")
 _SIGNATURE = ("Signature check failed: these images are not treated as signed, so they "
               "wait out the normal soak. Nothing was changed.")
 _NOTES = "Other notes:"
-_NEEDS_ACTION = "Action may be needed: see Could not check and Held below."
+DETAIL_LIMIT = 110   # a probe error can run to 800 characters; the push holds 1024
 _NO_ACTION = "No action needed."
 _HEADER = "What the nightly container update did to your approved images."
 _DIGEST_KEY = "Image codes are the first 12 characters of each image's digest."
@@ -77,10 +80,26 @@ class _Group:
     heading: str
     lines: list[str]
     needs_action: bool = False
+    name: str = ""
+
+
+def _brief(text: str) -> str:
+    """`text` cut at a word boundary to DETAIL_LIMIT, with an ellipsis."""
+    if len(text) <= DETAIL_LIMIT:
+        return text
+    return text[:DETAIL_LIMIT].rsplit(" ", 1)[0].rstrip(",;:.") + "..."
+
+
+def _informational(note: str) -> bool:
+    """Notes known to need nothing from the operator: the autofix patch note
+    (container_update_apply) and a finished base rebuild (rebuild_bases).
+    Any other note may be a failure or a hold, so it may need action."""
+    return "runs its autofix patch" in note or note.startswith("rebuilt on ")
 
 
 def _groups(results: Sequence[TargetOutcome]) -> list[_Group]:
-    first, updated, waiting, held, failed, signature, notes = ([] for _ in range(7))
+    (first, updated, waiting, held, held_new, failed, signature,
+     notes) = ([] for _ in range(8))
     pinned = False
     for outcome in results:
         for step in outcome.steps:
@@ -94,21 +113,26 @@ def _groups(results: Sequence[TargetOutcome]) -> list[_Group]:
                 waiting.append(f"{where}: {code}, until {to_z(step.clears_at)}")
             elif step.kind is StepKind.PENDING:
                 assert step.held is not None
+                if step.unidentified:
+                    held_new.append(f"{where}: {code} ({step.held})")
+                    continue
                 pinned = pinned or step.held == PINNED
                 held.append(f"{where}: {code} ({step.held})")
             elif step.kind is StepKind.IDENTIFIED:
                 first.append(f"{where}: {code}")
             elif step.kind is StepKind.PROBE_FAILED:
-                failed.append(f"{where}: {step.detail}")
+                failed.append(f"{where}: {_brief(step.detail)}")
             if step.warning is not None:
                 signature.append(f"{where}: {step.warning}")
         notes.extend(f"{outcome.target}: {note}" for note in outcome.notes)
+    note_action = any(not _informational(n.split(": ", 1)[-1]) for n in notes)
     return [g for g in (
-        _Group(_COULD_NOT_CHECK, failed, True),
-        _Group(_HELD + (_HELD_PINNED if pinned else ""), held, True),
+        _Group(_COULD_NOT_CHECK, failed, True, "Could not check"),
+        _Group(_HELD + (_HELD_PINNED if pinned else ""), held, True, "Held"),
+        _Group(_HELD_UNIDENTIFIED, held_new),
         _Group(_UPDATED, updated), _Group(_WAITING, waiting),
         _Group(_FIRST_SEEN, first), _Group(_SIGNATURE, signature),
-        _Group(_NOTES, notes)) if g.lines]
+        _Group(_NOTES, notes, note_action, "the notes")) if g.lines]
 
 
 def _render(group: _Group) -> str:
@@ -125,7 +149,8 @@ def digest_alert(results: Sequence[TargetOutcome]) -> Alert | None:
     groups = _groups(results)
     if not groups:
         return None
-    head = _NEEDS_ACTION if any(g.needs_action for g in groups) else _NO_ACTION
+    names = [g.name for g in groups if g.needs_action]
+    head = f"Action may be needed: see {' and '.join(names)} below." if names else _NO_ACTION
     parts = [f"{_HEADER} {head}", *map(_render, groups)]
     if any(g.heading not in (_NOTES, _SIGNATURE) for g in groups):
         parts.append(_DIGEST_KEY)

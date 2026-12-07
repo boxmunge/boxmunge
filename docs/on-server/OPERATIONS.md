@@ -1159,8 +1159,7 @@ The run ends with one quiet "Supply chain tonight" push in plain words, grouped 
 and which signature checks failed, then any notes. Each group says whether anything is needed
 from the operator, and the first line says so for the whole night ("No action needed." or
 "Action may be needed"). A group lists at most three services, then "and K more", and image
-codes are the first 12 characters of the digest. A night with none of those sends nothing.
-Project
+codes are the first 12 characters of the digest. A night with none of those sends nothing. Project
 publisher trusts and untrusts not yet told come in a quiet push of their own, "Publisher trust
 changed". `container-update --dry-run` prints each
 target's plan and pulls, records and recreates nothing (a service not yet identified is not
