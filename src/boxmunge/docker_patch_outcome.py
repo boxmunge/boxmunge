@@ -12,6 +12,7 @@ from boxmunge import docker_patch_steps as steps
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.commands.upgrade_steps import Restart, _project_dirs, _restart_locked
 from boxmunge.engine_version import engine_version_problem
+from boxmunge.docker_patch_advice import next_step
 from boxmunge.lifecycle import is_blocked
 from boxmunge.log import log_error
 from boxmunge.notify import notify
@@ -49,9 +50,9 @@ def bring_back_and_verify(paths: BoxPaths, names: list[str], before: set[str],
         if project_dir.name in names:
             _restart_locked(paths, project_dir, project_dir.name, (), result,
                             component=COMPONENT)
-    verdict.broken += [f"{n} did not start (log --component {COMPONENT} says why)"
+    verdict.broken += [f"{n} did not start (boxmunge log --component {COMPONENT} says why)"
                        for n in result.failed]
-    verdict.refused += [f"{n}: its start check refused it (log --component {COMPONENT} "
+    verdict.refused += [f"{n}: its start check refused it (boxmunge log --component {COMPONENT} "
                         f"names the rule; fix the project and redeploy it, as a Docker "
                         f"rollback would not)" for n in result.start_refused]
     missing = steps.missing_after(before)
@@ -72,7 +73,8 @@ def failed(paths: BoxPaths, night: str, detail: str,
            changes: dict[str, tuple[str, str]] | None = None, *, carry: bool = False) -> int:
     rec.record(paths, night, "failed", detail, changes=changes, carry=carry)
     log_error(COMPONENT, f"Docker patch failed: {detail}", paths)
-    notify(paths, "Docker patch failed", detail, component=COMPONENT, priority=1)
+    step = next_step(paths, "changed" if changes else "untouched")
+    notify(paths, "Docker patch failed", f"{detail}\n\n{step}", component=COMPONENT, priority=1)
     print(f"docker-patch: FAILED: {detail}")
     return 1
 
@@ -107,7 +109,8 @@ def roll_back(paths: BoxPaths, night: str, names: list[str],
               + ", ".join(f"{n} {a}" for n, (a, _) in sorted(changes.items())))
     rec.record(paths, night, "rolled_back", detail, changes=changes)
     log_error(COMPONENT, f"Docker patch rolled back: {detail}", paths)
-    notify(paths, "Docker patch rolled back", detail, component=COMPONENT, priority=1)
+    notify(paths, "Docker patch rolled back", f"{detail}\n\n{next_step(paths, 'rolled_back')}",
+           component=COMPONENT, priority=1)
     return 1
 
 

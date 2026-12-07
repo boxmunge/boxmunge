@@ -1,0 +1,14 @@
+{
+ "id": "0.12.4-plain-words-operator-messages",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Install and upgrade messages say in plain words what to do",
+ "change": "Five operator messages were reworded to say what happened, that boxmunge keeps running, and the exact next step: the install-time busy-project notices (running images not recorded as your approved baseline), the 'upgrade: busy projects skipped' alert, the installer's 'Install not marked complete' line and final summary (now pointing at boxmunge doctor), and the Docker patch failed and rolled back alerts, which now end with the next command. Facts and when each is sent are unchanged.",
+ "verify": "A failed Docker patch alert ends with 'sudo boxmunge-server docker-patch --now' or '--status'; an install with an incomplete step ends with 'boxmunge doctor'.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#383"
+ ]
+}

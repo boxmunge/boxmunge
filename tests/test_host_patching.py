@@ -71,7 +71,8 @@ def test_the_window_is_local_time_and_may_cross_midnight(
 # tool, a manifest or the deploy shell reaches.
 MAY_NAME_IT = {
     "config.py", "config_values.py", "host_patching.py", "host_patching_carry.py",
-    "docker_patch.py", "commands/docker_patch_cmd.py", "commands/upgrade_cmd.py",
+    "docker_patch.py", "docker_patch_advice.py", "commands/docker_patch_cmd.py",
+    "commands/upgrade_cmd.py",
     "commands/usage.py", "health_checks/docker_patching.py",
 }
 
