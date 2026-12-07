@@ -214,3 +214,53 @@ def test_starting_a_hold_applies_only_the_held_sources_settings(paths, layout, h
     assert [c for c in host.calls if c != "fail2ban get logtarget"] == [
         "restart systemd-journald", "restart crowdsec"]
     assert bounds.read_record(paths)["ran_at"] == NOW.isoformat()   # the run's, untouched
+
+
+def test_a_held_source_that_cannot_be_planned_fails_the_hold_start(paths, layout, host,
+                                                                  root, capsys) -> None:
+    """A held CrowdSec whose config fails `crowdsec -t`, or a held journal whose
+    drop-in is someone else's: the hold's settings are not in place, and
+    `hold start` must say so and exit non-zero, never report success."""
+    from boxmunge.commands.hold_cmd import _report_applied
+    set_age(paths, "30d")
+    host.invalid_crowdsec = "line 3: bad key"
+    layout.journald_dropin.parent.mkdir(parents=True)
+    layout.journald_dropin.write_text("[Journal]\nSystemMaxUse=1G\n")
+    _hold(paths, "journal", "crowdsec")
+    applied = apply_hold_configs(paths, layout=layout, host=host, now=NOW)
+    failed = {r.plan.source for r in applied.sources if r.problems}
+    assert {"journal", "crowdsec database"} <= failed and not applied.ok
+    assert not layout.crowdsec_local.exists()
+    assert _report_applied(applied) == 1
+    err = capsys.readouterr().err
+    assert "crowdsec -t" in err and "someone" in err
+
+
+def test_an_operators_flush_without_max_age_is_a_held_problem(paths, layout, host,
+                                                              root) -> None:
+    from boxmunge.commands.hold_cmd import _report_applied
+    set_age(paths, "30d")
+    layout.crowdsec_local.write_text("db_config:\n  flush:\n    max_items: 5000\n")
+    _hold(paths, "crowdsec")
+    applied = apply_hold_configs(paths, layout=layout, host=host, now=NOW)
+    (problem,) = applied.problems
+    assert "cannot override" in problem and "logging.max_age" not in problem
+    assert _report_applied(applied) == 1
+
+
+def test_hold_start_says_when_it_waits_for_a_run(paths) -> None:
+    import fcntl
+    import os
+    from boxmunge.lock_file import open_root_lock
+    from boxmunge import root_record
+    root_record.dir_ok(paths, create=True, what="test")
+    fd = open_root_lock(paths, bounds.lock_path(paths))
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    said: list[str] = []
+
+    def waiting() -> None:
+        said.append("waiting")
+        os.close(fd)                     # the "run" finishes
+    with bounds.bounds_lock(paths, waiting=waiting):
+        pass
+    assert said == ["waiting"]

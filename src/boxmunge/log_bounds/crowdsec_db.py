@@ -126,8 +126,8 @@ def _held(out: SourcePlan, layout: Layout, current: str | None, base: str) -> st
     the setting's own block back at the next run. With no flush age anywhere,
     boxmunge's block is simply left out. max_items, a count cap, still applies."""
     path = layout.crowdsec_local
-    own = crowdsec_local.operators_flush_age(
-        crowdsec_local.load(crowdsec_local.split(current or "", path).rest, path))
+    doc = crowdsec_local.load(crowdsec_local.split(current or "", path).rest, path)
+    own = crowdsec_local.operators_flush_age(doc)
     if own is not None:
         out.problems.append(f"{path} sets its own db_config.flush max_age {own}, which "
                             f"boxmunge does not edit: CrowdSec still deletes alerts older "
@@ -135,6 +135,14 @@ def _held(out: SourcePlan, layout: Layout, current: str | None, base: str) -> st
                             f"let the hold keep them")
         return desired(current, None, path)
     packaged = base_max_age(base, layout.crowdsec_config)
+    db = doc.get("db_config")
+    if packaged is not None and isinstance(db, dict) and "flush" in db:
+        out.problems.append(f"{path} sets its own db_config.flush, which boxmunge does not "
+                            f"edit, so the hold cannot override {layout.crowdsec_config}'s "
+                            f"flush max_age {packaged}: CrowdSec still deletes alerts older "
+                            f"than that while its database is held. Remove that flush "
+                            f"setting, or give it a max_age yourself")
+        return desired(current, None, path)
     if packaged is None:
         out.notes.append("held: no flush max_age is set, so CrowdSec deletes no alert by age")
         return desired(current, None, path)

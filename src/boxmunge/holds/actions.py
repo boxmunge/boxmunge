@@ -10,8 +10,8 @@ hold changed, the log lacks its outcome.
 
 logs/audit.jsonl is the deploy user's file (mode 0640), and the deploy user
 must not learn what a hold is about, so its entries carry the hold's id, the
-scope's kind (box or project), the sources and the operator, plus a SHA-256
-of the reason and project name (details_sha256, see details_digest): root's
+scope's kind (box or project), the sources and the operator, plus an HMAC
+of the reason and project name (details_hmac, see details_digest): root's
 record holds those in clear text, and the digest ties the two together.
 
 The `hold` command makes each change under the retention run's lock
@@ -21,6 +21,7 @@ the one the command reports.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 from dataclasses import dataclass
@@ -45,15 +46,18 @@ class AuditFailed(Exception):
 
 
 def details_digest(hold: Hold) -> str:
+    """HMAC-SHA-256 of the reason and project, keyed by the hold's random salt,
+    which only root's record holds: the deploy user, who can read the audit
+    log, cannot test guesses against it."""
     text = json.dumps({"reason": hold.reason, "project": hold.project}, sort_keys=True,
                       ensure_ascii=False)
-    return hashlib.sha256(text.encode()).hexdigest()
+    return hmac.new(bytes.fromhex(hold.salt), text.encode(), hashlib.sha256).hexdigest()
 
 
 def _params(hold: Hold, who: Mapping[str, Any]) -> dict[str, Any]:
     return {"id": hold.id, "scope": "box" if hold.project is None else "project",
             "sources": list(hold.sources), "sudo_user": who.get("sudo_user"),
-            "sudo_uid": who.get("sudo_uid"), "details_sha256": details_digest(hold)}
+            "sudo_uid": who.get("sudo_uid"), "details_hmac": details_digest(hold)}
 
 
 @dataclass

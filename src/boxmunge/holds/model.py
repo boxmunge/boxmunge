@@ -7,8 +7,8 @@ HoldStateError): a record that fails them is not trusted at all.
 
 Sources:
     journal     the systemd journal (sshd, sudo, Docker, boxmunge's timers)
-    crowdsec    CrowdSec's database and its own log files
-    fail2ban    fail2ban's log file
+    crowdsec    CrowdSec's database and its own log files (in part: PARTLY)
+    fail2ban    fail2ban's log file                       (in part: PARTLY)
     audit       auditd's logs
     boxlogs     boxmunge.log's daily archives
     containers  the containers' json-file logs   (no pruner yet)
@@ -22,7 +22,8 @@ shared by every project, so only a box hold can keep them.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+import secrets
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
@@ -37,6 +38,15 @@ PROJECT_SOURCES = ("containers", "caddy", "offsite")
 NOT_ENFORCED_YET = frozenset({"containers", "caddy", "offsite"})
 NOT_ENFORCED_NOTE = ("not enforced yet for containers/caddy/offsite (arrives with the "
                      "log scrubber and off-site expiry)")
+# Sources a hold protects only in part: a service's own rotation still
+# deletes by age (it is not boxmunge's, and is not changed for a hold).
+PARTLY = {
+    "fail2ban": ("Debian's logrotate keeps 4 weekly files of fail2ban's log; lines older "
+                 "than about 5 weeks are still removed during a hold: copy them aside now"),
+    "crowdsec": ("CrowdSec still removes its own size-rotated log backups "
+                 "(crowdsec-<time>.log) older than its log_max_age (28 days by default) "
+                 "during a hold: copy them aside now"),
+}
 REASON_MAX = 300
 RENEW_AFTER = timedelta(days=90)
 _ID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")      # a ULID (boxmunge.ulid)
@@ -131,6 +141,10 @@ class Hold:
     renewed_by: dict[str, Any] | None = None
     ended_at: datetime | None = None
     ended_by: dict[str, Any] | None = None
+    # Random, root's record only: keys the digest the audit log carries
+    # (actions.details_digest), so a reader of that log cannot guess its way
+    # from the digest to the reason or project.
+    salt: str = field(default_factory=lambda: secrets.token_hex(16))
 
     @property
     def open(self) -> bool:
@@ -168,11 +182,13 @@ class Hold:
                 "sources": list(self.sources), "who": self.who,
                 "started_at": self.started_at.isoformat(),
                 "renewed_at": _iso(self.renewed_at), "renewed_by": self.renewed_by,
-                "ended_at": _iso(self.ended_at), "ended_by": self.ended_by}
+                "ended_at": _iso(self.ended_at), "ended_by": self.ended_by, "salt": self.salt}
 
     @classmethod
-    def from_doc(cls, doc: Any) -> "Hold":
-        """Raises HoldError for anything not exactly as to_doc writes it."""
+    def from_doc(cls, doc: Any, now: datetime) -> "Hold":
+        """Raises HoldError for anything not exactly as to_doc writes it,
+        including a time outside YEARS or more than CLOCK_SLACK after `now`
+        (a hold started in the future would never come due for renewal)."""
         if not isinstance(doc, dict) or set(doc) != _FIELDS:
             raise HoldError("a hold entry does not have exactly the fields boxmunge writes")
         scope = doc["scope"]
@@ -190,7 +206,12 @@ class Hold:
         hold = cls(check_id(doc["id"]), check_reason(doc["reason"]), project, tuple(sources),
                    _who(doc["who"]), _when(doc["started_at"]),
                    _when(doc["renewed_at"], optional=True), _who(doc["renewed_by"], True),
-                   _when(doc["ended_at"], optional=True), _who(doc["ended_by"], True))
+                   _when(doc["ended_at"], optional=True), _who(doc["ended_by"], True),
+                   _salt(doc["salt"]))
+        times = [t for t in (hold.started_at, hold.renewed_at, hold.ended_at) if t is not None]
+        if any(t > now + CLOCK_SLACK or t < hold.started_at for t in times):
+            raise HoldError("a hold holds a time in the future, or a renewal or end before "
+                            "its start")
         if hold.reason != doc["reason"]:
             raise HoldError("a hold's reason has surrounding blanks boxmunge never writes")
         if (hold.renewed_at is None) != (hold.renewed_by is None) or \
@@ -200,7 +221,16 @@ class Hold:
 
 
 _FIELDS = frozenset({"id", "reason", "scope", "sources", "who", "started_at", "renewed_at",
-                     "renewed_by", "ended_at", "ended_by"})
+                     "renewed_by", "ended_at", "ended_by", "salt"})
+YEARS = (2020, 2200)                 # any time a record can hold; arithmetic on it is safe
+CLOCK_SLACK = timedelta(days=1)
+_SALT = re.compile(r"[0-9a-f]{32}")
+
+
+def _salt(value: Any) -> str:
+    if not isinstance(value, str) or not _SALT.fullmatch(value):
+        raise HoldError("a hold's salt is not as boxmunge writes it")
+    return value
 
 
 def _iso(when: datetime | None) -> str | None:
@@ -212,11 +242,13 @@ def _when(value: Any, optional: bool = False) -> datetime | None:
         return None
     try:
         when = datetime.fromisoformat(value) if isinstance(value, str) else None
-    except ValueError:
+        when = None if when is None or when.tzinfo is None else when.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         when = None
-    if when is None or when.tzinfo is None:
-        raise HoldError("a hold holds a time that is not an ISO time with a time zone")
-    return when.astimezone(timezone.utc)
+    if when is None or not YEARS[0] <= when.year <= YEARS[1]:
+        raise HoldError(f"a hold holds a time that is not an ISO time with a time zone "
+                        f"between {YEARS[0]} and {YEARS[1]}")
+    return when
 
 
 def _who(value: Any, optional: bool = False) -> dict[str, Any] | None:

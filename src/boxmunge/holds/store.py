@@ -17,6 +17,7 @@ import fcntl
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from boxmunge import root_record
@@ -56,7 +57,8 @@ def load(paths: BoxPaths) -> tuple[Hold, ...]:
             or not isinstance(doc["holds"], list):
         raise HoldStateError(f"{path} is not a version {VERSION} holds record")
     try:
-        holds = tuple(Hold.from_doc(entry) for entry in doc["holds"])
+        now = datetime.now(timezone.utc)
+        holds = tuple(Hold.from_doc(entry, now) for entry in doc["holds"])
     except HoldError as e:
         raise HoldStateError(f"{path}: {e}") from e
     if len({h.id for h in holds}) != len(holds):

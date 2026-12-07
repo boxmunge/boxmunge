@@ -177,13 +177,13 @@ def plan_all(paths: BoxPaths, layout: Layout, host, horizon: Horizon | None,
              holds: HoldSet) -> list[SourceResult]:
     results = []
     for name, planner in SOURCES:
-        try:
-            ids = holding(holds, name)
+        ids = holding(holds, name)   # kept on a failure too: a held source's problem is
+        try:                         # its hold's (hold_apply reports it)
             plan = planner(layout, host, horizon, paths, bool(ids))
             hold_back(plan, ids)
             results.append(SourceResult(plan))
         except Exception as e:   # one source's failure never stops the others
-            results.append(SourceResult(SourcePlan(name), problems=[failure(e)]))
+            results.append(SourceResult(SourcePlan(name, hold_ids=ids), problems=[failure(e)]))
     for result in results:
         result.problems = list(result.plan.problems) + result.problems
     return results
@@ -231,15 +231,21 @@ class LockUnavailable(Exception):
 
 
 @contextmanager
-def bounds_lock(paths: BoxPaths) -> Iterator[None]:
+def bounds_lock(paths: BoxPaths, waiting=None) -> Iterator[None]:
     """The run's lock: one run (or hold change, hold_cmd) at a time. Raises
-    LockUnavailable when it cannot be opened."""
+    LockUnavailable when it cannot be opened. `waiting()` is called once
+    when another holds it, before waiting for it."""
     try:
         fd = open_root_lock(paths, lock_path(paths))
     except OSError as e:
         raise LockUnavailable(f"cannot take {lock_path(paths)}: {e}") from e
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if waiting is not None:
+                waiting()
+            fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)

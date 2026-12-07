@@ -57,7 +57,18 @@ def test_the_audit_log_names_no_reason_and_no_project(paths) -> None:
     params = audit.entries[0][2]
     assert params["id"] == h.id and params["scope"] == "project"
     assert params["sources"] == ["caddy"] and params["sudo_user"] == "alice"
-    assert params["details_sha256"] == actions.details_digest(h)
+    assert params["details_hmac"] == actions.details_digest(h)
+
+
+def test_the_audit_digest_cannot_be_guessed_without_root_s_salt(paths) -> None:
+    import hashlib
+    a = _start(paths, project="p1", sources=("caddy",), reason="same")
+    b = _start(paths, project="p1", sources=("caddy",), reason="same")
+    plain = hashlib.sha256(json.dumps({"project": "p1", "reason": "same"},
+                                      sort_keys=True).encode()).hexdigest()
+    assert actions.details_digest(a) != actions.details_digest(b)
+    assert plain not in (actions.details_digest(a), actions.details_digest(b))
+    assert store.load(paths)[0].salt == a.salt          # kept in root's record only
 
 
 @pytest.mark.parametrize("kind", ["start", "renew", "end"])

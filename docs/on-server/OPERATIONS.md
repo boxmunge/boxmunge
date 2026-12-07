@@ -3319,8 +3319,8 @@ keeps every source and a project hold keeps `containers`, `caddy` and `offsite`:
 | Source | What it keeps |
 |---|---|
 | `journal` | the systemd journal |
-| `crowdsec` | CrowdSec's database and its own log files |
-| `fail2ban` | fail2ban's log file |
+| `crowdsec` | CrowdSec's database and its own log files; **in part**: CrowdSec still removes its own size-rotated log backups (`crowdsec-<time>.log`) older than its `log_max_age` (28 days by default) |
+| `fail2ban` | fail2ban's log file, **in part**: Debian's logrotate keeps 4 weekly files, so lines older than about 5 weeks are still removed during a hold. Copy them aside when you start the hold |
 | `audit` | auditd's logs |
 | `boxlogs` | `boxmunge.log`'s daily archives |
 | `containers`, `caddy`, `offsite` | the projects' and Caddy's container logs, and off-site snapshots: **not enforced yet** (below) |
@@ -3342,26 +3342,31 @@ project hold that names one of them is refused: only a box hold keeps them.
   `config.yaml` deletes alerts after 7 days on its own. So boxmunge's block in
   `config.yaml.local` sets the flush `max_age` to `87600h` (3650 days) over it, and CrowdSec is
   restarted, whether or not `logging.max_age` is set. With no flush `max_age` in `config.yaml`,
-  boxmunge's block is left out instead. A flush
-  `max_age` of your own in `config.yaml.local` is not overridden: the run reports it as a
-  problem, since CrowdSec then still deletes older alerts.
+  boxmunge's block is left out instead. A `db_config.flush` of your own in
+  `config.yaml.local` is not overridden: the run (and `hold start`, which then exits 1) reports
+  it as a problem, since CrowdSec then still deletes older alerts.
 - auditd: a change to `auditd.conf` that would keep fewer logs (a lower `num_logs`, or `ROTATE`
   where another action was set) is not made while it is held; a change that keeps more is.
 
-`hold start` applies the journald, CrowdSec and auditd changes at once, under the retention
-run's lock, so no run is half-way through meanwhile; it removes and rotates nothing. If they
-cannot be applied, the hold is still recorded and the command exits 1 and says why. The daily
+`hold start` applies the journald, CrowdSec and auditd changes at once, restarting journald or
+CrowdSec when their file changes, under the retention run's lock (it says so while it waits for
+a run that holds it), so no run is half-way through meanwhile; it removes and rotates nothing.
+If they cannot be applied, or a held source cannot be planned at all, the hold is still recorded
+and the command exits 1 and says why. The daily
 run tries again (a change whose service failed on it, a week later, as above);
 `sudo boxmunge-server retention-apply` tries again at once.
 
 **What a hold does not do.**
 
 - Size and count caps still apply, because a full disk is worse: journald's size limits,
-  auditd's `num_logs` × `max_log_file`, logrotate's rotation of `fail2ban.log`, CrowdSec's
-  `max_items` and its own size rotation of its logs (with its own limits on the files it
-  rotates), and `boxmunge.log`'s 90 archives. So the oldest lines can still go. `hold start`
-  prints how much of the `boxmunge.log` and auditd caps is used, and warns at 80%; the others it
-  says are not measured.
+  auditd's `num_logs` × `max_log_file`, CrowdSec's `max_items` and its own size rotation of its
+  logs, and `boxmunge.log`'s 90 archives. So the oldest lines can still go. `hold start` prints
+  how much of the `boxmunge.log` and auditd caps is used, and warns at 80%; the journal and
+  CrowdSec it says are not measured.
+- Two services' own rotations still delete by age and are not changed for a hold: Debian's
+  logrotate of `fail2ban.log` (4 weekly files: lines older than about 5 weeks go) and CrowdSec's
+  pruning of its own `crowdsec-<time>.log` backups by `log_max_age` (28 days by default).
+  `hold start` and `hold list` warn about both; copy those files aside if they matter.
 - `containers`, `caddy` and `offsite` are **not enforced yet**: nothing in boxmunge prunes them
   by age today (their logs are bounded by size only, and `backup-sync` deletes nothing
   off-site), and the log scrubber and off-site expiry that will consult holds arrive in a later
@@ -3384,14 +3389,16 @@ them and `hold list --json` lists them.
 `retention.hold_start`, `retention.hold_renew`, `retention.hold_end`): first as `accepted`, then
 `succeeded` or `failed`. An entry holds the hold's id, whether it is box-wide or for a project,
 its sources, the operator (sudo's `SUDO_USER` and `SUDO_UID`, never an argument) and
-`details_sha256`, a SHA-256 of the reason and project name. The reason and project are not in
-the audit log in clear text because the deploy user can read that file; root's record holds them,
-and the digest ties the two together. If the audit log cannot be written, the command fails and
+`details_hmac`, an HMAC-SHA-256 of the reason and project name keyed by a random value kept
+only in root's record. The reason and project are not in the audit log in clear text because the
+deploy user can read that file; root's record holds them, and the HMAC ties the two together
+without letting a reader of the audit log test guesses against it. If the audit log cannot be written, the command fails and
 the hold is not changed; if only the outcome cannot be recorded after the change was made, the
 command says the hold changed and exits 1.
 
 **A record that cannot be read.** If `upgrade-root/holds.json` cannot be read or is not exactly
-as boxmunge writes it, boxmunge never takes that for "no holds": the retention run refuses as a
+as boxmunge writes it (a time before 2020, after 2200 or more than a day ahead of the clock
+included), boxmunge never takes that for "no holds": the retention run refuses as a
 whole (it removes, rotates and reconfigures nothing) and exits 1, and a real run logs it;
 `retention-holds` warns and root's health timer alerts once a day; `hold list` names the problem,
 and `hold start`, `renew` and `end` refuse.

@@ -16,7 +16,7 @@ from boxmunge.holds.model import (
     who_from_env,
 )
 
-NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)   # past: a future time is refused
 WHO = {"sudo_user": "alice", "sudo_uid": 1001, "uid": 0}
 ID = "01JF3Z8V4QK7W2M5N6P8R9S0TA"
 
@@ -141,5 +141,31 @@ def test_a_record_that_is_a_link_is_refused(paths, tmp_path) -> None:
 def test_a_record_directory_others_can_open_is_refused(paths) -> None:
     paths.upgrade_root.mkdir(mode=0o755)
     os.chmod(paths.upgrade_root, 0o755)
+    with pytest.raises(store.HoldStateError):
+        store.load(paths)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("started_at", "9999-12-31T00:00:00+00:00"), ("started_at", "0001-01-01T00:00:00+01:00"),
+    ("started_at", "2199-12-31T00:00:00+00:00"),            # in range, but in the future
+    ("started_at", "2019-12-31T00:00:00+00:00"),
+    ("renewed_at", "9999-12-31T23:59:59+00:00"),
+    ("renewed_at", "2026-05-01T00:00:00+00:00"),            # before its start
+])
+def test_out_of_range_or_future_times_are_refused_not_crashed(paths, field, value) -> None:
+    doc = hold().to_doc()
+    doc[field] = value
+    if field == "renewed_at":
+        doc["renewed_by"] = WHO
+    _write(paths, json.dumps({"version": 1, "holds": [doc]}))
+    with pytest.raises(store.HoldStateError):
+        store.load(paths)
+
+
+@pytest.mark.parametrize("salt", [None, "", "00" * 15, "ZZ" * 16, "../" * 11])
+def test_a_missing_or_bad_salt_is_refused(paths, salt) -> None:
+    doc = hold().to_doc()
+    doc["salt"] = salt
+    _write(paths, json.dumps({"version": 1, "holds": [doc]}))
     with pytest.raises(store.HoldStateError):
         store.load(paths)

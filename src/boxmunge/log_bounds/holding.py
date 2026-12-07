@@ -8,8 +8,10 @@ held, with the hold's id. Its configuration is rendered so that the service
 itself does not delete by age either (journald.render drops MaxRetentionSec,
 crowdsec_db overrides the flush age, auditd keeps any change that would keep
 fewer logs out). Size caps are not touched: journald's size limits, auditd's
-num_logs x max_log_file, logrotate's fail2ban rotation, CrowdSec's own
-size rotation and boxmunge.log's 90 archives go on as before.
+num_logs x max_log_file, CrowdSec's own size rotation and boxmunge.log's 90
+archives go on as before. Two services' own rotations still delete by age
+and are not changed for a hold (holds.model.PARTLY): Debian's logrotate of
+fail2ban's log (4 weekly files) and CrowdSec's pruning of its own log backups.
 """
 from __future__ import annotations
 

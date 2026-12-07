@@ -62,6 +62,15 @@ def test_start_list_renew_end(box, capsys, monkeypatch) -> None:
     assert "abuse" not in box.audit_log.read_text()
 
 
+def test_a_fail2ban_or_crowdsec_hold_warns_what_it_cannot_keep(box, capsys) -> None:
+    assert _run(["start", "r", "--sources", "fail2ban,crowdsec"]) == 0
+    out = capsys.readouterr().out
+    assert "logrotate keeps 4 weekly files" in out and "about 5 weeks" in out
+    assert "log_max_age" in out
+    assert _run(["list"]) == 0
+    assert "fail2ban, partly: Debian's logrotate" in capsys.readouterr().out
+
+
 def test_a_project_hold_says_loudly_it_is_not_enforced_yet(box, capsys) -> None:
     assert _run(["start", "complaint", "--project", "myapp"]) == 0
     captured = capsys.readouterr()

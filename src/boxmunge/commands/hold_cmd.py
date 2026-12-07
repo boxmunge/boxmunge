@@ -54,7 +54,9 @@ def _start(paths: BoxPaths, parsed: Args) -> int:
         usage_error(COMMAND, str(e))
     audit_problem = None
     try:
-        with bounds_lock(paths):
+        with bounds_lock(paths, waiting=lambda: print(
+                "Waiting for the log retention run to finish (it holds its lock)...",
+                flush=True)):
             try:
                 hold = actions.start(paths, reason=reason, project=project, sources=sources,
                                      who=who)
@@ -70,8 +72,9 @@ def _start(paths: BoxPaths, parsed: Args) -> int:
     if enforced:
         print(f"While it is open, the log retention run neither removes nor rotates "
               f"{', '.join(enforced)} files to prune them (--purge-now included), and "
-              f"boxmunge's settings for journald and CrowdSec, where held, stop deleting by "
-              f"age. Size and count caps still apply, so the oldest lines can still go:")
+              f"boxmunge's settings for journald and CrowdSec, where held and applied "
+              f"without an error below, stop deleting by age. Size and count caps, and the "
+              f"limits named below, still apply, so the oldest lines can still go:")
         for cap in report.cap_lines(paths, enforced):
             print(f"  {cap}")
     unenforced = sorted(NOT_ENFORCED_YET & set(sources))

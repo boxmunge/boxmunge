@@ -4,9 +4,10 @@ a size or count cap (a hold never lifts one, so the oldest lines still go
 when the cap is reached).
 
 Measured: boxmunge.log's archives (90 by count, log_rotation) and auditd's
-rotated logs (num_logs, auditd.conf). The others are not measured here and
-say so: the journal (journald's size caps), CrowdSec's database (max_items)
-and logs (its own size rotation), fail2ban's log (logrotate).
+rotated logs (num_logs, auditd.conf). The journal (journald's size caps) and
+CrowdSec (max_items, its own size rotation) are not measured here and say so.
+fail2ban's logrotate and CrowdSec's own log backups still delete by age
+(model.PARTLY): said as a warning.
 """
 from __future__ import annotations
 
@@ -14,7 +15,9 @@ import os
 from datetime import datetime
 from typing import Any
 
-from boxmunge.holds.model import NOT_ENFORCED_NOTE, NOT_ENFORCED_YET, Hold, who_label
+from boxmunge.holds.model import (
+    NOT_ENFORCED_NOTE, NOT_ENFORCED_YET, PARTLY, Hold, who_label,
+)
 from boxmunge.log_bounds import auditd, files
 from boxmunge.log_bounds.base import BoundsError, Layout
 from boxmunge.log_rotation import ARCHIVE_DAYS, _archives
@@ -23,9 +26,7 @@ from boxmunge.paths import BoxPaths
 NEAR = 0.8          # a cap 80% used is near
 _NOT_MEASURED = {
     "journal": "journald's size caps (10% of the file system, at most 4 GiB, by default)",
-    "crowdsec": ("CrowdSec's max_items count cap, and its own size rotation of its logs "
-                 "with its own limits on the files it rotates"),
-    "fail2ban": "logrotate's rotation of fail2ban's log",
+    "crowdsec": "CrowdSec's max_items count cap and its own size rotation of its logs",
 }
 
 
@@ -56,6 +57,9 @@ def print_holds(holds: tuple[Hold, ...], now: datetime) -> None:
             print(f"    reason: {hold.reason}")
             if unenforced(hold):
                 print(f"    {', '.join(unenforced(hold))}: {NOT_ENFORCED_NOTE}")
+            for source in hold.sources:
+                if source in PARTLY:
+                    print(f"    {source}, partly: {PARTLY[source]}")
     ended = len(holds) - len(open_)
     if ended:
         print(f"Ended holds: {ended} (`sudo boxmunge-server hold list --json` lists them).")
@@ -63,7 +67,8 @@ def print_holds(holds: tuple[Hold, ...], now: datetime) -> None:
 
 def as_json(holds: tuple[Hold, ...], now: datetime) -> dict[str, Any]:
     return {"holds": [{**h.to_doc(), "open": h.open, "renew_by": h.renew_by().isoformat(),
-                       "overdue": h.overdue(now), "not_enforced_yet": unenforced(h)}
+                       "overdue": h.overdue(now), "not_enforced_yet": unenforced(h),
+                       "partly": {s: PARTLY[s] for s in h.sources if s in PARTLY}}
                       for h in holds],
             "not_enforced_yet_note": NOT_ENFORCED_NOTE}
 
@@ -80,6 +85,8 @@ def cap_lines(paths: BoxPaths, sources: tuple[str, ...],
             out.append(_audit(layout))
         elif source in _NOT_MEASURED:
             out.append(f"{source}: not measured; {_NOT_MEASURED[source]} still apply")
+        if source in PARTLY:
+            out.append(f"WARNING: {source}: {PARTLY[source]}")
     return out
 
 
