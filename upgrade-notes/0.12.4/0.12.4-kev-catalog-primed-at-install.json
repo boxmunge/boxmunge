@@ -1,0 +1,14 @@
+{
+ "id": "0.12.4-kev-catalog-primed-at-install",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "The KEV catalog is fetched at install",
+ "change": "The installer and upgrade now fetch the known-exploited (KEV) catalog once when the box has no usable one, so the first prod-deploy on a fresh box is not refused for want of it. A box that already has a catalog is untouched. With no network the step only warns and the install succeeds; the KEV watch then fetches within about 30 minutes.",
+ "verify": "Run 'boxmunge security' as the supervisor user: it shows the KEV catalog source and freshness.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#377"
+ ]
+}

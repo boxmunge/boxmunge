@@ -537,6 +537,14 @@ Internal: make Caddy and CrowdSec follow the `cdn` block of boxmunge.yml
 proxies, and a CrowdSec allowlist of the CDN's ranges. Run by install.sh, as
 root; run it again after editing the block. Exit 3: the Caddyfile has no
 global options block it can edit.""",
+    "_kev-prime": """\
+Usage: boxmunge _kev-prime
+
+Internal: fetch the known-exploited (KEV) catalog once, as the KEV watch does,
+when the box has no usable one, so the first deploy is not refused for want of
+it. Run by install.sh, as root; silent when a usable catalog is cached. A fetch
+that fails (no network) is a warning, exit 0: the KEV watch retries within
+about 30 minutes.""",
     "_crowdsec-apply": """\
 Usage: boxmunge _crowdsec-apply
 
