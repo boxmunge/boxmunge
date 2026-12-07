@@ -23,7 +23,10 @@ def parse_time(text: str) -> datetime:
     value = datetime.fromisoformat(_FRACTION.sub(r"\1", text.strip()).replace("Z", "+00:00"))
     if value.tzinfo is None:
         raise ValueError(f"time {text!r} has no time zone")
-    return value.astimezone(timezone.utc)
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError as e:   # 0001-01-01 or 9999-12-31 with an offset
+        raise ValueError(f"time {text!r} is out of range") from e
 
 
 def describe_age(max_age: timedelta | None) -> str:
@@ -45,6 +48,7 @@ class Row:
     oldest_note: str = ""
     newest: datetime | None = None
     judged: datetime | None = None   # what is compared with max_age, if not `oldest`
+    partial: str = ""                # set when `oldest` covers only some of the source
     kept: bool = False               # when set, only `judged` counts: the rest is kept
     notes: tuple[str, ...] = ()
 

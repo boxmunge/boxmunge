@@ -9,7 +9,7 @@ from boxmunge.retention.rows import Report, Row, describe_age
 
 
 def _days(delta: timedelta) -> str:
-    return f"{delta.days} d"
+    return f"{delta.days} d" if delta.days else "less than a day"
 
 
 def _when(at: datetime | None, now: datetime) -> str:
@@ -35,6 +35,8 @@ def render_text(report: Report) -> str:
             oldest = f"oldest:  {_when(row.oldest, now)}"
             if row.newest:
                 oldest += f"; newest {_when(row.newest, now)}"
+            if row.partial:
+                oldest += f" [{row.partial}]"
             lines.append(f"  {oldest}")
         else:
             lines.append(f"  oldest:  not measured: {row.oldest_note}")
@@ -61,7 +63,10 @@ def to_json_doc(report: Report) -> dict[str, Any]:
             "oldest_age_days": (now - r.oldest).days if r.oldest else None,
             "newest": r.newest.isoformat() if r.newest else None,
             "oldest_note": r.oldest_note,
-            "exceeds_by_days": over.days if (over := r.exceeds_by(now)) else None,
+            "exceeds_by_days": round(over / timedelta(days=1), 2) if (over := r.exceeds_by(now)) else None,
+            "partial": r.partial,
+            "judged": r.judged.isoformat() if r.judged else None,
+            "kept_rule": r.kept,
             "notes": list(r.notes),
         } for r in report.rows],
         "holds": report.holds,

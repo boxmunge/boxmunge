@@ -67,5 +67,5 @@ def oldest_alert(db: Path = DB):
 
 def collect(max_age: timedelta | None, config: Path = CONFIG, db: Path = DB) -> Row:
     at, note = oldest_alert(db)
-    return Row("crowdsec alerts (alerts, decisions, events)", OWNER_DEBIAN,
+    return Row("crowdsec alerts", OWNER_DEBIAN,
                crowdsec_bound(config), max_age, at, note)

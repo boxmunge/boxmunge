@@ -2,9 +2,9 @@
 """Local snapshots (per kind, across projects) and the off-site archive's settings."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-from boxmunge.backup import SNAPSHOT_RETENTION, BackupKind, dated_snapshots
+from boxmunge.backup import AHEAD_SLACK, SNAPSHOT_RETENTION, BackupKind, dated_snapshots
 from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.retention.rows import OWNER_BOXMUNGE, Row
 
@@ -24,25 +24,40 @@ def _projects(paths: BoxPaths) -> list[str]:
     return valid
 
 
-def collect_local(paths: BoxPaths, max_age: timedelta | None,
-                  now: datetime | None = None) -> list[Row]:
+def collect_local(paths: BoxPaths, max_age: timedelta | None, now: datetime) -> list[Row]:
     """One row per kind. A project's newest snapshot (across kinds) is never
     removed by backup_max_age, so it is shown as 'newest, kept' and not judged;
-    only the others count against the setting."""
-    now = now or datetime.now(timezone.utc)
+    only the others count against the setting. A name dated ahead of the clock
+    (backup.AHEAD_SLACK, as the prune treats it) is neither judged nor taken
+    for the newest: it is reported on its own. A project whose backups/ cannot
+    be listed gets its own row; the others are unaffected."""
     per_kind: dict[BackupKind, list[tuple[datetime, bool]]] = {}   # (time, newest of its project)
+    problems: list[Row] = []
+    ahead: list[str] = []
     try:
-        for name in _projects(paths):
-            snaps = dated_snapshots(paths.project_dir(name) / "backups", name)
-            for i, (at, kind, _) in enumerate(snaps):
-                per_kind.setdefault(kind, []).append((at, i == len(snaps) - 1))
+        names = _projects(paths)
     except OSError as e:
         return [Row("local snapshots", OWNER_BOXMUNGE, "unreadable", max_age, None,
                     f"cannot list projects: {e.strerror or e}")]
-    if not per_kind:
+    for name in names:
+        try:
+            snaps = dated_snapshots(paths.project_dir(name) / "backups", name)
+        except OSError as e:
+            problems.append(Row(f"local snapshots: {name}", OWNER_BOXMUNGE, "unreadable",
+                                max_age, None, f"cannot list backups/: {e.strerror or e}"))
+            continue
+        ahead += [f"{name}: {p.name}" for at, _k, p in snaps if at - now > AHEAD_SLACK]
+        taken = [(at, kind) for at, kind, _p in snaps if at - now <= AHEAD_SLACK]
+        for i, (at, kind) in enumerate(taken):
+            per_kind.setdefault(kind, []).append((at, i == len(taken) - 1))
+    rows = list(problems)
+    if ahead:
+        rows.append(Row("local snapshots dated ahead of the clock", OWNER_BOXMUNGE,
+                        "not judged: the prune does not count them", max_age, None,
+                        f"{len(ahead)} found", notes=tuple(ahead)))
+    if not per_kind and not rows:
         return [Row("local snapshots", OWNER_BOXMUNGE, "count per kind", max_age, None,
                     "no snapshots")]
-    rows = []
     for kind, items in sorted(per_kind.items(), key=lambda kv: kv[0].value):
         times = [at for at, _ in items]
         others = [at for at, keep in items if not keep]
@@ -57,8 +72,8 @@ def collect_local(paths: BoxPaths, max_age: timedelta | None,
             f"local snapshots: {kind.value}", OWNER_BOXMUNGE,
             (f"count: {SNAPSHOT_RETENTION[kind]} per project" if kind in SNAPSHOT_RETENTION
              else "count: manifest backup.retention per project"),
-            max_age, min(times), newest=max(times), judged=min(others) if others else None, kept=True,
-            notes=tuple(notes)))
+            max_age, min(times), newest=max(times), judged=min(others) if others else None,
+            kept=True, notes=tuple(notes)))
     return rows
 
 

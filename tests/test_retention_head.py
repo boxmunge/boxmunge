@@ -66,9 +66,10 @@ def test_gzip_segment(tmp_path):
 
 def test_line_time_parses_nanoseconds_and_refuses_garbage():
     assert line_time(LINE, "time", "seg") == datetime(2026, 11, 9, 12, 0, 0, 123456, tzinfo=timezone.utc)
-    for bad in (b"not json", b'{"time": 5}', b'{"other": "x"}', b'{"time": "2026-11-09T12:00:00"}'):
+    for bad in (b'{"ts":"0001-01-01T00:00:00+01:00"}', b'{"ts":"9999-12-31T23:59:59-01:00"}',
+                b"[" * 30000 + b"]" * 30000, b"not json", b'{"time": 5}', b'{"other": "x"}', b'{"time": "2026-11-09T12:00:00"}'):
         with pytest.raises(HeadError):
-            line_time(bad, "time", "seg")
+            line_time(bad, "ts" if b"ts" in bad[:8] else "time", "seg")
 
 
 def test_parse_time_sql_form():

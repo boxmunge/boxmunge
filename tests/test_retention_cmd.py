@@ -70,3 +70,19 @@ def test_wrong_setting_is_an_error_exit(monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         retention_cmd.cmd_retention([])
     assert e.value.code == 1 and "logging.max_age" in capsys.readouterr().err
+
+
+def test_hostile_boxmunge_log_and_a_raising_collector_do_not_kill_the_report(tmp_path, monkeypatch):
+    from boxmunge.paths import BoxPaths
+    from boxmunge.retention import collect, crowdsec, docker_logs, journal
+    paths = BoxPaths(tmp_path)
+    paths.logs.mkdir()
+    paths.log_file.write_bytes(b"[" * 30000 + b"]" * 30000 + b"\n")
+    monkeypatch.setattr(docker_logs, "list_containers", lambda: [])
+    monkeypatch.setattr(journal, "collect", lambda age: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(crowdsec, "collect", lambda age: Row("crowdsec alerts", "x", "b", None, None, "n"))
+    report = collect.collect_report(paths, {})
+    by = {r.source: r for r in report.rows}
+    assert by["journal"].oldest_note == "cannot read: RuntimeError"
+    assert "boxmunge.log" in " ".join(by) and any("no readable" in r.oldest_note for r in report.rows)
+    assert "less than a day" in render_text(Report(NOW, None, (Row("s", "o", "b", timedelta(days=1), NOW - timedelta(days=1, hours=2)),), "h", ()))

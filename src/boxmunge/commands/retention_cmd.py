@@ -10,7 +10,6 @@ import sys
 
 from boxmunge.commands.argv import parse_args
 from boxmunge.config import ConfigError, load_config
-from boxmunge.docker_run import DockerError
 from boxmunge.fs_walk import running_as_root
 from boxmunge.paths import BoxPaths
 
@@ -28,7 +27,7 @@ def cmd_retention(args: list[str]) -> None:
     paths = BoxPaths()
     try:
         report = collect_report(paths, load_config(paths))
-    except (ConfigError, ValueError, DockerError) as e:
+    except (ConfigError, ValueError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
     print(json.dumps(to_json_doc(report), indent=2) if parsed.has("--json")

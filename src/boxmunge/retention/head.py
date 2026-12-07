@@ -84,5 +84,5 @@ def line_time(line: bytes, key: str, name: str) -> datetime:
     try:
         doc = json.loads(line)
         return parse_time(doc[key])
-    except (ValueError, KeyError, TypeError) as e:
+    except (ValueError, KeyError, TypeError, RecursionError) as e:   # deep nesting
         raise HeadError(f"{name}: first line has no readable '{key}' time ({type(e).__name__})") from e

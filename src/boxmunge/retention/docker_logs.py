@@ -19,7 +19,7 @@ from typing import Any
 
 import yaml
 
-from boxmunge.docker_run import run as docker_run
+from boxmunge.docker_run import DockerError, run as docker_run
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.paths import BoxPaths
 from boxmunge.retention.head import HeadError, first_live_line, line_time
@@ -43,8 +43,14 @@ def list_containers() -> list[ContainerLog]:
                      capture=True).stdout.split()
     if not ids:
         return []
-    docs: list[dict[str, Any]] = json.loads(
-        docker_run(["docker", "container", "inspect", *ids], capture=True).stdout)
+    # A container removed between ps and inspect makes inspect exit 1, still
+    # printing the others: only an empty answer is an error.
+    done = docker_run(["docker", "container", "inspect", *ids], capture=True, check=False)
+    if not done.stdout.strip() or done.stdout.strip() == "[]":
+        if done.returncode != 0:
+            raise DockerError(f"docker container inspect failed: {done.stderr.strip()[-300:]}")
+        return []
+    docs: list[dict[str, Any]] = json.loads(done.stdout)
     return [ContainerLog(str(d["Name"]).lstrip("/"),
                          d["HostConfig"]["LogConfig"]["Type"], d.get("LogPath") or "")
             for d in docs]
@@ -54,12 +60,16 @@ def _segments(log_path: str) -> tuple[int, list[str]]:
     """(directory descriptor, segment names oldest first), for a LogPath."""
     path = Path(log_path)
     dir_fd = open_dir_path(path.parent)
-    pattern = re.compile(_SEGMENT.format(re.escape(path.name)))
-    found = []
-    for name in os.listdir(dir_fd):
-        m = pattern.fullmatch(name)
-        if m:
-            found.append((-int(m.group(1) or 0), name))
+    try:
+        pattern = re.compile(_SEGMENT.format(re.escape(path.name)))
+        found = []
+        for name in os.listdir(dir_fd):
+            m = pattern.fullmatch(name)
+            if m:
+                found.append((-int(m.group(1) or 0), name))
+    except BaseException:
+        os.close(dir_fd)
+        raise
     return dir_fd, [name for _, name in sorted(found)]
 
 
@@ -67,6 +77,8 @@ def oldest_in(log: ContainerLog) -> tuple[datetime | None, str]:
     """(oldest line's time, "") or (None, why there is none or it cannot be read)."""
     if log.driver != "json-file":
         return None, f"driver {log.driver}: not read"
+    if not log.log_path:
+        return None, "not started: no log"
     try:
         dir_fd, names = _segments(log.log_path)
     except OSError as e:
@@ -114,23 +126,30 @@ def daemon_bound(daemon_json: Path = DAEMON_JSON) -> str:
         return f"unreadable: {daemon_json} ({type(e).__name__})"
 
 
-def collect(paths: BoxPaths, max_age, containers: list[ContainerLog],
-            daemon_json: Path = DAEMON_JSON) -> list[Row]:
+def collect(paths: BoxPaths, max_age, containers: list[ContainerLog] | None,
+            daemon_json: Path = DAEMON_JSON, error: str = "") -> list[Row]:
+    """`containers` None means docker could not be asked; `error` says why."""
+    cbound, dbound = caddy_bound(paths), daemon_bound(daemon_json)
+    if containers is None:
+        return [Row("caddy access and runtime log", OWNER_BOXMUNGE, cbound, max_age, None,
+                    f"cannot ask docker: {error}"),
+                Row("containers", OWNER_PROJECT, dbound, max_age, None,
+                    f"cannot ask docker: {error}")]
     caddy = [c for c in containers if c.name == CADDY_CONTAINER]
     rest = [c for c in containers if c.name != CADDY_CONTAINER]
-    rows = []
     if caddy:
         at, note = oldest_in(caddy[0])
-        rows.append(Row("caddy access and runtime log", OWNER_BOXMUNGE, caddy_bound(paths),
-                        max_age, at, note))
+        rows = [Row("caddy access and runtime log", OWNER_BOXMUNGE, cbound, max_age, at, note)]
     else:
-        rows.append(Row("caddy access and runtime log", OWNER_BOXMUNGE, caddy_bound(paths),
-                        max_age, None, f"container {CADDY_CONTAINER} not found"))
+        rows = [Row("caddy access and runtime log", OWNER_BOXMUNGE, cbound, max_age, None,
+                    f"container {CADDY_CONTAINER} not found")]
     results = [(c, *oldest_in(c)) for c in rest]
     times = [at for _, at, _ in results if at is not None]
-    problems = tuple(f"{c.name}: {note}" for c, at, note in results
-                     if at is None and not note.startswith("no lines"))
-    rows.append(Row(f"containers ({len(rest)})", OWNER_PROJECT, daemon_bound(daemon_json),
-                    max_age, min(times) if times else None,
-                    "" if times else "no container with a readable log", notes=problems))
+    unread = [(c, note) for c, at, note in results
+              if at is None and not note.startswith("no lines")]
+    rows.append(Row(f"containers ({len(rest)})", OWNER_PROJECT, dbound, max_age,
+                    min(times) if times else None,
+                    "" if times else "no container with a readable log",
+                    partial=f"among the {len(times)} readable ({len(unread)} not read)" if unread else "",
+                    notes=tuple(f"{c.name}: {note}" for c, note in unread)))
     return rows

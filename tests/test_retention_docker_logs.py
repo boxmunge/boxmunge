@@ -2,6 +2,8 @@
 """retention.docker_logs: bound and oldest line of Caddy's and containers' json-file logs."""
 import json
 import os
+
+import pytest
 from datetime import datetime, timedelta, timezone
 
 from boxmunge.paths import BoxPaths
@@ -83,3 +85,46 @@ def test_collect_rows_flag_exceeding_caddy_and_report_problems(tmp_path):
     assert rows[1].source == "containers (3)" and rows[1].oldest.month == 12
     assert any("db:" in n for n in rows[1].notes) and any("job: driver local" in n for n in rows[1].notes)
     assert rows[1].exceeds_by(NOW) is None
+
+
+def test_unstarted_container_has_no_log_and_its_directory_is_not_read(tmp_path, monkeypatch):
+    (tmp_path / "x-json.log.1").write_bytes(_line("2020-01-01"))
+    monkeypatch.chdir(tmp_path)   # '.' must not be listed
+    assert docker_logs.oldest_in(ContainerLog("x", "json-file", "")) == (None, "not started: no log")
+
+
+def test_containers_row_says_when_oldest_covers_only_the_readable(tmp_path):
+    paths = BoxPaths(tmp_path / "root")
+    paths.caddy.mkdir(parents=True)
+    ok = _container(tmp_path, "web", {"": _line("2026-12-01")})
+    bad = _container(tmp_path, "db", {"": b"garbage\n"})
+    row = docker_logs.collect(paths, None, [ok, bad], tmp_path / "d.json")[1]
+    assert row.partial == "among the 1 readable (1 not read)"
+
+
+def test_docker_unavailable_degrades_to_notes(tmp_path):
+    paths = BoxPaths(tmp_path / "root")
+    paths.caddy.mkdir(parents=True)
+    rows = docker_logs.collect(paths, None, None, error="daemon down")
+    assert len(rows) == 2 and all("cannot ask docker: daemon down" in r.oldest_note for r in rows)
+
+
+def test_a_container_vanishing_before_inspect_keeps_the_others(monkeypatch):
+    import subprocess
+    from boxmunge.docker_run import DockerError
+    doc = [{"Name": "/web", "LogPath": "/x/web-json.log", "HostConfig": {"LogConfig": {"Type": "json-file"}}}]
+
+    def fake(cmd, capture=False, check=True, **kw):
+        if cmd[1] == "ps":
+            return subprocess.CompletedProcess(cmd, 0, "a\nb\n", "")
+        return subprocess.CompletedProcess(cmd, 1, json.dumps(doc), "No such container: b")
+    monkeypatch.setattr(docker_logs, "docker_run", fake)
+    assert [c.name for c in docker_logs.list_containers()] == ["web"]
+
+    def all_gone(cmd, capture=False, check=True, **kw):
+        if cmd[1] == "ps":
+            return subprocess.CompletedProcess(cmd, 0, "a\n", "")
+        return subprocess.CompletedProcess(cmd, 1, "[]", "No such container: a")
+    monkeypatch.setattr(docker_logs, "docker_run", all_gone)
+    with pytest.raises(DockerError):
+        docker_logs.list_containers()
