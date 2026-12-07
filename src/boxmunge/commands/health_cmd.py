@@ -363,6 +363,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("upgrade-probation", _in("upgrade_probation", "check_upgrade_probation", paths)),
         ("upgrade-slot", _in("upgrade_slot", "check_upgrade_slot", paths)),
         ("platform-files", _in("platform_files", "check_platform_files", paths)),
+        ("backup-signing", _in("backup_signing", "check_backup_signing", paths)),
         ("docker-userns", _in("userns", "check_docker_userns", paths)),
         ("sshd-hardening", _in("sshd", "check_sshd_hardening")),
         ("sshd-deploy-env", _in("sshd", "check_sshd_deploy_env")),
