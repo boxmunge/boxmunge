@@ -57,6 +57,7 @@ from boxmunge.commands.caddy_seed_cmd import cmd_supply_chain_caddy_seed
 from boxmunge.commands.caddy_trust_cmd import cmd_caddy_trust_apply
 from boxmunge.commands.crowdsec_apply_cmd import cmd_crowdsec_apply
 from boxmunge.commands.kev_prime_cmd import cmd_kev_prime
+from boxmunge.commands.hold_cmd import cmd_hold
 from boxmunge.commands.retention_apply_cmd import cmd_retention_apply
 from boxmunge.commands.unban_cmd import cmd_unban
 from boxmunge.commands.retention_cmd import cmd_retention
@@ -136,6 +137,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_backup-key-ensure": cmd_backup_key_ensure,
     "_kev-prime": cmd_kev_prime,
     "retention-apply": cmd_retention_apply,
+    "hold": cmd_hold,
     "unban": cmd_unban,
     "retention": cmd_retention,
     "_run-job": cmd_run_job,

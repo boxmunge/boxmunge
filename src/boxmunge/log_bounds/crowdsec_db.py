@@ -35,6 +35,7 @@ from boxmunge.log_bounds.horizon import Horizon
 
 SOURCE = "crowdsec database"
 UNIT = "crowdsec"
+HOLD_HOURS = 3650 * 24        # retention_config.MAX_DAYS: the longest age boxmunge sets
 
 
 def desired(current: str | None, hours: int | None, path) -> str | None:
@@ -82,11 +83,17 @@ def base_max_age(text: str, path) -> str | None:
     return None if value is None else str(value)
 
 
-def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
+def plan(layout: Layout, host, horizon: Horizon | None, held: bool = False) -> SourcePlan:
     out = SourcePlan(SOURCE)
     path = layout.crowdsec_local
     current = files.read_config(path)
     base = files.read_config(layout.crowdsec_config)
+    if held:
+        if base is None:
+            out.notes.append(f"CrowdSec is not installed ({layout.crowdsec_config} is "
+                             f"missing): nothing to hold")
+            return out
+        return _sync(out, layout, host, current, _held(out, layout, current, base))
     if base is None and horizon is not None:
         out.notes.append(f"CrowdSec is not installed ({layout.crowdsec_config} is missing): "
                          f"nothing to bound")
@@ -108,6 +115,46 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
             wanted_horizon = None
     wanted = desired(current, None if wanted_horizon is None else wanted_horizon.days * 24,
                      path)
+    return _sync(out, layout, host, current, wanted)
+
+
+def _held(out: SourcePlan, layout: Layout, current: str | None, base: str) -> str | None:
+    """config.yaml.local while a preservation hold keeps CrowdSec's database.
+    CrowdSec cannot pause its flush without losing the setting, and config.yaml
+    (the package's 7d, or the operator's) flushes on its own, so boxmunge's
+    block overrides that age with HOLD_HOURS, its longest; ending the hold puts
+    the setting's own block back at the next run. With no flush age anywhere,
+    boxmunge's block is simply left out. max_items, a count cap, still applies."""
+    path = layout.crowdsec_local
+    doc = crowdsec_local.load(crowdsec_local.split(current or "", path).rest, path)
+    own = crowdsec_local.operators_flush_age(doc)
+    if own is not None:
+        out.problems.append(f"{path} sets its own db_config.flush max_age {own}, which "
+                            f"boxmunge does not edit: CrowdSec still deletes alerts older "
+                            f"than that while its database is held. Remove that setting to "
+                            f"let the hold keep them")
+        return desired(current, None, path)
+    packaged = base_max_age(base, layout.crowdsec_config)
+    db = doc.get("db_config")
+    if packaged is not None and isinstance(db, dict) and "flush" in db:
+        out.problems.append(f"{path} sets its own db_config.flush, which boxmunge does not "
+                            f"edit, so the hold cannot override {layout.crowdsec_config}'s "
+                            f"flush max_age {packaged}: CrowdSec still deletes alerts older "
+                            f"than that while its database is held. Remove that flush "
+                            f"setting, or give it a max_age yourself")
+        return desired(current, None, path)
+    if packaged is None:
+        out.notes.append("held: no flush max_age is set, so CrowdSec deletes no alert by age")
+        return desired(current, None, path)
+    out.notes.append(f"held: flush max_age set to {HOLD_HOURS}h (3650 days) over "
+                     f"{layout.crowdsec_config}'s {packaged}; its max_items count cap, if "
+                     f"any, still applies")
+    return desired(current, HOLD_HOURS, path)
+
+
+def _sync(out: SourcePlan, layout: Layout, host, current: str | None,
+          wanted: str | None) -> SourcePlan:
+    path = layout.crowdsec_local
     if wanted is not None and current is None and not path.parent.is_dir():
         raise BoundsError(f"{path.parent} does not exist")
     if wanted != current or str(path) in layout.unconfirmed:

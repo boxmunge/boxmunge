@@ -66,6 +66,18 @@ class Kept:
     first: float
     last: float
     removable: float
+    active: str | None = None          # its name now, when this run rotates it first
+
+
+@dataclass(frozen=True)
+class Held:
+    """A file the run would rotate or remove, kept because a preservation
+    hold keeps its source (holding.hold_back)."""
+    where: Path
+    name: str
+    first: float
+    last: float
+    hold_ids: tuple[str, ...]
 
 
 @dataclass
@@ -75,6 +87,8 @@ class SourcePlan:
     notes: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)   # files left in place, and why
     kept: list[Kept] = field(default_factory=list)
+    held: list[Held] = field(default_factory=list)
+    hold_ids: tuple[str, ...] = ()     # the open holds that keep this source
 
     def judge(self, horizon, where: Path, name: str, st: os.stat_result, first: float,
               last: float, rotated_from: str | None = None,
@@ -93,7 +107,8 @@ class SourcePlan:
             return
         if not horizon.goes(first, last):
             self.kept.append(Kept(where, rotated_to or name, first, last,
-                                  horizon.removable_on(last)))
+                                  horizon.removable_on(last),
+                                  name if rotated_from is not None else None))
             return
         self.actions.append(Remove(where, name, files.ident_of(st), first, max(last, first),
                                    st.st_size, rotated_from))
