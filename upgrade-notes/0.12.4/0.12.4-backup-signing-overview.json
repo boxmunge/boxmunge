@@ -1,0 +1,12 @@
+{
+ "id": "0.12.4-backup-signing-overview",
+ "scope": "box",
+ "when": "after",
+ "kind": "recommended",
+ "title": "Signed backups: what changes for you, and what to check after upgrading",
+ "change": "From 0.12.4 each backup is signed by the box and restore, test-restore and rollback check the signature first. A signature means this box made or accepted the snapshot and it has not changed since; it does not vouch for the data before signing, and an account that controls deploy can still get content of its choosing signed. Snapshots already on the box are signed once at the upgrade. Restoring another box's snapshots needs --trust-key (one run) or backup_signing.trusted in boxmunge.yml; an unsigned one needs --allow-unsigned. A signer that cannot sign makes backups fail with the usual alert and never fails or rolls back an upgrade. The new backup-signing health check warns only, as root.",
+ "verify": "As the supervisor user, 'sudo boxmunge-server health' shows backup-signing ok. OPERATIONS.md, Signed backups, explains each warning and each refusal.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

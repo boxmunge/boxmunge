@@ -883,7 +883,7 @@ health state; `--json` prints the result as JSON:
 check myapp
 ```
 
-The deploy shell's `health` skips the `platform-files` check, which needs root: it shows under
+The deploy shell's `health` skips the `platform-files` and `backup-signing` checks, which need root: it shows under
 `sudo boxmunge-server health`.
 
 Run health checks for every registered project:
@@ -1681,7 +1681,27 @@ Every snapshot is named `<project>-<UTC timestamp>-<unique>-<kind>.tar.gz.age`, 
 
 After each backup, the oldest snapshots of that kind beyond its count are deleted, each with its signature file, except a snapshot something is paired with: the one the kept previous release's rollback restores, an open install's, and the one `pause` or `data chown` recorded for the next deploy. Those stay however many newer ones arrive, so a run of failed deploy attempts cannot evict the snapshot `rollback` needs. Those records are `.releases/previous.json`, `.releases/install.json` and the `pending_snapshot` entry in `state/deploy/<project>.json`. If one of them is malformed or unreadable (corrupt JSON, not UTF-8, a link or other non-regular file), no snapshot of that project is pruned: each backup still succeeds but logs a WARN naming the record, so the nightly run warns every night and that kind's snapshots accumulate until the record is fixed or removed. The next backup after that prunes as usual. Nothing is pruned either while any snapshot of the project is named for a time more than ten minutes ahead of the clock (the clock ran ahead when it was taken, or has stepped back since): retention goes by the time in each name, and with such a snapshot present every new one would sort as the oldest and be the one deleted. Each backup then logs a WARN naming the latest such snapshot, and `health` (`backup-freshness`) reports the project. Pruning resumes when the clock passes those names, or once you move the files out of `backups/`: move each snapshot's `.sig` file with it, or the next backup removes the signature it finds without its snapshot. Archives from before kinds existed (`<project>-<timestamp>.tar.gz.age`) count as `nightly` and age out as new nightly backups arrive. Other files in `backups/` are never touched. `backup.retention` must be a whole number of at least 1. `validate`, `stage`, `promote` and `prod-deploy` refuse anything else; a project that already has a bad value keeps running through an upgrade (it is a warning there), but its backups fail before they dump until it is fixed.
 
-### The backup signing key
+### Signed backups
+
+Every snapshot carries a signature from the box that took it, and `restore`, `test-restore` and
+`rollback` check it before they use the snapshot. This section is the whole of it: what a
+signature means, the key, how signing and refusals behave, trusting another box's key,
+`--allow-unsigned`, the adoption of snapshots that predate signing, the `backup-signing` health
+check, and what the off-site copy holds. The refusals themselves are listed in "Restore
+refusals" below; the trust model's side of it is "The backup signer" in `TRUST_MODEL.md`.
+
+#### What a signature means
+
+A signature means **this box made or accepted this snapshot, under this name, for this project,
+and its bytes have not changed since**. It does not mean the data was sound or untouched before
+it was signed. deploy makes the backups and asks root's signer for the signatures, so an account
+that controls deploy can still have content of its choosing signed. What the signature protects
+against is a copy that changes after the box has signed it: in the off-site store, in `backups/`
+afterwards, or a file swapped in from another project, name or box. It is not a defence against
+a compromised deploy account (see "What a compromised deploy can and cannot do" in
+`TRUST_MODEL.md`).
+
+#### The backup signing key
 
 Each box has its own backup signing key, so its snapshots can carry a signature that says this
 box made them. The installer creates the key on a box that has none. The key is an Ed25519 key
@@ -1742,7 +1762,7 @@ checks that the key and its record match, and names the fix when they do not. To
 that the signer can sign (ssh-keygen present, key usable), run
 `sudo /opt/boxmunge/bin/boxmunge-backup-sign check`. It prints the fingerprint and box ID.
 
-### Signed snapshots
+#### Signed snapshots
 
 Every snapshot is signed by the box when it is taken, whatever its kind: nightly, pre-deploy,
 pre-update, manual, pre-restore, pre-migrate, pre-chown and pre-pause. The signature is a small
@@ -1776,6 +1796,81 @@ names the fix. What a snapshot that cannot be signed does to the operation that 
 
 A snapshot and its signature are one unit: retention prunes them together, `backup-sync` copies
 both, and `project-delete` removes both.
+
+#### Restoring, trusting other keys, and `--allow-unsigned`
+
+`restore`, `test-restore` and `rollback` use a snapshot only if its signature file is by a
+trusted key and matches the file (the whole list of refusals, with the fix for each, is "Restore
+refusals" below). The trusted keys are this box's key, its retired keys (not those retired with
+`--distrust-old`), and the keys root lists under `backup_signing.trusted` in `boxmunge.yml`.
+
+- **Another box's snapshots** (a replaced box, or a copy fetched from off-site): for one run, add
+  `--trust-key bmsig-ed25519:...` (the key as `backup-key show` prints it on that box). It is
+  written nowhere. To trust the key for good, root adds it to `backup_signing.trusted` (above);
+  the file is edited by hand and no command writes it.
+- **No signature file at all**: `--allow-unsigned`, with the snapshot's name, for that one run. An
+  unsigned snapshot is never picked as "most recent".
+- **Rollback and `self-test`** take neither flag, and the API and MCP cannot pass them for an
+  agent (`allow_unsigned` and `trust_key` need the govern tier). A rollback whose snapshot would
+  be refused stops before it installs anything.
+
+#### Snapshots from before signing: adoption at the upgrade
+
+Snapshots taken before the release that introduced signing have no signature file, so the first
+rollback after that upgrade would need `--allow-unsigned` for every one. To avoid that,
+`upgrade --apply` signs them once, as root, at the upgrade from a release that predates signing
+(and at a re-upgrade after a rollback to one), newest first, and `restore` shows each as
+"Adopted (signed `<time>`; not signed when taken)". A box that already signs adopts nothing, and nothing adopts at
+any other time.
+
+Adoption is not the same as signing at backup time. It endorses the bytes that were in `backups/`
+at the upgrade, including a file placed there by hand or by deploy before then. It skips, with a
+warning, a file that is a link or has another hard link, is not the platform owner's, is over
+`backup_signing.max_size`, is dated after the upgrade, or changed while it was listed; a skipped
+file needs `--allow-unsigned` to restore. A project whose lock was held, whose signing failed for
+a reason other than its files, or that the upgrade's time budget (two minutes) did not reach is
+recorded in root's `upgrade-root/adopt-pending.json`, and root's `check-all` (every five
+minutes) signs those snapshots, and only those, under the same checks. The `backup-signing` health
+check names what is still waiting. Nothing here fails or rolls back the upgrade.
+
+#### Health check: `backup-signing`
+
+`health` (the health timer runs it as root too) includes a `backup-signing` check. It only ever reports `ok` or a warning: a signing problem never rolls back an
+upgrade that is on probation, and it needs no baseline from before the release that introduced
+it. As deploy (the deploy shell) it is skipped, with a pointer to run it as root. A backup that
+fails because the signer cannot sign already sends the usual `scheduled backup failed` alert;
+the check adds no alert of its own, so check `health` after an upgrade. What each warning means
+and what to do:
+
+| Warning | What to do |
+|---|---|
+| `the backup signer cannot sign (...)`, with a cause: the signing key or `config/backup-signing.pub` missing, unreadable, with the wrong mode or not matching; `bin/boxmunge-backup-sign` missing or failing | The message names the fix. For a lost or damaged key or record: `sudo boxmunge-server backup-key rotate` (same box ID), then `backup-all`. If the wrapper is missing, an upgrade or the release's `install.sh` as root writes it |
+| `<sudoers file> has no entry for the backup signer` | deploy's backups cannot be signed. `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` rewrites the rule. `platform-files` reports the rule's other faults |
+| `N snapshot(s) of M project(s) (...) still wait to be signed after the upgrade` | Root's `check-all` retries them; if one is never adopted (a file that cannot be hashed in time, or that changed) it needs `--allow-unsigned` to restore. A damaged `upgrade-root/adopt-pending.json` is named: repair or remove the file |
+| `<project>: its newest snapshot <name> has no signature file` | `backup <project>` makes a signed snapshot. A snapshot with no signature file in `backups/` was put there by hand, copied without its `.sig` file, or predates signing and was not adopted |
+| (information, not a warning) `N older snapshot(s) have no signature file` | Those need `--allow-unsigned` to restore. Take a new backup; they age out with retention |
+
+A problem in the `backup_signing` block of `boxmunge.yml` (a malformed `trusted` entry or
+`max_size`) is reported by the `host-config` check.
+
+#### Off-site copies and signature files
+
+`backup-sync` copies each snapshot's `.sig` file with it (see "Off-site copies"). Keep the
+signing key's public half in your recovery notes, off the box: the signature proves a copy
+fetched back is what the box signed only if you know which key to trust. A copy fetched back
+without its `.sig` file restores only with `--allow-unsigned`. Give a snapshot and its `.sig`
+file the same lifecycle rule.
+
+#### Failure behaviour at a glance
+
+| Situation | Result |
+|---|---|
+| The signer cannot sign when a backup starts | the backup fails before it dumps anything; `backup-all` alerts. The pre-deploy snapshot of `prod-deploy` is skipped with a loud warning, and the deploy goes on (table above) |
+| Signing fails after the dump | nothing is published; the temp files are removed; the backup fails with the cause |
+| `restore`, `test-restore` or `rollback` finds no signature, an untrusted key, or altered contents | refused before anything is stopped or changed, with exit code 3 (the cause and fix in "Restore refusals") |
+| A full `upgrade` and the signer | the self-test is skipped with a warning; a signing problem never fails or rolls back an upgrade |
+| Adoption cannot sign a project's snapshots at the upgrade | they are recorded and retried by `check-all`; the upgrade goes on |
+| `backup-signing` health check finds a problem | a warning (never an error): no rollback of a release on probation |
 
 ### When a backup fails or goes stale
 
@@ -1830,6 +1925,8 @@ age and rclone run only inside the `boxmunge-system` container. If it is not run
 ```
 sudo docker compose -f /opt/boxmunge/system/compose.yml up -d --build
 ```
+
+### Restoring
 
 Restore from the most recent backup (it names the snapshot, who signed it and when it was taken,
 and asks first; `--yes` skips the prompt):
@@ -1914,9 +2011,8 @@ under `backup_signing.trusted` in `boxmunge.yml` (see "The backup signing key").
 Both flags apply to that one run only. Nothing is written for them: `--trust-key` never adds the
 key anywhere, so the next run refuses it again unless root has added it to `boxmunge.yml`. An
 unsigned snapshot needs the flag and its name every time; it is never picked by default. Snapshots
-that were on the box when the release that introduced signing was installed are adopted: signed
-then (or by a later retry, for a project that was busy), and shown as "Adopted (signed <time>;
-not signed when taken)". `backups.list` (API and
+that were on the box when the release that introduced signing was installed are adopted (see
+"Snapshots from before signing" above). `backups.list` (API and
 MCP) gives each snapshot's status: `signed`, `adopted`, `unsigned`, `untrusted`, `invalid`
 (refused whatever the flags), `future` (signed, but dated ahead of the clock: never picked by
 default, only by name) or `unknown` (the trusted keys cannot be read, for example with no
@@ -2964,6 +3060,7 @@ unless `health` also ran past its budget before the upgrade.
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
 | `platform-files` | something root runs is no longer root's alone: `/opt/boxmunge` itself, `bin/` or anything under it, or anything in the venv slots `env-a` and `env-b` (walked without following links) is owned by another user or writable by group or other; `env-active` is not root's link to `env-a` or `env-b`; or deploy's sudo rule, `/etc/sudoers.d/boxmunge-deploy`, is missing, a link, not root's mode 0440, or lacks its `Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path=...` line (warning, never an error, so it cannot roll an upgrade back; deploy's own `health` skips it, since only root can read the sudo rule) | boxmunge never makes these writable to anyone but root, so first find out what did. Then the supervisor user puts it back as the detail says: `sudo chown -R root:root <path>` and `sudo chmod -R go-w <path>` (for a single file, without `-R`), `sudo chmod 0440` for the sudo rule, or `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` to rewrite the rule |
+| `backup-signing` | the backup signer cannot sign, deploy's sudo rule lacks its entry, snapshots still wait to be adopted after an upgrade, or a project's newest snapshot has no signature file (a warning only, never an upgrade rollback; skipped in the deploy shell) | the detail names the fix; see "Health check: `backup-signing`" under [Signed backups](#signed-backups) |
 | `docker-userns` | Docker does not remap user namespaces yet, remaps them with another identity, or a source cannot be read on a box boxmunge has not remapped (warning; deploys go on); or the record or `daemon.json` claims boxmunge's remap and a source disagrees, or a remapped box's `caddy/Caddyfile` is not a world-readable regular file (error, alerted once a day) | see [User-namespace remapping](#user-namespace-remapping) |
 | `security-profiles` | a service runs with `profile: off` | review the reason in its manifest |
 | `service-users` | a deployed project's services have no recorded user yet (its next deploy decides them, and refuses an undeclared root registry image) | `doctor` lists the lines to add; see [Service Users After an Upgrade](#service-users-after-an-upgrade) |

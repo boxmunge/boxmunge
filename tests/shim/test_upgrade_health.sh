@@ -167,6 +167,21 @@ expect 0 "" "probation: a platform-files warning is judged healthy"
 ! rolled_back && [[ -f "$BOXMUNGE_ROOT/upgrade-state/probation.json" && ! -s "$BOXMUNGE_ROOT/upgrade-state/blocklist.json" ]] \
     && pass "probation: no rollback or blocklist for a platform-files warning" || fail "rolled back: $OUT"
 drop_root
+
+# backup-signing is warn-capped the same way: a signer that cannot sign, or
+# unsigned snapshots, warn and must never roll back or blocklist the release.
+cat > "$WARNBIN/backup-signing-warns" <<'EOF'
+#!/usr/bin/env bash
+echo '{"healthy": false, "exit_code": 1, "checks": [{"name": "docker", "status": "ok", "detail": ""}, {"name": "backup-signing", "status": "warn", "detail": "the backup signer cannot sign"}]}'
+exit 1
+EOF
+chmod +x "$WARNBIN/backup-signing-warns"
+PATH="$WARNBIN:$PATH" on_probation "backup-signing-warns"
+PATH="$WARNBIN:$PATH" run_shim check-probation
+expect 0 "" "probation: a backup-signing warning is judged healthy"
+! rolled_back && [[ -f "$BOXMUNGE_ROOT/upgrade-state/probation.json" && ! -s "$BOXMUNGE_ROOT/upgrade-state/blocklist.json" ]] \
+    && pass "probation: no rollback or blocklist for a backup-signing warning" || fail "rolled back: $OUT"
+drop_root
 rm -rf "$WARNBIN"
 
 on_probation "health-report 2 ufw" "a report ufw"
