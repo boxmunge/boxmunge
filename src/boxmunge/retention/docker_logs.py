@@ -39,7 +39,7 @@ class ContainerLog:
     driver: str
     log_path: str   # "" for a driver with no file
     id: str = ""
-    project: str | None = None      # its com.docker.compose.project label
+    project: str | None = None      # its compose project (docker.COMPOSE_PROJECT_LABEL)
     options: dict[str, str] = field(default_factory=dict)   # its log options (strings)
 
 
