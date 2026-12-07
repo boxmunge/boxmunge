@@ -8,5 +8,7 @@
  "verify": "As the supervisor user, 'sudo boxmunge-server retention' prints one block per source and ends with 'holds: none (not available yet)'.",
  "files": [],
  "superseded_by": null,
- "refs": []
+ "refs": [
+  "#380"
+ ]
 }
