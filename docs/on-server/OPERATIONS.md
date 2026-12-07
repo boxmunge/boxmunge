@@ -3460,7 +3460,8 @@ the skip names the original error, and a run by hand always retries. A change th
 even be written (a full disk, say) is retried at the next run. If the file cannot be put back
 either, the problem says so and names the file; the next run then retries the service on the
 file as it stands (by the same week rule), and CrowdSec is never restarted on a configuration
-`crowdsec -t` refuses. Rotations are
+`crowdsec -t` refuses. A passing `crowdsec -t` writes `test done` lines into the live
+`crowdsec.log`; they are harmless. Rotations are
 separate and happen most days on a busy box: each run that finds an active log over a day old has
 journald rotate, CrowdSec reload (`systemctl reload crowdsec`), fail2ban reopen its log
 (`fail2ban-client flushlogs`) or auditd rotate (`SIGUSR1`). A reopen that fails renames the log
@@ -3470,7 +3471,7 @@ removes is accounted for: removed, or `already gone` when journald (vacuuming on
 drop-in is in place) or something else moved or removed it first, or `not attempted` when its
 source stopped at a failure. A file with more than one hard link is never removed, whatever its
 age (it is noted). boxmunge owns only its marked block of
-`config.yaml.local`: your own keys in that file are kept. A `db_config.flush` of your own, or any
+`config.yaml.local`: your own keys in that file are kept. A hand edit to the VALUE inside the marked block is overwritten at the next run (the dry run prints `would write ... restart crowdsec`); an edit to the structure inside the markers (lines added, removed or moved) is refused. A `db_config.flush` of your own, or any
 other `db_config` block there, is refused rather than overwritten, as is a journald drop-in of that
 name without boxmunge's first line, and a managed `auditd.conf` line edited by hand. A service
 that is not installed (CrowdSec after `init-host --no-crowdsec`, say) is noted, not a failure. A

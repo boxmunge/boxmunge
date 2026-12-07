@@ -120,7 +120,7 @@ def test_the_dry_run_report_names_spans_sizes_and_services(paths, layout, host, 
     span = next(line for line in out.splitlines() if archived_name(int(ago(250) * 1e6)) in line)
     assert "would remove" in span and "(244.0 days)" in span and "bytes;" in span
     assert "23.0 days of it are within the limit" in span
-    assert "(after rotating crowdsec.log)" in out
+    assert "the rotated copy of" in out
 
 
 def test_a_dry_run_shows_the_revert_when_unset(paths, layout, host, root, capsys) -> None:

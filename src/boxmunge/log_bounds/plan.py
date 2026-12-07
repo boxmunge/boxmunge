@@ -163,8 +163,12 @@ def describe(action: Action, cutoff: float | None, *, done: bool) -> str:
                 f"the file's size is unchanged){kept}")
     span = max(action.last - action.first, 0.0)
     young = max(action.last - cutoff, 0.0) if cutoff is not None else 0.0
-    how = f" (after rotating {action.rotated_from})" if action.rotated_from else ""
-    return (f"{'removed' if done else 'remove'} {action.where / action.name}{how}: "
+    if action.rotated_from:
+        what = (f"the rotated copy of {action.where / action.rotated_from} "
+                f"(after rotating {action.rotated_from})")
+    else:
+        what = str(action.where / action.name)
+    return (f"{'removed' if done else 'remove'} {what}: "
             f"{_day(action.first)} .. {_day(action.last)} ({span / DAY_SECONDS:.1f} days), "
             f"{action.size} bytes; {young / DAY_SECONDS:.1f} days of it are within the limit")
 

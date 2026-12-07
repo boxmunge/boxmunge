@@ -74,8 +74,11 @@ def _start(paths: BoxPaths, parsed: Args) -> int:
               "snapshots; a backup-sync already expiring as it starts may not see it. A "
               "bucket's own lifecycle rule is not stopped by it.")
     if enforced:
-        scope = ("; a project hold keeps that project's container log lines and its "
-                 "domains' Caddy lines from age-based scrubbing" if project is not None else "")
+        keeps = [text for source, text in (
+            ("containers", "that project's container log lines"),
+            ("caddy", "its domains' Caddy lines")) if source in enforced]
+        scope = (f"; a project hold keeps {' and '.join(keeps)} from age-based scrubbing"
+                 if project is not None and keeps else "")
         print(f"While it is open, the log retention run neither removes, rotates nor blanks "
               f"{', '.join(enforced)} files to prune them (--purge-now included{scope}), and "
               f"boxmunge's settings for journald and CrowdSec, where held and applied "

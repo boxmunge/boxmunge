@@ -147,7 +147,7 @@ def test_the_upgrade_warning_says_when_it_is_retried(paths, fake_timers, capsys,
     assert os.environ.get("BOXMUNGE_RETENTION_UNATTENDED") is None
 
 
-def _fail_second_write(monkeypatch):
+def _fail_second_write(monkeypatch, code=errno.ENOSPC):
     """config.yaml.local (Debian's own) gets boxmunge's change; putting it
     back then hits a full disk."""
     real, writes = files.atomic_write_bytes, {"n": 0}
@@ -156,7 +156,7 @@ def _fail_second_write(monkeypatch):
         if path.name == "config.yaml.local":
             writes["n"] += 1
         if writes["n"] == 2 and path.name == "config.yaml.local":
-            raise OSError(errno.ENOSPC, "No space left on device")
+            raise OSError(code, os.strerror(code))
         return real(path, *a, **kw)
     monkeypatch.setattr(files, "atomic_write_bytes", write)
 
@@ -211,3 +211,17 @@ def test_an_invalid_change_that_cannot_be_put_back_is_loud_and_reported_next_run
     second = _run(paths, layout, host, now=NOW + timedelta(days=1))
     assert any("does not pass `crowdsec -t`" in p for p in second.problems)
     assert "restart crowdsec" not in host.calls and "reload crowdsec" not in host.calls
+
+
+@pytest.mark.parametrize(("code", "advice", "absent"), [
+    (errno.ENOSPC, "Free the space", "immutable"),
+    (errno.EPERM, "EPERM (Operation not permitted): fix the permission or the immutable", "Free the space"),
+])
+def test_the_put_back_advice_follows_the_error(paths, layout, host, root, no_packaged_flush,
+                                               monkeypatch, code, advice, absent) -> None:
+    host.inactive.add("crowdsec")
+    (root / LOCAL).write_text("db_config:\n  use_wal: true\n")
+    _fail_second_write(monkeypatch, code)
+    first = _run(paths, layout, host)
+    problem = next(p for p in first.problems if p.startswith("crowdsec database"))
+    assert advice in problem and absent not in problem

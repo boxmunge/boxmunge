@@ -64,7 +64,10 @@ def plan(paths: BoxPaths, horizon: Horizon | None) -> SourcePlan:
             continue
         if not stat.S_ISREG(st.st_mode):
             # logs/ is deploy-writable: never followed nor removed, and not a daily failure.
-            out.notes.append(f"{paths.logs / name} is not a regular file (a link?); "
+            kind = ("a link" if stat.S_ISLNK(st.st_mode) else "a FIFO" if stat.S_ISFIFO(st.st_mode)
+                    else "a device" if stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode)
+                    else "not a regular file")
+            out.notes.append(f"{paths.logs / name} is not a regular file ({kind}); "
                              f"left in place")
             continue
         if day_starts(day) > horizon.now.timestamp():

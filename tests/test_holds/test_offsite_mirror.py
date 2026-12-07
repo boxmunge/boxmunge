@@ -122,3 +122,11 @@ def test_a_version_that_is_not_an_integer_is_refused(paths) -> None:
     mirror_path(paths).write_text(json.dumps(doc))
     with pytest.raises(MirrorError):
         _read(paths)
+
+
+def test_refresh_names_a_record_it_may_not_read(paths, monkeypatch) -> None:
+    def denied(*a, **k):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(store, "load", denied)
+    problem = refresh(paths)
+    assert "cannot be read" in problem and "cannot be written" not in problem
