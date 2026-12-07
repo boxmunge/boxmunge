@@ -30,8 +30,7 @@ from boxmunge.upgrade_shim import stderr_tail, sudo_refusal
 ENTRY = "the backup signer"
 CHECK_TIMEOUT = 60
 MARGIN = 30   # seconds the client waits past the signer's own limit
-REINSTALL = ("the installer writes it: upgrade, or run the release's install.sh as root "
-             "(INSTALL.md)")
+REINSTALL = "the installer writes it: upgrade, or run the release's install.sh as root"
 _FIX = {
     SignerExit.USAGE: "this is a boxmunge defect: report it with the message",
     SignerExit.REFUSED_INPUT: "nothing was signed; the message names what was wrong",
