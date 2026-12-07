@@ -37,15 +37,78 @@ def test_digest_alert_is_quiet_and_omitted_when_empty() -> None:
         _step("r", StepKind.PROBE_FAILED, detail="429 rate limited"),
     ), ("db",), ("web runs its autofix patch",))])
     assert alert is not None and alert.priority == -1 and alert.title == TITLE
+    groups = alert.body.split("\n\n")
+    assert groups[0].endswith("Action may be needed: see Could not check and Held below.")
+    # What needs the operator comes first, then what happened, then notes.
+    assert [g.split(":")[0] for g in groups[1:-1]] == [
+        "Could not check", "Held", "Updated", "Waiting", "First seen", "Other notes"]
+    could, held, updated, waiting, first, notes = groups[1:-1]
+    assert "`boxmunge container-update <project>`" in could
+    assert could.endswith("- myapp/r: 429 rate limited")
+    assert "`boxmunge supply-chain approve <project> <service>`" in held
+    assert "`boxmunge supply-chain unpin" in held        # a pinned service is present
+    assert held.endswith("- myapp/cache: 222222222222 (pinned)")
+    assert updated.endswith("- myapp/db: now 222222222222 (its cooldown passed)")
+    assert "no action needed" in waiting
+    assert waiting.endswith("- myapp/web: 222222222222, until 2026-12-02T02:10:00Z")
+    assert "Nothing was changed; no action needed." in first
+    assert first.endswith("- myapp/q: 222222222222")
+    assert notes == "Other notes:\n- myapp: web runs its autofix patch"
+    assert groups[-1].startswith("Image codes are the first 12 characters")
+
+
+def test_the_two_first_seen_services_of_the_incident() -> None:
+    alert = digest_alert([TargetOutcome("join", (
+        Step("backhaul", StepKind.IDENTIFIED, "sha256:e5538d0a8432" + "0" * 52,
+             "grandfather", None, "d"),
+        Step("front", StepKind.IDENTIFIED, "sha256:003a97808e78" + "0" * 52,
+             "grandfather", None, "d")), (), ())])
+    assert alert is not None and alert.body == (
+        "What the nightly container update did to your approved images. No action needed.\n\n"
+        "First seen: boxmunge recorded the images these services are running now as your "
+        "approved baseline. Nothing was changed; no action needed.\n"
+        "- join/backhaul: e5538d0a8432\n"
+        "- join/front: 003a97808e78\n\n"
+        "Image codes are the first 12 characters of each image's digest.")
+
+
+def test_informational_nights_say_no_action_needed() -> None:
+    for kind in (StepKind.IDENTIFIED, StepKind.SOAKING):
+        alert = digest_alert([TargetOutcome("a", (_step("s", kind, clears=CLEARS),), ())])
+        assert alert is not None and "No action needed." in alert.body.splitlines()[0]
+        assert "Action may be needed" not in alert.body
+
+
+def test_manual_stance_hold_has_no_unpin_hint() -> None:
+    step = Step("db", StepKind.PENDING, D2, None, None, "d", held="manual update stance")
+    alert = digest_alert([TargetOutcome("a", (step,), ())])
+    assert alert is not None and "unpin" not in alert.body
+    assert "- a/db: 222222222222 (manual update stance)" in alert.body
+
+
+def test_a_group_lists_at_most_three_services_then_how_many_more() -> None:
+    steps = tuple(_step(f"s{i}", StepKind.IDENTIFIED) for i in range(12))
+    alert = digest_alert([TargetOutcome("a", steps, ())])
+    assert alert is not None
     lines = alert.body.splitlines()
-    assert lines == [
-        "myapp/db: applied 222222222222 (cooldown)",
-        "myapp/web: 222222222222 soaking, cooldown clears 2026-12-02T02:10:00Z",
-        "myapp/cache: 222222222222 pending (pinned)",
-        "myapp/q: identified as 222222222222",
-        "myapp/r: probe failed, nothing changed: 429 rate limited",
-        "myapp: web runs its autofix patch",
-    ]
+    assert sum(line.startswith("- a/s") for line in lines) == 3
+    assert "- and 9 more" in lines
+
+
+def test_on_a_busy_night_the_action_groups_survive_the_push_limit() -> None:
+    from boxmunge.pushover import MESSAGE_LIMIT
+    steps = tuple(_step(f"svc{i}", k, "cooldown", CLEARS, detail="x" * 60)
+                  for k in (StepKind.APPLY, StepKind.SOAKING, StepKind.PENDING,
+                            StepKind.IDENTIFIED, StepKind.PROBE_FAILED) for i in range(9))
+    notes = tuple("web runs its autofix patch (built on sha256:" + "a" * 64 + "); upstream "
+                  "sha256:" + "b" * 64 + " is approved, and the nightly autofix's upstream "
+                  "catch-up moves it once that image is clean" for _ in range(4))
+    alert = digest_alert([TargetOutcome("myapp", steps, tuple(s.service for s in steps), notes)])
+    assert alert is not None
+    # Pushover cuts the tail (pushover._fit): what may need action leads, so it stays.
+    kept = alert.body[:MESSAGE_LIMIT - 40]
+    assert "Could not check:" in kept and "Held:" in kept
+    assert kept.count("\n- ") >= 6
 
 
 def test_drift_message_names_both_ways_out() -> None:
@@ -65,9 +128,12 @@ def test_a_failed_signature_check_is_shown_on_its_line() -> None:
              warning="signature check failed: cosign verify x failed (exit 12): no "
                      "matching"),),
         ())])
-    assert alert is not None and alert.body == (
-        "myapp/web: 222222222222 soaking, cooldown clears 2026-12-02T02:10:00Z; signature "
-        "check failed: cosign verify x failed (exit 12): no matching")
+    assert alert is not None
+    waiting, signature = alert.body.split("\n\n")[1:3]
+    assert waiting.endswith("- myapp/web: 222222222222, until 2026-12-02T02:10:00Z")
+    assert signature.startswith("Signature check failed: ")
+    assert signature.endswith("- myapp/web: signature check failed: cosign verify x failed "
+                              "(exit 12): no matching")
 
 
 TRUST_ID = "01JDQ8V7Z3K4M5N6P7Q8R9S0TV"

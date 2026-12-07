@@ -133,7 +133,6 @@ def test_pending_listed_in_nightly_notice_quietly() -> None:
              Step("web", StepKind.PENDING, D2, None, None, "d", held=PINNED))
     alert = digest_alert([TargetOutcome("shop", steps, ())])
     assert alert is not None and alert.priority == -1
-    assert alert.body.splitlines() == [
-        "shop/db: 222222222222 pending (manual update stance)",
-        "shop/web: 222222222222 pending (pinned)",
-    ]
+    lines = alert.body.splitlines()
+    assert "- shop/db: 222222222222 (manual update stance)" in lines
+    assert "- shop/web: 222222222222 (pinned)" in lines
