@@ -14,7 +14,9 @@ unit fails, and the record carries the problems for the `retention-bounds`
 health check.
 
 A wrong `logging.max_age` refuses the whole run (a real run also has
-host_config_alert tell the operator): it is never taken for unset.
+host_config_alert tell the operator): it is never taken for unset. So does a
+preservation holds record that cannot be read (load_holds): it is never taken
+for "no holds". A real run reads the holds under its lock.
 
 The record (upgrade-root/log-bounds.json, root's alone) holds the setting
 applied, when, and the problems. With the setting unset and nothing to
@@ -25,6 +27,8 @@ from __future__ import annotations
 import dataclasses
 import fcntl
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -37,6 +41,8 @@ from boxmunge.lock_file import open_root_lock
 from boxmunge.log import log_error, log_operation
 from boxmunge.log_bounds import auditd, boxmunge_logs, crowdsec_db, files, journald, text_logs
 from boxmunge.log_bounds.base import BoundsError, Layout
+from boxmunge.holds.api import HoldSet, HoldStateError
+from boxmunge.log_bounds.holding import hold_back, holding
 from boxmunge.log_bounds.horizon import Horizon
 from boxmunge.log_bounds.host import Host
 from boxmunge.log_bounds.plan import (
@@ -49,15 +55,21 @@ COMPONENT = "log-retention"
 SETTING = "logging.max_age"
 WHAT = "the log retention record"
 
-# (source, planner(layout, host, horizon, paths)), in the order run.
+# (source, planner(layout, host, horizon, paths, held)), in the order run;
+# `held`: a preservation hold keeps the source (holding.py).
 SOURCES = (
-    (journald.SOURCE, lambda layout, host, horizon, paths: journald.plan(layout, host, horizon)),
-    (crowdsec_db.SOURCE,
-     lambda layout, host, horizon, paths: crowdsec_db.plan(layout, host, horizon)),
-    ("crowdsec logs", lambda layout, host, horizon, paths: text_logs.crowdsec(layout, host, horizon)),
-    ("fail2ban log", lambda layout, host, horizon, paths: text_logs.fail2ban(layout, host, horizon)),
-    (auditd.SOURCE, lambda layout, host, horizon, paths: auditd.plan(layout, host, horizon)),
-    (boxmunge_logs.SOURCE, lambda layout, host, horizon, paths: boxmunge_logs.plan(paths, horizon)),
+    (journald.SOURCE, lambda layout, host, horizon, paths, held:
+        journald.plan(layout, host, horizon, held)),
+    (crowdsec_db.SOURCE, lambda layout, host, horizon, paths, held:
+        crowdsec_db.plan(layout, host, horizon, held)),
+    ("crowdsec logs", lambda layout, host, horizon, paths, held:
+        text_logs.crowdsec(layout, host, horizon)),
+    ("fail2ban log", lambda layout, host, horizon, paths, held:
+        text_logs.fail2ban(layout, host, horizon)),
+    (auditd.SOURCE, lambda layout, host, horizon, paths, held:
+        auditd.plan(layout, host, horizon, held)),
+    (boxmunge_logs.SOURCE, lambda layout, host, horizon, paths, held:
+        boxmunge_logs.plan(paths, horizon)),
 )
 
 
@@ -145,11 +157,31 @@ def setting(paths: BoxPaths, *, alert: bool = True) -> timedelta | None:
     return None if value is None else parse_age(value)
 
 
-def plan_all(paths: BoxPaths, layout: Layout, host, horizon: Horizon | None) -> list[SourceResult]:
+def load_holds(paths: BoxPaths) -> HoldSet:
+    """The open preservation holds. Raises HoldsUnreadable (nothing may be
+    pruned) for a record that cannot be read or trusted."""
+    try:
+        return HoldSet.load(paths)
+    except (HoldStateError, OSError) as e:
+        raise HoldsUnreadable(
+            f"the preservation holds record cannot be read ({e}), so nothing is pruned, "
+            f"rotated or reconfigured until it can: `sudo boxmunge-server hold list` shows "
+            f"the problem") from e
+
+
+class HoldsUnreadable(Exception):
+    pass
+
+
+def plan_all(paths: BoxPaths, layout: Layout, host, horizon: Horizon | None,
+             holds: HoldSet) -> list[SourceResult]:
     results = []
     for name, planner in SOURCES:
         try:
-            results.append(SourceResult(planner(layout, host, horizon, paths)))
+            ids = holding(holds, name)
+            plan = planner(layout, host, horizon, paths, bool(ids))
+            hold_back(plan, ids)
+            results.append(SourceResult(plan))
         except Exception as e:   # one source's failure never stops the others
             results.append(SourceResult(SourcePlan(name), problems=[failure(e)]))
     for result in results:
@@ -179,27 +211,47 @@ def run(paths: BoxPaths, *, dry_run: bool = False, purge: bool = False,
     outcome = Outcome(None if horizon is None else horizon.label(), dry_run,
                       None if horizon is None else horizon.cutoff, purge=purge)
     if dry_run:
-        outcome.sources = plan_all(paths, layout, host, horizon)
+        try:
+            outcome.sources = plan_all(paths, layout, host, horizon, load_holds(paths))
+        except HoldsUnreadable as e:
+            outcome.refused = str(e)
         return outcome
     if horizon is None and not _revert_needed(paths, layout, host):
         return outcome           # unset, and nothing of boxmunge's to revert: touch nothing
     try:
+        with bounds_lock(paths):
+            _locked(paths, layout, host, now, horizon, outcome, only)
+    except LockUnavailable as e:
+        outcome.refused = str(e)
+    return outcome
+
+
+class LockUnavailable(Exception):
+    pass
+
+
+@contextmanager
+def bounds_lock(paths: BoxPaths) -> Iterator[None]:
+    """The run's lock: one run (or hold change, hold_cmd) at a time. Raises
+    LockUnavailable when it cannot be opened."""
+    try:
         fd = open_root_lock(paths, lock_path(paths))
     except OSError as e:
-        outcome.refused = f"cannot take {lock_path(paths)}: {e}"
-        return outcome
+        raise LockUnavailable(f"cannot take {lock_path(paths)}: {e}") from e
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        _locked(paths, layout, host, now, horizon, outcome, only)
+        yield
     finally:
         os.close(fd)
-    return outcome
 
 
 def _revert_needed(paths: BoxPaths, layout: Layout, host) -> bool:
     """Unset: whether a plan has anything to do, or a record to clear. Any
     doubt (a problem planning, a record that cannot be read) says yes."""
-    results = plan_all(paths, layout, host, None)
+    try:
+        results = plan_all(paths, layout, host, None, load_holds(paths))
+    except HoldsUnreadable:
+        return True              # the locked run refuses, loudly
     if any(r.plan.actions or r.problems for r in results):
         return True
     try:
@@ -217,10 +269,17 @@ def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
     previous = _previous_failures(paths, now)
     failed: dict[str, dict] = {}
     try:
+        # Read under the lock: a hold started meanwhile waits for this run (hold_cmd).
+        holds = load_holds(paths)
+    except HoldsUnreadable as e:
+        outcome.refused = str(e)
+        log_error(COMPONENT, f"not applied: {e}", paths)
+        return
+    try:
         if horizon is not None:
             # Also archives boxmunge.log's active file if it is from an earlier day.
             log_operation(COMPONENT, f"applying {SETTING} {outcome.max_age}", paths)
-        outcome.sources = plan_all(paths, layout, host, horizon)
+        outcome.sources = plan_all(paths, layout, host, horizon, holds)
         limits = Limits(only, previous if unattended() else {})
         for result in outcome.sources:
             try:

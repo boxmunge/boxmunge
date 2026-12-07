@@ -2960,6 +2960,7 @@ unless `health` also ran past its budget before the upgrade.
 | `backup-freshness` | a deployed project with a backup configured has no snapshot yet or none within 26 hours, its last scheduled backup failed, it has snapshots dated ahead of the clock (they stop pruning); with `backup_remote` set, no sync has copied its snapshots yet or one has waited over 26 hours for its copy, or the all-projects sync is failing; a backup record cannot be read, or `state/backup/` looks unwritable | the detail names the project and the cause; fix it, then `backup <project>` or `backup-sync`. See [When a backup fails or goes stale](#when-a-backup-fails-or-goes-stale) |
 | `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is (warning only) | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | the supervisor user runs `sudo boxmunge-server retention-apply` and reads what it prints. See [Retention settings](#retention-settings-in-boxmungeyml) |
+| `retention-holds` | a preservation hold is open (the detail names each id, box or project, and its age; never its reason), one has gone 90 days since it was started or last renewed (`NOT RENEWED IN 90 DAYS`; root's health timer also sends a Pushover alert, priority 0, at most once a day per hold), or the holds record cannot be read, so the log retention run prunes nothing (alerted the same way). Warning only; run as deploy, the check is skipped (the record is root's) | renew the hold if it is still needed (`sudo boxmunge-server hold renew <id>`) or end it (`sudo boxmunge-server hold end <id>`); for an unreadable record, `sudo boxmunge-server hold list` names the problem. See [Preservation holds](#preservation-holds) |
 | `platform-updates` | a security or break-fix release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
@@ -3293,6 +3294,109 @@ lock that keeps two runs apart, is kept. Log files already rotated are kept; not
 prunes them any more, so remove them yourself if you no longer want them. Rolling back to a release
 older than this one leaves the managed files in place, unmanaged: unset `logging.max_age` and run
 `sudo boxmunge-server retention-apply` first if you want them gone.
+
+### Preservation holds
+
+A preservation hold keeps chosen logs from boxmunge's age-based pruning while something is looked
+into: a complaint, an incident, a request to keep records. Holds are the operator's alone. Only
+root can start, list, renew or end one, as the supervisor user with
+`sudo boxmunge-server hold ...`; the deploy shell refuses the `hold` command. The record is
+`upgrade-root/holds.json`, root's alone (mode 0600 in a 0700 directory), so the deploy user can
+neither read nor change it: a hold's reason or project may concern a project's owner.
+
+```
+sudo boxmunge-server hold start <reason...> [--project <name>] [--sources <list>]
+sudo boxmunge-server hold list [--json]
+sudo boxmunge-server hold renew <id>
+sudo boxmunge-server hold end <id> [--yes]
+```
+
+The reason is plain text on one line, at most 300 characters; put no personal data in it. A hold
+is box-wide unless `--project` names a project (the name is checked like any project name; the
+project need not exist any more). `--sources` is a comma-separated list; without it a box hold
+keeps every source and a project hold keeps `containers`, `caddy` and `offsite`:
+
+| Source | What it keeps |
+|---|---|
+| `journal` | the systemd journal |
+| `crowdsec` | CrowdSec's database and its own log files |
+| `fail2ban` | fail2ban's log file |
+| `audit` | auditd's logs |
+| `boxlogs` | `boxmunge.log`'s daily archives |
+| `containers`, `caddy`, `offsite` | the projects' and Caddy's container logs, and off-site snapshots: **not enforced yet** (below) |
+
+The journal, CrowdSec, fail2ban, auditd and `boxmunge.log` are shared by every project, so a
+project hold that names one of them is refused: only a box hold keeps them.
+
+**What a hold does.** While it is open, for each source it keeps:
+
+- The log retention run (the daily timer, `upgrade --apply`, or `retention-apply` by hand)
+  removes none of its files and does not rotate it to prune it; `--purge-now` does not remove
+  them either. A dry run, a run and the purge preview list each such file as
+  `held: <file> (lines from <day> to <day>) kept by hold <id>`; the purge preview adds the
+  hold's reason.
+- journald: with `logging.max_age` set, boxmunge's drop-in is written without
+  `MaxRetentionSec`, so journald deletes nothing by age (`MaxFileSec=1day` stays), and journald
+  is restarted.
+- CrowdSec's database: CrowdSec cannot pause its flush while keeping the setting, and Debian's
+  `config.yaml` deletes alerts after 7 days on its own. So boxmunge's block in
+  `config.yaml.local` sets the flush `max_age` to `87600h` (3650 days) over it, and CrowdSec is
+  restarted, whether or not `logging.max_age` is set. With no flush `max_age` in `config.yaml`,
+  boxmunge's block is left out instead. A flush
+  `max_age` of your own in `config.yaml.local` is not overridden: the run reports it as a
+  problem, since CrowdSec then still deletes older alerts.
+- auditd: a change to `auditd.conf` that would keep fewer logs (a lower `num_logs`, or `ROTATE`
+  where another action was set) is not made while it is held; a change that keeps more is.
+
+`hold start` applies the journald, CrowdSec and auditd changes at once, under the retention
+run's lock, so no run is half-way through meanwhile; it removes and rotates nothing. If they
+cannot be applied, the hold is still recorded and the command exits 1 and says why. The daily
+run tries again (a change whose service failed on it, a week later, as above);
+`sudo boxmunge-server retention-apply` tries again at once.
+
+**What a hold does not do.**
+
+- Size and count caps still apply, because a full disk is worse: journald's size limits,
+  auditd's `num_logs` × `max_log_file`, logrotate's rotation of `fail2ban.log`, CrowdSec's
+  `max_items` and its own size rotation of its logs (with its own limits on the files it
+  rotates), and `boxmunge.log`'s 90 archives. So the oldest lines can still go. `hold start`
+  prints how much of the `boxmunge.log` and auditd caps is used, and warns at 80%; the others it
+  says are not measured.
+- `containers`, `caddy` and `offsite` are **not enforced yet**: nothing in boxmunge prunes them
+  by age today (their logs are bounded by size only, and `backup-sync` deletes nothing
+  off-site), and the log scrubber and off-site expiry that will consult holds arrive in a later
+  release. A bucket lifecycle rule (`backup_remote_lifecycle: external`) is the bucket's own and
+  no hold stops it. `hold start` says so for a hold that names them, and `hold list` marks them.
+- It does not copy anything anywhere: an export arrives in a later release.
+- It never ends by itself.
+
+**Renewing and ending.** `hold renew <id>` restarts the hold's 90-day clock. The `retention-holds`
+health check warns while any hold is open; once one has gone 90 days since it was started or last
+renewed it says `NOT RENEWED IN 90 DAYS`, and root's health timer sends a Pushover alert (normal
+priority) at most once a day per hold, naming the commands. `hold end <id>` shows the hold and
+asks `Proceed? [y/N]` (`--yes` answers it): pruning of its sources resumes at the next retention
+run (daily, or at once with `sudo boxmunge-server retention-apply`), which also puts back the
+journald, CrowdSec and auditd settings `logging.max_age` asks for; files past the limit are then
+deleted. Ended holds stay in the record with their end time and operator: `hold list` counts
+them and `hold list --json` lists them.
+
+**Audit.** Each start, renewal and end is recorded in `logs/audit.jsonl` (actions
+`retention.hold_start`, `retention.hold_renew`, `retention.hold_end`): first as `accepted`, then
+`succeeded` or `failed`. An entry holds the hold's id, whether it is box-wide or for a project,
+its sources, the operator (sudo's `SUDO_USER` and `SUDO_UID`, never an argument) and
+`details_sha256`, a SHA-256 of the reason and project name. The reason and project are not in
+the audit log in clear text because the deploy user can read that file; root's record holds them,
+and the digest ties the two together. If the audit log cannot be written, the command fails and
+the hold is not changed; if only the outcome cannot be recorded after the change was made, the
+command says the hold changed and exits 1.
+
+**A record that cannot be read.** If `upgrade-root/holds.json` cannot be read or is not exactly
+as boxmunge writes it, boxmunge never takes that for "no holds": the retention run refuses as a
+whole (it removes, rotates and reconfigures nothing) and exits 1, and a real run logs it;
+`retention-holds` warns and root's health timer alerts once a day; `hold list` names the problem,
+and `hold start`, `renew` and `end` refuse.
+Restore the file from a backup of `upgrade-root/`, or move it aside to start again (the audit log
+keeps each hold's history).
 
 ### A wrong setting in boxmunge.yml
 

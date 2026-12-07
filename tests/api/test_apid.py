@@ -267,6 +267,7 @@ def _imports_of_the_api(path: Path) -> list[str]:
 # Modules outside boxmunge.api that route through it, each added deliberately.
 API_FRONTENDS = frozenset({
     "commands/retention_apply_cmd.py",  # retention-apply --purge-now: recorded in the audit log
+    "holds/actions.py",  # hold start/renew/end: recorded in the audit log
     "commands/audit_cmd.py",  # _audit-seal / _audit-rotate: root seal and rotation of the audit log
     "health_checks/audit_log.py",  # the audit-log health check reads the seal's state
     "health_checks/jobs_runner.py",  # the jobs-runner health check reads the job queue

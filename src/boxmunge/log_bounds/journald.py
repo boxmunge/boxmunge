@@ -48,9 +48,18 @@ _ACTIVE = re.compile(r"[^@]+\.journal")
 MADE_DIR = "# boxmunge made this directory for this file; it goes with it when empty.\n"
 
 
-def render(horizon: Horizon | None, made_dir: bool = False) -> str | None:
+def render(horizon: Horizon | None, made_dir: bool = False,
+           held: bool = False) -> str | None:
+    """While a preservation hold keeps the journal, without MaxRetentionSec:
+    journald then deletes nothing by age (its size caps still apply)."""
     if horizon is None:
         return None
+    if held:
+        return (f"{MARK}\n" + (MADE_DIR if made_dir else "") +
+                f"# A preservation hold keeps the journal: no age bound while it is open\n"
+                f"# (`sudo boxmunge-server hold list`). journald's size caps are unchanged.\n"
+                f"[Journal]\n"
+                f"MaxFileSec=1day\n")
     return (f"{MARK}\n" + (MADE_DIR if made_dir else "") +
             f"# Age bounds; journald's size caps are unchanged. The daily run removes\n"
             f"# archived files whose last entry is past max_age minus one day.\n"
@@ -59,7 +68,7 @@ def render(horizon: Horizon | None, made_dir: bool = False) -> str | None:
             f"MaxFileSec=1day\n")
 
 
-def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
+def plan(layout: Layout, host, horizon: Horizon | None, held: bool = False) -> SourcePlan:
     out = SourcePlan(SOURCE)
     path = layout.journald_dropin
     current = files.read_config(path)
@@ -71,11 +80,11 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
                           f"(its settings into another drop-in), then run "
                           f"`sudo boxmunge-server retention-apply`")
     made_dir = (MADE_DIR in current) if current is not None else not path.parent.is_dir()
-    wanted = render(horizon, made_dir)
+    wanted = render(horizon, made_dir, held)
     if current != wanted or str(path) in layout.unconfirmed:
         service = f"restart {UNIT}" + (
             " (journald may then remove some of the files listed below itself, by its "
-            "MaxRetentionSec: they show as already gone)" if wanted else "")
+            "MaxRetentionSec: they show as already gone)" if wanted and not held else "")
         out.actions.append(Config(path, wanted, service,
                                   lambda: host.restart_checked(UNIT), make_parent=True,
                                   remove_parent=wanted is None and made_dir,

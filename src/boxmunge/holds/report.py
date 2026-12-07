@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the `hold` command prints: holds, and how near a held source is to
+a size or count cap (a hold never lifts one, so the oldest lines still go
+when the cap is reached).
+
+Measured: boxmunge.log's archives (90 by count, log_rotation) and auditd's
+rotated logs (num_logs, auditd.conf). The others are not measured here and
+say so: the journal (journald's size caps), CrowdSec's database (max_items)
+and logs (its own size rotation), fail2ban's log (logrotate).
+"""
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from typing import Any
+
+from boxmunge.holds.model import NOT_ENFORCED_NOTE, NOT_ENFORCED_YET, Hold, who_label
+from boxmunge.log_bounds import auditd, files
+from boxmunge.log_bounds.base import BoundsError, Layout
+from boxmunge.log_rotation import ARCHIVE_DAYS, _archives
+from boxmunge.paths import BoxPaths
+
+NEAR = 0.8          # a cap 80% used is near
+_NOT_MEASURED = {
+    "journal": "journald's size caps (10% of the file system, at most 4 GiB, by default)",
+    "crowdsec": ("CrowdSec's max_items count cap, and its own size rotation of its logs "
+                 "with its own limits on the files it rotates"),
+    "fail2ban": "logrotate's rotation of fail2ban's log",
+}
+
+
+def age_days(hold: Hold, now: datetime) -> int:
+    return max((now - hold.started_at).days, 0)
+
+
+def line(hold: Hold, now: datetime) -> str:
+    renew = ("OVERDUE: renew or end it" if hold.overdue(now)
+             else f"renew by {hold.renew_by():%Y-%m-%d}")
+    return (f"{hold.id}  {hold.scope}  since {hold.started_at:%Y-%m-%d} "
+            f"({age_days(hold, now)} d)  {renew}  keeps {', '.join(hold.sources)}  "
+            f"by {who_label(hold.who)}")
+
+
+def unenforced(hold: Hold) -> list[str]:
+    return sorted(NOT_ENFORCED_YET & set(hold.sources))
+
+
+def print_holds(holds: tuple[Hold, ...], now: datetime) -> None:
+    open_ = [h for h in holds if h.open]
+    if not open_:
+        print("No preservation hold is open.")
+    else:
+        print(f"Open preservation holds ({len(open_)}):")
+        for hold in open_:
+            print(f"  {line(hold, now)}")
+            print(f"    reason: {hold.reason}")
+            if unenforced(hold):
+                print(f"    {', '.join(unenforced(hold))}: {NOT_ENFORCED_NOTE}")
+    ended = len(holds) - len(open_)
+    if ended:
+        print(f"Ended holds: {ended} (`sudo boxmunge-server hold list --json` lists them).")
+
+
+def as_json(holds: tuple[Hold, ...], now: datetime) -> dict[str, Any]:
+    return {"holds": [{**h.to_doc(), "open": h.open, "renew_by": h.renew_by().isoformat(),
+                       "overdue": h.overdue(now), "not_enforced_yet": unenforced(h)}
+                      for h in holds],
+            "not_enforced_yet_note": NOT_ENFORCED_NOTE}
+
+
+def cap_lines(paths: BoxPaths, sources: tuple[str, ...],
+              layout: Layout | None = None) -> list[str]:
+    """For each held box source, how much of its size or count cap is used."""
+    layout = layout or Layout.box()
+    out = []
+    for source in sources:
+        if source == "boxlogs":
+            out.append(_boxlogs(paths))
+        elif source == "audit":
+            out.append(_audit(layout))
+        elif source in _NOT_MEASURED:
+            out.append(f"{source}: not measured; {_NOT_MEASURED[source]} still apply")
+    return out
+
+
+def _verdict(source: str, used: int, cap: int, what: str) -> str:
+    near = used >= NEAR * cap
+    head = "WARNING: " if near else ""
+    tail = (": near the cap, so the oldest will still be removed by count soon; copy them "
+            "now if they matter" if near else "")
+    return f"{head}{source}: {used} of {cap} {what}{tail}"
+
+
+def _boxlogs(paths: BoxPaths) -> str:
+    try:
+        used = len(_archives(paths.log_file))
+    except OSError as e:
+        return f"boxlogs: not measured ({e})"
+    return _verdict("boxlogs", used, ARCHIVE_DAYS, "daily archives of boxmunge.log")
+
+
+def _audit(layout: Layout) -> str:
+    try:
+        text = files.read_config(layout.auditd_conf)
+        if text is None:
+            return "audit: auditd is not installed"
+        active = layout.at(auditd.log_file(text))
+        num_logs = int(auditd.num_logs(text))
+        fd = files.open_dir(active.parent)
+        if fd is None:
+            return f"audit: not measured ({active.parent} does not exist)"
+        try:
+            used = sum(1 for name in files.entries(fd)
+                       if name.startswith(active.name + ".")
+                       and name[len(active.name) + 1:].isdigit())
+        finally:
+            os.close(fd)
+    except (BoundsError, OSError, ValueError) as e:
+        return f"audit: not measured ({e})"
+    return _verdict("audit", used, max(num_logs - 1, 1),
+                    "rotated audit logs that auditd keeps (num_logs)")

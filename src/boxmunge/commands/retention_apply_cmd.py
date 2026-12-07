@@ -15,6 +15,7 @@ import sys
 from boxmunge.commands.confirm import confirm
 from boxmunge.fs_walk import running_as_root
 from boxmunge.log_bounds.apply import SETTING, Outcome, run
+from boxmunge.log_bounds.holding import describe_held
 from boxmunge.log_bounds.plan import describe, describe_kept
 from boxmunge.paths import BoxPaths
 
@@ -36,14 +37,16 @@ def _head(outcome: Outcome, acted: bool, preview: bool = False) -> str:
            f"{days} day(s) go"
 
 
-def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False) -> None:
+def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False,
+                  reasons: dict[str, str] | None = None) -> None:
     """What a dry run would do, or what a run did, per source, and the files
-    kept past the limit."""
+    kept past the limit or by a preservation hold (with `reasons`, each
+    hold's reason: only for the operator's terminal, never the timer's)."""
     if outcome.refused is not None:
         print(f"{indent}ERROR: {SETTING} not applied: {outcome.refused}", file=sys.stderr)
         return
     acted = outcome.planned if outcome.dry_run else outcome.changed
-    kept = any(r.plan.kept for r in outcome.sources)
+    kept = any(r.plan.kept or r.plan.held for r in outcome.sources)
     if not acted and not kept and not outcome.problems:
         state = "unset" if outcome.max_age is None else f"{outcome.max_age}, already applied"
         print(f"{indent}{SETTING} {state}: nothing to do.")
@@ -55,7 +58,8 @@ def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False) 
     for result in outcome.sources:
         lines = ([describe(a, outcome.cutoff, done=False) for a in result.plan.actions]
                  if outcome.dry_run else result.done)
-        if not (lines or result.plan.notes or result.plan.kept or result.problems):
+        if not (lines or result.plan.notes or result.plan.kept or result.plan.held
+                or result.problems):
             continue
         print(f"{indent}  {result.plan.source}:")
         for line in lines:
@@ -70,10 +74,22 @@ def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False) 
                   + ", ".join(f"{n} {what}" for n, what in counts) + ")")
         for kept_file in result.plan.kept:
             print(f"{indent}    {describe_kept(kept_file)}")
+        for held in result.plan.held:
+            print(f"{indent}    {describe_held(held, reasons)}")
         for note in result.plan.notes:
             print(f"{indent}    {note}")
         for problem in result.problems:
             print(f"{indent}    ERROR: {problem}", file=sys.stderr)
+
+
+def _reasons(paths: BoxPaths) -> dict[str, str]:
+    """Each open hold's reason, for the purge preview (a record that cannot
+    be read refuses the run itself, which says why)."""
+    from boxmunge.holds.api import HoldSet, HoldStateError
+    try:
+        return {h.id: h.reason for h in HoldSet.load(paths).holds}
+    except (HoldStateError, OSError):
+        return {}
 
 
 def _purge(paths: BoxPaths, yes: bool) -> int:
@@ -81,13 +97,17 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
     from boxmunge.api.audit import AuditError, AuditLog, audit_record
     from boxmunge.api.principal import SUPERVISOR_VIA, Principal
     preview = run(paths, dry_run=True, purge=True)
-    print_outcome(preview, preview=True)
+    print_outcome(preview, preview=True, reasons=_reasons(paths))
     if preview.refused is not None:
         return 1
     files = preview.planned_removals
     if not files:
-        print("Nothing to purge: no file holds a line past the limit. (Any other change "
-              "listed is the daily run's: sudo boxmunge-server retention-apply.)")
+        held = any(r.plan.held for r in preview.sources)
+        print(("Nothing to purge: every file holding a line past the limit is kept by a "
+               "preservation hold (listed above as held)." if held else
+               "Nothing to purge: no file holds a line past the limit.")
+              + " (Any other change listed is the daily run's: sudo boxmunge-server "
+                "retention-apply.)")
         return 0 if preview.ok else 1
     print("\nThe files listed above are deleted whole, with every line in them, and cannot "
           "be brought back.")
