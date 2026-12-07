@@ -150,7 +150,7 @@ def test_a_changed_age_rewrites_and_restarts_once(paths, layout, host, root) -> 
     ('"db_config":\n  use_wal: true\n', "key is quoted"),
     ("db_config:\r\n  use_wal: true\r\n", "CR (Windows or old Mac) line endings"),
     ("\ufeffdb_config:\n  use_wal: true\n", "byte-order mark"),
-    ("db_config:\n  flush:\n    max_items: 1\n  flush:\n    max_items: 2\n", "given twice"),
+    ("db_config:\n  flush:\n    max_items: 1\n  flush:\n    max_items: 2\n", "given twice (line 4)"),
     ("api: [unclosed\n", "is not valid YAML"),
     ("- a list\n", "is not a YAML mapping"),
 ])
