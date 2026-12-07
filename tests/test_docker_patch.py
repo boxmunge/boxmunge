@@ -127,8 +127,25 @@ def test_manual_mode_failure_from_now_promises_no_retry(paths: BoxPaths, box: Bo
     box.stopped = {}
     box.remapped_after = {1: False}
     assert docker_patch.run_now(paths) == 1
-    assert "Docker patching is manual" in box.alerts[-1][1]
+    assert "To try again run" in box.alerts[-1][1]
     assert "tries the patch again" not in box.alerts[-1][1]
+
+
+def test_unreadable_config_still_alerts_without_promising_a_retry(
+        paths: BoxPaths, box: Box, monkeypatch) -> None:
+    monkeypatch.setattr(docker_patch, "held", lambda paths, name: name == "shop")
+    box.stopped = {"shop": ["shop-web-1"]}
+    paths.config_file.write_text("hostname: [unclosed")
+    assert docker_patch.run_now(paths) == 1
+    box.stopped = {}
+    box.remapped_after = {1: False}
+    assert docker_patch.run_now(paths) == 1
+    sent = [a for a in box.alerts if a[0].startswith("Docker patch")]
+    assert [t for t, _, _ in sent] == ["Docker patch failed", "Docker patch rolled back"]
+    for _, body, _ in sent:
+        assert "boxmunge.yml could not be read" in body
+        assert "tries again" not in body and "tries the patch again" not in body
+        assert "docker-patch --now" in body
 
 
 def test_in_the_window_it_patches_within_each_major_and_restarts_projects(

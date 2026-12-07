@@ -11,7 +11,7 @@ from boxmunge import docker_patch_record as rec
 from boxmunge import docker_patch_steps as steps
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.commands.upgrade_steps import Restart, _project_dirs, _restart_locked
-from boxmunge.config import load_config
+from boxmunge.config import ConfigError, load_config
 from boxmunge.engine_version import engine_version_problem
 from boxmunge.host_patching import docker_patching
 from boxmunge.lifecycle import is_blocked
@@ -74,31 +74,39 @@ _STATUS = "sudo boxmunge-server docker-patch --status"
 _NOW = "sudo boxmunge-server docker-patch --now"
 
 
-def _in_window_mode(paths: BoxPaths) -> bool:
+def _window_mode(paths: BoxPaths) -> tuple[bool | None, str]:
     """Whether the timer patches Docker in the window (host_patching.docker),
-    so that a later window can run again; in manual mode only --now does."""
-    return not docker_patching(load_config(paths, reads=("host_patching",))).manual
+    so that a later window can run again; in manual mode only --now does.
+    None, with a sentence saying why, when boxmunge.yml cannot be read: the
+    alert must still go out, with no retry promised."""
+    try:
+        return not docker_patching(load_config(paths, reads=("host_patching",))).manual, ""
+    except (ConfigError, ValueError) as e:
+        return None, f" boxmunge.yml could not be read ({str(e)[:200]}), so it is not known " \
+                     f"whether boxmunge will try again."
 
 
 def _next_step(paths: BoxPaths, kind: str) -> str:
-    window = _in_window_mode(paths)
+    window, unread = _window_mode(paths)
     if kind == "untouched":
         return ("This run did not change any Docker package. Fix the cause above, then "
                 + ("boxmunge tries again in the next maintenance window; or run it now: "
-                   if window else "run it: ") + _NOW + ". See the state with: " + _STATUS)
+                   if window else "run it: ") + _NOW + ". See the state with: " + _STATUS
+                + unread)
     if kind == "changed":
         return ("This run changed Docker packages and could not confirm that everything runs "
                 "well on them. boxmunge does not undo this by itself"
                 + ("; the next window patches again only if a newer version is available or "
                    "the packages were rolled back" if window else "")
                 + ". Check the projects with: boxmunge status. See the Docker state with: "
-                + _STATUS + ". If the message above gives a command, it is the way back.")
+                + _STATUS + ". If the message above gives a command, it is the way back."
+                + unread)
     return ("Docker is back on its previous packages, and the projects were restarted and "
             "checked running again. "
             + ("boxmunge tries the patch again in the next maintenance window; see what is "
                "pending with: " if window else
-               "Docker patching is manual, so to try again run: " + _NOW + ". See what is "
-               "pending with: ") + _STATUS)
+               "To try again run: " + _NOW + ". See what is pending with: ") + _STATUS
+            + unread)
 
 
 def failed(paths: BoxPaths, night: str, detail: str,
