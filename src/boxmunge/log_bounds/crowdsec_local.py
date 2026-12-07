@@ -47,6 +47,10 @@ class _StrictLoader(yaml.SafeLoader):
     """SafeLoader that refuses a key given twice in one mapping."""
 
 
+class _RepeatedKey(Exception):
+    pass
+
+
 def _mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict:
     seen: set = set()
     for key_node, _ in node.value:       # the mapping's own keys: merge keys (<<) are not
@@ -54,9 +58,8 @@ def _mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict:
             continue
         key = loader.construct_object(key_node, deep=True)
         if key in seen:
-            raise yaml.constructor.ConstructorError(
-                None, None, f"the key {key!r} is given twice, which CrowdSec refuses",
-                key_node.start_mark)
+            raise _RepeatedKey(f"the key {key!r} is given twice (line "
+                               f"{key_node.start_mark.line + 1}), which CrowdSec refuses")
         seen.add(key)
     loader.flatten_mapping(node)
     return loader.construct_mapping(node, deep=True)
@@ -71,6 +74,8 @@ def load(text: str, path) -> dict[str, Any]:
     _plain(text, path)
     try:
         doc = yaml.load(text, Loader=_StrictLoader) if text.strip() else None  # noqa: S506
+    except _RepeatedKey as e:
+        raise BoundsError(f"{path}: {e}; boxmunge will not edit it") from e
     except yaml.YAMLError as e:
         raise BoundsError(f"{path} is not valid YAML: {e}; boxmunge will not edit it") from e
     if doc is None:

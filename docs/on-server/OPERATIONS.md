@@ -375,7 +375,7 @@ future (a clock that was or is wrong) is re-dated to the run that finds it, with
 so no wait is longer than that. Two installer runs at once do not both call: the second skips the
 step. While a record exists, or the step did not run to the end, the installer does not record its fingerprint, so the next upgrade runs `install.sh`, and the hub step,
 again; re-running the installer by hand (`sudo bash boxmunge-install.sh`) after the recorded time
-retries too. A successful attempt removes the record. Retrying sooner gains nothing: the run
+retries too. A successful attempt removes the record. If the record cannot be written (a full or read-only disk, say), the next upgrade calls CrowdSec's servers again, once per run, until it can be. Retrying sooner gains nothing: the run
 before the recorded time skips the step, and calling while refused may make the block last longer.
 A registration still pending is dropped when `online_api_credentials.yaml` no longer holds
 boxmunge's placeholder (checked again right before `cscli capi register`), so credentials or an
