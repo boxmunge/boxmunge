@@ -11,7 +11,8 @@ namespace NAMESPACE. What is signed is the statement, canonical JSON:
                is reserved for host backups, which do not exist yet)
     name       the snapshot's file name
     sha256     of the ciphertext, and its size in bytes
-    box        the box's random ULID; nothing else identifies the box
+    box        the box ID: 128 random bits, no timestamp; nothing else
+               identifies the box
     created    when it was taken (the signer's clock; for a snapshot adopted
                at an upgrade, the time in its name)
     adopted    whether it was signed at an upgrade rather than when taken
@@ -36,6 +37,7 @@ import binascii
 import hashlib
 import json
 import re
+import secrets
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -54,7 +56,10 @@ HOST_SCOPE = "host"
 NEWER_RELEASE = "a newer boxmunge release reads it; upgrade this box first"
 ED25519 = b"ssh-ed25519"
 
-ULID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+# 128 random bits in Crockford base32 (26 characters, as a ULID is written,
+# but with no time in it).
+BOX_ID = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
+_CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -141,6 +146,12 @@ def _refuse_version(v: Any, what: str) -> None:
                                               f"reads version {FORMAT_VERSION}: {NEWER_RELEASE}")
 
 
+def new_box_id() -> str:
+    """A new box ID: 16 random bytes, nothing else (no time, no host)."""
+    n = int.from_bytes(secrets.token_bytes(16), "big")
+    return "".join(_CROCKFORD[(n >> (5 * i)) & 31] for i in reversed(range(26)))
+
+
 def time_limit(size: int) -> float:
     """Seconds the signer may spend hashing `size` bytes: 60 s and 30 s per
     GiB. Its client waits longer (signer_client)."""
@@ -188,7 +199,7 @@ def parse_statement(text: str) -> Statement:
     checks = {
         "scope": _scope_ok(doc["scope"]), "name": form("name", _NAME),
         "sha256": form("sha256", _SHA256), "size": type(doc["size"]) is int and doc["size"] >= 0,
-        "box": form("box", ULID), "created": form("created", UTC_TIME),
+        "box": form("box", BOX_ID), "created": form("created", UTC_TIME),
         "adopted": type(doc["adopted"]) is bool, "signed_at": form("signed_at", UTC_TIME),
     }
     wrong = sorted(k for k, ok in checks.items() if not ok)

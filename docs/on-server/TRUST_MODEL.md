@@ -488,24 +488,29 @@ project user. Root reads it only through descriptors: the directory is opened wi
 a link and must be root's, mode 0700; the key is opened beneath it without following a link and
 must be a plain root-owned file with one link and no group or other bits. Root checks it is an
 unencrypted OpenSSH Ed25519 key that names the key in `config/backup-signing.pub` (root:deploy
-0640). That public record also holds the box's random ULID. Nothing else identifies the box: no
+0640). That public record also holds the box ID: 128 random bits, with no time in it. Nothing
+else identifies the box: no
 hostname, no label. The installer makes the key on a box without one, and
 `backup-key rotate` (root) replaces it. Nothing makes a key from input or falls back to another
 key.
 
 **The wrapper** works like `bin/boxmunge-shell`. It runs root's `env-active` link directly and
 never reads the deploy-writable `upgrade-state/active-slot`. It starts from `/` with stdin
-closed. Through `env -i` it passes on nothing of its caller's environment except `SUDO_UID`,
+closed. Through `/usr/bin/env -i` it passes on nothing of its caller's environment except `SUDO_UID`,
 and it runs Python isolated (`python -I -m boxmunge.backup_sign_entry`), so no `PYTHON*`
 variable and no working directory reaches the import path. deploy reaches it with
 `sudo -n ... check` or `sudo -n ... sign <project> <temp> <final>`, under the same `Defaults`
 line as the shim's verbs. Root callers (a pre-deploy snapshot under `sudo boxmunge prod-deploy`,
 container-update, the upgrade's apply) run it directly and drop every `SUDO_*` variable first.
-Without that, the supervisor's `SUDO_UID` would be taken for the caller.
+Without that, the supervisor's `SUDO_UID` would be logged as the caller.
 
-**What it checks.** The signer accepts a caller with no `SUDO_UID` (root), or with a `SUDO_UID`
-that is all digits and names root or the platform owner (deploy, the owner of `projects/`).
-Anyone else is refused. It trusts nothing from the caller but three names, and checks each:
+**What it checks.** The signer runs only as root. It takes a caller with no `SUDO_UID` for
+root, and refuses a `SUDO_UID` that is not all digits. It accepts any all-digit `SUDO_UID`:
+deploy reaches the signer only through its exact sudoers entries, and any other account that can
+run it through sudo (the supervisor) can be root anyway. The log line names the `SUDO_UID`. Its
+arguments must be plain ASCII names: one that starts with `-`, or with `.` (other than the
+temporary file's own form), is refused before anything else is looked at. It trusts nothing from
+the caller but three names, and checks each:
 - the project name must be valid;
 - the temporary file's name must be `.encrypt-<12 hex>.tmp`, the form backup's encryption makes;
 - the final name must parse as a snapshot of that project and must not exist yet.
@@ -524,8 +529,9 @@ It signs a statement of:
 
 It checks its own signature against the public record before it prints anything. It prints the
 signature file (at most 4 KiB) and writes nothing except its log line. The caller writes the
-signature file. The signer never reads stdin and takes no lock. Each refusal is one line naming
-the reason, and the exit code says which kind of refusal it was.
+signature file. The signer never reads stdin and takes no lock. Each refusal is exactly one line
+on stderr naming the reason (a success writes nothing there), and the exit code says which kind
+of refusal it was.
 
 **What a compromised deploy can and cannot do.** A signature means "this box made or accepted
 this backup". It does not mean "nobody tampered with the content before it was signed".

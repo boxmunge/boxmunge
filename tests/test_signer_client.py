@@ -62,7 +62,7 @@ def test_root_env_drops_every_sudo_variable() -> None:
 
 def test_root_reached_by_a_supervisors_sudo_signs_as_root(box, calls, monkeypatch) -> None:
     """`sudo boxmunge prod-deploy` leaves the supervisor's SUDO_UID in root's
-    environment; passed on, the signer would refuse the pre-deploy snapshot."""
+    environment; passed on, the signer would log the supervisor as the caller."""
     monkeypatch.setattr(signer_client, "running_as_root", lambda: True)
     monkeypatch.setenv("SUDO_UID", str(ME + 1))
     monkeypatch.setenv("SUDO_USER", "supervisor")
@@ -71,6 +71,7 @@ def test_root_reached_by_a_supervisors_sudo_signs_as_root(box, calls, monkeypatc
     argv, env = calls[0]
     assert argv == [str(box.backup_sign_wrapper), "sign", P, TEMP, FINAL]
     assert env is not None and not any(k.startswith("SUDO_") for k in env)
+    assert "for root (uid 0)" in box.log_file.read_text()
 
 
 def test_deploy_goes_through_sudo_without_a_prompt(box, calls, monkeypatch) -> None:

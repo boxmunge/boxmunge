@@ -4,12 +4,12 @@
     config/signing/                     root:root 0700, never in a container
     config/signing/backup-signing.key   root:root 0600, Ed25519, OpenSSH format
     config/backup-signing.pub           root:deploy 0640, the public record:
-        {"v": 1, "box": <ULID>, "public_key": <key text>, "created": <UTC>,
+        {"v": 1, "box": <box ID>, "public_key": <key text>, "created": <UTC>,
          "retired": [{"key", "retired_at", "distrusted"}, ...]}
 
 Only root writes either, and only from the private key (ensure, rotate);
 nothing here takes a key, a box ID or a label from input. The box ID is a
-random ULID, kept across rotations; nothing else identifies the box. Keys
+random ID (no time in it), kept across rotations; nothing else identifies the box. Keys
 are made by ssh-keygen (ssh_signing), under a temporary name in the 0700
 directory, then renamed into place.
 
@@ -22,11 +22,12 @@ and the fix; there is no fallback key and no key made on the fly.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import stat
-from collections.abc import Sequence
-from contextlib import suppress
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,7 +35,7 @@ from typing import Any
 
 from boxmunge import ssh_signing
 from boxmunge.backup_signing import (
-    FORMAT_VERSION, NEWER_RELEASE, ULID, UTC_TIME, PublicKey, SignatureRefused,
+    BOX_ID, FORMAT_VERSION, NEWER_RELEASE, UTC_TIME, PublicKey, SignatureRefused, new_box_id,
     parse_key_text, public_from_ssh_blob,
 )
 from boxmunge.backup_signing_config import BLOCK, signing_settings
@@ -44,11 +45,11 @@ from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.fs_tree import lstat_beneath, mkdir_nofollow
 from boxmunge.fs_walk import open_dir_beneath, open_dir_path
 from boxmunge.paths import BoxPaths
-from boxmunge.ulid import generate_ulid
 
 KEY_LIMIT = 4096
 RECORD_LIMIT = 64 * 1024
 ROTATE = "sudo boxmunge-server backup-key rotate"
+LOCK_NAME = ".key.lock"
 
 
 class SigningKeyProblem(Exception):
@@ -149,9 +150,9 @@ def load_private_key(paths: BoxPaths) -> PublicKey:
     data = _read_limited(fd, KEY_LIMIT, path)
     try:
         return public_from_ssh_blob(ssh_signing.private_key_public_blob(data))
-    except (ValueError, SignatureRefused) as e:
+    except (ValueError, SignatureRefused):   # never the error's text: it may quote the file
         raise SigningKeyProblem(f"the signing key {path} is not an unencrypted OpenSSH Ed25519 "
-                                f"key ({e})", f"remove it, then: {ROTATE}") from None
+                                f"key", f"remove it, then: {ROTATE}") from None
 
 
 def _record_from(doc: Any, path: Path) -> PublicRecord:
@@ -165,8 +166,8 @@ def _record_from(doc: Any, path: Path) -> PublicRecord:
         raise SigningKeyProblem(f"{path} has an unknown format version", NEWER_RELEASE)
     if set(doc) != {"v", "box", "public_key", "created", "retired"}:
         raise bad("does not hold exactly v, box, public_key, created and retired")
-    if not isinstance(doc["box"], str) or not ULID.fullmatch(doc["box"]):
-        raise bad("has a box ID that is not a ULID")
+    if not isinstance(doc["box"], str) or not BOX_ID.fullmatch(doc["box"]):
+        raise bad("has a box ID that is not 26 base32 characters")
     if not isinstance(doc["created"], str) or not UTC_TIME.fullmatch(doc["created"]):
         raise bad("has a created time that is not UTC to the second")
     retired = doc["retired"]
@@ -275,13 +276,31 @@ def _write_record(paths: BoxPaths, record: PublicRecord) -> None:
                        owner=(os.geteuid(), group))
 
 
-def _ready_dir(paths: BoxPaths) -> tuple[bool, bool]:
-    """Make config/signing/ (0700) if absent; (key present, record present).
-    Anything at the key's name, a link included, counts as present."""
+@contextmanager
+def _key_lock(paths: BoxPaths) -> Iterator[None]:
+    """Make config/signing/ (0700) if absent and hold its lock: two installs
+    (or an install and a rotate) at once must not pair one run's record
+    with the other's key. The lock file is in the checked root-only
+    directory, so nobody else can swap it."""
     try:
         mkdir_nofollow(paths.signing_dir, 0o700)
     except FileExistsError:
         pass
+    dir_fd = _open_signing_dir(paths)
+    try:
+        fd = open_regular_nofollow(Path(LOCK_NAME), os.O_CREAT | os.O_RDWR, 0o600, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _present(paths: BoxPaths) -> tuple[bool, bool]:
+    """(key present, record present). Anything at the key's name, a link
+    included, counts as present."""
     dir_fd = _open_signing_dir(paths)
     try:
         key_there = lstat_beneath(dir_fd, paths.backup_signing_key.name) is not None
@@ -299,10 +318,15 @@ def ensure(paths: BoxPaths) -> EnsureResult:
     """Make the key and record when neither exists (a new box ID); accept
     both when they match; refuse anything else, touching nothing.
     Raises SigningKeyProblem."""
-    key_there, record_there = _ready_dir(paths)
+    with _key_lock(paths):
+        return _ensure(paths)
+
+
+def _ensure(paths: BoxPaths) -> EnsureResult:
+    key_there, record_there = _present(paths)
     if not key_there and not record_there:
         key = _new_key(paths)
-        record = PublicRecord(box=generate_ulid(), public_key=key.text, created=utc_text(),
+        record = PublicRecord(box=new_box_id(), public_key=key.text, created=utc_text(),
                               retired=())
         _write_record(paths, record)
         return EnsureResult(created=True, record=record)
@@ -319,7 +343,11 @@ def rotate(paths: BoxPaths, *, distrust_old: bool) -> PublicRecord:
     """A new key under the same box ID (a new one when there is no record).
     The record's key is retired: still trusted at restore, unless
     `distrust_old`. Earlier retired keys keep their standing."""
-    _ready_dir(paths)
+    with _key_lock(paths):
+        return _rotate(paths, distrust_old)
+
+
+def _rotate(paths: BoxPaths, distrust_old: bool) -> PublicRecord:
     try:
         old: PublicRecord | None = read_record(paths)
     except FileNotFoundError:
@@ -328,7 +356,7 @@ def rotate(paths: BoxPaths, *, distrust_old: bool) -> PublicRecord:
     now = utc_text()
     retired = () if old is None else old.retired + (
         RetiredKey(old.public_key, now, distrust_old),)
-    record = PublicRecord(box=old.box if old else generate_ulid(), public_key=key.text,
+    record = PublicRecord(box=old.box if old else new_box_id(), public_key=key.text,
                           created=now, retired=retired)
     _write_record(paths, record)
     return record

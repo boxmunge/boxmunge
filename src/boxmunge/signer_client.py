@@ -6,8 +6,9 @@ runs `sudo -n <wrapper> ...`, which its sudo rule permits; a refusal by sudo
 itself names the fix (upgrade_shim.sudo_refusal). Root runs the wrapper
 directly, with every SUDO_* variable dropped from the environment it passes
 (root_env): root reached through `sudo boxmunge prod-deploy` still carries
-the supervisor's SUDO_UID, which the signer would otherwise take for the
-caller and refuse. This module is the one place that environment is built.
+the supervisor's SUDO_UID, which the signer would otherwise log as the
+caller (and refuse, were it not all digits). This module is the one place
+that environment is built.
 
 The signer only prints; the caller publishes the sidecar it returns.
 """

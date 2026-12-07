@@ -44,7 +44,7 @@ def test_the_wrapper_runs_the_entry_isolated_on_env_active(tmp_path) -> None:
     text = wrapper.read_text()
     assert stat.S_IMODE(wrapper.stat().st_mode) == 0o755
     assert text.startswith("#!/bin/sh\n")
-    for needed in ("cd / || exit 70", "exec env -i ", "LC_ALL=C", "PYTHONSAFEPATH=1",
+    for needed in ("cd / || exit 70", "exec /usr/bin/env -i ", "LC_ALL=C", "PYTHONSAFEPATH=1",
                    f"{LIVE_PYTHON} -I -m boxmunge.backup_sign_entry", "</dev/null"):
         assert needed in text, needed
     assert "active-slot" not in text and "upgrade-state" not in text

@@ -55,12 +55,13 @@ def _sign(box, capsysbinary, *, project=P, temp=TEMP, final=FINAL, env=None):
 def _refused(result, code, reason):
     rc, out, err = result
     assert rc == code, err
-    assert out == b"" and f"boxmunge-backup-sign: {reason}: " in err
+    assert out == b"" and err.startswith(f"boxmunge-backup-sign: {reason}: ")
+    assert err.count("\n") == 1, f"stderr carries one line per refusal: {err!r}"
 
 
 def test_signs_a_temp_with_scope_from_its_directory(box, capsysbinary) -> None:
     rc, out, err = _sign(box, capsysbinary)
-    assert rc == SignerExit.OK, err
+    assert (rc, err) == (SignerExit.OK, "")   # nothing on stderr on success
     assert len(out) <= 4096
     stmt = verify(parse_sidecar(out), trusted_keys(box, []))
     assert (stmt.scope, stmt.name, stmt.size) == (f"project:{P}", FINAL, len(DATA))
@@ -92,9 +93,14 @@ def test_a_project_named_host_still_gets_a_project_scope(box, capsysbinary) -> N
 
 # --- who may ask -------------------------------------------------------------
 
-def test_a_supervisor_through_sudo_is_refused(box, capsysbinary) -> None:
-    _refused(_sign(box, capsysbinary, env={"SUDO_UID": str(ME + 1)}),
-             SignerExit.CALLER_REFUSED, "caller-refused")
+def test_a_supervisor_through_sudo_may_sign_and_is_logged(box, capsysbinary) -> None:
+    """Anyone who can sudo to the signer can be root; deploy only reaches it
+    through its exact sudoers entries."""
+    rc, out, err = _sign(box, capsysbinary, env={"SUDO_UID": str(ME + 1)})
+    assert (rc, err) == (SignerExit.OK, "") and parse_sidecar(out)
+    assert f"for sudo (uid {ME + 1})" in box.log_file.read_text()
+    rc, out, err = _run(box, capsysbinary, ["check"], env={"SUDO_UID": str(ME + 1)})
+    assert (rc, err) == (SignerExit.OK, "")
 
 
 @pytest.mark.parametrize("value", ["", "abc", "1000 0", "-1", "１０００", "0x0"])
@@ -112,23 +118,34 @@ def test_sudo_uid_zero_is_root(box, capsysbinary) -> None:
     assert entry.caller({"SUDO_UID": "0"}, 0, ME).kind == "root"
     assert entry.caller({}, 0, ME).kind == "root"
     assert entry.caller({"SUDO_UID": str(ME)}, 0, ME).kind == "deploy"
+    assert entry.caller({"SUDO_UID": "1001"}, 0, ME) == entry.Caller("sudo", 1001)
 
 
 # --- arguments ----------------------------------------------------------------
 
 @pytest.mark.parametrize("argv", [
-    [], ["sign"], ["check", "extra"], ["sign", P, TEMP], ["sign", P, TEMP, FINAL, "x"],
-    ["adopt", P, FINAL], ["sign", P, TEMP, "myapp-é.tar.gz.age"], ["sign", P, "../x", FINAL],
-    ["sign", P, TEMP, "a/b"], ["--help"],
+    [], ["sign"], ["sign", "a", "b"], ["check", "extra"], ["sign", P, TEMP],
+    ["sign", P, TEMP, FINAL, "x"], ["adopt", P, FINAL], ["sign", P, TEMP, "myapp-é.tar.gz.age"],
+    ["sign", P, "../x", FINAL], ["sign", "p", "../x", "y"], ["sign", P, TEMP, "a/b"],
+    ["sign", "p", ".encrypt-000000000000.tmp", "name; id"], ["--help"], ["-h"],
+    ["sign", "-p", TEMP, FINAL], ["sign", P, "--", FINAL], ["sign", P, TEMP, "-" + FINAL],
+    ["sign", P, ".hidden", FINAL], ["sign", P, ".encrypt-0123.tmp", FINAL],
+    ["sign", P, ".dump-0123456789ab.tmp", FINAL], ["sign", P, TEMP, "." + FINAL], ["sign", P, TEMP, "a" * 256],
+    ["sign", "My/App", TEMP, FINAL], ["sign", P, ".encrypt-0123456789AB.tmp", FINAL],
 ])
-def test_bad_argv_is_a_usage_error(box, capsysbinary, argv) -> None:
-    _refused(_run(box, capsysbinary, argv), SignerExit.USAGE, "usage")
+def test_bad_argv_is_a_usage_error_with_no_side_effects(box, capsysbinary, argv) -> None:
+    before = box.log_file.read_text() if box.log_file.exists() else ""
+    rc, out, err = _run(box, capsysbinary, argv)
+    assert (rc, out) == (SignerExit.USAGE, b"") and err.count("\n") == 1, err
+    assert err.startswith("boxmunge-backup-sign: usage: ")
+    assert (box.log_file.read_text() if box.log_file.exists() else "") == before
+    assert sorted(p.name for p in box.project_backups(P).iterdir()) == [TEMP]
 
 
 @pytest.mark.parametrize("project,temp,final,reason", [
     ("MyApp", TEMP, FINAL, "bad-project"),
-    (P, ".encrypt-0123.tmp", FINAL, "bad-temp-name"),
-    (P, ".dump-0123456789ab.tmp", FINAL, "bad-temp-name"),
+    (P, "encrypt-0123456789ab.tmp", FINAL, "bad-temp-name"),
+    (P, FINAL, FINAL, "bad-temp-name"),
     (P, TEMP, "myapp-2026-12-01T020000-0a1b2c3d-nightly.tar.gz", "bad-final-name"),
     (P, TEMP, "myapp-2026-12-01T020000-0a1b2c3d-weird.tar.gz.age", "bad-final-name"),
     (P, TEMP, "other-2026-12-01T020000-0a1b2c3d-nightly.tar.gz.age", "bad-final-name"),

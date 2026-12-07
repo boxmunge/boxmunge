@@ -25,8 +25,10 @@ project's). The caller writes the sidecar.
 
 Who may ask: euid 0 always (the wrapper runs as root). No SUDO_UID means a
 root caller (root callers drop SUDO_* first: signer_client.root_env).
-Otherwise SUDO_UID must be all digits and be root or the platform owner
-(deploy); anyone else is refused. In v1 both may sign any project scope.
+Otherwise SUDO_UID must be all digits: deploy (the platform owner) reaches
+the signer only through its exact sudoers entries, and any other account
+that can sudo to it (the supervisor) can be root anyway. The log line names
+the SUDO_UID. In v1 every caller may sign any project scope.
 
 Every refusal is one stderr line, `boxmunge-backup-sign: <reason>: <what>`,
 and an exit code from SignerExit.
@@ -59,7 +61,7 @@ from boxmunge.config import ConfigError, load_config
 from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.fs_tree import lstat_beneath
 from boxmunge.fs_walk import descend, open_dir_path
-from boxmunge.log import log_operation, log_warning
+from boxmunge.log import log_file_only, log_operation, log_warning
 from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
 
 PROG = "boxmunge-backup-sign"
@@ -67,7 +69,9 @@ COMPONENT = "backup-sign"
 # `check` signs a probe in its own namespace: never a backup signature.
 CHECK_NAMESPACE = "boxmunge-backup-check-v1"
 TEMP_NAME = re.compile(r"\.encrypt-[0-9a-f]{12}\.tmp")
-_ARG = re.compile(r"[A-Za-z0-9._-]{1,255}")
+# A plain name: never option-like (a leading "-") or hidden (a leading "."),
+# except the temp name's own form.
+_ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}|\.encrypt-[0-9a-f]{12}\.tmp")
 _UID = re.compile(r"[0-9]{1,10}")
 CHUNK = 1024 * 1024
 
@@ -92,7 +96,7 @@ class Refused(Exception):
 
 @dataclass(frozen=True)
 class Caller:
-    kind: str   # "root" or "deploy"
+    kind: str   # "root", "deploy", or "sudo" (another account that can sudo)
     uid: int
 
 
@@ -110,11 +114,9 @@ def caller(env: Mapping[str, str], euid: int, owner_uid: int) -> Caller:
     uid = int(sudo_uid)
     if uid == 0:
         return Caller("root", 0)
-    if uid == owner_uid:
-        return Caller("deploy", uid)
-    raise Refused(SignerExit.CALLER_REFUSED, "caller-refused",
-                  f"uid {uid} may not ask for backup signatures (only root and the "
-                  f"platform owner, uid {owner_uid}, may)")
+    # deploy arrives only through its exact sudoers entries; any other account
+    # that can run this through sudo can be root anyway (the supervisor).
+    return Caller("deploy" if uid == owner_uid else "sudo", uid)
 
 
 def _check_args(argv: list[str]) -> None:
@@ -216,8 +218,9 @@ def _sign(paths: BoxPaths, names: list[str], projects_fd: int, max_size: int,
                      size=st.st_size, box=record.box, created=now, adopted=False, signed_at=now)
     text = canonical(stmt)
     sidecar = encode_sidecar(text, key, _signature(paths, key, text.encode("ascii"), NAMESPACE))
-    log_operation(COMPONENT, f"signed {final} for {who.kind}", paths, project=project,
-                  detail={"sha256": sha256, "size": st.st_size})
+    log_operation(COMPONENT, f"signed {final} for {who.kind} (uid {who.uid})", paths,
+                  project=project, detail={"sha256": sha256, "size": st.st_size,
+                                           "sudo_uid": who.uid})
     return sidecar
 
 
@@ -249,7 +252,13 @@ def _max_size(paths: BoxPaths) -> int:
 
 
 def run(argv: list[str], env: Mapping[str, str], paths: BoxPaths, euid: int) -> int:
-    """The signer, its inputs given. Output on stdout, refusals on stderr."""
+    """The signer, its inputs given. Output on stdout; on stderr exactly one
+    line for a refusal and nothing otherwise (the log gets the rest)."""
+    with log_file_only(paths):
+        return _run(argv, env, paths, euid)
+
+
+def _run(argv: list[str], env: Mapping[str, str], paths: BoxPaths, euid: int) -> int:
     try:
         _check_args(argv)
         try:
@@ -272,7 +281,8 @@ def run(argv: list[str], env: Mapping[str, str], paths: BoxPaths, euid: int) -> 
     except Refused as e:
         print(f"{PROG}: {e.reason}: {e}", file=sys.stderr)
         if e.code != SignerExit.USAGE:
-            log_warning(COMPONENT, f"refused ({e.reason}): {e}", paths)
+            log_warning(COMPONENT, f"refused ({e.reason}): {e}", paths,
+                        detail={"sudo_uid": env.get("SUDO_UID")})
         return e.code
     except OSError as e:
         print(f"{PROG}: io: {e}", file=sys.stderr)

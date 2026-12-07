@@ -31,7 +31,7 @@ cat > "${tmp}" <<'WRAPPER'
 #!/bin/sh
 # boxmunge's backup signer (boxmunge.backup_sign_entry), written by install.sh.
 cd / || exit 70
-exec env -i LC_ALL=C PYTHONSAFEPATH=1 PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+exec /usr/bin/env -i LC_ALL=C PYTHONSAFEPATH=1 PATH=/usr/sbin:/usr/bin:/sbin:/bin \
     ${SUDO_UID:+"SUDO_UID=$SUDO_UID"} \
     /opt/boxmunge/env-active/bin/python -I -m boxmunge.backup_sign_entry "$@" </dev/null
 WRAPPER

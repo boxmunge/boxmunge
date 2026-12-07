@@ -9,12 +9,13 @@ from __future__ import annotations
 import json
 import os
 import stat
+import threading
 
 import pytest
 
 from boxmunge import backup_signing_key as bk
 from boxmunge import ssh_signing
-from boxmunge.backup_signing import ULID, parse_key_text, public_from_ssh_blob
+from boxmunge.backup_signing import BOX_ID, parse_key_text, public_from_ssh_blob
 from boxmunge.config import ConfigError
 
 
@@ -43,10 +44,12 @@ def test_ensure_makes_the_key_and_record_with_their_modes(box) -> None:
     assert _mode(box.backup_signing_record) == 0o640
     record = json.loads(box.backup_signing_record.read_text())
     assert set(record) == {"v", "box", "public_key", "created", "retired"}   # no label, no host
-    assert ULID.fullmatch(record["box"]) and record["retired"] == []
+    assert BOX_ID.fullmatch(record["box"]) and record["retired"] == []
     key, rec = bk.load_signer(box)
     assert key.text == rec.public_key == record["public_key"]
-    assert sorted(p.name for p in box.signing_dir.iterdir()) == ["backup-signing.key"]
+    assert sorted(p.name for p in box.signing_dir.iterdir()) == [".key.lock",
+                                                                 "backup-signing.key"]
+    assert _mode(box.signing_dir / ".key.lock") == 0o600
 
 
 def test_ensure_is_idempotent(box) -> None:
@@ -204,3 +207,40 @@ def test_trusted_keys_add_the_operators_list_and_refuse_a_bad_one(box, tmp_path)
     box.config_file.write_text(box.config_file.read_text().replace(foreign, "nope"))
     with pytest.raises(ConfigError, match=r"backup_signing\.trusted\[0\]\.key"):
         bk.trusted_keys(box, [])
+
+
+def test_concurrent_ensures_make_one_key_and_its_own_record(box) -> None:
+    """The lock keeps two installs at once from pairing one run's record
+    with the other run's key."""
+    results: list = []
+    errors: list = []
+
+    def run() -> None:
+        try:
+            results.append(bk.ensure(box))
+        except Exception as e:   # collected: asserted below
+            errors.append(e)
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors and sum(r.created for r in results) == 1
+    assert len({r.record for r in results}) == 1
+    assert bk.load_signer(box)[1] == results[0].record
+
+
+def test_a_non_ascii_key_file_is_refused_without_quoting_it(box) -> None:
+    bk.ensure(box)
+    box.backup_signing_key.write_bytes(b"-----BEGIN OPENSSH PRIVATE KEY-----\n\xe9secret\n"
+                                       b"-----END OPENSSH PRIVATE KEY-----\n")
+    with pytest.raises(bk.SigningKeyProblem) as e:
+        bk.load_private_key(box)
+    assert "secret" not in str(e.value) and "\\xe9" not in str(e.value) and "0xe9" not in str(e.value)
+
+
+def test_the_box_id_is_random_with_no_time_in_it(box) -> None:
+    from boxmunge.backup_signing import new_box_id
+    ids = {new_box_id() for _ in range(200)}
+    assert len(ids) == 200 and all(BOX_ID.fullmatch(i) for i in ids)
+    assert len({i[:10] for i in ids}) > 150   # a ULID's first 10 characters are the time

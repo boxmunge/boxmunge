@@ -1681,7 +1681,8 @@ box made them. The installer creates the key on a box that has none. The key is 
 made by OpenSSH's `ssh-keygen`. It is kept at `config/signing/backup-signing.key` (the directory
 is root:root 0700, the key root 0600). No other user and no container can read it: not deploy,
 not a project. The public half is in `config/backup-signing.pub` (root:deploy 0640). That file
-also holds the box ID, a random ULID. The box ID is the only thing that identifies the box: no
+also holds the box ID: 128 random bits, with no time in it. The box ID is the only thing that
+identifies the box: no
 hostname or label is recorded.
 
 Signing is done by root, through `bin/boxmunge-backup-sign`. deploy reaches it only through its
@@ -1730,7 +1731,9 @@ If the key or its record is missing, has the wrong mode, or the two do not match
 stops a hand-run install and names the fix. Under an upgrade, the upgrade is not failed:
 `install.sh` warns and is re-run by the next upgrade. To check by hand:
 `sudo boxmunge-server _backup-key-ensure`. It makes the key on a box that has none. Otherwise it
-checks that the key and its record match, and names the fix when they do not.
+checks that the key and its record match, and names the fix when they do not. To also check
+that the signer can sign (ssh-keygen present, key usable), run
+`sudo /opt/boxmunge/bin/boxmunge-backup-sign check`. It prints the fingerprint and box ID.
 
 ### When a backup fails or goes stale
 

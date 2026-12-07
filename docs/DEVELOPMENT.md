@@ -131,7 +131,7 @@ MCP still keep their own tables, so adding a command means touching several plac
 
 | Path | Owner | Contents |
 |---|---|---|
-| `/opt/boxmunge/config/` | root:deploy | `boxmunge.yml`, backup key, host secrets, suppressions, and `backup-signing.pub` (root:deploy 0640): the backup signing key's public record (its key, retired keys and the box's ULID; `backup_signing_key`) |
+| `/opt/boxmunge/config/` | root:deploy | `boxmunge.yml`, backup key, host secrets, suppressions, and `backup-signing.pub` (root:deploy 0640): the backup signing key's public record (its key, retired keys and the random box ID; `backup_signing_key`) |
 | `/opt/boxmunge/config/signing/` | root:root 0700 | `backup-signing.key` (root 0600), the box's Ed25519 backup signing key in OpenSSH form. Never mounted into a container, never readable by deploy; read only by the root signer (`backup_sign_entry`, through `bin/boxmunge-backup-sign`) through descriptors |
 | `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups, data |
 | `/opt/boxmunge/inbox/` | deploy | uploaded bundles waiting for `stage` or `prod-deploy` |
