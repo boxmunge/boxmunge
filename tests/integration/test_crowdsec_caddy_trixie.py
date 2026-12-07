@@ -3,10 +3,11 @@
 A real caddy:2-alpine runs a site block from generate_caddy_config; a
 debian:trixie container installs CrowdSec with bootstrap/crowdsec.sh, talks to
 the same Docker daemon through its socket, and runs bootstrap/crowdsec-acquis.sh
-exactly as install.sh does. The only change to the script is the container
-name (a shared daemon cannot host a second boxmunge-caddy) and, for the
-failure test, the wait. Needs Docker and network access to the Debian mirror
-and CrowdSec's hub.
+exactly as install.sh does, its hub step (boxmunge.crowdsec_online_run) from
+this checkout's src/ standing in for the release's venv. The only change to
+the script is the container name (a shared daemon cannot host a second
+boxmunge-caddy) and, for the failure test, the wait. Needs Docker and network
+access to the Debian mirror and CrowdSec's hub.
 """
 from __future__ import annotations
 
@@ -49,6 +50,12 @@ if [ "$1 $2" = "restart crowdsec" ]; then
 fi
 exit 0
 """
+# The release venv's python that crowdsec-acquis.sh's hub step runs: -I would
+# hide PYTHONPATH, so it is dropped (the runner imports nothing outside the stdlib).
+_VENV_PYTHON = """#!/bin/sh
+[ "$1" = -I ] && shift
+exec env PYTHONPATH=/src python3 "$@"
+"""
 
 
 def _run(args: list[str], timeout: int = 900, check: bool = True) -> subprocess.CompletedProcess:
@@ -90,19 +97,26 @@ def crowdsec(tmp_path: Path):
     try:
         (tmp_path / "systemctl").write_text(_SYSTEMCTL)
         _run(["docker", "cp", str(tmp_path / "systemctl"), f"{name}:/usr/local/bin/systemctl"])
+        (tmp_path / "python").write_text(_VENV_PYTHON)
+        _run(["docker", "cp", str(REPO / "src"), f"{name}:/src"])
         _sh(name, "set -eu; export DEBIAN_FRONTEND=noninteractive\n"
                   "chmod +x /usr/local/bin/systemctl\n"
                   "echo 'APT::Install-Recommends \"false\";' > /etc/apt/apt.conf.d/99norecommends\n"
                   "apt-get update -qq >/dev/null\n"
                   # The box's docker CLI: crowdsec-acquis.sh inspects Caddy with it.
-                  "apt-get install -y -qq ca-certificates curl docker-cli >/dev/null\n"
+                  "apt-get install -y -qq ca-certificates curl docker-cli python3 >/dev/null\n"
                   # A box's journal, which crowdsec.sh's journalctl source reads sshd from.
                   "apt-get install -y -qq systemd >/dev/null\n"
                   "mkdir -p /run/systemd/journal\n"
                   "setsid /usr/lib/systemd/systemd-journald >/dev/null 2>&1 &\n"
                   "bash /bootstrap/crowdsec.sh > /tmp/cs.log 2>&1 || { tail -20 /tmp/cs.log; exit 1; }\n"
-                  # A box whose collection step failed: crowdsec-acquis.sh installs it.
-                  "cscli collections remove crowdsecurity/caddy >/dev/null\n")
+                  # crowdsec.sh calls none of CrowdSec's servers: the hub index,
+                  # crowdsecurity/caddy and the central API registration are
+                  # crowdsec-acquis.sh's hub step.
+                  "test ! -e /etc/crowdsec/collections/caddy.yaml\n"
+                  "mkdir -p /opt/boxmunge/env-active/bin\n")
+        _run(["docker", "cp", str(tmp_path / "python"), f"{name}:/opt/boxmunge/env-active/bin/python"])
+        _sh(name, "chmod 755 /opt/boxmunge/env-active/bin/python")
         yield name
     finally:
         _run(["docker", "rm", "-f", name], check=False)
@@ -115,6 +129,8 @@ def _script_for(container: str, caddy_name: str, tmp_path: Path, wait: int = 60)
     text = text.replace("VERIFY_SECONDS=60\n", f"VERIFY_SECONDS={wait}\n")
     (tmp_path / "crowdsec-acquis.sh").write_text(text)
     _run(["docker", "cp", str(tmp_path / "crowdsec-acquis.sh"), f"{container}:/crowdsec-acquis.sh"])
+    # The script sources it from its own directory.
+    _run(["docker", "cp", str(REPO / "bootstrap" / "release-venv.sh"), f"{container}:/release-venv.sh"])
 
 
 def _acquisition(container: str) -> dict:
@@ -154,6 +170,9 @@ def test_caddy_access_lines_reach_crowdsec_through_docker(caddy, crowdsec, tmp_p
     _script_for(crowdsec, caddy, tmp_path)
     result = _sh(crowdsec, "bash /crowdsec-acquis.sh", check=False)
     assert result.returncode == 0, result.stdout + result.stderr
+    # The first setup crowdsec.sh deferred: the hub index, the collections, the registration.
+    assert "CrowdSec: install the crowdsecurity/caddy collection: done" in result.stdout
+    assert _sh(crowdsec, "test -e /etc/crowdsec/collections/caddy.yaml", check=False).returncode == 0
     assert f"CrowdSec tails {caddy} and parses its access log" in result.stdout
     assert "CrowdSec reads sshd's journal and parses its failed logins" in result.stdout
     # OpenSSH 10 logs a failed login as sshd-session; the hub's SSH scenario sees it.

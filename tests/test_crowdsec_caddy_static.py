@@ -68,6 +68,8 @@ def test_limits_drop_in_bounds_crowdsec_and_restarts_it() -> None:
     assert service["MemoryMax"] == "${max}M"
     assert service["TasksMax"] == "256"
     assert service["Restart"] == "on-failure"
+    assert service["RestartSec"] == "5min"
+    assert unit["Unit"]["StartLimitIntervalSec"] == "1h" and unit["Unit"]["StartLimitBurst"] == "6"
     assert service["Environment"] == "GOMEMLIMIT=$((max * 80 / 100))MiB"
 
 
@@ -129,8 +131,9 @@ def test_boxmunge_parser_feeds_the_hub_http_scenarios() -> None:
 def test_scenario_install_is_forced_because_the_policy_taints_the_parent() -> None:
     """crowdsec_policy replaces a hub symlink, tainting base-http-scenarios; a
     plain install of a child collection then fails fatally."""
-    assert re.search(r"^\s+cscli collections install crowdsecurity/caddy --force$",
-                     CROWDSEC_CADDY, re.M)
+    from boxmunge.crowdsec_online_run import _argv
+    assert _argv("collection:crowdsecurity/caddy") == [
+        "collections", "install", "crowdsecurity/caddy", "--force"]
 
 
 def test_crowdsec_policy_step_is_gated_on_cscli_runs_after_acquis_and_uses_the_release_venv() -> None:

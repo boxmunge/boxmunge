@@ -39,6 +39,13 @@ chmod 0700 "${DIR}"
 case "${1:-}" in
     record)
         bundle="${2:?Usage: installer-fingerprint.sh record <bundle_dir>}"
+        # CrowdSec's hub steps wait for CrowdSec's servers (crowdsec-acquis.sh,
+        # boxmunge.crowdsec_online): unrecorded, the next upgrade runs
+        # install.sh, and so those steps, again.
+        if [[ -e "${DIR}/crowdsec-online.json" || -L "${DIR}/crowdsec-online.json" ]]; then
+            rm -f "${FILE}"
+            exit 0
+        fi
         (cd "${bundle}" && find . \( -path ./install.sh -o -path './bootstrap/*' -o -path './src/boxmunge/sshd/*' -o -path './system/*' -o -path './systemd/*' -o -path ./caddy/compose.yml -o -path './caddy/floor/*' -o -path './caddy/maintenance/*' \) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | awk '{print $1}' > "${FILE}.tmp"
         chmod 0600 "${FILE}.tmp"
         mv -f "${FILE}.tmp" "${FILE}"

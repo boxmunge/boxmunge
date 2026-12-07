@@ -378,6 +378,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("crowdsec-bouncer", _in("host_defences", "check_crowdsec_bouncer")),
         ("crowdsec-firewall", _in("host_defences", "check_crowdsec_firewall")),
         ("crowdsec-sshd", _in("host_defences", "check_crowdsec_sshd")),
+        ("crowdsec-online", _in("crowdsec_online", "check_crowdsec_online", paths)),
         ("fail2ban", _in("host_defences", "check_fail2ban")),
         ("swap", _in("host_defences", "check_swap", paths)),
         ("aide", _in("hardening", "check_aide_status")),

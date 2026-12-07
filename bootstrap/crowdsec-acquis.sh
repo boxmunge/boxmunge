@@ -5,12 +5,17 @@
 #
 # Checks boxmunge-caddy is the system Caddy, writes the Caddy acquisition and
 # parser, the sshd-session parser and the crowdsec unit's limits (sized from the
-# host's memory), installs the HTTP scenarios if missing, restarts CrowdSec and
-# checks that it tails boxmunge-caddy and sshd's journal, and parses a Caddy
-# access line and an sshd-session failed login into their scenarios.
-# Anything short of that exits non-zero: a CrowdSec that silently reads
-# nothing is worse than a failed install. Exit 3 when only the sshd side
-# fails, so install.sh still applies the Caddy-side policy.
+# host's memory, and its restarts rate-limited), runs the hub step (the only
+# one that calls CrowdSec's servers: boxmunge.crowdsec_online_run), restarts
+# CrowdSec and checks that it tails boxmunge-caddy and sshd's journal, and
+# parses a Caddy access line and an sshd-session failed login into their
+# scenarios. Anything short of that exits non-zero: a CrowdSec that silently
+# reads nothing is worse than a failed install. Exit 3 when only the sshd side
+# fails, so install.sh still applies the Caddy-side policy. CrowdSec's servers
+# refusing (rate limiting) or being unreachable fails nothing: the hub step
+# says what is pending and when it is tried again, and a Caddy line that does
+# not reach the HTTP scenarios because crowdsecurity/caddy is among what is
+# pending is reported as degraded, not failed.
 #
 # Why the Docker API and not a file: Caddy runs remapped and owns any directory
 # it logs into, so it decides what such a file is (a FIFO, /dev/zero, a link to
@@ -20,14 +25,19 @@
 # would drop exactly the lines CrowdSec needs, and the access log would push
 # sshd and kernel history out of the journal.
 set -euo pipefail
+# shellcheck source=bootstrap/release-venv.sh
+source "$(dirname "$0")/release-venv.sh"
 
 CADDY_CONTAINER=boxmunge-caddy
-CADDY_DIR="${BOXMUNGE_ROOT:-/opt/boxmunge}/caddy"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT:-/opt/boxmunge}"
+CADDY_DIR="${BOXMUNGE_ROOT}/caddy"
 CADDY_UP="docker compose -f ${CADDY_DIR}/compose.yml -f ${CADDY_DIR}/compose.override.yml up -d"
 ACQUIS=/etc/crowdsec/acquis.d/boxmunge-caddy.yaml
 PARSER=/etc/crowdsec/parsers/s01-parse/boxmunge-caddy-logs.yaml
 SSHD_PARSER=/etc/crowdsec/parsers/s01-boxmunge/sshd-session.yaml
 DROPIN=/etc/systemd/system/crowdsec.service.d/boxmunge-limits.conf
+# Where cscli installs crowdsecurity/caddy (crowdsec_online_run reads the same).
+CADDY_COLLECTION=/etc/crowdsec/collections/caddy.yaml
 CROWDSEC_LOG=/var/log/crowdsec.log
 VERIFY_SECONDS=60
 
@@ -142,21 +152,23 @@ require_system_caddy() {
        ${CADDY_UP}"
 }
 
-# The HTTP enricher and scenarios come with crowdsecurity/caddy. An install
-# whose collection step failed (crowdsec.sh used to hide that) never got them.
-# Only then is the hub contacted: an outage must not fail every upgrade, nor
-# --force overwrite what the operator adjusted. The hub index must be current
-# for the install to succeed. --force here: boxmunge's policy (crowdsec_policy)
-# replaces the hub's http-generic-bf.yaml symlink with its own file, which
-# leaves crowdsecurity/base-http-scenarios "tainted" by design, and a plain
-# install of a child collection fails fatally on a tainted parent.
-install_scenarios() {
-    local installed
-    installed="$(cscli collections list -o raw)"
-    if ! grep -q '^crowdsecurity/caddy,' <<<"${installed}"; then
-        cscli hub update
-        cscli collections install crowdsecurity/caddy --force
-    fi
+# The steps that need CrowdSec's servers: the hub index, the collections
+# boxmunge relies on (the HTTP enricher and scenarios come with
+# crowdsecurity/caddy) when missing, and, on a box crowdsec.sh installed, the
+# central API registration. Run by this release's code (release_venv: under
+# the upgrade shim, its standby slot), which makes one attempt and, when
+# CrowdSec's servers refuse, records when the next is allowed and calls
+# nothing before then. It prints what is pending. Never fails this script:
+# CrowdSec keeps running on the rules already on the box.
+hub_steps() {
+    local venv rc=0
+    venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM:-0}")" \
+        && "${venv}/bin/python" -I -m boxmunge.crowdsec_online_run "${BOXMUNGE_ROOT}" || rc=$?
+    case "${rc}" in
+        0|3) ;;  # 3: degraded; the notice above says what and until when
+        *) echo "WARNING: CrowdSec's hub step did not run to the end (exit ${rc}, see above);" \
+               "CrowdSec keeps running on the rules already on the box." >&2 ;;
+    esac
 }
 
 # MemoryMax bounds what a flood of lines can make CrowdSec hold: 15% of the
@@ -165,6 +177,19 @@ install_scenarios() {
 # so hitting the bound never switches detection off for good. MemorySwapMax=0:
 # on a host with swap (bootstrap/swap.sh) the bound would otherwise only cap
 # what CrowdSec keeps in RAM, not what it holds.
+# Each start of a registered CrowdSec calls its central API (it pulls the
+# community blocklist at once; Debian's postinst waits for that pull), and
+# CrowdSec rate-limits a client that calls too often, so a crash loop must not
+# restart it every few seconds: RestartSec=5min, and systemd refuses a 7th start within an hour
+# (StartLimitBurst=6 per StartLimitIntervalSec=1h, which counts every start,
+# by hand or by Restart), leaving the unit failed, which `health` reports
+# (crowdsec, crowdsec-online). A crash at start thus makes 6 starts in 25
+# minutes, then stops. boxmunge's own restarts stay far below that: an
+# install or upgrade starts CrowdSec at most four times (package, crowdsec.sh,
+# this script, the policy step), and restart_and_verify clears the count first
+# (systemctl reset-failed), so re-running the installer is never refused; the
+# daily retention run restarts it only when its database setting changes (its
+# reload of the logs is not a start), and the userns migration once.
 # crowdsec_memory_max_mib <meminfo file>: the bound in MiB.
 crowdsec_memory_max_mib() {
     local kib mib
@@ -183,13 +208,17 @@ write_limits() {
     install -d -m 755 "$(dirname "${DROPIN}")"
     cat > "${DROPIN}.tmp" <<UNIT
 # Managed by boxmunge (bootstrap/crowdsec-acquis.sh); rewritten on upgrade.
+[Unit]
+StartLimitIntervalSec=1h
+StartLimitBurst=6
+
 [Service]
 MemoryMax=${max}M
 MemorySwapMax=0
 TasksMax=256
 Environment=GOMEMLIMIT=$((max * 80 / 100))MiB
 Restart=on-failure
-RestartSec=5s
+RestartSec=5min
 UNIT
     chmod 644 "${DROPIN}.tmp"
     mv -f "${DROPIN}.tmp" "${DROPIN}"
@@ -221,6 +250,7 @@ explain_takes() {
 restart_and_verify() {
     local size
     OFFSET="$(stat -c %s "${CROWDSEC_LOG}" 2>/dev/null || echo 0)"
+    systemctl reset-failed crowdsec
     systemctl restart crowdsec
     local deadline=$((SECONDS + VERIFY_SECONDS))
     until logged_since "${OFFSET}" "start tail for container ${CADDY_CONTAINER}\""; do
@@ -236,12 +266,21 @@ restart_and_verify() {
         (( size >= OFFSET )) || OFFSET=0
     done
     local out
-    out="$(explain_takes boxmunge-caddy "${SAMPLE}" \
-            boxmunge/caddy-logs crowdsecurity/http-bad-user-agent)" \
-        || fail "CrowdSec does not parse Caddy's access log into its HTTP scenarios
+    if out="$(explain_takes boxmunge-caddy "${SAMPLE}" \
+            boxmunge/caddy-logs crowdsecurity/http-bad-user-agent)"; then
+        echo "  CrowdSec tails ${CADDY_CONTAINER} and parses its access log"
+    elif [[ ! -e "${CADDY_COLLECTION}" && ! -L "${CADDY_COLLECTION}" ]]; then
+        echo "DEGRADED: CrowdSec tails ${CADDY_CONTAINER}, but a Caddy access line does not
+       reach its HTTP scenarios: crowdsecurity/caddy, which they need, is not installed
+       yet (the hub step above says why and when it is tried again). Until it is, this
+       protection is degraded: Caddy's access lines may reach none of CrowdSec's HTTP
+       scenarios. cscli explain said:
+${out}"
+    else
+        fail "CrowdSec does not parse Caddy's access log into its HTTP scenarios
        (${PARSER}, crowdsecurity/caddy). cscli explain said:
 ${out}"
-    echo "  CrowdSec tails ${CADDY_CONTAINER} and parses its access log"
+    fi
 }
 
 # After restart_and_verify: whether CrowdSec reads sshd's journal (it starts
@@ -274,7 +313,7 @@ require_system_caddy
 write_acquisition
 write_parser
 write_sshd_parser
-install_scenarios
+hub_steps
 write_limits
 restart_and_verify
 # Exit 3: Caddy is read (install.sh still applies the crowdsec block), sshd is not.

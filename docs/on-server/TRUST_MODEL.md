@@ -578,7 +578,11 @@ boxmunge hardens the VPS as part of installation:
   (`MemorySwapMax=0`), `TasksMax=256` and
   `Restart=on-failure` (`crowdsec.service.d/boxmunge-limits.conf`), so a flood can neither
   exhaust the host's memory nor switch detection off for good; `health` (`crowdsec`) warns when
-  systemd has had to restart it. Its bans reach the firewall through
+  systemd has had to restart it. Restarts wait 5 minutes and stop after 6 starts within an hour
+  (each start of a registered CrowdSec calls CrowdSec's central API, which rate-limits a client
+  that calls too often); `health` (`crowdsec-online`) warns when the unit stopped. The installer
+  calls CrowdSec's servers (hub, central API registration) at most once per run and backs off
+  after a refusal (OPERATIONS.md, "CrowdSec and its servers"). Its bans reach the firewall through
   `crowdsec-firewall-bouncer`: every install and upgrade asks CrowdSec's local API whether the
   bouncer's key is accepted and registers a new one only if it is not (the old registration goes
   once the new key pulls), bounds the bouncer (`MemoryMax=128M`, `MemorySwapMax=0`,
