@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from boxmunge.offsite_deleted import forget_deleted
 from boxmunge.fileutil import registry_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.paths import InvalidProjectName, validate_project_name
@@ -234,6 +235,11 @@ def add_project(name: str, paths: BoxPaths) -> None:
         if name in read.names:
             return
         check_new_name(name, paths)
+        try:   # a new project of a deleted one's name: its off-site snapshots are its own
+            forget_deleted(paths, name)
+        except OSError as e:
+            raise ValueError(f"the record that '{name}' was deleted (for off-site expiry) "
+                             f"cannot be removed: {e}") from e
         _save(_registry_path(paths), {*read.names, name}, read.unparsed)
 
 

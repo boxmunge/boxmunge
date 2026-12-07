@@ -1,0 +1,12 @@
+{
+ "id": "0.12.4-backup-expiry-by-age",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "backup_remote_max_age and backup_max_age now expire snapshots by age",
+ "change": "With backup_remote_max_age set, the nightly backup-sync deletes off-site snapshots older than it after a successful copy only, snapshots first, then their .sig files. A project on the box keeps its newest snapshot, its newest signed one (its .sig is present) and every snapshot still on the box; its limit is measured back from its newest snapshot. A project that project-delete deleted on this box expires fully, newest included; one missing from the box with no such record is kept and warned about, so backup_remote must be this box's own path. Holds on offsite are honoured via root's mirror config/offsite-holds.json, rewritten daily by retention-apply; a missing or stale one deletes nothing. A failed or incomplete listing deletes nothing; an expiry failure after a good copy is reported like a failed sync. backup_max_age: backup-all also removes older local snapshots, keeping each project's newest, newest signed and paired ones. Unset, nothing changes.",
+ "verify": "As the deploy user, with backup_remote_max_age set, run 'boxmunge-server backup-sync': after 'Backup sync complete.' it prints 'Expired N off-site snapshot(s) older than D days (deleted projects: M snapshots).'",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

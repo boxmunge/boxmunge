@@ -29,6 +29,7 @@ from boxmunge.fileutil import LockError, project_lock
 from boxmunge.lifecycle import migration_refusal
 from boxmunge.log import log_error, log_operation, log_warning
 from boxmunge.paths import BoxPaths
+from boxmunge.offsite_deleted import deletion_record, record_deleted
 from boxmunge.project_alerts import ALERT_KINDS, alert_state
 from boxmunge.project_registry import is_registered, remove_project as registry_remove
 from boxmunge.staged_release import has_slot, refuse_planted, staging_target
@@ -129,7 +130,7 @@ def run_project_delete(
         print(f"This will permanently delete project '{project_name}':")
         print("  - Stop and remove all containers (production and staging)")
         print(f"  - Delete {project_dir}, including its local backups")
-        print("    (off-site copies made by backup-sync are kept; backup-sync never deletes)")
+        print("    (off-site copies stay until backup_remote_max_age expires them)")
         print("  - Remove Caddy site config")
         print("  - Remove health, deploy, pause, quarantine, scan, backup, update and supply-chain state")
         print("  - Deregister from project allowlist")
@@ -278,6 +279,17 @@ def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
             log_error("project-delete", f"Removing the project directory failed: {e}",
                       paths, project=project_name)
             return 1
+
+    try:
+        record_deleted(paths, project_name)   # off-site expiry may now expire it fully
+    except OSError as e:
+        print(f"ERROR: Could not record the deletion of '{project_name}' for off-site "
+              f"expiry: {e}\n  Its newest off-site snapshots are kept, with a nightly "
+              f"warning. Fix the cause, then create "
+              f"{deletion_record(paths, project_name)} (any content).", file=sys.stderr)
+        log_error("project-delete", f"Recording the deletion failed: {e}", paths,
+                  project=project_name)
+        rc = 1
 
     try:
         remove_project_state(paths, project_name)

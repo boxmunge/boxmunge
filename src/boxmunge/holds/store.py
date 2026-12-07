@@ -22,7 +22,9 @@ from pathlib import Path
 
 from boxmunge import root_record
 from boxmunge.holds.model import Hold, HoldError
+from boxmunge.holds.offsite_mirror import write_mirror
 from boxmunge.lock_file import open_root_lock
+from boxmunge.log import log_warning
 from boxmunge.paths import BoxPaths
 
 WHAT = "the preservation holds record"
@@ -67,8 +69,20 @@ def load(paths: BoxPaths) -> tuple[Hold, ...]:
 
 
 def save(paths: BoxPaths, holds: tuple[Hold, ...]) -> None:
+    """Write the record, and off-site expiry's mirror of it (offsite_mirror):
+    first for the holds before and after together, so a failure there
+    changes nothing and no moment mirrors fewer holds than the record has;
+    then for the new holds alone. Raises OSError (the record unchanged when
+    the first mirror write fails)."""
+    before = load(paths)
+    write_mirror(paths, before + holds)
     root_record.write_json(paths, record_path(paths),
                            {"version": VERSION, "holds": [h.to_doc() for h in holds]}, WHAT)
+    try:
+        write_mirror(paths, holds)
+    except OSError as e:   # the mirror still keeps what was held: never less
+        log_warning("hold", f"the off-site holds mirror was not narrowed after a hold "
+                            f"change ({e}); the next retention-apply rewrites it", paths)
 
 
 @contextmanager

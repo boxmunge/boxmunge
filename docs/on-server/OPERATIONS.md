@@ -1967,11 +1967,30 @@ If a snapshot was stored but the server could not confirm it was flushed to disk
 
 ### Off-site copies
 
-`backup-sync` uses `rclone copy`, not `rclone sync`. The remote is an archive, not a mirror: a local prune never deletes an off-site copy, and neither does `project-delete`. boxmunge never deletes anything off-site, so bound the remote's size with a lifecycle rule on the bucket (for example, expire objects after 90 days). The layout on the remote is `<backup_remote>/<project>/backups/<snapshot>`, with each snapshot's signature `<snapshot>.sig` beside it, for both the full sync and `backup-sync <project>`. Give both the same lifecycle rule (a rule by age does), and when you copy a snapshot back from the remote, copy its `.sig` with it.
+`backup-sync` uses `rclone copy`, not `rclone sync`. The remote is an archive, not a mirror: a local prune never deletes an off-site copy, and neither does `project-delete` itself. Bound the archive either with `backup_remote_max_age` (boxmunge expires it, see [Off-site expiry](#off-site-expiry)) or with a lifecycle rule on the bucket (for example, expire objects after 90 days) and `backup_remote_lifecycle: external`. The layout on the remote is `<backup_remote>/<project>/backups/<snapshot>`, with each snapshot's signature `<snapshot>.sig` beside it, for both the full sync and `backup-sync <project>`. Give both the same lifecycle rule (a rule by age does), and when you copy a snapshot back from the remote, copy its `.sig` with it.
+
+#### Off-site expiry
+
+With `backup_remote_max_age` set, the nightly all-projects `backup-sync` expires the off-site archive after a successful copy, and never otherwise. `backup-sync <project>` only copies.
+
+**`backup_remote` must be this box's own path.** Two boxes writing one path, or a rebuilt box pointed at its predecessor's path, would each see the other's projects as missing from the box. boxmunge keeps such projects' newest snapshots and warns about them, but give each box its own path (for example `offsite:my-bucket/<hostname>`).
+
+- It lists the remote with the copy's own pattern (`<project>/backups/<snapshot>` and its `.sig`). Nothing else at the remote is considered or deleted, and a name that does not parse as a snapshot is left alone.
+- Age comes from the time in the snapshot's name, not the remote's modification time.
+- For each project on the box it keeps the newest snapshot and the newest signed one ("signed" means its `.sig` is there; expiry does not verify it), and every snapshot still on the box (the next copy would only upload it again: set `backup_max_age` to bound both). The limit is measured back from the project's newest snapshot when that is older than now, so a clock that jumps ahead, or a project no longer backed up, keeps the history the limit spans. It deletes each other snapshot older than the limit.
+- A project that `project-delete` deleted on this box expires fully: every snapshot older than the limit goes, newest included. `project-delete` records the deletion in `state/backup/offsite-deleted/<project>.json`; the record is removed once nothing of the project is left off-site, or when the project is back on the box. A project missing from the box with no such record is kept like a present one, with a nightly warning (`Off-site project X has no local project and no recorded deletion`). The log line counts deleted projects' snapshots separately (`deleted projects: N snapshots`).
+- Deletion runs in two passes, all the expired snapshots and then the signatures, so an interruption never leaves a snapshot without its `.sig`. A `.sig` is never deleted while its snapshot is kept; a lone `.sig` older than the limit, whose snapshot is gone, is deleted.
+- A project with a snapshot named ahead of the clock is left alone and named in a warning.
+- A listing that fails, cannot be read, or lacks a snapshot the box holds deletes nothing; so does a `projects/` or a project's `backups/` that cannot be listed. Neither does a wrong `backup_remote_max_age`. In each case the copy still runs and the run is reported as failed.
+- A second all-projects `backup-sync` that starts while one is expiring skips expiry, saying so in the log; it does not fail.
+- Preservation holds on `offsite` are honoured: a held project's snapshots (every project's, for a box hold) are not deleted, and the log line ends `held: N snapshots kept (<projects>)`. `backup-sync` runs as deploy, which cannot read the holds record, so root keeps a mirror of only the holds' scope in `config/offsite-holds.json` (root's, 0640): `hold start`, `renew` and `end` rewrite it (a hold whose mirror cannot be written is not started), and so does every `retention-apply` run, which makes **off-site expiry depend on the daily `boxmunge-log-retention` timer** (installed and enabled on every box). A `backup-sync` already expiring when a hold starts may not see it. If the mirror is missing, not root's, writable by anyone else, a link, unreadable, not as boxmunge writes it, more than 3 days old or dated more than 10 minutes ahead of the clock, or if `config/` is not root's or is writable by anyone else, nothing is deleted and the run fails with the usual alert saying why; `sudo boxmunge-server retention-apply` rewrites it. A holds record that cannot be read is mirrored as a box hold.
+- The count goes to the log (`Expired N off-site snapshot(s) older than D days (deleted projects: M snapshots)`). When expiry fails after a good copy, the run exits 1 and reports it like a failed sync (alert, `backup-freshness` warning), with the cause after `The copy completed, but`. The copy itself is recorded as done.
+
+Backend notes: on S3 with versioning a delete leaves a noncurrent version, so the bucket also needs a noncurrent-version expiry rule. On B2 a delete hides the file unless the remote sets `hard_delete = true` in `rclone.conf`. `backup_remote_lifecycle: external` is an acknowledgement; boxmunge does not check the bucket's rule.
 
 The copy runs with `--immutable`. A snapshot is written once, under a unique name, and never rewritten, so a remote object with the same name but different content is not a normal event: it means the remote copy differs from the local file. The sync refuses to overwrite it and fails, naming the object, with the usual failure alert and `backup-freshness` warning. Investigate before syncing again: compare the two copies, and check who has write access to the remote. Nothing in boxmunge rewrites an off-site object in place.
 
-`backup-sync` needs `backup_remote` in `boxmunge.yml` (for example `offsite:my-bucket/boxmunge`). A named remote such as `offsite` is defined in `/opt/boxmunge/config/rclone/rclone.conf`, which `install.sh` creates empty (`root:deploy`, mode 0640). Edit it as root, for example:
+`backup-sync` needs `backup_remote` in `boxmunge.yml` (for example `offsite:my-bucket/box1`, a path of this box's own). A named remote such as `offsite` is defined in `/opt/boxmunge/config/rclone/rclone.conf`, which `install.sh` creates empty (`root:deploy`, mode 0640). Edit it as root, for example:
 
 ```ini
 [offsite]
@@ -2223,7 +2242,9 @@ state, staging state, container-update state, alert records, and the supply-chai
 and in-progress update record), and the project directory
 (including its local backups). It then removes the name from the allowlist. A project later created
 with the same name starts clean of that state, not paused or quarantined. Off-site copies made by
-`backup-sync` are kept, and so are the project's named Docker volumes: a project later created with
+`backup-sync` are kept; `project-delete` records the deletion, so with `backup_remote_max_age` set
+the nightly sync expires each of them, newest included, once it is older than the limit (see
+[Off-site expiry](#off-site-expiry)). The project's named Docker volumes are kept: a project later created with
 the same name and volume names mounts them again, so remove them with `docker volume rm` (as the
 supervisor user) when their data is not wanted. If the Caddy reload fails, the delete still finishes
 but exits 1: the project's routes stay live until the next successful reload.
@@ -3345,14 +3366,23 @@ reported like any other (see [A wrong setting in boxmunge.yml](#a-wrong-setting-
 ```yaml
 logging:
   max_age: 30d
-backup_remote: offsite:my-bucket/boxmunge
+backup_remote: offsite:my-bucket/box1   # this box's own path
 backup_remote_max_age: 35d      # or: backup_remote_lifecycle: external
 backup_max_age: 35d
 ```
 
 `logging.max_age` is applied as described in [What logging.max_age bounds](#what-loggingmax_age-bounds).
-`backup_max_age`, `backup_remote_max_age` and `backup_remote_lifecycle` are accepted and checked,
-but nothing is deleted on their account yet. While `backup_remote` is set and neither `backup_remote_max_age` nor
+`backup_remote_max_age` is applied by `backup-sync` (see [Off-site expiry](#off-site-expiry)).
+`backup_max_age` is applied by the nightly `backup-all`, after its count-based prune, to each
+project whose backup did not fail: snapshots of any kind older than the limit are removed with
+their `.sig`, except the project's newest, its newest signed one (its `.sig` file is there; not
+verified at this step), and any snapshot a rollback or the next deploy is paired with. The limit is
+measured back from the project's newest snapshot when that is older than now. The count-based prune
+still applies; whichever removes more wins. Nothing is expired for a project with a snapshot dated
+ahead of the clock. A wrong `backup_max_age` expires nothing and makes `backup-all` exit 1 once its
+backups are done.
+
+While `backup_remote` is set and neither `backup_remote_max_age` nor
 `backup_remote_lifecycle: external` is, `health` warns under `offsite-retention`, since the
 off-site archive then grows without bound. A warning only; it stops nothing.
 
@@ -3487,7 +3517,8 @@ keeps every source and a project hold keeps `containers`, `caddy` and `offsite`:
 | `fail2ban` | fail2ban's log file, **in part**: Debian's logrotate keeps 4 weekly files, so lines older than about 5 weeks are still removed during a hold. Copy them aside when you start the hold |
 | `audit` | auditd's logs |
 | `boxlogs` | `boxmunge.log`'s daily archives |
-| `containers`, `caddy`, `offsite` | the projects' and Caddy's container logs, and off-site snapshots: **not enforced yet** (below) |
+| `offsite` | off-site snapshots: `backup-sync`'s off-site expiry deletes none of the held project's (or, for a box hold, any project's); a `backup-sync` already expiring when the hold starts may not see it |
+| `containers`, `caddy` | the projects' and Caddy's container logs: **not enforced yet** (below) |
 
 The journal, CrowdSec, fail2ban, auditd and `boxmunge.log` are shared by every project, so a
 project hold that names one of them is refused: only a box hold keeps them.
@@ -3531,11 +3562,14 @@ run tries again (a change whose service failed on it, a week later, as above);
   logrotate of `fail2ban.log` (4 weekly files: lines older than about 5 weeks go) and CrowdSec's
   pruning of its own `crowdsec-<time>.log` backups by `log_max_age` (28 days by default).
   `hold start` and `hold list` warn about both; copy those files aside if they matter.
-- `containers`, `caddy` and `offsite` are **not enforced yet**: nothing in boxmunge prunes them
-  by age today (their logs are bounded by size only, and `backup-sync` deletes nothing
-  off-site), and the log scrubber and off-site expiry that will consult holds arrive in a later
-  release. A bucket lifecycle rule (`backup_remote_lifecycle: external`) is the bucket's own and
-  no hold stops it. `hold start` says so for a hold that names them, and `hold list` marks them.
+- `containers` and `caddy` are **not enforced yet**: nothing in boxmunge prunes them by age
+  today (their logs are bounded by size only), and the log scrubber that will consult holds
+  arrives in a later release. `hold start` says so for a hold that names them, and `hold list`
+  marks them.
+- A bucket lifecycle rule (`backup_remote_lifecycle: external`) is the bucket's own: no hold
+  stops it.
+- Local snapshots are not a hold source: `backup_max_age` and the count-based prune go on
+  during a hold. Copy a snapshot aside if it must be kept.
 - It does not copy anything anywhere: an export arrives in a later release.
 - It never ends by itself.
 
@@ -3597,8 +3631,8 @@ scope, sources, start and renewal date; never its reason; see
 | auditd log | SSH client addresses, operator commands | 5 files of 8 MB, size only | boxmunge rules, Debian config | not yet |
 | `logs/boxmunge.log` and daily archives | operator actions; an unban records the address | 90 daily archives, by count | boxmunge | yes |
 | `logs/audit.jsonl` and monthly archives | operator and agent actions, parameters redacted | 12 monthly archives | boxmunge | not yet |
-| Local snapshots, `projects/<p>/backups/` | everything in a project's data | by count per kind (5, 3 or 2), not by age | boxmunge | yes, per kind |
-| Off-site snapshots | the same | none: copied, never deleted | boxmunge | settings only |
+| Local snapshots, `projects/<p>/backups/` | everything in a project's data | by count per kind (5, 3 or 2), and by age with `backup_max_age` | boxmunge | yes, per kind |
+| Off-site snapshots | the same | none unless `backup_remote_max_age` (boxmunge expires) or a bucket lifecycle rule | boxmunge | settings only |
 | Stashes, staging copies, `state/restore-scratch` | copies of project data | lifecycle, not age | boxmunge | no |
 
 A source can hold older lines than its bound suggests: a rotated file keeps its lines until the file

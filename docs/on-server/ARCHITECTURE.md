@@ -288,7 +288,7 @@ Backup flow:
 4. Prune local archives of the same kind beyond that kind's retention count (see OPERATIONS.md)
 5. Log the backup
 
-Off-box sync uses `rclone copy` to push encrypted archives to the configured remote. It never deletes off-site copies, so the remote is an archive rather than a mirror of local retention. Since archives are encrypted before leaving the box, the remote is untrusted storage.
+Off-box sync uses `rclone copy` to push encrypted archives to the configured remote. It never mirrors local deletions, so the remote is an archive rather than a mirror of local retention; with `backup_remote_max_age` set, it expires snapshots older than that after a successful copy (keeping each present project's newest, and expiring a project this box deleted fully). Since archives are encrypted before leaving the box, the remote is untrusted storage.
 
 ---
 

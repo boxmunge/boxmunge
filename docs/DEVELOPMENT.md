@@ -362,6 +362,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `backup_sign_entry.py` | `_open_plain` (the encrypted temp the signer hashes, and a published snapshot an upgrade adopts, beneath the descriptor of `projects/<p>/backups/` reached without following a link; regular, one link, the platform owner's, within `backup_signing.max_size`) |
 | `snapshot_trust.py` | `_resolve` (a snapshot named in `projects/<p>/backups/`, beneath that directory's descriptor reached without following a link; hashed in full through the held descriptor, which age then reads), `_read_sidecar` (its `.sig` beside it, the same way; read to `backup_signing.MAX_SIDECAR` + 1 bytes, refused past 4 KiB) |
 | `backup_signing_key.py` | `load_private_key`, `_new_key` (the signing key, beneath the checked descriptor of root's 0700 `config/signing/`; 4 KiB), `read_record` (`config/backup-signing.pub`, refused unless root's and not group- or other-writable; 64 KiB) |
+| `holds/offsite_mirror.py` | `read_mirror` (`config/offsite-holds.json`, root's mirror of the offsite holds that deploy's off-site expiry reads: refused unless `config/` and the file are root's and not group- or other-writable, the file regular with one link; 64 KiB; any refusal stops all off-site deletion) |
 | `bind_sources.py` | `_hash_file`, `_open_in_project` |
 | `caddy.py` | `read_override` |
 | `compose_images.py` | `read_dockerfile` |
