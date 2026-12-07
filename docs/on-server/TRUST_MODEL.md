@@ -303,7 +303,8 @@ the lock of shims up to 0.10.1, is no lock any more: an upgrade starts from
 `logs/`, `state/`, `stashes/`, `inbox/` and project trees are writable by deploy, and root
 writes there too (timers, upgrades). Root opens those files without following a final-component
 symlink and refuses anything but a plain file with one link (the operational log, lock files,
-the container-update lock, stash archives, decrypted restore snapshots). It sets owner and mode
+the container-update lock, stash archives, decrypted restore snapshots, the signature files of
+snapshots adopted at an upgrade). It sets owner and mode
 on the open descriptor, never by name after the fact (atomic state writes, backup dumps and
 temps). Root reads the `state/` records (deploy, pause, quarantine, health, scan, breaker,
 KEV, alert and update records) the same way: without following a link, refusing a FIFO or
@@ -501,7 +502,7 @@ and it runs Python isolated (`python -I -m boxmunge.backup_sign_entry`), so no `
 variable and no working directory reaches the import path. deploy reaches it with
 `sudo -n ... check` or `sudo -n ... sign <project> <temp> <final>`, under the same `Defaults`
 line as the shim's verbs. Root callers (a pre-deploy snapshot under `sudo boxmunge prod-deploy`,
-container-update, the upgrade's apply) run it directly and drop every `SUDO_*` variable first.
+container-update) run it directly and drop every `SUDO_*` variable first.
 Without that, the supervisor's `SUDO_UID` would be logged as the caller.
 
 **What it checks.** The signer runs only as root. It takes a caller with no `SUDO_UID` for
@@ -533,6 +534,21 @@ signature file. The signer never reads stdin and takes no lock. Each refusal is 
 on stderr naming the reason (a success writes nothing there), and the exit code says which kind
 of refusal it was.
 
+**Adoption at the upgrade.** Snapshots taken before signing have no signature file. So that
+they keep restoring, `upgrade --apply` signs them once, as root, at the upgrade from a release
+that predates signing (and at a re-upgrade after a rollback to one), never at any other time.
+It calls the signer's checks in process (`backup_sign_entry.adopt`): adoption has no argument
+form, so the wrapper and deploy's sudo rule reach nothing new. Each file gets the same checks as
+`sign` gives a temp: a link, another hard link, a file not the platform owner's, one over the
+size cap, or a name that is not that project's snapshot is refused. The statement says
+`adopted`, and its time is the one in the file's name. Root writes the signature file beneath
+the descriptor of `backups/` it walked to, as a new name (it replaces nothing), the platform
+owner's, 0600. A signature made this way endorses the bytes in `backups/` at the upgrade,
+whoever put them there: a file planted before the upgrade is adopted like one the box made.
+Snapshots of a project busy at the upgrade are recorded by inode, size and ctime in root's
+`upgrade-root/adopt-pending.json`, and root's `check-all` signs only those, while they are
+unchanged.
+
 **What a compromised deploy can and cannot do.** A signature means "this box made or accepted
 this backup". It does not mean "nobody tampered with the content before it was signed".
 deploy writes the backups, so a compromised deploy can:
@@ -542,7 +558,9 @@ deploy writes the backups, so a compromised deploy can:
 - delete snapshots and their signature files;
 - plant a signed backup that stays valid after the compromise ends, until
   `backup-key rotate --distrust-old`;
-- make the signer hash large files over and over, within the size cap and the time limit.
+- make the signer hash large files over and over, within the size cap and the time limit;
+- put a file in a project's `backups/` before the upgrade that introduces signing, and have it
+  adopted with the rest.
 
 It cannot:
 - read the private key;

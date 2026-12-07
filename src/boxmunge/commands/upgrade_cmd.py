@@ -6,14 +6,16 @@ reload Caddy -> restart projects -> self-test -> health -> report.
 
 Dispatch modes:
   --dry-run   render migrated manifests + configs in memory; writes nothing
-  --apply     migrate/regen/reload/restart/version-write, then start the
-              timers (shim handles stash, health, rollback)
+  --apply     migrate/regen/reload/restart/version-write, adopt the
+              snapshots taken before signing, then start the timers (shim
+              handles stash, health, rollback)
   (default)   full five-step flow with stash, self-test, and health check
 """
 
 import subprocess
 import sys
 
+from boxmunge.backup_adopt import adopt_at_upgrade
 from boxmunge.commands.health_cmd import run_health
 from boxmunge.commands.self_test_cmd import run_self_test
 from boxmunge.commands.upgrade_report import check_upgrade
@@ -196,6 +198,24 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     return 0
 
 
+def _adopt_snapshots(paths: BoxPaths, replaced: str, header: str) -> None:
+    """Sign the snapshots the replaced release took unsigned (backup_adopt),
+    so restore and the first rollback still find them trusted. Never fails
+    the upgrade nor keeps the timers from starting, whatever goes wrong:
+    each problem is printed, logged, and recorded for root's check-all."""
+    print(header)
+    try:
+        for text, warning in adopt_at_upgrade(paths, replaced):
+            print(f"  WARNING: {text}" if warning else f"  {text}",
+                  file=sys.stderr if warning else sys.stdout)
+    except Exception as e:  # noqa: BLE001 -- adoption must never roll back an upgrade
+        log_error("backup-adopt", f"upgrade could not adopt the existing snapshots: {e!r}",
+                  paths)
+        print(f"  WARNING: adopting the existing backup snapshots failed "
+              f"({type(e).__name__}: {e}); the upgrade goes on. Snapshots without a "
+              f"signature file need --allow-unsigned to restore", file=sys.stderr)
+
+
 def _report_busy(paths: BoxPaths, excluded: Exclusions, restart: Restart) -> None:
     """Last in the apply's output, where it is read: the projects another
     operation held, which this release has not fully reached. Those not
@@ -212,7 +232,8 @@ def _report_busy(paths: BoxPaths, excluded: Exclusions, restart: Restart) -> Non
 
 
 def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:
-    """Run migrate/regen/reload/restart/version-write, then start the timers.
+    """Run migrate/regen/reload/restart/version-write, adopt the snapshots
+    taken before signing (never a failure), then start the timers.
 
     The upgrade shim handles stash creation, health checks, and rollback
     externally, so we skip those here. Returns 0 on success and 1 if any
@@ -224,14 +245,16 @@ def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:
     print(f"  Current: {current_version}")
     print(f"  New:     {new_version}\n")
     try:
-        migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 4)
+        migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 5)
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
-    restart = _restart(paths, 3, 4, regen.refused, excluded)
+    restart = _restart(paths, 3, 5, regen.refused, excluded)
     rc = _finish(paths, f"Apply {current_version} -> {new_version}",
                  migrated, regen, excluded, restart, new_version)
     if rc == 0:
-        rc = _start_timers(paths, 4, 4)
+        _adopt_snapshots(paths, current_version, "[4/5] Adopting the backup snapshots taken "
+                                                 "before signing...")
+        rc = _start_timers(paths, 5, 5)
     _report_busy(paths, excluded, restart)
     return rc
 
@@ -273,6 +296,8 @@ def _run_full(
     rc = _finish(paths, f"Upgrade {current_version} -> {new_version}",
                  migrated, regen, excluded, restart, new_version)
     if rc == 0:
+        _adopt_snapshots(paths, current_version, "\nAdopting the backup snapshots taken "
+                                                 "before signing...")
         print(f"\nUpgrade complete: {current_version} -> {new_version}")
     return rc
 

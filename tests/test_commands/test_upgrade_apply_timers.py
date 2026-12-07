@@ -44,7 +44,7 @@ def test_the_timers_start_last_after_the_project_restarts(paths, fake_timers, ca
     assert _apply(paths, fake_timers.events) == 0
     assert fake_timers.events == ["projects restarted", "version written", "timers restarted"]
     out = capsys.readouterr().out
-    assert "[4/4] Starting the boxmunge timers" in out
+    assert "[5/5] Starting the boxmunge timers" in out
     assert "boxmunge-maintenance.timer" in out and "boxmunge-jobs.path" in out
 
 
@@ -141,3 +141,67 @@ def test_time_spent_applying_does_not_use_up_the_busy_wait(paths, quick_wait, tm
         _m, _regen, excluded = upgrade_exclusions.apply_projects(paths)
     holder.join()
     assert excluded.busy == [] and applied == ["aaa", "zzz"]
+
+
+def test_snapshots_are_adopted_after_the_version_and_before_the_timers(
+        paths, fake_timers, capsys, monkeypatch) -> None:
+    """The replaced release's version decides (backup_adopt); the timers are
+    still stopped, so no backup runs on the new code meanwhile."""
+    from boxmunge.commands import upgrade_cmd
+    asked = []
+
+    def adopt(p, replaced):
+        asked.append(replaced)
+        fake_timers.events.append("adopted")
+        return [("Adopted 2 snapshot(s): myapp 2; 0 already had a signature file.", False),
+                ("Not adopted: myapp/x.tar.gz.age: a link; it needs --allow-unsigned.", True)]
+    monkeypatch.setattr(upgrade_cmd, "adopt_at_upgrade", adopt)
+    assert _apply(paths, fake_timers.events) == 0
+    assert asked == ["0.12.0"]
+    assert fake_timers.events == ["projects restarted", "version written", "adopted",
+                                  "timers restarted"]
+    captured = capsys.readouterr()
+    assert "[4/5] Adopting the backup snapshots taken before signing" in captured.out
+    assert "Adopted 2 snapshot(s)" in captured.out
+    assert "WARNING: Not adopted: myapp/x.tar.gz.age" in captured.err
+
+
+def test_a_failing_adoption_never_fails_the_apply_nor_skips_the_timers(
+        paths, fake_timers, capsys, monkeypatch) -> None:
+    from boxmunge.commands import upgrade_cmd
+
+    def broken(p, replaced):
+        raise RuntimeError("the record could not be written")
+    monkeypatch.setattr(upgrade_cmd, "adopt_at_upgrade", broken)
+    assert _apply(paths, fake_timers.events) == 0
+    assert fake_timers.events[-1] == "timers restarted"
+    err = capsys.readouterr().err
+    assert "WARNING: adopting the existing backup snapshots failed (RuntimeError" in err
+    assert "the upgrade goes on" in err
+
+
+def test_a_failed_restart_adopts_nothing(paths, fake_timers, monkeypatch) -> None:
+    from boxmunge.commands import upgrade_cmd
+    monkeypatch.setattr(upgrade_cmd, "adopt_at_upgrade",
+                        lambda p, r: fake_timers.events.append("adopted") or [])
+    assert _apply(paths, fake_timers.events, restart=Restart(failed=["a"])) == 1
+    assert "adopted" not in fake_timers.events
+
+
+def test_the_full_upgrade_adopts_once_the_version_is_written(paths, monkeypatch) -> None:
+    from boxmunge.commands import upgrade_cmd
+    events: list[str] = []
+    monkeypatch.setattr(upgrade_cmd, "adopt_at_upgrade",
+                        lambda p, r: events.append(f"adopted after {r}") or [])
+    with patch("boxmunge.commands.upgrade_cmd.create_stash"), \
+            patch("boxmunge.commands.upgrade_cmd.prune_stashes"), \
+            patch("boxmunge.commands.upgrade_cmd.apply_projects",
+                  return_value=(ManifestMigration(), Regeneration(), Exclusions())), \
+            patch("boxmunge.commands.upgrade_cmd.notify_exclusions"), \
+            patch("boxmunge.commands.upgrade_cmd.restart_projects", return_value=Restart()), \
+            patch("boxmunge.commands.upgrade_cmd.caddy_reload"), \
+            patch("boxmunge.commands.upgrade_cmd.run_health", return_value=0), \
+            patch("boxmunge.commands.upgrade_cmd.write_installed_version",
+                  lambda *a: events.append("version written")):
+        assert upgrade_cmd._run_full(paths, "0.12.3", "0.12.4", True) == 0
+    assert events == ["version written", "adopted after 0.12.3"]

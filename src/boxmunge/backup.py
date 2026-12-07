@@ -216,6 +216,18 @@ def snapshot_kind(path: Path, project_name: str) -> BackupKind | None:
     return parsed[1] if parsed else None
 
 
+def snapshot_time(path: Path, project_name: str) -> datetime | None:
+    """The UTC time a snapshot's name says it was taken, or None if the name
+    is not one of the project's snapshots or names no real time."""
+    parsed = parse_snapshot(path, project_name)
+    if parsed is None:
+        return None
+    try:
+        return datetime.strptime(parsed[0], _TIMESTAMP_FORMAT).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
 def dated_snapshots(backups_dir: Path, project_name: str,
                     ) -> list[tuple[datetime, BackupKind, Path]]:
     """The project's published snapshots with the time each is named for,

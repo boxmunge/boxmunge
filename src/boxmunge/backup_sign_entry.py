@@ -32,6 +32,11 @@ the SUDO_UID. In v1 every caller may sign any project scope.
 
 Every refusal is one stderr line, `boxmunge-backup-sign: <reason>: <what>`,
 and an exit code from SignerExit.
+
+adopt() signs a snapshot published before this box signed its snapshots,
+with the same checks on the published file. It is root's alone and runs in
+process (backup_adopt, at the upgrade that introduces signing): it has no
+argv form, so neither the wrapper nor deploy's sudo rule reaches it.
 """
 from __future__ import annotations
 
@@ -45,10 +50,11 @@ import sys
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from boxmunge import ssh_signing
-from boxmunge.backup import parse_snapshot
+from boxmunge.backup import AHEAD_SLACK, parse_snapshot, snapshot_time
 from boxmunge.backup_signing import (
     FORMAT_VERSION, NAMESPACE, PublicKey, Statement, canonical, encode_sidecar, project_scope,
     time_limit,
@@ -60,7 +66,7 @@ from boxmunge.backup_signing_key import (
 from boxmunge.config import ConfigError, load_config
 from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.fs_tree import lstat_beneath
-from boxmunge.fs_walk import descend, open_dir_path
+from boxmunge.fs_walk import descend, open_dir_path, running_as_root
 from boxmunge.log import log_file_only, log_operation, log_warning
 from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
 
@@ -141,15 +147,36 @@ def _backups_dir(projects_fd: int, project: str, paths: BoxPaths) -> int:
                       f"or not a directory ({e.strerror})") from None
 
 
-def _open_temp(backups_fd: int, temp: str, where: Path) -> int:
+def _open_plain(backups_fd: int, name: str, where: Path, missing: str) -> int:
+    """The file `name` beneath backups/, opened no-follow and non-blocking;
+    `missing` is the reason code when there is none."""
     try:
-        return open_regular_nofollow(Path(temp), os.O_RDONLY, dir_fd=backups_fd)
+        return open_regular_nofollow(Path(name), os.O_RDONLY, dir_fd=backups_fd)
     except FileNotFoundError:
-        raise Refused(SignerExit.REFUSED_INPUT, "no-temp", f"{where} does not exist") from None
+        raise Refused(SignerExit.REFUSED_INPUT, missing, f"{where} does not exist") from None
     except NotPlainFileError:
         raise Refused(SignerExit.REFUSED_INPUT, "not-plain-file",
                       f"{where} is a link, a FIFO, a directory or a file with another "
                       f"hard link") from None
+
+
+def _checked(fd: int, where: Path, owner: int, max_size: int) -> os.stat_result:
+    """The open file's stat, once it is a regular file with one link, the
+    platform owner's and within max_size. Raises Refused."""
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        raise Refused(SignerExit.REFUSED_INPUT, "not-plain-file",
+                      f"{where} is not a regular file with one link")
+    if st.st_uid != owner:
+        raise Refused(SignerExit.REFUSED_INPUT, "wrong-owner",
+                      f"{where} is owned by uid {st.st_uid}, not the platform owner "
+                      f"(uid {owner})")
+    if st.st_size > max_size:
+        raise Refused(SignerExit.REFUSED_INPUT, "oversize",
+                      f"{where} is {st.st_size} bytes, over {BLOCK}.max_size "
+                      f"({max_size} bytes); raise it in boxmunge.yml if the snapshot "
+                      f"is genuine")
+    return st
 
 
 def _hash(fd: int, size: int, max_size: int, where: Path) -> str:
@@ -192,23 +219,11 @@ def _sign(paths: BoxPaths, names: list[str], projects_fd: int, max_size: int,
         if lstat_beneath(backups_fd, final) is not None:
             raise Refused(SignerExit.REFUSED_INPUT, "final-exists",
                           f"{paths.project_backups(project) / final} already exists")
-        fd = _open_temp(backups_fd, temp, where)
+        fd = _open_plain(backups_fd, temp, where, "no-temp")
     finally:
         os.close(backups_fd)
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-            raise Refused(SignerExit.REFUSED_INPUT, "not-plain-file",
-                          f"{where} is not a regular file with one link")
-        if st.st_uid != owner:
-            raise Refused(SignerExit.REFUSED_INPUT, "wrong-owner",
-                          f"{where} is owned by uid {st.st_uid}, not the platform owner "
-                          f"(uid {owner})")
-        if st.st_size > max_size:
-            raise Refused(SignerExit.REFUSED_INPUT, "oversize",
-                          f"{where} is {st.st_size} bytes, over {BLOCK}.max_size "
-                          f"({max_size} bytes); raise it in boxmunge.yml if the snapshot "
-                          f"is genuine")
+        st = _checked(fd, where, owner, max_size)
         key, record = _load_signer(paths)
         sha256 = _hash(fd, st.st_size, max_size, where)
     finally:
@@ -222,6 +237,52 @@ def _sign(paths: BoxPaths, names: list[str], projects_fd: int, max_size: int,
                   project=project, detail={"sha256": sha256, "size": st.st_size,
                                            "sudo_uid": who.uid})
     return sidecar
+
+
+def adopt(paths: BoxPaths, backups_fd: int, project: str, name: str, owner: int,
+          upgraded_at: datetime) -> tuple[bytes, Statement]:
+    """The sidecar for a snapshot already published in the project's
+    backups/ (open at `backups_fd`, reached with no link followed), and its
+    statement: `adopted` true, `created` the time in its name.
+
+    Root's alone, in process: backup_adopt calls it at the upgrade that
+    introduces signing (`upgraded_at`) and from root's check-all. It has no
+    argv form, so no sudo rule reaches it. The checks are sign's, on the
+    published file: a regular file with one link, `owner`'s, within
+    backup_signing.max_size, hashed from the descriptor opened; and its name
+    is this project's snapshot's, for a real time no later than the upgrade
+    (AHEAD_SLACK allowed): a name dated later would be restore's default
+    pick until that time came. It signs the bytes there now: that is what
+    adoption endorses. Writes nothing; the caller publishes the sidecar and
+    logs it. Raises Refused (REFUSED_INPUT for the file's own problems; any
+    other code is the box's: the key, the config, I/O)."""
+    if not running_as_root():
+        raise Refused(SignerExit.CALLER_REFUSED, "not-root", "only root adopts snapshots")
+    where = paths.project_backups(project) / name
+    taken = snapshot_time(Path(name), project)
+    if taken is None:
+        raise Refused(SignerExit.REFUSED_INPUT, "bad-final-name",
+                      f"{where} is not named as a snapshot of project {project} taken at a "
+                      f"real time")
+    if taken - upgraded_at > AHEAD_SLACK:
+        raise Refused(SignerExit.REFUSED_INPUT, "future-name",
+                      f"{where} is named for {utc_text(taken)}, after the upgrade "
+                      f"({utc_text(upgraded_at)}): adopted, it would be restore's newest "
+                      f"snapshot until then")
+    max_size = _max_size(paths)
+    fd = _open_plain(backups_fd, name, where, "gone")
+    try:
+        st = _checked(fd, where, owner, max_size)
+        key, record = _load_signer(paths)
+        sha256 = _hash(fd, st.st_size, max_size, where)
+    finally:
+        os.close(fd)
+    stmt = Statement(v=FORMAT_VERSION, scope=project_scope(project), name=name, sha256=sha256,
+                     size=st.st_size, box=record.box, created=utc_text(taken), adopted=True,
+                     signed_at=utc_text())
+    text = canonical(stmt)
+    sidecar = encode_sidecar(text, key, _signature(paths, key, text.encode("ascii"), NAMESPACE))
+    return sidecar, stmt
 
 
 def _load_signer(paths: BoxPaths) -> tuple[PublicKey, PublicRecord]:

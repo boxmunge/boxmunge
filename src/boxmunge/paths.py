@@ -170,6 +170,9 @@ class BoxPaths:
         self.docker_patch_state = self.upgrade_root / "docker-patch.json"
         # Projects an upgrade apply could not regenerate (regen_pending).
         self.regen_pending = self.upgrade_root / "regen-pending.json"
+        # Snapshots an upgrade could not adopt yet, retried by root's check-all
+        # (backup_adopt).
+        self.adopt_pending = self.upgrade_root / "adopt-pending.json"
         # CISA KEV catalog cache (singleton, fleet-wide). Refreshed best-effort
         # before each scan; consumed by the CVE policy engine as the
         # active-exploitation signal.
