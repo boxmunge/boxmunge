@@ -14,12 +14,14 @@ run `boxmunge doctor` to migrate the key.
 """
 
 import enum
+import hashlib
 import os
 import re
 import secrets
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -336,17 +338,29 @@ def _open_for_age(path: Path, flags: int, what: str) -> int:
                           f"file, so something replaced it. {e}") from e
 
 
-def encrypt_to_temp(input_path: Path, backups_dir: Path, paths: BoxPaths) -> Path:
+@dataclass(frozen=True)
+class Encrypted:
+    """A finished, unpublished ciphertext: its temp, and the sha256 and size
+    of what age wrote, read back from the temp's own descriptor."""
+
+    path: Path
+    sha256: str
+    size: int
+
+
+def encrypt_to_temp(input_path: Path, backups_dir: Path, paths: BoxPaths) -> Encrypted:
     """Encrypt a file to the recipient of ``paths.backup_key`` using age,
-    into a new temp file in ``backups_dir``; return the temp's path.
+    into a new temp file in ``backups_dir``.
 
     age reads the input from a no-follow descriptor on stdin and writes the
     ciphertext to the temp file's own descriptor on stdout: it opens no name
     in backups/, so a name swapped for a link there redirects nothing. The
     temp (``.encrypt-<12 hex>.tmp``, the name the backup signer accepts) is
-    the platform owner's, and is confirmed still the file written. It is
-    not published: snapshot_publish signs it and gives it its name. On any
-    failure the temp is removed and nothing is left.
+    the platform owner's, and is confirmed still the file written. Its
+    digest is taken from that descriptor, so the signature can be checked
+    against the bytes age wrote. It is not published: snapshot_publish
+    signs it and gives it its name. On any failure the temp is removed and
+    nothing is left.
     """
     key_path = paths.backup_key
     if not key_path.exists():
@@ -366,14 +380,25 @@ def encrypt_to_temp(input_path: Path, backups_dir: Path, paths: BoxPaths) -> Pat
                     tools.pipe(["age", "--encrypt", "-r", recipient],
                                stdin=in_fd, stdout=fd, timeout=BACKUP_CMD_TIMEOUT)
                     _check_still_named(fd, tmp_path)
+                    sha256, size = _digest(fd)
                 finally:
                     os.close(fd)
             except BaseException:
                 unlink_nofollow(tmp_path, missing_ok=True)
                 raise
-            return tmp_path
+            return Encrypted(tmp_path, sha256, size)
         finally:
             os.close(in_fd)
+
+
+def _digest(fd: int) -> tuple[str, int]:
+    """sha256 and size of everything in the open file, read from its start."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    digest, size = hashlib.sha256(), 0
+    while chunk := os.read(fd, 1 << 20):
+        digest.update(chunk)
+        size += len(chunk)
+    return digest.hexdigest(), size
 
 
 def _check_still_named(fd: int, path: Path) -> None:

@@ -1,5 +1,6 @@
 """Tests for boxmunge.backup — service resolution, encryption, decryption."""
 
+import hashlib
 import os
 import re
 import stat
@@ -78,7 +79,8 @@ class TestEncryptFile:
             return subprocess.CompletedProcess(cmd, 0)
         system_container.handler = age
 
-        temp = encrypt_to_temp(input_file, bdir, paths)
+        encrypted = encrypt_to_temp(input_file, bdir, paths)
+        temp = encrypted.path
 
         [cmd] = system_container.calls
         assert cmd == ["age", "--encrypt", "-r", RECIPIENT]  # no path at all
@@ -87,6 +89,8 @@ class TestEncryptFile:
         # for its signature (snapshot_publish).
         assert re.fullmatch(r"\.encrypt-[0-9a-f]{12}\.tmp", temp.name)
         assert temp.read_bytes() == b"ciphertext"
+        assert (encrypted.sha256, encrypted.size) == (
+            hashlib.sha256(b"ciphertext").hexdigest(), len(b"ciphertext"))
         assert sorted(f.name for f in bdir.iterdir()) == sorted([".dump-x.tar.gz", temp.name])
 
     def test_encrypt_raises_on_missing_key(self, paths) -> None:

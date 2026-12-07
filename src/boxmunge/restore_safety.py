@@ -73,14 +73,30 @@ def _verify_tar(f) -> None:  # noqa: ANN001 — a binary file object
             pass
 
 
+def safety_signer(paths: BoxPaths) -> SignerCheck:
+    """The backup signer, asked now whether it can sign the safety snapshot:
+    before restore starts anything for its dump. Raises RestoreError."""
+    signer = SignerCheck(paths)
+    try:
+        signer.require()
+    except SnapshotNotStored as e:
+        raise RestoreError(
+            f"pre-restore safety snapshot not taken: {e} (or use --no-safety-snapshot "
+            f"to restore without one)"
+        ) from e
+    return signer
+
+
 def take_safety_snapshot(
     project_name: str, paths: BoxPaths, dump_command: str, service: str,
+    signer: SignerCheck | None = None,
 ) -> Path:
     """Dump and encrypt the project's current data next to its backups.
 
     It is an ordinary snapshot of kind ``prerestore``, signed like every
     other (snapshot_publish), so ``restore`` can list and restore it. A
-    backup signer that cannot sign stops it before the dump. It is never
+    backup signer that cannot sign stops it before the dump (``signer``: the
+    check restore already made, safety_signer; None asks now). It is never
     pruned here, because pruning before the restore could delete the very
     snapshot being restored; ``restore`` prunes this kind after it succeeds.
     """
@@ -90,13 +106,7 @@ def take_safety_snapshot(
             "is not set in the manifest (use --no-safety-snapshot to restore "
             "without one)"
         )
-    try:
-        SignerCheck(paths).require()
-    except SnapshotNotStored as e:
-        raise RestoreError(
-            f"pre-restore safety snapshot not taken: {e} (or use --no-safety-snapshot "
-            f"to restore without one)"
-        ) from e
+    signer = signer or safety_signer(paths)
     try:
         raw = execute_dump(paths, project_name, dump_command, service)
     except BackupError as e:
@@ -106,7 +116,7 @@ def take_safety_snapshot(
         ) from e
     try:
         out = paths.project_backups(project_name) / backup_filename(project_name, BackupKind.PRERESTORE)
-        store_snapshot(paths, project_name, raw, out)
+        store_snapshot(paths, project_name, raw, out, signer)
     except (BackupError, FileNotFoundError) as e:
         raise RestoreError(f"pre-restore safety snapshot failed: {e}") from e
     finally:

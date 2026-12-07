@@ -208,7 +208,7 @@ class TestV0916Regression:
         plain = bdir / ".dump-v0916.tar.gz"
         plain.write_bytes(b"snapshot payload")
         snapshot = bdir / "snap.tar.gz.age"
-        encrypt_to_temp(plain, bdir, int_paths).rename(snapshot)
+        encrypt_to_temp(plain, bdir, int_paths).path.rename(snapshot)
         plain.unlink()
         return snapshot
 

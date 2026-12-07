@@ -4,7 +4,7 @@
  "when": "after",
  "kind": "fact",
  "title": "Backups are signed when taken; a backup that cannot be signed fails",
- "change": "Every new snapshot is signed by the box's backup signer and gets a signature file beside it, <snapshot>.sig. The snapshot stays a plain age file. A snapshot is published only with its signature: if signing fails, nothing is stored and the backup fails with the usual failure alert. Each backup checks the signer before it dumps (backup-all once per run), so a broken signer stops it before any service is stopped; the message names the fix. Retention prunes a snapshot with its signature, and backup-sync copies both. Give .sig files the same off-site lifecycle rule as snapshots, and copy both when fetching a snapshot back.",
+ "change": "Every new snapshot is signed by the box's backup signer and gets a signature file beside it, <snapshot>.sig. The snapshot stays a plain age file. A snapshot is published only with its signature: if signing fails, nothing is stored and the backup fails with the usual failure alert. Each backup checks the signer before it dumps (backup-all once per run), so a broken signer stops it before any service is stopped; the message names the fix. A prod-deploy whose pre-deploy snapshot cannot be signed continues, as for any failed pre-deploy backup, with a warning and an alert; a full 'boxmunge upgrade' skips its self-test instead of failing. Retention prunes a snapshot with its signature, and backup-sync copies both. Give .sig files the same off-site lifecycle rule as snapshots, and copy both when fetching a snapshot back.",
  "verify": "As the deploy user, run 'backup <project>': backups/ then holds the new snapshot and its .sig file.",
  "files": [],
  "superseded_by": null,

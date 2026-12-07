@@ -7,6 +7,7 @@ the way restore checks one: backup_signing.verify against the box's key.
 """
 from __future__ import annotations
 
+import dataclasses
 import errno
 import hashlib
 import os
@@ -18,12 +19,14 @@ from unittest.mock import patch
 import pytest
 
 from boxmunge import backup, backup_sign_entry, signer_client
+from boxmunge import notify as notify_module
 from boxmunge.backup import BackupKind, parse_snapshot, prune_backups, sidecar_path
 from boxmunge.backup_evidence import project_evidence
 from boxmunge.backup_signing import parse_sidecar, project_scope, verify
 from boxmunge.backup_signing_key import ensure, read_record, trusted_keys
-from boxmunge.commands import backup_cmd
+from boxmunge.commands import backup_cmd, restore
 from boxmunge.commands.backup_cmd import run_backup_all, snapshot_locked, sweep_stale_dumps
+from boxmunge.commands.deploy_steps import take_pre_deploy_snapshot
 from boxmunge.restore_safety import RestoreError, take_safety_snapshot
 from boxmunge.signer_client import SignerError
 from tests.backup_alert_helpers import CONFIG, Alerts, backed_up_project
@@ -231,6 +234,116 @@ def test_the_sweep_removes_what_an_interrupted_backup_left(paths, project) -> No
         assert f"Removed {what}" in log
 
 
+@pytest.mark.parametrize("field,value", [("sha256", "0" * 64), ("size", 1), ("box", "0" * 26),
+                                         ("name", f"{P}-2026-01-01T000000-manual.tar.gz.age"),
+                                         ("scope", "project:blog")])
+def test_a_signature_over_something_else_publishes_nothing(
+        paths, project, fake_signer, field, value) -> None:
+    fake_signer.tamper = lambda stmt: dataclasses.replace(stmt, **{field: value})
+    result = _backup(paths)
+    assert result.rc == 1
+    assert f"signed something other than this snapshot (its {field} differ" in result.cause
+    assert _files(paths) == []
+
+
+def test_a_signature_by_another_key_publishes_nothing(paths, project, fake_signer) -> None:
+    real_check = fake_signer.check
+
+    def other_key(paths_):
+        info = real_check(paths_)
+        return dataclasses.replace(info, public_key="bmsig-ed25519:" + "A" * 43)
+    with patch.object(signer_client, "check", other_key):
+        result = _backup(paths)
+    assert result.rc == 1 and "does not check out against this box's key" in result.cause
+    assert _files(paths) == []
+
+
+def test_an_interruption_between_the_two_names_leaves_only_the_sidecar(
+        paths, project, monkeypatch) -> None:
+    real = backup.link_nofollow
+
+    def interrupted(src, dst):
+        if dst.name.endswith(".tar.gz.age"):
+            raise KeyboardInterrupt
+        return real(src, dst)
+    monkeypatch.setattr(backup, "link_nofollow", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _backup(paths)
+    [orphan] = _files(paths)
+    assert orphan.endswith(".tar.gz.age.sig")     # no temp, no snapshot without it
+    monkeypatch.setattr(backup, "link_nofollow", real)
+    result = _backup(paths)                       # the next backup sweeps it
+    assert _files(paths) == [result.snapshot.name, f"{result.snapshot.name}.sig"]
+
+
+def test_a_sidecar_not_confirmed_on_disk_still_publishes_the_pair_and_says_so(
+        paths, project, monkeypatch) -> None:
+    real, calls = backup.fsync_dir, []
+
+    def first_fails(directory):
+        calls.append(directory)
+        if len(calls) == 1:
+            raise OSError(5, "Input/output error")
+        return real(directory)
+    monkeypatch.setattr(backup, "fsync_dir", first_fails)
+    result = _backup(paths)
+    assert result.rc == 1 and "could not be confirmed flushed" in result.cause
+    [snapshot] = [f for f in _files(paths) if f.endswith(".tar.gz.age")]
+    assert f"{snapshot}.sig is in place" in result.cause
+    assert _files(paths) == [snapshot, f"{snapshot}.sig"]
+    assert project_evidence(paths, P).snapshot == snapshot
+
+
+def test_both_not_confirmed_on_disk_names_both(paths, project, monkeypatch) -> None:
+    def fails(directory):
+        raise OSError(5, "Input/output error")
+    monkeypatch.setattr(backup, "fsync_dir", fails)
+    result = _backup(paths)
+    [snapshot] = [f for f in _files(paths) if f.endswith(".tar.gz.age")]
+    assert f"The snapshot {snapshot} is in place" in result.cause
+    assert f"Its signature file too: The snapshot {snapshot}.sig is in place" in result.cause
+
+
+def test_a_broken_signer_lets_the_deploy_go_on_loudly(paths, project, fake_signer,
+                                                      monkeypatch, capsys) -> None:
+    fake_signer.fail_check = REFUSED
+    alerts, dumps = Alerts(), Dumps()
+    monkeypatch.setattr(notify_module, "notify", alerts)
+    manifest = {"backup": {"type": "postgres", "dump_command": "dump"},
+                "services": {"web": {}}}
+    with patch.object(backup_cmd, "execute_dump", dumps):
+        assert take_pre_deploy_snapshot(P, paths, manifest, False) is None
+    err = capsys.readouterr().err
+    assert "WARN: Pre-deploy backup NOT taken: the backup signer is not available " \
+           "(sudo refused the backup signer). Fix: run: sudo /opt/boxmunge/bin/" \
+           "boxmunge-upgrade install-sudoers. The deploy continues without a data " \
+           "snapshot" in err
+    assert dumps.calls == 0 and _files(paths) == []
+    evidence = project_evidence(paths, P)
+    assert evidence.failing_since is not None
+    assert "pre-deploy snapshot was not taken" in evidence.failure
+    [(title, body, _priority)] = alerts.sent
+    assert title == f"{P}: scheduled backup failed" and "install-sudoers" in body
+    assert "Deploy continues without a data snapshot" in paths.log_file.read_text()
+
+
+def test_a_safety_snapshot_starts_nothing_when_the_signer_cannot_sign(
+        paths, project, fake_signer, monkeypatch) -> None:
+    fake_signer.fail_check = REFUSED
+    monkeypatch.setattr(restore, "_start_service",
+                        lambda *a, **k: pytest.fail("a service was started"))
+    with pytest.raises(RestoreError, match="sudo refused"):
+        restore._safety_snapshot(P, paths, "dump", "web", True)
+
+
+def test_the_sweep_leaves_and_reports_what_is_not_a_regular_file(paths, project) -> None:
+    bdir = paths.project_backups(P)
+    (bdir / ".encrypt-0123456789ab.tmp").mkdir()
+    sweep_stale_dumps(paths, P)
+    assert _files(paths) == [".encrypt-0123456789ab.tmp"]
+    assert "not a regular file" in paths.log_file.read_text()
+
+
 @pytest.fixture
 def real_signer(paths, project, monkeypatch, capfd):
     """signer_client's own check and sign, reaching the real signer entry
@@ -273,10 +386,10 @@ def test_the_real_signer_refuses_a_temp_swapped_for_a_link(
     encrypt = backup.encrypt_to_temp
 
     def then_swap(dump, backups_dir, paths_):
-        temp = encrypt(dump, backups_dir, paths_)
-        temp.unlink()
-        temp.symlink_to(victim)
-        return temp
+        encrypted = encrypt(dump, backups_dir, paths_)
+        encrypted.path.unlink()
+        encrypted.path.symlink_to(victim)
+        return encrypted
     monkeypatch.setattr(backup, "encrypt_to_temp", then_swap)
     result = _backup(paths)
     assert result.rc == 1 and "not-plain-file" in result.cause

@@ -11,6 +11,7 @@ process that died without unwinding (SIGKILL, power loss).
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 from pathlib import Path
 
@@ -97,29 +98,43 @@ def execute_dump(
             unlink_nofollow(raw_path, missing_ok=True)
 
 
-def remove_stale_dumps(paths: BoxPaths, project_name: str) -> list[tuple[str, Path]]:
+def remove_stale_dumps(paths: BoxPaths, project_name: str) -> list[tuple[str, Path, bool]]:
     """Delete what a dead backup stranded: plaintext dumps, encryption and
     signature temps, and sidecars whose snapshot is gone (an interruption
-    between the two publishes, or a prune). Returns (what it was, path) for
-    each. Call under the project lock: every backup's temps are made under
-    it, so none found then is in use."""
+    between the two publishes, or a prune). Returns (what it was, path,
+    removed) for each: only a regular file is removed; anything else at
+    such a name (a directory, a link) is left alone for the caller to
+    report. Call under the project lock: every backup's temps are made
+    under it, so none found then is in use."""
     backups_dir = paths.project_backups(project_name)
     if not backups_dir.exists():
         return []
-    stale: list[tuple[str, Path]] = []
+    found: list[tuple[str, Path, bool]] = []
     for p in sorted(backups_dir.iterdir()):
-        name = p.name
-        if name.startswith(DUMP_PREFIX) and p.is_file():
-            stale.append(("stale plaintext dump", p))
-        elif name.startswith(ENCRYPT_TEMP_PREFIX) and name.endswith(TEMP_SUFFIX):
-            stale.append(("unsigned encryption temp", p))
-        elif name.startswith(SIG_TEMP_PREFIX) and name.endswith(TEMP_SUFFIX):
-            stale.append(("signature temp", p))
-        elif name.endswith(SIDECAR_SUFFIX) and _orphan_sidecar(p, project_name):
-            stale.append(("signature with no snapshot", p))
-    for _what, p in stale:
-        unlink_nofollow(p, missing_ok=True)
-    return stale
+        what = _stale_kind(p, project_name)
+        if what is None:
+            continue
+        try:
+            regular = stat.S_ISREG(p.lstat().st_mode)
+        except FileNotFoundError:
+            continue
+        if regular:
+            unlink_nofollow(p, missing_ok=True)
+        found.append((what, p, regular))
+    return found
+
+
+def _stale_kind(path: Path, project_name: str) -> str | None:
+    name = path.name
+    if name.startswith(DUMP_PREFIX):
+        return "stale plaintext dump"
+    if name.startswith(ENCRYPT_TEMP_PREFIX) and name.endswith(TEMP_SUFFIX):
+        return "unsigned encryption temp"
+    if name.startswith(SIG_TEMP_PREFIX) and name.endswith(TEMP_SUFFIX):
+        return "signature temp"
+    if name.endswith(SIDECAR_SUFFIX) and _orphan_sidecar(path, project_name):
+        return "signature with no snapshot"
+    return None
 
 
 def _orphan_sidecar(path: Path, project_name: str) -> bool:

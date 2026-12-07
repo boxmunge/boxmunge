@@ -10,6 +10,7 @@ chown recorded for the next deploy.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -17,7 +18,7 @@ from unittest.mock import patch
 import pytest
 
 from boxmunge import backup
-from boxmunge.backup import BackupKind
+from boxmunge.backup import BackupKind, Encrypted
 from boxmunge.commands import backup_cmd
 from boxmunge.pending_snapshot import record_pending
 from boxmunge.release import previous_dir
@@ -57,10 +58,11 @@ def _backup(paths, kind=BackupKind.PREDEPLOY) -> int:
         raw.write_text("dump")
         return raw
 
-    def encrypt(src: Path, backups_dir: Path, paths_) -> Path:
+    def encrypt(src: Path, backups_dir: Path, paths_) -> Encrypted:
         temp = backups_dir / ".encrypt-0123456789ab.tmp"
-        temp.write_text(src.read_text())
-        return temp
+        data = src.read_bytes()
+        temp.write_bytes(data)
+        return Encrypted(temp, hashlib.sha256(data).hexdigest(), len(data))
     with patch.object(backup_cmd, "execute_dump", dump), \
             patch.object(backup, "encrypt_to_temp", encrypt):
         return backup_cmd._run_backup_inner(P, paths, "cat /data", "web", kind, 5).rc

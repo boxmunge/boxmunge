@@ -1,10 +1,12 @@
 """Tests for boxmunge backup command logic."""
 
 import fcntl
+import hashlib
 import os
 from unittest.mock import patch, MagicMock
 
 import boxmunge.commands.backup_cmd as backup_cmd
+from boxmunge.backup import Encrypted
 from boxmunge.commands.backup_cmd import (
     BackupResult, run_backup, run_backup_all, list_snapshots,
 )
@@ -66,8 +68,9 @@ def _setup_project(paths: BoxPaths, manifest: str) -> None:
 def _encrypted(dump, backups_dir, paths_):
     """backup.encrypt_to_temp's temp, holding the dump as it is."""
     temp = backups_dir / ".encrypt-0123456789ab.tmp"
-    temp.write_bytes(dump.read_bytes())
-    return temp
+    data = dump.read_bytes()
+    temp.write_bytes(data)
+    return Encrypted(temp, hashlib.sha256(data).hexdigest(), len(data))
 
 
 class TestRunBackup:
