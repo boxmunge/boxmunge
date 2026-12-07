@@ -53,9 +53,11 @@ def hold_back(plan: SourcePlan, hold_ids: tuple[str, ...]) -> None:
         if isinstance(action, Remove):
             plan.held.append(Held(action.where, action.name, action.first, action.last,
                                   hold_ids))
+        elif isinstance(action, Scrub) and action.first is None:
+            plan.notes.append(f"not finished while held: a half-blanked line in "
+                              f"{action.where / action.name}")
         elif isinstance(action, Scrub):
-            first = action.first if action.first is not None else action.last
-            plan.held.append(Held(action.where, action.name, first or 0.0, action.last or 0.0,
+            plan.held.append(Held(action.where, action.name, action.first, action.last,
                                   hold_ids))
         elif isinstance(action, Rotate):
             plan.notes.append(f"not rotated while held: {action.what}")

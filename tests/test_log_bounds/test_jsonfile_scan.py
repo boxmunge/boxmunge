@@ -53,14 +53,22 @@ def test_an_unexpected_line_stops_the_scan_at_it() -> None:
         assert sc.lines == 1 and not sc.whole
 
 
-def test_a_torn_blank_is_finished_only_as_the_first_live_line() -> None:
+def test_a_torn_blank_is_finished_wherever_it_sits() -> None:
     line = jline(ago(40))
-    torn = b" " * 20 + line[20:]
-    data = b" " * 9 + b"\n" + torn + jline(ago(35)) + jline(ago(1))
+    front = b" " * 20 + line[20:]                                   # a process stopped
+    back = line[:30] + b" " * (len(line) - 31) + b"\n"              # a power cut
+    data = b" " * 9 + b"\n" + front + jline(ago(35)) + back + jline(ago(1))
     sc = scan([data], CUT)
-    assert sc.torn and sc.lines == 1 and _runs_bytes(data, sc) == torn + jline(ago(35))
-    later = scan([jline(ago(40)) + torn], CUT)
-    assert later.unexpected and "partly blanked" in later.unexpected
+    assert sc.torn and sc.lines == 1 and not sc.unexpected
+    assert _runs_bytes(data, sc) == front + jline(ago(35)) + back
+
+
+def test_a_torn_blank_is_left_while_a_hold_keeps_lines() -> None:
+    torn = b" " * 20 + jline(ago(40))[20:]
+    data = jline(ago(40), "kept") + torn + jline(ago(39), "drop") + jline(ago(1))
+    sc = scan([data], CUT, keep=lambda e: "kept" in e.log)
+    assert not sc.torn and sc.kept == 1 and sc.lines == 1
+    assert _runs_bytes(data, sc) == jline(ago(39), "drop")
 
 
 def test_keep_holds_lines_back_without_stopping() -> None:

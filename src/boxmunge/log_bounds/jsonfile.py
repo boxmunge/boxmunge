@@ -9,10 +9,13 @@ container cannot forge a line, a newline or a time. A line here is one of:
 - BLANK: nothing but spaces before its newline: an entry the scrub blanked.
 - an ENTRY: a JSON object with an RFC 3339 `time` (with a zone, after 2000),
   and only the keys dockerd writes (`log`, `stream`, `time`, `attrs`).
-- TORN: it begins with a space but is not blank. dockerd always begins a
-  line with `{`, so this is a blank the scrub began front to back and did not
-  finish (a crash, a full disk). Only as the first line that is not blank is
-  it finished; anywhere else it is unexpected.
+- TORN: it begins or ends with a space but is not blank. dockerd begins
+  every line with `{` and ends it with `}`, so this is a blank the scrub began
+  and did not finish: a process stopped part-way through a write leaves the
+  front blanked, a power cut before the data reached the disk can leave any
+  page of it, so the back too. It is finished wherever it sits before the
+  scan stops (the scrub blanks only lines before the first young one), except
+  while a hold keeps some of the segment's lines (`keep`): then it is left.
 - anything else: unexpected (a format change, a damaged file). Nothing at or
   after it is touched, and the caller reports it.
 
@@ -89,7 +92,7 @@ class Scan:
     newest: float | None = None    # newest entry read
     unexpected: str | None = None  # why the scan stopped at an unexpected line
     partial: bool = False          # stopped at an incomplete last line
-    torn: bool = False             # the first live line was a torn blank, finished now
+    torn: bool = False             # a half-blanked line is finished now
     _open: list = field(default_factory=list)   # the run being built: [offset, length, hash]
 
     @property
@@ -145,7 +148,6 @@ def scan(chunks: Iterable[bytes], cutoff: float,
          keep: Callable[[Entry], bool] | None = None) -> Scan:
     """Read a segment's bytes (`chunks`, from offset 0) and plan its blanking."""
     out = Scan()
-    live = False                   # a line that is not blank has been seen
     try:
         for offset, line in _lines(chunks):
             if not line.endswith(b"\n"):
@@ -154,14 +156,11 @@ def scan(chunks: Iterable[bytes], cutoff: float,
             body = line[:-1]
             if not body.strip(b" "):
                 continue                                   # BLANK
-            if body.startswith(b" "):
-                if live:
-                    out.unexpected = f"line at byte {offset}: a partly blanked line after others"
-                    break
-                out.torn = live = True                     # TORN: finish what was begun
-                out._blank(offset, line)
+            if body.startswith(b" ") or body.endswith(b" "):
+                if keep is None:                           # TORN: finish what was begun,
+                    out.torn = True                        # but not while a hold keeps
+                    out._blank(offset, line)               # lines: it may be one of them
                 continue
-            live = True
             try:
                 e = entry(body)
             except Unexpected as why:

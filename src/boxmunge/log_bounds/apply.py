@@ -60,9 +60,15 @@ WHAT = "the log retention record"
 # (source, planner(layout, host, horizon, paths, held, holds)), in the order run;
 # `held`: a box preservation hold keeps the source (holding.py); `holds`: all
 # open holds, for the sources a project hold can keep in part (docker_json).
+# The json-file logs come before CrowdSec: a restart of CrowdSec makes it
+# reattach to Caddy's log and read it again, which should find it blanked.
 SOURCES = (
     (journald.SOURCE, lambda layout, host, horizon, paths, held, holds:
         journald.plan(layout, host, horizon, held)),
+    (docker_json.CADDY_SOURCE, lambda layout, host, horizon, paths, held, holds:
+        docker_json.plan_caddy(layout, host, horizon, paths, holds)),
+    (docker_json.CONTAINERS_SOURCE, lambda layout, host, horizon, paths, held, holds:
+        docker_json.plan_containers(layout, host, horizon, paths, holds)),
     (crowdsec_db.SOURCE, lambda layout, host, horizon, paths, held, holds:
         crowdsec_db.plan(layout, host, horizon, held)),
     ("crowdsec logs", lambda layout, host, horizon, paths, held, holds:
@@ -73,10 +79,6 @@ SOURCES = (
         auditd.plan(layout, host, horizon, held)),
     (boxmunge_logs.SOURCE, lambda layout, host, horizon, paths, held, holds:
         boxmunge_logs.plan(paths, horizon)),
-    (docker_json.CADDY_SOURCE, lambda layout, host, horizon, paths, held, holds:
-        docker_json.plan_caddy(layout, host, horizon, paths, holds)),
-    (docker_json.CONTAINERS_SOURCE, lambda layout, host, horizon, paths, held, holds:
-        docker_json.plan_containers(layout, host, horizon, paths, holds)),
 )
 
 
@@ -113,6 +115,11 @@ class Outcome:
     @property
     def problems(self) -> list[str]:
         return [f"{r.plan.source}: {p}" for r in self.sources for p in r.problems]
+
+    @property
+    def warnings(self) -> list[str]:
+        """Standing conditions (SourcePlan.warnings): reported, never a failure."""
+        return [f"{r.plan.source}: {w}" for r in self.sources for w in r.plan.warnings]
 
     @property
     def planned_removals(self) -> int:
@@ -327,6 +334,8 @@ def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
                                                for r in outcome.sources for d in r.done), paths)
         for problem in outcome.problems:
             log_error(COMPONENT, problem, paths)
+        for warning in outcome.warnings:
+            log_operation(COMPONENT, f"warning: {warning}", paths)
 
 
 def unconfirmed(paths: BoxPaths) -> frozenset[str]:
@@ -384,6 +393,7 @@ def _record(paths: BoxPaths, outcome: Outcome, now: datetime,
         return
     root_record.write_json(paths, path, {"max_age": outcome.max_age, "ran_at": now.isoformat(),
                                          "problems": outcome.problems,
+                                         "warnings": outcome.warnings,
                                          "failed_changes": failed}, WHAT)
 
 

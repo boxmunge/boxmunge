@@ -54,13 +54,15 @@ def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False,
         for result in outcome.sources:
             for note in result.plan.notes:
                 print(f"{indent}  {result.plan.source}: {note}")
+            for warning in result.plan.warnings:
+                print(f"{indent}  {result.plan.source}: WARNING: {warning}")
         return
     print(f"{indent}{_head(outcome, acted, preview)}")
     for result in outcome.sources:
         lines = ([describe(a, outcome.cutoff, done=False) for a in result.plan.actions]
                  if outcome.dry_run else result.done)
         if not (lines or result.plan.notes or result.plan.kept or result.plan.held
-                or result.problems):
+                or result.problems or result.plan.warnings):
             continue
         print(f"{indent}  {result.plan.source}:")
         for line in lines:
@@ -79,6 +81,8 @@ def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False,
             print(f"{indent}    {describe_held(held, reasons)}")
         for note in result.plan.notes:
             print(f"{indent}    {note}")
+        for warning in result.plan.warnings:
+            print(f"{indent}    WARNING: {warning}")
         for problem in result.problems:
             print(f"{indent}    ERROR: {problem}", file=sys.stderr)
 

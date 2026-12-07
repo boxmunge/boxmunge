@@ -3463,9 +3463,11 @@ the run bounds them line by line, as sources `caddy log` and `container logs`:
 - In any other segment, **the active one included, each line past the limit is overwritten in
   place with spaces of the same length** (its newline kept): the file keeps its inode, its size
   and every other byte where it was. This is why it is safe while dockerd writes: dockerd writes
-  at its own offset and never re-reads the file, `docker logs` (with or without `--since` or
-  `--tail`) skips the blank lines, and a follower such as CrowdSec reads only what is new, so it
-  never sees them. Truncating or replacing the file is not safe: dockerd would keep writing to
+  at its own offset and never re-reads the file, `docker logs` and `--since` skip the blank lines
+  (tested on Docker 29 with a live writer and a follower: no lines lost, no errors), and a
+  follower such as CrowdSec reads only what is new, so it never sees them. `docker logs --tail N`
+  counts blank lines, so it returns fewer than N lines when kept lines sit behind blanked ones
+  (under a hold). Truncating or replacing the file is not safe: dockerd would keep writing to
   the old file (lines lost), or leave a hole that makes `docker logs --since` silently return
   nothing. Only lines past the limit are blanked, never a younger one, so the daily run does it
   without `--purge-now`, and `--purge-now` removes nothing more from these logs. A segment is
@@ -3477,35 +3479,50 @@ the run bounds them line by line, as sources `caddy log` and `container logs`:
   newline yet (dockerd is writing it) is never touched.
 - Just before each write the bytes are read again and compared with what was planned; a segment
   that changed, shrank or was replaced meanwhile is left as it is from there and reported (the
-  next run plans it again). A run stopped part-way (a full disk, a crash) leaves at most one line
-  half blanked, which the next run finishes; nothing is ever copied, so no space is needed, but
+  next run plans it again). A run stopped part-way leaves lines half blanked: one, blanked at its
+  front, when the process stops (a full disk, a kill); after a power cut before the data reached
+  the disk, any of the run's lines, blanked at the front, the back or in part. dockerd's lines
+  begin with `{` and end with `}`, so a line beginning or ending with a space is the scrub's own,
+  and the next run finishes it (not while a hold keeps some of that log's lines); one blanked only
+  in its middle either still reads as an entry past the limit (blanked again) or stops the
+  blanking there, reported. Nothing is ever copied, so no space is needed, but
   a run refuses to start blanking a file with less free space than it blanks plus 64 MiB (a
   copy-on-write file system needs new blocks for it).
 
-Not bounded by age, and reported as a problem each run (the run exits 1 and `retention-bounds`
-warns): a container on another log driver (`local`: a project's choice; `none` keeps nothing), and
-a container with `max-file` 1 and a `max-size`, because dockerd then truncates its active log in
-place when it rotates, so a line planned for blanking could be a new one by the time it is
-written: give it `max-file` 2 or more. Also refused and reported: a `LogPath` that is not exactly
-dockerd's, a segment that is a link, has another hard link, or is not root's.
+Not bounded by age, and reported as a `WARNING` each run (in the run's output and record, so
+`retention-bounds` warns; the run does not exit 1 for it, since these are a project's own
+choices): a container on another log driver (`local`; `none` keeps nothing), and a container
+with `max-file` 1 and a `max-size`, because dockerd then truncates its active log in place when it
+rotates, so a line planned for blanking could be a new one by the time it is written: give it
+`max-file` 2 or more. Also a warning: a line dated over a day ahead of the box's clock, at which
+blanking stops for that segment. Refused and reported as a problem (the run exits 1): a `LogPath`
+that is not exactly dockerd's, a segment that is a link, has another hard link, or is not root's.
 
 With `compress` on (a project's choice), rotated segments are gzipped by dockerd and are not
 rewritten: a compressed segment goes whole once its newest line is past the limit, and until then
 its older lines linger (the run notes it); an uncompressed rotated segment is left to dockerd,
-which is compressing it.
+which is compressing it. If the active segment rotates while it is being blanked, or after a run
+stopped part-way, dockerd may compress a half-blanked line into the `.gz`; it stays there until
+that segment goes whole.
 
 Residuals: blanked lines keep their bytes until dockerd rotates them out, so the size caps
 (5 × 50 MB for Caddy; the daemon's or the project's for containers) count them as before. A
-`docker logs` started at the very moment a run blanks a line can read that one line half blank;
-dockerd skips it. The scrub relies on how `json-file` works today (Docker 29); after a Docker
-engine upgrade, check the first run's output.
+`docker logs` (not a follower) that reads a line while it is being blanked, or a half-blanked line
+left by a stopped run, meets invalid JSON there: dockerd's decoder starts again and can drop the
+lines it had buffered (several KB), or the command fails with an error; run it again. Blanking is
+not erasure: the old bytes can survive in a copy-on-write file system's old blocks, an SSD's
+remapped blocks, disk or VPS snapshots, and backups of Docker's data root. The run blanks
+Caddy's log before it restarts CrowdSec (which then reads the log again). The scrub relies on how
+`json-file` works today (Docker 29); after a Docker engine upgrade, check the first run's
+output.
 
 **Holds.** A box hold on `caddy` or `containers` keeps that whole source: nothing in it is removed
 or blanked. A project hold on `containers` keeps every container of the project and of its
 staging copy. A project hold on `caddy` keeps Caddy's lines whose request host is one of the
 project's domains (production, and staging while it is up), every line Caddy writes to stderr,
-and any line that cannot be tied to a host; while a held project's domains cannot be read (no
-longer deployed, or its manifest unreadable), every Caddy line is kept.
+and any line that cannot be tied to another project (no host, or a host no project serves now,
+which may be one the held project served before); while a held project's domains cannot be
+read (no longer deployed, or its manifest unreadable), every Caddy line is kept.
 
 Unsetting `logging.max_age` reverts it at the next run: the drop-in is removed, boxmunge's block
 leaves `config.yaml.local` (and the file, if nothing else is in it), `auditd.conf` gets its replaced
@@ -3546,7 +3563,7 @@ keeps every source and a project hold keeps `containers`, `caddy` and `offsite`:
 | `audit` | auditd's logs |
 | `boxlogs` | `boxmunge.log`'s daily archives |
 | `containers` | the containers' json-file logs; a project hold keeps the project's containers (and its staging copy's) |
-| `caddy` | Caddy's access and runtime log; a project hold keeps the lines for the project's domains, all of stderr and any line it cannot tie to a host ([Caddy's and the containers' logs](#caddys-and-the-containers-logs-json-file)) |
+| `caddy` | Caddy's access and runtime log; a project hold keeps the lines for the project's domains, all of stderr and any line it cannot tie to another project ([Caddy's and the containers' logs](#caddys-and-the-containers-logs-json-file)) |
 | `offsite` | off-site snapshots: **not enforced yet** (below) |
 
 The journal, CrowdSec, fail2ban, auditd and `boxmunge.log` are shared by every project, so a

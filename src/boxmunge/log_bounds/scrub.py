@@ -23,11 +23,23 @@ makes a write safe: Linux reuses an inode number at once, so a segment
 removed and another created meanwhile can carry the planned identity. The
 descriptor is never O_APPEND (pwrite would then append on Linux).
 
-A run is written front to back, so a crash or a full disk mid-run leaves at
-most one line that begins with spaces and ends in its old bytes: the next
-scan finishes it (jsonfile TORN). Nothing is ever copied, so no space is
-needed, except on a copy-on-write file system: the run refuses to start
-with less than the bytes to blank plus RESERVE free.
+A run is written front to back and synced at the end of the segment. A
+process stopped part-way leaves one line blanked at its front; a power cut
+before the sync can leave any of the run's pages unwritten, so lines blanked
+at the back or in part. A line blanked at its front or back begins or ends
+with a space, which dockerd's never do: the next scan finishes it (jsonfile
+TORN). One blanked only in its middle either still parses (its time is past
+the limit, so it is blanked again) or stops the scan there, reported. Until
+then a `docker logs` reading such a line hits a JSON error: moby's decoder
+starts again and can drop what it had buffered (several KB of lines), or the
+read fails. The same can happen to a `docker logs` that reads a line while
+it is being blanked. Followers read only new lines, so never meet either.
+
+Nothing is ever copied, so no space is needed, except on a copy-on-write
+file system: the run refuses to start with less than the bytes to blank plus
+RESERVE free. Blanking is not erasure: the old bytes can survive in a
+copy-on-write file system's old blocks, an SSD's remapped ones, disk or VPS
+snapshots, and backups of Docker's data root.
 """
 from __future__ import annotations
 

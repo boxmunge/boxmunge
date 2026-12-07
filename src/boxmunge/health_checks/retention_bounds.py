@@ -3,7 +3,8 @@
 
 Warns (never errors, see host_config) when the setting is set but the daily
 `retention-apply` has never run, last ran over two days ago, applied another
-value, or could not bound a source; also when journald's drop-in is missing,
+value, could not bound a source, or found logs it cannot bound by age (a
+container's own log driver choice, say); also when journald's drop-in is missing,
 or still there with the setting unset. The run's record is root's alone: run
 as deploy, only the drop-in is checked.
 """
@@ -82,4 +83,6 @@ def _problems(wanted: str | None, record: dict | None, dropin: bool,
                    f"check `systemctl status boxmunge-log-retention.timer`")
     if record.get("problems"):
         out.append(f"the last run could not bound: {'; '.join(record['problems'])}")
+    if record.get("warnings"):
+        out.append(f"not bounded by age: {'; '.join(record['warnings'])}")
     return out

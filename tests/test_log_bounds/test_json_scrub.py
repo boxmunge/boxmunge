@@ -82,25 +82,38 @@ def test_unset_plans_nothing_and_never_asks_docker(paths, layout, host, root) ->
     assert all(not r.plan.actions for r in out.sources)
 
 
-def test_refusals_are_problems_and_leave_files_alone(paths, layout, host, root) -> None:
+def test_refusals_leave_files_alone(paths, layout, host, root) -> None:
     old = jline(ago(40)) + jline(ago(1))
     host.containers = [
         container(root, {"": old}, options={"max-size": "10m", "max-file": "1"}),
         container(root, {"": old}, cid=OTHER, name="db-1", driver="local"),
-        container(root, {"": old}, cid="d" * 64, name="x-1"),
     ]
-    host.containers[2] = host.containers[2].__class__(
-        "x-1", "json-file", f"/var/lib/docker/containers/{CID}/{CID}-json.log", "d" * 64,
-        None, {})
     before = snapshot(root)
     out = _run(paths, layout, host)
-    problems = " | ".join(_source(out, CONTAINERS_SOURCE).problems)
-    assert "truncates its active log in place" in problems
-    assert "log driver 'local'" in problems
-    assert "is not where dockerd keeps it" in problems
+    r = _source(out, CONTAINERS_SOURCE)
+    # A project's own choices: standing warnings, kept for health, not a failed run.
+    warnings = " | ".join(r.plan.warnings)
+    assert "truncates its active log in place" in warnings
+    assert "log driver 'local'" in warnings
+    assert r.problems == [] and out.ok and len(out.warnings) == 2
+    assert bounds.read_record(paths)["warnings"] == out.warnings
+    from boxmunge.health_checks.retention_bounds import _problems
+    record = bounds.read_record(paths)
+    assert any("not bounded by age" in p for p in _problems("30d", record, True, NOW))
+    host.containers.append(host.containers[0].__class__(
+        "x-1", "json-file", f"/var/lib/docker/containers/{CID}/{CID}-json.log", "d" * 64,
+        None, {}))
+    out = _run(paths, layout, host)
+    assert "is not where dockerd keeps it" in " ".join(_source(out, CONTAINERS_SOURCE).problems)
+    assert not out.ok
     assert {k: v for k, v in snapshot(root).items() if "docker" in k} == \
            {k: v for k, v in before.items() if "docker" in k}
-    assert not out.ok
+
+
+def test_a_line_dated_ahead_of_the_clock_is_a_warning(paths, layout, host, root) -> None:
+    host.containers = [container(root, {"": jline(ago(40)) + jline(ago(-3)) + jline(ago(40))})]
+    out = _run(paths, layout, host)
+    assert any("ahead of the clock" in w for w in out.warnings) and out.ok
 
 
 def test_links_and_foreign_owners_are_never_touched(paths, layout, host, root) -> None:
@@ -182,14 +195,16 @@ def test_a_caddy_project_hold_keeps_that_projects_lines(paths, layout, host, roo
     monkeypatch.setattr(di, "collect", lambda paths: index)
     store.save(paths, (_hold(paths, "01JF3Z8V4QK7W2M5N6P8R9S0TA", ("caddy",), "myapp"),))
     mine, theirs = caddy_line(ago(40), "MyApp.example:443"), caddy_line(ago(40), "other.example")
+    unknown = caddy_line(ago(40), "gone.example")        # perhaps the held project's, once
     runtime = jline(ago(40), "tls handshake error from 192.0.2.10", "stderr")
-    data = mine + theirs + runtime + jline(ago(39), "not json") + caddy_line(ago(1), "x")
+    data = mine + theirs + unknown + runtime + jline(ago(39), "not json") + caddy_line(ago(1), "x")
     host.containers = [container(root, {"": data}, cid=CADDY_ID, name="boxmunge-caddy",
                                  project="caddy")]
     out = _run(paths, layout, host)
     assert seg(root, cid=CADDY_ID).read_bytes() == \
-        mine + blanked(theirs) + runtime + jline(ago(39), "not json") + caddy_line(ago(1), "x")
-    assert any("3 line(s) older than the limit kept" in n
+        mine + blanked(theirs) + unknown + runtime + jline(ago(39), "not json") + \
+        caddy_line(ago(1), "x")
+    assert any("4 line(s) older than the limit kept" in n
                for n in _source(out, CADDY_SOURCE).plan.notes)
     index[0] = di.ProjectDomains("myapp", di.UNREADABLE, "manifest broken", ())
     seg(root, cid=CADDY_ID).write_bytes(theirs + jline(ago(1)))
@@ -220,3 +235,23 @@ def test_purge_now_removes_nothing_more_from_json_file_logs(paths, layout, host,
     out = bounds.run(paths, purge=True, only=preview.removal_idents, layout=layout, host=host,
                      now=NOW)
     assert seg(root, ".1").read_bytes() == blanked(old) + young and out.blanked == 2
+
+
+def test_a_torn_line_after_kept_lines_waits_for_the_hold(paths, layout, host, root,
+                                                         monkeypatch) -> None:
+    from boxmunge import domain_index as di
+    monkeypatch.setattr(di, "collect", lambda paths: [di.ProjectDomains(
+        p, di.DEPLOYED, None, (di.Domain(f"{p}.example", p, di.PRODUCTION),))
+        for p in ("myapp", "other")])
+    store.save(paths, (_hold(paths, "01JF3Z8V4QK7W2M5N6P8R9S0TA", ("caddy",), "myapp"),))
+    kept = jline(ago(40), "tls error", "stderr")
+    torn = jline(ago(40))[:40] + b" " * (len(jline(ago(40))) - 41) + b"\n"   # back blanked
+    other = caddy_line(ago(39), "other.example")
+    host.containers = [container(root, {"": kept + torn + other + jline(ago(1))}, cid=CADDY_ID,
+                                 name="boxmunge-caddy", project="caddy")]
+    out = _run(paths, layout, host)
+    assert seg(root, cid=CADDY_ID).read_bytes() == kept + torn + blanked(other) + jline(ago(1))
+    assert _source(out, CADDY_SOURCE).problems == []
+    store.save(paths, ())
+    _run(paths, layout, host)
+    assert seg(root, cid=CADDY_ID).read_bytes() == blanked(kept + torn + other) + jline(ago(1))

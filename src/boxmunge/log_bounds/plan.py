@@ -106,6 +106,9 @@ class SourcePlan:
     actions: list[Action] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)   # files left in place, and why
+    # Standing conditions a run cannot fix and does not fail on (a project's
+    # own log driver choice, say): printed and kept for health.
+    warnings: list[str] = field(default_factory=list)
     kept: list[Kept] = field(default_factory=list)
     held: list[Held] = field(default_factory=list)
     hold_ids: tuple[str, ...] = ()     # the open holds that keep this source

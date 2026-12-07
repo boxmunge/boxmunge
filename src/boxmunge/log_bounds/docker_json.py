@@ -19,10 +19,15 @@ and changing max-size means recreating the container. So:
 Blanking removes only lines past the cutoff, never a younger one, so the
 daily run does it without --purge-now; --purge-now changes nothing here.
 
-Refused, and reported as a problem (the run exits 1 and health warns):
-another log driver than json-file (`local`: its logs are not bounded by
-age), max-file 1 with a max-size (dockerd then truncates the active file in
-place when it rotates, so a planned offset could hold new lines), a LogPath
+Not bounded, as a standing warning (SourcePlan.warnings: printed, kept in
+the run's record for the retention-bounds health check, but the run does not
+exit 1, since compose_service_rules lets a project choose them): another log
+driver than json-file (`local`), and max-file 1 with a max-size (dockerd then
+truncates the active file in place when it rotates, so a planned offset
+could hold new lines). Also a warning: a line dated over a day ahead of the
+clock, at which blanking stops for that segment.
+
+Refused, and reported as a problem (the run exits 1 and health warns): a LogPath
 that is not exactly where dockerd keeps it, a segment that is a link, has
 another hard link or is not root's, and a line that is not dockerd's format
 (nothing at or after it is touched).
@@ -31,8 +36,9 @@ Holds: a box hold on `caddy` or `containers` keeps that source whole
 (holding.hold_back). A project hold on `containers` keeps the project's
 containers (and its staging copy's) whole. A project hold on `caddy` keeps
 Caddy's lines for the project's domains (domain_index), its stderr lines and
-any line it cannot attribute; while a held project's domains cannot be read,
-every Caddy line is kept.
+any line it cannot attribute to another project (a host no project serves
+now included); while a held project's domains cannot be read, every Caddy
+line is kept.
 """
 from __future__ import annotations
 
@@ -49,7 +55,7 @@ from boxmunge.holds.model import HoldError
 from boxmunge.log_bounds import files
 from boxmunge.log_bounds.base import BoundsError, Layout
 from boxmunge.log_bounds.jsonfile import Entry, Unexpected, scan
-from boxmunge.log_bounds.plan import Held, Remove, Scrub, SourcePlan
+from boxmunge.log_bounds.plan import DAY_SECONDS, Held, Remove, Scrub, SourcePlan
 from boxmunge.paths import STAGING_SUFFIX
 from boxmunge.retention.docker_logs import CADDY_CONTAINER
 
@@ -116,8 +122,9 @@ def _container(plan: SourcePlan, layout: Layout, host, horizon, root: str, c,
     label = _label(c)
     if c.driver != "json-file":
         if c.driver != "none":
-            plan.problems.append(f"{label}: log driver {ascii(c.driver)}: its logs are not "
-                                 f"bounded by age (only json-file logs are scrubbed)")
+            plan.warnings.append(f"{label}: log driver {ascii(c.driver)}: its logs are not "
+                                 f"bounded by age (only json-file logs are scrubbed); give "
+                                 f"it the json-file driver to bound them")
         return
     if not c.log_path:
         return                                  # never started: no log yet
@@ -149,7 +156,7 @@ def _container(plan: SourcePlan, layout: Layout, host, horizon, root: str, c,
             elif n and compress:
                 plan.notes.append(f"{where / name}: left to dockerd, which compresses it")
             elif not n and truncates:
-                plan.problems.append(
+                plan.warnings.append(
                     f"{label}: max-file {max_file} with a max-size: dockerd truncates its active "
                     f"log in place when it rotates, so blanking it could hit new lines; not "
                     f"bounded by age (give it max-file 2 or more)")
@@ -160,9 +167,10 @@ def _container(plan: SourcePlan, layout: Layout, host, horizon, root: str, c,
         os.close(dir_fd)
     held = _project_holds(holds, c.project)
     if held:
-        plan.held += [Held(a.where, a.name, a.first if a.first is not None else horizon.cutoff,
-                           a.last if a.last is not None else horizon.cutoff, held)
-                      for a in actions]
+        plan.held += [Held(a.where, a.name, a.first, a.last, held)
+                      for a in actions if a.first is not None]
+        plan.notes += [f"not finished while held: a half-blanked line in {a.where / a.name}"
+                       for a in actions if a.first is None]
     else:
         plan.actions += actions
 
@@ -209,6 +217,10 @@ def _plain(plan, actions, where, dir_fd, name, n, layout, horizon, keep, canary)
     if sc.unexpected:
         plan.problems.append(f"{where / name}: {sc.unexpected}: not dockerd's json-file "
                              f"format; nothing at or after it is blanked")
+    if sc.young is not None and sc.young.time > horizon.now.timestamp() + DAY_SECONDS:
+        plan.warnings.append(f"{where / name}: a line is dated {sc.young.raw_time}, over a day "
+                             f"ahead of the clock; blanking stops there for this segment "
+                             f"(check the box's clock)")
     if n and sc.whole:
         when = sc.last if sc.last is not None else st.st_mtime
         actions.append(Remove(where, name, files.ident_of(st),
@@ -306,8 +318,11 @@ def _caddy_keep(paths, holds: HoldSet, plan: SourcePlan):
         if e.stream == "stderr":
             return True
         name = _request_host(e.log)
-        return name is None or any(m.domain.project in held
-                                   for m in domain_index.lookup(index, name))
+        if name is None:
+            return True
+        found = domain_index.lookup(index, name)
+        # A host no project serves now may be one a held project served before.
+        return not found or any(m.domain.project in held for m in found)
     return keep
 
 

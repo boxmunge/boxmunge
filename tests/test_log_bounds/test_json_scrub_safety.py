@@ -181,3 +181,23 @@ def test_a_scrub_only_finishing_a_torn_line_is_described(layout, host, root) -> 
     action, = plan.actions
     assert isinstance(action, Scrub) and action.lines == 0
     assert "a line a stopped run had begun to blank" in describe(action, None, done=False)
+
+
+@pytest.mark.parametrize("unwritten", [0, 1, 2])
+def test_a_power_cut_leaving_any_page_unwritten_is_finished(layout, host, root, small_runs,
+                                                            unwritten) -> None:
+    """Pages reach the disk in any order: one 1 KiB slice of a run left as it
+    was (front, middle-ish or back of its lines) is finished by the next run."""
+    plan = _plan(layout, host, root)
+    offset, length, _ = plan.actions[0].runs[1]
+    data = seg(root).read_bytes()
+    ex = execute(plan, HORIZON.cutoff, layout, Limits())
+    assert ex.problems == []
+    start = offset + unwritten * (length // 3)
+    torn = bytearray(seg(root).read_bytes())
+    torn[start:start + 1024] = data[start:start + 1024]           # this slice never landed
+    seg(root).write_bytes(bytes(torn))
+    again = _replan(layout, host)
+    assert again.problems == []
+    execute(again, HORIZON.cutoff, layout, Limits())
+    assert seg(root).read_bytes() == blanked(OLD) + YOUNG
