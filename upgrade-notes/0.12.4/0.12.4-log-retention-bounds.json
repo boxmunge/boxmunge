@@ -1,0 +1,14 @@
+{
+ "id": "0.12.4-log-retention-bounds",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "logging.max_age now bounds the box's logs; a new daily boxmunge-log-retention timer",
+ "change": "With logging.max_age set, the new root command _retention-apply bounds journald, CrowdSec's database and its own logs, fail2ban's log, auditd and boxmunge.log's archives by age: each daily run removes what is older than max_age minus one day. It writes a journald drop-in (boxmunge-retention.conf), a marked block in /etc/crowdsec/config.yaml.local and two keys in /etc/audit/auditd.conf, and restarts journald or CrowdSec, or has auditd re-read its file, only when one of those changes. Unset, nothing changes; unsetting it later removes what was written. The boxmunge-log-retention timer (daily, 04:30) is installed and enabled on every box, so AIDE reports a new unit in /etc/systemd/system; upgrade --apply runs the command once as its step 4/5. health gains a retention-bounds warning. Caddy's and the containers' logs are not bounded by age yet.",
+ "verify": "As the supervisor user, 'systemctl list-timers boxmunge-log-retention.timer' shows it scheduled, and 'sudo boxmunge-server _retention-apply' prints 'logging.max_age is not set: nothing to bound.' unless the setting is set.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#384"
+ ]
+}
