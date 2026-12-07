@@ -1154,9 +1154,15 @@ Only digests first seen after the one a service runs are candidates, with the co
 puts a service on an older digest, the newer digests the box has seen become candidates again,
 and the nightly run moves it forward once they have soaked. To hold a version, pin it.
 
-The run ends with one quiet "Supply chain tonight" push listing what was applied, what is
-soaking and when its cooldown clears, what is pending, what was identified, which probes
-failed, and which signature checks failed. A night with none of those sends nothing. Project
+The run ends with one quiet "Supply chain tonight" push in plain words, grouped by what happened:
+"Could not check" (the probe failed; retried next night, or run `container-update <project>`),
+"Held" (a newer image waits behind a pin or the manual update stance; `supply-chain approve
+<project> <service>` applies it), "Updated", "Waiting" (soaking, with when it is applied),
+"First seen" (the images running now were recorded as the approved baseline; nothing changed),
+and which signature checks failed, then any notes. Each group says whether anything is needed
+from the operator, and the first line says so for the whole night ("No action needed." or
+"Action may be needed"). A group lists at most three services, then "and K more", and image
+codes are the first 12 characters of the digest. A night with none of those sends nothing. Project
 publisher trusts and untrusts not yet told come in a quiet push of their own, "Publisher trust
 changed". `container-update --dry-run` prints each
 target's plan and pulls, records and recreates nothing (a service not yet identified is not
@@ -1242,7 +1248,7 @@ explicit deploy, resolves each base afresh rather than waiting out the cooldown.
 One build resolves each `FROM` ref once, so a ref two build services share moves only when both
 move to the same digest: one whose new digest is still soaking holds it back for both, and the
 push says so. Only `security.update_stance: manual` holds a base: every build service's moved
-base is then listed as pending (`pending (manual update stance)`), and nothing is rebuilt for
+base is then listed as not rebuilt until approved (`(manual update stance)`), and nothing is rebuilt for
 it. `supply-chain pin` holds registry services only; it refuses a build service. `container_updates.enabled: false` (in
 `boxmunge.yml`, or a project's manifest) turns the rebuild off with the rest of
 container-update; a dry run (`container-update --dry-run`) does not judge bases.
@@ -1384,7 +1390,7 @@ an empty value fail manifest validation.
 - `auto`: the nightly container-update applies each digest once the cooldown clears it, as above.
 - `manual`: every registry service and every build service's bases are held, as if each were
   pinned. The nightly still probes and records first sightings, but a digest that would have
-  applied is listed as pending instead (`<project>/<service>: <digest> pending (manual update
+  applied is listed under "Held" instead (`<project>/<service>: <digest> (manual update
   stance)` in the quiet "Supply chain tonight" push), and nothing is pulled or recreated. Every
   service shows the `pinned` tier with the why "manual update stance". `boxmunge supply-chain
   approve <project> [<service>]` applies the pending digests, through the same path as the
