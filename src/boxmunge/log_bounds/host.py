@@ -52,13 +52,20 @@ class Host:
         """`crowdsec -c <config> -t`: CrowdSec's own test of its configuration
         (config.yaml.local included). Raises InvalidConfig naming its first
         error line."""
+        argv = ["crowdsec", "-c", str(config), "-t"]
         try:
-            self.run("crowdsec", "-c", str(config), "-t")
-        except BoundsError as e:
-            detail = next((line for line in str(e).split(": ", 1)[-1].splitlines()
-                           if line.strip()), str(e))
-            raise InvalidConfig(f"CrowdSec's configuration does not pass `crowdsec -t`: "
-                                f"{detail.strip()}") from e
+            done = subprocess.run(argv, capture_output=True, text=True, check=False,
+                                  timeout=TIMEOUT_SECONDS, env={"PATH": _SBIN_PATH})
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise InvalidConfig(f"`{' '.join(argv)}` could not run: {e}") from e
+        if done.returncode == 0:
+            return
+        said = next((line.strip() for line in (done.stderr + "\n" + done.stdout).splitlines()
+                     if line.strip()), None)
+        raise InvalidConfig(
+            f"CrowdSec's configuration does not pass `crowdsec -t` (exit {done.returncode}): "
+            + (said or "it printed nothing (with log_media: file it writes its error to "
+                       "/var/log/crowdsec.log)"))
 
     def ensure_active(self, unit: str) -> None:
         """The unit is active now and still a few seconds later (a service

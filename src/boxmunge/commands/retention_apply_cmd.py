@@ -60,8 +60,13 @@ def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False) 
         print(f"{indent}  {result.plan.source}:")
         for line in lines:
             print(f"{indent}    {'would ' if outcome.dry_run else ''}{line}")
-        if not outcome.dry_run and result.gone:
-            print(f"{indent}    ({result.removed} removed, {result.gone} already gone)")
+        counts = [(n, what) for n, what in ((result.gone, "already gone"),
+                                            (result.new_since_preview, "new since the preview"),
+                                            (result.not_attempted, "not attempted"))
+                  if n and not outcome.dry_run]
+        if counts:
+            print(f"{indent}    ({result.removed} removed, "
+                  + ", ".join(f"{n} {what}" for n, what in counts) + ")")
         for kept_file in result.plan.kept:
             print(f"{indent}    {describe_kept(kept_file)}")
         for note in result.plan.notes:
@@ -100,7 +105,9 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
         print(f"ERROR: nothing purged: the audit log could not record it: {e}", file=sys.stderr)
         return 1
     try:
-        outcome = run(paths, purge=True)
+        # Only what the operator saw and confirmed: a file that crossed the
+        # limit while the question waited is reported, not removed.
+        outcome = run(paths, purge=True, only=preview.removal_idents)
     except BaseException as e:   # the audit log must say it ended, whatever ended it
         try:
             audit.append(audit_record(who, AUDIT_ACTION, "failed", params=params,
@@ -116,7 +123,9 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
     print_outcome(outcome)
     try:
         done = {**params, "files_planned": outcome.planned_removals,
-                "removed": outcome.removed, "already_gone": outcome.already_gone}
+                "removed": outcome.removed, "already_gone": outcome.already_gone,
+                "skipped_new": outcome.new_since_preview,
+                "not_attempted": outcome.not_attempted}
         audit.append(audit_record(who, AUDIT_ACTION, "succeeded" if outcome.ok else "failed",
                                   params=done, message="; ".join(outcome.problems) or None))
     except AuditError as e:

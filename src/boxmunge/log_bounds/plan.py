@@ -10,6 +10,7 @@ order, and nothing else, so what `--dry-run` shows is what a run does.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -85,6 +86,10 @@ class SourcePlan:
             return
         if rotated_from is not None:
             last = max(last, horizon.now.timestamp())
+        if st.st_nlink != 1:
+            self.notes.append(f"{where / name} has {st.st_nlink} links: never removed, "
+                              f"whatever its age")
+            return
         if not horizon.goes(first, last):
             self.kept.append(Kept(where, rotated_to or name, first, last,
                                   horizon.removable_on(last)))
@@ -124,53 +129,115 @@ class Executed:
     done: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     removed: int = 0
-    gone: int = 0              # planned for removal, unlinked by something else first
+    gone: int = 0              # planned, but moved or removed by something else first
+    not_attempted: int = 0     # planned, but the source stopped at a failure first
+    new_since_preview: int = 0 # planned, but not in the preview the operator confirmed
+    failed_configs: dict[str, str] = field(default_factory=dict)   # path -> sha256
 
 
-def execute(plan: SourcePlan, cutoff: float | None, layout: Layout) -> Executed:
+@dataclass(frozen=True)
+class Limits:
+    """What a run may do beyond its plan. `only`: the (dev, ino) of the files
+    a confirmed --purge-now preview listed; nothing else is removed. `skip`:
+    managed files whose same change failed recently (path -> sha256 of the
+    content), not retried by an unattended run."""
+    only: frozenset[tuple[int, int]] | None = None
+    skip: dict[str, str] = field(default_factory=dict)
+
+
+def text_sha(text: str | None) -> str:
+    return hashlib.sha256((text if text is not None else "\0removed").encode()).hexdigest()
+
+
+def execute(plan: SourcePlan, cutoff: float | None, layout: Layout,
+            limits: Limits = Limits()) -> Executed:
     """Run the plan's actions in order; stop the source at its first failure.
-    Every planned removal is accounted for: removed, or already gone.
+    Every planned removal is accounted for: removed, already gone, new since
+    the preview, or not attempted.
 
     Each file to remove is held open from the start: its inode number then
     cannot be reused by a file created meanwhile (Linux reuses one at once,
     and a restart here can have journald delete and create files), so the
     file removed is the very one planned, and one unlinked by something else
-    shows as such (no links left)."""
+    shows as such (no links left). A file that cannot be held (replaced by a
+    link or a second hard link since it was planned, say) is that action's
+    problem; every descriptor taken is closed, whatever happens."""
     out = Executed()
-    held = {id(a): files.hold(a.where, a.name, a.ident)
-            for a in plan.actions if isinstance(a, Remove)}
+    held: dict[int, int | None] = {}
     try:
-        _run_actions(plan, cutoff, layout, held, out)
+        for action in plan.actions:
+            if isinstance(action, Remove):
+                try:
+                    held[id(action)] = files.hold(action.where, action.name, action.ident)
+                except Exception as e:   # left in place, reported; the rest goes on
+                    out.problems.append(f"{action.where / action.name} not removed: "
+                                        f"{failure(e)}")
+                    held[id(action)] = _UNHOLDABLE
+        _run_actions(plan, cutoff, layout, held, out, limits)
     finally:
         for fd in held.values():
-            if fd is not None:
+            if fd is not None and fd >= 0:
                 os.close(fd)
     return out
 
 
+_UNHOLDABLE = -1
+
+
 def _run_actions(plan: SourcePlan, cutoff: float | None, layout: Layout,
-                 held: dict[int, int | None], out: Executed) -> None:
-    for action in plan.actions:
+                 held: dict[int, int | None], out: Executed, limits: Limits) -> None:
+    for at, action in enumerate(plan.actions):
         try:
             if isinstance(action, Config):
-                if not files.sync_then(action.path, action.text, layout, action.then,
-                                       make_parent=action.make_parent):
-                    continue     # someone made the change meanwhile: nothing to restart
-                if action.remove_parent:
-                    files.remove_dir_if_empty(action.path.parent)
+                if not _config(action, layout, out, limits):
+                    continue
             elif isinstance(action, Rotate):
                 action.run()
-            elif not _remove(action, held[id(action)]):
+            elif held.get(id(action)) == _UNHOLDABLE:
+                continue                  # reported when it could not be held
+            elif limits.only is not None and action.ident not in limits.only:
+                out.new_since_preview += 1
+                out.done.append(f"not removed: {action.where / action.name} is new since the "
+                                f"preview you confirmed; run --purge-now again to see it")
+                continue
+            elif not _remove(action, held.get(id(action))):
                 out.gone += 1
-                out.done.append(f"already gone: {action.where / action.name} (removed by "
-                                f"journald or another process before this run reached it)")
+                out.done.append(f"already gone: {action.where / action.name} (moved or "
+                                f"removed by journald or another process before this run "
+                                f"reached it)")
                 continue
             else:
                 out.removed += 1
         except Exception as e:   # one source's failure never stops the others
             out.problems.append(failure(e))
+            out.not_attempted += sum(1 for a in plan.actions[at + 1:] if isinstance(a, Remove))
+            if isinstance(action, Remove):
+                out.not_attempted += 1
             break
         out.done.append(describe(action, cutoff, done=True))
+
+
+def _config(action: Config, layout: Layout, out: Executed, limits: Limits) -> bool:
+    """Write one managed file and restart its service. False when nothing was
+    done: the change was made meanwhile, or the same change failed recently
+    and this unattended run does not retry it."""
+    sha = text_sha(action.text)
+    if limits.skip.get(str(action.path)) == sha:
+        out.failed_configs[str(action.path)] = sha
+        raise BoundsError(f"{action.path}: the same change failed at a recent run ("
+                          f"{action.service}); the daily run retries it after a week. Fix the "
+                          f"cause, then run `sudo boxmunge-server retention-apply` by hand, "
+                          f"which retries now")
+    try:
+        if not files.sync_then(action.path, action.text, layout, action.then,
+                               make_parent=action.make_parent):
+            return False     # someone made the change meanwhile: nothing to restart
+    except BoundsError:
+        out.failed_configs[str(action.path)] = sha
+        raise
+    if action.remove_parent:
+        files.remove_dir_if_empty(action.path.parent)
+    return True
 
 
 def failure(e: Exception) -> str:

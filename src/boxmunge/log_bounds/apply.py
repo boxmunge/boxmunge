@@ -37,7 +37,7 @@ from boxmunge.log_bounds import auditd, boxmunge_logs, crowdsec_db, journald, te
 from boxmunge.log_bounds.base import Layout
 from boxmunge.log_bounds.horizon import Horizon
 from boxmunge.log_bounds.host import Host
-from boxmunge.log_bounds.plan import Remove, SourcePlan, execute, failure
+from boxmunge.log_bounds.plan import Limits, Remove, SourcePlan, execute, failure
 from boxmunge.paths import BoxPaths
 from boxmunge.retention_config import parse_age
 
@@ -71,7 +71,9 @@ class SourceResult:
     done: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     removed: int = 0
-    gone: int = 0             # planned, but unlinked by something else first
+    gone: int = 0             # planned, but moved or removed by something else first
+    not_attempted: int = 0    # planned, but the source stopped at a failure first
+    new_since_preview: int = 0
 
 
 @dataclass
@@ -98,6 +100,19 @@ class Outcome:
     @property
     def already_gone(self) -> int:
         return sum(r.gone for r in self.sources)
+
+    @property
+    def removal_idents(self) -> frozenset[tuple[int, int]]:
+        return frozenset(a.ident for r in self.sources for a in r.plan.actions
+                         if isinstance(a, Remove))
+
+    @property
+    def not_attempted(self) -> int:
+        return sum(r.not_attempted for r in self.sources)
+
+    @property
+    def new_since_preview(self) -> int:
+        return sum(r.new_since_preview for r in self.sources)
 
     @property
     def changed(self) -> bool:
@@ -134,9 +149,11 @@ def plan_all(paths: BoxPaths, layout: Layout, host, horizon: Horizon | None) -> 
 
 
 def run(paths: BoxPaths, *, dry_run: bool = False, purge: bool = False,
-        layout: Layout | None = None, host=None, now: datetime | None = None) -> Outcome:
+        only: frozenset[tuple[int, int]] | None = None, layout: Layout | None = None,
+        host=None, now: datetime | None = None) -> Outcome:
     """`purge` (--purge-now: the operator's, confirmed and audited by the
-    command; never the timer's) removes files that merely span the cutoff."""
+    command; never the timer's) removes files that merely span the cutoff;
+    `only` limits removals to the files its preview listed."""
     layout = layout or Layout.box()
     host = host or Host()
     now = now or datetime.now(timezone.utc)
@@ -163,7 +180,7 @@ def run(paths: BoxPaths, *, dry_run: bool = False, purge: bool = False,
         return outcome
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        _locked(paths, layout, host, now, horizon, outcome)
+        _locked(paths, layout, host, now, horizon, outcome, only)
     finally:
         os.close(fd)
     return outcome
@@ -183,36 +200,82 @@ def _revert_needed(paths: BoxPaths, layout: Layout, host) -> bool:
 
 
 def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
-            horizon: Horizon | None, outcome: Outcome) -> None:
-    if horizon is not None:
-        # Also archives boxmunge.log's active file if it is from an earlier day.
-        log_operation(COMPONENT, f"applying {SETTING} {outcome.max_age}", paths)
-    outcome.sources = plan_all(paths, layout, host, horizon)
-    for result in outcome.sources:
-        executed = execute(result.plan, outcome.cutoff, layout)
-        result.done, result.removed, result.gone = executed.done, executed.removed, executed.gone
-        result.problems += executed.problems
+            horizon: Horizon | None, outcome: Outcome,
+            only: frozenset[tuple[int, int]] | None) -> None:
+    """Execute every source's plan; the record and the log are written
+    whatever happens on the way."""
+    previous = _previous_failures(paths, now)
+    failed: dict[str, dict] = {}
     try:
-        _record(paths, outcome, now)
-    except (OSError, root_record.RecordError) as e:
-        outcome.sources.append(SourceResult(SourcePlan("record"), problems=[
-            f"the run's record was not written, so health cannot see this run: {e}"]))
-    if outcome.changed:
-        log_operation(COMPONENT, "; ".join(f"{r.plan.source}: {d}" for r in outcome.sources
-                                           for d in r.done), paths)
-    for problem in outcome.problems:
-        log_error(COMPONENT, problem, paths)
+        if horizon is not None:
+            # Also archives boxmunge.log's active file if it is from an earlier day.
+            log_operation(COMPONENT, f"applying {SETTING} {outcome.max_age}", paths)
+        outcome.sources = plan_all(paths, layout, host, horizon)
+        limits = Limits(only, {p: f["sha"] for p, f in previous.items()} if unattended() else {})
+        for result in outcome.sources:
+            try:
+                ex = execute(result.plan, outcome.cutoff, layout, limits)
+            except Exception as e:   # noqa: BLE001 -- the rest, the record and the log go on
+                result.problems.append(failure(e))
+                continue
+            result.done, result.removed, result.gone = ex.done, ex.removed, ex.gone
+            result.not_attempted, result.new_since_preview = (ex.not_attempted,
+                                                              ex.new_since_preview)
+            result.problems += ex.problems
+            for path, sha in ex.failed_configs.items():
+                same = previous.get(path, {}).get("sha") == sha
+                failed[path] = {"sha": sha, "at": previous[path]["at"] if same
+                                else now.isoformat()}
+    finally:
+        try:
+            _record(paths, outcome, now, failed)
+        except (OSError, root_record.RecordError) as e:
+            outcome.sources.append(SourceResult(SourcePlan("record"), problems=[
+                f"the run's record was not written, so health cannot see this run: {e}"]))
+        if outcome.changed:
+            log_operation(COMPONENT, "; ".join(f"{r.plan.source}: {d}"
+                                               for r in outcome.sources for d in r.done), paths)
+        for problem in outcome.problems:
+            log_error(COMPONENT, problem, paths)
 
 
-def _record(paths: BoxPaths, outcome: Outcome, now: datetime) -> None:
+def unattended() -> bool:
+    """The daily timer's run (its unit sets this): a change that failed is not retried
+    for RETRY_AFTER; a run by hand always retries."""
+    return os.environ.get("BOXMUNGE_RETENTION_UNATTENDED") == "1"
+
+
+RETRY_AFTER = timedelta(days=7)
+
+
+def _previous_failures(paths: BoxPaths, now: datetime) -> dict[str, dict]:
+    """The changes that failed at earlier runs, still within RETRY_AFTER."""
+    try:
+        record = read_record(paths)
+    except (OSError, root_record.RecordError):
+        return {}
+    out = {}
+    for path, entry in (record.get("failed_changes") or {}).items():
+        try:
+            at = datetime.fromisoformat(entry["at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if now - at < RETRY_AFTER:
+            out[path] = entry
+    return out
+
+
+def _record(paths: BoxPaths, outcome: Outcome, now: datetime,
+            failed: dict[str, dict]) -> None:
     path = record_path(paths)
     exists = root_record.dir_ok(paths, create=False, what=WHAT) and os.path.lexists(path)
-    if outcome.max_age is None and not outcome.changed and not outcome.problems:
+    if outcome.max_age is None and not outcome.changed and not outcome.problems and not failed:
         if exists:
             unlink_nofollow(path)    # unset and nothing left of an earlier setting
         return
     root_record.write_json(paths, path, {"max_age": outcome.max_age, "ran_at": now.isoformat(),
-                                         "problems": outcome.problems}, WHAT)
+                                         "problems": outcome.problems,
+                                         "failed_changes": failed}, WHAT)
 
 
 def read_record(paths: BoxPaths) -> dict:

@@ -3134,8 +3134,10 @@ log file against `max_age` minus one day (the limit):
   younger lines in it included, for good. It is one-shot (the daily timer and upgrades never
   use it), shows the list, asks `Proceed? [y/N]` (`--yes` answers it, for a run without a
   terminal), and is recorded in the audit log (`logs/audit.jsonl`, action
-  `retention.purge_now`: the files previewed, then the files the run planned, removed and found
-  already gone; a purge that fails, however, is recorded as failed). With no file to
+  `retention.purge_now`: the files previewed, then the files the run planned, removed, found
+  already gone, and skipped as new; a purge that fails, however, is recorded as failed). It
+  removes only the files its preview listed: one that crossed the limit while the question
+  waited is reported as new since the preview and left for another `--purge-now`. With no file to
   remove it says "Nothing to purge" and asks and records nothing. Run `sudo boxmunge-server retention-apply --purge-now --dry-run`
   first: it lists each file it would delete with its first and last entry, its size and how
   many days of it are inside the limit and would be lost.
@@ -3170,14 +3172,17 @@ restarted or reloaded on a configuration that fails `crowdsec -c /etc/crowdsec/c
 checked before anything is done (a configuration broken by something else is reported with the
 check's first error line, and left alone) and again with boxmunge's change (refused: the file is
 put back). After every restart, reload or signal, the service must still be active a few seconds
-later, or the run reports it as failed. Rotations are
+later, or the run reports it as failed. The daily timer does not retry a change whose restart
+failed for a week (each retry would restart the service twice); a run by hand always retries. Rotations are
 separate and happen most days on a busy box: each run that finds an active log over a day old has
 journald rotate, CrowdSec reload (`systemctl reload crowdsec`), fail2ban reopen its log
 (`fail2ban-client flushlogs`) or auditd rotate (`SIGUSR1`). A reopen that fails renames the log
 back, so nothing is left half-rotated, and a reopened log gets back the owner and mode it had
 (fail2ban recreates its log `0600 root:root`; it stays `0640 root:adm`). Every file the plan
 removes is accounted for: removed, or `already gone` when journald (vacuuming on its own once its
-drop-in is in place) or something else removed it first. boxmunge owns only its marked block of
+drop-in is in place) or something else moved or removed it first, or `not attempted` when its
+source stopped at a failure. A file with more than one hard link is never removed, whatever its
+age (it is noted). boxmunge owns only its marked block of
 `config.yaml.local`: your own keys in that file are kept. A `db_config.flush` of your own, or any
 other `db_config` block there, is refused rather than overwritten, as is a journald drop-in of that
 name without boxmunge's first line, and a managed `auditd.conf` line edited by hand. A service

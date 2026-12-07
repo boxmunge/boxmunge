@@ -39,10 +39,10 @@ def _dropin(days: int) -> str:
             f"[Journal]\nMaxRetentionSec={days}day\nMaxFileSec=1day\n")
 
 
-def _local(hours: int) -> str:
+def _local(hours: int, created: bool = True) -> str:
     return ("# >>> boxmunge retention (logging.max_age; managed by retention-apply, do not edit)\n"
             f"db_config:\n  flush:\n    max_age: {hours}h\n"
-            "# <<< boxmunge retention\n")
+            f"# <<< boxmunge retention{' [created]' if created else ''}\n")
 
 
 def _auditd(num_logs: int) -> str:
@@ -119,7 +119,7 @@ def test_unsetting_keeps_the_operators_own_local_keys(paths, layout, host, root)
     mine = "# mine\napi:\n  server:\n    enable: true\n"
     (root / LOCAL).write_text(mine)
     assert _run(paths, layout, host, "30d").ok
-    assert (root / LOCAL).read_text() == mine + _local(720)
+    assert (root / LOCAL).read_text() == mine + _local(720, created=False)
     assert _run(paths, layout, host, None).ok
     assert (root / LOCAL).read_text() == mine
 
@@ -146,17 +146,20 @@ def test_a_changed_age_rewrites_and_restarts_once(paths, layout, host, root) -> 
 
 @pytest.mark.parametrize(("local", "says"), [
     ("db_config:\n  flush:\n    max_items: 5000\n", "sets its own db_config.flush"),
-    ("db_config: {use_wal: true}\n", "not a block mapping"),
+    ("db_config: {use_wal: true}\n", "flow style"),
+    ('"db_config":\n  use_wal: true\n', "key is quoted"),
+    ("db_config:\r\n  use_wal: true\r\n", "CR (Windows or old Mac) line endings"),
+    ("\ufeffdb_config:\n  use_wal: true\n", "byte-order mark"),
     ("db_config:\n  flush:\n    max_items: 1\n  flush:\n    max_items: 2\n", "given twice"),
     ("api: [unclosed\n", "is not valid YAML"),
     ("- a list\n", "is not a YAML mapping"),
 ])
 def test_an_operators_local_is_never_clobbered(paths, layout, host, root, local, says) -> None:
-    (root / LOCAL).write_text(local)
+    (root / LOCAL).write_bytes(local.encode())
     outcome = _run(paths, layout, host, "30d")
     assert not outcome.ok
     assert any(p.startswith("crowdsec database: ") and says in p for p in outcome.problems)
-    assert (root / LOCAL).read_text() == local
+    assert (root / LOCAL).read_bytes() == local.encode()
     assert "restart crowdsec" not in host.calls
     assert (root / DROPIN).exists()                  # the other sources were still bounded
     assert bounds.read_record(paths)["problems"] == outcome.problems

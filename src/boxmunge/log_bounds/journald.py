@@ -73,7 +73,10 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
     made_dir = (MADE_DIR in current) if current is not None else not path.parent.is_dir()
     wanted = render(horizon, made_dir)
     if current != wanted:
-        out.actions.append(Config(path, wanted, f"restart {UNIT}",
+        service = f"restart {UNIT}" + (
+            " (journald may then remove some of the files listed below itself, by its "
+            "MaxRetentionSec: they show as already gone)" if wanted else "")
+        out.actions.append(Config(path, wanted, service,
                                   lambda: host.restart_checked(UNIT), make_parent=True,
                                   remove_parent=wanted is None and made_dir))
     if horizon is None:

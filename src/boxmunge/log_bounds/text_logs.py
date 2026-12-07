@@ -150,15 +150,20 @@ def _in_dir(log: TextLog, act) -> None:
         os.close(fd)
 
 
-def _plan(source: str, logs: list[TextLog], horizon: Horizon, reopen, how: str) -> SourcePlan:
-    """The rotation renames each due file aside and has the service reopen
-    them; should the reopen fail, each is renamed back (the service still
-    writes to it), so nothing is left waiting on a reopen that never came."""
+def _plan(source: str, logs: list[TextLog], horizon: Horizon, *, how: str, reopen,
+          check, precheck=lambda: None) -> SourcePlan:
+    """The rotation first runs `precheck` (CrowdSec's own config test, before
+    anything is renamed), renames each due file aside and has the service
+    reopen them (`reopen`); should that fail, each is renamed back (the
+    service still writes to it). The new files then get the owner and mode
+    the old ones had (fail2ban recreates its log 0600 root:root), and only
+    then is the service checked to be running (`check`)."""
     out = SourcePlan(source)
     due = [log for log in logs if _plan_log(log, horizon, out)]
     removals, out.actions = out.actions, []
     if due:
         def run() -> None:
+            precheck()
             modes = {log.path: os.stat(log.path, follow_symlinks=False) for log in due}
             renamed = [(log, _rename(log, horizon)) for log in due]
             try:
@@ -167,8 +172,9 @@ def _plan(source: str, logs: list[TextLog], horizon: Horizon, reopen, how: str) 
                 for log, target in renamed:
                     _rename_back(log, target)
                 raise
-            for log in due:      # fail2ban recreates its log 0600 root: as it was instead
+            for log in due:
                 files.match_owner_mode(log.path, modes[log.path])
+            check()
         out.actions.append(Rotate(f"rename {', '.join(str(log.path) for log in due)} "
                                   f"aside; {how}", run))
     out.actions.extend(removals)
@@ -214,12 +220,11 @@ def crowdsec(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
                           f"'stdout'; its logs are not bounded")
     log_dir = layout.at(str(common.get("log_dir") or "/var/log/"))
     logs = [TextLog(log_dir / name, logrus_time) for name in ("crowdsec.log", "crowdsec_api.log")]
-    def reopen() -> None:
-        host.crowdsec_check(layout.crowdsec_config)     # never reload on a broken config
-        host.reload("crowdsec")
-        host.ensure_active("crowdsec")
-    out = _plan(source, logs, horizon, reopen, "reload crowdsec")
-    if out.actions:
+    out = _plan(source, logs, horizon, how="reload crowdsec",
+                precheck=lambda: host.crowdsec_check(layout.crowdsec_config),
+                reopen=lambda: host.reload("crowdsec"),
+                check=lambda: host.ensure_active("crowdsec"))
+    if any(isinstance(a, Rotate) for a in out.actions):   # removals alone need no reload
         host.crowdsec_check(layout.crowdsec_config)
     return out
 
@@ -246,8 +251,6 @@ def fail2ban(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
     if not target.startswith("/"):
         raise BoundsError(f"fail2ban's log target {target!r} is not a file boxmunge can bound")
     log = TextLog(layout.at(target), fail2ban_time)
-    def reopen() -> None:
-        host.fail2ban("flushlogs")
-        host.ensure_active("fail2ban")
-    return _plan(source, [log], horizon, reopen,
-                 "fail2ban-client flushlogs")
+    return _plan(source, [log], horizon, how="fail2ban-client flushlogs",
+                 reopen=lambda: host.fail2ban("flushlogs"),
+                 check=lambda: host.ensure_active("fail2ban"))

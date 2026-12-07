@@ -39,12 +39,15 @@ UNIT = "crowdsec"
 
 def desired(current: str | None, hours: int | None, path) -> str | None:
     """The file with boxmunge's flush at `hours` (None: without it)."""
-    rest = crowdsec_local.split(current or "", path)
+    parts = crowdsec_local.split(current or "", path)
     if hours is None:
-        if current is None or rest == current:
+        if current is None or not parts.ours:
             return current       # nothing of boxmunge's in it
-        return rest if rest.strip() else None
-    return crowdsec_local.with_flush(rest, hours, path)
+        if parts.created and not parts.rest.strip():
+            return None          # boxmunge made it: it goes
+        return parts.rest
+    return crowdsec_local.with_flush(parts.rest, hours, path,
+                                     created=current is None or parts.created)
 
 
 _DAYS = re.compile(r"(\d+)d")
@@ -98,7 +101,7 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
             wanted_horizon = None
     if wanted_horizon is not None:
         own = crowdsec_local.operators_flush_age(
-            crowdsec_local.load(crowdsec_local.split(current or "", path), path))
+            crowdsec_local.load(crowdsec_local.split(current or "", path).rest, path))
         if own is not None and duration_seconds(own) <= horizon.days * 86400:
             out.notes.append(f"{path} sets its own flush max_age {own}, as strict as "
                              f"{horizon.label()} or stricter: left as it is")

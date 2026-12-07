@@ -301,7 +301,7 @@ def test_a_purge_that_raises_is_recorded_as_failed(paths, layout, host, root, mo
     monkeypatch.setattr(cmd, "BoxPaths", lambda: paths)
     real = functools.partial(bounds.run, layout=layout, host=host, now=NOW)
 
-    def run(p, *, dry_run=False, purge=False):
+    def run(p, *, dry_run=False, purge=False, only=None):
         if not dry_run:
             raise RuntimeError("disk on fire")
         return real(p, dry_run=dry_run, purge=purge)
