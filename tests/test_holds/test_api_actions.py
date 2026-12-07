@@ -158,6 +158,6 @@ def test_the_retention_view_line_names_holds_but_never_reasons(paths) -> None:
     h = _start(paths, project="myapp", sources=("caddy",), reason="secret matter")
     line = report.summary_line(paths, NOW)
     assert h.id in line and "project myapp" in line and "secret" not in line
-    assert "not enforced yet" in line
+    assert "not enforced" not in line
     store.record_path(paths).write_text("garbage")
     assert "cannot be read" in report.summary_line(paths, NOW)

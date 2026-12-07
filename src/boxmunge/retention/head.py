@@ -17,12 +17,13 @@ from datetime import datetime
 from pathlib import Path
 
 from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
+from boxmunge.log_bounds.jsonfile import LINE_LIMIT as JSON_LINE_LIMIT
 from boxmunge.retention.rows import parse_time
 
 BLANK = b" \t\r\n"
 CHUNK = 1 << 20
 SCAN_LIMIT = 64 << 20          # blanked prefix we will walk past (a segment is at most 50 MB)
-LINE_LIMIT = 64 << 10
+LINE_LIMIT = JSON_LINE_LIMIT    # as long a line as the scrub reads (log_bounds.jsonfile)
 GZIP_PREFIX = 256 << 10
 
 

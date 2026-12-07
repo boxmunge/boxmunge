@@ -103,6 +103,19 @@ class FakeHost:
     invalid_crowdsec: str | None = None              # crowdsec -t's first error line
     inactive: set[str] = field(default_factory=set)  # units not active after a restart
     checks: list[str] = field(default_factory=list)  # validations and is-active checks
+    containers: list = field(default_factory=list)   # retention.docker_logs.ContainerLog
+    docker_lines: int = 1                            # what `docker logs` gives the canary
+    canaries: list = field(default_factory=list)     # (container id, since, until)
+
+    def docker_containers(self) -> list:
+        return list(self.containers)
+
+    def docker_root(self) -> str:
+        return "/var/lib/docker"
+
+    def docker_log_lines(self, container_id: str, since: float, until: float) -> int:
+        self.canaries.append((container_id, since, until))
+        return self.docker_lines
 
     def installed(self, command: str) -> bool:
         return command not in self.missing

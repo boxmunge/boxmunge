@@ -11,8 +11,10 @@ Sources:
     fail2ban    fail2ban's log file                       (in part: PARTLY)
     audit       auditd's logs
     boxlogs     boxmunge.log's daily archives
-    containers  the containers' json-file logs   (no pruner yet)
-    caddy       Caddy's access and runtime log    (no pruner yet)
+    containers  the containers' json-file logs   (in part: PARTLY; a project
+                hold: its container log lines, from age-based scrubbing)
+    caddy       Caddy's access and runtime log    (in part: PARTLY; a project
+                hold: its domains' lines)
     offsite     off-site backup snapshots (off-site expiry, through
                 offsite_mirror: backup-sync runs as deploy)
 
@@ -33,19 +35,23 @@ from boxmunge.paths import InvalidProjectName, validate_project_name
 SOURCES = ("journal", "crowdsec", "fail2ban", "audit", "boxlogs", "containers", "caddy",
            "offsite")
 PROJECT_SOURCES = ("containers", "caddy", "offsite")
-# Sources nothing prunes by age yet, so nothing consults a hold on them yet:
-# Caddy's and the containers' logs (the json-file scrubber arrives later
-# and will ask api.is_held).
-NOT_ENFORCED_YET = frozenset({"containers", "caddy"})
-NOT_ENFORCED_NOTE = "not enforced yet for containers/caddy (arrives with the log scrubber)"
 # Sources a hold protects only in part: a service's own rotation still
-# deletes by age (it is not boxmunge's, and is not changed for a hold).
+# deletes by age (it is not boxmunge's, and is not changed for a hold), or
+# removing a container deletes its log (nothing that recreates one asks).
 PARTLY = {
     "fail2ban": ("Debian's logrotate keeps 4 weekly files of fail2ban's log; lines older "
                  "than about 5 weeks are still removed during a hold: copy them aside now"),
     "crowdsec": ("CrowdSec still removes its own size-rotated log backups "
                  "(crowdsec-<time>.log) older than its log_max_age (28 days by default) "
                  "during a hold: copy them aside now"),
+    "containers": ("recreating or removing a container (a deploy, rollback, staging teardown "
+                   "or project-delete) deletes its log, held or not: copy it aside first, as "
+                   "root: sudo sh -c 'umask 077; docker logs --timestamps <container> > "
+                   "/root/<container>.log 2>&1'"),
+    "caddy": ("recreating Caddy's container (a platform upgrade or Caddy image update) "
+              "deletes its log, held or not: copy it aside first, as root: sudo sh -c "
+              "'umask 077; docker logs --timestamps boxmunge-caddy > /root/boxmunge-caddy.log "
+              "2>&1'"),
 }
 REASON_MAX = 300
 RENEW_AFTER = timedelta(days=90)

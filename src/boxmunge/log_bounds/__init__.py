@@ -16,8 +16,9 @@ steady state a file spans about a day and lines linger about a day.
 
 Sources: journald (journald.py), CrowdSec's database and its own log files
 (crowdsec_db.py, text_logs.py), fail2ban's log (text_logs.py), auditd
-(auditd.py) and boxmunge.log's archives (boxmunge_logs.py). Caddy's and the
-containers' json-file logs are a later step.
+(auditd.py), boxmunge.log's archives (boxmunge_logs.py), and Caddy's and the
+containers' json-file logs (docker_json.py), whose lines past the limit are
+blanked in place (scrub.py), since dockerd cannot be made to rotate by time.
 
 A source kept by a preservation hold (boxmunge.holds) is neither pruned nor
 rotated, and its service's own age deletion is switched off (holding.py,

@@ -4,8 +4,9 @@ a size or count cap (a hold never lifts one, so the oldest lines still go
 when the cap is reached).
 
 Measured: boxmunge.log's archives (90 by count, log_rotation) and auditd's
-rotated logs (num_logs, auditd.conf). The journal (journald's size caps) and
-CrowdSec (max_items, its own size rotation) are not measured here and say so.
+rotated logs (num_logs, auditd.conf). The journal (journald's size caps),
+CrowdSec (max_items, its own size rotation) and the json-file logs (dockerd's
+size rotation) are not measured here and say so.
 fail2ban's logrotate and CrowdSec's own log backups still delete by age
 (model.PARTLY): said as a warning.
 """
@@ -16,7 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from boxmunge.holds.model import (
-    NOT_ENFORCED_NOTE, NOT_ENFORCED_YET, PARTLY, Hold, who_label,
+    PARTLY, Hold, who_label,
 )
 from boxmunge.log_bounds import auditd, files
 from boxmunge.log_bounds.base import BoundsError, Layout
@@ -27,6 +28,9 @@ NEAR = 0.8          # a cap 80% used is near
 _NOT_MEASURED = {
     "journal": "journald's size caps (10% of the file system, at most 4 GiB, by default)",
     "crowdsec": "CrowdSec's max_items count cap and its own size rotation of its logs",
+    "containers": "dockerd's size rotation of each container's log (max-size x max-file; "
+                  "5 x 50 MB by default)",
+    "caddy": "dockerd's size rotation of Caddy's log (5 x 50 MB)",
 }
 
 
@@ -55,16 +59,10 @@ def summary_line(paths: BoxPaths, now: datetime) -> str:
         return "holds: none open"
     parts = []
     for h in open_:
-        note = (f"; {', '.join(unenforced(h))}: {NOT_ENFORCED_NOTE}" if unenforced(h) else "")
         parts.append(f"{h.id} ({h.scope}, keeps {', '.join(h.sources)}, since "
                      f"{h.started_at:%Y-%m-%d}, "
-                     f"{'OVERDUE' if h.overdue(now) else f'renew by {h.renew_by():%Y-%m-%d}'}"
-                     f"{note})")
+                     f"{'OVERDUE' if h.overdue(now) else f'renew by {h.renew_by():%Y-%m-%d}'})")
     return f"holds: {len(open_)} open: " + "; ".join(parts)
-
-
-def unenforced(hold: Hold) -> list[str]:
-    return sorted(NOT_ENFORCED_YET & set(hold.sources))
 
 
 def print_holds(holds: tuple[Hold, ...], now: datetime) -> None:
@@ -76,8 +74,6 @@ def print_holds(holds: tuple[Hold, ...], now: datetime) -> None:
         for hold in open_:
             print(f"  {line(hold, now)}")
             print(f"    reason: {hold.reason}")
-            if unenforced(hold):
-                print(f"    {', '.join(unenforced(hold))}: {NOT_ENFORCED_NOTE}")
             for source in hold.sources:
                 if source in PARTLY:
                     print(f"    {source}, partly: {PARTLY[source]}")
@@ -88,10 +84,9 @@ def print_holds(holds: tuple[Hold, ...], now: datetime) -> None:
 
 def as_json(holds: tuple[Hold, ...], now: datetime) -> dict[str, Any]:
     return {"holds": [{**{k: v for k, v in h.to_doc().items() if k != "salt"}, "open": h.open, "renew_by": h.renew_by().isoformat(),
-                       "overdue": h.overdue(now), "not_enforced_yet": unenforced(h),
+                       "overdue": h.overdue(now),
                        "partly": {s: PARTLY[s] for s in h.sources if s in PARTLY}}
-                      for h in holds],
-            "not_enforced_yet_note": NOT_ENFORCED_NOTE}
+                      for h in holds]}
 
 
 def cap_lines(paths: BoxPaths, sources: tuple[str, ...],

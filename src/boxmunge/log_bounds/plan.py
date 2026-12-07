@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from boxmunge.log_bounds import files
+from boxmunge.log_bounds import files, scrub
 from boxmunge.log_bounds.base import BoundsError, Layout, ServiceFailed
 
 DAY_SECONDS = 86400.0
@@ -54,7 +54,27 @@ class Remove:
     rotated_from: str | None = None    # an active file the plan rotates first
 
 
-Action = Config | Rotate | Remove
+@dataclass(frozen=True)
+class Scrub:
+    """Blank, in place, the lines of a json-file log segment past the cutoff
+    (scrub.py): each run of whole lines (offset, length, sha256 of the bytes
+    planned) becomes spaces of the same length, newlines kept."""
+    where: Path
+    name: str
+    ident: tuple[int, int]
+    runs: tuple[tuple[int, int, str], ...]
+    lines: int
+    first: float | None                # None: only a torn blank is finished
+    last: float | None
+    kept: int = 0                      # lines past the cutoff kept for a held project
+    canary: Callable[[], None] | None = None   # after an active segment: docker logs still reads it
+
+    @property
+    def nbytes(self) -> int:
+        return sum(length for _, length, _ in self.runs)
+
+
+Action = Config | Rotate | Remove | Scrub
 
 
 @dataclass(frozen=True)
@@ -86,6 +106,9 @@ class SourcePlan:
     actions: list[Action] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)   # files left in place, and why
+    # Standing conditions a run cannot fix and does not fail on (a project's
+    # own log driver choice, say): printed and kept for health.
+    warnings: list[str] = field(default_factory=list)
     kept: list[Kept] = field(default_factory=list)
     held: list[Held] = field(default_factory=list)
     hold_ids: tuple[str, ...] = ()     # the open holds that keep this source
@@ -129,6 +152,15 @@ def describe(action: Action, cutoff: float | None, *, done: bool) -> str:
         return f"{verb} {action.path}{detail}; {action.service}"
     if isinstance(action, Rotate):
         return f"{'rotated' if done else 'rotate'}: {action.what}"
+    if isinstance(action, Scrub):
+        span = (f" from {_day(action.first)} to {_day(action.last)}"
+                if action.first is not None else "")
+        torn = "" if action.lines else "a line a stopped run had begun to blank"
+        kept = (f"; {action.kept} older line(s) kept for a held project"
+                if action.kept else "")
+        return (f"{'blanked' if done else 'blank'} {torn or f'{action.lines} line(s)'}"
+                f"{span} in {action.where / action.name} ({action.nbytes} bytes, in place: "
+                f"the file's size is unchanged){kept}")
     span = max(action.last - action.first, 0.0)
     young = max(action.last - cutoff, 0.0) if cutoff is not None else 0.0
     how = f" (after rotating {action.rotated_from})" if action.rotated_from else ""
@@ -148,6 +180,7 @@ class Executed:
     done: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     removed: int = 0
+    blanked: int = 0           # json-file lines blanked in place
     gone: int = 0              # planned, but moved or removed by something else first
     not_attempted: int = 0     # planned, but the source stopped at a failure first
     new_since_preview: int = 0 # planned, but not in the preview the operator confirmed
@@ -223,6 +256,19 @@ def _run_actions(plan: SourcePlan, cutoff: float | None, layout: Layout,
             if isinstance(action, Config):
                 if not _config(action, layout, out, limits):
                     continue
+            elif isinstance(action, Scrub):
+                # One segment's trouble is its own: the source's other files go on.
+                try:
+                    done = scrub.blank(action, layout)
+                except BoundsError as e:
+                    out.problems.append(str(e))
+                    continue
+                if done is None:
+                    out.gone += 1
+                    out.done.append(f"already gone: {action.where / action.name} (removed "
+                                    f"by dockerd's rotation before this run reached it)")
+                    continue
+                out.blanked += done
             elif isinstance(action, Rotate):
                 action.run()
             elif limits.only is not None and preview_key(action) not in limits.only:

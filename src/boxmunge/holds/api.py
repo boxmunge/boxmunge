@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """What a pruner asks before it removes anything: is this source held?
 
-The stable interface for every consumer that deletes by age, today the log
-retention run (log_bounds) and later the json-file log scrubber (containers,
-caddy) and off-site expiry (offsite):
+The stable interface for every consumer that deletes by age: the log
+retention run (log_bounds, the json-file scrub included: containers, caddy)
+and off-site expiry (offsite):
 
     is_held(source, project=None, *, paths=None) -> Hold | None
         The open hold that keeps `source`, earliest started first: a box hold

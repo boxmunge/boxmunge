@@ -19,7 +19,7 @@ from boxmunge.commands.confirm import confirm
 from boxmunge.fs_walk import running_as_root
 from boxmunge.holds import actions, report, store
 from boxmunge.holds.model import (
-    NOT_ENFORCED_NOTE, NOT_ENFORCED_YET, HoldError, check_project, check_reason, parse_sources,
+    HoldError, check_project, check_reason, parse_sources,
 )
 from boxmunge.paths import BoxPaths
 
@@ -68,23 +68,21 @@ def _start(paths: BoxPaths, parsed: Args) -> int:
     except (actions.AuditFailed, store.HoldStateError, LockUnavailable, OSError) as e:
         _fail(f"hold not started: {e}")
     print(f"Hold {hold.id} started ({hold.scope}): keeps {', '.join(hold.sources)}.")
-    enforced = tuple(s for s in sources if s not in NOT_ENFORCED_YET and s != "offsite")
+    enforced = tuple(s for s in sources if s != "offsite")
     if "offsite" in sources:
         print("While it is open, off-site expiry (backup-sync) deletes none of its off-site "
               "snapshots; a backup-sync already expiring as it starts may not see it. A "
               "bucket's own lifecycle rule is not stopped by it.")
     if enforced:
-        print(f"While it is open, the log retention run neither removes nor rotates "
-              f"{', '.join(enforced)} files to prune them (--purge-now included), and "
+        scope = ("; a project hold keeps that project's container log lines and its "
+                 "domains' Caddy lines from age-based scrubbing" if project is not None else "")
+        print(f"While it is open, the log retention run neither removes, rotates nor blanks "
+              f"{', '.join(enforced)} files to prune them (--purge-now included{scope}), and "
               f"boxmunge's settings for journald and CrowdSec, where held and applied "
               f"without an error below, stop deleting by age. Size and count caps, and the "
               f"limits named below, still apply, so the oldest lines can still go:")
         for cap in report.cap_lines(paths, enforced):
             print(f"  {cap}")
-    unenforced = sorted(NOT_ENFORCED_YET & set(sources))
-    if unenforced:
-        print(f"WARNING: {', '.join(unenforced)}: {NOT_ENFORCED_NOTE}. This hold does not "
-              f"protect them today.", file=sys.stderr)
     print(f"Renew it within 90 days: sudo boxmunge-server hold renew {hold.id}. "
           f"End it: sudo boxmunge-server hold end {hold.id}.")
     status = _report_applied(applied)

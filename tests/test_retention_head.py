@@ -53,7 +53,7 @@ def test_unreadable_file_is_reported(tmp_path):
 
 def test_runaway_line_is_refused(tmp_path):
     f = tmp_path / "seg"
-    f.write_bytes(b"x" * (70 << 10))
+    f.write_bytes(b"x" * ((1 << 20) + 10))
     with pytest.raises(HeadError, match="longer than"):
         first_live_line(f)
 

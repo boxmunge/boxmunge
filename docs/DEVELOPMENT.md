@@ -369,6 +369,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `fileutil.py` | `durable_rename`, `_sync_entry` |
 | `log_rotation.py` | `first_entry_day`, `_archive` |
 | `log_bounds/files.py` | `read_head`, `hold`, `match_owner_mode` |
+| `log_bounds/docker_json.py` | `_open` (a container's json-file log segment, `<DockerRootDir>/containers/<id>/<id>-json.log*`, beneath that directory's descriptor reached without following a link; regular, one link, root's; read line by line up to its size when opened, each line at most 1 MiB, a `.gz` segment to 2 GiB decompressed; `retention-apply`. The scrub reopens it read-write in `log_bounds/scrub.py`, the same way) |
 | `bundle.py` | `_open_archive` |
 | `stash.py` | `_open_archive`, `_add` |
 | `commands/log_cmd.py` | `parse_log_file` |
@@ -376,7 +377,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `commands/upgrade_offline.py` | `_read` |
 | `commands/userns_cmd.py` | `_held_on` |
 | `health_checks/userns.py` | `_alert_state` |
-| `retention/head.py` | `first_live_line` (a log segment's head: docker's `<id>-json.log*` under the data root, `logs/boxmunge.log*`; opened no-follow, only the first live line read, up to 64 KiB, after walking past a blanked prefix of up to 64 MiB; the retention command) |
+| `retention/head.py` | `first_live_line` (a log segment's head: docker's `<id>-json.log*` under the data root, `logs/boxmunge.log*`; opened no-follow, only the first live line read, up to 1 MiB, after walking past a blanked prefix of up to 64 MiB; the retention command) |
 | `api/audit_seal.py` | `open_log` (`logs/audit.jsonl` and its archives `audit.jsonl.<YYYY-MM-DD>`, for their attribute: seal, rotation and the `audit-log` health check), `read_unsupported` (`upgrade-root/audit-append-unsupported`, root-only, refused unless root's; 4 KiB), `reopen_logs` (`upgrade-root/audit-logs-closed`, the owner and mode of `logs/` recorded while root has it closed; root-only, refused unless root's; 4 KiB) |
 
 An uploaded bundle in `inbox/` is the other deploy-written input. `bundle.inspect_bundle` is its

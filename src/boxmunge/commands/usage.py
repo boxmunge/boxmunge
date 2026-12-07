@@ -8,6 +8,7 @@ anything else. A test keeps the keys in step with `cli.COMMANDS`.
 """
 
 from boxmunge.commands.usage_hold import HOLD_USAGE
+from boxmunge.commands.usage_retention import RETENTION_APPLY_USAGE
 from boxmunge.commands.usage_supply_chain import SUPPLY_CHAIN_USAGE
 
 USAGE: dict[str, str] = {
@@ -554,17 +555,7 @@ the bound now, logging.max_age as the target, and the oldest line present.
 A source whose oldest line is past the setting shows EXCEEDS, or, for whole-file
 removal (retention-apply), "kept" with the day the file becomes removable. Read-only, as
 root: sudo boxmunge-server retention. Does not contact the network.""",
-    "retention-apply": """\
-Usage: boxmunge retention-apply [--dry-run] [--purge-now [--yes]]
-
-Operator only (as root): bound the box's logs by logging.max_age (OPERATIONS.md,
-"Retention settings"). A log file goes once its newest line is past the limit;
-one spanning it is kept and listed with the day it becomes removable. Writes
-and restarts only what changed; unset, reverts. --dry-run shows what a run would
-do and changes nothing. --purge-now removes, once, every file holding a line
-past the limit, younger lines included: it lists them, asks Proceed? [y/N]
-(--yes answers) and is audited; with --dry-run it only lists them. The daily
-timer and upgrade --apply never purge. Exit 1 if a source was not bounded.""",
+    **RETENTION_APPLY_USAGE,
     **HOLD_USAGE,
     "unban": """\
 Usage: boxmunge unban <ip>
