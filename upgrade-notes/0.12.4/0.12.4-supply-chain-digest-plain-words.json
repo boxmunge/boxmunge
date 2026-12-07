@@ -1,0 +1,14 @@
+{
+ "id": "0.12.4-supply-chain-digest-plain-words",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "The nightly Supply chain tonight push is written in plain words",
+ "change": "The quiet nightly push now groups services under headings (Could not check, Held, Updated, Waiting, First seen) that each say whether any action is needed, instead of one terse line per service. Image codes are still the first 12 characters of the digest.",
+ "verify": "After the next nightly container update that has something to report, the Supply chain tonight push opens with 'No action needed.' or 'Action may be needed'.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#382"
+ ]
+}
