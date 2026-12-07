@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -94,13 +95,17 @@ def run_with_progress(argv: list[str], *, out: TextIO | None = None, tick: float
     out = out if out is not None else sys.stdout
     tty = out.isatty()
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True)
-    lines: queue.Queue[str | None] = queue.Queue()
+                            stderr=subprocess.STDOUT, text=True, errors="replace")
+    lines: queue.Queue[str | Exception | None] = queue.Queue()
 
     def read() -> None:
-        for line in proc.stdout:  # type: ignore[union-attr]
-            lines.put(line)
-        lines.put(None)
+        try:
+            for line in proc.stdout:  # type: ignore[union-attr]
+                lines.put(line)
+        except Exception as e:  # handed to the main loop, never left to hang it
+            lines.put(e)
+        else:
+            lines.put(None)
     threading.Thread(target=read, daemon=True).start()
 
     log_buffer: list[str] = []
@@ -117,12 +122,19 @@ def run_with_progress(argv: list[str], *, out: TextIO | None = None, tick: float
             text = f"{_STARTING}... {format_elapsed(spent)}"
         else:
             text = render_progress_bar(*step, elapsed=spent)
-        out.write(f"\r{text}    " if tty else f"  still working: {step[2] if step else _STARTING} "
-                  f"({format_elapsed(spent)})\n")
+        if tty:
+            # Erase the old line first, and keep to one terminal row: a wrapped
+            # line cannot be redrawn with \r.
+            out.write("\r\x1b[K" + text[:shutil.get_terminal_size().columns - 1])
+        else:
+            out.write(f"  still working: {step[2] if step else _STARTING} "
+                      f"({format_elapsed(spent)})\n")
         out.flush()
         drew = True
 
-    if not tty:
+    if tty:
+        show()
+    else:
         out.write(f"{_STARTING}...\n")
     try:
         while True:
@@ -133,6 +145,8 @@ def run_with_progress(argv: list[str], *, out: TextIO | None = None, tick: float
             else:
                 if line is None:
                     break
+                if isinstance(line, Exception):
+                    raise line
                 line = line.rstrip("\n")
                 log_buffer.append(line)
                 marker = parse_marker(line)
@@ -146,9 +160,11 @@ def run_with_progress(argv: list[str], *, out: TextIO | None = None, tick: float
                         last_shown = step_started
             if time.monotonic() - last_shown >= (tick if tty else heartbeat):
                 show()
-    except KeyboardInterrupt:
+    except BaseException:  # Ctrl-C, a failed write, a reader error: leave nothing running
         proc.terminate()
-        out.write("\n")
+        proc.wait()
+        if tty and drew:
+            out.write("\n")
         raise
     proc.wait()
     if tty and drew:

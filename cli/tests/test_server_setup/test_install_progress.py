@@ -20,7 +20,7 @@ STEPS = """
 print('##BOXMUNGE:STEP:1:3:Preparing')
 time.sleep(0.5)
 print('##BOXMUNGE:STEP:2:3:Slow: step')
-time.sleep(1.3)
+time.sleep(2.5)
 print('##BOXMUNGE:STEP:3:3:Finishing')
 """
 
@@ -55,6 +55,34 @@ def test_failure_still_dumps_the_whole_log_and_returns_1(capsys) -> None:
     assert run_with_progress(_script(body), out=out, tick=0.05) == 1
     err = capsys.readouterr().err
     assert "Server setup failed" in err and "boom detail" in err
+
+
+def test_terminal_draws_the_starting_line_at_once() -> None:
+    out = _Tty()
+    run_with_progress(_script("time.sleep(0.3)"), out=out, tick=5)
+    assert "Starting the installer on the server" in out.getvalue()
+
+
+def test_terminal_redraw_erases_the_previous_line() -> None:
+    out = _Tty()
+    run_with_progress(_script(STEPS), out=out, tick=0.1)
+    text = out.getvalue()
+    assert text.count("\r") == text.count("\r\x1b[K") > 1
+
+
+def test_terminal_line_is_truncated_to_the_terminal_width(monkeypatch) -> None:
+    monkeypatch.setenv("COLUMNS", "30")
+    out = _Tty()
+    run_with_progress(_script(STEPS), out=out, tick=0.1)
+    segments = [s.removeprefix("\x1b[K") for s in out.getvalue().split("\r")[1:]]
+    assert max(len(s.rstrip("\n")) for s in segments) <= 29
+
+
+def test_undecodable_output_does_not_hang_or_crash(capsys) -> None:
+    body = ("import sys\nsys.stdout.buffer.write(b'\\xff\\xfe bad bytes\\n')\n"
+            "sys.stdout.flush()\nraise SystemExit(2)")
+    assert run_with_progress(_script(body), out=io.StringIO(), tick=0.05) == 1
+    assert "bad bytes" in capsys.readouterr().err
 
 
 def test_last_lines_are_not_lost_at_exit() -> None:

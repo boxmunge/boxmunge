@@ -19,7 +19,7 @@ def test_marker_description_may_contain_colons() -> None:
 
 def test_bar_shows_elapsed_when_given() -> None:
     assert "2m10s" in render_progress_bar(8, 15, "Installing security tools", elapsed=130)
-    assert "m" not in render_progress_bar(8, 15, "x", elapsed=None).replace("%", "")[-6:]
+    assert render_progress_bar(8, 15, "x").endswith("x...")
 
 
 class TestParseMarker:
