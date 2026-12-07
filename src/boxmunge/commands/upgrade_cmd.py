@@ -34,11 +34,13 @@ from boxmunge.fs_walk import running_as_root
 from boxmunge.log_bounds.apply import run as run_log_bounds
 from boxmunge.deploy_dirs import prepare_deploy_dirs
 from boxmunge.docker import caddy_reload, DockerError
-from boxmunge.log import log_operation, log_error
+from boxmunge import signer_client
+from boxmunge.log import log_operation, log_error, log_warning
 from boxmunge.manifest import ManifestError
 from boxmunge.migration import MigrationError
 from boxmunge.host_patching_carry import carry_over_no_auto_updates
 from boxmunge.paths import BoxPaths
+from boxmunge.signer_client import SignerError
 from boxmunge.stash import create_stash, prune_stashes
 from boxmunge.upgrade_floor import BelowUpgradeFloor, require_upgrade_floor
 from boxmunge.upgrade_exclusions import (
@@ -290,6 +292,8 @@ def _run_full(
     print("\n[5/5] Post-upgrade validation")
     if skip_self_test:
         print("  Self-test skipped.")
+    elif _signer_unusable(paths):
+        pass   # said why: a signing problem never fails an upgrade
     else:
         print("\nRunning self-test...")
         if run_self_test(paths) != 0:
@@ -304,6 +308,22 @@ def _run_full(
     if rc == 0:
         print(f"\nUpgrade complete: {current_version} -> {new_version}")
     return rc
+
+
+def _signer_unusable(paths: BoxPaths) -> bool:
+    """Whether the backup signer cannot sign: then the self-test, whose
+    canary backup and restore need it, is skipped with a warning instead of
+    failing the upgrade. Backups fail and alert until it is fixed."""
+    try:
+        signer_client.check(paths)
+    except SignerError as e:
+        message = (f"Self-test skipped: its canary backup needs the backup signer, which "
+                   f"cannot sign ({e.cause}). Fix: {e.fix}. Then run `boxmunge self-test`. "
+                   f"The upgrade goes on; backups fail, and alert, until the signer is fixed.")
+        print(f"  WARN: {message}", file=sys.stderr)
+        log_warning("upgrade", message, paths)
+        return True
+    return False
 
 
 def run_upgrade(

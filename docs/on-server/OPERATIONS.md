@@ -1644,7 +1644,8 @@ narrows but does not eliminate server-side lock collisions: a database such as P
 notices the dead client only on its next socket I/O, so its locks can outlive the kill briefly. A backup stopped by SIGTERM
 (`systemctl stop`, shutdown) cleans up the same way. A plaintext dump left by a process that
 could not clean up (SIGKILL, power loss) is removed, and logged, by the project's next backup
-or restore:
+or restore, as are its encryption and signature temp files (`.encrypt-*.tmp`, `.sig-*.tmp`) and
+a signature file whose snapshot is gone:
 
 ```
 backup myapp
@@ -1678,7 +1679,7 @@ Every snapshot is named `<project>-<UTC timestamp>-<unique>-<kind>.tar.gz.age`, 
 | `prerestore` | `restore`, a safety snapshot of the data about to be replaced (unless `--no-safety-snapshot`) | 3 |
 | `manual` | `backup <project>`, the MCP `backup` tool, the console, `self-test` | 5 |
 
-After each backup, the oldest snapshots of that kind beyond its count are deleted, except a snapshot something is paired with: the one the kept previous release's rollback restores, an open install's, and the one `pause` or `data chown` recorded for the next deploy. Those stay however many newer ones arrive, so a run of failed deploy attempts cannot evict the snapshot `rollback` needs. Those records are `.releases/previous.json`, `.releases/install.json` and the `pending_snapshot` entry in `state/deploy/<project>.json`. If one of them is malformed or unreadable (corrupt JSON, not UTF-8, a link or other non-regular file), no snapshot of that project is pruned: each backup still succeeds but logs a WARN naming the record, so the nightly run warns every night and that kind's snapshots accumulate until the record is fixed or removed. The next backup after that prunes as usual. Nothing is pruned either while any snapshot of the project is named for a time more than ten minutes ahead of the clock (the clock ran ahead when it was taken, or has stepped back since): retention goes by the time in each name, and with such a snapshot present every new one would sort as the oldest and be the one deleted. Each backup then logs a WARN naming the latest such snapshot, and `health` (`backup-freshness`) reports the project. Pruning resumes when the clock passes those names, or once you move the files out of `backups/`. Archives from before kinds existed (`<project>-<timestamp>.tar.gz.age`) count as `nightly` and age out as new nightly backups arrive. Other files in `backups/` are never touched. `backup.retention` must be a whole number of at least 1. `validate`, `stage`, `promote` and `prod-deploy` refuse anything else; a project that already has a bad value keeps running through an upgrade (it is a warning there), but its backups fail before they dump until it is fixed.
+After each backup, the oldest snapshots of that kind beyond its count are deleted, each with its signature file, except a snapshot something is paired with: the one the kept previous release's rollback restores, an open install's, and the one `pause` or `data chown` recorded for the next deploy. Those stay however many newer ones arrive, so a run of failed deploy attempts cannot evict the snapshot `rollback` needs. Those records are `.releases/previous.json`, `.releases/install.json` and the `pending_snapshot` entry in `state/deploy/<project>.json`. If one of them is malformed or unreadable (corrupt JSON, not UTF-8, a link or other non-regular file), no snapshot of that project is pruned: each backup still succeeds but logs a WARN naming the record, so the nightly run warns every night and that kind's snapshots accumulate until the record is fixed or removed. The next backup after that prunes as usual. Nothing is pruned either while any snapshot of the project is named for a time more than ten minutes ahead of the clock (the clock ran ahead when it was taken, or has stepped back since): retention goes by the time in each name, and with such a snapshot present every new one would sort as the oldest and be the one deleted. Each backup then logs a WARN naming the latest such snapshot, and `health` (`backup-freshness`) reports the project. Pruning resumes when the clock passes those names, or once you move the files out of `backups/`: move each snapshot's `.sig` file with it, or the next backup removes the signature it finds without its snapshot. Archives from before kinds existed (`<project>-<timestamp>.tar.gz.age`) count as `nightly` and age out as new nightly backups arrive. Other files in `backups/` are never touched. `backup.retention` must be a whole number of at least 1. `validate`, `stage`, `promote` and `prod-deploy` refuse anything else; a project that already has a bad value keeps running through an upgrade (it is a warning there), but its backups fail before they dump until it is fixed.
 
 ### The backup signing key
 
@@ -1741,6 +1742,41 @@ checks that the key and its record match, and names the fix when they do not. To
 that the signer can sign (ssh-keygen present, key usable), run
 `sudo /opt/boxmunge/bin/boxmunge-backup-sign check`. It prints the fingerprint and box ID.
 
+### Signed snapshots
+
+Every snapshot is signed by the box when it is taken, whatever its kind: nightly, pre-deploy,
+pre-update, manual, pre-restore, pre-migrate, pre-chown and pre-pause. The signature is a small
+file beside the snapshot, `<snapshot>.sig` (for example
+`myapp-2026-03-30T020000-9f3c1a7e-nightly.tar.gz.age.sig`), owned by deploy, mode 0600. The
+snapshot itself is still a plain age file: `age -d` by hand works as before.
+
+The signature covers a statement of what the file is: its name, sha256 and size, the project
+(taken from the directory the file was in), the box ID, and when it was signed. It says that this
+box produced the snapshot, under that name, for that project, and that it has not changed
+since. It does not say the data was sound when it was taken: deploy makes the backups and asks
+for the signatures, so an account that controls deploy can have content of its choosing signed.
+
+A backup is encrypted to a temporary file, signed, and only then given its name, the signature
+first. So a snapshot in `backups/` always has its signature. If signing fails, nothing is
+published, the temporary file is removed, and the backup fails with the cause (`Snapshot not
+stored: the backup signer did not sign it: ...`), like any other failed backup: `backup-all`
+records it and sends the usual `scheduled backup failed` alert. Before it dumps anything, each
+backup checks that the signer can sign (`backup-all` checks once per run). A signer that
+cannot, for example because deploy's sudo rule is missing or the key is unreadable, fails the
+backup before the dump, so no service is stopped for a snapshot that could not be kept
+(`Snapshot not taken (nothing was dumped): the backup signer cannot sign: ...`). The message
+names the fix. What a snapshot that cannot be signed does to the operation that wanted it:
+
+| Operation | What happens |
+|---|---|
+| `restore` (its safety snapshot), `data chown`, `pause` | stops before it starts or stops anything, as any failure of that snapshot does |
+| `container-update` and autofix (the pre-update snapshot) | that project's update is aborted, as for any failed pre-update backup: fix the signer, then the next run updates it |
+| `prod-deploy` (the pre-deploy snapshot) | the deploy continues without a data snapshot, as for any failed pre-deploy backup, but loudly: `WARN: Pre-deploy backup NOT taken: the backup signer is not available (...). Fix: ...`. It is recorded as a failed backup (`backup-freshness` reports it until a good backup) and alerted at once. A rollback of that deploy cannot restore data |
+| a full `boxmunge upgrade` | the self-test, whose canary backup needs the signer, is skipped with a warning naming the fix; the upgrade goes on. A signing problem never fails or rolls back an upgrade |
+
+A snapshot and its signature are one unit: retention prunes them together, `backup-sync` copies
+both, and `project-delete` removes both.
+
 ### When a backup fails or goes stale
 
 How fresh a project's backups are is read from the snapshots in its `backups/` directory: the newest one's name says when it was taken. That needs no record, so a box upgraded to 0.11.9 with yesterday's snapshots is fresh at once, and a project whose backups stop is caught even when nothing can be recorded. What no snapshot shows is recorded per project in `state/backup/<project>.json`, and in `state/backup-sync.json` for the sync as a whole: a continuing failure and its cause, a night the project was rightly skipped, when its snapshots were last copied off-site, and which alerts went out.
@@ -1770,7 +1806,7 @@ If a snapshot was stored but the server could not confirm it was flushed to disk
 
 ### Off-site copies
 
-`backup-sync` uses `rclone copy`, not `rclone sync`. The remote is an archive, not a mirror: a local prune never deletes an off-site copy, and neither does `project-delete`. boxmunge never deletes anything off-site, so bound the remote's size with a lifecycle rule on the bucket (for example, expire objects after 90 days). The layout on the remote is `<backup_remote>/<project>/backups/<snapshot>`, for both the full sync and `backup-sync <project>`.
+`backup-sync` uses `rclone copy`, not `rclone sync`. The remote is an archive, not a mirror: a local prune never deletes an off-site copy, and neither does `project-delete`. boxmunge never deletes anything off-site, so bound the remote's size with a lifecycle rule on the bucket (for example, expire objects after 90 days). The layout on the remote is `<backup_remote>/<project>/backups/<snapshot>`, with each snapshot's signature `<snapshot>.sig` beside it, for both the full sync and `backup-sync <project>`. Give both the same lifecycle rule (a rule by age does), and when you copy a snapshot back from the remote, copy its `.sig` with it.
 
 The copy runs with `--immutable`. A snapshot is written once, under a unique name, and never rewritten, so a remote object with the same name but different content is not a normal event: it means the remote copy differs from the local file. The sync refuses to overwrite it and fails, naming the object, with the usual failure alert and `backup-freshness` warning. Investigate before syncing again: compare the two copies, and check who has write access to the remote. Nothing in boxmunge rewrites an off-site object in place.
 
