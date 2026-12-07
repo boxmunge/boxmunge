@@ -138,7 +138,8 @@ def test_bad_argv_is_a_usage_error_with_no_side_effects(box, capsysbinary, argv)
     before = box.log_file.read_text() if box.log_file.exists() else ""
     rc, out, err = _run(box, capsysbinary, argv)
     assert (rc, out) == (SignerExit.USAGE, b"") and err.count("\n") == 1, err
-    assert err.startswith("boxmunge-backup-sign: usage: ")
+    assert err.startswith(("boxmunge-backup-sign: usage: boxmunge-backup-sign check | ",
+                           "boxmunge-backup-sign: usage: an argument is not")), err
     assert (box.log_file.read_text() if box.log_file.exists() else "") == before
     assert sorted(p.name for p in box.project_backups(P).iterdir()) == [TEMP]
 

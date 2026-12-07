@@ -8,7 +8,8 @@ Run as root (an upgrade's probation, or a supervisor's `sudo boxmunge-server hea
 - deploy's sudo rule has no entry for the signer (so deploy's backups
   would fail at the signing step);
 - snapshots adopted at an upgrade are still waiting (backup_adopt.pending;
-  root's check-all retries them);
+  root's check-all retries them), or were not queued because the pending
+  list was full (backup_adopt.dropped; named until that retry is done);
 - a project's newest snapshot has no signature file (older unsigned ones
   are counted in the message, not warned about).
 
@@ -84,14 +85,18 @@ def _sudo_entry(paths: BoxPaths, sudoers: Path) -> list[str]:
 def _pending(paths: BoxPaths) -> list[str]:
     try:
         waiting = backup_adopt.pending(paths)
+        lost = backup_adopt.dropped(paths)
     except backup_adopt.RecordError as e:
         return [str(e)]
-    if not waiting:
-        return []
-    return [f"{sum(waiting.values())} snapshot(s) of {len(waiting)} project(s) "
-            f"({', '.join(waiting)}) still wait to be signed after the upgrade; root's "
-            f"check-all retries them every few minutes, and one never adopted needs "
-            f"--allow-unsigned to restore"]
+    problems = []
+    if waiting:
+        problems.append(f"{sum(waiting.values())} snapshot(s) of {len(waiting)} project(s) "
+                        f"({', '.join(waiting)}) still wait to be signed after the upgrade; "
+                        f"root's check-all retries them every few minutes, and one never "
+                        f"adopted needs --allow-unsigned to restore")
+    if lost:
+        problems.append(backup_adopt.not_queued(lost))
+    return problems
 
 
 def _signed(snapshot: Path) -> bool:

@@ -78,7 +78,7 @@ def _break(paths, snapshot: str, how: str) -> None:
 
 
 CAUSES = {"sig-deleted": "has no signature file",
-          "distrusted": "signed by a key this box does not trust",
+          "distrusted": "signed by this box's retired key",
           "byte-flipped": "contents are not what was signed (sha256 differs)"}
 
 

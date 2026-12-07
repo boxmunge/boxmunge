@@ -133,7 +133,7 @@ def _check_args(argv: list[str]) -> None:
     if argv == ["check"] or (len(argv) == 4 and argv[0] == "sign"):
         return
     raise Refused(SignerExit.USAGE, "usage",
-                  f"usage: {PROG} check | {PROG} sign <project> <temp-name> <final-name>")
+                  f"{PROG} check | {PROG} sign <project> <temp-name> <final-name>")
 
 
 def _backups_dir(projects_fd: int, project: str, paths: BoxPaths) -> int:
