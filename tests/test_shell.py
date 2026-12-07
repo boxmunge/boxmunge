@@ -136,8 +136,9 @@ class TestAllowedCommands:
 
     @pytest.mark.parametrize("args,allowed", [
         (["show"], True), (["show", "--json"], True), (["--help"], True),
-        (["rotate"], False), (["rotate", "--distrust-old"], False), ([], False),
-        (["--json", "rotate"], False),
+        ([], True),   # the command itself gives the usage error
+        (["rotate"], False), (["rotate", "--distrust-old"], False),
+        (["--json", "rotate"], False), (["--distrust-old", "rotate"], False),
     ])
     def test_shell_allows_backup_key_show_only(self, args, allowed) -> None:
         from boxmunge.shell import operator_only_reason

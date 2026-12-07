@@ -114,11 +114,12 @@ def test_not_running_as_root_is_refused(box, capsysbinary) -> None:
              "not-root")
 
 
-def test_sudo_uid_zero_is_root(box, capsysbinary) -> None:
-    assert entry.caller({"SUDO_UID": "0"}, 0, ME).kind == "root"
-    assert entry.caller({}, 0, ME).kind == "root"
-    assert entry.caller({"SUDO_UID": str(ME)}, 0, ME).kind == "deploy"
-    assert entry.caller({"SUDO_UID": "1001"}, 0, ME) == entry.Caller("sudo", 1001)
+def test_sudo_uid_zero_is_root() -> None:
+    owner = 40000   # a fixed platform owner: independent of the uid running the tests
+    assert entry.caller({"SUDO_UID": "0"}, 0, owner).kind == "root"
+    assert entry.caller({}, 0, owner).kind == "root"
+    assert entry.caller({"SUDO_UID": str(owner)}, 0, owner) == entry.Caller("deploy", owner)
+    assert entry.caller({"SUDO_UID": "40001"}, 0, owner) == entry.Caller("sudo", 40001)
 
 
 # --- arguments ----------------------------------------------------------------

@@ -134,9 +134,9 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
         )
     if command == "supply-chain":
         return _supply_chain_operator_only(args)
-    if command == "backup-key" and args[:1] != ["show"] and not {"-h", "--help"} & set(args):
-        return ("only `backup-key show` is available here; rotating the signing key is "
-                "root's: sudo boxmunge-server backup-key rotate")
+    if command == "backup-key" and "rotate" in args:
+        return ("rotating the backup signing key is root's: sudo boxmunge-server "
+                "backup-key rotate")
     if command == "job" and args[:1] == ["run"]:
         named = [a for a in args[1:] if not a.startswith("-")][:1]
         if named and _supervisor_only(named[0]):
