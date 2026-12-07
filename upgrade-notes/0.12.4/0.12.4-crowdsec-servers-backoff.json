@@ -1,0 +1,14 @@
+{
+ "id": "0.12.4-crowdsec-servers-backoff",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "CrowdSec's servers are asked once per install, with a backoff after a refusal",
+ "change": "CrowdSec restarts after a crash wait 5 minutes and stop after 6 starts within an hour (systemctl reset-failed crowdsec clears it). The installer's hub step (hub index, collections, and on new installs the central API registration) makes one attempt per run; when CrowdSec's servers refuse or cannot be reached it records when it may ask again (90 minutes, then 6 hours, then 24 hours) and does not fail the install. New installs no longer let Debian's package register during apt-get install.",
+ "verify": "sudo boxmunge-server health shows crowdsec-online: ok, or a warning naming the pending steps and when they are retried.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#392"
+ ]
+}
