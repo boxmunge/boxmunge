@@ -63,15 +63,23 @@ def _setup_project(paths: BoxPaths, manifest: str) -> None:
     paths.backup_key.write_text("dGVzdC1rZXktZm9yLWJhY2t1cHM=\n")
 
 
+def _encrypted(dump, backups_dir, paths_):
+    """backup.encrypt_to_temp's temp, holding the dump as it is."""
+    temp = backups_dir / ".encrypt-0123456789ab.tmp"
+    temp.write_bytes(dump.read_bytes())
+    return temp
+
+
 class TestRunBackup:
     @patch("boxmunge.commands.backup_cmd.execute_dump")
-    @patch("boxmunge.backup.encrypt_file")
+    @patch("boxmunge.backup.encrypt_to_temp")
     def test_backup_succeeds_with_dump_type(
         self, mock_encrypt: MagicMock, mock_dump: MagicMock, paths: BoxPaths
     ) -> None:
         _setup_project(paths, MANIFEST_WITH_BACKUP)
         mock_dump.return_value = paths.project_dir("myapp") / "backups" / "raw.tar.gz"
         mock_dump.return_value.write_bytes(b"fake")
+        mock_encrypt.side_effect = _encrypted
 
         exit_code = run_backup("myapp", paths)
         assert exit_code == 0
@@ -141,7 +149,7 @@ class TestBackupSkipsQuarantined:
     and may surface confusing volume-empty warnings — skip cleanly."""
 
     @patch("boxmunge.commands.backup_cmd.execute_dump")
-    @patch("boxmunge.backup.encrypt_file")
+    @patch("boxmunge.backup.encrypt_to_temp")
     def test_run_backup_skips_quarantined(
         self, mock_encrypt, mock_dump, paths: BoxPaths, capsys,
     ) -> None:
@@ -283,7 +291,7 @@ class TestBackupAllLockSkip:
         Pushover lock-skip alert must NOT fire for ordinary backup failures."""
         self._setup_two_projects(paths)
         # alpha "fails" with rc=1 (e.g. dump error); beta succeeds.
-        def side(name, paths_, kind=None):
+        def side(name, paths_, kind=None, signer=None):
             return BackupResult(1, cause="the dump failed") if name == "alpha" else BackupResult(0)
         mock_backup.side_effect = side
 
@@ -467,7 +475,7 @@ class TestBackupAllIsolation:
         monkeypatch.setattr(backup_cmd, "_LOCK_RETRY_INTERVAL_SECONDS", 0.05)
         tries: dict[str, int] = {}
 
-        def attempt(name, paths):
+        def attempt(name, paths, signer):
             tries[name] = tries.get(name, 0) + 1
             if name == "aaa" and tries[name] > 1:
                 raise OSError("disk went away")

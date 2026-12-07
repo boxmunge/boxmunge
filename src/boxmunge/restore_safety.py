@@ -15,9 +15,10 @@ import zlib
 from pathlib import Path
 
 from boxmunge.fs_nofollow import unlink_nofollow
-from boxmunge.backup import BackupError, BackupKind, backup_filename, encrypt_file
+from boxmunge.backup import BackupError, BackupKind, backup_filename
 from boxmunge.backup_dump import execute_dump
 from boxmunge.paths import BoxPaths
+from boxmunge.snapshot_publish import SignerCheck, SnapshotNotStored, store_snapshot
 from boxmunge.tar_bounds import BoundedTarInfo, bounded_members
 
 _READ_CHUNK = 1 << 20
@@ -77,10 +78,11 @@ def take_safety_snapshot(
 ) -> Path:
     """Dump and encrypt the project's current data next to its backups.
 
-    It is an ordinary snapshot of kind ``prerestore``, so ``restore`` can list
-    and restore it. It is never pruned here, because pruning before the
-    restore could delete the very snapshot being restored; ``restore`` prunes
-    this kind after it succeeds.
+    It is an ordinary snapshot of kind ``prerestore``, signed like every
+    other (snapshot_publish), so ``restore`` can list and restore it. A
+    backup signer that cannot sign stops it before the dump. It is never
+    pruned here, because pruning before the restore could delete the very
+    snapshot being restored; ``restore`` prunes this kind after it succeeds.
     """
     if not dump_command:
         raise RestoreError(
@@ -88,6 +90,13 @@ def take_safety_snapshot(
             "is not set in the manifest (use --no-safety-snapshot to restore "
             "without one)"
         )
+    try:
+        SignerCheck(paths).require()
+    except SnapshotNotStored as e:
+        raise RestoreError(
+            f"pre-restore safety snapshot not taken: {e} (or use --no-safety-snapshot "
+            f"to restore without one)"
+        ) from e
     try:
         raw = execute_dump(paths, project_name, dump_command, service)
     except BackupError as e:
@@ -97,7 +106,7 @@ def take_safety_snapshot(
         ) from e
     try:
         out = paths.project_backups(project_name) / backup_filename(project_name, BackupKind.PRERESTORE)
-        encrypt_file(raw, out, paths)
+        store_snapshot(paths, project_name, raw, out)
     except (BackupError, FileNotFoundError) as e:
         raise RestoreError(f"pre-restore safety snapshot failed: {e}") from e
     finally:

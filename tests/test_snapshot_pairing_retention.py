@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
+from boxmunge import backup
 from boxmunge.backup import BackupKind
 from boxmunge.commands import backup_cmd
 from boxmunge.pending_snapshot import record_pending
@@ -56,10 +57,12 @@ def _backup(paths, kind=BackupKind.PREDEPLOY) -> int:
         raw.write_text("dump")
         return raw
 
-    def encrypt(src: Path, out: Path, paths_) -> None:
-        out.write_text(src.read_text())
+    def encrypt(src: Path, backups_dir: Path, paths_) -> Path:
+        temp = backups_dir / ".encrypt-0123456789ab.tmp"
+        temp.write_text(src.read_text())
+        return temp
     with patch.object(backup_cmd, "execute_dump", dump), \
-            patch.object(backup_cmd._backup, "encrypt_file", encrypt):
+            patch.object(backup, "encrypt_to_temp", encrypt):
         return backup_cmd._run_backup_inner(P, paths, "cat /data", "web", kind, 5).rc
 
 
