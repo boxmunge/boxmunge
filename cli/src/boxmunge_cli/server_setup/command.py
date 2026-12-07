@@ -79,9 +79,9 @@ def _fetch_installer(setup_args: ServerSetupArgs, workdir: Path) -> VerifiedInst
     if setup_args.local_bundle:
         return None
     which = setup_args.release or "the latest release"
-    print(f"Downloading and verifying {which}...", end=" ", flush=True)
+    print(f"Downloading and verifying {which}...", flush=True)
     installer = fetch_verified_installer(setup_args.release, workdir)
-    print(f"Ok ({installer.tag}, signature and checksum verified)")
+    print(f"Release {installer.tag}: signature and checksum verified")
     return installer
 
 
@@ -115,7 +115,6 @@ def run_server_setup(setup_args: ServerSetupArgs, known_hosts: Path | None = Non
         try:
             installer = _fetch_installer(setup_args, Path(workdir))
         except ReleaseError as e:
-            print("FAILED")
             print(f"\nERROR: {e}", file=sys.stderr)
             return 1
         try:
