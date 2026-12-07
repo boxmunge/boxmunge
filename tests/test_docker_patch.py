@@ -145,7 +145,7 @@ def test_unusable_host_patching_alerts_without_promising_a_retry(
     sent = [a for a in box.alerts if a[0].startswith("Docker patch")]
     assert [t for t, _, _ in sent] == ["Docker patch failed", "Docker patch rolled back"]
     for _, body, _ in sent:
-        assert "host_patching in boxmunge.yml could not be used" in body
+        assert "The host_patching setting in boxmunge.yml could not be used" in body
         assert "tries again" not in body and "tries the patch again" not in body
         assert "docker-patch --now" in body
 
@@ -158,6 +158,33 @@ def test_an_unreadable_config_does_not_crash_the_failure_path(paths: BoxPaths, b
     assert docker_patch.run_now(paths) == 1
     assert _record(paths)["result"] == "failed"
     assert "tries again" not in box.alerts[-1][1]
+
+
+def _commands_end_their_sentence(body: str) -> None:
+    import re
+    for m in re.finditer(r"sudo boxmunge-server docker-patch --\w+", body):
+        assert re.match(r"(\.(\s|$)|$)", body[m.end():]), body
+
+
+@pytest.mark.parametrize("config", [
+    {"docker": "manual", "accept_unpatched_docker": True}, {}, {"docker": "sometimes"}])
+def test_every_command_in_an_alert_ends_its_sentence(
+        paths: BoxPaths, box: Box, monkeypatch, config: dict) -> None:
+    paths.config_file.write_text(yaml.safe_dump({
+        "hostname": "box", "admin_email": "ops@example.com", "host_patching": config}))
+    monkeypatch.setattr(docker_patch, "held", lambda paths, name: name == "shop")
+    box.stopped = {"shop": ["shop-web-1"]}
+    assert docker_patch.run_now(paths) == 1        # untouched
+    box.stopped, box.remapped_after = {}, {1: False}
+    assert docker_patch.run_now(paths) == 1        # rolled back
+    box.remapped_after, box.missing = {}, ["shop-web-1"]
+    box.policy = POLICY
+    assert docker_patch.run_now(paths) == 1        # changed
+    sent = [a for a in box.alerts if a[0].startswith("Docker patch")]
+    assert len(sent) == 3
+    for _, body, _ in sent:
+        assert "docker-patch --status." in body
+        _commands_end_their_sentence(body)
 
 
 def test_in_the_window_it_patches_within_each_major_and_restarts_projects(

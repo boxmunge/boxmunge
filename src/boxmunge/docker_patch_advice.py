@@ -18,7 +18,7 @@ def _mode(paths: BoxPaths) -> tuple[str, str]:
     try:
         setting = docker_patching(load_config(paths, reads=("host_patching",)))
     except (ConfigError, ValueError) as e:
-        return "unknown", (f" host_patching in boxmunge.yml could not be used "
+        return "unknown", (f" The host_patching setting in boxmunge.yml could not be used "
                            f"({line(str(e), 200)}), so it is not known whether boxmunge "
                            f"will try again.")
     return ("manual" if setting.manual else "window"), ""
@@ -35,7 +35,7 @@ def next_step(paths: BoxPaths, kind: str) -> str:
         return ("This run did not change any Docker package. Fix the cause above, then "
                 + ("boxmunge tries again in the next maintenance window; or run it now: "
                    if window else "run it: ") + _NOW + ". See the state with: " + _STATUS
-                + unread)
+                + "." + unread)
     if kind == "changed":
         return ("This run changed Docker packages and could not confirm that everything runs "
                 "well on them. boxmunge does not undo this by itself"
@@ -49,4 +49,4 @@ def next_step(paths: BoxPaths, kind: str) -> str:
             + ("boxmunge tries the patch again in the next maintenance window; see what is "
                "pending with: " if window else
                "To try again run: " + _NOW + ". See what is pending with: ") + _STATUS
-            + unread)
+            + "." + unread)
