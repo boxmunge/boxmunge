@@ -21,19 +21,25 @@ import os
 import re
 import stat
 import struct
+from dataclasses import dataclass
 from pathlib import Path
 
 from boxmunge.log_bounds import files
-from boxmunge.log_bounds.base import MARK, BoundsError, Layout, Report
+from boxmunge.log_bounds.base import MARK, BoundsError, Layout
+from boxmunge.log_bounds.plan import Config, Remove, Rotate, SourcePlan
 from boxmunge.log_bounds.horizon import Horizon
 
 SOURCE = "journal"
 UNIT = "systemd-journald"
 _SIGNATURE = b"LPKSHHRH"
-_HEADER = 200            # through tail_entry_realtime
+_HEADER = 200            # through tail_entry_realtime (offset 192)
 _STATE_ARCHIVED = 2
 _ARCHIVED = re.compile(r".+@[0-9a-f]{32}-[0-9a-f]{16}-(?P<head>[0-9a-f]{16})\.journal")
-_DISPOSED = re.compile(r".+@[0-9a-f]{16}-[0-9a-f]{16}\.journal~")
+_DISPOSED = re.compile(r".+@(?P<when>[0-9a-f]{16})-[0-9a-f]{16}\.journal~")
+_BOUND_KEY = re.compile(r"\s*(MaxRetentionSec|MaxFileSec)\s*=")
+# Where journald reads its drop-ins, in its order of precedence for one name.
+_DROPIN_DIRS = ("/etc/systemd/journald.conf.d", "/run/systemd/journald.conf.d",
+                "/usr/local/lib/systemd/journald.conf.d", "/usr/lib/systemd/journald.conf.d")
 _ACTIVE = re.compile(r"[^@]+\.journal")
 
 
@@ -48,27 +54,68 @@ def render(horizon: Horizon | None) -> str | None:
             f"MaxFileSec=1day\n")
 
 
-def apply(layout: Layout, host, horizon: Horizon | None, report: Report) -> None:
+def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
+    out = SourcePlan(SOURCE)
     path = layout.journald_dropin
     current = files.read_config(path)
     if current is not None and not current.startswith(MARK + "\n"):
+        if horizon is None:
+            return out            # someone else's file, and nothing of ours to revert
         raise BoundsError(f"{path} exists without boxmunge's first line, so it is someone "
                           f"else's; boxmunge will not replace or remove it. Move it aside "
                           f"(its settings into another drop-in), then run "
-                          f"`sudo boxmunge-server _retention-apply`")
-    if files.sync_then(path, render(horizon), layout, lambda: host.restart(UNIT),
-                       make_parent=True):
-        report.did(SOURCE, f"{'wrote' if horizon else 'removed'} {path}; restarted {UNIT}")
+                          f"`sudo boxmunge-server retention-apply`")
+    if current != render(horizon):
+        out.actions.append(Config(path, render(horizon), f"restart {UNIT}",
+                                  lambda: host.restart(UNIT), make_parent=True))
     if horizon is None:
-        return
+        return out
+    _conflicts(layout, out)
     dirs = _journal_dirs(layout)
     if not dirs:
         raise BoundsError(f"no journal directory found ({', '.join(map(str, layout.journal_dirs))})")
     try:
-        _vacuum(dirs, host, horizon, report)
+        _plan_vacuum(dirs, host, horizon, out)
     finally:
         for fd, _ in dirs:
             os.close(fd)
+    return out
+
+
+def _conflicts(layout: Layout, out: SourcePlan) -> None:
+    """Other files setting the keys ours sets. journald.conf and a drop-in
+    sorting before ours are overridden by it (a note); one sorting after
+    overrides it (a problem: the bound may not hold). Never edited."""
+    ours = layout.journald_dropin.name
+    found: dict[str, Path] = {}
+    for d in _DROPIN_DIRS:
+        fd = files.open_dir(layout.at(d))
+        if fd is None:
+            continue
+        try:
+            for name in files.entries(fd):
+                if name.endswith(".conf") and name not in found:
+                    found[name] = layout.at(d) / name
+        finally:
+            os.close(fd)
+    candidates = [(None, layout.at("/etc/systemd/journald.conf"))] + sorted(found.items())
+    for name, path in candidates:
+        if name == ours:
+            continue
+        try:
+            text = files.read_config(path)
+        except BoundsError as e:
+            out.problems.append(str(e))
+            continue
+        keys = sorted({m[1] for m in map(_BOUND_KEY.match, (text or "").splitlines()) if m})
+        if not keys:
+            continue
+        if name is not None and name > ours:
+            out.problems.append(f"{path} sets {', '.join(keys)} and is read after boxmunge's "
+                                f"{ours}, so it overrides the bound; boxmunge leaves it alone")
+        else:
+            out.notes.append(f"{path} sets {', '.join(keys)}, which boxmunge's {ours} "
+                             f"overrides")
 
 
 def _journal_dirs(layout: Layout) -> list[tuple[int, Path]]:
@@ -87,56 +134,78 @@ def _journal_dirs(layout: Layout) -> list[tuple[int, Path]]:
     return found
 
 
-def _header(dir_fd: int, name: str, where: Path) -> tuple[int, int, int, tuple[int, int]]:
-    """(state, entries, first entry in microseconds, identity)."""
-    data, ident = files.read_head(dir_fd, name, where, _HEADER)
+@dataclass(frozen=True)
+class _Header:
+    state: int
+    entries: int
+    head_us: int         # first entry, epoch microseconds
+    tail_us: int         # last entry
+    st: os.stat_result
+
+    @property
+    def head(self) -> float:
+        return self.head_us / 1e6
+
+    @property
+    def tail(self) -> float:
+        return self.tail_us / 1e6
+
+
+def _header(dir_fd: int, name: str, where: Path) -> _Header:
+    data, st = files.read_head(dir_fd, name, where, _HEADER)
     if len(data) < _HEADER or data[:8] != _SIGNATURE:
         raise BoundsError(f"{where / name} has no journal header; left in place")
     entries, = struct.unpack_from("<Q", data, 152)
-    head, = struct.unpack_from("<Q", data, 184)
-    return data[16], entries, head, ident
+    head, tail = struct.unpack_from("<QQ", data, 184)
+    return _Header(data[16], entries, head, tail, st)
 
 
-def _vacuum(dirs: list[tuple[int, Path]], host, horizon: Horizon, report: Report) -> None:
-    if _needs_rotation(dirs, horizon.rotate_before * 1_000_000):
-        host.journal_rotate()
-        report.did(SOURCE, "rotated the active files")
-    removed, problems = 0, []
+def _plan_vacuum(dirs: list[tuple[int, Path]], host, horizon: Horizon, out: SourcePlan) -> None:
+    rotate, removals = False, []
     for fd, where in dirs:
         for name in files.entries(fd):
             try:
-                removed += _maybe_remove(fd, name, where, horizon.cutoff * 1_000_000)
+                if _ACTIVE.fullmatch(name):
+                    h = _header(fd, name, where)
+                    if h.entries and h.head < horizon.rotate_before:
+                        rotate = True
+                        if h.head < horizon.cutoff:
+                            removals.append(_removal(where, name, h, rotated_from=name))
+                    continue
+                h = _closed(fd, name, where)
+                if h is not None and h.entries and h.head < horizon.cutoff:
+                    removals.append(_removal(where, name, h))
             except BoundsError as e:
-                problems.append(str(e))
-    if removed:
-        report.did(SOURCE, f"removed {removed} archived file(s) holding entries older than "
-                           f"{horizon.days - 1} day(s)")
-    if problems:
-        raise BoundsError("; ".join(problems))
+                out.problems.append(str(e))
+    if rotate:
+        out.actions.append(Rotate("the journal (journalctl --rotate)", host.journal_rotate))
+    out.actions.extend(removals)
 
 
-def _needs_rotation(dirs: list[tuple[int, Path]], before_us: float) -> bool:
-    for fd, where in dirs:
-        for name in files.entries(fd):
-            if _ACTIVE.fullmatch(name):
-                _state, entries, head, _id = _header(fd, name, where)
-                if entries and head < before_us:
-                    return True
-    return False
+def _removal(where: Path, name: str, h: _Header, rotated_from: str | None = None) -> Remove:
+    return Remove(where, name, files.ident_of(h.st), h.head, max(h.tail, h.head),
+                  h.st.st_size, rotated_from)
 
 
-def _maybe_remove(fd: int, name: str, where: Path, cutoff_us: float) -> int:
+def _closed(fd: int, name: str, where: Path) -> _Header | None:
+    """The header of an archived or disposed journal file; None for any other name."""
     archived = _ARCHIVED.fullmatch(name)
     if archived is None and _DISPOSED.fullmatch(name) is None:
-        return 0
-    state, entries, head, ident = _header(fd, name, where)
+        return None
+    try:
+        h = _header(fd, name, where)
+    except BoundsError:
+        if archived is not None:
+            raise
+        # A file journald set aside as damaged: its name carries when it did that,
+        # after its last entry, so it is judged by that time.
+        when = int(_DISPOSED.fullmatch(name)["when"], 16)
+        return _Header(-1, 1, when, when, os.stat(name, dir_fd=fd, follow_symlinks=False))
     if archived is not None:
-        if state != _STATE_ARCHIVED:
+        if h.state != _STATE_ARCHIVED:
             raise BoundsError(f"{where / name} is named as archived but its header says "
-                              f"state {state}; left in place")
-        if head != int(archived["head"], 16):
+                              f"state {h.state}; left in place")
+        if h.head_us != int(archived["head"], 16):
             raise BoundsError(f"{where / name}: its header's first entry does not match its "
                               f"name; left in place")
-    if not entries or head >= cutoff_us:
-        return 0
-    return int(files.remove_same(fd, name, ident, where))
+    return h

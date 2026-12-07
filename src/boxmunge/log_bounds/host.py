@@ -10,6 +10,7 @@ child of the unit would be killed by either.
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 
 from boxmunge.log_bounds.base import BoundsError
@@ -29,6 +30,9 @@ class Host:
             raise BoundsError(f"`{' '.join(argv)}` failed (exit {done.returncode}): "
                               f"{(done.stderr or done.stdout).strip()}")
         return done.stdout
+
+    def installed(self, command: str) -> bool:
+        return shutil.which(command, path=_SBIN_PATH) is not None
 
     def restart(self, unit: str) -> None:
         self.run("systemctl", "restart", unit)

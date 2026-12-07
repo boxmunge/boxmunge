@@ -546,15 +546,17 @@ OPERATIONS.md) and boxmunge's gentler
 generic 401/403 tuning (10-minute ban, 30-event bucket). Reloads CrowdSec only
 if something changed. Run by install.sh, as root; run it again after editing
 the block.""",
-    "_retention-apply": """\
-Usage: boxmunge _retention-apply
+    "retention-apply": """\
+Usage: boxmunge retention-apply [--dry-run]
 
-Internal: bound the box's logs by logging.max_age in boxmunge.yml: journald,
-CrowdSec's database and its own logs, fail2ban's log, auditd and boxmunge.log's
-archives (OPERATIONS.md, "Retention settings"). Writes and restarts only what
-changed; unset, removes what an earlier run wrote. Run daily by the
-boxmunge-log-retention timer and by upgrade --apply, as root; run it after
-editing the setting. Exit 1 if a source could not be bounded.""",
+Operator only (as root): bound the box's logs by logging.max_age in
+boxmunge.yml: journald, CrowdSec's database and its own logs, fail2ban's log,
+auditd and boxmunge.log's archives (OPERATIONS.md, "Retention settings").
+Writes and restarts only what changed; unset, removes what an earlier run
+wrote. --dry-run prints what a run would write, remove (each file's first and
+last entry, size, and how much of it is within the limit), rotate and restart,
+and changes nothing. The daily boxmunge-log-retention timer and upgrade
+--apply run it. Exit 1 if a source could not be bounded.""",
     "unban": """\
 Usage: boxmunge unban <ip>
 

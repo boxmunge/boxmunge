@@ -136,6 +136,8 @@ Operator only (as root, not in the deploy shell):
                           Take a host-wide publisher trust back
   project-forget <p>      Drop a registry entry whose project directory is gone
   unban <ip>              Lift CrowdSec's ban on one address (as root)
+  retention-apply         Bound the box's logs by logging.max_age now, as the
+                          daily timer does (--dry-run: show what it would do)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   bundle <dir>            Build a bundle on this machine (the client's
@@ -150,13 +152,13 @@ Operator only (as root, not in the deploy shell):
 Internal (run by the upgrade shim, a timer or the job runner, not by hand):
 stash, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
-_caddy-trust-apply, _crowdsec-apply, _retention-apply
+_caddy-trust-apply, _crowdsec-apply
 
 Options (run 'help <command>' to see exactly which a command accepts):
   -h, --help              Show a command's usage; never runs the command
   --dry-run               Preview without changing anything. Only prod-deploy,
                           stage, promote, unstage and upgrade (and the operator's
-                          container-update) support it; every other command
+                          container-update and retention-apply) support it; every other command
                           rejects it
   --yes                   Skip confirmation prompts (where the command asks)
   --json                  Machine-readable JSON output (where supported)

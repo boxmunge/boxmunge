@@ -62,16 +62,23 @@ def sync_config(path: Path, text: str | None, layout: Layout, *, mode: int = 0o6
 
 def sync_then(path: Path, text: str | None, layout: Layout, then, **kwargs) -> bool:
     """sync_config, then `then()` (the service's restart) if the file
-    changed. Should that fail, the file is put back as it was, so the next
-    run sees the change again and retries both."""
+    changed. Should that fail, the file is put back as it was and the service
+    restarted on it, so it runs again and the next run retries both; the
+    BoundsError raised says how that went."""
     before = read_config(path)
     if not sync_config(path, text, layout, **kwargs):
         return False
     try:
         then()
-    except BoundsError:
+    except BoundsError as e:
         sync_config(path, before, layout, **kwargs)
-        raise
+        try:
+            then()
+        except BoundsError as again:
+            raise BoundsError(f"{e}; {path} was put back as it was, and the restart on it "
+                              f"failed too: {again}") from e
+        raise BoundsError(f"{e}; {path} was put back as it was and the service restarted on "
+                          f"it; the next run tries again") from e
     return True
 
 
@@ -112,9 +119,20 @@ def identity(dir_fd: int, name: str) -> tuple[int, int] | None:
     return st.st_dev, st.st_ino
 
 
-def read_head(dir_fd: int, name: str, where: Path, size: int) -> tuple[bytes, tuple[int, int]]:
-    """The first `size` bytes of a regular file and its identity. A name
-    ending .gz is decompressed. Raises BoundsError."""
+def ident_of(st: os.stat_result) -> tuple[int, int]:
+    return st.st_dev, st.st_ino
+
+
+def find_ident(dir_fd: int, ident: tuple[int, int], *, prefer: str) -> str | None:
+    """The name in the directory that holds the file `ident`, trying `prefer` first."""
+    if identity(dir_fd, prefer) == ident:
+        return prefer
+    return next((n for n in entries(dir_fd) if identity(dir_fd, n) == ident), None)
+
+
+def read_head(dir_fd: int, name: str, where: Path, size: int) -> tuple[bytes, os.stat_result]:
+    """The first `size` bytes of a regular file and its stat. A name ending
+    .gz is decompressed. Raises BoundsError."""
     try:
         fd = open_regular_nofollow(Path(name), os.O_RDONLY, dir_fd=dir_fd)
     except OSError as e:
@@ -129,13 +147,13 @@ def read_head(dir_fd: int, name: str, where: Path, size: int) -> tuple[bytes, tu
                 data = f.read(size)
         except (OSError, EOFError) as e:
             raise BoundsError(f"cannot read {where / name}: {e}") from e
-    return data, (st.st_dev, st.st_ino)
+    return data, st
 
 
-def first_line(dir_fd: int, name: str, where: Path) -> tuple[str, tuple[int, int]]:
-    """The file's first line ('' for an empty file) and its identity."""
-    data, ident = read_head(dir_fd, name, where, FIRST_LINE_LIMIT)
-    return data.split(b"\n", 1)[0].decode("utf-8", errors="replace"), ident
+def first_line(dir_fd: int, name: str, where: Path) -> tuple[str, os.stat_result]:
+    """The file's first line ('' for an empty file) and its stat."""
+    data, st = read_head(dir_fd, name, where, FIRST_LINE_LIMIT)
+    return data.split(b"\n", 1)[0].decode("utf-8", errors="replace"), st
 
 
 def remove_same(dir_fd: int, name: str, ident: tuple[int, int], where: Path) -> bool:

@@ -2803,7 +2803,7 @@ unless `health` also ran past its budget before the upgrade.
 | `container-updates` | the daily container update failed for a target (also when a service it updates has no container, so its running image is unknown, when the registry probe failed, or when a service runs a digest the box did not approve), or has not run for 48 hours | `log --component container-update`; the entry ends with the command's own error output. See [Container updates and the cooldown](#container-updates-and-the-cooldown) |
 | `backup-freshness` | a deployed project with a backup configured has no snapshot yet or none within 26 hours, its last scheduled backup failed, it has snapshots dated ahead of the clock (they stop pruning); with `backup_remote` set, no sync has copied its snapshots yet or one has waited over 26 hours for its copy, or the all-projects sync is failing; a backup record cannot be read, or `state/backup/` looks unwritable | the detail names the project and the cause; fix it, then `backup <project>` or `backup-sync`. See [When a backup fails or goes stale](#when-a-backup-fails-or-goes-stale) |
 | `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is (warning only) | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
-| `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | the supervisor user runs `sudo boxmunge-server _retention-apply` and reads what it prints. See [Retention settings](#retention-settings-in-boxmungeyml) |
+| `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | the supervisor user runs `sudo boxmunge-server retention-apply` and reads what it prints. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `platform-updates` | a security or break-fix release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
@@ -3040,9 +3040,24 @@ Docker daemon's log limits (50m, 5 files) are fixed by the installer.
 
 #### What logging.max_age bounds
 
-With `logging.max_age` set, `sudo boxmunge-server _retention-apply` bounds the logs below by age.
+With `logging.max_age` set, `sudo boxmunge-server retention-apply` bounds the logs below by age.
 The `boxmunge-log-retention` timer runs it daily at 04:30, and every platform upgrade runs it
 once, so a changed setting takes effect at once if you run it yourself, otherwise within a day.
+
+**Check with `--dry-run` before setting `logging.max_age` on a box.** The first run deletes log
+files that are already older than the limit, younger lines inside them included, and restarts
+journald and CrowdSec; none of that can be undone. Set the value in `boxmunge.yml`, then, before
+the next timer run or upgrade, run `sudo boxmunge-server retention-apply --dry-run`. It changes
+nothing (no write, removal, rotation, restart or log line) and prints, per source, each file it
+would write or remove, with a removed file's first and last entry, its size and how many days of
+it are still within the limit (`2026-03-31 .. 2026-12-01 (245.0 days), 81234567 bytes; 213.0 days
+of it are within the limit`), the rotations, and the services it would restart or reload. With
+the setting unset it shows the revert. A dry run and a real run build the same plan from the same
+code, and a run executes only that plan, so it does what a dry run just before it printed (plus
+whatever aged past the limit in between), and prints the same list as it does it.
+Nothing to do is said as such. If a file must be kept, copy it elsewhere first, or remove the
+setting again before the next run.
+
 It is a hard ceiling: each run removes everything older than `max_age` minus one day, so nothing
 lives past `max_age`. Logs kept in whole files lose a file once its oldest line passes that point,
 and each run first rotates any active file whose first line is over a day old, so up to a day of
@@ -3050,19 +3065,26 @@ younger lines can go with it. With `1d`, each run keeps only what was written si
 
 | Source | What changes |
 |---|---|
-| journald (sshd, sudo, Docker, boxmunge's timers) | drop-in `/etc/systemd/journald.conf.d/boxmunge-retention.conf`: `MaxFileSec=1day`, and `MaxRetentionSec=<max_age>` as journald's own backstop; the size caps are unchanged. Each run rotates the journal when an active file is over a day old and removes archived files whose first entry is past the bound |
-| CrowdSec's database | `db_config.flush.max_age: <max_age in hours>` in `/etc/crowdsec/config.yaml.local`: CrowdSec deletes, every minute, alerts older than `max_age`, with their decisions, events and metas. A manual ban longer than `max_age` goes with its alert. Deleted rows stay in the database file's free pages until reused |
+| journald (sshd, sudo, Docker, boxmunge's timers) | drop-in `/etc/systemd/journald.conf.d/boxmunge-retention.conf`: `MaxFileSec=1day`, and `MaxRetentionSec=<max_age>` as journald's own backstop; the size caps are unchanged. Each run rotates the journal when an active file is over a day old and removes archived files whose first entry is past the bound (a damaged `*.journal~` file is judged by the time in its name). Another drop-in or `journald.conf` setting `MaxRetentionSec` or `MaxFileSec` is reported, never edited: one read after `boxmunge-retention.conf` overrides the bound and is a problem |
+| CrowdSec's database | Debian's `config.yaml` already deletes alerts after 7 days (`db_config.flush`: `max_age: 7d`, `max_items: 5000`), and boxmunge never lengthens that: a `logging.max_age` of 7 days or more changes nothing here (the run notes it). A stricter one is written as `db_config.flush.max_age: <hours>h` in `/etc/crowdsec/config.yaml.local`, and `max_items` stays. CrowdSec deletes, every minute, alerts older than that, with their decisions, events and metas. A manual ban longer than `max_age` goes with its alert. Deleted rows stay in the database file's free pages until reused |
 | CrowdSec's logs (`crowdsec.log`, `crowdsec_api.log`) | renamed to `<name>.<UTC time>` when the first line is over a day old, then `systemctl reload crowdsec` opens new ones; rotated files (CrowdSec's own `crowdsec-<time>.log.gz` too) are removed once their first line is past the bound. Logging to `stdout` instead is left to the journal |
 | fail2ban's log | the same, reopened with `fail2ban-client flushlogs`; logrotate's weekly `fail2ban.log.N` files are removed by the same rule. A log target of `SYSTEMD-JOURNAL` is left to the journal. Its ban database already purges after a day |
-| auditd | in `/etc/audit/auditd.conf`, `num_logs` (`max_age` in days plus 2, at most 99) and `max_log_file_action = ROTATE`, each after a comment holding the line it replaced; auditd rotates (`SIGUSR1`) when its log's first record is over a day old, and `audit.log.N` files past the bound are removed |
+| auditd | in `/etc/audit/auditd.conf`, `num_logs` (`max_age` in days plus 2, at most 99) and `max_log_file_action = ROTATE`, each after a comment holding the line it replaced. Debian keeps 5 files of `max_log_file` 8 MB; this can keep up to `num_logs` × `max_log_file` (32 × 8 MB = 256 MB for `30d`, 792 MB at most), which `--dry-run` prints. Lower `max_log_file` yourself if that is too much; auditd rotates (`SIGUSR1`) when its log's first record is over a day old, and `audit.log.N` files past the bound are removed |
 | `boxmunge.log` archives | daily archives older than the bound are removed. `audit.jsonl` keeps its 12 monthly archives: it records operators' actions, not visitors |
 
-Each file is written only when it changes, and the service is restarted (journald, CrowdSec) or
-told to re-read it (auditd) only then. boxmunge owns only its marked block of
+Each configuration file is written only when it changes, and the service is restarted (journald,
+CrowdSec) or told to re-read it (auditd) only then. If that restart fails, the file is put back
+and the service restarted on its old configuration; the next run tries again. Rotations are
+separate and happen most days on a busy box: each run that finds an active log over a day old has
+journald rotate, CrowdSec reload (`systemctl reload crowdsec`), fail2ban reopen its log
+(`fail2ban-client flushlogs`) or auditd rotate (`SIGUSR1`). A reopen that fails renames the log
+back, so nothing is left half-rotated. boxmunge owns only its marked block of
 `config.yaml.local`: your own keys in that file are kept. A `db_config.flush` of your own, or any
 other `db_config` block there, is refused rather than overwritten, as is a journald drop-in of that
-name without boxmunge's first line. A source that cannot be bounded (its configuration missing,
-unreadable or someone else's) is reported and the others are still bounded; the run exits 1 and
+name without boxmunge's first line, and a managed `auditd.conf` line edited by hand. A service
+that is not installed (CrowdSec after `init-host --no-crowdsec`, say) is noted, not a failure. A
+source that cannot be bounded (its configuration unreadable or someone else's, or anything
+unexpected) is reported and the others are still bounded; the run exits 1 and
 the `retention-bounds` health check warns until it is fixed. A wrong `logging.max_age` refuses the
 whole run.
 
@@ -3071,10 +3093,11 @@ bounds them. Until then their size caps (5 × 50 MB each) are their only bound.
 
 Unsetting `logging.max_age` reverts it at the next run: the drop-in is removed, boxmunge's block
 leaves `config.yaml.local` (and the file, if nothing else is in it), `auditd.conf` gets its replaced
-lines back, and each service is restarted or told once. Log files already rotated are kept; nothing
+lines back, and each service is restarted or told once. With the setting unset and nothing of
+boxmunge's left, a run touches nothing at all. Log files already rotated are kept; nothing
 prunes them any more, so remove them yourself if you no longer want them. Rolling back to a release
 older than this one leaves the managed files in place, unmanaged: unset `logging.max_age` and run
-`sudo boxmunge-server _retention-apply` first if you want them gone.
+`sudo boxmunge-server retention-apply` first if you want them gone.
 
 ### A wrong setting in boxmunge.yml
 
@@ -3515,7 +3538,7 @@ How an upgrade is applied and undone:
    image by the old name, which the upgrade dropped, and its previous record lacks this
    release's mounts, so the scan and the start checks refuse it.
    Once every project has restarted, `upgrade --apply` applies `logging.max_age`
-   (`[4/5] Applying log retention bounds`, as `_retention-apply` does; a source it cannot bound
+   (`[4/5] Applying log retention bounds`, as `retention-apply` does; a source it cannot bound
    is a warning, never a rollback). Last, it restarts boxmunge's enabled
    timers and the job runner's path unit (`[5/5] Starting the boxmunge timers`), so each
    runs this release's code on this release's schedule. Before the swap, the upgrade's

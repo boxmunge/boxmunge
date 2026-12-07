@@ -34,7 +34,8 @@ from typing import Any
 import yaml
 
 from boxmunge.log_bounds import files
-from boxmunge.log_bounds.base import BoundsError, Layout, Report
+from boxmunge.log_bounds.base import BoundsError, Layout
+from boxmunge.log_bounds.plan import Remove, Rotate, SourcePlan
 from boxmunge.log_bounds.horizon import Horizon
 
 # logrus TextFormatter with CrowdSec's TimestampFormat "02-01-2006 15:04:05".
@@ -49,22 +50,24 @@ def logrus_time(line: str) -> float | None:
     if m is None:
         return None
     day, month, year, hh, mm, ss = map(int, m.groups())
-    return datetime(year, month, day, hh, mm, ss).timestamp()
+    try:
+        return datetime(year, month, day, hh, mm, ss).timestamp()
+    except ValueError:
+        return None
 
 
 def fail2ban_time(line: str) -> float | None:
     m = _FAIL2BAN.match(line)
-    return None if m is None else datetime(*map(int, m.groups())).timestamp()
+    try:
+        return None if m is None else datetime(*map(int, m.groups())).timestamp()
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True)
 class TextLog:
     path: Path               # the active file
     stamp: Any               # first line -> epoch seconds, or None
-
-    @property
-    def ours(self) -> re.Pattern[str]:
-        return re.compile(rf"{re.escape(self.path.name)}\.\d{{8}}T\d{{6}}Z")
 
     @property
     def closed(self) -> re.Pattern[str]:
@@ -75,69 +78,99 @@ class TextLog:
                           rf"\.\d{{3}}{re.escape(ext)}(\.gz)?")
 
 
-def _oldest(dir_fd: int, name: str, log: TextLog) -> tuple[float | None, tuple[int, int]]:
-    """The first record's time (None for an empty file) and the file's identity."""
-    line, ident = files.first_line(dir_fd, name, log.path.parent)
+def _oldest(dir_fd: int, name: str, log: TextLog) -> tuple[float | None, os.stat_result]:
+    """The first record's time (None for an empty file) and the file's stat."""
+    line, st = files.first_line(dir_fd, name, log.path.parent)
     if not line:
-        return None, ident
+        return None, st
     when = log.stamp(line)
     if when is None:
         raise BoundsError(f"{log.path.parent / name}: its first line has no timestamp this "
                           f"log's format carries; left in place")
-    return when, ident
+    return when, st
 
 
-def rotate_if_due(log: TextLog, horizon: Horizon) -> bool:
-    """Rename the active file aside if its first record is over the rotation
-    age. True when the service must reopen it: renamed now, or renamed by an
-    earlier run whose reopen failed (no active file, one of ours beside it)."""
+def _removal(log: TextLog, name: str, oldest: float, st: os.stat_result,
+             rotated_from: str | None = None) -> Remove:
+    return Remove(log.path.parent, name, files.ident_of(st), oldest,
+                  max(st.st_mtime, oldest), st.st_size, rotated_from)
+
+
+def _plan_log(log: TextLog, horizon: Horizon, out: SourcePlan) -> bool:
+    """Adds the log's removals to `out`. True when the active file is due a rotation."""
+    fd = files.open_dir(log.path.parent)
+    if fd is None:
+        raise BoundsError(f"{log.path.parent} does not exist")
+    rename = False
+    try:
+        names = files.entries(fd)
+        for name in names:
+            if name != log.path.name and not log.closed.fullmatch(name):
+                continue
+            try:
+                oldest, st = _oldest(fd, name, log)
+            except BoundsError as e:
+                out.problems.append(str(e))
+                continue
+            if oldest is None:
+                continue
+            active = name == log.path.name
+            if active:
+                if oldest >= horizon.rotate_before:
+                    continue          # the active file stays open, unjudged
+                rename = True
+            if oldest < horizon.cutoff:
+                out.actions.append(_removal(log, name, oldest, st,
+                                            rotated_from=name if active else None))
+    finally:
+        os.close(fd)
+    return rename
+
+
+def _rename(log: TextLog, horizon: Horizon) -> str:
+    target = f"{log.path.name}.{horizon.now.strftime('%Y%m%dT%H%M%SZ')}"
+    _in_dir(log, lambda fd: files.rename_away(fd, log.path.name, target, log.path.parent))
+    return target
+
+
+def _rename_back(log: TextLog, target: str) -> None:
+    """Undo a rename whose reopen failed, unless the service has opened a new file."""
+    def back(fd: int) -> None:
+        if files.identity(fd, log.path.name) is None:
+            files.rename_away(fd, target, log.path.name, log.path.parent)
+    _in_dir(log, back)
+
+
+def _in_dir(log: TextLog, act) -> None:
     fd = files.open_dir(log.path.parent)
     if fd is None:
         raise BoundsError(f"{log.path.parent} does not exist")
     try:
-        if files.identity(fd, log.path.name) is None:
-            return any(log.ours.fullmatch(name) for name in files.entries(fd))
-        oldest, _ = _oldest(fd, log.path.name, log)
-        if oldest is None or oldest >= horizon.rotate_before:
-            return False
-        stamp = horizon.now.strftime("%Y%m%dT%H%M%SZ")
-        files.rename_away(fd, log.path.name, f"{log.path.name}.{stamp}", log.path.parent)
-        return True
+        act(fd)
     finally:
         os.close(fd)
 
 
-def prune(log: TextLog, horizon: Horizon) -> int:
-    fd = files.open_dir(log.path.parent)
-    if fd is None:
-        return 0
-    removed, problems = 0, []
-    try:
-        for name in files.entries(fd):
-            if not log.closed.fullmatch(name):
-                continue
+def _plan(source: str, logs: list[TextLog], horizon: Horizon, reopen, how: str) -> SourcePlan:
+    """The rotation renames each due file aside and has the service reopen
+    them; should the reopen fail, each is renamed back (the service still
+    writes to it), so nothing is left waiting on a reopen that never came."""
+    out = SourcePlan(source)
+    due = [log for log in logs if _plan_log(log, horizon, out)]
+    removals, out.actions = out.actions, []
+    if due:
+        def run() -> None:
+            renamed = [(log, _rename(log, horizon)) for log in due]
             try:
-                oldest, ident = _oldest(fd, name, log)
-                if oldest is not None and oldest < horizon.cutoff:
-                    removed += files.remove_same(fd, name, ident, log.path.parent)
-            except BoundsError as e:
-                problems.append(str(e))
-    finally:
-        os.close(fd)
-    if problems:
-        raise BoundsError("; ".join(problems))
-    return removed
-
-
-def _bound(source: str, logs: list[TextLog], horizon: Horizon, report: Report, reopen) -> None:
-    rotated = [log for log in logs if rotate_if_due(log, horizon)]
-    if rotated:
-        reopen()
-        report.did(source, f"rotated {', '.join(str(log.path) for log in rotated)}")
-    removed = sum(prune(log, horizon) for log in logs)
-    if removed:
-        report.did(source, f"removed {removed} rotated file(s) holding lines older than "
-                           f"{horizon.days - 1} day(s)")
+                reopen()
+            except BoundsError:
+                for log, target in renamed:
+                    _rename_back(log, target)
+                raise
+        out.actions.append(Rotate(f"rename {', '.join(str(log.path) for log in due)} "
+                                  f"aside; {how}", run))
+    out.actions.extend(removals)
+    return out
 
 
 def _merged(base: dict, over: dict) -> dict:
@@ -158,27 +191,28 @@ def _yaml_mapping(text: str | None, path: Path) -> dict:
     return doc
 
 
-def crowdsec(layout: Layout, host, horizon: Horizon | None, report: Report) -> None:
+def crowdsec(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
     source = "crowdsec logs"
     if horizon is None:
-        return
+        return SourcePlan(source)
     text = files.read_config(layout.crowdsec_config)
     if text is None:
-        raise BoundsError(f"{layout.crowdsec_config} is missing: CrowdSec is not installed "
-                          f"as boxmunge expects; its logs are not bounded")
+        return SourcePlan(source, notes=[f"CrowdSec is not installed "
+                                         f"({layout.crowdsec_config} is missing): nothing to bound"])
     config = _merged(_yaml_mapping(text, layout.crowdsec_config),
                      _yaml_mapping(files.read_config(layout.crowdsec_local), layout.crowdsec_local))
     common = config.get("common") or {}
+    if not isinstance(common, dict):
+        raise BoundsError(f"CrowdSec's common block is not a mapping; its logs are not bounded")
     media = common.get("log_media")
     if media == "stdout":
-        report.note(source, "CrowdSec logs to the journal, which is bounded above")
-        return
+        return SourcePlan(source, notes=["CrowdSec logs to the journal, which is bounded above"])
     if media != "file":
         raise BoundsError(f"CrowdSec's common.log_media is {media!r}, neither 'file' nor "
                           f"'stdout'; its logs are not bounded")
     log_dir = layout.at(str(common.get("log_dir") or "/var/log/"))
     logs = [TextLog(log_dir / name, logrus_time) for name in ("crowdsec.log", "crowdsec_api.log")]
-    _bound(source, logs, horizon, report, lambda: host.reload("crowdsec"))
+    return _plan(source, logs, horizon, lambda: host.reload("crowdsec"), "reload crowdsec")
 
 
 def fail2ban_target(answer: str) -> str:
@@ -190,15 +224,18 @@ def fail2ban_target(answer: str) -> str:
     return last[3:].strip()
 
 
-def fail2ban(layout: Layout, host, horizon: Horizon | None, report: Report) -> None:
+def fail2ban(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
     source = "fail2ban log"
     if horizon is None:
-        return
+        return SourcePlan(source)
+    if not host.installed("fail2ban-client"):
+        return SourcePlan(source, notes=["fail2ban is not installed: nothing to bound"])
     target = fail2ban_target(host.fail2ban("get", "logtarget"))
     if target.upper() in _JOURNAL_TARGETS:
-        report.note(source, f"fail2ban logs to {target}, which the journal holds; bounded above")
-        return
+        return SourcePlan(source, notes=[f"fail2ban logs to {target}, which the journal holds; "
+                                         f"bounded above"])
     if not target.startswith("/"):
         raise BoundsError(f"fail2ban's log target {target!r} is not a file boxmunge can bound")
     log = TextLog(layout.at(target), fail2ban_time)
-    _bound(source, [log], horizon, report, lambda: host.fail2ban("flushlogs"))
+    return _plan(source, [log], horizon, lambda: host.fail2ban("flushlogs"),
+                 "fail2ban-client flushlogs")

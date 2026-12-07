@@ -129,7 +129,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_supply-chain-grandfather": cmd_supply_chain_grandfather,
     "_caddy-trust-apply": cmd_caddy_trust_apply,
     "_crowdsec-apply": cmd_crowdsec_apply,
-    "_retention-apply": cmd_retention_apply,
+    "retention-apply": cmd_retention_apply,
     "unban": cmd_unban,
     "_run-job": cmd_run_job,
     "job": cmd_job,

@@ -22,9 +22,15 @@ CROWDSEC_YAML = """common:
   log_level: info
   log_dir: /var/log/
 db_config:
+  log_level: info
   type: sqlite
   db_path: /var/lib/crowdsec/data/crowdsec.db
+  flush:
+    max_items: 5000
+    max_age: 7d
 """
+# The same without the packaged flush, as an operator may have trimmed it.
+CROWDSEC_YAML_NO_FLUSH = CROWDSEC_YAML.split("  flush:")[0]
 AUDITD_CONF = """#
 # This file controls the configuration of the audit daemon
 #
@@ -83,6 +89,11 @@ class FakeHost:
     logtarget: str = "/var/log/fail2ban.log"
     fail: set[str] = field(default_factory=set)
     seq: int = 100
+    missing: set[str] = field(default_factory=set)   # commands not installed
+    lapi: bool = True     # CrowdSec's API server on: it makes crowdsec_api.log
+
+    def installed(self, command: str) -> bool:
+        return command not in self.missing
 
     def _call(self, what: str) -> None:
         self.calls.append(what)
@@ -95,7 +106,8 @@ class FakeHost:
 
     def reload(self, unit: str) -> None:
         self._call(f"reload {unit}")
-        for name in ("crowdsec.log", "crowdsec_api.log"):
+        # CrowdSec makes crowdsec.log at start, crowdsec_api.log only with its API on.
+        for name in ("crowdsec.log", "crowdsec_api.log") if self.lapi else ("crowdsec.log",):
             (self.root / "var/log" / name).touch()
 
     def signal_main(self, unit: str, signal: str) -> None:
@@ -115,11 +127,12 @@ class FakeHost:
         for active in d.glob("*.journal"):
             if "@" in active.name:
                 continue
-            data = bytearray(active.read_bytes())
-            data[16] = 2
-            head, = struct.unpack_from("<Q", data, 184)
+            with open(active, "r+b") as f:        # journald archives in place, then renames
+                head, = struct.unpack_from("<Q", f.read(192), 184)
+                f.seek(16)
+                f.write(b"\x02")
             self.seq += 1
-            (d / archived_name(head, self.seq, active.stem)).write_bytes(bytes(data))
+            os.rename(active, d / archived_name(head, self.seq, active.stem))
             active.write_bytes(journal_header(0, state=1, entries=0))
 
     def fail2ban(self, *args: str) -> str:

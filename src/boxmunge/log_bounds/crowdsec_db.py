@@ -9,6 +9,12 @@ the schema's cascade, their decisions, events and metas. A scheduler that
 runs every minute meets the ceiling at max_age itself. The age is written in
 hours, which every Go duration parser reads. max_items is not set.
 
+The packaged config.yaml already sets flush (max_items 5000, max_age 7d), as
+may an operator. boxmunge never lengthens it: when config.yaml's own max_age
+is as strict as logging.max_age or stricter, nothing is written (a block of
+boxmunge's from a longer-lived setting is removed) and that is noted. Only a
+stricter logging.max_age is written, and the merge keeps max_items.
+
 boxmunge owns one block of the file, between marker lines, and nothing else
 in it: an operator's own keys stay as written. The block is appended, so an
 operator's top-level db_config would collide with it (a YAML key given
@@ -19,15 +25,18 @@ to restart the scheduler).
 """
 from __future__ import annotations
 
+import re
+
 import yaml
 
 from boxmunge.log_bounds import files
-from boxmunge.log_bounds.base import BoundsError, Layout, Report
+from boxmunge.log_bounds.base import BoundsError, Layout
+from boxmunge.log_bounds.plan import Config, SourcePlan
 from boxmunge.log_bounds.horizon import Horizon
 
 SOURCE = "crowdsec database"
 UNIT = "crowdsec"
-BEGIN = "# >>> boxmunge retention (logging.max_age; managed by _retention-apply, do not edit)"
+BEGIN = "# >>> boxmunge retention (logging.max_age; managed by retention-apply, do not edit)"
 END = "# <<< boxmunge retention"
 
 
@@ -50,7 +59,7 @@ def split(text: str, path) -> str:
     if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
         raise BoundsError(f"{path} has boxmunge's retention markers out of order or "
                           f"repeated; remove the lines from '{BEGIN}' to '{END}' and run "
-                          f"`sudo boxmunge-server _retention-apply`")
+                          f"`sudo boxmunge-server retention-apply`")
     return "".join(lines[:begins[0]] + lines[ends[0] + 1:])
 
 
@@ -71,7 +80,7 @@ def _operators_keys(rest: str, path) -> None:
     if db is not None:
         raise BoundsError(f"{path} has its own db_config block, which boxmunge's would repeat; "
                           f"move those settings into config.yaml, then run "
-                          f"`sudo boxmunge-server _retention-apply`")
+                          f"`sudo boxmunge-server retention-apply`")
 
 
 def desired(current: str | None, horizon: Horizon | None, path) -> str | None:
@@ -86,18 +95,58 @@ def desired(current: str | None, horizon: Horizon | None, path) -> str | None:
     return rest + block(horizon)
 
 
-def apply(layout: Layout, host, horizon: Horizon | None, report: Report) -> None:
+_DAYS = re.compile(r"(\d+)d")
+_GO = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)")
+_UNIT = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
+
+
+def duration_seconds(text: str) -> float:
+    """A CrowdSec duration (types.ParseDuration: Go's, or whole days "7d").
+    Raises BoundsError for anything else."""
+    days = _DAYS.fullmatch(text)
+    if days:
+        return int(days[1]) * 86400.0
+    parts = _GO.findall(text)
+    if not parts or "".join(n + u for n, u in parts) != text:
+        raise BoundsError(f"CrowdSec's db_config.flush.max_age {text!r} is not a duration "
+                          f"boxmunge can read; left as it is")
+    return sum(float(n) * _UNIT[u] for n, u in parts)
+
+
+def base_max_age(text: str, path) -> str | None:
+    """config.yaml's own db_config.flush.max_age (Debian ships 7d), if any."""
+    try:
+        doc = yaml.safe_load(text) or {}
+    except yaml.YAMLError as e:
+        raise BoundsError(f"{path} is not valid YAML ({e}); CrowdSec's database is not "
+                          f"bounded") from e
+    flush = (doc.get("db_config") or {}).get("flush") if isinstance(doc, dict) else None
+    if flush is not None and not isinstance(flush, dict):
+        raise BoundsError(f"{path}: db_config.flush is not a mapping; left as it is")
+    value = (flush or {}).get("max_age")
+    return None if value is None else str(value)
+
+
+def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
+    out = SourcePlan(SOURCE)
     path = layout.crowdsec_local
     current = files.read_config(path)
-    if horizon is not None and files.read_config(layout.crowdsec_config) is None:
-        raise BoundsError(f"{layout.crowdsec_config} is missing: CrowdSec is not installed "
-                          f"as boxmunge expects; its database is not bounded")
-    if current is None and horizon is None:
-        return
-    wanted = desired(current, horizon, path)
+    base = files.read_config(layout.crowdsec_config)
+    if base is None and horizon is not None:
+        out.notes.append(f"CrowdSec is not installed ({layout.crowdsec_config} is missing): "
+                         f"nothing to bound")
+        return out
+    wanted_horizon = horizon
+    if horizon is not None:
+        packaged = base_max_age(base, layout.crowdsec_config)
+        if packaged is not None and duration_seconds(packaged) <= horizon.days * 86400:
+            out.notes.append(f"CrowdSec already deletes alerts after {packaged} "
+                             f"({layout.crowdsec_config}), as strict as {horizon.label()} or "
+                             f"stricter: left as it is")
+            wanted_horizon = None
+    wanted = desired(current, wanted_horizon, path)
     if wanted is not None and current is None and not path.parent.is_dir():
         raise BoundsError(f"{path.parent} does not exist")
-    if files.sync_then(path, wanted, layout, lambda: host.restart(UNIT)):
-        what = (f"flush max_age {horizon.days * 24}h in {path}" if horizon
-                else f"removed boxmunge's flush setting from {path}")
-        report.did(SOURCE, f"{what}; restarted {UNIT}")
+    if wanted != current:
+        out.actions.append(Config(path, wanted, f"restart {UNIT}", lambda: host.restart(UNIT)))
+    return out

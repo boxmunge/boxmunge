@@ -5,8 +5,11 @@ auditd has no drop-in directory, so boxmunge manages two keys in
 /etc/audit/auditd.conf itself: num_logs (enough files for max_age of daily
 rotations, at most 99, which every auditd accepts; a count cap only ever
 keeps less) and max_log_file_action = ROTATE. Each managed line is preceded
-by a comment holding the line it replaced, which unsetting puts back: the
-operator's (or Debian's) own values return, whatever they were.
+by a comment holding the line it replaced and the line boxmunge set: unsetting
+puts the replaced line back, so the operator's (or Debian's) own values
+return, whatever they were. A managed line edited by hand is reported and the
+file left alone. Disk use can reach num_logs x max_log_file (32 x 8 MB for
+30d on Debian's defaults; up to 99 x 8 MB): the plan says how much.
 
 auditd(8) documents SIGHUP (re-read the configuration), sent when the file
 changes, and SIGUSR1 (rotate the logs now), sent when the active log's first
@@ -23,14 +26,16 @@ import time
 from pathlib import Path
 
 from boxmunge.log_bounds import files
-from boxmunge.log_bounds.base import BoundsError, Layout, Report
+from boxmunge.log_bounds.base import BoundsError, Layout
+from boxmunge.log_bounds.plan import Config, Remove, Rotate, SourcePlan
 from boxmunge.log_bounds.horizon import Horizon
 
 SOURCE = "auditd"
 UNIT = "auditd.service"
 MAX_NUM_LOGS = 99
-WAS = "# boxmunge retention (logging.max_age) replaced: "
+MARK = "# boxmunge retention (logging.max_age) set "
 ABSENT = "(nothing)"
+_MARKED = re.compile(re.escape(MARK) + r"(?P<set>.+?), replacing: (?P<was>.*)")
 ROTATE_WAIT_SECONDS = 10.0
 _KEY = re.compile(r"\s*([a-z_]+)\s*=\s*(.*?)\s*")
 _AUDIT_TIME = re.compile(r".*?msg=audit\((\d+)(?:\.\d+)?:\d+\)")
@@ -43,24 +48,27 @@ def wanted_keys(horizon: Horizon) -> dict[str, str]:
 
 
 def original(text: str, path: Path) -> str:
-    """auditd.conf with boxmunge's lines replaced by what they replaced."""
+    """auditd.conf with boxmunge's lines replaced by what they replaced.
+    Raises BoundsError for a managed line not as boxmunge set it."""
     out: list[str] = []
     lines = text.splitlines(keepends=True)
     i = 0
     while i < len(lines):
-        line = lines[i]
-        if line.startswith(WAS):
-            nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            if _KEY.fullmatch(nxt.rstrip("\n")) is None:
-                raise BoundsError(f"{path}: a boxmunge retention comment is not followed by "
-                                  f"the setting it manages; restore the file by hand")
-            was = line[len(WAS):].rstrip("\n")
-            if was != ABSENT:
-                out.append(was + "\n")
-            i += 2
+        marked = _MARKED.fullmatch(lines[i].rstrip("\n"))
+        if marked is None:
+            out.append(lines[i])
+            i += 1
             continue
-        out.append(line)
-        i += 1
+        nxt = lines[i + 1].rstrip("\n") if i + 1 < len(lines) else ""
+        if nxt != marked["set"]:
+            raise BoundsError(f"{path}: the line after boxmunge's comment reads {nxt!r}, not "
+                              f"{marked['set']!r} as boxmunge set it (edited by hand?); the "
+                              f"file is left alone. Put it back, or remove both lines and "
+                              f"restore {marked['was']!r}, then run "
+                              f"`sudo boxmunge-server retention-apply`")
+        if marked["was"] != ABSENT:
+            out.append(marked["was"] + "\n")
+        i += 2
     return "".join(out)
 
 
@@ -84,86 +92,119 @@ def render(base: str, horizon: Horizon | None, path: Path) -> str:
         at = keys.get(key, [])
         if len(at) > 1:
             raise BoundsError(f"{path} sets {key} more than once; leave one, then run "
-                              f"`sudo boxmunge-server _retention-apply`")
-        new = f"{key} = {value}\n"
+                              f"`sudo boxmunge-server retention-apply`")
+        new = f"{key} = {value}"
         if at:
-            lines[at[0]] = f"{WAS}{lines[at[0]].rstrip(chr(10))}\n{new}"
+            lines[at[0]] = f"{MARK}{new}, replacing: {lines[at[0]].rstrip(chr(10))}\n{new}\n"
         else:
-            lines.append(f"{WAS}{ABSENT}\n{new}")
+            lines.append(f"{MARK}{new}, replacing: {ABSENT}\n{new}\n")
     return "".join(lines)
 
 
+def _value(text: str, key: str, default: str) -> str:
+    at = _keys(text).get(key)
+    m = _KEY.fullmatch(text.splitlines()[at[-1]]) if at else None
+    return m[2] if m else default
+
+
+def disk_use(text: str) -> str:
+    """num_logs x max_log_file, as the operator should expect it."""
+    num, size = _value(text, "num_logs", "5"), _value(text, "max_log_file", "8")
+    try:
+        total = f"up to {int(num) * int(size)} MB of audit logs"
+    except ValueError:
+        total = "disk use unknown"
+    return f"num_logs {num} x max_log_file {size} MB: {total}"
+
+
 def log_file(text: str) -> str:
-    at = _keys(text).get("log_file")
-    if not at:
-        return "/var/log/audit/audit.log"
-    m = _KEY.fullmatch(text.splitlines()[at[-1]])
-    return m[2] if m else "/var/log/audit/audit.log"
+    return _value(text, "log_file", "/var/log/audit/audit.log")
 
 
-def apply(layout: Layout, host, horizon: Horizon | None, report: Report) -> None:
+def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
+    out = SourcePlan(SOURCE)
     path = layout.auditd_conf
     current = files.read_config(path)
     if current is None:
-        if horizon is None:
-            return
-        raise BoundsError(f"{path} is missing: auditd is not installed as boxmunge expects; "
-                          f"its logs are not bounded")
+        if horizon is not None:
+            out.notes.append(f"auditd is not installed ({path} is missing): nothing to bound")
+        return out
     wanted = render(original(current, path), horizon, path)
-    if files.sync_then(path, wanted, layout, lambda: host.signal_main(UNIT, "HUP")):
-        report.did(SOURCE, f"{'set' if horizon else 'restored'} num_logs and "
-                           f"max_log_file_action in {path}; auditd re-read it")
-    if horizon is None:
-        return
-    _rotate_and_prune(layout.at(log_file(wanted)), host, horizon, report)
+    if wanted != current:
+        out.actions.append(Config(path, wanted, "auditd re-reads it (SIGHUP)",
+                                  lambda: host.signal_main(UNIT, "HUP"),
+                                  detail=disk_use(wanted) if horizon else ""))
+    if horizon is not None:
+        _plan_logs(layout.at(log_file(wanted)), host, horizon, out)
+    return out
 
 
-def first_record(dir_fd: int, name: str, where: Path) -> tuple[float | None, tuple[int, int]]:
-    line, ident = files.first_line(dir_fd, name, where)
+def first_record(dir_fd: int, name: str, where: Path) -> tuple[float | None, os.stat_result]:
+    line, st = files.first_line(dir_fd, name, where)
     if not line:
-        return None, ident
+        return None, st
     m = _AUDIT_TIME.match(line)
     if m is None:
         raise BoundsError(f"{where / name}: its first line is not an audit record; left in place")
-    return float(m[1]), ident
+    return float(m[1]), st
 
 
-def _rotate_and_prune(active: Path, host, horizon: Horizon, report: Report) -> None:
+def _removal(where: Path, name: str, oldest: float, st: os.stat_result,
+             rotated_from: str | None = None) -> Remove:
+    return Remove(where, name, files.ident_of(st), oldest, max(st.st_mtime, oldest),
+                  st.st_size, rotated_from)
+
+
+def _plan_logs(active: Path, host, horizon: Horizon, out: SourcePlan) -> None:
     fd = files.open_dir(active.parent)
     if fd is None:
         raise BoundsError(f"{active.parent} does not exist")
     try:
-        before = files.identity(fd, active.name)
-        if before is not None:
-            oldest, _ = first_record(fd, active.name, active.parent)
-            if oldest is not None and oldest < horizon.rotate_before:
+        try:
+            oldest, st = (first_record(fd, active.name, active.parent)
+                          if files.identity(fd, active.name) is not None else (None, None))
+        except BoundsError as e:
+            out.problems.append(str(e))
+            oldest = None
+        if oldest is not None and oldest < horizon.rotate_before:
+            ident = files.ident_of(st)
+
+            def rotate() -> None:
                 host.signal_main(UNIT, "USR1")
-                _wait_rotated(fd, active, before)
-                report.did(SOURCE, f"rotated {active}")
-        removed, problems = 0, []
+                _wait_rotated(active, ident)
+            out.actions.append(Rotate(f"{active} (auditd SIGUSR1)", rotate))
+            if oldest < horizon.cutoff:
+                out.actions.append(_removal(active.parent, active.name, oldest, st,
+                                            rotated_from=active.name))
         for name in files.entries(fd):
             suffix = name[len(active.name):] if name.startswith(active.name) else ""
             if not _ROTATED.fullmatch(suffix):
                 continue
             try:
-                oldest, ident = first_record(fd, name, active.parent)
-                if oldest is not None and oldest < horizon.cutoff:
-                    removed += files.remove_same(fd, name, ident, active.parent)
+                oldest, st = first_record(fd, name, active.parent)
             except BoundsError as e:
-                problems.append(str(e))
+                out.problems.append(str(e))
+                continue
+            if oldest is not None and oldest < horizon.cutoff:
+                out.actions.append(_removal(active.parent, name, oldest, st))
     finally:
         os.close(fd)
-    if removed:
-        report.did(SOURCE, f"removed {removed} rotated log(s) holding records older than "
-                           f"{horizon.days - 1} day(s)")
-    if problems:
-        raise BoundsError("; ".join(problems))
 
 
-def _wait_rotated(fd: int, active: Path, before: tuple[int, int]) -> None:
+def _wait_rotated(active: Path, before: tuple[int, int]) -> None:
     deadline = time.monotonic() + ROTATE_WAIT_SECONDS
-    while files.identity(fd, active.name) in (before, None):
+    while _identity(active) in (before, None):
         if time.monotonic() >= deadline:
             raise BoundsError(f"auditd did not rotate {active} within {ROTATE_WAIT_SECONDS:.0f}s "
                               f"of SIGUSR1; `sudo journalctl -u auditd` may say why")
         time.sleep(0.1)
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    fd = files.open_dir(path.parent)
+    if fd is None:
+        return None
+    try:
+        return files.identity(fd, path.name)
+    finally:
+        os.close(fd)

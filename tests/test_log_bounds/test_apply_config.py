@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""_retention-apply's managed files: exact content, written only on change,
+"""retention-apply's managed files: exact content, written only on change,
 services restarted only then, removed again when the setting is unset, and
 someone else's settings never clobbered."""
 from __future__ import annotations
@@ -8,12 +8,22 @@ import pytest
 
 from boxmunge.log_bounds import apply as bounds
 from boxmunge.log_bounds.base import MARK
-from tests.test_log_bounds.conftest import AUDITD_CONF, NOW, set_age, snapshot
+from tests.test_log_bounds.conftest import (
+    AUDITD_CONF, CROWDSEC_YAML, CROWDSEC_YAML_NO_FLUSH, NOW, set_age, snapshot,
+)
 
 DROPIN = "etc/systemd/journald.conf.d/boxmunge-retention.conf"
 LOCAL = "etc/crowdsec/config.yaml.local"
 AUDITD = "etc/audit/auditd.conf"
 CONFIG_CHANGES = ["restart systemd-journald", "restart crowdsec", "signal HUP auditd.service"]
+
+
+@pytest.fixture(autouse=True)
+def _no_packaged_flush(root):
+    """Most tests here are about boxmunge's block: a config.yaml without the
+    packaged flush, so any logging.max_age is the stricter one. The packaged
+    7d is tested below."""
+    (root / "etc/crowdsec/config.yaml").write_text(CROWDSEC_YAML_NO_FLUSH)
 
 
 def _run(paths, layout, host, age):
@@ -29,18 +39,19 @@ def _dropin(days: int) -> str:
 
 
 def _local(hours: int) -> str:
-    return ("# >>> boxmunge retention (logging.max_age; managed by _retention-apply, do not edit)\n"
+    return ("# >>> boxmunge retention (logging.max_age; managed by retention-apply, do not edit)\n"
             f"db_config:\n  flush:\n    max_age: {hours}h\n"
             "# <<< boxmunge retention\n")
 
 
 def _auditd(num_logs: int) -> str:
+    mark = "# boxmunge retention (logging.max_age) set "
     return AUDITD_CONF.replace(
         "num_logs = 5\n",
-        f"# boxmunge retention (logging.max_age) replaced: num_logs = 5\nnum_logs = {num_logs}\n"
+        f"{mark}num_logs = {num_logs}, replacing: num_logs = 5\nnum_logs = {num_logs}\n"
     ).replace(
         "max_log_file_action = ROTATE\n",
-        "# boxmunge retention (logging.max_age) replaced: max_log_file_action = ROTATE\n"
+        f"{mark}max_log_file_action = ROTATE, replacing: max_log_file_action = ROTATE\n"
         "max_log_file_action = ROTATE\n")
 
 
@@ -49,7 +60,7 @@ def _auditd(num_logs: int) -> str:
 def test_each_file_holds_exactly_the_bound(paths, layout, host, root, age, days,
                                            num_logs) -> None:
     outcome = _run(paths, layout, host, age)
-    assert outcome.ok, outcome.report.problems
+    assert outcome.ok, outcome.problems
     assert (root / DROPIN).read_text() == _dropin(days)
     assert (root / LOCAL).read_text() == _local(days * 24)
     assert (root / AUDITD).read_text() == _auditd(num_logs)
@@ -71,7 +82,7 @@ def test_a_second_run_writes_and_restarts_nothing(paths, layout, host, root) -> 
     assert _run(paths, layout, host, "30d").ok
     before, host.calls[:] = snapshot(root), []
     outcome = _run(paths, layout, host, "30d")
-    assert outcome.ok and not outcome.report.changed
+    assert outcome.ok and not outcome.changed
     assert host.calls == ["fail2ban get logtarget"]   # a read, never a restart
     assert snapshot(root) == before
 
@@ -79,7 +90,7 @@ def test_a_second_run_writes_and_restarts_nothing(paths, layout, host, root) -> 
 def test_unset_writes_nothing_and_restarts_nothing(paths, layout, host, root) -> None:
     before = snapshot(root)
     outcome = _run(paths, layout, host, None)
-    assert outcome.ok and outcome.max_age is None and not outcome.report.done
+    assert outcome.ok and outcome.max_age is None and not outcome.changed and not outcome.planned
     assert host.calls == [] and snapshot(root) == before
     assert not bounds.record_path(paths).exists()
 
@@ -89,7 +100,7 @@ def test_unsetting_reverts_every_file_then_goes_quiet(paths, layout, host, root)
     assert _run(paths, layout, host, "30d").ok
     host.calls.clear()
     outcome = _run(paths, layout, host, None)
-    assert outcome.ok and outcome.report.changed
+    assert outcome.ok and outcome.changed
     assert host.calls == CONFIG_CHANGES
     assert not (root / DROPIN).exists() and not (root / LOCAL).exists()
     assert (root / AUDITD).read_text() == AUDITD_CONF
@@ -117,7 +128,8 @@ def test_an_absent_auditd_key_is_added_and_removed_again(paths, layout, host, ro
     (root / AUDITD).write_text(original)
     assert _run(paths, layout, host, "30d").ok
     assert (root / AUDITD).read_text().endswith(
-        "# boxmunge retention (logging.max_age) replaced: (nothing)\nnum_logs = 32\n")
+        "# boxmunge retention (logging.max_age) set num_logs = 32, replacing: (nothing)\n"
+        "num_logs = 32\n")
     assert _run(paths, layout, host, None).ok
     assert (root / AUDITD).read_text() == original
 
@@ -141,34 +153,34 @@ def test_an_operators_local_is_never_clobbered(paths, layout, host, root, local,
     (root / LOCAL).write_text(local)
     outcome = _run(paths, layout, host, "30d")
     assert not outcome.ok
-    assert any(p.startswith("crowdsec database: ") and says in p for p in outcome.report.problems)
+    assert any(p.startswith("crowdsec database: ") and says in p for p in outcome.problems)
     assert (root / LOCAL).read_text() == local
     assert "restart crowdsec" not in host.calls
     assert (root / DROPIN).exists()                  # the other sources were still bounded
-    assert bounds.read_record(paths)["problems"] == outcome.report.problems
+    assert bounds.read_record(paths)["problems"] == outcome.problems
 
 
 def test_a_foreign_journald_dropin_is_refused(paths, layout, host, root) -> None:
     (root / DROPIN).parent.mkdir()
     (root / DROPIN).write_text("[Journal]\nMaxRetentionSec=1week\n")
     outcome = _run(paths, layout, host, "30d")
-    assert any("someone else's" in p for p in outcome.report.problems)
+    assert any("someone else's" in p for p in outcome.problems)
     assert (root / DROPIN).read_text() == "[Journal]\nMaxRetentionSec=1week\n"
     assert "restart systemd-journald" not in host.calls
 
 
-def test_a_missing_config_is_reported_and_the_rest_applied(paths, layout, host, root) -> None:
-    (root / AUDITD).unlink()
+def test_a_broken_config_is_reported_and_the_rest_applied(paths, layout, host, root) -> None:
+    (root / AUDITD).write_text(AUDITD_CONF + "num_logs = 7\n")
     outcome = _run(paths, layout, host, "30d")
     assert not outcome.ok
-    assert [p.split(":")[0] for p in outcome.report.problems] == ["auditd"]
+    assert [p.split(":")[0] for p in outcome.problems] == ["auditd"]
     assert (root / DROPIN).exists() and (root / LOCAL).exists()
 
 
 def test_a_failed_restart_is_reported_and_retried_next_run(paths, layout, host, root) -> None:
     host.fail.add("restart crowdsec")
     outcome = _run(paths, layout, host, "30d")
-    assert any("restart crowdsec failed" in p for p in outcome.report.problems)
+    assert any("restart crowdsec failed" in p and "put back" in p for p in outcome.problems)
     assert not (root / LOCAL).exists()           # put back, so the next run sees the change
     host.fail.clear()
     host.calls.clear()
@@ -188,7 +200,7 @@ def test_the_command_is_root_only(capsys, monkeypatch) -> None:
     monkeypatch.setattr(retention_apply_cmd, "running_as_root", lambda: False)
     with pytest.raises(SystemExit) as e:
         retention_apply_cmd.cmd_retention_apply([])
-    assert e.value.code == 1 and "sudo boxmunge-server _retention-apply" in capsys.readouterr().err
+    assert e.value.code == 1 and "sudo boxmunge-server retention-apply" in capsys.readouterr().err
 
 
 def test_a_link_at_a_managed_file_is_refused_not_followed(paths, layout, host, root,
@@ -198,5 +210,94 @@ def test_a_link_at_a_managed_file_is_refused_not_followed(paths, layout, host, r
     (root / DROPIN).parent.mkdir()
     (root / DROPIN).symlink_to(target)
     outcome = _run(paths, layout, host, "30d")
-    assert any(p.startswith("journal: cannot read") for p in outcome.report.problems)
+    assert any(p.startswith("journal: cannot read") for p in outcome.problems)
     assert target.read_text() == "keep me\n" and (root / DROPIN).is_symlink()
+
+
+@pytest.mark.parametrize(("age", "written"), [("30d", None), ("7d", None), ("6d", 144),
+                                              ("1d", 24)])
+def test_the_packaged_flush_is_never_lengthened(paths, layout, host, root, age,
+                                               written) -> None:
+    """Debian's config.yaml deletes alerts after 7d already: a longer or equal
+    logging.max_age writes nothing and says so; a stricter one is written."""
+    (root / "etc/crowdsec/config.yaml").write_text(CROWDSEC_YAML)
+    outcome = _run(paths, layout, host, age)
+    assert outcome.ok, outcome.problems
+    if written is None:
+        assert not (root / LOCAL).exists() and "restart crowdsec" not in host.calls
+        notes = [n for r in outcome.sources for n in r.plan.notes]
+        assert any("already deletes alerts after 7d" in n for n in notes)
+    else:
+        assert (root / LOCAL).read_text() == _local(written)
+
+
+def test_a_longer_setting_removes_boxmunges_block_under_a_stricter_base(
+        paths, layout, host, root) -> None:
+    assert _run(paths, layout, host, "2d").ok
+    (root / "etc/crowdsec/config.yaml").write_text(CROWDSEC_YAML)   # 7d: stricter than 30d
+    host.calls.clear()
+    assert _run(paths, layout, host, "30d").ok
+    assert not (root / LOCAL).exists() and "restart crowdsec" in host.calls
+
+
+def test_an_unreadable_packaged_flush_is_left_alone(paths, layout, host, root) -> None:
+    (root / "etc/crowdsec/config.yaml").write_text(CROWDSEC_YAML.replace("7d", "a week"))
+    outcome = _run(paths, layout, host, "1d")
+    assert any("not a duration" in p for p in outcome.problems)
+    assert not (root / LOCAL).exists()
+
+
+@pytest.mark.parametrize("missing", ["crowdsec", "fail2ban", "auditd"])
+def test_a_service_not_installed_is_a_note_not_a_failure(paths, layout, host, root,
+                                                         missing) -> None:
+    if missing == "crowdsec":
+        (root / "etc/crowdsec/config.yaml").unlink()
+    elif missing == "fail2ban":
+        host.missing.add("fail2ban-client")
+    else:
+        (root / AUDITD).unlink()
+    outcome = _run(paths, layout, host, "30d")
+    assert outcome.ok, outcome.problems
+    notes = " ".join(n for r in outcome.sources for n in r.plan.notes)
+    assert "not installed" in notes
+
+
+def test_a_failed_restart_restarts_on_the_old_config(paths, layout, host, root) -> None:
+    host.fail.add("restart crowdsec")
+    outcome = _run(paths, layout, host, "30d")
+    assert host.calls.count("restart crowdsec") == 2
+    assert any("put back as it was, and the restart on it failed too" in p
+               for p in outcome.problems)
+
+
+def test_a_hand_edited_managed_auditd_line_is_reported(paths, layout, host, root) -> None:
+    assert _run(paths, layout, host, "30d").ok
+    text = (root / AUDITD).read_text()
+    (root / AUDITD).write_text(text.replace("\nnum_logs = 32\n", "\nnum_logs = 50\n"))
+    outcome = _run(paths, layout, host, None)
+    assert any("edited by hand" in p for p in outcome.problems)
+    assert "num_logs = 50" in (root / AUDITD).read_text()
+
+
+def test_unset_never_touches_a_foreign_dropin_or_takes_the_lock(paths, layout, host,
+                                                                root) -> None:
+    (root / DROPIN).parent.mkdir()
+    (root / DROPIN).write_text("[Journal]\nMaxRetentionSec=1week\n")
+    outcome = _run(paths, layout, host, None)
+    assert outcome.ok and not outcome.problems and host.calls == []
+    assert not bounds.lock_path(paths).exists()
+
+
+def test_other_journald_settings_are_reported_never_edited(paths, layout, host, root) -> None:
+    d = root / "etc/systemd/journald.conf.d"
+    d.mkdir()
+    (d / "00-early.conf").write_text("[Journal]\nMaxFileSec=1month\n")
+    (d / "zz-late.conf").write_text("[Journal]\nMaxRetentionSec=1year\n")
+    (root / "etc/systemd/journald.conf").write_text("[Journal]\n#MaxFileSec=1month\n")
+    outcome = _run(paths, layout, host, "30d")
+    assert any("zz-late.conf sets MaxRetentionSec" in p and "overrides the bound" in p
+               for p in outcome.problems)
+    notes = [n for r in outcome.sources for n in r.plan.notes]
+    assert any("00-early.conf sets MaxFileSec" in n for n in notes)
+    assert not any("journald.conf sets" in n for n in notes)   # commented out
+    assert (d / "zz-late.conf").read_text() == "[Journal]\nMaxRetentionSec=1year\n"

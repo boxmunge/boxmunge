@@ -202,13 +202,21 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
 def _apply_log_bounds(paths: BoxPaths, step: int, total: int) -> None:
     """logging.max_age as this release bounds it, now rather than at the
     next daily run. A source it cannot bound is reported here, in the log
-    and by the retention-bounds health check; it never fails the upgrade."""
+    and by the retention-bounds health check; it never fails the upgrade
+    nor keeps the timers from starting, whatever goes wrong in it."""
     print(f"[{step}/{total}] Applying log retention bounds...")
     if not running_as_root():
-        print("  Skipped: only root can (sudo boxmunge-server _retention-apply)")
+        print("  Skipped: only root can (sudo boxmunge-server retention-apply)")
         return
-    outcome = run_log_bounds(paths)
-    print_outcome(outcome, indent="  ")
+    try:
+        outcome = run_log_bounds(paths)
+        print_outcome(outcome, indent="  ")
+    except Exception as e:   # noqa: BLE001 -- a retention failure must never roll back an upgrade
+        log_error("log-retention", f"upgrade --apply could not apply the bounds: {e!r}", paths)
+        print(f"  WARNING: applying the log retention bounds failed ({type(e).__name__}: {e}); "
+              f"the upgrade goes on. Run `sudo boxmunge-server retention-apply` to see why",
+              file=sys.stderr)
+        return
     if not outcome.ok:
         print("  WARNING: the log retention bounds are not all in place (see above); the "
               "daily boxmunge-log-retention run tries again", file=sys.stderr)

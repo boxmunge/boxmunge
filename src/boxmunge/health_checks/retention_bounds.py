@@ -2,7 +2,7 @@
 """Health check: are the log age bounds `logging.max_age` asks for in place?
 
 Warns (never errors, see host_config) when the setting is set but the daily
-`_retention-apply` has never run, last ran over two days ago, applied another
+`retention-apply` has never run, last ran over two days ago, applied another
 value, or could not bound a source; also when journald's drop-in is missing,
 or still there with the setting unset. The run's record is root's alone: run
 as deploy, only the drop-in is checked.
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 NAME = "retention-bounds"
 STALE_AFTER = timedelta(days=2)
-FIX = "the supervisor user runs `sudo boxmunge-server _retention-apply`"
+FIX = "the supervisor user runs `sudo boxmunge-server retention-apply`"
 
 
 def check_retention_bounds(paths: BoxPaths, *, layout: Layout | None = None,

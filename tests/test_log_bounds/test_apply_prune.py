@@ -42,7 +42,7 @@ def test_journal_archives_go_by_their_first_entry(paths, layout, host, root) -> 
         (j / archived_name(head, seq)).write_bytes(journal_header(head, state=2))
     (j / f"user-1000@{'0' * 16}-{'1' * 16}.journal~").write_bytes(journal_header(old, state=1))
     outcome = _run(paths, layout, host)
-    assert outcome.ok, outcome.report.problems
+    assert outcome.ok, outcome.problems
     left = sorted(p.name for p in j.iterdir())
     assert left == sorted([archived_name(young, 2), "system.journal"])
     assert "journal rotate" not in host.calls   # the active file is hours old
@@ -71,7 +71,7 @@ def test_a_journal_file_that_disagrees_with_its_name_is_kept(paths, layout, host
     (j / archived_name(_us(61), 2)).write_bytes(b"not a journal" * 30)
     outcome = _run(paths, layout, host)
     assert lying.exists() and (j / archived_name(_us(61), 2)).exists()
-    problems = " ".join(outcome.report.problems)
+    problems = " ".join(outcome.problems)
     assert "does not match its name" in problems and "no journal header" in problems
 
 
@@ -100,7 +100,7 @@ def test_crowdsec_logging_to_stdout_is_left_to_the_journal(paths, layout, host, 
     (root / "var/log/crowdsec.log").write_text(logrus_line(ago(90)))
     outcome = _run(paths, layout, host)
     assert outcome.ok and "reload crowdsec" not in host.calls
-    assert any("logs to the journal" in d for d in outcome.report.done)
+    assert any("logs to the journal" in n for r in outcome.sources for n in r.plan.notes)
 
 
 def test_a_failed_reopen_is_retried_at_the_next_run(paths, layout, host, root) -> None:
@@ -125,7 +125,7 @@ def test_fail2ban_rotates_and_prunes_logrotate_files_too(paths, layout, host, ro
     assert not (log / "fail2ban.log.2.gz").exists() and (log / "fail2ban.log.1").exists()
     assert (log / "fail2ban.log").read_text() == ""            # reopened by flushlogs
     assert (log / "fail2ban.log.3").exists()
-    assert [p.split(":")[0] for p in outcome.report.problems] == ["fail2ban log"]
+    assert [p.split(":")[0] for p in outcome.problems] == ["fail2ban log"]
 
 
 def test_fail2ban_on_the_journal_needs_nothing(paths, layout, host, root) -> None:
@@ -141,7 +141,7 @@ def test_auditd_rotates_then_prunes_by_first_record(paths, layout, host, root) -
     (audit / "audit.log.1").write_text(audit_line(ago(20)))
     (audit / "audit.log.2").write_text(audit_line(ago(29.2)))
     outcome = _run(paths, layout, host)
-    assert outcome.ok, outcome.report.problems
+    assert outcome.ok, outcome.problems
     assert "signal USR1 auditd.service" in host.calls
     # .1 (1.2 d) and .2 (20 d) stay, .3 (29.2 d) went.
     assert sorted(p.name for p in audit.iterdir()) == ["audit.log", "audit.log.1", "audit.log.2"]

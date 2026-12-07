@@ -149,4 +149,4 @@ def test_the_log_retention_unit_is_daily_root_and_after_backup_sync() -> None:
     assert _window("boxmunge-log-retention.timer")[0] > sync
     service = _unit("boxmunge-log-retention.service")["Service"]
     assert (service["Type"], service["User"]) == ("oneshot", "root")
-    assert service["ExecStart"] == "/opt/boxmunge/bin/boxmunge-server _retention-apply"
+    assert service["ExecStart"] == "/opt/boxmunge/bin/boxmunge-server retention-apply"

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Age bounds on the box's own logs, from `logging.max_age` (retention_config).
 
-`_retention-apply` (root, the daily boxmunge-log-retention timer and every
+`retention-apply` (root, the daily boxmunge-log-retention timer and every
 `upgrade --apply`) runs apply.run: for each source it compares what is
 installed with what the setting asks for, writes only what differs, restarts
 or reloads a service only when its configuration changed, then rotates and

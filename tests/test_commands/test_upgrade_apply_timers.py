@@ -148,12 +148,12 @@ def test_the_log_bounds_are_applied_before_the_timers_and_never_fail_it(
     """A changed logging.max_age takes effect at the upgrade, not a day later;
     a source it cannot bound is a warning, never a rollback."""
     from boxmunge.commands import upgrade_cmd
-    from boxmunge.log_bounds.apply import Outcome
-    from boxmunge.log_bounds.base import Report
-    report = Report(problems=["auditd: /etc/audit/auditd.conf is missing"])
+    from boxmunge.log_bounds.apply import Outcome, SourceResult
+    from boxmunge.log_bounds.plan import SourcePlan
+    failed = SourceResult(SourcePlan("auditd"), problems=["/etc/audit/auditd.conf is missing"])
     monkeypatch.setattr(upgrade_cmd, "running_as_root", lambda: True)
     monkeypatch.setattr(upgrade_cmd, "run_log_bounds", lambda p: (
-        fake_timers.events.append("log bounds"), Outcome(report, "30d"))[1])
+        fake_timers.events.append("log bounds"), Outcome("30d", sources=[failed]))[1])
     assert _apply(paths, fake_timers.events) == 0
     assert fake_timers.events[-2:] == ["log bounds", "timers restarted"]
     captured = capsys.readouterr()

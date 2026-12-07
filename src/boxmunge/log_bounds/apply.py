@@ -1,37 +1,43 @@
 # SPDX-License-Identifier: Apache-2.0
-"""One run of `_retention-apply`: every source, then root's record of the run.
+"""One run of `retention-apply`: plan every source, then (unless a dry run)
+execute each plan and keep root's record of the run.
 
-Each source is applied on its own: one that cannot be bounded (its config
-missing, unparsable, or someone else's) is reported and the run goes on with
-the rest, because refusing them all would keep visitor data past the bound
-in every source for one source's fault. The run then exits 1, so the timer's
+A dry run reads only: no lock, no log line, no record, no alert, no write,
+removal, restart or signal. A real run executes exactly the plans a dry run
+would print (plan.execute), so the two cannot drift apart.
+
+Each source stands alone: one that cannot be bounded (its config missing,
+unparsable, or someone else's) is reported and the run goes on with the
+rest, because refusing them all would keep visitor data past the bound in
+every source for one source's fault. The run then exits 1, so the timer's
 unit fails, and the record carries the problems for the `retention-bounds`
 health check.
 
-A wrong `logging.max_age` refuses the whole run (host_config_alert tells the
-operator): it is never taken for unset.
+A wrong `logging.max_age` refuses the whole run (a real run also has
+host_config_alert tell the operator): it is never taken for unset.
 
 The record (upgrade-root/log-bounds.json, root's alone) holds the setting
-applied, when, and the problems. With the setting unset and no record, a
-run writes nothing at all.
+applied, when, and the problems. With the setting unset and nothing to
+revert, a run writes nothing at all.
 """
 from __future__ import annotations
 
 import fcntl
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from boxmunge import root_record
-from boxmunge.config import ConfigError
+from boxmunge.config import ConfigError, load_config
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.host_config_alert import load_for_job
 from boxmunge.lock_file import open_root_lock
 from boxmunge.log import log_error, log_operation
 from boxmunge.log_bounds import auditd, boxmunge_logs, crowdsec_db, journald, text_logs
-from boxmunge.log_bounds.base import BoundsError, Layout, Report
+from boxmunge.log_bounds.base import Layout
 from boxmunge.log_bounds.horizon import Horizon
 from boxmunge.log_bounds.host import Host
+from boxmunge.log_bounds.plan import SourcePlan, execute, failure
 from boxmunge.paths import BoxPaths
 from boxmunge.retention_config import parse_age
 
@@ -39,13 +45,15 @@ COMPONENT = "log-retention"
 SETTING = "logging.max_age"
 WHAT = "the log retention record"
 
-# (source name, function(layout, host, horizon, report)), in the order run.
+# (source, planner(layout, host, horizon, paths)), in the order run.
 SOURCES = (
-    (journald.SOURCE, journald.apply),
-    (crowdsec_db.SOURCE, crowdsec_db.apply),
-    ("crowdsec logs", text_logs.crowdsec),
-    ("fail2ban log", text_logs.fail2ban),
-    (auditd.SOURCE, auditd.apply),
+    (journald.SOURCE, lambda layout, host, horizon, paths: journald.plan(layout, host, horizon)),
+    (crowdsec_db.SOURCE,
+     lambda layout, host, horizon, paths: crowdsec_db.plan(layout, host, horizon)),
+    ("crowdsec logs", lambda layout, host, horizon, paths: text_logs.crowdsec(layout, host, horizon)),
+    ("fail2ban log", lambda layout, host, horizon, paths: text_logs.fail2ban(layout, host, horizon)),
+    (auditd.SOURCE, lambda layout, host, horizon, paths: auditd.plan(layout, host, horizon)),
+    (boxmunge_logs.SOURCE, lambda layout, host, horizon, paths: boxmunge_logs.plan(paths, horizon)),
 )
 
 
@@ -58,75 +66,134 @@ def lock_path(paths: BoxPaths):
 
 
 @dataclass
+class SourceResult:
+    plan: SourcePlan
+    done: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Outcome:
-    report: Report
     max_age: str | None
+    dry_run: bool = False
+    cutoff: float | None = None
+    sources: list[SourceResult] = field(default_factory=list)
     refused: str | None = None
 
     @property
+    def problems(self) -> list[str]:
+        return [f"{r.plan.source}: {p}" for r in self.sources for p in r.problems]
+
+    @property
+    def changed(self) -> bool:
+        return any(r.done for r in self.sources)
+
+    @property
+    def planned(self) -> bool:
+        return any(r.plan.actions for r in self.sources)
+
+    @property
     def ok(self) -> bool:
-        return self.refused is None and not self.report.problems
+        return self.refused is None and not self.problems
 
 
-def setting(paths: BoxPaths) -> timedelta | None:
-    """`logging.max_age`, checked. Raises ConfigError (host_config_alert has
-    told the operator) when it is wrong."""
-    config = load_for_job(paths, COMPONENT, reads=(SETTING,))
+def setting(paths: BoxPaths, *, alert: bool = True) -> timedelta | None:
+    """`logging.max_age`, checked. Raises ConfigError when it is wrong (with
+    `alert`, host_config_alert has told the operator)."""
+    config = (load_for_job(paths, COMPONENT, reads=(SETTING,)) if alert
+              else load_config(paths, reads=(SETTING,)))
     value = config["logging"].get("max_age")
     return None if value is None else parse_age(value)
 
 
-def run(paths: BoxPaths, *, layout: Layout | None = None, host=None,
-        now: datetime | None = None) -> Outcome:
+def plan_all(paths: BoxPaths, layout: Layout, host, horizon: Horizon | None) -> list[SourceResult]:
+    results = []
+    for name, planner in SOURCES:
+        try:
+            results.append(SourceResult(planner(layout, host, horizon, paths)))
+        except Exception as e:   # one source's failure never stops the others
+            results.append(SourceResult(SourcePlan(name), problems=[failure(e)]))
+    for result in results:
+        result.problems = list(result.plan.problems) + result.problems
+    return results
+
+
+def run(paths: BoxPaths, *, dry_run: bool = False, layout: Layout | None = None,
+        host=None, now: datetime | None = None) -> Outcome:
     layout = layout or Layout.box()
     host = host or Host()
     now = now or datetime.now(timezone.utc)
     try:
-        age = setting(paths)
+        age = setting(paths, alert=not dry_run)
     except ConfigError as e:
-        log_error(COMPONENT, f"not applied: {e}", paths)
-        return Outcome(Report(), None, refused=str(e))
-    fd = open_root_lock(paths, lock_path(paths))
+        if not dry_run:
+            log_error(COMPONENT, f"not applied: {e}", paths)
+        return Outcome(None, dry_run, refused=str(e))
+    horizon = None if age is None else Horizon(age, now)
+    outcome = Outcome(None if horizon is None else horizon.label(), dry_run,
+                      None if horizon is None else horizon.cutoff)
+    if dry_run:
+        outcome.sources = plan_all(paths, layout, host, horizon)
+        return outcome
+    if horizon is None and not _revert_needed(paths, layout, host):
+        return outcome           # unset, and nothing of boxmunge's to revert: touch nothing
+    try:
+        fd = open_root_lock(paths, lock_path(paths))
+    except OSError as e:
+        outcome.refused = f"cannot take {lock_path(paths)}: {e}"
+        return outcome
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        return _locked(paths, layout, host, now, None if age is None else Horizon(age, now))
+        _locked(paths, layout, host, now, horizon, outcome)
     finally:
         os.close(fd)
+    return outcome
+
+
+def _revert_needed(paths: BoxPaths, layout: Layout, host) -> bool:
+    """Unset: whether a plan has anything to do, or a record to clear. Any
+    doubt (a problem planning, a record that cannot be read) says yes."""
+    results = plan_all(paths, layout, host, None)
+    if any(r.plan.actions or r.problems for r in results):
+        return True
+    try:
+        return bool(root_record.dir_ok(paths, create=False, what=WHAT)
+                    and os.path.lexists(record_path(paths)))
+    except (OSError, root_record.RecordError):
+        return True
 
 
 def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
-            horizon: Horizon | None) -> Outcome:
-    max_age = None if horizon is None else horizon.label()
+            horizon: Horizon | None, outcome: Outcome) -> None:
     if horizon is not None:
         # Also archives boxmunge.log's active file if it is from an earlier day.
-        log_operation(COMPONENT, f"applying {SETTING} {max_age}", paths)
-    report = Report()
-    for name, apply in SOURCES:
-        try:
-            apply(layout, host, horizon, report)
-        except BoundsError as e:
-            report.problem(name, str(e))
+        log_operation(COMPONENT, f"applying {SETTING} {outcome.max_age}", paths)
+    outcome.sources = plan_all(paths, layout, host, horizon)
+    for result in outcome.sources:
+        done, problems = execute(result.plan, outcome.cutoff, layout)
+        result.done = done
+        result.problems += problems
     try:
-        boxmunge_logs.apply(paths, horizon, report)
-    except BoundsError as e:
-        report.problem(boxmunge_logs.SOURCE, str(e))
-    _record(paths, max_age, report, now)
-    if report.changed:
-        log_operation(COMPONENT, "; ".join(report.done), paths)
-    for problem in report.problems:
+        _record(paths, outcome, now)
+    except (OSError, root_record.RecordError) as e:
+        outcome.sources.append(SourceResult(SourcePlan("record"), problems=[
+            f"the run's record was not written, so health cannot see this run: {e}"]))
+    if outcome.changed:
+        log_operation(COMPONENT, "; ".join(f"{r.plan.source}: {d}" for r in outcome.sources
+                                           for d in r.done), paths)
+    for problem in outcome.problems:
         log_error(COMPONENT, problem, paths)
-    return Outcome(report, max_age)
 
 
-def _record(paths: BoxPaths, max_age: str | None, report: Report, now: datetime) -> None:
+def _record(paths: BoxPaths, outcome: Outcome, now: datetime) -> None:
     path = record_path(paths)
     exists = root_record.dir_ok(paths, create=False, what=WHAT) and os.path.lexists(path)
-    if max_age is None and not report.changed and not report.problems:
+    if outcome.max_age is None and not outcome.changed and not outcome.problems:
         if exists:
             unlink_nofollow(path)    # unset and nothing left of an earlier setting
         return
-    root_record.write_json(paths, path, {"max_age": max_age, "ran_at": now.isoformat(),
-                                         "problems": report.problems}, WHAT)
+    root_record.write_json(paths, path, {"max_age": outcome.max_age, "ran_at": now.isoformat(),
+                                         "problems": outcome.problems}, WHAT)
 
 
 def read_record(paths: BoxPaths) -> dict:
