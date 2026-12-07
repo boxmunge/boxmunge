@@ -28,7 +28,7 @@ def box(paths, tmp_path, monkeypatch):
     sudoers.write_text(RULE)
     paths.sudoers = sudoers
     monkeypatch.setattr(mod, "running_as_root", lambda: True)
-    monkeypatch.setattr(mod.signer_client, "check", lambda p: SignerInfo("b", "f", "k"))
+    monkeypatch.setattr(mod.signer_client, "check", lambda p, t=None: SignerInfo("b", "f", "k"))
     monkeypatch.setattr(mod, "deployed_projects", lambda p: ["p"])
     paths.project_backups("p").mkdir(parents=True)
     return paths
@@ -57,7 +57,7 @@ def test_no_snapshots_is_ok(box):
 
 
 def test_signer_failure_warns_with_cause_and_fix(box, monkeypatch):
-    def fail(p):
+    def fail(p, t=None):
         raise SignerError("the signing key is missing (lost)",
                           "start a new key: sudo boxmunge-server backup-key rotate")
     monkeypatch.setattr(mod.signer_client, "check", fail)
@@ -127,7 +127,7 @@ def test_many_problems_are_capped_with_a_count(box, monkeypatch):
 def test_as_deploy_it_skips_without_running_the_signer(box, monkeypatch):
     monkeypatch.setattr(mod, "running_as_root", lambda: False)
 
-    def boom(p):
+    def boom(p, t=None):
         raise AssertionError("ran the signer as deploy")
     monkeypatch.setattr(mod.signer_client, "check", boom)
     check = run(box)
@@ -141,7 +141,7 @@ def test_not_an_installed_box_is_a_skip(paths, monkeypatch):
 
 
 def test_registered_and_an_exception_is_a_warn_never_an_error(box, monkeypatch):
-    def boom(p):
+    def boom(p, t=None):
         raise RuntimeError("unexpected")
     monkeypatch.setattr(mod.signer_client, "check", boom)
     check = run_guarded("backup-signing", dict(_checks(box))["backup-signing"], box)
@@ -149,9 +149,16 @@ def test_registered_and_an_exception_is_a_warn_never_an_error(box, monkeypatch):
 
 
 def test_a_permission_error_as_non_root_is_a_skip(box, monkeypatch):
-    def denied(p):
+    def denied(p, t=None):
         raise PermissionError(13, "denied")
     monkeypatch.setattr(mod.signer_client, "check", denied)
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     check = run_guarded("backup-signing", dict(_checks(box))["backup-signing"], box)
     assert check.status == "skip"
+
+
+def test_a_non_utf8_sudoers_file_does_not_lose_the_other_findings(box):
+    box.sudoers.write_bytes(b"\xff\xfe not text")
+    snap(box, NEW, signed=False)
+    check = run(box)
+    assert check.status == "warn" and "no signature file" in check.detail

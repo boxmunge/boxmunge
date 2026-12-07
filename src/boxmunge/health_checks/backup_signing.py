@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Health check: can this box still sign its backups, and are they signed?
 
-Run as root (health timer, check-all, a supervisor's sudo), it warns when:
+Run as root (an upgrade's probation, or a supervisor's `sudo boxmunge-server health`), it warns when:
 - the signer says it cannot sign (signer_client.check: the key or its
   public record missing, unreadable or not matching, the wrapper absent or
   failing), with the signer's own cause and fix;
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
 NAME = "backup-signing"
 RECENT = 30   # newest snapshots examined per project
+HEALTH_TIMEOUT = 10   # seconds: a hung signer must not eat the post-swap health budget
 _SHOWN = 5
 
 
@@ -50,7 +51,7 @@ def check_backup_signing(paths: BoxPaths, *, sudoers: Path = SUDOERS_FILE) -> He
         return HealthCheck(NAME, "skip", f"no {paths.bin}: not an installed box")
     problems: list[str] = []
     try:
-        signer_client.check(paths)
+        signer_client.check(paths, HEALTH_TIMEOUT)
     except signer_client.SignerError as e:
         problems.append(f"the backup signer cannot sign ({e}); until then new backups fail")
     problems += _sudo_entry(paths, sudoers)
@@ -71,7 +72,7 @@ def _sudo_entry(paths: BoxPaths, sudoers: Path) -> list[str]:
     unreadable file is platform-files' to report."""
     try:
         text = read_text_nofollow(sudoers)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return []
     for line in text.splitlines():
         if "boxmunge-backup-sign check" in line and "boxmunge-backup-sign sign" in line:

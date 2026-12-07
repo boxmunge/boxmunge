@@ -1821,7 +1821,7 @@ rollback after that upgrade would need `--allow-unsigned` for every one. To avoi
 `upgrade --apply` signs them once, as root, at the upgrade from a release that predates signing
 (and at a re-upgrade after a rollback to one), newest first, and `restore` shows each as
 "Adopted (signed `<time>`; not signed when taken)". A box that already signs adopts nothing, and nothing adopts at
-any other time.
+any other time, except the leftovers recorded at that upgrade (below).
 
 Adoption is not the same as signing at backup time. It endorses the bytes that were in `backups/`
 at the upgrade, including a file placed there by hand or by deploy before then. It skips, with a
@@ -1835,7 +1835,7 @@ check names what is still waiting. Nothing here fails or rolls back the upgrade.
 
 #### Health check: `backup-signing`
 
-`health` (the health timer runs it as root too) includes a `backup-signing` check. It only ever reports `ok` or a warning: a signing problem never rolls back an
+`health` includes a `backup-signing` check. Nothing runs it on a schedule: root's `health` runs it during an upgrade's probation, and otherwise when someone runs `sudo boxmunge-server health`. It only ever reports `ok` or a warning: a signing problem never rolls back an
 upgrade that is on probation, and it needs no baseline from before the release that introduced
 it. As deploy (the deploy shell) it is skipped, with a pointer to run it as root. A backup that
 fails because the signer cannot sign already sends the usual `scheduled backup failed` alert;

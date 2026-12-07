@@ -179,6 +179,10 @@ chmod +x "$WARNBIN/backup-signing-warns"
 PATH="$WARNBIN:$PATH" on_probation "backup-signing-warns"
 PATH="$WARNBIN:$PATH" run_shim check-probation
 expect 0 "" "probation: a backup-signing warning is judged healthy"
+# Judged, not merely unjudged: a report with no verdict also exits 0 on its first run.
+[[ "$OUT" != *"no valid report"* && "$OUT" != *"in a row"* && "$OUT" != *"could not run"* \
+    && ! -e "$BOXMUNGE_ROOT/upgrade-root/health-unjudged" ]] \
+    && pass "probation: the backup-signing report was judged" || fail "not judged: $OUT"
 ! rolled_back && [[ -f "$BOXMUNGE_ROOT/upgrade-state/probation.json" && ! -s "$BOXMUNGE_ROOT/upgrade-state/blocklist.json" ]] \
     && pass "probation: no rollback or blocklist for a backup-signing warning" || fail "rolled back: $OUT"
 drop_root
