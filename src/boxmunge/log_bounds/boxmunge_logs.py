@@ -2,10 +2,10 @@
 """boxmunge.log's daily archives (log_rotation), which can name visitors
 (`unban` logs the address it lifts).
 
-An archive is named for the day of its first entry. That day is read as
-starting at its earliest anywhere (00:00 at UTC+14), since archives an older
-handler wrote were named by the box's local date, and the archive is removed
-once that start is older than the cutoff. The active file holds one UTC day;
+An archive is named for the day of its entries. Archives an older handler
+wrote were named by the box's local date, so the day is read at its widest:
+from 00:00 at UTC+14 to 24:00 at UTC-12 (noon UTC the next day), and judged
+by horizon.goes on those two times. The active file holds one UTC day;
 apply.run writes its own log line before this runs, which archives an active
 file left from an earlier day. The per-process 90-archive cap stays.
 audit.jsonl keeps its own policy (12 monthly archives): it holds operators'
@@ -17,9 +17,8 @@ import os
 import stat
 from datetime import datetime, time, timedelta, timezone
 
-from boxmunge.log_bounds import files
 from boxmunge.log_bounds.horizon import Horizon
-from boxmunge.log_bounds.plan import Remove, SourcePlan
+from boxmunge.log_bounds.plan import SourcePlan
 from boxmunge.log_rotation import _archives, first_entry_day
 from boxmunge.paths import BoxPaths
 
@@ -29,6 +28,11 @@ _EARLIEST_ZONE = timezone(timedelta(hours=14))
 
 def day_starts(day) -> float:
     return datetime.combine(day, time(0), _EARLIEST_ZONE).timestamp()
+
+
+def day_ends(day) -> float:
+    """The latest its entries can be: the day's end at UTC-12."""
+    return day_starts(day) + timedelta(days=1, hours=26).total_seconds()
 
 
 def plan(paths: BoxPaths, horizon: Horizon | None) -> SourcePlan:
@@ -47,8 +51,6 @@ def plan(paths: BoxPaths, horizon: Horizon | None) -> SourcePlan:
         # The run's own first log line archives it before anything is removed.
         candidates.append((active_day, paths.log_file.name, paths.log_file.name))
     for day, name, rotated_from in candidates:
-        if day_starts(day) >= horizon.cutoff:
-            continue
         try:
             st = os.stat(paths.logs / name, follow_symlinks=False)
         except FileNotFoundError:
@@ -56,6 +58,6 @@ def plan(paths: BoxPaths, horizon: Horizon | None) -> SourcePlan:
         if not stat.S_ISREG(st.st_mode):
             out.problems.append(f"{paths.logs / name} is not a regular file; left in place")
             continue
-        out.actions.append(Remove(paths.logs, name, files.ident_of(st), day_starts(day),
-                                  max(st.st_mtime, day_starts(day)), st.st_size, rotated_from))
+        out.judge(horizon, paths.logs, name, st, day_starts(day), day_ends(day),
+                  rotated_from=rotated_from)
     return out

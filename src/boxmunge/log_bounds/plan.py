@@ -41,7 +41,7 @@ class Rotate:
 
 @dataclass(frozen=True)
 class Remove:
-    """A closed log file whose first record is past the cutoff."""
+    """A closed log file to remove (horizon.goes)."""
     where: Path
     name: str                          # its name when planned
     ident: tuple[int, int]
@@ -54,12 +54,39 @@ class Remove:
 Action = Config | Rotate | Remove
 
 
+@dataclass(frozen=True)
+class Kept:
+    """A file holding records older than the limit, kept because younger
+    ones share it (no purge): removable on `removable`, or now with --purge-now."""
+    where: Path
+    name: str
+    first: float
+    last: float
+    removable: float
+
+
 @dataclass
 class SourcePlan:
     source: str
     actions: list[Action] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)   # files left in place, and why
+    kept: list[Kept] = field(default_factory=list)
+
+    def judge(self, horizon, where: Path, name: str, st: os.stat_result, first: float,
+              last: float, rotated_from: str | None = None) -> None:
+        """Add the closed (or about to be rotated) file's fate: removed,
+        kept past the limit, or nothing to say. A file this run rotates is
+        written until now, and is removed by this run only when purging."""
+        if first >= horizon.cutoff:
+            return
+        if rotated_from is not None:
+            last = max(last, horizon.now.timestamp())
+        if horizon.goes(first, last):
+            self.actions.append(Remove(where, name, files.ident_of(st), first,
+                                       max(last, first), st.st_size, rotated_from))
+        else:
+            self.kept.append(Kept(where, name, first, last, horizon.removable_on(last)))
 
 
 def _day(when: float) -> str:
@@ -80,6 +107,12 @@ def describe(action: Action, cutoff: float | None, *, done: bool) -> str:
     return (f"{'removed' if done else 'remove'} {action.where / action.name}{how}: "
             f"{_day(action.first)} .. {_day(action.last)} ({span / DAY_SECONDS:.1f} days), "
             f"{action.size} bytes; {young / DAY_SECONDS:.1f} days of it are within the limit")
+
+
+def describe_kept(kept: Kept) -> str:
+    return (f"kept {kept.where / kept.name}: holds lines older than the limit "
+            f"(from {_day(kept.first)}); removable on {_day(kept.removable)}, "
+            f"or now with --purge-now")
 
 
 def execute(plan: SourcePlan, cutoff: float | None, layout: Layout) -> tuple[list[str], list[str]]:

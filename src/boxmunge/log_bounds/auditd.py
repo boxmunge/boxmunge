@@ -15,8 +15,8 @@ auditd(8) documents SIGHUP (re-read the configuration), sent when the file
 changes, and SIGUSR1 (rotate the logs now), sent when the active log's first
 record is over a day old (horizon.rotate_before); both go to auditd's main
 process only. After a rotation the run waits for audit.log to be a new file,
-then removes each audit.log.N whose first record (msg=audit(<epoch>...)) is
-older than the cutoff.
+then judges each audit.log.N by its first record (msg=audit(<epoch>...)) and
+its last write, its newest record (horizon.goes).
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from pathlib import Path
 
 from boxmunge.log_bounds import files
 from boxmunge.log_bounds.base import BoundsError, Layout
-from boxmunge.log_bounds.plan import Config, Remove, Rotate, SourcePlan
+from boxmunge.log_bounds.plan import Config, Rotate, SourcePlan
 from boxmunge.log_bounds.horizon import Horizon
 
 SOURCE = "auditd"
@@ -149,12 +149,6 @@ def first_record(dir_fd: int, name: str, where: Path) -> tuple[float | None, os.
     return float(m[1]), st
 
 
-def _removal(where: Path, name: str, oldest: float, st: os.stat_result,
-             rotated_from: str | None = None) -> Remove:
-    return Remove(where, name, files.ident_of(st), oldest, max(st.st_mtime, oldest),
-                  st.st_size, rotated_from)
-
-
 def _plan_logs(active: Path, host, horizon: Horizon, out: SourcePlan) -> None:
     fd = files.open_dir(active.parent)
     if fd is None:
@@ -173,9 +167,8 @@ def _plan_logs(active: Path, host, horizon: Horizon, out: SourcePlan) -> None:
                 host.signal_main(UNIT, "USR1")
                 _wait_rotated(active, ident)
             out.actions.append(Rotate(f"{active} (auditd SIGUSR1)", rotate))
-            if oldest < horizon.cutoff:
-                out.actions.append(_removal(active.parent, active.name, oldest, st,
-                                            rotated_from=active.name))
+            out.judge(horizon, active.parent, active.name, st, oldest, st.st_mtime,
+                      rotated_from=active.name)
         for name in files.entries(fd):
             suffix = name[len(active.name):] if name.startswith(active.name) else ""
             if not _ROTATED.fullmatch(suffix):
@@ -185,8 +178,8 @@ def _plan_logs(active: Path, host, horizon: Horizon, out: SourcePlan) -> None:
             except BoundsError as e:
                 out.problems.append(str(e))
                 continue
-            if oldest is not None and oldest < horizon.cutoff:
-                out.actions.append(_removal(active.parent, name, oldest, st))
+            if oldest is not None:      # its newest record: when it was last written
+                out.judge(horizon, active.parent, name, st, oldest, st.st_mtime)
     finally:
         os.close(fd)
 

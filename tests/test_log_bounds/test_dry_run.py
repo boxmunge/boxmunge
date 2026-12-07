@@ -55,14 +55,15 @@ def _inodes(root, paths) -> dict[tuple[int, int], str]:
     return found
 
 
+@pytest.mark.parametrize("purge", [False, True], ids=["safe", "purge"])
 @pytest.mark.parametrize("age", ["30d", "1d"])
-def test_the_plan_is_exactly_what_the_run_does(paths, layout, host, root, age) -> None:
+def test_the_plan_is_exactly_what_the_run_does(paths, layout, host, root, age, purge) -> None:
     _old_box(root, paths)
     set_age(paths, age)
-    dry = bounds.run(paths, dry_run=True, layout=layout, host=host, now=NOW)
+    dry = bounds.run(paths, dry_run=True, purge=purge, layout=layout, host=host, now=NOW)
     assert host.calls == ["fail2ban get logtarget"]       # a read, nothing else
     before = _inodes(root, paths)
-    real = bounds.run(paths, layout=layout, host=host, now=NOW)
+    real = bounds.run(paths, purge=purge, layout=layout, host=host, now=NOW)
     assert real.ok, real.problems
     after = _inodes(root, paths)
     planned_removes, planned_configs, planned_rotations = _plan_view(dry)
@@ -94,9 +95,18 @@ def test_the_dry_run_report_names_spans_sizes_and_services(paths, layout, host, 
     assert "would write" in out and "boxmunge-retention.conf; restart systemd-journald" in out
     assert "restart crowdsec" in out and "auditd re-reads it (SIGHUP)" in out
     span = next(line for line in out.splitlines() if archived_name(int(ago(250) * 1e6)) in line)
+    assert span.strip().startswith("kept ") and "holds lines older than the limit" in span
+    assert "removable on 2026-12-30 04:30 UTC, or now with --purge-now" in span
+    assert "would rotate: rename" in out
+    set_age(paths, "30d")
+    print_outcome(bounds.run(paths, dry_run=True, purge=True, layout=layout, host=host,
+                             now=NOW))
+    out = capsys.readouterr().out
+    assert "--purge-now: every file holding a line older than 29 day(s) goes" in out
+    span = next(line for line in out.splitlines() if archived_name(int(ago(250) * 1e6)) in line)
     assert "would remove" in span and "(244.0 days)" in span and "bytes;" in span
     assert "23.0 days of it are within the limit" in span
-    assert "(after rotating crowdsec.log)" in out and "would rotate: rename" in out
+    assert "(after rotating crowdsec.log)" in out
 
 
 def test_a_dry_run_shows_the_revert_when_unset(paths, layout, host, root, capsys) -> None:
@@ -130,7 +140,8 @@ def test_the_real_run_prints_what_it_did(paths, layout, host, root, capsys) -> N
     set_age(paths, "30d")
     print_outcome(bounds.run(paths, layout=layout, host=host, now=NOW))
     out = capsys.readouterr().out
-    assert out.startswith("logging.max_age 30d: anything older than 29 day(s) goes")
+    assert out.startswith("logging.max_age 30d: files whose newest line is older than 29 "
+                          "day(s) go")
     assert "wrote" in out and "removed" in out and "would" not in out
 
 
@@ -147,9 +158,108 @@ def test_the_command_takes_dry_run(monkeypatch, capsys) -> None:
     seen = {}
     monkeypatch.setattr(retention_apply_cmd, "running_as_root", lambda: True)
 
-    def run(_paths, *, dry_run):
+    def run(_paths, *, dry_run, purge):
         seen["dry"] = dry_run
         return bounds.Outcome(None, dry_run)
     monkeypatch.setattr(retention_apply_cmd, "run", run)
     retention_apply_cmd.cmd_retention_apply(["--dry-run"])
     assert seen == {"dry": True}
+
+
+def _purge_cmd(monkeypatch, paths, layout, host, args, answer=None):
+    """retention-apply --purge-now, as root, on the fake root."""
+    import functools
+    import sys as _sys
+    from boxmunge.commands import retention_apply_cmd as cmd
+    monkeypatch.setattr(cmd, "running_as_root", lambda: True)
+    monkeypatch.setattr(cmd, "BoxPaths", lambda: paths)
+    monkeypatch.setattr(cmd, "run", functools.partial(bounds.run, layout=layout, host=host,
+                                                      now=NOW))
+    if answer is not None:
+        monkeypatch.setattr(_sys.stdin, "isatty", lambda: True, raising=False)
+        monkeypatch.setattr("builtins.input", lambda _prompt: answer)
+    with pytest.raises(SystemExit) as e:
+        cmd.cmd_retention_apply(args)
+    return e.value.code
+
+
+def _audit(paths) -> list[dict]:
+    import json
+    return [json.loads(line) for line in paths.audit_log.read_text().splitlines()]
+
+
+@pytest.fixture
+def audit_log(paths):
+    paths.audit_log.write_text("")
+    return paths.audit_log
+
+
+def test_purge_needs_a_yes_and_is_audited(paths, layout, host, root, monkeypatch,
+                                          audit_log, capsys) -> None:
+    _old_box(root, paths)
+    set_age(paths, "30d")
+    spanning = root / f"var/log/journal/{MID}" / archived_name(int(ago(250) * 1e6))
+    assert _purge_cmd(monkeypatch, paths, layout, host, ["--purge-now"], answer="n") == 1
+    assert spanning.exists() and audit_log.read_text() == ""
+    assert "Aborted." in capsys.readouterr().out
+    assert _purge_cmd(monkeypatch, paths, layout, host, ["--purge-now"], answer="y") == 0
+    assert not spanning.exists()
+    records = _audit(paths)
+    assert [r["outcome"] for r in records] == ["accepted", "succeeded"]
+    assert records[0]["action"] == "retention.purge_now"
+    assert records[0]["principal"].startswith("operator") and records[0]["params"]["files"] > 0
+
+
+def test_purge_without_a_terminal_needs_yes(paths, layout, host, root, monkeypatch,
+                                            audit_log, capsys) -> None:
+    _old_box(root, paths)
+    set_age(paths, "30d")
+    monkeypatch.setattr("sys.stdin", None)
+    assert _purge_cmd(monkeypatch, paths, layout, host, ["--purge-now"]) == 1
+    assert "--yes" in capsys.readouterr().err and audit_log.read_text() == ""
+    assert _purge_cmd(monkeypatch, paths, layout, host, ["--purge-now", "--yes"]) == 0
+    assert [r["outcome"] for r in _audit(paths)] == ["accepted", "succeeded"]
+
+
+def test_purge_refuses_when_it_cannot_be_audited(paths, layout, host, root, monkeypatch,
+                                                 capsys) -> None:
+    _old_box(root, paths)
+    set_age(paths, "30d")
+    spanning = root / f"var/log/journal/{MID}" / archived_name(int(ago(250) * 1e6))
+    assert _purge_cmd(monkeypatch, paths, layout, host, ["--purge-now", "--yes"]) == 1
+    assert spanning.exists() and "audit log could not record it" in capsys.readouterr().err
+
+
+def test_purge_dry_run_changes_nothing_and_asks_nothing(paths, layout, host, root,
+                                                        monkeypatch, audit_log) -> None:
+    _old_box(root, paths)
+    set_age(paths, "30d")
+    before = snapshot(root)
+    monkeypatch.setattr("builtins.input", lambda _p: pytest.fail("asked"))
+    from boxmunge.commands import retention_apply_cmd as cmd
+    monkeypatch.setattr(cmd, "running_as_root", lambda: True)
+    monkeypatch.setattr(cmd, "BoxPaths", lambda: paths)
+    import functools
+    monkeypatch.setattr(cmd, "run", functools.partial(bounds.run, layout=layout, host=host,
+                                                      now=NOW))
+    cmd.cmd_retention_apply(["--purge-now", "--dry-run"])
+    assert snapshot(root) == before and audit_log.read_text() == ""
+
+
+def test_the_timer_and_the_upgrade_never_purge() -> None:
+    from pathlib import Path
+    unit = (Path(__file__).resolve().parents[2] / "systemd" /
+            "boxmunge-log-retention.service").read_text()
+    assert "ExecStart=/opt/boxmunge/bin/boxmunge-server retention-apply\n" in unit
+    import inspect
+
+    from boxmunge.commands import upgrade_cmd
+    assert "purge" not in inspect.getsource(upgrade_cmd._apply_log_bounds)
+    assert inspect.signature(bounds.run).parameters["purge"].default is False
+
+
+def test_yes_without_purge_is_a_usage_error(monkeypatch) -> None:
+    from boxmunge.commands import retention_apply_cmd as cmd
+    with pytest.raises(SystemExit) as e:
+        cmd.cmd_retention_apply(["--yes"])
+    assert e.value.code == 2

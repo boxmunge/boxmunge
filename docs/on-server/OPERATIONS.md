@@ -3044,33 +3044,50 @@ With `logging.max_age` set, `sudo boxmunge-server retention-apply` bounds the lo
 The `boxmunge-log-retention` timer runs it daily at 04:30, and every platform upgrade runs it
 once, so a changed setting takes effect at once if you run it yourself, otherwise within a day.
 
-**Check with `--dry-run` before setting `logging.max_age` on a box.** The first run deletes log
-files that are already older than the limit, younger lines inside them included, and restarts
-journald and CrowdSec; none of that can be undone. Set the value in `boxmunge.yml`, then, before
-the next timer run or upgrade, run `sudo boxmunge-server retention-apply --dry-run`. It changes
-nothing (no write, removal, rotation, restart or log line) and prints, per source, each file it
-would write or remove, with a removed file's first and last entry, its size and how many days of
-it are still within the limit (`2026-03-31 .. 2026-12-01 (245.0 days), 81234567 bytes; 213.0 days
-of it are within the limit`), the rotations, and the services it would restart or reload. With
-the setting unset it shows the revert. A dry run and a real run build the same plan from the same
-code, and a run executes only that plan, so it does what a dry run just before it printed (plus
-whatever aged past the limit in between), and prints the same list as it does it.
-Nothing to do is said as such. If a file must be kept, copy it elsewhere first, or remove the
-setting again before the next run.
+Logs are kept in whole files, and boxmunge removes whole files. Each run judges every closed
+log file against `max_age` minus one day (the limit):
 
-It is a hard ceiling: each run removes everything older than `max_age` minus one day, so nothing
-lives past `max_age`. Logs kept in whole files lose a file once its oldest line passes that point,
-and each run first rotates any active file whose first line is over a day old, so up to a day of
-younger lines can go with it. With `1d`, each run keeps only what was written since it started.
+- **By default, a file goes only once its newest line is past the limit.** Nothing younger than
+  the limit is ever deleted. A file that spans the limit is kept, and its older lines linger:
+  the run lists it as `kept ...: holds lines older than the limit; removable on <date>, or now
+  with --purge-now`. Each run also rotates (renames aside, never deletes) any active log whose
+  first line is over a day old, and never removes a file it rotated itself. So in steady state a
+  file spans about a day and lines outlive the limit by about a day.
+- **When you first enable it**, the logs from before span the limit. They are rotated and kept,
+  and their old lines linger until each file's newest line ages out: **up to `max_age` days
+  after enabling**. That includes `audit.log`, the journal's active files, and CrowdSec's and
+  fail2ban's logs: an `audit.log` holding months of records keeps them all for up to `max_age`
+  more days.
+- **`--purge-now`** removes them at once: every file holding any line past the limit goes,
+  younger lines in it included, for good. It is one-shot (the daily timer and upgrades never
+  use it), shows the list, asks `Proceed? [y/N]` (`--yes` answers it, for a run without a
+  terminal), and is recorded in the audit log (`logs/audit.jsonl`, action
+  `retention.purge_now`). Run `sudo boxmunge-server retention-apply --purge-now --dry-run`
+  first: it lists each file it would delete with its first and last entry, its size and how
+  many days of it are inside the limit and would be lost.
+
+**Check with `--dry-run` before setting `logging.max_age` on a box.** Set the value in
+`boxmunge.yml`, then, before the next timer run or upgrade, run
+`sudo boxmunge-server retention-apply --dry-run`. It changes nothing (no write, removal,
+rotation, restart or log line) and prints, per source, each file it would write or remove (with
+its first and last entry and size), the files it keeps past the limit and when they become
+removable, the rotations, and the services it would restart or reload. With the setting unset it
+shows the revert. A dry run and a real run build the same plan from the same code, and a run
+executes only that plan, so it does what a dry run just before it printed (plus whatever aged
+past the limit in between), and prints the same list as it does it. Nothing to do is said as
+such. The first run restarts journald and, if it writes the CrowdSec setting, CrowdSec.
+
+With `1d`, the limit is the run itself: each run removes every closed file except the one it
+just rotated.
 
 | Source | What changes |
 |---|---|
-| journald (sshd, sudo, Docker, boxmunge's timers) | drop-in `/etc/systemd/journald.conf.d/boxmunge-retention.conf`: `MaxFileSec=1day`, and `MaxRetentionSec=<max_age>` as journald's own backstop; the size caps are unchanged. Each run rotates the journal when an active file is over a day old and removes archived files whose first entry is past the bound (a damaged `*.journal~` file is judged by the time in its name). Another drop-in or `journald.conf` setting `MaxRetentionSec` or `MaxFileSec` is reported, never edited: one read after `boxmunge-retention.conf` overrides the bound and is a problem |
+| journald (sshd, sudo, Docker, boxmunge's timers) | drop-in `/etc/systemd/journald.conf.d/boxmunge-retention.conf`: `MaxFileSec=1day`, and `MaxRetentionSec=<max_age>` as journald's own backstop; the size caps are unchanged. Each run rotates the journal when an active file is over a day old and removes archived files as above, by their header's first and last entry (a damaged `*.journal~` file is judged by the time in its name). Another drop-in or `journald.conf` setting `MaxRetentionSec` or `MaxFileSec` is reported, never edited: one read after `boxmunge-retention.conf` overrides the bound and is a problem |
 | CrowdSec's database | Debian's `config.yaml` already deletes alerts after 7 days (`db_config.flush`: `max_age: 7d`, `max_items: 5000`), and boxmunge never lengthens that: a `logging.max_age` of 7 days or more changes nothing here (the run notes it). A stricter one is written as `db_config.flush.max_age: <hours>h` in `/etc/crowdsec/config.yaml.local`, and `max_items` stays. CrowdSec deletes, every minute, alerts older than that, with their decisions, events and metas. A manual ban longer than `max_age` goes with its alert. Deleted rows stay in the database file's free pages until reused |
-| CrowdSec's logs (`crowdsec.log`, `crowdsec_api.log`) | renamed to `<name>.<UTC time>` when the first line is over a day old, then `systemctl reload crowdsec` opens new ones; rotated files (CrowdSec's own `crowdsec-<time>.log.gz` too) are removed once their first line is past the bound. Logging to `stdout` instead is left to the journal |
+| CrowdSec's logs (`crowdsec.log`, `crowdsec_api.log`) | renamed to `<name>.<UTC time>` when the first line is over a day old, then `systemctl reload crowdsec` opens new ones; rotated files (CrowdSec's own `crowdsec-<time>.log.gz` too) are removed as above (newest line: when the file was last written). Logging to `stdout` instead is left to the journal |
 | fail2ban's log | the same, reopened with `fail2ban-client flushlogs`; logrotate's weekly `fail2ban.log.N` files are removed by the same rule. A log target of `SYSTEMD-JOURNAL` is left to the journal. Its ban database already purges after a day |
-| auditd | in `/etc/audit/auditd.conf`, `num_logs` (`max_age` in days plus 2, at most 99) and `max_log_file_action = ROTATE`, each after a comment holding the line it replaced. Debian keeps 5 files of `max_log_file` 8 MB; this can keep up to `num_logs` × `max_log_file` (32 × 8 MB = 256 MB for `30d`, 792 MB at most), which `--dry-run` prints. Lower `max_log_file` yourself if that is too much; auditd rotates (`SIGUSR1`) when its log's first record is over a day old, and `audit.log.N` files past the bound are removed |
-| `boxmunge.log` archives | daily archives older than the bound are removed. `audit.jsonl` keeps its 12 monthly archives: it records operators' actions, not visitors |
+| auditd | in `/etc/audit/auditd.conf`, `num_logs` (`max_age` in days plus 2, at most 99) and `max_log_file_action = ROTATE`, each after a comment holding the line it replaced. Debian keeps 5 files of `max_log_file` 8 MB; this can keep up to `num_logs` × `max_log_file` (32 × 8 MB = 256 MB for `30d`, 792 MB at most), which `--dry-run` prints. Lower `max_log_file` yourself if that is too much; auditd rotates (`SIGUSR1`) when its log's first record is over a day old, and `audit.log.N` files are removed as above (newest record: when the file was last written) |
+| `boxmunge.log` archives | daily archives are removed as above, judged by their day. `audit.jsonl` keeps its 12 monthly archives: it records operators' actions, not visitors |
 
 Each configuration file is written only when it changes, and the service is restarted (journald,
 CrowdSec) or told to re-read it (auditd) only then. If that restart fails, the file is put back

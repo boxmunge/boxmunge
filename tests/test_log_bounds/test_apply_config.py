@@ -34,7 +34,7 @@ def _run(paths, layout, host, age):
 def _dropin(days: int) -> str:
     return (f"{MARK}\n"
             "# Age bounds; journald's size caps are unchanged. The daily run removes\n"
-            "# archived files whose first entry is past max_age minus one day.\n"
+            "# archived files whose last entry is past max_age minus one day.\n"
             f"[Journal]\nMaxRetentionSec={days}day\nMaxFileSec=1day\n")
 
 

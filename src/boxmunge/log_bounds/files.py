@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """File acts shared by the sources: config files written only on change, and
-closed log files removed once their oldest record is past the cutoff.
+closed log files removed once horizon.goes says so.
 
 Every act is reached through a descriptor of the directory (fs_walk), opens
 without following a link, and removes a file only if the name still holds

@@ -77,6 +77,7 @@ class Outcome:
     max_age: str | None
     dry_run: bool = False
     cutoff: float | None = None
+    purge: bool = False
     sources: list[SourceResult] = field(default_factory=list)
     refused: str | None = None
 
@@ -118,8 +119,10 @@ def plan_all(paths: BoxPaths, layout: Layout, host, horizon: Horizon | None) -> 
     return results
 
 
-def run(paths: BoxPaths, *, dry_run: bool = False, layout: Layout | None = None,
-        host=None, now: datetime | None = None) -> Outcome:
+def run(paths: BoxPaths, *, dry_run: bool = False, purge: bool = False,
+        layout: Layout | None = None, host=None, now: datetime | None = None) -> Outcome:
+    """`purge` (--purge-now: the operator's, confirmed and audited by the
+    command; never the timer's) removes files that merely span the cutoff."""
     layout = layout or Layout.box()
     host = host or Host()
     now = now or datetime.now(timezone.utc)
@@ -129,9 +132,11 @@ def run(paths: BoxPaths, *, dry_run: bool = False, layout: Layout | None = None,
         if not dry_run:
             log_error(COMPONENT, f"not applied: {e}", paths)
         return Outcome(None, dry_run, refused=str(e))
-    horizon = None if age is None else Horizon(age, now)
+    if purge and age is None:
+        return Outcome(None, dry_run, refused="--purge-now needs logging.max_age set")
+    horizon = None if age is None else Horizon(age, now, purge=purge)
     outcome = Outcome(None if horizon is None else horizon.label(), dry_run,
-                      None if horizon is None else horizon.cutoff)
+                      None if horizon is None else horizon.cutoff, purge=purge)
     if dry_run:
         outcome.sources = plan_all(paths, layout, host, horizon)
         return outcome

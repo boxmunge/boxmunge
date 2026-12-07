@@ -56,6 +56,14 @@ def ago(days: float) -> float:
     return (NOW - timedelta(days=days)).timestamp()
 
 
+def aged(path: Path, text: str, newest_days: float) -> Path:
+    """Write `text`, last written `newest_days` ago (the file's newest line)."""
+    path.write_text(text)
+    when = ago(newest_days)
+    os.utime(path, (when, when))
+    return path
+
+
 def logrus_line(when: float, msg: str = "Ip 192.0.2.10 performed 'x'") -> str:
     return f'time="{datetime.fromtimestamp(when):%d-%m-%Y %H:%M:%S}" level=info msg="{msg}"\n'
 

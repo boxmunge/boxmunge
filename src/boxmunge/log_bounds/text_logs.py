@@ -15,8 +15,8 @@ asks the service to open a new one:
   stanza runs; fail2ban 1.1's file handler is a RotatingFileHandler whose
   doRollover reopens the name.
 Then every closed file of the log (ours, lumberjack's `<stem>-<time><ext>`,
-logrotate's `<name>.N`, gzipped or not) whose first line is older than the
-cutoff is removed. A first line without the log's timestamp is reported and
+logrotate's `<name>.N`, gzipped or not) is judged by its first line and its
+last write, its newest line (horizon.goes). A first line without the log's timestamp is reported and
 the file kept. Both stamp local time, as the box's clock reads it.
 
 Unset, nothing here is touched: the archives already made stay, for the
@@ -35,7 +35,7 @@ import yaml
 
 from boxmunge.log_bounds import files
 from boxmunge.log_bounds.base import BoundsError, Layout
-from boxmunge.log_bounds.plan import Remove, Rotate, SourcePlan
+from boxmunge.log_bounds.plan import Rotate, SourcePlan
 from boxmunge.log_bounds.horizon import Horizon
 
 # logrus TextFormatter with CrowdSec's TimestampFormat "02-01-2006 15:04:05".
@@ -90,12 +90,6 @@ def _oldest(dir_fd: int, name: str, log: TextLog) -> tuple[float | None, os.stat
     return when, st
 
 
-def _removal(log: TextLog, name: str, oldest: float, st: os.stat_result,
-             rotated_from: str | None = None) -> Remove:
-    return Remove(log.path.parent, name, files.ident_of(st), oldest,
-                  max(st.st_mtime, oldest), st.st_size, rotated_from)
-
-
 def _plan_log(log: TextLog, horizon: Horizon, out: SourcePlan) -> bool:
     """Adds the log's removals to `out`. True when the active file is due a rotation."""
     fd = files.open_dir(log.path.parent)
@@ -119,9 +113,9 @@ def _plan_log(log: TextLog, horizon: Horizon, out: SourcePlan) -> bool:
                 if oldest >= horizon.rotate_before:
                     continue          # the active file stays open, unjudged
                 rename = True
-            if oldest < horizon.cutoff:
-                out.actions.append(_removal(log, name, oldest, st,
-                                            rotated_from=name if active else None))
+            # Its newest line: when it was last written.
+            out.judge(horizon, log.path.parent, name, st, oldest, st.st_mtime,
+                      rotated_from=name if active else None)
     finally:
         os.close(fd)
     return rename

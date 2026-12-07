@@ -547,16 +547,20 @@ generic 401/403 tuning (10-minute ban, 30-event bucket). Reloads CrowdSec only
 if something changed. Run by install.sh, as root; run it again after editing
 the block.""",
     "retention-apply": """\
-Usage: boxmunge retention-apply [--dry-run]
+Usage: boxmunge retention-apply [--dry-run] [--purge-now [--yes]]
 
 Operator only (as root): bound the box's logs by logging.max_age in
 boxmunge.yml: journald, CrowdSec's database and its own logs, fail2ban's log,
-auditd and boxmunge.log's archives (OPERATIONS.md, "Retention settings").
-Writes and restarts only what changed; unset, removes what an earlier run
-wrote. --dry-run prints what a run would write, remove (each file's first and
-last entry, size, and how much of it is within the limit), rotate and restart,
-and changes nothing. The daily boxmunge-log-retention timer and upgrade
---apply run it. Exit 1 if a source could not be bounded.""",
+auditd and boxmunge.log's archives (OPERATIONS.md, "Retention settings"). A
+log file goes once its newest line is past the limit; one that spans the limit
+is kept, and listed with the day it becomes removable. Writes and restarts only
+what changed; unset, removes what an earlier run wrote. --dry-run prints what a
+run would write, remove, rotate and restart, and the files kept, and changes
+nothing. --purge-now removes, once, every file holding any line past the limit,
+younger lines included: it shows the list, asks Proceed? [y/N] (--yes answers
+it) and records the purge in the audit log; --purge-now --dry-run only shows
+it. The daily boxmunge-log-retention timer and upgrade --apply run it without
+--purge-now. Exit 1 if a source could not be bounded.""",
     "unban": """\
 Usage: boxmunge unban <ip>
 

@@ -8,8 +8,8 @@ should the timer stop). journald is restarted only when the drop-in changes.
 The enforcer is the run itself. `journalctl --vacuum-time` judges a file by
 its newest entry, so a file spanning weeks (any written before the setting)
 would keep weeks-old entries; instead each run rotates when an active file's
-first entry is over a day old (horizon.rotate_before), then removes each
-archived file whose first entry is older than the cutoff. A file's first
+first entry is over a day old (horizon.rotate_before), then judges each
+archived file by its first and last entries (horizon.goes). A file's first
 entry comes from its header (head_entry_realtime, systemd's documented
 JOURNAL_FILE_FORMAT); for an archived name it must agree with the time the
 name carries (journald names an archive after its header), and a file whose
@@ -26,7 +26,7 @@ from pathlib import Path
 
 from boxmunge.log_bounds import files
 from boxmunge.log_bounds.base import MARK, BoundsError, Layout
-from boxmunge.log_bounds.plan import Config, Remove, Rotate, SourcePlan
+from boxmunge.log_bounds.plan import Config, Rotate, SourcePlan
 from boxmunge.log_bounds.horizon import Horizon
 
 SOURCE = "journal"
@@ -48,7 +48,7 @@ def render(horizon: Horizon | None) -> str | None:
         return None
     return (f"{MARK}\n"
             f"# Age bounds; journald's size caps are unchanged. The daily run removes\n"
-            f"# archived files whose first entry is past max_age minus one day.\n"
+            f"# archived files whose last entry is past max_age minus one day.\n"
             f"[Journal]\n"
             f"MaxRetentionSec={horizon.days}day\n"
             f"MaxFileSec=1day\n")
@@ -161,7 +161,7 @@ def _header(dir_fd: int, name: str, where: Path) -> _Header:
 
 
 def _plan_vacuum(dirs: list[tuple[int, Path]], host, horizon: Horizon, out: SourcePlan) -> None:
-    rotate, removals = False, []
+    rotate, start = False, len(out.actions)
     for fd, where in dirs:
         for name in files.entries(fd):
             try:
@@ -169,22 +169,17 @@ def _plan_vacuum(dirs: list[tuple[int, Path]], host, horizon: Horizon, out: Sour
                     h = _header(fd, name, where)
                     if h.entries and h.head < horizon.rotate_before:
                         rotate = True
-                        if h.head < horizon.cutoff:
-                            removals.append(_removal(where, name, h, rotated_from=name))
+                        out.judge(horizon, where, name, h.st, h.head, max(h.tail, h.head),
+                                  rotated_from=name)
                     continue
                 h = _closed(fd, name, where)
-                if h is not None and h.entries and h.head < horizon.cutoff:
-                    removals.append(_removal(where, name, h))
+                if h is not None and h.entries:
+                    out.judge(horizon, where, name, h.st, h.head, max(h.tail, h.head))
             except BoundsError as e:
                 out.problems.append(str(e))
     if rotate:
-        out.actions.append(Rotate("the journal (journalctl --rotate)", host.journal_rotate))
-    out.actions.extend(removals)
-
-
-def _removal(where: Path, name: str, h: _Header, rotated_from: str | None = None) -> Remove:
-    return Remove(where, name, files.ident_of(h.st), h.head, max(h.tail, h.head),
-                  h.st.st_size, rotated_from)
+        out.actions.insert(start, Rotate("the journal (journalctl --rotate)",
+                                         host.journal_rotate))
 
 
 def _closed(fd: int, name: str, where: Path) -> _Header | None:
