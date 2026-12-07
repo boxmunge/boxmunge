@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from pathlib import Path
 
 from boxmunge.log_rotation import ARCHIVE_DAYS, log_files
 from boxmunge.paths import BoxPaths
