@@ -4,6 +4,7 @@ import json
 import subprocess
 import urllib.request
 
+from tests.snapshot_signing_helpers import sign_unsigned
 import pytest
 
 
@@ -70,6 +71,7 @@ class TestBackupRestoreRoundTrip:
 
         # Restore
         from boxmunge.commands.restore import run_restore
+        sign_unsigned(paths, project_name)
         assert run_restore(project_name, paths, yes=True) == 0
 
         # Wait for web service to come back up after restore

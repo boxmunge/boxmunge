@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from boxmunge.fs_tree import beneath, link_nofollow, mkstemp_beneath
 from boxmunge.fileutil import fsync_dir
@@ -32,6 +32,9 @@ from boxmunge.paths import BoxPaths
 from boxmunge.system_container import (
     SystemContainerError, SystemTools, connect, platform_owner,
 )
+
+if TYPE_CHECKING:
+    from boxmunge.snapshot_trust import Verified
 
 BACKUP_CMD_TIMEOUT = 600  # 10 minutes for large database dumps
 
@@ -361,33 +364,32 @@ def _check_still_named(fd: int, path: Path) -> None:
                           f"what before the next backup.")
 
 
-def decrypt_file(input_path: Path, out_fd: int, paths: BoxPaths) -> None:
-    """Decrypt an age-encrypted file with the identity at ``paths.backup_key``
-    into ``out_fd``, a descriptor the caller opened.
+def decrypt_file(snapshot_fd: int, out_fd: int, paths: BoxPaths) -> None:
+    """Decrypt an age-encrypted snapshot read from ``snapshot_fd`` (from its
+    current offset) with the identity at ``paths.backup_key`` into
+    ``out_fd``, both descriptors the caller opened.
 
-    age reads the snapshot from a no-follow descriptor and writes to
-    ``out_fd``: no name is opened in the container, and the plaintext lands
-    nowhere a container could reach by name.
+    No name is opened in the container, and the plaintext lands nowhere a
+    container could reach by name.
     """
     key_path = paths.backup_key
     if not key_path.exists():
         raise FileNotFoundError(f"Backup encryption key not found: {key_path}")
 
     with _system_tools(paths) as tools:
-        identity = tools.path(key_path)
-        in_fd = _open_for_age(input_path, os.O_RDONLY, "snapshot")
-        try:
-            tools.pipe(["age", "--decrypt", "-i", identity],
-                       stdin=in_fd, stdout=out_fd, timeout=BACKUP_CMD_TIMEOUT)
-        finally:
-            os.close(in_fd)
+        tools.pipe(["age", "--decrypt", "-i", tools.path(key_path)],
+                   stdin=snapshot_fd, stdout=out_fd, timeout=BACKUP_CMD_TIMEOUT)
 
 
 @contextmanager
-def decrypted_snapshot(snapshot_path: Path, paths: BoxPaths) -> Iterator[int]:
-    """Decrypt a snapshot; yield a descriptor of the plaintext, at offset 0.
+def decrypted_snapshot(verified: "Verified", paths: BoxPaths) -> Iterator[int]:
+    """Decrypt a verified snapshot; yield a descriptor of the plaintext, at
+    offset 0.
 
-    The plaintext is an unnamed file in ``paths.restore_scratch``: made with
+    ``verified`` comes from snapshot_trust.open_verified, the one way to a
+    snapshot's bytes: age reads the descriptor whose bytes were hashed and
+    matched against the signed statement, never the name again. The
+    plaintext is an unnamed file in ``paths.restore_scratch``: made with
     mkstemp and unlinked at once, so no name exists for anything to swap or
     for a crash to leave behind, and it sits outside every project, where no
     container's bind mount reaches. Closed (and so freed) on exit.
@@ -398,7 +400,8 @@ def decrypted_snapshot(snapshot_path: Path, paths: BoxPaths) -> Iterator[int]:
     fd, name = mkstemp_beneath(paths.restore_scratch, prefix="restore-")
     try:
         unlink_nofollow(name)
-        decrypt_file(snapshot_path, fd, paths)
+        os.lseek(verified.fd, 0, os.SEEK_SET)
+        decrypt_file(verified.fd, fd, paths)
         os.lseek(fd, 0, os.SEEK_SET)
         yield fd
     finally:

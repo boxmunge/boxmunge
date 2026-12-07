@@ -23,6 +23,7 @@ from boxmunge.commands.promote_cmd import run_promote
 from boxmunge.commands.rollback import run_rollback
 from boxmunge.commands.stage_cmd import run_stage
 from boxmunge.compose_guard import ComposeRefused, check_start
+from tests.snapshot_signing_helpers import sign_unsigned
 from tests.bundle_helpers import manifest_text
 from tests.git_helpers import commit, origin_with
 from tests.integration.docker_images import BUSYBOX, docker, ensure_busybox
@@ -122,6 +123,7 @@ def test_two_targets_of_one_repo_deploy_stage_promote_and_roll_back_apart(
         assert _runs(f"{uat}-app-1", "uat", "v1") and _runs(f"{prod}-app-1", "prod", "v1")
         assert run_promote(uat, paths) == 0
         assert _runs(f"{uat}-app-1", "uat", "v2") and _runs(f"{prod}-app-1", "prod", "v1")
+        sign_unsigned(paths, uat)
         assert run_rollback(uat, paths, yes=True) == 0
         assert _runs(f"{uat}-app-1", "uat", "v1") and _runs(f"{prod}-app-1", "prod", "v1")
         assert run_deploy(prod, paths) == 0

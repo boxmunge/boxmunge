@@ -43,6 +43,8 @@ src/boxmunge/            server package
                          references are validated to start with a letter or digit
   caddy.py               generates per-project Caddy site config
   backup.py              age encryption, run inside the system container
+  snapshot_trust.py      the one gate before a snapshot is decrypted: its signature,
+                         project, name, size and sha256 (restore, test-restore, rollback)
   fileutil.py            atomic writes and the advisory locks every mutation uses
 cli/src/boxmunge_cli/    client package
 bootstrap/init-host.sh   one-time host provisioning (users, sshd, UFW, Docker, Caddy)
@@ -117,6 +119,13 @@ MCP still keep their own tables, so adding a command means touching several plac
   `system_container.connect(paths)` and pass every path through `tools.path()`. Paths must be
   under a mount of `boxmunge-system` (`projects/`, the backup key, `config/rclone/`), not `/tmp`;
   anything else raises before the tool runs.
+- **A snapshot's bytes come only from `snapshot_trust.open_verified`.** It opens the snapshot
+  once (no link followed), checks its `.sig` sidecar against the trusted keys and the file's
+  size and sha256, and yields the descriptor it hashed; `backup.decrypted_snapshot` takes only
+  that, so age decrypts exactly the bytes that were verified. A new consumer of a snapshot
+  (restore-like or not) goes through it, with no flag of its own: overrides are one run's
+  `--allow-unsigned` and `--trust-key` (`TrustOptions`), never stored, and an API parameter for
+  them carries `x-tier: govern`.
 
 - **Clean text that is not boxmunge's own** with `safe_text` before it is shown. Output of a
   container, hook or script, a TLS client's server name, a remote answer and a file the deploy user
@@ -341,6 +350,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 |---|---|
 | `backup.py` | `publish_new` |
 | `backup_sign_entry.py` | `_open_temp` (the encrypted temp the signer hashes, beneath the descriptor of `projects/<p>/backups/` reached without following a link; regular, one link, the platform owner's, within `backup_signing.max_size`) |
+| `snapshot_trust.py` | `_resolve` (a snapshot named in `projects/<p>/backups/`, beneath that directory's descriptor reached without following a link; hashed in full through the held descriptor, which age then reads), `_read_sidecar` (its `.sig` beside it, the same way; read to `backup_signing.MAX_SIDECAR` + 1 bytes, refused past 4 KiB) |
 | `backup_signing_key.py` | `load_private_key`, `_new_key` (the signing key, beneath the checked descriptor of root's 0700 `config/signing/`; 4 KiB), `read_record` (`config/backup-signing.pub`, refused unless root's and not group- or other-writable; 64 KiB) |
 | `bind_sources.py` | `_hash_file`, `_open_in_project` |
 | `caddy.py` | `read_override` |

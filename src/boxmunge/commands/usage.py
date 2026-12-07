@@ -305,15 +305,27 @@ neither (install.sh, as root). Both present and matching: nothing to do.
 Anything else is refused, naming both files and the fix.""",
     "restore": """\
 Usage: boxmunge restore <project> [snapshot] [--yes] [--no-safety-snapshot]
+                        [--allow-unsigned] [--trust-key <key>]
 
-Restore from a backup snapshot (latest if none given). The snapshot is
-verified before production stops, and the current data is saved as a
-pre-restore safety snapshot first unless --no-safety-snapshot is given.
+Restore from a backup snapshot (the newest this box signed if none given).
+Before anything stops, the snapshot's signature, project, name, size and
+contents are checked, then it is decrypted and checked to unpack, and the
+current data is saved as a pre-restore safety snapshot unless
+--no-safety-snapshot is given. A snapshot that fails the check is refused
+(exit 3), naming why and what to do. For this run only:
+  --allow-unsigned    accept the named snapshot though it has no .sig file
+                      (one taken elsewhere, or a copy fetched back from
+                      before backups were signed)
+  --trust-key <key>   trust another box's signing key, as 'backup-key show'
+                      prints it there. To trust it for good, root adds it to
+                      backup_signing.trusted in boxmunge.yml.
 Does not support --dry-run.""",
     "test-restore": """\
-Usage: boxmunge test-restore <project>
+Usage: boxmunge test-restore <project> [snapshot] [--allow-unsigned] [--trust-key <key>]
 
-Verify the latest backup decrypts. Does not restore anything.""",
+Check a snapshot (the newest this box signed if none given) as restore does,
+and that it decrypts. Restores nothing. Exit 3 when it is refused; the
+flags are restore's, for this run only.""",
     "caddy-status": """\
 Usage: boxmunge caddy-status [--json]
 

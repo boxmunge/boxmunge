@@ -4,6 +4,7 @@ import os
 import stat
 import subprocess
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 from unittest.mock import patch, MagicMock
@@ -121,8 +122,8 @@ class TestNoHostFallback:
         snap.write_bytes(b"x")
         with patch("subprocess.run") as host_run:
             with pytest.raises(BackupError, match="never fall back to host tools"), \
-                    tempfile.TemporaryFile() as out:
-                decrypt_file(snap, out.fileno(), paths)
+                    tempfile.TemporaryFile() as out, open(snap, "rb") as inp:
+                decrypt_file(inp.fileno(), out.fileno(), paths)
         host_run.assert_not_called()
 
 
@@ -182,8 +183,8 @@ class TestDecryptFile:
         input_file = bdir / "myapp-1.tar.gz.age"
         input_file.write_bytes(b"encrypted data")
 
-        with tempfile.TemporaryFile() as out:
-            decrypt_file(input_file, out.fileno(), paths)
+        with tempfile.TemporaryFile() as out, open(input_file, "rb") as inp:
+            decrypt_file(inp.fileno(), out.fileno(), paths)
             out.seek(0)
             assert out.read() == b"plaintext snapshot"
 
@@ -192,7 +193,9 @@ class TestDecryptFile:
 
 
 class TestDecryptedSnapshot:
-    """The plaintext is an unnamed file outside every project (P2-1)."""
+    """The plaintext is an unnamed file outside every project (P2-1). age
+    reads the verified snapshot's descriptor (snapshot_trust.open_verified)
+    from its start, never a name."""
 
     @pytest.fixture
     def snap(self, paths, system_container):
@@ -202,15 +205,27 @@ class TestDecryptedSnapshot:
         snap.write_bytes(b"x")
         return snap
 
-    def test_yields_the_plaintext_and_leaves_no_name(self, paths, snap) -> None:
-        with decrypted_snapshot(snap, paths) as fd:
+    @pytest.fixture
+    def verified(self, snap):
+        with open(snap, "rb") as f:
+            f.read()   # wherever the hash left it, age starts at 0
+            yield SimpleNamespace(fd=f.fileno())
+
+    def test_yields_the_plaintext_and_leaves_no_name(self, paths, snap, verified,
+                                                     system_container) -> None:
+        def age(cmd, stdin=None, stdout=None):
+            assert read_fd(stdin) == b"x"   # the whole file, from its start
+            os.write(stdout, b"plaintext snapshot")
+            return subprocess.CompletedProcess(cmd, 0)
+        system_container.handler = age
+        with decrypted_snapshot(verified, paths) as fd:
             assert os.read(fd, 100) == b"plaintext snapshot"
             assert list(paths.restore_scratch.iterdir()) == []
             assert stat.S_IMODE(paths.restore_scratch.stat().st_mode) == 0o700
         assert sorted(f.name for f in snap.parent.iterdir()) == [snap.name]
 
     def test_a_swap_in_backups_during_decrypt_touches_nothing_outside(
-            self, paths, snap, system_container) -> None:
+            self, paths, snap, verified, system_container) -> None:
         """A container that could write backups/ plants links and a dir
         named like the old temp dir while age runs: the plaintext never
         goes near them, and nothing they point at changes."""
@@ -227,7 +242,7 @@ class TestDecryptedSnapshot:
             return subprocess.CompletedProcess(cmd, 0)
         system_container.handler = age_while_swapping
 
-        with decrypted_snapshot(snap, paths) as fd:
+        with decrypted_snapshot(verified, paths) as fd:
             assert os.read(fd, 100) == b"plaintext snapshot"
         assert victim.read_bytes() == b"VICTIM=1\n"
         assert sorted(f.name for f in victim_dir.iterdir()) == ["secrets.env"]
@@ -285,10 +300,5 @@ class TestSwappedNames:
         assert not out.exists()
         assert [f for f in bdir.iterdir() if f.name.startswith(".encrypt-")] == []
 
-    def test_snapshot_swapped_for_a_link_is_refused(self, paths, bdir, victim,
-                                                    system_container) -> None:
-        snap = bdir / "myapp-1.tar.gz.age"
-        snap.symlink_to(victim)
-        with pytest.raises(BackupError, match="link"), tempfile.TemporaryFile() as out:
-            decrypt_file(snap, out.fileno(), paths)
-        assert system_container.calls == []
+    # A snapshot swapped for a link is refused by snapshot_trust before age
+    # runs: tests/test_snapshot_trust.py.

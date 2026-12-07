@@ -36,6 +36,7 @@ from boxmunge.commands.backup_sync_cmd import run_backup_sync
 from boxmunge.commands.restore import run_restore
 from boxmunge.commands.test_restore_cmd import run_test_restore
 from boxmunge.paths import BoxPaths
+from tests.snapshot_signing_helpers import sign_unsigned
 from tests.deploy_helpers import mark_deployed
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("system_container")]
@@ -177,6 +178,7 @@ class TestRoundTrip:
         assert run_backup(name, int_paths) == 0
         [snapshot] = list_snapshots(int_paths, name)
         assert snapshot.name.endswith("-manual.tar.gz.age")
+        sign_unsigned(int_paths, name)
 
         assert run_test_restore(name, int_paths) == 0
 
@@ -216,8 +218,9 @@ class TestV0916Regression:
         snapshot = self._snapshot(int_paths)
         # age now reads and writes descriptors (FILES-01): a /tmp output
         # never reaches the container, and the plaintext is right.
-        with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryFile() as out:
-            decrypt_file(snapshot, out.fileno(), int_paths)
+        with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryFile() as out, \
+                open(snapshot, "rb") as snap:
+            decrypt_file(snap.fileno(), out.fileno(), int_paths)
             out.seek(0)
             assert out.read() == b"snapshot payload"
             assert tripwire[-1] == ["age", "--decrypt", "-i", "/config/backup.key"]
@@ -234,6 +237,7 @@ class TestV0916Regression:
         snapshot = self._snapshot(int_paths)
         project = snapshot.parent.parent.name
         snapshot.rename(snapshot.with_name(f"{project}-2026-01-01T000000-manual.tar.gz.age"))
+        sign_unsigned(int_paths, project)   # past the signature check, to the container
         monkeypatch.setattr(sc, "CONTAINER_NAME", f"absent-{uuid.uuid4().hex[:8]}")
         assert run_test_restore(project, int_paths) == 1
         assert "does not exist" in capsys.readouterr().out

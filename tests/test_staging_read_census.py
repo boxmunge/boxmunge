@@ -8,6 +8,7 @@ slot path in a production docker argument or working directory is a
 violation."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import subprocess
 import tarfile
 from dataclasses import dataclass, field
@@ -79,11 +80,16 @@ def _restore(box, seen):
     from boxmunge.commands.restore import restore_locked
     paths = box.paths
     paths.project_backups("myapp").mkdir(parents=True, exist_ok=True)
-    (paths.project_backups("myapp") / "myapp-x.tar.gz.age").write_text("s")
+    snapshot = "myapp-2026-03-29T020000.tar.gz.age"
+    (paths.project_backups("myapp") / snapshot).write_text("s")
     # The decrypt runs in the boxmunge-system container (not in the census);
-    # the restore's inputs are what production's manifest names.
-    with patch("boxmunge.commands.restore._run_restore_inner", return_value=0) as inner:
-        assert restore_locked("myapp", paths, snapshot="myapp-x.tar.gz.age") == 0
+    # the restore's inputs are what production's manifest names. The
+    # snapshot's signature check (ssh-keygen) is a process the census does
+    # not run; it reads only backups/ (tests/test_snapshot_trust.py).
+    with patch("boxmunge.commands.restore._run_restore_inner", return_value=0) as inner, \
+            patch("boxmunge.commands.restore.open_verified",
+                  lambda *a, **k: nullcontext(snapshot)):
+        assert restore_locked("myapp", paths, snapshot=snapshot) == 0
     assert "POISON" not in str(inner.call_args)
 
 

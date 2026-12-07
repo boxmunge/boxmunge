@@ -67,7 +67,7 @@ Project operations:
   backup-sync [project]   Copy encrypted backups to off-box remote (never deletes)
   backup-key show         The backup signing key, its fingerprint and box ID
   restore <project>       Restore from a backup snapshot
-  test-restore <project>  Verify latest backup decrypts (no restore run)
+  test-restore <project>  Verify a backup's signature and that it decrypts
   caddy-status            Caddy's sites and each host's certificate (--json)
   domains [project]       Every domain served, its project, production or staging
   domain <name>           Which project serves a domain
