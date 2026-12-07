@@ -4,8 +4,9 @@ a size or count cap (a hold never lifts one, so the oldest lines still go
 when the cap is reached).
 
 Measured: boxmunge.log's archives (90 by count, log_rotation) and auditd's
-rotated logs (num_logs, auditd.conf). The journal (journald's size caps) and
-CrowdSec (max_items, its own size rotation) are not measured here and say so.
+rotated logs (num_logs, auditd.conf). The journal (journald's size caps),
+CrowdSec (max_items, its own size rotation) and the json-file logs (dockerd's
+size rotation) are not measured here and say so.
 fail2ban's logrotate and CrowdSec's own log backups still delete by age
 (model.PARTLY): said as a warning.
 """
@@ -27,6 +28,9 @@ NEAR = 0.8          # a cap 80% used is near
 _NOT_MEASURED = {
     "journal": "journald's size caps (10% of the file system, at most 4 GiB, by default)",
     "crowdsec": "CrowdSec's max_items count cap and its own size rotation of its logs",
+    "containers": "dockerd's size rotation of each container's log (max-size x max-file; "
+                  "5 x 50 MB by default)",
+    "caddy": "dockerd's size rotation of Caddy's log (5 x 50 MB)",
 }
 
 

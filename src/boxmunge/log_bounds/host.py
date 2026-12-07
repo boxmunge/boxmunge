@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The service commands a run issues: systemctl, journalctl, fail2ban-client.
+"""The service commands a run issues: systemctl, journalctl, fail2ban-client,
+and docker (through docker_run, in its fixed environment) for the json-file logs.
 
 Each raises BoundsError naming the command and its error output. Tests hand
 apply.run a fake with the same methods.
@@ -15,6 +16,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from boxmunge.docker_run import DockerError, run as docker_run
 from boxmunge.log_bounds.base import BoundsError, InvalidConfig
 
 TIMEOUT_SECONDS = 120
@@ -88,3 +90,34 @@ class Host:
 
     def fail2ban(self, *args: str) -> str:
         return self.run("fail2ban-client", *args)
+
+    def docker_containers(self) -> list:
+        """Every container (retention.docker_logs.ContainerLog), stopped ones too."""
+        from boxmunge.retention.docker_logs import list_containers
+        try:
+            return list_containers()
+        except (DockerError, OSError, ValueError, KeyError, TypeError) as e:
+            raise BoundsError(f"cannot list the containers: {e}") from e
+
+    def docker_root(self) -> str:
+        """dockerd's data root (DockerRootDir: with userns-remap, its remapped one)."""
+        return _docker(["docker", "info", "--format", "{{.DockerRootDir}}"]).decode().strip()
+
+    def docker_log_lines(self, container_id: str, since: float, until: float) -> int:
+        """How many lines `docker logs` gives for the container between two
+        times (epoch seconds). Raises BoundsError when it fails."""
+        return _docker(["docker", "logs", "--since", f"{since:.6f}", "--until",
+                        f"{until:.6f}", container_id], both=True).count(b"\n")
+
+
+def _docker(argv: list[str], *, both: bool = False) -> bytes:
+    """A docker command's stdout (with `both`, stdout then stderr: `docker
+    logs` writes a container's stderr lines there). Raises BoundsError."""
+    try:
+        done = docker_run(argv, capture=True, check=False, text=False)
+    except DockerError as e:
+        raise BoundsError(f"`{' '.join(argv)}` could not run: {e}") from e
+    if done.returncode != 0:
+        raise BoundsError(f"`{' '.join(argv)}` failed (exit {done.returncode}): "
+                          f"{done.stderr.decode(errors='replace').strip()[-300:]}")
+    return done.stdout + (done.stderr if both else b"")

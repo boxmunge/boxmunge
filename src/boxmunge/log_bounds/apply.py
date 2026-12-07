@@ -39,7 +39,9 @@ from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.host_config_alert import load_for_job
 from boxmunge.lock_file import open_root_lock
 from boxmunge.log import log_error, log_operation
-from boxmunge.log_bounds import auditd, boxmunge_logs, crowdsec_db, files, journald, text_logs
+from boxmunge.log_bounds import (
+    auditd, boxmunge_logs, crowdsec_db, docker_json, files, journald, text_logs,
+)
 from boxmunge.log_bounds.base import BoundsError, Layout
 from boxmunge.holds.api import HoldSet, HoldStateError
 from boxmunge.log_bounds.holding import hold_back, holding
@@ -55,21 +57,26 @@ COMPONENT = "log-retention"
 SETTING = "logging.max_age"
 WHAT = "the log retention record"
 
-# (source, planner(layout, host, horizon, paths, held)), in the order run;
-# `held`: a preservation hold keeps the source (holding.py).
+# (source, planner(layout, host, horizon, paths, held, holds)), in the order run;
+# `held`: a box preservation hold keeps the source (holding.py); `holds`: all
+# open holds, for the sources a project hold can keep in part (docker_json).
 SOURCES = (
-    (journald.SOURCE, lambda layout, host, horizon, paths, held:
+    (journald.SOURCE, lambda layout, host, horizon, paths, held, holds:
         journald.plan(layout, host, horizon, held)),
-    (crowdsec_db.SOURCE, lambda layout, host, horizon, paths, held:
+    (crowdsec_db.SOURCE, lambda layout, host, horizon, paths, held, holds:
         crowdsec_db.plan(layout, host, horizon, held)),
-    ("crowdsec logs", lambda layout, host, horizon, paths, held:
+    ("crowdsec logs", lambda layout, host, horizon, paths, held, holds:
         text_logs.crowdsec(layout, host, horizon)),
-    ("fail2ban log", lambda layout, host, horizon, paths, held:
+    ("fail2ban log", lambda layout, host, horizon, paths, held, holds:
         text_logs.fail2ban(layout, host, horizon)),
-    (auditd.SOURCE, lambda layout, host, horizon, paths, held:
+    (auditd.SOURCE, lambda layout, host, horizon, paths, held, holds:
         auditd.plan(layout, host, horizon, held)),
-    (boxmunge_logs.SOURCE, lambda layout, host, horizon, paths, held:
+    (boxmunge_logs.SOURCE, lambda layout, host, horizon, paths, held, holds:
         boxmunge_logs.plan(paths, horizon)),
+    (docker_json.CADDY_SOURCE, lambda layout, host, horizon, paths, held, holds:
+        docker_json.plan_caddy(layout, host, horizon, paths, holds)),
+    (docker_json.CONTAINERS_SOURCE, lambda layout, host, horizon, paths, held, holds:
+        docker_json.plan_containers(layout, host, horizon, paths, holds)),
 )
 
 
@@ -87,6 +94,7 @@ class SourceResult:
     done: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     removed: int = 0
+    blanked: int = 0          # json-file lines blanked in place
     gone: int = 0             # planned, but moved or removed by something else first
     not_attempted: int = 0    # planned, but the source stopped at a failure first
     new_since_preview: int = 0
@@ -113,6 +121,10 @@ class Outcome:
     @property
     def removed(self) -> int:
         return sum(r.removed for r in self.sources)
+
+    @property
+    def blanked(self) -> int:
+        return sum(r.blanked for r in self.sources)
 
     @property
     def already_gone(self) -> int:
@@ -179,7 +191,7 @@ def plan_all(paths: BoxPaths, layout: Layout, host, horizon: Horizon | None,
     for name, planner in SOURCES:
         ids = holding(holds, name)   # kept on a failure too: a held source's problem is
         try:                         # its hold's (hold_apply reports it)
-            plan = planner(layout, host, horizon, paths, bool(ids))
+            plan = planner(layout, host, horizon, paths, bool(ids), holds)
             hold_back(plan, ids)
             results.append(SourceResult(plan))
         except Exception as e:   # one source's failure never stops the others
@@ -294,6 +306,7 @@ def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
                 result.problems.append(failure(e))
                 continue
             result.done, result.removed, result.gone = ex.done, ex.removed, ex.gone
+            result.blanked = ex.blanked
             result.not_attempted, result.new_since_preview = (ex.not_attempted,
                                                               ex.new_since_preview)
             result.hold_failed = ex.hold_failed

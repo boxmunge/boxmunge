@@ -54,7 +54,17 @@ def test_unparseable_first_line_is_reported(tmp_path):
 
 
 def test_local_driver_is_reported_not_guessed(tmp_path):
-    assert docker_logs.oldest_in(ContainerLog("x", "local", "/nowhere")) == (None, "driver local: not read")
+    at, note = docker_logs.oldest_in(ContainerLog("x", "local", "/nowhere"))
+    assert at is None and note.startswith("driver local: not read") and "not bounded" in note
+
+
+def test_a_max_file_1_container_is_named_as_unbounded(tmp_path):
+    c = _container(tmp_path, "a", {"": _line("2026-12-06")})
+    c = ContainerLog(c.name, c.driver, c.log_path, "a" * 64, None,
+                     {"max-size": "10m", "max-file": "1"})
+    (tmp_path / "daemon.json").write_text("{}")
+    rows = docker_logs.collect(BoxPaths(root=tmp_path), None, [c], tmp_path / "daemon.json")
+    assert any("max-file 1: its age is not bounded" in n for n in rows[1].notes)
 
 
 def test_bounds_from_config_files(tmp_path):

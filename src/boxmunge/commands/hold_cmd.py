@@ -70,8 +70,9 @@ def _start(paths: BoxPaths, parsed: Args) -> int:
     print(f"Hold {hold.id} started ({hold.scope}): keeps {', '.join(hold.sources)}.")
     enforced = tuple(s for s in sources if s not in NOT_ENFORCED_YET)
     if enforced:
-        print(f"While it is open, the log retention run neither removes nor rotates "
-              f"{', '.join(enforced)} files to prune them (--purge-now included), and "
+        print(f"While it is open, the log retention run neither removes, rotates nor blanks "
+              f"{', '.join(enforced)} files to prune them (--purge-now included; a project "
+              f"hold keeps that project's containers and its domains' Caddy lines), and "
               f"boxmunge's settings for journald and CrowdSec, where held and applied "
               f"without an error below, stop deleting by age. Size and count caps, and the "
               f"limits named below, still apply, so the oldest lines can still go:")

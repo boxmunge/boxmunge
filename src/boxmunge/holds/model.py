@@ -11,8 +11,8 @@ Sources:
     fail2ban    fail2ban's log file                       (in part: PARTLY)
     audit       auditd's logs
     boxlogs     boxmunge.log's daily archives
-    containers  the containers' json-file logs   (no pruner yet)
-    caddy       Caddy's access and runtime log    (no pruner yet)
+    containers  the containers' json-file logs   (a project hold: its containers)
+    caddy       Caddy's access and runtime log    (a project hold: its domains' lines)
     offsite     off-site backup snapshots         (no pruner yet)
 
 A project hold covers only the sources that can be split by project
@@ -33,11 +33,9 @@ SOURCES = ("journal", "crowdsec", "fail2ban", "audit", "boxlogs", "containers", 
            "offsite")
 PROJECT_SOURCES = ("containers", "caddy", "offsite")
 # Sources nothing prunes by age yet, so nothing consults a hold on them yet:
-# Caddy's and the containers' logs (the json-file scrubber) and off-site
-# snapshots (off-site expiry) arrive later and will ask api.is_held.
-NOT_ENFORCED_YET = frozenset({"containers", "caddy", "offsite"})
-NOT_ENFORCED_NOTE = ("not enforced yet for containers/caddy/offsite (arrives with the "
-                     "log scrubber and off-site expiry)")
+# off-site snapshots (off-site expiry) arrive later and will ask api.is_held.
+NOT_ENFORCED_YET = frozenset({"offsite"})
+NOT_ENFORCED_NOTE = "not enforced yet for offsite (arrives with off-site expiry)"
 # Sources a hold protects only in part: a service's own rotation still
 # deletes by age (it is not boxmunge's, and is not changed for a hold).
 PARTLY = {

@@ -4,21 +4,24 @@
 Docker keeps `<id>-json.log` and rotated `<id>-json.log.N[.gz]` in the
 container's directory, found through `docker inspect` (LogPath), so the data
 root and the userns remap need no guessing. The oldest segment is the
-highest N; a segment the scrub has blanked entirely is skipped for the next
-one, while a refused or unreadable one is reported and never stepped over.
+highest N; a segment the scrub (log_bounds.docker_json) has blanked entirely
+is skipped for the next one, while a refused or unreadable one is reported
+and never stepped over. Containers whose logs the scrub cannot bound (another
+driver, max-file 1) are named.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from boxmunge.docker import COMPOSE_PROJECT_LABEL
 from boxmunge.docker_run import DockerError, run as docker_run
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.paths import BoxPaths
@@ -35,6 +38,19 @@ class ContainerLog:
     name: str
     driver: str
     log_path: str   # "" for a driver with no file
+    id: str = ""
+    project: str | None = None      # its com.docker.compose.project label
+    options: dict[str, str] = field(default_factory=dict)   # its log options (strings)
+
+
+def _container(d: dict[str, Any]) -> ContainerLog:
+    log = d["HostConfig"]["LogConfig"]
+    labels = (d.get("Config") or {}).get("Labels") or {}
+    project = labels.get(COMPOSE_PROJECT_LABEL)
+    options = log.get("Config") or {}
+    return ContainerLog(str(d["Name"]).lstrip("/"), log["Type"], d.get("LogPath") or "",
+                        str(d.get("Id") or ""), project if isinstance(project, str) else None,
+                        {str(k): str(v) for k, v in options.items()})
 
 
 def list_containers() -> list[ContainerLog]:
@@ -51,9 +67,7 @@ def list_containers() -> list[ContainerLog]:
             raise DockerError(f"docker container inspect failed: {done.stderr.strip()[-300:]}")
         return []
     docs: list[dict[str, Any]] = json.loads(done.stdout)
-    return [ContainerLog(str(d["Name"]).lstrip("/"),
-                         d["HostConfig"]["LogConfig"]["Type"], d.get("LogPath") or "")
-            for d in docs]
+    return [_container(d) for d in docs]
 
 
 def _segments(log_path: str) -> tuple[int, list[str]]:
@@ -76,7 +90,7 @@ def _segments(log_path: str) -> tuple[int, list[str]]:
 def oldest_in(log: ContainerLog) -> tuple[datetime | None, str]:
     """(oldest line's time, "") or (None, why there is none or it cannot be read)."""
     if log.driver != "json-file":
-        return None, f"driver {log.driver}: not read"
+        return None, f"driver {log.driver}: not read; its age is not bounded (only json-file logs are scrubbed)"
     if not log.log_path:
         return None, "not started: no log"
     if not log.log_path.startswith("/"):
@@ -149,9 +163,13 @@ def collect(paths: BoxPaths, max_age, containers: list[ContainerLog] | None,
     times = [at for _, at, _ in results if at is not None]
     unread = [(c, note) for c, at, note in results
               if at is None and not note.startswith("no lines")]
+    truncated = [c for c in rest if c.driver == "json-file" and "max-size" in c.options
+                 and c.options.get("max-file", "1") in ("0", "1")]
     rows.append(Row(f"containers ({len(rest)})", OWNER_PROJECT, dbound, max_age,
                     min(times) if times else None,
                     "" if times else "no container with a readable log",
                     partial=f"among the {len(times)} readable ({len(unread)} not read)" if unread else "",
-                    notes=tuple(f"{c.name}: {note}" for c, note in unread)))
+                    notes=tuple(f"{c.name}: {note}" for c, note in unread) + tuple(
+                        f"{c.name}: max-file 1: its age is not bounded (dockerd truncates its "
+                        f"log in place, which retention-apply never blanks)" for c in truncated)))
     return rows

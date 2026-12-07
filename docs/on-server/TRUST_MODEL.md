@@ -312,6 +312,18 @@ other non-regular file without blocking on it, and refusing a file over 64 MiB. 
 link makes the operation fail with an error naming the path, instead of redirecting root to
 another file. Remove the link and re-run.
 
+With `logging.max_age` set, root also writes into dockerd's json-file logs
+(`retention-apply`): it overwrites lines past the limit with spaces of the same length and removes
+rotated segments wholly past it. These files are dockerd's (root's, under the data root), not
+deploy's, and no container can reach them; their content is what containers printed, escaped by
+dockerd into one JSON object per line, so a container cannot forge a line or a time. The run
+finds each log through `docker inspect` and refuses a `LogPath` that is not exactly
+`<DockerRootDir>/containers/<id>/<id>-json.log`; it reaches the directory without following a
+link and opens each segment the same way, refusing a link, a second hard link or a file not
+root's. It never truncates, renames or replaces a segment dockerd may write: each write is in
+place, of bytes it has just read back and compared with the plan, so it can only blank the
+expired lines it planned (OPERATIONS.md, "Caddy's and the containers' logs").
+
 A platform rollback restores exactly the stash its upgrade made, never whichever is newest in
 `stashes/`: the shim records the stash's name, size and sha256 root-only (the size and sha256
 `stash create` prints for the bytes it wrote; an upgrade stops before changing

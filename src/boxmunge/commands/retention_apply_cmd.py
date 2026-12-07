@@ -32,9 +32,10 @@ def _head(outcome: Outcome, acted: bool, preview: bool = False) -> str:
     days = int(outcome.max_age[:-1]) - 1
     if outcome.purge:
         return (f"{mode}{SETTING} {outcome.max_age}, --purge-now: every file holding a line "
-                f"older than {days} day(s) goes, younger lines in it included")
-    return f"{mode}{SETTING} {outcome.max_age}: files whose newest line is older than " \
-           f"{days} day(s) go"
+                f"older than {days} day(s) goes, younger lines in it included (json-file "
+                f"logs excepted: their older lines are blanked one by one, as every day)")
+    return (f"{mode}{SETTING} {outcome.max_age}: files whose newest line is older than "
+            f"{days} day(s) go; in json-file logs, lines that old are blanked in place")
 
 
 def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False,
@@ -144,7 +145,8 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
     print_outcome(outcome)
     try:
         done = {**params, "files_planned": outcome.planned_removals,
-                "removed": outcome.removed, "already_gone": outcome.already_gone,
+                "removed": outcome.removed, "lines_blanked": outcome.blanked,
+                "already_gone": outcome.already_gone,
                 "skipped_new": outcome.new_since_preview, "hold_failed": outcome.hold_failed,
                 "not_attempted": outcome.not_attempted}
         audit.append(audit_record(who, AUDIT_ACTION, "succeeded" if outcome.ok else "failed",

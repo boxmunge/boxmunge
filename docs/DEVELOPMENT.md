@@ -366,6 +366,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `fileutil.py` | `durable_rename`, `_sync_entry` |
 | `log_rotation.py` | `first_entry_day`, `_archive` |
 | `log_bounds/files.py` | `read_head`, `hold`, `match_owner_mode` |
+| `log_bounds/docker_json.py` | `_open` (a container's json-file log segment, `<DockerRootDir>/containers/<id>/<id>-json.log*`, beneath that directory's descriptor reached without following a link; regular, one link, root's; read line by line up to its size when opened, each line at most 1 MiB, a `.gz` segment to 2 GiB decompressed; `retention-apply`. The scrub reopens it read-write in `log_bounds/scrub.py`, the same way) |
 | `bundle.py` | `_open_archive` |
 | `stash.py` | `_open_archive`, `_add` |
 | `commands/log_cmd.py` | `parse_log_file` |
