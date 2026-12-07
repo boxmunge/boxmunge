@@ -16,7 +16,7 @@ import pytest
 
 from boxmunge import backup_signing_key as bk
 from boxmunge.snapshot_trust import (
-    EXIT_REFUSED, SnapshotRefused, TrustOptions, list_statuses, open_verified, preview,
+    EXIT_REFUSED, SnapshotRefused, TrustOptions, list_statuses, open_verified, preview, survey,
 )
 from tests.snapshot_signing_helpers import foreign_key, sign_snapshot, signing_box
 
@@ -187,23 +187,26 @@ def test_no_snapshots_is_a_plain_failure(box) -> None:
     assert (e.reason, e.exit_code) == ("no-snapshots", 1)
 
 
-def test_a_pick_whose_contents_do_not_match_is_refused_not_replaced(box) -> None:
+def test_a_snapshot_dated_in_the_future_is_never_the_default(box, capsys) -> None:
+    """A trusted key's (or an adopted planted name's) time ahead of the
+    clock would otherwise be the pick for good."""
     _snap(box, OLD, b"old", created="2026-11-01T02:00:05Z")
-    _snap(box, NEW, b"new")
-    (box.project_backups(P) / NEW).write_bytes(b"NEW")   # same size, altered
-    assert _refused(box, None).reason == "digest-mismatch"
+    future = f"{P}-2099-01-01T000000-0f0f0f0f-manual.tar.gz.age"
+    _snap(box, future, b"future", created="2099-01-01T00:00:00Z")
+    assert preview(box, P, None, TrustOptions()).name == OLD
+    assert f"Passed over {future}: dated in the future (2099-01-01T00:00:00Z)" in (
+        capsys.readouterr().err)
+    assert preview(box, P, future, TrustOptions()).name == future   # by name it is used
+    assert list_statuses(box, P, [OLD, future]) == {OLD: "signed", future: "future"}
+
+
+def test_a_signed_time_that_is_no_real_date_is_refused_not_a_crash(box) -> None:
+    _snap(box, created="2026-13-45T99:99:99Z")
+    assert _refused(box).reason == "bad-time"
+    assert list_statuses(box, P, [NEW]) == {NEW: "invalid"}
 
 
 # -- always refused --------------------------------------------------------------
-
-def test_altered_contents_are_refused_before_anything_reads_them(box) -> None:
-    _snap(box)
-    (box.project_backups(P) / NEW).write_bytes(b"CIPHERTEXT")
-    assert preview(box, P, NEW, TrustOptions()).status == "signed"   # no hash before the lock
-    e = _refused(box)
-    assert (e.reason, e.exit_code) == ("digest-mismatch", EXIT_REFUSED)
-    assert "No flag overrides this" in e.fix
-
 
 @pytest.mark.parametrize("data", [b"cipher", b"ciphertext and more"])
 def test_a_truncated_or_extended_snapshot_is_refused(box, data) -> None:
@@ -329,3 +332,30 @@ def test_list_statuses(box, tmp_path) -> None:
     _snap(box, names["invalid"], scope="project:other")
     assert list_statuses(box, P, list(names.values())) == {v: k for k, v in names.items()}
     assert list_statuses(box, P, []) == {}
+
+
+def test_a_listing_honours_the_runs_trust_key(box, tmp_path) -> None:
+    key_path, pub = foreign_key(tmp_path / "old-box")
+    _snap(box, key_path=key_path, box=OTHER_BOX)
+    assert list_statuses(box, P, [NEW]) == {NEW: "untrusted"}
+    assert list_statuses(box, P, [NEW], TrustOptions(trust_key=pub.text)) == {NEW: "signed"}
+
+
+def test_without_a_signing_record_a_listing_says_unknown_per_row(box) -> None:
+    _snap(box)
+    _unsigned(box, OLD)
+    box.backup_signing_record.unlink()
+    assert list_statuses(box, P, [NEW, OLD]) == {NEW: "unknown", OLD: "unsigned"}
+
+
+def test_a_listing_and_the_pick_check_each_signature_once(box, monkeypatch) -> None:
+    from boxmunge import ssh_signing
+    _snap(box, OLD, b"old", created="2026-11-01T02:00:05Z")
+    _snap(box, NEW, b"new")
+    calls: list[int] = []
+    real = ssh_signing.verify
+    monkeypatch.setattr(ssh_signing, "verify", lambda *a: calls.append(1) or real(*a))
+    shown: list[dict] = []
+    claim = survey(box, P, [NEW, OLD], TrustOptions(), shown.append)
+    assert claim.name == NEW and shown == [{NEW: "signed", OLD: "signed"}]
+    assert len(calls) == 2

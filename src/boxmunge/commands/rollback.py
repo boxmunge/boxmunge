@@ -4,7 +4,9 @@ A bundle project puts back the release the last deploy replaced (kept in
 ``.releases/previous/``) together with the data snapshot taken just before
 that deploy. A git project checks out the commit the last deploy (or an
 open install) replaced and restores that snapshot (commands/rollback_git).
-Both run in a `rollback` install transaction, on the image digests the
+The snapshot's signature is checked (snapshot_trust.preview) before
+anything is installed: a snapshot restore would refuse never leaves a
+rollback half done. Both run in a `rollback` install transaction, on the image digests the
 target ran (recorded in the deploy history at its switch), never what a
 tag names now; a target recorded before digests were resolves them from
 the local image store, and says so. Whenever either half is
@@ -58,6 +60,7 @@ from boxmunge.release_keep import ensure_kept_pairing
 from boxmunge.redeploy_hint import deploy_known_good
 from boxmunge.release_target import DeployRefused
 from boxmunge.run_as import RunAsError
+from boxmunge.snapshot_trust import SnapshotRefused, TrustOptions, preview
 from boxmunge.release_txn import (
     InstallTxn, advance, close_txn, load_txn, open_txn, rewind_install, stale_reason,
     start_refusal, supersede_txn,
@@ -85,6 +88,8 @@ class RollbackTarget:
     # When/what replaced it, for the plan. Not compared: repairing an open
     # install's pairing rewrites it under the lock (ensure_kept_pairing).
     note: str = field(default="", compare=False)
+    # What the snapshot's signature says (snapshot_trust), for the plan.
+    signature: tuple[str, ...] = field(default=(), compare=False)
 
 
 def _backup_type(manifest_path: Path) -> str:
@@ -96,10 +101,13 @@ def _backup_type(manifest_path: Path) -> str:
 
 
 def required_snapshot(snapshot: str, backup_type: str, paths: BoxPaths,
-                       project_name: str) -> str:
-    """The data snapshot to restore ("" for a project with no data)."""
+                       project_name: str, *, check: bool = True) -> tuple[str, tuple[str, ...]]:
+    """The data snapshot to restore ("" for a project with no data) and
+    what its signature says. Its signature is checked as restore checks it
+    (no override: rollback passes none) unless `check` is False, for a
+    rollback that already restored it."""
     if backup_type == "none":
-        return ""
+        return "", ()
     if not snapshot:
         raise RollbackUnavailable(
             "no pre-deploy data snapshot was taken when that release was "
@@ -112,7 +120,21 @@ def required_snapshot(snapshot: str, backup_type: str, paths: BoxPaths,
         raise RollbackUnavailable(
             f"the pre-deploy data snapshot {snapshot} is no longer in backups/"
         )
-    return snapshot
+    if not check:
+        return snapshot, ()
+    try:
+        claim = preview(paths, project_name, snapshot, TrustOptions())
+    except SnapshotRefused as e:
+        raise RollbackUnavailable(
+            f"its data snapshot would be refused: {e.cause}. Nothing was changed. A "
+            f"rollback takes no override; {e.fix[0].lower()}{e.fix[1:]}") from None
+    return snapshot, tuple(claim.describe())
+
+
+def restored_already(txn: InstallTxn | None) -> bool:
+    """An open rollback that has restored its snapshot: finishing it does
+    not read the snapshot again."""
+    return txn is not None and txn.source == "rollback" and txn.reached("data_restored")
 
 
 def recorded_digests(paths: BoxPaths, project_name: str, ref: str) -> ReleaseDigests | None:
@@ -172,10 +194,11 @@ def find_rollback_target(paths: BoxPaths, project_name: str,
     if (txn is not None and txn.source != "rollback" and txn.replaced_ref is not None
             and not txn.abandoning and txn.reached("previous_kept")):
         paired = txn.snapshot
-    snapshot = required_snapshot(
-        paired, _backup_type(previous.tree / "manifest.yml"), paths, project_name)
+    snapshot, signature = required_snapshot(
+        paired, _backup_type(previous.tree / "manifest.yml"), paths, project_name,
+        check=not restored_already(txn))
     return RollbackTarget(
-        ref=previous.ref, snapshot=snapshot, tree=previous.tree,
+        ref=previous.ref, snapshot=snapshot, tree=previous.tree, signature=signature,
         digests=recorded_digests(paths, project_name, previous.ref),
         note=f"replaced {previous.replaced_at} by {previous.replaced_by}",
     )
@@ -202,6 +225,8 @@ def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
     print(f"  Code: {target.ref}" + (f" ({target.note})" if target.note else ""))
     if target.snapshot:
         print(f"  Data: restore snapshot {target.snapshot}")
+        for text in target.signature:
+            print(f"        {text}")
     else:
         print("  Data: nothing to restore (backup.type: none)")
     if target.digests is not None:

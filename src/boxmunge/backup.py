@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from boxmunge.fs_tree import beneath, link_nofollow, mkstemp_beneath
 from boxmunge.fileutil import fsync_dir
+from boxmunge.hashed_pipe import Fed, hashed_pipe
 from boxmunge.fs_nofollow import (
     NotPlainFileError, chmod_nofollow, mkdir_p_deploy, open_regular_nofollow, unlink_nofollow,
 )
@@ -364,10 +365,11 @@ def _check_still_named(fd: int, path: Path) -> None:
                           f"what before the next backup.")
 
 
-def decrypt_file(snapshot_fd: int, out_fd: int, paths: BoxPaths) -> None:
+def decrypt_file(snapshot_fd: int, out_fd: int, paths: BoxPaths) -> Fed:
     """Decrypt an age-encrypted snapshot read from ``snapshot_fd`` (from its
     current offset) with the identity at ``paths.backup_key`` into
-    ``out_fd``, both descriptors the caller opened.
+    ``out_fd``, both descriptors the caller opened. Returns the sha256 and
+    size of exactly what age was fed (hashed_pipe): the caller judges them.
 
     No name is opened in the container, and the plaintext lands nowhere a
     container could reach by name.
@@ -376,9 +378,10 @@ def decrypt_file(snapshot_fd: int, out_fd: int, paths: BoxPaths) -> None:
     if not key_path.exists():
         raise FileNotFoundError(f"Backup encryption key not found: {key_path}")
 
-    with _system_tools(paths) as tools:
+    with _system_tools(paths) as tools, hashed_pipe(snapshot_fd) as (feed, fed):
         tools.pipe(["age", "--decrypt", "-i", tools.path(key_path)],
-                   stdin=snapshot_fd, stdout=out_fd, timeout=BACKUP_CMD_TIMEOUT)
+                   stdin=feed, stdout=out_fd, timeout=BACKUP_CMD_TIMEOUT)
+    return fed
 
 
 @contextmanager
@@ -387,8 +390,10 @@ def decrypted_snapshot(verified: "Verified", paths: BoxPaths) -> Iterator[int]:
     offset 0.
 
     ``verified`` comes from snapshot_trust.open_verified, the one way to a
-    snapshot's bytes: age reads the descriptor whose bytes were hashed and
-    matched against the signed statement, never the name again. The
+    snapshot's bytes: age reads its descriptor through hashed_pipe, never
+    the name again, and the plaintext is yielded only once what age was fed
+    matches the signed sha256 and size (verified.check_fed raises
+    SnapshotRefused otherwise, and the plaintext is discarded). The
     plaintext is an unnamed file in ``paths.restore_scratch``: made with
     mkstemp and unlinked at once, so no name exists for anything to swap or
     for a crash to leave behind, and it sits outside every project, where no
@@ -401,7 +406,7 @@ def decrypted_snapshot(verified: "Verified", paths: BoxPaths) -> Iterator[int]:
     try:
         unlink_nofollow(name)
         os.lseek(verified.fd, 0, os.SEEK_SET)
-        decrypt_file(verified.fd, fd, paths)
+        verified.check_fed(decrypt_file(verified.fd, fd, paths))
         os.lseek(fd, 0, os.SEEK_SET)
         yield fd
     finally:

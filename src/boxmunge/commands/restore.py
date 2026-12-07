@@ -57,7 +57,7 @@ from boxmunge.restore_safety import RestoreError, take_safety_snapshot, verify_p
 from boxmunge.service_exec import ServiceCommandTimeout, run_in_service
 from boxmunge.snapshot_pairings import prune_unpaired
 from boxmunge.snapshot_trust import (
-    SnapshotRefused, TrustOptions, Verified, list_statuses, open_verified, preview,
+    SnapshotRefused, TrustOptions, Verified, open_verified, preview, survey,
 )
 
 if TYPE_CHECKING:
@@ -120,10 +120,11 @@ def _restore_plan(project_name: str, paths: BoxPaths) -> _RestorePlan | None:
 
 
 def _refused(e: SnapshotRefused, paths: BoxPaths, project_name: str) -> int:
-    """A snapshot that may not be used: nothing was decrypted, stopped or written."""
+    """A snapshot that may not be used: this restore stopped, wrote and
+    restored nothing (any plaintext it decrypted is discarded)."""
     print(f"ERROR: {e.cause}.\n  {e.fix}.", file=sys.stderr)
-    print("  Production was not touched.", file=sys.stderr)
-    log_error("restore", f"Snapshot refused before anything was touched: {e.cause}",
+    print("  This restore stopped nothing and restored nothing.", file=sys.stderr)
+    log_error("restore", f"Snapshot refused; nothing was restored: {e.cause}",
               paths, project=project_name)
     return e.exit_code
 
@@ -148,10 +149,13 @@ def run_restore(
         return 1   # before the prompt; restore_locked checks again under the lock
     if _restore_plan(project_name, paths) is None:
         return 1
-    try:   # checked in full (its contents too) under the lock, before it is used
+    try:   # checked again under the lock, its contents as age reads them
         if snapshot is None:
-            _list_snapshots(paths, project_name)
-        claim = preview(paths, project_name, snapshot, trust)
+            found = [path.name for path in list_snapshots(paths, project_name)]
+            claim = survey(paths, project_name, found, trust,
+                           lambda statuses: _show_snapshots(project_name, found, statuses))
+        else:
+            claim = preview(paths, project_name, snapshot, trust)
     except SnapshotRefused as e:
         return _refused(e, paths, project_name)
 
@@ -173,11 +177,9 @@ def run_restore(
         return 1
 
 
-def _list_snapshots(paths: BoxPaths, project_name: str) -> None:
+def _show_snapshots(project_name: str, found: list[str], statuses: dict[str, str]) -> None:
     """The project's snapshots, newest file first, with each one's signature
     status: the names a restore can be given."""
-    found = [path.name for path in list_snapshots(paths, project_name)]
-    statuses = list_statuses(paths, project_name, found)
     print(f"Snapshots of {project_name}:")
     for name in found:
         print(f"  {name}  [{statuses[name]}]")
