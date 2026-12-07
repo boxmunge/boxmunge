@@ -263,3 +263,35 @@ def test_yes_without_purge_is_a_usage_error(monkeypatch) -> None:
     with pytest.raises(SystemExit) as e:
         cmd.cmd_retention_apply(["--yes"])
     assert e.value.code == 2
+
+
+def test_purge_with_nothing_to_remove_asks_and_audits_nothing(paths, layout, host, root,
+                                                             monkeypatch, audit_log,
+                                                             capsys) -> None:
+    set_age(paths, "30d")          # only config writes are planned: no file to purge
+    monkeypatch.setattr("builtins.input", lambda _p: pytest.fail("asked"))
+    assert _purge_cmd(monkeypatch, paths, layout, host, ["--purge-now"]) == 0
+    assert "Nothing to purge" in capsys.readouterr().out and audit_log.read_text() == ""
+
+
+def test_a_purge_that_raises_is_recorded_as_failed(paths, layout, host, root, monkeypatch,
+                                                   audit_log, capsys) -> None:
+    import functools
+    from boxmunge.commands import retention_apply_cmd as cmd
+    _old_box(root, paths)
+    set_age(paths, "30d")
+    monkeypatch.setattr(cmd, "running_as_root", lambda: True)
+    monkeypatch.setattr(cmd, "BoxPaths", lambda: paths)
+    real = functools.partial(bounds.run, layout=layout, host=host, now=NOW)
+
+    def run(p, *, dry_run=False, purge=False):
+        if not dry_run:
+            raise RuntimeError("disk on fire")
+        return real(p, dry_run=dry_run, purge=purge)
+    monkeypatch.setattr(cmd, "run", run)
+    with pytest.raises(SystemExit) as e:
+        cmd.cmd_retention_apply(["--purge-now", "--yes"])
+    assert e.value.code == 1
+    records = _audit(paths)
+    assert [r["outcome"] for r in records] == ["accepted", "failed"]
+    assert records[1]["message"] == "RuntimeError: disk on fire"

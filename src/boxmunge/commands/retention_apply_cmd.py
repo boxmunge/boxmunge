@@ -75,8 +75,10 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
     print_outcome(preview)
     if preview.refused is not None:
         return 1
-    if not preview.planned:
-        print("Nothing to purge.")
+    files = sum(1 for r in preview.sources for a in r.plan.actions if isinstance(a, Remove))
+    if not files:
+        print("Nothing to purge: no file holds a line past the limit. (Any other change "
+              "listed is the daily run's: sudo boxmunge-server retention-apply.)")
         return 0 if preview.ok else 1
     print("\nThe files listed above are deleted whole, with every line in them, and cannot "
           "be brought back.")
@@ -85,14 +87,25 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
     audit = AuditLog(paths.audit_log, create=False)
     who = Principal.operator(SUPERVISOR_VIA).id
     params = {"max_age": preview.max_age, "sudo_user": os.environ.get("SUDO_USER"),
-              "files": sum(1 for r in preview.sources for a in r.plan.actions
-                           if isinstance(a, Remove))}
+              "files": files}
     try:
         audit.append(audit_record(who, AUDIT_ACTION, "accepted", params=params))
     except AuditError as e:
         print(f"ERROR: nothing purged: the audit log could not record it: {e}", file=sys.stderr)
         return 1
-    outcome = run(paths, purge=True)
+    try:
+        outcome = run(paths, purge=True)
+    except BaseException as e:   # the audit log must say it ended, whatever ended it
+        try:
+            audit.append(audit_record(who, AUDIT_ACTION, "failed", params=params,
+                                      message=f"{type(e).__name__}: {e}"))
+        except AuditError as again:
+            print(f"ERROR: its failure was not recorded in the audit log: {again}",
+                  file=sys.stderr)
+        if not isinstance(e, Exception):
+            raise
+        print(f"ERROR: the purge failed: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
     print()
     print_outcome(outcome)
     try:

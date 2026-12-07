@@ -74,13 +74,28 @@ def _operators_keys(rest: str, path) -> None:
         raise BoundsError(f"{path} is not a YAML mapping; boxmunge will not edit it")
     db = doc.get("db_config")
     if isinstance(db, dict) and "flush" in db:
-        raise BoundsError(f"{path} sets its own db_config.flush, which boxmunge did not write; "
-                          f"it is left as it is and logging.max_age does not bound CrowdSec's "
-                          f"database. Remove that flush setting to let boxmunge manage it")
+        raise BoundsError(f"{path} sets its own db_config.flush, which boxmunge did not write, "
+                          f"without a max_age as strict as logging.max_age; it is left as it "
+                          f"is and logging.max_age does not bound CrowdSec's database. Set its "
+                          f"max_age yourself, or remove that flush setting to let boxmunge "
+                          f"manage it")
     if db is not None:
         raise BoundsError(f"{path} has its own db_config block, which boxmunge's would repeat; "
                           f"move those settings into config.yaml, then run "
                           f"`sudo boxmunge-server retention-apply`")
+
+
+def _operators_flush_age(rest: str, path) -> str | None:
+    """The operator's own db_config.flush.max_age in config.yaml.local, if any
+    (a broken file is _operators_keys' to report)."""
+    try:
+        doc = yaml.safe_load(rest) if rest.strip() else None
+    except yaml.YAMLError:
+        return None
+    db = doc.get("db_config") if isinstance(doc, dict) else None
+    flush = db.get("flush") if isinstance(db, dict) else None
+    age = flush.get("max_age") if isinstance(flush, dict) else None
+    return None if age is None else str(age)
 
 
 def desired(current: str | None, horizon: Horizon | None, path) -> str | None:
@@ -143,6 +158,12 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
             out.notes.append(f"CrowdSec already deletes alerts after {packaged} "
                              f"({layout.crowdsec_config}), as strict as {horizon.label()} or "
                              f"stricter: left as it is")
+            wanted_horizon = None
+    if wanted_horizon is not None:
+        own = _operators_flush_age(split(current or "", path), path)
+        if own is not None and duration_seconds(own) <= horizon.days * 86400:
+            out.notes.append(f"{path} sets its own flush max_age {own}, as strict as "
+                             f"{horizon.label()} or stricter: left as it is")
             wanted_horizon = None
     wanted = desired(current, wanted_horizon, path)
     if wanted is not None and current is None and not path.parent.is_dir():

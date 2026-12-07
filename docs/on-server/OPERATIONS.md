@@ -3062,7 +3062,8 @@ log file against `max_age` minus one day (the limit):
   younger lines in it included, for good. It is one-shot (the daily timer and upgrades never
   use it), shows the list, asks `Proceed? [y/N]` (`--yes` answers it, for a run without a
   terminal), and is recorded in the audit log (`logs/audit.jsonl`, action
-  `retention.purge_now`). Run `sudo boxmunge-server retention-apply --purge-now --dry-run`
+  `retention.purge_now`; a purge that fails, however, is recorded as failed). With no file to
+  remove it says "Nothing to purge" and asks and records nothing. Run `sudo boxmunge-server retention-apply --purge-now --dry-run`
   first: it lists each file it would delete with its first and last entry, its size and how
   many days of it are inside the limit and would be lost.
 
@@ -3083,11 +3084,11 @@ just rotated.
 | Source | What changes |
 |---|---|
 | journald (sshd, sudo, Docker, boxmunge's timers) | drop-in `/etc/systemd/journald.conf.d/boxmunge-retention.conf`: `MaxFileSec=1day`, and `MaxRetentionSec=<max_age>` as journald's own backstop; the size caps are unchanged. Each run rotates the journal when an active file is over a day old and removes archived files as above, by their header's first and last entry (a damaged `*.journal~` file is judged by the time in its name). Another drop-in or `journald.conf` setting `MaxRetentionSec` or `MaxFileSec` is reported, never edited: one read after `boxmunge-retention.conf` overrides the bound and is a problem |
-| CrowdSec's database | Debian's `config.yaml` already deletes alerts after 7 days (`db_config.flush`: `max_age: 7d`, `max_items: 5000`), and boxmunge never lengthens that: a `logging.max_age` of 7 days or more changes nothing here (the run notes it). A stricter one is written as `db_config.flush.max_age: <hours>h` in `/etc/crowdsec/config.yaml.local`, and `max_items` stays. CrowdSec deletes, every minute, alerts older than that, with their decisions, events and metas. A manual ban longer than `max_age` goes with its alert. Deleted rows stay in the database file's free pages until reused |
+| CrowdSec's database | Debian's `config.yaml` already deletes alerts after 7 days (`db_config.flush`: `max_age: 7d`, `max_items: 5000`), and boxmunge never lengthens that: a `logging.max_age` of 7 days or more changes nothing here (the run notes it). A stricter one is written as `db_config.flush.max_age: <hours>h` in `/etc/crowdsec/config.yaml.local`, and `max_items` stays. Your own `flush` in `config.yaml.local` is left alone: noted when its `max_age` is as strict or stricter, reported as a problem otherwise. CrowdSec deletes, every minute, alerts older than that, with their decisions, events and metas. A manual ban longer than `max_age` goes with its alert. Deleted rows stay in the database file's free pages until reused |
 | CrowdSec's logs (`crowdsec.log`, `crowdsec_api.log`) | renamed to `<name>.<UTC time>` when the first line is over a day old, then `systemctl reload crowdsec` opens new ones; rotated files (CrowdSec's own `crowdsec-<time>.log.gz` too) are removed as above (newest line: when the file was last written). Logging to `stdout` instead is left to the journal |
 | fail2ban's log | the same, reopened with `fail2ban-client flushlogs`; logrotate's weekly `fail2ban.log.N` files are removed by the same rule. A log target of `SYSTEMD-JOURNAL` is left to the journal. Its ban database already purges after a day |
 | auditd | in `/etc/audit/auditd.conf`, `num_logs` (`max_age` in days plus 2, at most 99) and `max_log_file_action = ROTATE`, each after a comment holding the line it replaced. Debian keeps 5 files of `max_log_file` 8 MB; this can keep up to `num_logs` × `max_log_file` (32 × 8 MB = 256 MB for `30d`, 792 MB at most), which `--dry-run` prints. Lower `max_log_file` yourself if that is too much; auditd rotates (`SIGUSR1`) when its log's first record is over a day old, and `audit.log.N` files are removed as above (newest record: when the file was last written) |
-| `boxmunge.log` archives | daily archives are removed as above, judged by their day. `audit.jsonl` keeps its 12 monthly archives: it records operators' actions, not visitors |
+| `boxmunge.log` archives | daily archives are removed as above, judged by their day. An archive dated in the future, or a name like an archive that is not a regular file (a link), is noted and left alone; remove it by hand if it is not wanted. `audit.jsonl` keeps its 12 monthly archives: it records operators' actions, not visitors |
 
 Each configuration file is written only when it changes, and the service is restarted (journald,
 CrowdSec) or told to re-read it (auditd) only then. If that restart fails, the file is put back

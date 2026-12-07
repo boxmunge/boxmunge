@@ -121,16 +121,26 @@ def _conflicts(layout: Layout, out: SourcePlan) -> None:
 def _journal_dirs(layout: Layout) -> list[tuple[int, Path]]:
     """Each machine (and namespace) directory under the journal roots."""
     found: list[tuple[int, Path]] = []
-    for top in layout.journal_dirs:
-        fd = files.open_dir(top)
-        if fd is None:
-            continue
-        try:
-            for name in files.entries(fd):
-                if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
-                    found.append((files.open_dir(top / name), top / name))
-        finally:
-            os.close(fd)
+    try:
+        for top in layout.journal_dirs:
+            fd = files.open_dir(top)
+            if fd is None:
+                continue
+            try:
+                for name in files.entries(fd):
+                    try:
+                        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue                  # vanished meanwhile
+                    sub = files.open_dir(top / name) if stat.S_ISDIR(st.st_mode) else None
+                    if sub is not None:
+                        found.append((sub, top / name))
+            finally:
+                os.close(fd)
+    except BaseException:
+        for sub, _ in found:
+            os.close(sub)
+        raise
     return found
 
 

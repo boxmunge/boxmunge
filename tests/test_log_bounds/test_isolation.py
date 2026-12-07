@@ -53,13 +53,15 @@ def test_lookalike_archive_names_never_crash_the_run(paths, layout, host, root, 
     assert (paths.logs / name).exists() and not (paths.logs / "boxmunge.log.2026-01-01").exists()
 
 
-def test_a_link_named_like_an_archive_is_left_and_reported(paths, layout, host, root,
-                                                          tmp_path) -> None:
+def test_a_link_named_like_an_archive_is_left_and_noted(paths, layout, host, root,
+                                                       tmp_path) -> None:
+    """deploy can plant it: never followed nor removed, and no daily failure."""
     target = tmp_path / "precious"
     target.write_text("keep\n")
     os.symlink(target, paths.logs / "boxmunge.log.2026-01-02")
     outcome = _run(paths, layout, host)
-    assert any("not a regular file" in p for p in outcome.problems)
+    assert outcome.ok
+    assert any("not a regular file" in n for r in outcome.sources for n in r.plan.notes)
     assert (paths.logs / "boxmunge.log.2026-01-02").is_symlink() and target.exists()
 
 
@@ -127,3 +129,48 @@ def test_upgrade_apply_survives_any_retention_failure(paths, fake_timers, capsys
     assert fake_timers.events[-1] == "timers restarted"
     err = capsys.readouterr().err
     assert "applying the log retention bounds failed (ValueError" in err
+
+
+def test_a_future_dated_archive_is_noted(paths, layout, host, root, capsys) -> None:
+    from boxmunge.commands.retention_apply_cmd import print_outcome
+    (paths.logs / "boxmunge.log.9999-12-31").write_text("{}\n")
+    outcome = _run(paths, layout, host)
+    assert outcome.ok and (paths.logs / "boxmunge.log.9999-12-31").exists()
+    print_outcome(outcome)
+    assert "boxmunge.log.9999-12-31 is dated in the future" in capsys.readouterr().out
+
+
+def test_a_vanishing_journal_dir_entry_spares_the_rest(paths, layout, host, root,
+                                                       monkeypatch) -> None:
+    top = root / "var/log/journal"
+    (top / "gone").mkdir()
+    real = os.stat
+
+    def stat(name, *a, **kw):
+        if name == "gone":
+            raise FileNotFoundError(name)
+        return real(name, *a, **kw)
+    monkeypatch.setattr(os, "stat", stat)
+    outcome = _run(paths, layout, host)
+    assert not [p for p in outcome.problems if p.startswith("journal")]
+
+
+def test_journal_dir_fds_are_closed_when_one_cannot_be_opened(layout, root,
+                                                              monkeypatch) -> None:
+    from boxmunge.log_bounds import files
+    from boxmunge.log_bounds.base import BoundsError
+    (root / "var/log/journal/second").mkdir()
+    real_open, opened = files.open_dir, []
+
+    def open_dir(path):
+        if path.name == "second":
+            raise BoundsError("cannot open (test)")
+        fd = real_open(path)
+        opened.append(fd)
+        return fd
+    monkeypatch.setattr(files, "open_dir", open_dir)
+    with pytest.raises(BoundsError):
+        journald._journal_dirs(layout)
+    for fd in opened:
+        with pytest.raises(OSError):
+            os.fstat(fd)

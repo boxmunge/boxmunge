@@ -56,7 +56,13 @@ def plan(paths: BoxPaths, horizon: Horizon | None) -> SourcePlan:
         except FileNotFoundError:
             continue
         if not stat.S_ISREG(st.st_mode):
-            out.problems.append(f"{paths.logs / name} is not a regular file; left in place")
+            # logs/ is deploy-writable: never followed nor removed, and not a daily failure.
+            out.notes.append(f"{paths.logs / name} is not a regular file (a link?); "
+                             f"left in place")
+            continue
+        if day_starts(day) > horizon.now.timestamp():
+            out.notes.append(f"{paths.logs / name} is dated in the future: no age bound "
+                             f"removes it; remove it by hand if it is not wanted")
             continue
         out.judge(horizon, paths.logs, name, st, day_starts(day), day_ends(day),
                   rotated_from=rotated_from)

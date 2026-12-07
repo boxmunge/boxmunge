@@ -301,3 +301,14 @@ def test_other_journald_settings_are_reported_never_edited(paths, layout, host, 
     assert any("00-early.conf sets MaxFileSec" in n for n in notes)
     assert not any("journald.conf sets" in n for n in notes)   # commented out
     assert (d / "zz-late.conf").read_text() == "[Journal]\nMaxRetentionSec=1year\n"
+
+
+def test_an_operators_stricter_flush_in_the_local_is_a_note(paths, layout, host, root) -> None:
+    mine = "db_config:\n  flush:\n    max_age: 72h\n"
+    (root / LOCAL).write_text(mine)
+    outcome = _run(paths, layout, host, "30d")
+    assert outcome.ok, outcome.problems
+    assert (root / LOCAL).read_text() == mine
+    notes = [n for r in outcome.sources for n in r.plan.notes]
+    assert any("sets its own flush max_age 72h" in n for n in notes)
+    assert not _run(paths, layout, host, "2d").ok      # looser than 2d: still reported
