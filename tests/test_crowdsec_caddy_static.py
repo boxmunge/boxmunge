@@ -68,8 +68,9 @@ def test_limits_drop_in_bounds_crowdsec_and_restarts_it() -> None:
     assert service["MemoryMax"] == "${max}M"
     assert service["TasksMax"] == "256"
     assert service["Restart"] == "on-failure"
-    assert service["RestartSec"] == "5min"
-    assert unit["Unit"]["StartLimitIntervalSec"] == "1h" and unit["Unit"]["StartLimitBurst"] == "6"
+    assert (service["RestartSec"], service["RestartSteps"], service["RestartMaxDelaySec"]) \
+        == ("10s", "10", "1h")
+    assert unit["Unit"]["StartLimitIntervalSec"] == "0"   # never gives up restarting
     assert service["Environment"] == "GOMEMLIMIT=$((max * 80 / 100))MiB"
 
 

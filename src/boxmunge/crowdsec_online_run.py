@@ -12,13 +12,19 @@ boxmunge relies on whose file is missing from /etc/crowdsec/collections/
 online_api_credentials.yaml is still bootstrap/crowdsec.sh's placeholder,
 the first setup the installer used to do (hub index, all three collections
 reinstalled from it, then the central API registration). Steps an earlier
-run left pending are added. Exit 0 when nothing is left to do, DEGRADED when
-something is (this run's failure or an earlier one's wait; the notice says
-which), 1 when the record cannot be trusted, in which case nothing was run.
+run left pending are added; the registration only while the placeholder is
+still there, checked again right before `cscli capi register`, so credentials
+or an opt-out written since are never overwritten. One run at a time
+(upgrade-root/crowdsec-online.lock). Exit 0 when nothing is left to do,
+DEGRADED when something is (this run's failure, an earlier one's wait or
+another run holding the lock; the notice says which), 1 when the record
+cannot be trusted or written, in which case the next run may not know to wait.
 """
 from __future__ import annotations
 
+import fcntl
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -27,6 +33,7 @@ from pathlib import Path
 
 from boxmunge import crowdsec_online as online
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.lock_file import open_root_lock
 from boxmunge.paths import DEFAULT_ROOT, BoxPaths
 from boxmunge.root_record import RecordError
 
@@ -51,7 +58,8 @@ def capi_deferred(etc: Path = CROWDSEC_ETC) -> bool:
         text = read_text_nofollow_or_none(etc / CAPI_FILE, limit=4096)
     except (OSError, UnicodeDecodeError):
         return False
-    return text == CAPI_DEFERRED
+    # Line endings aside (an editor's CRLF), byte for byte.
+    return text is not None and text.replace("\r\n", "\n") == CAPI_DEFERRED
 
 
 def _collection_present(etc: Path, name: str) -> bool:
@@ -95,9 +103,15 @@ def cscli(args: list[str]) -> tuple[int, str]:
     return done.returncode, (done.stdout + done.stderr).strip()
 
 
+_ERROR_LINE = re.compile(r"level=(fatal|error)|\b(FATA|ERRO)\b")
+
+
 def _last_line(output: str) -> str:
+    """The last error line cscli printed, else its last line: a warning after
+    the error must not hide it."""
     lines = [line for line in output.splitlines() if line.strip()]
-    return lines[-1] if lines else ""
+    errors = [line for line in lines if _ERROR_LINE.search(line)]
+    return (errors or lines or [""])[-1]
 
 
 def run(paths: BoxPaths, *, etc: Path = CROWDSEC_ETC, call: Cscli = cscli,
@@ -105,13 +119,51 @@ def run(paths: BoxPaths, *, etc: Path = CROWDSEC_ETC, call: Cscli = cscli,
     now = now or datetime.now(timezone.utc)
     try:
         state = online.read(paths)
-    except (RecordError, PermissionError) as e:
+        lock = _lock(paths)
+    except (RecordError, OSError) as e:   # RootLockDirError and PermissionError among them
         print(f"ERROR: CrowdSec: {e}. CrowdSec's servers were not contacted; fix that, then "
               f"run install.sh again.", file=sys.stderr)
         return 1
+    if lock is None:
+        print("CrowdSec: another install.sh run is in its hub step; this one skipped it and "
+              "did not contact CrowdSec's servers.")
+        return DEGRADED
+    try:
+        return _run_locked(paths, etc, call, now, state)
+    finally:
+        os.close(lock)
+
+
+def _lock(paths: BoxPaths) -> int | None:
+    fd = open_root_lock(paths, paths.upgrade_root / "crowdsec-online.lock")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _steps(etc: Path, state: online.Degraded | None) -> list[str]:
     first_run = state is None or state.error_class == online.UNREADABLE
-    steps = sorted(set(wanted(etc, first_run=first_run)) | set(state.pending if state else ()),
-                   key=online.STEPS.index)
+    steps = set(wanted(etc, first_run=first_run)) | set(state.pending if state else ())
+    if not capi_deferred(etc):
+        steps.discard(online.CAPI_REGISTER)   # registered, or opted out, since
+    return sorted(steps, key=online.STEPS.index)
+
+
+def _run_locked(paths: BoxPaths, etc: Path, call: Cscli, now: datetime,
+                state: online.Degraded | None) -> int:
+    fixed = online.reanchored(state, now) if state is not None else None
+    if fixed is not None:
+        if fixed.error_class == online.UNREADABLE:
+            online.touch_unreadable(paths, now)
+        elif not _record(paths, fixed):
+            return 1
+        print("CrowdSec: the record of the last failure is dated in the future (the clock "
+              "was or is wrong); it now counts from this run.")
+        state = fixed
+    steps = _steps(etc, state)
     if not steps:
         if state is not None:
             online.clear(paths)
@@ -120,26 +172,29 @@ def run(paths: BoxPaths, *, etc: Path = CROWDSEC_ETC, call: Cscli = cscli,
         print(online.message(state, now, attempted=False))
         return DEGRADED
     for i, step in enumerate(steps):
+        if step == online.CAPI_REGISTER and not capi_deferred(etc):
+            continue   # written since this run started: never register over it
         status, output = call(_argv(step))
         if status != 0:
             state = online.failed(state, now, online.classify(output),
                                   f"{online.describe(step)}: {_last_line(output)}",
                                   tuple(steps[i:]))
             print(online.message(state, now, attempted=True))
-            _record(paths, state)
-            return DEGRADED
+            return DEGRADED if _record(paths, state) else 1
         print(f"  CrowdSec: {online.describe(step)}: done")
     online.clear(paths)
     return 0
 
 
-def _record(paths: BoxPaths, state: online.Degraded) -> None:
+def _record(paths: BoxPaths, state: online.Degraded) -> bool:
     try:
         online.write(paths, state)
     except (OSError, RecordError) as e:
         print(f"ERROR: CrowdSec: the failure could not be recorded ({e}), so the next run "
               f"does not know to wait; do not run install.sh again before "
               f"{state.next_attempt_at.isoformat()}.", file=sys.stderr)
+        return False
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:

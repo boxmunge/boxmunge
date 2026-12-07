@@ -22,8 +22,7 @@ FINGERPRINT = BOOTSTRAP / "installer-fingerprint.sh"
 
 LIMITS = """# Managed by boxmunge (bootstrap/crowdsec-acquis.sh); rewritten on upgrade.
 [Unit]
-StartLimitIntervalSec=1h
-StartLimitBurst=6
+StartLimitIntervalSec=0
 
 [Service]
 MemoryMax=512M
@@ -31,7 +30,9 @@ MemorySwapMax=0
 TasksMax=256
 Environment=GOMEMLIMIT=409MiB
 Restart=on-failure
-RestartSec=5min
+RestartSec=10s
+RestartSteps=10
+RestartMaxDelaySec=1h
 """
 
 
@@ -105,7 +106,7 @@ def test_crowdsec_sh_defers_before_every_package_configuration() -> None:
         assert code.rindex("    defer_capi_registration\n", 0, at) > branch, step
 
 
-# --- crowdsec-acquis.sh: the unit's restart limit ---------------------------------
+# --- crowdsec-acquis.sh: the unit's restart delay ---------------------------------
 
 def _write_limits(tmp_path: Path) -> subprocess.CompletedProcess:
     prelude = (f'DROPIN="{tmp_path}/crowdsec.service.d/boxmunge-limits.conf"\n'
@@ -125,14 +126,12 @@ def test_limits_drop_in_is_exactly_this_and_rewriting_it_changes_nothing(tmp_pat
     assert sorted(p.name for p in dropin.parent.iterdir()) == ["boxmunge-limits.conf"]
 
 
-def test_install_and_upgrade_write_the_limits_then_reset_and_restart() -> None:
+def test_install_and_upgrade_write_the_limits_then_restart() -> None:
     main = ACQUIS[ACQUIS.rindex("\nrequire_system_caddy\n"):]
     order = ["require_system_caddy", "hub_steps", "write_limits", "restart_and_verify"]
     assert [main.index(f"\n{step}\n") for step in order] == sorted(
         main.index(f"\n{step}\n") for step in order)
-    verify = _function(ACQUIS, "restart_and_verify")
-    assert verify.index("systemctl reset-failed crowdsec\n") < verify.index(
-        "systemctl restart crowdsec\n")
+    assert "systemctl restart crowdsec\n" in _function(ACQUIS, "restart_and_verify")
     install = (REPO / "install.sh").read_text()
     # Every install and every upgrade (the shim's run included) runs the script.
     assert install.count('bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"') == 1
@@ -148,6 +147,8 @@ def _hub_steps(tmp_path: Path, rc: int) -> subprocess.CompletedProcess:
     python = venv / "bin" / "python"
     python.write_text(f'#!/bin/sh\necho "$*" > "{tmp_path}/args"\nexit {rc}\n')
     python.chmod(0o755)
+    (tmp_path / "bm" / "upgrade-root").mkdir(parents=True, mode=0o700)
+    (tmp_path / "bm" / "upgrade-root" / "crowdsec-online.unfinished").write_text("")  # stale
     prelude = (f'BOXMUNGE_ROOT="{tmp_path}/bm"\n'
                f'release_venv() {{ echo "{venv}"; }}\n')
     return _bash(ACQUIS, ["hub_steps"], "hub_steps\necho AFTER\n", prelude)
@@ -159,6 +160,8 @@ def test_hub_step_runs_this_releases_code_and_never_fails_the_script(tmp_path, r
     assert result.returncode == 0 and result.stdout.endswith("AFTER\n"), result.stderr
     assert (tmp_path / "args").read_text() == f"-I -m boxmunge.crowdsec_online_run {tmp_path}/bm\n"
     assert ("WARNING: CrowdSec's hub step did not run to the end" in result.stderr) == warns
+    # Unfinished: installer-fingerprint.sh leaves the fingerprint unrecorded.
+    assert (tmp_path / "bm" / "upgrade-root" / "crowdsec-online.unfinished").exists() == warns
 
 
 def test_hub_step_exit_codes_match_the_runner() -> None:
@@ -212,11 +215,12 @@ def _fingerprint(tmp_path: Path) -> subprocess.CompletedProcess:
                                "BOXMUNGE_ROOT": str(tmp_path / "bm")})
 
 
-def test_pending_crowdsec_steps_leave_the_fingerprint_unrecorded(tmp_path) -> None:
+@pytest.mark.parametrize("name", [crowdsec_online.RECORD_NAME, "crowdsec-online.unfinished"])
+def test_pending_crowdsec_steps_leave_the_fingerprint_unrecorded(tmp_path, name) -> None:
     upgrade_root = tmp_path / "bm" / "upgrade-root"
     upgrade_root.mkdir(parents=True, mode=0o700)
     (upgrade_root / "installer.sha256").write_text("old\n")
-    (upgrade_root / crowdsec_online.RECORD_NAME).write_text("{}")
+    (upgrade_root / name).write_text("{}")
     result = _fingerprint(tmp_path)
     assert result.returncode == 0, result.stderr
     assert not (upgrade_root / "installer.sha256").exists()

@@ -4,7 +4,7 @@
 Warns while install.sh's hub step has steps pending (crowdsec_online: CrowdSec's
 servers refused or could not be reached, and boxmunge waits before asking
 again), and while crowdsec.service is failed or waiting to restart after a
-crash (its restart limit: bootstrap/crowdsec-acquis.sh). The unit's state is
+crash (its growing restart delay: bootstrap/crowdsec-acquis.sh). The unit's state is
 anyone's to read; the record is root's alone, so run as deploy only the unit
 is checked. Warns, never errors: nothing here is a reason to roll an upgrade
 back.
@@ -27,27 +27,26 @@ if TYPE_CHECKING:
 
 NAME = "crowdsec-online"
 _RESET = ("`sudo journalctl -u crowdsec` says why it failed; once fixed, the supervisor user "
-          "runs `sudo systemctl reset-failed crowdsec && sudo systemctl start crowdsec`")
+          "runs `sudo systemctl restart crowdsec`")
 
 
 def _unit_problem(run=_run) -> str | None:
     try:
         shown = run(["systemctl", "show", "-p", "ActiveState", "-p", "SubState", "-p", "Result",
-                     "crowdsec"], timeout=10)
+                     "-p", "NRestarts", "crowdsec"], timeout=10)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"`systemctl show crowdsec` could not run ({e})"
     props = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
     if shown.returncode != 0 or "ActiveState" not in props:
         return f"`systemctl show crowdsec` did not give its state ({shown.stdout.strip()!r})"
-    if props.get("Result") == "start-limit-hit":
-        return ("crowdsec.service hit its restart limit (6 starts within an hour) and systemd "
-                "stopped starting it, so a crash loop cannot keep calling CrowdSec's central "
-                f"API; nothing detects attacks until it runs. {_RESET}")
     if props["ActiveState"] == "failed":
-        return f"crowdsec.service failed ({props.get('Result') or 'unknown'}). {_RESET}"
+        return (f"crowdsec.service failed ({props.get('Result') or 'unknown'}), so nothing "
+                f"detects attacks until it runs. {_RESET}")
     if props.get("SubState") == "auto-restart":
-        return ("crowdsec.service crashed and systemd starts it again within 5 minutes "
-                "(after 6 starts within an hour it stops); `sudo journalctl -u crowdsec` says why")
+        return ("crowdsec.service crashed and is waiting to be started again; after "
+                f"{props.get('NRestarts') or '?'} automatic restart(s) systemd waits longer each "
+                "time, up to 1 hour, and never stops trying. `sudo journalctl -u crowdsec` says "
+                f"why; {_RESET.split('; ', 1)[1]}")
     return None
 
 
@@ -55,8 +54,8 @@ def _when(at: datetime) -> str:
     return at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _pending_detail(state: online.Degraded, now: datetime) -> str:
-    todo = ", ".join(online.describe(s) for s in state.pending) or "not known"
+def _pending_detail(state: online.Degraded, pending: tuple[str, ...], now: datetime) -> str:
+    todo = ", ".join(online.describe(s) for s in pending) or "not known"
     if state.error_class == online.UNREADABLE:
         why = f"boxmunge's record of an earlier failure cannot be read ({state.detail})"
     else:
@@ -67,7 +66,7 @@ def _pending_detail(state: online.Degraded, now: datetime) -> str:
     return (f"CrowdSec steps pending: {todo}; {why}. CrowdSec keeps running on the rules "
             f"already installed. The next install.sh run {when} tries again: the supervisor "
             f"user re-runs the installer, or an upgrade does it; asking CrowdSec's servers "
-            f"sooner makes their block last longer")
+            f"sooner may make their block last longer (CrowdSec's own guidance)")
 
 
 def check_crowdsec_online(paths: BoxPaths, *, run=_run, now: datetime | None = None) -> HealthCheck:
@@ -87,9 +86,14 @@ def check_crowdsec_online(paths: BoxPaths, *, run=_run, now: datetime | None = N
     except RecordError as e:
         problems.append(f"the record of CrowdSec's pending steps cannot be trusted ({e})")
         state = None
+    deferred = capi_deferred()
     if state is not None:
-        problems.append(_pending_detail(state, now))
-    elif capi_deferred():
+        state = online.reanchored(state, now) or state   # as the next run will see it
+        # A registration pending in the record is moot once the placeholder is gone.
+        pending = tuple(s for s in state.pending if s != online.CAPI_REGISTER or deferred)
+        if pending or state.error_class == online.UNREADABLE:
+            problems.append(_pending_detail(state, pending, now))
+    elif deferred:
         problems.append("CrowdSec is not registered with its central API (no community "
                         "blocklist, nothing shared) and no attempt is recorded: the hub step "
                         "registers it on the next install.sh run (the supervisor user re-runs "

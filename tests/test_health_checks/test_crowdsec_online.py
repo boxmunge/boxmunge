@@ -56,9 +56,9 @@ def test_warns_with_what_is_pending_and_when_it_is_retried(paths) -> None:
 
 
 @pytest.mark.parametrize(("shown", "words"), [
-    ("ActiveState=failed\nSubState=failed\nResult=start-limit-hit\n", "hit its restart limit"),
     ("ActiveState=failed\nSubState=failed\nResult=exit-code\n", "failed (exit-code)"),
-    ("ActiveState=activating\nSubState=auto-restart\nResult=exit-code\n", "within 5 minutes"),
+    ("ActiveState=activating\nSubState=auto-restart\nResult=exit-code\nNRestarts=4\n",
+     "after 4 automatic restart(s) systemd waits longer each time, up to 1 hour, and never stops"),
 ])
 def test_warns_when_the_unit_is_failed_or_waiting_to_restart(paths, shown, words) -> None:
     check = check_crowdsec_online(paths, run=_show(shown), now=T0)
@@ -69,7 +69,7 @@ def test_the_unit_is_checked_without_root(paths, monkeypatch) -> None:
     def refuse(_paths):
         raise PermissionError("root's alone")
     monkeypatch.setattr(online, "read", refuse)
-    failed = "ActiveState=failed\nSubState=failed\nResult=start-limit-hit\n"
+    failed = "ActiveState=failed\nSubState=failed\nResult=exit-code\n"
     assert check_crowdsec_online(paths, run=_show(failed), now=T0).status == "warn"
     assert check_crowdsec_online(paths, run=_show(RUNNING), now=T0).status == "skip"
 
@@ -89,3 +89,19 @@ def test_warns_while_the_central_api_registration_never_ran(paths, monkeypatch) 
     monkeypatch.setattr(check_mod, "capi_deferred", lambda: True)
     check = check_crowdsec_online(paths, run=_show(RUNNING), now=T0)
     assert check.status == "warn" and "not registered with its central API" in check.detail
+
+
+def test_a_pending_registration_is_moot_once_the_placeholder_is_gone(paths, monkeypatch) -> None:
+    online.write(paths, online.failed(None, T0, online.RATE_LIMITED, "x: 403", ("capi-register",)))
+    monkeypatch.setattr(check_mod, "capi_deferred", lambda: False)   # registered by hand
+    assert check_crowdsec_online(paths, run=_show(RUNNING), now=T0).status == "ok"
+    monkeypatch.setattr(check_mod, "capi_deferred", lambda: True)
+    check = check_crowdsec_online(paths, run=_show(RUNNING), now=T0)
+    assert check.status == "warn" and "register with CrowdSec's central API" in check.detail
+
+
+def test_a_future_dated_record_shows_the_bounded_wait(paths) -> None:
+    online.write(paths, online.failed(None, T0 + timedelta(days=365), online.NETWORK, "x",
+                                      ("hub-index",)))
+    check = check_crowdsec_online(paths, run=_show(RUNNING), now=T0)
+    assert check.status == "warn" and "after 2026-12-08 10:00 UTC" in check.detail

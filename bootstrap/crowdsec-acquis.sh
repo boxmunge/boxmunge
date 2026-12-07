@@ -161,13 +161,19 @@ require_system_caddy() {
 # nothing before then. It prints what is pending. Never fails this script:
 # CrowdSec keeps running on the rules already on the box.
 hub_steps() {
-    local venv rc=0
+    local venv rc=0 unfinished="${BOXMUNGE_ROOT}/upgrade-root/crowdsec-online.unfinished"
+    rm -f "${unfinished}"
     venv="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM:-0}")" \
         && "${venv}/bin/python" -I -m boxmunge.crowdsec_online_run "${BOXMUNGE_ROOT}" || rc=$?
     case "${rc}" in
         0|3) ;;  # 3: degraded; the notice above says what and until when
         *) echo "WARNING: CrowdSec's hub step did not run to the end (exit ${rc}, see above);" \
-               "CrowdSec keeps running on the rules already on the box." >&2 ;;
+               "CrowdSec keeps running on the rules already on the box." >&2
+           # installer-fingerprint.sh then leaves the fingerprint unrecorded,
+           # so the next upgrade runs this step again.
+           if [[ -d "${BOXMUNGE_ROOT}/upgrade-root" && ! -L "${BOXMUNGE_ROOT}/upgrade-root" ]]; then
+               : > "${unfinished}"
+           fi ;;
     esac
 }
 
@@ -180,16 +186,16 @@ hub_steps() {
 # Each start of a registered CrowdSec calls its central API (it pulls the
 # community blocklist at once; Debian's postinst waits for that pull), and
 # CrowdSec rate-limits a client that calls too often, so a crash loop must not
-# restart it every few seconds: RestartSec=5min, and systemd refuses a 7th start within an hour
-# (StartLimitBurst=6 per StartLimitIntervalSec=1h, which counts every start,
-# by hand or by Restart), leaving the unit failed, which `health` reports
-# (crowdsec, crowdsec-online). A crash at start thus makes 6 starts in 25
-# minutes, then stops. boxmunge's own restarts stay far below that: an
-# install or upgrade starts CrowdSec at most four times (package, crowdsec.sh,
-# this script, the policy step), and restart_and_verify clears the count first
-# (systemctl reset-failed), so re-running the installer is never refused; the
-# daily retention run restarts it only when its database setting changes (its
-# reload of the logs is not a start), and the userns migration once.
+# restart it every few seconds, yet must never stop restarting it either (a
+# log flood that keeps hitting MemoryMax would otherwise switch detection off
+# for good). systemd's growing delay does both: the first automatic restart
+# after 10s, each later one longer, reaching RestartMaxDelaySec=1h after
+# RestartSteps=10 (about 10s, 18s, 32s, 58s, 1.7m, 3.1m, 5.6m, 10m, 18m, 32m, then
+# 1h), so a sustained loop settles at one start an hour and never gives up.
+# StartLimitIntervalSec=0 turns systemd's start limit off: it would otherwise
+# stop the unit for good after 5 starts in 10s. The delay's count is systemd's
+# NRestarts, which a start by hand (an install, an upgrade, the retention run)
+# resets.
 # crowdsec_memory_max_mib <meminfo file>: the bound in MiB.
 crowdsec_memory_max_mib() {
     local kib mib
@@ -209,8 +215,7 @@ write_limits() {
     cat > "${DROPIN}.tmp" <<UNIT
 # Managed by boxmunge (bootstrap/crowdsec-acquis.sh); rewritten on upgrade.
 [Unit]
-StartLimitIntervalSec=1h
-StartLimitBurst=6
+StartLimitIntervalSec=0
 
 [Service]
 MemoryMax=${max}M
@@ -218,7 +223,9 @@ MemorySwapMax=0
 TasksMax=256
 Environment=GOMEMLIMIT=$((max * 80 / 100))MiB
 Restart=on-failure
-RestartSec=5min
+RestartSec=10s
+RestartSteps=10
+RestartMaxDelaySec=1h
 UNIT
     chmod 644 "${DROPIN}.tmp"
     mv -f "${DROPIN}.tmp" "${DROPIN}"
@@ -250,7 +257,6 @@ explain_takes() {
 restart_and_verify() {
     local size
     OFFSET="$(stat -c %s "${CROWDSEC_LOG}" 2>/dev/null || echo 0)"
-    systemctl reset-failed crowdsec
     systemctl restart crowdsec
     local deadline=$((SECONDS + VERIFY_SECONDS))
     until logged_since "${OFFSET}" "start tail for container ${CADDY_CONTAINER}\""; do

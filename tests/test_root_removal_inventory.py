@@ -110,6 +110,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),
     "upgrade_state.py:ensure_upgrade_root": (1, _ROOT_PARENT),
+    "crowdsec_online.py:touch_unreadable": (1, "the record's time in upgrade-root/, root's alone (0700, checked by read); follow_symlinks=False"),
     "stash.py:create_stash": (1, "stashes/, made in root's /opt/boxmunge: no link on the way"),
     "api/dev/fixture.py:_write_caddy_log": (1, _DEV),
     "api/dev/fixture.py:_write_inbox": (2, _DEV),

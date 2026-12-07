@@ -8,12 +8,15 @@ index and collections (hub-cdn.crowdsec.net, hub-data.crowdsec.net; cscli
 also asks version.crowdsec.net which hub branch to use) and the central API
 (api.crowdsec.net). CrowdSec rate-limits a client that calls too often (HTTP
 403 from the firewall in front of them), and a client that keeps calling
-while blocked stays blocked longer. So a run makes one attempt, stopping at
-the first step that fails, and a failure is recorded here, in root's
+while blocked may stay blocked longer (CrowdSec's own guidance,
+crowdsecurity/crowdsec#4165). So a run makes one attempt, stopping at the
+first step that fails, and a failure is recorded here, in root's
 upgrade-root/: no later run calls CrowdSec's servers before the recorded time,
 90 minutes after the first failure, 6 hours after the second and 24 hours
 after each later one. A record that cannot be read means the longest wait
-from its last change: when unsure, boxmunge does not call out.
+from its last change: when unsure, boxmunge does not call out. A record dated
+in the future (a clock that was wrong then, or is now) is re-anchored to now
+with the longest wait, so no wait is ever longer than that.
 """
 from __future__ import annotations
 
@@ -49,6 +52,8 @@ CLASSES = (RATE_LIMITED, NETWORK, ERROR, UNREADABLE)
 BACKOFF = (timedelta(minutes=90), timedelta(hours=6), timedelta(hours=24))
 LONGEST = BACKOFF[-1]
 DETAIL_LIMIT = 300
+# How far ahead of the clock a record's time may be before it is re-anchored.
+CLOCK_SKEW = timedelta(minutes=5)
 
 _RATE_LIMITED = re.compile(r"\b(403|429)\b|forbidden|too many requests|rate.?limit", re.I)
 _NETWORK = re.compile(
@@ -177,6 +182,23 @@ def read(paths: BoxPaths) -> Degraded | None:
                         changed + LONGEST, ())
 
 
+def reanchored(state: Degraded, now: datetime) -> Degraded | None:
+    """`state` re-dated to wait LONGEST from `now` when it says its last
+    attempt is in the future; None when it is not."""
+    if state.last_attempt_at <= now + CLOCK_SKEW:
+        return None
+    failures = max(state.failures, len(BACKOFF))
+    return Degraded(min(state.first_failed_at, now), now, failures, state.error_class,
+                    state.detail, now + backoff(failures), state.pending)
+
+
+def touch_unreadable(paths: BoxPaths, now: datetime) -> None:
+    """Re-date an unreadable record dated in the future to `now` (its time is
+    what the wait counts from)."""
+    stamp = now.timestamp()
+    os.utime(record_path(paths), (stamp, stamp), follow_symlinks=False)
+
+
 def write(paths: BoxPaths, state: Degraded) -> None:
     root_record.write_json(paths, record_path(paths), state.to_json(), WHAT)
 
@@ -192,7 +214,8 @@ def _when(at: datetime) -> str:
 
 def _why(state: Degraded) -> str:
     if state.error_class == RATE_LIMITED:
-        return "CrowdSec's servers refused the request (rate limited)"
+        return ("CrowdSec's servers refused it (HTTP 403/429, what CrowdSec returns when "
+                "rate limiting)")
     if state.error_class == NETWORK:
         return "CrowdSec's servers could not be reached"
     if state.error_class == UNREADABLE:
@@ -220,10 +243,10 @@ def message(state: Degraded, now: datetime, *, attempted: bool) -> str:
     else:
         head = (f"CrowdSec: waiting until {_when(state.next_attempt_at)} before asking "
                 f"CrowdSec's servers again ({_why(state)} at {_when(state.last_attempt_at)}); "
-                f"this run did not contact them.")
+                f"boxmunge's hub step did not contact them.")
     todo = ", ".join(describe(s) for s in state.pending) or "not known (the record is unreadable)"
     return (f"{head} Still to do: {todo}.{_effects(state.pending)} CrowdSec keeps protecting "
             f"this box with the rules already installed on it. boxmunge tries again the next "
             f"time install.sh runs (an install, a re-run of the installer, or an upgrade) at or "
             f"after {_when(state.next_attempt_at)}; calling CrowdSec's servers again while they "
-            f"are refusing makes the block last longer.")
+            f"are refusing may make the block last longer (CrowdSec's own guidance).")

@@ -125,7 +125,8 @@ def test_a_refusal_stops_the_run_and_records_the_backoff(paths, etc, capsys) -> 
         "pending": ["hub-index", CADDY]}
     assert os.stat(online.record_path(paths)).st_mode & 0o777 == 0o600
     out = capsys.readouterr().out
-    assert out.count("CrowdSec:") == 1 and "refused the request (rate limited)" in out
+    assert out.count("CrowdSec:") == 1
+    assert "refused it (HTTP 403/429, what CrowdSec returns when rate limiting)" in out
 
 
 def test_backoff_grows_and_no_call_is_made_before_the_next_attempt(paths, etc, capsys) -> None:
@@ -140,7 +141,7 @@ def test_backoff_grows_and_no_call_is_made_before_the_next_attempt(paths, etc, c
             before = len(cscli.calls)
             assert _run(paths, etc, cscli, at - timedelta(seconds=1)) == runner.DEGRADED
             assert len(cscli.calls) == before
-            assert "this run did not contact them" in capsys.readouterr().out
+            assert "boxmunge's hub step did not contact them" in capsys.readouterr().out
         assert _run(paths, etc, cscli, at) == runner.DEGRADED
         rec = _record(paths)
         assert rec["failures"] == attempt and rec["first_failed_at"] == T0.isoformat()
@@ -257,25 +258,25 @@ def test_the_notice_says_what_happened_what_protects_the_box_and_when_it_retries
     state = online.failed(None, T0, online.RATE_LIMITED, "refresh CrowdSec's hub index: 403",
                           ("hub-index", CADDY, "capi-register"))
     text = online.message(state, T0, attempted=True)
-    assert text.startswith("CrowdSec: CrowdSec's servers refused the request (rate limited): "
-                           "refresh CrowdSec's hub index: 403.")
+    assert text.startswith("CrowdSec: CrowdSec's servers refused it (HTTP 403/429, what "
+                           "CrowdSec returns when rate limiting): refresh CrowdSec's hub index: 403.")
     assert ("Still to do: refresh CrowdSec's hub index, install the crowdsecurity/caddy "
             "collection, register with CrowdSec's central API.") in text
     assert "crowdsecurity/caddy is not installed yet" in text
     assert "not registered with CrowdSec's central API yet" in text
     assert "CrowdSec keeps protecting this box with the rules already installed on it." in text
     assert "at or after 2026-12-07 11:30 UTC" in text
-    assert "makes the block last longer" in text
+    assert "may make the block last longer (CrowdSec's own guidance)" in text
     waiting = online.message(state, T0 + timedelta(minutes=1), attempted=False)
     assert waiting.startswith("CrowdSec: waiting until 2026-12-07 11:30 UTC before asking "
                               "CrowdSec's servers again")
-    assert "this run did not contact them" in waiting
+    assert "boxmunge's hub step did not contact them" in waiting
 
 
 def test_the_notice_for_a_network_failure_does_not_claim_a_refusal() -> None:
     state = online.failed(None, T0, online.NETWORK, "x: connection refused", ("hub-index",))
     text = online.message(state, T0, attempted=True)
-    assert "could not be reached" in text and "refused the request" not in text
+    assert "could not be reached" in text and "refused it" not in text
 
 
 def test_main_takes_the_root_and_nothing_else(capsys) -> None:
@@ -291,3 +292,120 @@ def test_a_linked_credentials_file_is_not_followed(paths, etc, tmp_path) -> None
     assert not runner.capi_deferred(etc)
     cscli = FakeCscli()
     assert _run(paths, etc, cscli, T0) == 0 and cscli.calls == []
+
+
+# --- review probes: credentials written since, future dates, odd records -----------
+
+REAL = "url: https://api.crowdsec.net/\nlogin: realmachine\npassword: secret\n"
+
+
+@pytest.mark.parametrize("since", [REAL, "# no thanks\n"])
+def test_a_pending_registration_never_overwrites_what_was_written_since(paths, etc, since) -> None:
+    (etc / runner.CAPI_FILE).write_text(runner.CAPI_DEFERRED)
+    assert _run(paths, etc, FakeCscli({"capi register": "403 Forbidden"}), T0) == runner.DEGRADED
+    (etc / runner.CAPI_FILE).write_text(since)
+    cscli = FakeCscli()
+    # Inside the wait too: the step is dropped and, nothing else pending, the record goes.
+    assert _run(paths, etc, cscli, T0 + timedelta(minutes=5)) == 0
+    assert cscli.calls == [] and not online.record_path(paths).exists()
+    assert (etc / runner.CAPI_FILE).read_text() == since
+
+
+def test_the_placeholder_is_checked_again_right_before_registering(paths, etc) -> None:
+    (etc / runner.CAPI_FILE).write_text(runner.CAPI_DEFERRED)
+
+    class Registers(FakeCscli):
+        def __call__(self, args):
+            if args == ["hub", "update"]:      # the operator registers meanwhile
+                (etc / runner.CAPI_FILE).write_text(REAL)
+            return super().__call__(args)
+    cscli = Registers()
+    assert _run(paths, etc, cscli, T0) == 0
+    assert ["capi", "register"] not in cscli.calls
+    assert (etc / runner.CAPI_FILE).read_text() == REAL
+
+
+def test_a_record_dated_in_the_future_waits_at_most_the_longest_backoff(paths, etc, capsys) -> None:
+    (etc / "collections" / "caddy.yaml").unlink()
+    future = T0 + timedelta(days=365)                 # the clock was a year ahead
+    _run(paths, etc, FakeCscli({"hub update": "403"}), future)
+    now = T0 + timedelta(days=3)
+    cscli = FakeCscli()
+    assert _run(paths, etc, cscli, now) == runner.DEGRADED and cscli.calls == []
+    assert "dated in the future" in capsys.readouterr().out
+    rec = _record(paths)
+    assert rec["last_attempt_at"] == now.isoformat()
+    assert rec["next_attempt_at"] == (now + online.LONGEST).isoformat()
+    assert _run(paths, etc, cscli, now + online.LONGEST) == 0 and cscli.calls
+
+
+def test_an_unreadable_record_dated_in_the_future_is_re_dated_to_now(paths, etc) -> None:
+    (etc / "collections" / "caddy.yaml").unlink()
+    _plant(paths, "not json", age=-timedelta(days=365))
+    cscli = FakeCscli()
+    assert _run(paths, etc, cscli, T0) == runner.DEGRADED and cscli.calls == []
+    assert os.lstat(online.record_path(paths)).st_mtime == T0.timestamp()
+    assert _run(paths, etc, cscli, T0 + online.LONGEST) == 0 and cscli.calls
+
+
+def test_a_crlf_placeholder_is_the_placeholder_and_nothing_else_is(etc) -> None:
+    capi = etc / runner.CAPI_FILE
+    capi.write_bytes(runner.CAPI_DEFERRED.replace("\n", "\r\n").encode())
+    assert runner.capi_deferred(etc)
+    capi.write_text(runner.CAPI_DEFERRED + "url: x\n")
+    assert not runner.capi_deferred(etc)
+    capi.write_text(runner.CAPI_DEFERRED.rstrip("\n") + " \n")
+    assert not runner.capi_deferred(etc)
+
+
+@pytest.mark.parametrize("doc", [
+    {"failures": True}, {"failures": 1, "error_class": "error", "detail": 5},
+    {"failures": 1, "error_class": "error", "detail": "", "pending": ["hub-index"],
+     "first_failed_at": 5, "last_attempt_at": None, "next_attempt_at": []},
+])
+def test_wrongly_typed_records_call_nothing(paths, etc, doc) -> None:
+    (etc / "collections" / "caddy.yaml").unlink()
+    online.record_path(paths).write_text(json.dumps(doc))
+    cscli = FakeCscli()
+    assert _run(paths, etc, cscli, datetime.now(timezone.utc)) == runner.DEGRADED
+    assert cscli.calls == []
+
+
+@pytest.mark.parametrize("kind", ["huge", "fifo"])
+def test_a_huge_or_fifo_record_calls_nothing(paths, etc, kind) -> None:
+    (etc / "collections" / "caddy.yaml").unlink()
+    if kind == "huge":
+        online.record_path(paths).write_text("x" * (20 * 1024 * 1024))
+    else:
+        os.mkfifo(online.record_path(paths))
+    cscli = FakeCscli()
+    assert _run(paths, etc, cscli, datetime.now(timezone.utc)) == runner.DEGRADED
+    assert cscli.calls == []
+
+
+def test_a_second_concurrent_run_calls_nothing(paths, etc, capsys) -> None:
+    (etc / "collections" / "caddy.yaml").unlink()
+    held = runner._lock(paths)
+    assert held is not None
+    try:
+        cscli = FakeCscli()
+        assert _run(paths, etc, cscli, T0) == runner.DEGRADED and cscli.calls == []
+        assert "another install.sh run" in capsys.readouterr().out
+    finally:
+        os.close(held)
+
+
+def test_a_failure_that_cannot_be_recorded_exits_1(paths, etc, monkeypatch) -> None:
+    (etc / "collections" / "caddy.yaml").unlink()
+    def refuse(*_a):
+        raise OSError("disk full")
+    monkeypatch.setattr(online, "write", refuse)
+    assert _run(paths, etc, FakeCscli({"hub update": FORBIDDEN}), T0) == 1
+
+
+def test_the_error_line_wins_over_a_trailing_warning(paths, etc) -> None:
+    (etc / "collections" / "caddy.yaml").unlink()
+    output = ('level=fatal msg="while installing crowdsecurity/caddy: 403"\n'
+              'level=warning msg="Run \'sudo systemctl reload crowdsec\'"')
+    _run(paths, etc, FakeCscli({"collections install": output}), T0)
+    assert _record(paths)["detail"].endswith('level=fatal msg="while installing crowdsecurity/caddy: 403"')
