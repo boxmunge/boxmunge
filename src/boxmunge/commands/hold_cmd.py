@@ -68,7 +68,11 @@ def _start(paths: BoxPaths, parsed: Args) -> int:
     except (actions.AuditFailed, store.HoldStateError, LockUnavailable, OSError) as e:
         _fail(f"hold not started: {e}")
     print(f"Hold {hold.id} started ({hold.scope}): keeps {', '.join(hold.sources)}.")
-    enforced = tuple(s for s in sources if s not in NOT_ENFORCED_YET)
+    enforced = tuple(s for s in sources if s not in NOT_ENFORCED_YET and s != "offsite")
+    if "offsite" in sources:
+        print("While it is open, off-site expiry (backup-sync) deletes none of its off-site "
+              "snapshots; a backup-sync already expiring as it starts may not see it. A "
+              "bucket's own lifecycle rule is not stopped by it.")
     if enforced:
         print(f"While it is open, the log retention run neither removes nor rotates "
               f"{', '.join(enforced)} files to prune them (--purge-now included), and "

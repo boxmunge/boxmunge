@@ -114,7 +114,7 @@ def test_local_snapshots_per_kind(tmp_path):
     assert nightly.oldest.month == 10 and nightly.newest.day == 6
     assert nightly.exceeds_by(NOW).days == 31
     assert any("1 snapshot(s)" in n for n in nightly.notes)
-    assert rows["local snapshots: manual"].bound == "count: 5 per project"
+    assert rows["local snapshots: manual"].bound == "count: 5 per project, and backup_max_age"
     assert rows["local snapshots: manual"].exceeds_by(NOW) is None
 
 

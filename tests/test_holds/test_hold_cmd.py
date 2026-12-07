@@ -74,7 +74,8 @@ def test_a_fail2ban_or_crowdsec_hold_warns_what_it_cannot_keep(box, capsys) -> N
 def test_a_project_hold_says_loudly_it_is_not_enforced_yet(box, capsys) -> None:
     assert _run(["start", "complaint", "--project", "myapp"]) == 0
     captured = capsys.readouterr()
-    assert "not enforced yet for containers/caddy/offsite" in captured.err
+    assert "not enforced yet for containers/caddy" in captured.err
+    assert "off-site expiry (backup-sync) deletes none" in captured.out
     assert "does not protect them today" in captured.err
     assert _run(["list"]) == 0
     assert "not enforced yet" in capsys.readouterr().out

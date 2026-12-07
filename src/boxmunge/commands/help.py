@@ -64,7 +64,7 @@ Project operations:
   logs --boxmunge         Tail the boxmunge service log
   backup <project>        Backup, encrypt, store locally
   backup-all              Backup all configured projects
-  backup-sync [project]   Copy encrypted backups to off-box remote (never deletes)
+  backup-sync [project]   Copy encrypted backups off-box (expires per backup_remote_max_age)
   backup-key show         The backup signing key, its fingerprint and box ID
   restore <project>       Restore from a backup snapshot
   test-restore <project>  Verify a backup's signature and that it decrypts

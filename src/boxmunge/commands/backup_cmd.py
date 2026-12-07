@@ -29,6 +29,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.project_inventory import project_dir_names
 from boxmunge.probation import clear_probation_if_active
 from boxmunge.release import ReleaseStateError
+from boxmunge.snapshot_age import expire_projects
 from boxmunge.snapshot_pairings import prune_unpaired
 from boxmunge.signer_client import SignerError
 from boxmunge.snapshot_publish import SignerCheck, SnapshotNotStored, store_snapshot
@@ -494,9 +495,10 @@ def _backup_all(paths: BoxPaths) -> int:
         )
         _notify_persistent_locks(paths, locked)
 
+    aged_ok = expire_projects(paths, [n for n in projects if n not in failed + locked])
     # Tell the operator of each failure above (and anything still undelivered).
     deliver(paths, notify)
-    if failed or locked:
+    if failed or locked or not aged_ok:
         return 1
     return 0
 
