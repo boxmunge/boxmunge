@@ -3603,15 +3603,22 @@ How an upgrade is applied and undone:
    `backup_signing.max_size`, or a name that is not that project's snapshot or is dated after
    the upgrade (it would be restore's newest pick until then) is not adopted
    (`WARNING: Not adopted: <project>/<file>: <why>`) and then needs `--allow-unsigned`, as
-   does a file replaced or written to between being listed and being signed. Newest snapshots
-   go first, at most 500 per project. The step takes at most two minutes, since the timers
-   wait for it. A project it did not reach in that time, one busy with another operation, or
+   does a file replaced or written to between being listed and being signed. Names dated after
+   the upgrade are left out first (one line says how many); then the newest snapshots go
+   first, at most 500 per project (one line names the rest). The timers wait for this step,
+   so it starts no file once less than 70 seconds of its two minutes are left (the time two
+   ssh-keygen runs may take) and stops a hash when only their minute is left. In the worst case
+   it ends a few seconds past two minutes, plus the time to list the `backups/` of the
+   projects it did not reach. A project it did not reach, one busy with another operation, or
    one whose signing fails for a reason that is not the file's (the key, `boxmunge.yml`) is
    listed as `Deferred`: its snapshots are recorded with their inode, size and ctime in
-   root's `upgrade-root/adopt-pending.json` (5000 at most), and root's `check-all` (the
-   5-minute health timer) carries on, a minute's worth of files per run. It signs a recorded
-   file only if the file it opens still has that inode, size and ctime, and neither moves
-   while it is hashed. Each adoption is logged with the start of its sha256 (`log --component
+   root's `upgrade-root/adopt-pending.json` (5000 at most, filled project by project in
+   alphabetical order), and root's `check-all` (the 5-minute health timer) carries on,
+   starting files for a minute per run, each hash allowed at most 15 minutes past that. A
+   file whose hash runs past its limit three times is reported as not adoptable and dropped.
+   It signs a recorded file only if the file it opens still has that inode, size and ctime,
+   and neither moves while it is hashed (ctime has the kernel's granularity: see
+   TRUST_MODEL.md). Each adoption is logged with the start of its sha256 (`log --component
    backup-adopt`). Adoption never fails the upgrade nor triggers a rollback: a problem is a
    warning.
    Last, once every project has restarted, `upgrade --apply` restarts boxmunge's enabled

@@ -246,7 +246,13 @@ def _sign(paths: BoxPaths, names: list[str], projects_fd: int, max_size: int,
 
 def identity(st: os.stat_result) -> Identity:
     """What adoption takes a file to be: its device, inode, size and ctime.
-    ctime moves with any write, rename onto it or chown, and cannot be set."""
+    ctime moves with a write, a rename onto it or a chown, and cannot be set
+    by hand. Not with every write, though: Linux keeps ctime to the kernel's
+    tick (a few ms), so a write in the same tick goes unseen, and a store
+    through mmap to an already dirty page moves it only at writeback (tens
+    of seconds). Such a write either tears the hash, which fails closed at
+    restore, or gets signed bytes deploy wrote just after the listing, which
+    it could as well have put there before the upgrade."""
     return [st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns]
 
 

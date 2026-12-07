@@ -30,15 +30,20 @@ newest first (the likeliest restore and rollback targets):
     platform owner's, over backup_signing.max_size, dated after the
     upgrade, replaced or written to after it was listed). A skipped file
     then needs --allow-unsigned to restore;
+  - names dated after the upgrade are left out before the MAX_PER_PROJECT
+    cap, so they cannot take the real snapshots' places;
   - a project whose lock is held, whose adoption fails for a reason that is
     not the file's (the key, the config, I/O), or that the apply's time
-    budget (APPLY_BUDGET) did not reach, has its candidates recorded by
-    identity (backup_sign_entry.identity: device, inode, size, ctime) in
-    root's upgrade-root/adopt-pending.json, at most MAX_PER_PROJECT newest
-    each and MAX_PENDING in all. Root's check-all retries exactly those
-    (retry_pending, starting files for at most RETRY_BUDGET per run); the
-    signer compares the descriptor it hashes with the recorded identity,
-    so a file replaced or rewritten since is refused, not adopted.
+    budget (APPLY_BUDGET, less SIGN_RESERVE for the last file's ssh-keygen
+    runs) did not reach, has its candidates recorded by identity
+    (backup_sign_entry.identity: device, inode, size, ctime) in root's
+    upgrade-root/adopt-pending.json, at most MAX_PER_PROJECT newest each
+    and MAX_PENDING in all. Root's check-all retries exactly those
+    (retry_pending, starting files for at most RETRY_BUDGET per run, each
+    hash at most RETRY_FILE_EXTRA past it; a file that times out MAX_TRIES
+    times is dropped as not adoptable); the signer compares the descriptor
+    it hashes with the recorded identity, so a file replaced or rewritten
+    since is refused, not adopted.
 
 Nothing here fails the upgrade: each problem is logged, printed, and for a
 project's, recorded for the retry.
@@ -57,8 +62,10 @@ from pathlib import Path
 from typing import Any
 
 from boxmunge import backup_sign_entry as signer
+from boxmunge import ssh_signing
 from boxmunge.backup import (
-    SIDECAR_SUFFIX, SIG_TEMP_PREFIX, SNAPSHOT_SUFFIX, TEMP_SUFFIX, snapshot_time, utc_now,
+    AHEAD_SLACK, SIDECAR_SUFFIX, SIG_TEMP_PREFIX, SNAPSHOT_SUFFIX, TEMP_SUFFIX, snapshot_time,
+    utc_now,
 )
 from boxmunge.backup_sign_entry import Identity, identity
 from boxmunge.backup_signing_key import utc_text
@@ -81,6 +88,14 @@ COMPONENT = "backup-adopt"
 # (the timers wait for it), and that one check-all run starts files for.
 APPLY_BUDGET = 120
 RETRY_BUDGET = 60
+# The apply starts a file only with this much of its budget left: the two
+# ssh-keygen runs (sign, then verify) and the publish. Its hash stops when
+# only their share is left.
+SIGN_RESERVE = 2 * ssh_signing.TIMEOUT + 10
+# How far past RETRY_BUDGET one file's hash may run in a retry (within its
+# own limit), and how many such timeouts make a file not adoptable.
+RETRY_FILE_EXTRA = 900
+MAX_TRIES = 3
 # The newest snapshots per project, and in all, the pending record holds.
 MAX_PER_PROJECT = 500
 MAX_PENDING = 5000
@@ -88,6 +103,7 @@ _WHAT = "the pending backup adoption record"
 _BUSY = "busy with another operation"
 _OUT_OF_TIME = (f"the upgrade's {APPLY_BUDGET} s for adoption ran out; adoption continues in "
                 f"the background (root's check-all)")
+_RUN_OUT = "this run's time for adoption ran out"
 _UNSIGNED = "it needs --allow-unsigned to restore"
 
 
@@ -183,13 +199,16 @@ def _entries(paths: BoxPaths) -> dict[str, dict[str, Any]]:
         try:
             files = entry["files"]
             _upgraded_at(entry)
+            tries = entry.get("tries", {})
             if not (isinstance(files, dict) and isinstance(entry["why"], str) and all(
                     isinstance(v, list) and len(v) == 4 and all(type(i) is int for i in v)
-                    for v in files.values())):
+                    for v in files.values()) and isinstance(tries, dict)
+                    and all(type(n) is int for n in tries.values())):
                 raise ValueError
         except (KeyError, TypeError, ValueError):
             raise RecordError(f"{paths.adopt_pending}: the entry for {project!r} is not "
-                              f"{{why, at (UTC), files: {{name: [dev, ino, size, ctime_ns]}}}};"
+                              f"{{why, at (UTC), files: {{name: [dev, ino, size, ctime_ns]}}, "
+                              f"tries: {{name: count}}}};"
                               f" repair or remove the file") from None
     return doc
 
@@ -219,7 +238,8 @@ def _adopt_box(paths: BoxPaths, report: AdoptionReport,
         for project in names:
             only = record[project]["files"] if record is not None else None
             at = _upgraded_at(record[project]) if record is not None else now
-            run = _Run(paths, project, st.st_uid, st.st_gid, at, deadline, clamp, report)
+            tries = dict(record[project].get("tries", {})) if record is not None else {}
+            run = _Run(paths, project, st.st_uid, st.st_gid, at, deadline, clamp, report, tries)
             try:
                 files = run.adopt(projects_fd, only)
             except Exception as e:  # noqa: BLE001 -- one project's failure never stops the rest
@@ -236,6 +256,9 @@ def _adopt_box(paths: BoxPaths, report: AdoptionReport,
                 if kept:
                     left[project] = {"why": report.deferred[project], "at": utc_text(at),
                                      "files": kept}
+                    counted = {n: c for n, c in run.tries.items() if n in kept}
+                    if counted:
+                        left[project]["tries"] = counted
     finally:
         os.close(projects_fd)
     for project, name, why in report.skipped:
@@ -266,8 +289,23 @@ class _Run:
     gid: int
     upgraded_at: datetime
     deadline: float
-    clamp: bool
+    clamp: bool          # the apply's: hashing stops at the budget too
     report: AdoptionReport
+    tries: dict[str, int]   # a file's timeouts so far
+
+    @property
+    def start_by(self) -> float:
+        """No file is started after this (time.monotonic())."""
+        return self.deadline - SIGN_RESERVE if self.clamp else self.deadline
+
+    @property
+    def hash_until(self) -> float:
+        return (self.deadline - 2 * ssh_signing.TIMEOUT if self.clamp
+                else self.deadline + RETRY_FILE_EXTRA)
+
+    @property
+    def out_of_time(self) -> str:
+        return _OUT_OF_TIME if self.clamp else _RUN_OUT
 
     def adopt(self, projects_fd: int, only: dict[str, Identity] | None) -> dict[str, Identity]:
         """Returns the candidates left to retry, newest first."""
@@ -287,14 +325,14 @@ class _Run:
                 why = self._lock(held)
                 if why is None:
                     return self._adopt_locked(backups_fd, candidates)
-                return self._defer(why, candidates)
+                return self._defer(why, dict(candidates))
         finally:
             os.close(backups_fd)
 
     def _lock(self, held: ExitStack) -> str | None:
         """Take the project's lock in `held`; or why it was not taken."""
-        if time.monotonic() >= self.deadline:
-            return _OUT_OF_TIME if self.clamp else "this run's time for adoption ran out"
+        if time.monotonic() >= self.start_by:
+            return self.out_of_time
         try:
             held.enter_context(project_lock(self.project, self.paths))
         except LockError:
@@ -307,8 +345,10 @@ class _Run:
                     ) -> list[tuple[str, Identity]]:
         """The project's snapshots with no signature file, newest first, at
         most MAX_PER_PROJECT; of `only`, those that are still the file
-        recorded (as lstat sees them: the signer checks what it opens)."""
-        found = []
+        recorded (as lstat sees them: the signer checks what it opens).
+        Names dated after the upgrade are left out before the cap, or they
+        could take every place."""
+        found, future = [], []
         for name in os.listdir(backups_fd):
             if not name.endswith(SNAPSHOT_SUFFIX) or (only is not None and name not in only):
                 continue
@@ -322,56 +362,75 @@ class _Run:
             if taken is None:
                 self._skip(name, f"it is not named as a snapshot of project {self.project} "
                                  f"taken at a real time")
+            elif taken - self.upgraded_at > AHEAD_SLACK:
+                future.append(name)
             elif only is not None and identity(st) != only[name]:
                 self._skip(name, "it changed after the upgrade recorded it")
             else:
                 found.append((taken, name, identity(st)))
+        if future:
+            self._skip("", f"{len(future)} snapshot name(s) dated after the upgrade (such as "
+                           f"{min(future)}) are not adopted: adopted, they would be restore's "
+                           f"newest pick until then")
         found.sort(reverse=True)
-        for _taken, name, _ident in found[MAX_PER_PROJECT:]:
-            self._skip(name, f"only the newest {MAX_PER_PROJECT} of a project are adopted")
+        if len(found) > MAX_PER_PROJECT:
+            self._skip("", f"{len(found) - MAX_PER_PROJECT} older snapshot(s) past the "
+                           f"newest {MAX_PER_PROJECT} of the project are not adopted (the "
+                           f"newest of them: {found[MAX_PER_PROJECT][1]})")
         return [(name, ident) for _taken, name, ident in found[:MAX_PER_PROJECT]]
 
     def _adopt_locked(self, backups_fd: int, candidates: list[tuple[str, Identity]],
                       ) -> dict[str, Identity]:
+        kept: dict[str, Identity] = {}
+        timed_out = ""
         for i, (name, ident) in enumerate(candidates):
-            if time.monotonic() >= self.deadline:
-                return self._defer(_OUT_OF_TIME if self.clamp else
-                                   "this run's time for adoption ran out", candidates[i:])
+            rest = {**kept, **dict(candidates[i:])}
+            if time.monotonic() >= self.start_by:
+                return self._defer(self.out_of_time, rest)
             try:
                 sidecar, stmt = signer.adopt(self.paths, backups_fd, self.project, name,
                                              self.uid, self.upgraded_at, ident,
-                                             self.deadline if self.clamp else None)
+                                             self.hash_until)
                 _publish(backups_fd, name + SIDECAR_SUFFIX, sidecar, self.uid, self.gid)
             except signer.Refused as e:
                 if e.code == signer.SignerExit.REFUSED_INPUT:
                     self._skip(name, str(e))
                     continue
-                if e.code == signer.SignerExit.TIMEOUT and time.monotonic() >= self.deadline \
-                        and self.clamp:
-                    return self._defer(_OUT_OF_TIME, candidates[i:])
-                return self._defer(f"the signer refused ({e.reason}): {e}", candidates[i:])
+                if e.code != signer.SignerExit.TIMEOUT:
+                    return self._defer(f"the signer refused ({e.reason}): {e}", rest)
+                if self.clamp and time.monotonic() >= self.hash_until:
+                    return self._defer(self.out_of_time, rest)
+                tries = self.tries.get(name, 0) + 1
+                if tries >= MAX_TRIES:
+                    self.tries.pop(name, None)
+                    self._skip(name, f"not adoptable: hashing it ran past its time limit "
+                                     f"{tries} times")
+                    continue
+                self.tries[name], kept[name] = tries, ident
+                timed_out = f"hashing {name} ran past its time limit (try {tries} of {MAX_TRIES})"
+                continue
             except FileExistsError:
                 self._skip(name, "a signature file appeared beside it meanwhile; it was "
                                  "left alone")
                 continue
             except Exception as e:  # noqa: BLE001 -- recorded for the retry, never raised
-                return self._defer(f"{type(e).__name__}: {e}", candidates[i:])
+                return self._defer(f"{type(e).__name__}: {e}", rest)
             log_operation(COMPONENT, f"adopted {name} (sha256 {stmt.sha256[:12]})", self.paths,
                           project=self.project,
                           detail={"sha256": stmt.sha256, "size": stmt.size})
             self.report.adopted.append((self.project, name, stmt.sha256[:12]))
-        return {}
+        return self._defer(timed_out, kept)
 
     def _skip(self, name: str, why: str) -> None:
         self.report.skipped.append((self.project, name, why))
 
-    def _defer(self, why: str, left: list[tuple[str, Identity]]) -> dict[str, Identity]:
-        if left and why not in (_BUSY, _OUT_OF_TIME):
+    def _defer(self, why: str, left: dict[str, Identity]) -> dict[str, Identity]:
+        if left and why not in (_BUSY, _OUT_OF_TIME, _RUN_OUT):
             log_error(COMPONENT, f"adoption deferred ({len(left)} snapshot(s) recorded for "
                                  f"root's check-all): {why}", self.paths, project=self.project)
         if left:
             self.report.deferred[self.project] = why
-        return dict(left)
+        return left
 
 
 def _publish(backups_fd: int, name: str, data: bytes, uid: int, gid: int) -> None:

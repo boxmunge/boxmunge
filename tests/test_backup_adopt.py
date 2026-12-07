@@ -197,10 +197,10 @@ def test_a_name_within_the_clock_slack_is_adopted(box) -> None:
 
 def test_the_retry_refuses_a_name_dated_after_the_upgrade_it_recorded(box) -> None:
     from datetime import timedelta
-    soon = (utc_now() + timedelta(hours=1)).strftime("%Y-%m-%dT%H%M%S")
+    soon = (utc_now() + timedelta(minutes=5)).strftime("%Y-%m-%dT%H%M%S")   # within the slack
     path = _snap(box, f"{P}-{soon}-0a1b2c3d-manual.tar.gz.age")
     with project_lock(P, box):
-        adopt_at_upgrade(box, OLD)   # busy: recorded unchecked
+        adopt_at_upgrade(box, OLD)   # busy: recorded
     record = read_json(box, box.adopt_pending, "x")
     record[P]["at"] = "2026-01-01T00:00:00Z"   # the upgrade was long ago
     write_json(box, box.adopt_pending, record, "x")
@@ -430,6 +430,7 @@ def test_a_file_rewritten_while_it_is_hashed_is_not_adopted(box, monkeypatch) ->
 
     def hash_then_rewrite(fd, *args):
         digest = real(fd, *args)
+        time.sleep(0.02)   # past the kernel's ctime tick
         with open(path, "r+b") as f:
             f.write(b"X")
         return digest
@@ -468,16 +469,15 @@ def test_out_of_time_the_apply_hands_the_rest_to_check_all(box, monkeypatch) -> 
 
 
 def test_a_hash_past_the_apply_budget_is_deferred_not_refused(box, monkeypatch) -> None:
+    """Started in time, its hash stops where only ssh-keygen's share of the
+    budget is left: the file is handed to check-all, not refused."""
     path = _snap(box)
-    real = backup_sign_entry._hash
-
-    def slow(fd, size, max_size, where, until=None):
-        assert until is not None, "the apply bounds the hash by its budget"
-        return real(fd, size, max_size, where, time.monotonic() - 1)   # the budget is gone
-    monkeypatch.setattr(backup_sign_entry, "_hash", slow)
+    monkeypatch.setattr(backup_adopt, "APPLY_BUDGET", 0.5)
+    monkeypatch.setattr(backup_adopt, "SIGN_RESERVE", 0)   # start it; its hash is out of time
     lines = adopt_at_upgrade(box, OLD)
-    assert any(w and "Deferred" in t for t, w in lines) and pending(box) == {P: 1}
-    assert not _sig(path).exists()
+    assert any(w and "Deferred: myapp" in t and "continues in the background" in t
+               for t, w in lines)
+    assert pending(box) == {P: 1} and not _sig(path).exists()
 
 
 def test_the_newest_snapshots_come_first_and_a_project_is_capped(box, monkeypatch) -> None:
@@ -486,7 +486,8 @@ def test_the_newest_snapshots_come_first_and_a_project_is_capped(box, monkeypatc
                      for d in ("01", "02", "03"))
     lines = adopt_at_upgrade(box, OLD)
     assert _sig(new).exists() and _sig(mid).exists() and not _sig(old).exists()
-    assert any(w and old.name in t and "only the newest 2" in t for t, w in lines)
+    capped = [t for t, w in lines if w and "past the newest 2" in t]
+    assert len(capped) == 1 and old.name in capped[0]
 
 
 def test_the_pending_record_holds_only_snapshot_names_and_is_capped(box, monkeypatch) -> None:
@@ -511,3 +512,69 @@ def test_a_lock_that_cannot_be_taken_defers_the_project(box, monkeypatch) -> Non
     lines = adopt_at_upgrade(box, OLD)
     assert any(w and "Deferred: myapp: its lock could not be taken" in t for t, w in lines)
     assert pending(box) == {P: 1} and not _sig(path).exists()
+
+
+def test_names_dated_after_the_upgrade_take_no_place_from_real_snapshots(box) -> None:
+    """Over MAX_PER_PROJECT fakes dated 2099 would otherwise fill every place."""
+    bdir = box.project_backups(P)
+    for n in range(backup_adopt.MAX_PER_PROJECT + 10):
+        (bdir / f"{P}-2099-01-01T{n // 60:04d}{n % 60:02d}-0a1b2c3d-nightly.tar.gz.age"
+         ).write_bytes(b"x")
+    real = [_snap(box), _snap(box, LEGACY)]
+    lines = adopt_at_upgrade(box, OLD)
+    assert all(_statement(box, path).adopted for path in real)
+    future = [t for t, w in lines if w and "dated after the upgrade" in t]
+    assert len(future) == 1 and f"{backup_adopt.MAX_PER_PROJECT + 10} snapshot" in future[0]
+    assert len(lines) == 2   # the summary and that one line
+
+
+def test_the_signer_refuses_a_name_dated_after_the_upgrade(box) -> None:
+    name = f"{P}-2099-01-01T000000-0a1b2c3d-nightly.tar.gz.age"
+    path = _snap(box, name)
+    fd = os.open(box.project_backups(P), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(Refused) as e:
+            backup_sign_entry.adopt(box, fd, P, name, os.getuid(), utc_now(),
+                                    backup_sign_entry.identity(os.lstat(path)))
+    finally:
+        os.close(fd)
+    assert e.value.reason == "future-name"
+
+
+def _timeout_for(name: str, monkeypatch) -> list:
+    """The signer's hash runs past its limit for `name` only."""
+    real, seen = backup_sign_entry._hash, []
+
+    def hashing(fd, size, max_size, where, until=None):
+        seen.append(until)
+        if where.name == name:
+            raise Refused(SignerExit.TIMEOUT, "timeout", f"hashing {where} ran past its limit")
+        return real(fd, size, max_size, where, until)
+    monkeypatch.setattr(backup_sign_entry, "_hash", hashing)
+    return seen
+
+
+def test_a_file_whose_hash_keeps_timing_out_stops_being_retried(box, monkeypatch) -> None:
+    newest, older = _snap(box), _snap(box, LEGACY)
+    _timeout_for(SNAP, monkeypatch)
+    lines = adopt_at_upgrade(box, OLD)
+    assert _statement(box, older).adopted is True   # not held behind it
+    assert any(w and "try 1 of 3" in t for t, w in lines) and pending(box) == {P: 1}
+    retry_pending(box)
+    assert read_json(box, box.adopt_pending, "x")[P]["tries"] == {SNAP: 2}
+    report = retry_pending(box)
+    assert report is not None and pending(box) == {}
+    assert [why for _p, n, why in report.skipped if n == SNAP] == [
+        "not adoptable: hashing it ran past its time limit 3 times"]
+    assert not _sig(newest).exists()
+
+
+def test_the_retry_bounds_each_hash(box, monkeypatch) -> None:
+    _snap(box)
+    with project_lock(P, box):
+        adopt_at_upgrade(box, OLD)
+    seen = _timeout_for("none", monkeypatch)
+    started = time.monotonic()
+    retry_pending(box)
+    limit = started + backup_adopt.RETRY_BUDGET + backup_adopt.RETRY_FILE_EXTRA + 1
+    assert seen and all(until is not None and until <= limit for until in seen)
