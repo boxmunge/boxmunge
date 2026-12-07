@@ -55,7 +55,7 @@ def _mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict:
         key = loader.construct_object(key_node, deep=True)
         if key in seen:
             raise yaml.constructor.ConstructorError(
-                None, None, f"the key {key!r} is given twice (CrowdSec refuses that)",
+                None, None, f"the key {key!r} is given twice, which CrowdSec refuses",
                 key_node.start_mark)
         seen.add(key)
     loader.flatten_mapping(node)
@@ -72,7 +72,7 @@ def load(text: str, path) -> dict[str, Any]:
     try:
         doc = yaml.load(text, Loader=_StrictLoader) if text.strip() else None  # noqa: S506
     except yaml.YAMLError as e:
-        raise BoundsError(f"{path} is not valid YAML ({e}); boxmunge will not edit it") from e
+        raise BoundsError(f"{path} is not valid YAML: {e}; boxmunge will not edit it") from e
     if doc is None:
         return {}
     if not isinstance(doc, dict):

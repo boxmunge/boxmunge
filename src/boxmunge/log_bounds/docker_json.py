@@ -36,7 +36,7 @@ another hard link or is not root's, and a line that is not dockerd's format
 
 Holds: a box hold on `caddy` or `containers` keeps that source whole
 (holding.hold_back). A project hold on `containers` keeps the project's
-containers (and its staging copy's) whole. A project hold on `caddy` keeps
+containers' (and its staging copy's) log lines from age-based scrubbing. A project hold on `caddy` keeps
 Caddy's lines for the project's domains (domain_index), its stderr lines and
 any line it cannot attribute to another project (a host no project serves
 now included); while a held project's domains cannot be read, every Caddy

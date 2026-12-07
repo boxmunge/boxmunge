@@ -4,6 +4,7 @@ written on every hold change and retention-apply run, never holding less
 than the record, and only ever the scope of the offsite holds."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -122,3 +123,19 @@ def test_a_version_that_is_not_an_integer_is_refused(paths) -> None:
     mirror_path(paths).write_text(json.dumps(doc))
     with pytest.raises(MirrorError):
         _read(paths)
+
+
+def test_refresh_names_a_record_it_may_not_read(paths, monkeypatch) -> None:
+    def denied(*a, **k):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(store, "load", denied)
+    problem = refresh(paths)
+    assert "cannot be read" in problem and "cannot be written" not in problem
+
+
+def test_refresh_returns_a_message_for_any_other_read_error(paths, monkeypatch) -> None:
+    def broken(*a, **k):
+        raise OSError(errno.EIO, "Input/output error")
+    monkeypatch.setattr(store, "load", broken)
+    problem = refresh(paths)
+    assert "holds record cannot be read" in problem and "lock" not in problem

@@ -174,3 +174,10 @@ def test_journal_dir_fds_are_closed_when_one_cannot_be_opened(layout, root,
     for fd in opened:
         with pytest.raises(OSError):
             os.fstat(fd)
+
+
+def test_a_fifo_named_like_an_archive_is_called_a_fifo(paths, layout, host, root) -> None:
+    os.mkfifo(paths.logs / "boxmunge.log.2026-01-02")
+    outcome = _run(paths, layout, host)
+    assert outcome.ok
+    assert any("not a regular file (a FIFO)" in n for r in outcome.sources for n in r.plan.notes)

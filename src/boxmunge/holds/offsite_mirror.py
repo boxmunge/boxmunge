@@ -101,12 +101,22 @@ def refresh(paths: BoxPaths) -> str | None:
     try:
         with locked(paths):
             try:
-                write_mirror(paths, load(paths))
-                return None
+                holds = load(paths)
             except HoldStateError as e:
+                holds = None
                 problem = f"the holds record cannot be read ({e}): off-site expiry is paused"
+            except PermissionError as e:
+                return (f"the holds record cannot be read ({e}): refresh must run as root; "
+                        f"the off-site holds mirror was not refreshed")
             except OSError as e:
-                return f"the off-site holds mirror {mirror_path(paths)} cannot be written: {e}"
+                return (f"the holds record cannot be read ({e}): the off-site holds mirror "
+                        f"was not refreshed")
+            if holds is not None:
+                try:
+                    write_mirror(paths, holds)
+                except OSError as e:
+                    return f"the off-site holds mirror {mirror_path(paths)} cannot be written: {e}"
+                return None
             try:
                 write_mirror(paths, box=True)
             except OSError as e:

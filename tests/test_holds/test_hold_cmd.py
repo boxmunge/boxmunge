@@ -71,6 +71,12 @@ def test_a_fail2ban_or_crowdsec_hold_warns_what_it_cannot_keep(box, capsys) -> N
     assert "fail2ban, partly: Debian's logrotate" in capsys.readouterr().out
 
 
+def test_a_containers_only_project_hold_does_not_mention_caddy(box, capsys) -> None:
+    assert _run(["start", "complaint", "--project", "myapp", "--sources", "containers"]) == 0
+    out = capsys.readouterr().out
+    assert "container log lines" in out and "Caddy lines" not in out
+
+
 def test_a_project_hold_says_what_it_keeps(box, capsys) -> None:
     assert _run(["start", "complaint", "--project", "myapp"]) == 0
     captured = capsys.readouterr()

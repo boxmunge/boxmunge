@@ -86,6 +86,17 @@ def sync_then(path: Path, text: str | None, layout: Layout, then, **kwargs) -> b
     return True
 
 
+def _fix_advice(e: BaseException) -> str:
+    cause = e.__cause__ if isinstance(e.__cause__, OSError) else e
+    if isinstance(cause, OSError) and cause.errno == errno.ENOSPC:
+        return "Free the space"
+    if isinstance(cause, OSError) and cause.errno is not None:
+        return (f"The cause is {errno.errorcode.get(cause.errno, cause.errno)} "
+                f"({os.strerror(cause.errno)}): fix the permission or the immutable "
+                f"attribute (lsattr) on the file or its directory")
+    return "Fix the cause"
+
+
 def _put_back(path: Path, before: str | None, layout: Layout, failed: BoundsError,
               kwargs: dict, *, refused: bool) -> None:
     """Restore the file after its service failed on it. Should that fail too,
@@ -99,8 +110,7 @@ def _put_back(path: Path, before: str | None, layout: Layout, failed: BoundsErro
                 f"boxmunge's change is still in {path}, and the service was not restarted "
                 f"on its old configuration")
         raise ServiceFailed(f"{failed}; then {path} could not be put back as it was ({e}): "
-                            f"{left}. Free the space or fix the cause; the next run checks it "
-                            f"again") from e
+                            f"{left}. {_fix_advice(e)}; the next run checks it again") from e
 
 
 def _parent(path: Path, make: bool) -> None:
