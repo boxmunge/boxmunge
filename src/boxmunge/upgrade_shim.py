@@ -68,12 +68,16 @@ def stderr_tail(stderr: str, limit: int = 400) -> str:
     return text[-limit:] if text else "(it wrote nothing to stderr)"
 
 
-def sudo_refusal(stderr: str) -> str | None:
+SHIM_VERB = "this upgrade-shim verb"
+
+
+def sudo_refusal(stderr: str, *, entry: str) -> str | None:
     """What to do when sudo itself refused (the deploy user's rule does not
-    permit the verb yet), or None. Only sudo's refusals count, never its
-    warnings ("unable to resolve host") or what the shim said."""
+    permit `entry`, a root entry such as SHIM_VERB or the backup signer,
+    yet), or None. Only sudo's refusals count, never its warnings ("unable
+    to resolve host") or what the entry said."""
     if not any(map(_SUDO_REFUSED.match, stderr.splitlines())):
         return None
-    return ("sudo refused: the deploy user's sudo rule does not permit this upgrade-shim "
-            "verb. The operator installs the current rule as supervisor: sudo "
+    return (f"sudo refused: the deploy user's sudo rule does not permit {entry}. The "
+            "operator installs the current rule as supervisor: sudo "
             "/opt/boxmunge/bin/boxmunge-upgrade install-sudoers")

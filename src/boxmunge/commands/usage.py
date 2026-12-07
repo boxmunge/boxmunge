@@ -289,6 +289,20 @@ Usage: boxmunge backup-sync [project]
 
 Copy encrypted backups to the off-box remote (backup_remote in boxmunge.yml).
 Never deletes anything there.""",
+    "backup-key": """\
+Usage: boxmunge backup-key show [--json]
+       boxmunge backup-key rotate [--distrust-old]   (root: sudo boxmunge-server ...)
+
+show: the box's backup signing key (public), its fingerprint, the box ID and
+retired keys: the lines to keep in your recovery notes beside backup.key.
+rotate (root): a new signing key under the same box ID. The old key stays
+trusted at restore, unless --distrust-old (after a deploy compromise).""",
+    "_backup-key-ensure": """\
+Usage: boxmunge _backup-key-ensure
+
+Internal: make the backup signing key and its public record on a box that has
+neither (install.sh, as root). Both present and matching: nothing to do.
+Anything else is refused, naming both files and the fix.""",
     "restore": """\
 Usage: boxmunge restore <project> [snapshot] [--yes] [--no-safety-snapshot]
 

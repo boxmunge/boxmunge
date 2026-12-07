@@ -72,7 +72,7 @@ sshd is configured with; the `boxmunge-sftp` subsystem wrapper refuses it too. C
 - **Network** — every routed service (and Caddy) shares the `boxmunge-proxy` Docker network, so a routed container can open connections to another project's routed services on their ports. Services that are not routed (`internal: true`, or not in the manifest) sit only on their project's own networks. There is no network policy between routed services. Compose also registers each routed service's own name (`web`, `api`) on `boxmunge-proxy`, and that name is shared by every project that routes a service of the same name, the project's own staging copy included. boxmunge gives `boxmunge-proxy` the lowest `gw_priority` of a routed service's networks (Docker Engine 28 and newer honour it), so a bare-name lookup is answered by the project's own networks first, and the container's outbound traffic leaves through them too; but any name the routed service's own networks do not carry (a sibling that is not running, during a deploy or a crash, or one the project lacks) also resolves to another project's service: it is answered on `boxmunge-proxy`, by every other project's service of that name. Address siblings from a routed service by their network-qualified name (`api.<project>_default`, or the staging project's `<project>-staging_default`). Aliases are not shared: each `<project>-<service>` names one service only. Acceptable for single-owner.
 - **Docker daemon, kernel, and host resources** — all projects run on one Docker daemon and one kernel; container hardening limits, but does not remove, what a compromised container can do to its neighbours (CPU, memory, and disk are shared unless `limits` are set).
 - **Docker group** — the deploy user is in the `docker` group, which is effectively equivalent to root on the host (a user can mount the host filesystem via `docker run -v /:/host`). This is an intentional trade-off: the deploy user needs to run `docker compose` for deployments, and Docker's permission model requires group membership. Because of that, the restricted shell and the code projects ship are the boundary for the deploy key: deploy's login shell is the restricted shell, sshd opens no channel that bypasses it, and the shell runs only its allowlist, in an environment it cleans first; a project's `pre_deploy` hook runs as deploy by design. Code that runs as the deploy user any other way, through a bug in an allowlisted command for example, is root.
-- **Backup encryption key** — the deploy user can read the age identity key at `/opt/boxmunge/config/backup.key` (mode 640, group deploy). This is required for backup and restore operations to work without sudo. An authenticated deploy user can decrypt any backup snapshot.
+- **Backup encryption key** — the deploy user can read the age identity key at `/opt/boxmunge/config/backup.key` (mode 640, group deploy). This is required for backup and restore operations to work without sudo. An authenticated deploy user can decrypt any backup snapshot. The backup *signing* key is the exception: it is root's alone, and deploy can only ask root's signer for a signature (see "The backup signer").
 - **Backups** — the deploy user can trigger backup/restore for any project.
 
 ## Container Escape and Root Restarts
@@ -228,9 +228,10 @@ remapped as container root, so they hold its TLS keys as host S+0).
 
 The upgrade shim (`/opt/boxmunge/bin/boxmunge-upgrade`) runs as root: from the
 health and auto-update timers, and from the deploy shell through a scoped sudo
-rule. It is the one place where deploy-reachable input crosses into root, so it
-treats that input as untrusted even though the docker-group concession above
-means deploy is not a hard boundary today.
+rule. It is one of two places where deploy-reachable input crosses into root
+(the other is the backup signer, below), so it treats that input as untrusted
+even though the docker-group concession above means deploy is not a hard
+boundary today.
 
 `/opt/boxmunge/upgrade-state/` is `root:deploy 0770`, because the deploy shell
 ends upgrade probation early by removing `probation.json`. Every value the shim
@@ -350,10 +351,11 @@ On a host with no deploy user the hook is not run and the deploy fails, saying s
 
 ### What deploy may ask root to do
 
-`/etc/sudoers.d/boxmunge-deploy` grants deploy exactly five shim invocations:
+`/etc/sudoers.d/boxmunge-deploy` grants deploy exactly five shim invocations and
+the backup signer's two (see "The backup signer" below):
 
 ```text
-Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *
+Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = /opt/boxmunge/bin/boxmunge-upgrade auto, /opt/boxmunge/bin/boxmunge-upgrade target *, /opt/boxmunge/bin/boxmunge-upgrade repair-deps, /opt/boxmunge/bin/boxmunge-upgrade check *, /opt/boxmunge/bin/boxmunge-upgrade guide *, /opt/boxmunge/bin/boxmunge-backup-sign check, /opt/boxmunge/bin/boxmunge-backup-sign sign *
 Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS
 ```
@@ -470,6 +472,89 @@ calls it, and so does every upgrade, twice: the running shim before it installs
 anything, and the new shim once the upgrade has installed it, each checking the
 new file with `visudo -c`. A box carrying an older or wider rule is tightened
 on its next upgrade, and a hand-edited rule is put back.
+
+### The backup signer
+
+Snapshots are encrypted with age. That keeps them confidential, but it does not show where they
+came from: anyone with the public age recipient can make a file the box would decrypt. Each box
+therefore has its own Ed25519 signing key. The key is used only by root, through
+`/opt/boxmunge/bin/boxmunge-backup-sign`. That wrapper is root's (0755) and is written by
+install.sh. Signing and checking signatures use OpenSSH's `ssh-keygen -Y sign` and
+`ssh-keygen -Y verify`. ssh-keygen is on every box with sshd, so signing adds no library.
+
+**The key.** It is kept at `config/signing/backup-signing.key`: root 0600, in a root:root 0700
+directory. It is never mounted into a container and never readable by deploy, `manage@` or any
+project user. Root reads it only through descriptors: the directory is opened without following
+a link and must be root's, mode 0700; the key is opened beneath it without following a link and
+must be a plain root-owned file with one link and no group or other bits. Root checks it is an
+unencrypted OpenSSH Ed25519 key that names the key in `config/backup-signing.pub` (root:deploy
+0640). That public record also holds the box ID: 128 random bits, with no time in it. Nothing
+else identifies the box: no
+hostname, no label. The installer makes the key on a box without one, and
+`backup-key rotate` (root) replaces it. Nothing makes a key from input or falls back to another
+key.
+
+**The wrapper** works like `bin/boxmunge-shell`. It runs root's `env-active` link directly and
+never reads the deploy-writable `upgrade-state/active-slot`. It starts from `/` with stdin
+closed. Through `/usr/bin/env -i` it passes on nothing of its caller's environment except `SUDO_UID`,
+and it runs Python isolated (`python -I -m boxmunge.backup_sign_entry`), so no `PYTHON*`
+variable and no working directory reaches the import path. deploy reaches it with
+`sudo -n ... check` or `sudo -n ... sign <project> <temp> <final>`, under the same `Defaults`
+line as the shim's verbs. Root callers (a pre-deploy snapshot under `sudo boxmunge prod-deploy`,
+container-update, the upgrade's apply) run it directly and drop every `SUDO_*` variable first.
+Without that, the supervisor's `SUDO_UID` would be logged as the caller.
+
+**What it checks.** The signer runs only as root. It takes a caller with no `SUDO_UID` for
+root, and refuses a `SUDO_UID` that is not all digits. It accepts any all-digit `SUDO_UID`:
+deploy reaches the signer only through its exact sudoers entries, and any other account that can
+run it through sudo (the supervisor) can be root anyway. The log line names the `SUDO_UID`. Its
+arguments must be plain ASCII names: one that starts with `-`, or with `.` (other than the
+temporary file's own form), is refused before anything else is looked at. It trusts nothing from
+the caller but three names, and checks each:
+- the project name must be valid;
+- the temporary file's name must be `.encrypt-<12 hex>.tmp`, the form backup's encryption makes;
+- the final name must parse as a snapshot of that project and must not exist yet.
+
+It reaches `projects/<p>/backups/` without following a link at any level. The scope it signs
+(`project:<p>`) comes from that walk, never from an argument. It opens the file beneath that
+directory without following a link and without blocking. The file must be a regular file with
+one link, owned by the platform owner, and no larger than `backup_signing.max_size` (100 GiB by
+default). It hashes the file from that descriptor within a time limit (60 s plus 30 s per GiB).
+It signs a statement of:
+- the file's sha256 and size and its name;
+- the scope;
+- the box ID;
+- the time, from root's clock;
+- the format version.
+
+It checks its own signature against the public record before it prints anything. It prints the
+signature file (at most 4 KiB) and writes nothing except its log line. The caller writes the
+signature file. The signer never reads stdin and takes no lock. Each refusal is exactly one line
+on stderr naming the reason (a success writes nothing there), and the exit code says which kind
+of refusal it was.
+
+**What a compromised deploy can and cannot do.** A signature means "this box made or accepted
+this backup". It does not mean "nobody tampered with the content before it was signed".
+deploy writes the backups, so a compromised deploy can:
+- get signatures on content of its choosing, within the checks above;
+- copy one project's ciphertext into another project's `backups/` and get it signed for that
+  project, since deploy owns every project;
+- delete snapshots and their signature files;
+- plant a signed backup that stays valid after the compromise ends, until
+  `backup-key rotate --distrust-old`;
+- make the signer hash large files over and over, within the size cap and the time limit.
+
+It cannot:
+- read the private key;
+- get a signature for a scope other than the one the file's location implies;
+- choose the signed time;
+- make the signer open anything outside a project's `backups/`, follow a link, block on a FIFO,
+  or read a file deploy does not own;
+- make root write anywhere.
+
+deploy is root-equivalent through the docker group anyway (above). The signer protects
+restores against the off-site store, and later against per-project users: it is not a
+boundary against deploy.
 
 ## Explicitly Out of Scope
 

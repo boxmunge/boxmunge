@@ -24,7 +24,7 @@ from boxmunge.upgrade_guide import (
     compose_guide, guide_to_json, render_guide, up_to_date_json, up_to_date_text,
 )
 from boxmunge.upgrade_notes import NotesError
-from boxmunge.upgrade_shim import guide_command, stderr_tail, sudo_refusal
+from boxmunge.upgrade_shim import SHIM_VERB, guide_command, stderr_tail, sudo_refusal
 from boxmunge.upgrade_target import (
     TargetError, installed_release, is_newer, not_newer, resolve_target,
 )
@@ -46,7 +46,7 @@ def _fetch_notes(paths: BoxPaths, target: str) -> bytes | str:
     stderr = done.stderr.decode("utf-8", "replace")
     return (f"the signed upgrade notes of {target} could not be fetched or verified (the "
             f"upgrade shim exited {done.returncode}): {stderr_tail(stderr)}"
-            + (f". {hint}" if (hint := sudo_refusal(stderr)) else ""))
+            + (f". {hint}" if (hint := sudo_refusal(stderr, entry=SHIM_VERB)) else ""))
 
 
 def run_upgrade_howto(paths: BoxPaths, version: str | None, *, as_json: bool) -> int:

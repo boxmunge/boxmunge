@@ -134,6 +134,22 @@ class TestAllowedCommands:
         assert "supply-chain" in ALLOWED_COMMANDS
         assert operator_only_reason("supply-chain", args) is None
 
+    @pytest.mark.parametrize("args,allowed", [
+        (["show"], True), (["show", "--json"], True), (["--help"], True),
+        ([], True),   # the command itself gives the usage error
+        (["rotate"], False), (["rotate", "--distrust-old"], False),
+        (["--json", "rotate"], False), (["--distrust-old", "rotate"], False),
+        (["--rotate"], False), (["x", "rotate"], False), (["ROTATE"], False),
+        (["rotate=1"], False), (["--", "rotate"], False), (["list"], False),
+        (["--json", "show"], False),
+    ])
+    def test_shell_allows_backup_key_show_only(self, args, allowed) -> None:
+        from boxmunge.shell import operator_only_reason
+        assert "backup-key" in ALLOWED_COMMANDS
+        reason = operator_only_reason("backup-key", args)
+        assert (reason is None) == allowed
+        assert allowed or "sudo boxmunge-server backup-key rotate" in reason
+
     def test_shell_allows_job_and_jobs(self) -> None:
         assert {"job", "jobs"} <= ALLOWED_COMMANDS
 
@@ -180,6 +196,7 @@ class TestAllowedCommands:
             "_supply-chain-grandfather",  # root install step
             "_caddy-trust-apply",  # root install step
             "_crowdsec-apply",  # root install step
+            "_backup-key-ensure",  # root install step: writes the root-only signing key
             "_kev-prime",  # root install step
             "retention-apply",  # Operator-only (root): writes journald/CrowdSec/auditd config.
             "unban",             # Operator-only (root): cscli needs root.
