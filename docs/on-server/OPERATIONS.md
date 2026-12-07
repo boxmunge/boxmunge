@@ -3173,7 +3173,9 @@ Each failure alert ends with the next step: when no package was changed, that bo
 again in the next window (or `docker-patch --now`); when packages were changed, that boxmunge
 does not undo it by itself (in window mode the next window patches again only if a newer version
 is available or the packages were rolled back) and how to check the projects and the Docker
-state. The retry sentences appear only when `host_patching.docker` is not `manual`.
+state. The retry sentences appear only when `host_patching.docker` is not `manual`; when
+`host_patching` cannot be used, the alert says so and promises no retry (if the whole
+`boxmunge.yml` cannot be read, no push can be sent at all: the failure is only logged).
 A run cut short (a reboot) keeps its mark and starting versions through deferrals, and the next
 tick in the window finishes it or rolls it back. The record of the runs is root's, in
 `upgrade-root/docker-patch.json`; `health` (as root) warns when a patch has been pending with no

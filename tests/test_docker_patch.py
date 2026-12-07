@@ -131,11 +131,13 @@ def test_manual_mode_failure_from_now_promises_no_retry(paths: BoxPaths, box: Bo
     assert "tries the patch again" not in box.alerts[-1][1]
 
 
-def test_unreadable_config_still_alerts_without_promising_a_retry(
+def test_unusable_host_patching_alerts_without_promising_a_retry(
         paths: BoxPaths, box: Box, monkeypatch) -> None:
     monkeypatch.setattr(docker_patch, "held", lambda paths, name: name == "shop")
     box.stopped = {"shop": ["shop-web-1"]}
-    paths.config_file.write_text("hostname: [unclosed")
+    paths.config_file.write_text(yaml.safe_dump({
+        "hostname": "box", "admin_email": "ops@example.com",
+        "host_patching": {"docker": "sometimes"}}))
     assert docker_patch.run_now(paths) == 1
     box.stopped = {}
     box.remapped_after = {1: False}
@@ -143,9 +145,19 @@ def test_unreadable_config_still_alerts_without_promising_a_retry(
     sent = [a for a in box.alerts if a[0].startswith("Docker patch")]
     assert [t for t, _, _ in sent] == ["Docker patch failed", "Docker patch rolled back"]
     for _, body, _ in sent:
-        assert "boxmunge.yml could not be read" in body
+        assert "host_patching in boxmunge.yml could not be used" in body
         assert "tries again" not in body and "tries the patch again" not in body
         assert "docker-patch --now" in body
+
+
+def test_an_unreadable_config_does_not_crash_the_failure_path(paths: BoxPaths, box: Box,
+                                                              monkeypatch) -> None:
+    monkeypatch.setattr(docker_patch, "held", lambda paths, name: name == "shop")
+    box.stopped = {"shop": ["shop-web-1"]}
+    paths.config_file.write_text("hostname: [unclosed")
+    assert docker_patch.run_now(paths) == 1
+    assert _record(paths)["result"] == "failed"
+    assert "tries again" not in box.alerts[-1][1]
 
 
 def test_in_the_window_it_patches_within_each_major_and_restarts_projects(

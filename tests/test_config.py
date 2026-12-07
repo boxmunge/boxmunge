@@ -45,6 +45,18 @@ logging:
         with pytest.raises(ConfigError, match="not found"):
             load_config(BoxPaths(root=tmp_root))
 
+    def test_mixed_type_keys_in_a_boolean_block_raise_config_error(self, tmp_root: Path) -> None:
+        from boxmunge.paths import BoxPaths
+        _write_config(tmp_root, "hostname: h\nadmin_email: a@b.c\nswap: {1: a, x: b, managed: true}\n")
+        with pytest.raises(ConfigError, match="Unknown key"):
+            load_config(BoxPaths(root=tmp_root))
+
+    def test_deeply_nested_yaml_raises_config_error(self, tmp_root: Path) -> None:
+        from boxmunge.paths import BoxPaths
+        _write_config(tmp_root, "hostname: h\nadmin_email: a@b.c\nx: " + "[" * 100000 + "\n")
+        with pytest.raises(ConfigError, match="too deeply|not valid YAML"):
+            load_config(BoxPaths(root=tmp_root))
+
     def test_missing_required_field_raises(self, tmp_root: Path) -> None:
         _write_config(tmp_root, "ssh_port: 922\n")
         from boxmunge.paths import BoxPaths
