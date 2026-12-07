@@ -104,15 +104,21 @@ def certificate_identity(tag: str) -> str:
 
 
 def _verify_signature(release_dir: Path, tag: str, cosign: Path) -> None:
-    result = subprocess.run(
-        [str(cosign), "verify-blob",
-         "--certificate-identity", certificate_identity(tag),
-         "--certificate-oidc-issuer", COSIGN_OIDC_ISSUER,
-         "--signature", str(release_dir / f"{SUMS}.sig"),
-         "--certificate", str(release_dir / f"{SUMS}.cert"),
-         str(release_dir / SUMS)],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        result = subprocess.run(
+            [str(cosign), "verify-blob",
+             "--certificate-identity", certificate_identity(tag),
+             "--certificate-oidc-issuer", COSIGN_OIDC_ISSUER,
+             "--signature", str(release_dir / f"{SUMS}.sig"),
+             "--certificate", str(release_dir / f"{SUMS}.cert"),
+             str(release_dir / SUMS)],
+            capture_output=True, text=True, check=False,
+        )
+    except OSError as e:
+        raise ReleaseError(
+            f"boxmunge cannot run cosign at {cosign}: {e}. If this is the copy boxmunge "
+            "downloaded, install cosign yourself and put it on your PATH, then re-run."
+        ) from e
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         raise ReleaseError(

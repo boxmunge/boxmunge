@@ -123,6 +123,21 @@ def test_oserror_names_url_and_cause() -> None:
     assert URL in str(e.value)
 
 
+def test_truncated_body_is_an_error_not_a_short_success() -> None:
+    resp = _Resp(b"x" * 100)
+    resp.headers["Content-Length"] = "5000"
+    with pytest.raises(DownloadError, match="truncated") as e:
+        _run(resp)
+    assert URL in str(e.value) and "re-run" in str(e.value)
+
+
+def test_dropped_chunked_response_is_a_download_error() -> None:
+    import http.client
+    with pytest.raises(DownloadError, match="connection dropped") as e:
+        _run(_Resp(b"", fail=http.client.IncompleteRead(b"partial")))
+    assert URL in str(e.value)
+
+
 def test_quiet_prints_nothing_even_on_a_terminal() -> None:
     out = _Tty()
     stream_download(URL, lambda b: None, max_bytes=10**9, quiet=True,

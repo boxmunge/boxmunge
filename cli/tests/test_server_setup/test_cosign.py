@@ -141,6 +141,14 @@ def test_download_error_becomes_cosign_error_with_manual_route(tmp_path: Path, p
     assert "releases" in str(e.value) and "several minutes" in str(e.value)
 
 
+def test_cannot_move_into_place_is_a_cosign_error(tmp_path: Path, pinned) -> None:
+    (cache_dir("Darwin", {}, tmp_path / "home") / "cosign").mkdir(parents=True)
+    with pytest.raises(CosignError, match="cosign") as e:
+        _resolve(tmp_path, FakeDownload())
+    assert "releases" in str(e.value)
+    assert list(cache_dir("Darwin", {}, tmp_path / "home").glob(".cosign-*")) == []
+
+
 def test_linux_pins_and_version_match_bootstrap() -> None:
     text = (Path(__file__).resolve().parents[3] / "bootstrap" / "cosign.sh").read_text()
     assert re.search(r'^COSIGN_VERSION="([^"]+)"', text, re.M).group(1) == COSIGN_VERSION

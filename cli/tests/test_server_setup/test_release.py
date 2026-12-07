@@ -84,17 +84,28 @@ def test_resolved_cosign_path_is_the_one_run(tmp_path: Path, fake_remote) -> Non
     assert len(fake_remote.calls("cosign")) == 1
 
 
+def test_cosign_that_cannot_execute_is_a_release_error(tmp_path: Path) -> None:
+    dud = tmp_path / "cosign"
+    dud.write_text("not executable")
+    dud.chmod(0o644)
+    with pytest.raises(ReleaseError, match="cannot run cosign") as e:
+        fetch_verified_installer(TAG, tmp_path, fetch=_fetcher(_assets()), cosign=lambda: dud)
+    assert "PATH" in str(e.value)
+
+
 def test_production_fetch_announces_the_installer_download(monkeypatch, capsys) -> None:
     real = release.stream_download
     body = b"installer"
     seen = []
 
     class Resp:
-        headers = {"Content-Length": str(len(body))}
+        def __init__(self) -> None:
+            self.headers = {"Content-Length": str(len(body))}
+            self._data = [body]
         def __enter__(self): return self
         def __exit__(self, *exc): return None
-        def read(self, n, _data=[body]):
-            return _data.pop() if _data else b""
+        def read(self, n):
+            return self._data.pop() if self._data else b""
 
     def with_fake_opener(url, sink, **kw):
         seen.append(url)

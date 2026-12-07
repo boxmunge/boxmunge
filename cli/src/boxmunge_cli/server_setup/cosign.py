@@ -125,6 +125,8 @@ def resolve_cosign(download: Download = stream_download, system: str | None = No
         os.replace(tmp, target)
     except DownloadError as e:
         raise CosignError(f"{e}\n{_MANUAL}") from e
+    except OSError as e:
+        raise CosignError(f"Cannot put cosign into place in {cache}: {e}. {_MANUAL}") from e
     finally:
         tmp.unlink(missing_ok=True)
     return target

@@ -10,6 +10,7 @@ network error into a message that names the URL and the way out.
 
 from __future__ import annotations
 
+import http.client
 import io
 import sys
 import time
@@ -75,12 +76,19 @@ def stream_download(url: str, sink: Callable[[bytes], None], *, max_bytes: int,
                     last, shown = now, True
                     out.write(("\r" if tty else "") + _progress(done, total) + ("" if tty else "\n"))
                     out.flush()
+    except http.client.HTTPException as e:
+        raise DownloadError(f"Download failed, connection dropped ({e!r}): {url}. "
+                            "Check your connection and re-run.") from e
     except OSError as e:
         if _is_timeout(e):
             raise DownloadError(
                 f"Download stalled (no data for {STALL_SECONDS} s): {url}. "
                 "Check your connection and re-run.") from e
         raise DownloadError(f"Download failed: {url}: {e}") from e
+    if total is not None and done != total:
+        # http.client returns a short body on early EOF instead of raising.
+        raise DownloadError(f"Download truncated ({done} of {total} bytes): {url}. "
+                            "Check your connection and re-run.")
     if tty and shown:
         out.write("\r" + " " * 60 + "\r")
     print(f"  fetched {done / _MB:.1f} MB in {clock() - started:.0f} s", file=out, flush=True)
