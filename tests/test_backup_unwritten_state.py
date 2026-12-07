@@ -217,7 +217,7 @@ def test_a_snapshot_stored_but_not_confirmed_on_disk_is_said_to_be_there(
     [nightly] = [n for n in names if "-nightly" in n]
     [by_hand] = [n for n in names if "-manual" in n]
     assert sorted(f.name for f in paths.project_backups(P).iterdir()) == sorted(
-        [nightly, by_hand])                                   # no temporary file left
+        [nightly, by_hand, f"{nightly}.sig", f"{by_hand}.sig"])   # no temporary file left
     assert f"The snapshot {by_hand} is in place" in capsys.readouterr().err
     [(title, body, _priority)] = alerts.sent
     assert title == FAILED[0] and "Input/output error" in body

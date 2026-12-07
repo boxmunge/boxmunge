@@ -1,0 +1,12 @@
+[Unit]
+Description=boxmunge daily log retention timer
+
+[Timer]
+# Daily, after backup-sync (03:00). It does nothing while logging.max_age is
+# unset, beyond removing what an earlier setting wrote. A day missed while
+# the box was off runs at the next boot.
+OnCalendar=*-*-* 04:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

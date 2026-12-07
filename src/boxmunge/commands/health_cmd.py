@@ -356,6 +356,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("host-config", _in("host_config", "check_host_config", paths)),
         ("backup-freshness", _in("backup_freshness", "check_backup_freshness", paths)),
         ("offsite-retention", _in("offsite_retention", "check_offsite_retention", paths)),
+        ("retention-bounds", _in("retention_bounds", "check_retention_bounds", paths)),
         ("container-updates", _in("container_updates", "check_container_updates", paths)),
         ("platform-updates", _in("platform_updates", "check_platform_updates", paths)),
         ("upgrade-probation", _in("upgrade_probation", "check_upgrade_probation", paths)),

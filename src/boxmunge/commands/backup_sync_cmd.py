@@ -4,6 +4,7 @@
 import sys
 from datetime import datetime, timezone
 
+from boxmunge.backup import SIDECAR_SUFFIX, SNAPSHOT_SUFFIX
 from boxmunge.backup_alerts import deliver
 from boxmunge.backup_evidence import (
     deployed_projects, record_sync_not_expected, record_sync_run, record_synced,
@@ -19,6 +20,8 @@ from boxmunge.system_container import SystemContainerError
 
 
 _IMMUTABLE_REFUSAL = "immutable file modified"
+# What goes off-site: each snapshot and its signature (backup.sidecar_path).
+SYNCED = (SNAPSHOT_SUFFIX, SNAPSHOT_SUFFIX + SIDECAR_SUFFIX)
 
 
 def _failure_text(error: SystemContainerError) -> str:
@@ -44,7 +47,9 @@ def run_backup_sync(paths: BoxPaths, project_name: str | None = None) -> int:
     rule). ``--immutable``: a snapshot is written once under a unique name,
     so a remote object that already exists with different content is never
     overwritten; the sync fails naming it.
-    Layout on the remote: ``<remote>/<project>/backups/<snapshot>``.
+    Layout on the remote: ``<remote>/<project>/backups/<snapshot>``, each
+    snapshot's signature (``<snapshot>.sig``) beside it: a snapshot is
+    copied with its sidecar, as it is pruned with it.
 
     The all-projects form is the nightly timer's: its outcome is recorded,
     and a failure alerts (backup_alerts). A one-project sync records only
@@ -78,11 +83,13 @@ def _sync(paths: BoxPaths, project_name: str | None) -> int:
     if project_name:
         src = paths.project_backups(project_name)
         dest = f"{remote}/{project_name}/backups"
-        include = "/*.tar.gz.age"
+        where = "/"
     else:
         src = paths.projects
         dest = remote
-        include = "/*/backups/*.tar.gz.age"
+        where = "/*/backups/"
+    includes = [arg for suffix in SYNCED
+                for arg in ("--include", f"{where}*{suffix}")]
 
     print(f"Copying backups to {dest}...")
 
@@ -92,7 +99,7 @@ def _sync(paths: BoxPaths, project_name: str | None) -> int:
     try:
         tools = connect(paths)
         tools.run(["rclone", "copy", tools.path(src), dest,
-                   "--include", include,
+                   *includes,
                    "--immutable",
                    "--config", RCLONE_CONFIG])
     except SystemContainerError as e:

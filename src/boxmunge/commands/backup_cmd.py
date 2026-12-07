@@ -7,11 +7,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import boxmunge.backup as _backup
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.backup_source import backup_source
 from boxmunge.backup import (
-    SNAPSHOT_RETENTION, BackupError, BackupKind, backup_filename,
+    SNAPSHOT_RETENTION, BackupError, BackupKind, SnapshotUnconfirmed, backup_filename,
     resolve_backup_service,
 )
 from boxmunge.backup_alerts import deliver
@@ -31,6 +30,8 @@ from boxmunge.project_inventory import project_dir_names
 from boxmunge.probation import clear_probation_if_active
 from boxmunge.release import ReleaseStateError
 from boxmunge.snapshot_pairings import prune_unpaired
+from boxmunge.signer_client import SignerError
+from boxmunge.snapshot_publish import SignerCheck, SnapshotNotStored, store_snapshot
 
 # Total wall-clock budget for retrying lock-held projects in run_backup_all.
 # Bounded so a stuck deploy doesn't keep nightly backup running forever.
@@ -46,12 +47,14 @@ class BackupResult:
     without one: `skipped` says why none was written (type none, a
     quarantined project, a backup_source skip). When that skip alerted,
     `cause` says it too, and the run is not excused. rc 1: the backup
-    failed, and `cause` says why."""
+    failed, and `cause` says why; `signer` holds the backup signer's own
+    refusal when that is why (its `fix` says what to do)."""
 
     rc: int
     snapshot: Path | None = None
     cause: str | None = None
     skipped: str | None = None
+    signer: SignerError | None = None
 
     def __post_init__(self) -> None:
         if self.rc != 0 and not self.cause:
@@ -63,9 +66,9 @@ class BackupResult:
         return self.rc == 0 and self.snapshot is None and self.cause is None
 
 
-def _failed(cause: str) -> BackupResult:
+def _failed(cause: str, signer: SignerError | None = None) -> BackupResult:
     print(f"ERROR: {cause}", file=sys.stderr)
-    return BackupResult(1, cause=cause)
+    return BackupResult(1, cause=cause, signer=signer)
 
 
 class BackupAttemptResult(enum.Enum):
@@ -82,10 +85,16 @@ class BackupAttemptResult(enum.Enum):
 
 
 def sweep_stale_dumps(paths: BoxPaths, project_name: str) -> None:
-    """Remove plaintext dumps a killed backup left behind. Caller holds the lock."""
-    for stale in remove_stale_dumps(paths, project_name):
-        log_warning("backup", f"Removed stale plaintext dump {stale.name} left by an "
-                    "interrupted backup", paths, project=project_name)
+    """Remove what a killed backup left behind: plaintext dumps, encryption
+    and signature temps, and sidecars with no snapshot. Caller holds the lock."""
+    for what, stale, removed in remove_stale_dumps(paths, project_name):
+        if removed:
+            log_warning("backup", f"Removed {what} {stale.name} left by an interrupted "
+                        f"backup", paths, project=project_name)
+        else:
+            log_warning("backup", f"Left {stale}: named as a {what}, but not a regular "
+                        f"file (a directory or a link boxmunge did not make). Remove it.",
+                        paths, project=project_name)
 
 
 def list_snapshots(paths: BoxPaths, project_name: str) -> list[Path]:
@@ -159,6 +168,7 @@ def snapshot_locked(
     manifest: dict | None = None,
     compose_file: Path | None = None,
     offline: bool = False,
+    signer: SignerCheck | None = None,
 ) -> BackupResult:
     """The backup core. Caller holds the project lock; never takes it.
 
@@ -182,6 +192,11 @@ def snapshot_locked(
     ``offline`` (data chown, over a stopped backup service) dumps in a
     one-off container of the service instead (backup_offline): the data is
     at rest, so a pause or a quarantine does not stop it.
+
+    Every snapshot is signed (snapshot_publish). Before the dump the backup
+    signer is asked whether it can sign (``signer``: backup-all's one check
+    for the run; None asks afresh): one that cannot fails the backup before
+    anything is dumped, and no snapshot is ever published unsigned.
     """
     block = is_blocked(project_name, paths)
     if block and block.reason is BlockReason.MIGRATING or (
@@ -250,9 +265,16 @@ def snapshot_locked(
 
     if not key_path.exists():
         return _failed(f"Backup encryption key not found: {key_path}")
+    signer = signer or SignerCheck(paths)
+    try:
+        signer.require()
+    except SnapshotNotStored as e:
+        log_error("backup", f"Backup not taken: {e}", paths, project=project_name)
+        return _failed(f"Snapshot not taken (nothing was dumped): {e}", e.signer)
 
     return _run_backup_inner(
         project_name, paths, dump_command, service, kind, retention, compose_file, offline,
+        signer=signer,
     )
 
 
@@ -265,6 +287,8 @@ def _run_backup_inner(
     retention: int,
     compose_file: Path | None = None,
     offline: bool = False,
+    *,
+    signer: SignerCheck | None = None,
 ) -> BackupResult:
     print(f"{project_name}: starting {kind.value} backup (service: {service})...")
     sweep_stale_dumps(paths, project_name)
@@ -279,14 +303,16 @@ def _run_backup_inner(
     fname = backup_filename(project_name, kind)
     published = paths.project_backups(project_name) / fname
     try:
-        _backup.encrypt_file(raw_path, published, paths)
-    except _backup.SnapshotUnconfirmed as e:   # stored, so recorded; still a failed run
+        store_snapshot(paths, project_name, raw_path, published,
+                       signer or SignerCheck(paths))
+    except SnapshotUnconfirmed as e:   # stored, so recorded; still a failed run
         record_snapshot(paths, project_name, fname)
         log_error("backup", str(e), paths, project=project_name)
         return _failed(str(e))
-    except (BackupError, OSError) as e:   # the key is gone, age failed, no room, no link
+    except (BackupError, OSError) as e:   # the key is gone, age failed, unsigned, no room
         log_error("backup", f"Backup not stored: {e}", paths, project=project_name)
-        return _failed(f"Snapshot not stored: {e}")
+        return _failed(f"Snapshot not stored: {e}",
+                       e.signer if isinstance(e, SnapshotNotStored) else None)
     finally:
         unlink_nofollow(raw_path, missing_ok=True)
     record_snapshot(paths, project_name, fname)
@@ -300,7 +326,8 @@ def _run_backup_inner(
     return BackupResult(0, snapshot=published)
 
 
-def _attempt_locked_backup(name: str, paths: BoxPaths) -> BackupAttemptResult:
+def _attempt_locked_backup(name: str, paths: BoxPaths, signer: SignerCheck,
+                           ) -> BackupAttemptResult:
     """Attempt a single backup under the project lock (audit I-NEW-2).
 
     Returns:
@@ -310,7 +337,7 @@ def _attempt_locked_backup(name: str, paths: BoxPaths) -> BackupAttemptResult:
     """
     try:
         with project_lock(name, paths):
-            result = snapshot_locked(name, paths, kind=BackupKind.NIGHTLY)
+            result = snapshot_locked(name, paths, kind=BackupKind.NIGHTLY, signer=signer)
     except LockError:
         return BackupAttemptResult.LOCKED
     if result.rc != 0:
@@ -321,12 +348,13 @@ def _attempt_locked_backup(name: str, paths: BoxPaths) -> BackupAttemptResult:
     return BackupAttemptResult.OK
 
 
-def _attempt_isolated(name: str, paths: BoxPaths) -> BackupAttemptResult:
+def _attempt_isolated(name: str, paths: BoxPaths, signer: SignerCheck,
+                      ) -> BackupAttemptResult:
     """_attempt_locked_backup for a fleet loop: a project whose inputs cannot
     be read is reported and FAILED, so the loop reaches every other project
     and its retries and lock alert still run."""
     try:
-        return _attempt_locked_backup(name, paths)
+        return _attempt_locked_backup(name, paths, signer)
     except PROJECT_INPUT_ERRORS as e:
         report_project_failure("backup-all", name, e, paths)
         record_failure(paths, name, str(e))
@@ -385,6 +413,7 @@ def _backup_all(paths: BoxPaths) -> int:
 
     failed: list[str] = []
     locked: list[str] = []
+    signer = SignerCheck(paths)   # asked once, by the first project that dumps
 
     # First pass: try every unblocked project once. Skip paused/quarantined
     # cleanly — quarantined gets a structured log entry; paused historically
@@ -414,7 +443,7 @@ def _backup_all(paths: BoxPaths) -> int:
             record_failure(paths, name, str(e))
             failed.append(name)
             continue
-        result = _attempt_isolated(name, paths)
+        result = _attempt_isolated(name, paths, signer)
         if result == BackupAttemptResult.OK:
             continue
         if result == BackupAttemptResult.LOCKED:
@@ -440,7 +469,7 @@ def _backup_all(paths: BoxPaths) -> int:
                 continue
             outcome: BackupAttemptResult = BackupAttemptResult.LOCKED
             while time.monotonic() < deadline:
-                outcome = _attempt_isolated(name, paths)
+                outcome = _attempt_isolated(name, paths, signer)
                 if outcome != BackupAttemptResult.LOCKED:
                     break
                 time.sleep(_LOCK_RETRY_INTERVAL_SECONDS)

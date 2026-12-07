@@ -1,9 +1,12 @@
 """Tests for boxmunge.backup — service resolution, encryption, decryption."""
 
+import hashlib
 import os
+import re
 import stat
 import subprocess
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 from unittest.mock import patch, MagicMock
@@ -11,7 +14,7 @@ from unittest.mock import patch, MagicMock
 from tests.fake_system_container import read_fd
 
 from boxmunge.backup import (
-    encrypt_file,
+    encrypt_to_temp,
     decrypt_file,
     decrypted_snapshot,
     resolve_backup_service,
@@ -69,7 +72,6 @@ class TestEncryptFile:
         bdir.mkdir(parents=True)
         input_file = bdir / ".dump-x.tar.gz"
         input_file.write_bytes(b"fake archive data here")
-        output_file = bdir / "myapp-2026.tar.gz.age"
         seen = {}
 
         def age(cmd, stdin=None, stdout=None):
@@ -78,19 +80,25 @@ class TestEncryptFile:
             return subprocess.CompletedProcess(cmd, 0)
         system_container.handler = age
 
-        encrypt_file(input_file, output_file, paths)
+        encrypted = encrypt_to_temp(input_file, bdir, paths)
+        temp = encrypted.path
 
         [cmd] = system_container.calls
         assert cmd == ["age", "--encrypt", "-r", RECIPIENT]  # no path at all
         assert seen["input"] == b"fake archive data here"
-        assert output_file.read_bytes() == b"ciphertext"
-        assert [f.name for f in bdir.iterdir() if f.name.startswith(".encrypt-")] == []
+        # Not published: the temp, named as the backup signer accepts, waits
+        # for its signature (snapshot_publish).
+        assert re.fullmatch(r"\.encrypt-[0-9a-f]{12}\.tmp", temp.name)
+        assert temp.read_bytes() == b"ciphertext"
+        assert (encrypted.sha256, encrypted.size) == (
+            hashlib.sha256(b"ciphertext").hexdigest(), len(b"ciphertext"))
+        assert sorted(f.name for f in bdir.iterdir()) == sorted([".dump-x.tar.gz", temp.name])
 
     def test_encrypt_raises_on_missing_key(self, paths) -> None:
         input_file = paths.projects / "data.tar.gz"
         input_file.write_bytes(b"data")
         with pytest.raises(FileNotFoundError, match="key"):
-            encrypt_file(input_file, paths.projects / "out.age", paths)
+            encrypt_to_temp(input_file, paths.projects, paths)
 
 
 class TestNoHostFallback:
@@ -112,7 +120,7 @@ class TestNoHostFallback:
         dump.write_bytes(b"x")
         with patch("subprocess.run") as host_run:
             with pytest.raises(BackupError, match="does not exist.*up -d --build"):
-                encrypt_file(dump, no_container / "out.tar.gz.age", paths)
+                encrypt_to_temp(dump, no_container, paths)
         host_run.assert_not_called()
         assert sorted(f.name for f in no_container.iterdir()) == [".dump-x.tar.gz"]
 
@@ -121,8 +129,8 @@ class TestNoHostFallback:
         snap.write_bytes(b"x")
         with patch("subprocess.run") as host_run:
             with pytest.raises(BackupError, match="never fall back to host tools"), \
-                    tempfile.TemporaryFile() as out:
-                decrypt_file(snap, out.fileno(), paths)
+                    tempfile.TemporaryFile() as out, open(snap, "rb") as inp:
+                decrypt_file(inp.fileno(), out.fileno(), paths)
         host_run.assert_not_called()
 
 
@@ -182,8 +190,8 @@ class TestDecryptFile:
         input_file = bdir / "myapp-1.tar.gz.age"
         input_file.write_bytes(b"encrypted data")
 
-        with tempfile.TemporaryFile() as out:
-            decrypt_file(input_file, out.fileno(), paths)
+        with tempfile.TemporaryFile() as out, open(input_file, "rb") as inp:
+            decrypt_file(inp.fileno(), out.fileno(), paths)
             out.seek(0)
             assert out.read() == b"plaintext snapshot"
 
@@ -192,7 +200,9 @@ class TestDecryptFile:
 
 
 class TestDecryptedSnapshot:
-    """The plaintext is an unnamed file outside every project (P2-1)."""
+    """The plaintext is an unnamed file outside every project (P2-1). age
+    reads the verified snapshot's descriptor (snapshot_trust.open_verified)
+    from its start, never a name."""
 
     @pytest.fixture
     def snap(self, paths, system_container):
@@ -202,15 +212,27 @@ class TestDecryptedSnapshot:
         snap.write_bytes(b"x")
         return snap
 
-    def test_yields_the_plaintext_and_leaves_no_name(self, paths, snap) -> None:
-        with decrypted_snapshot(snap, paths) as fd:
+    @pytest.fixture
+    def verified(self, snap):
+        with open(snap, "rb") as f:
+            f.read()   # wherever the hash left it, age starts at 0
+            yield SimpleNamespace(fd=f.fileno(), check_fed=lambda fed: None)
+
+    def test_yields_the_plaintext_and_leaves_no_name(self, paths, snap, verified,
+                                                     system_container) -> None:
+        def age(cmd, stdin=None, stdout=None):
+            assert read_fd(stdin) == b"x"   # the whole file, from its start
+            os.write(stdout, b"plaintext snapshot")
+            return subprocess.CompletedProcess(cmd, 0)
+        system_container.handler = age
+        with decrypted_snapshot(verified, paths) as fd:
             assert os.read(fd, 100) == b"plaintext snapshot"
             assert list(paths.restore_scratch.iterdir()) == []
             assert stat.S_IMODE(paths.restore_scratch.stat().st_mode) == 0o700
         assert sorted(f.name for f in snap.parent.iterdir()) == [snap.name]
 
     def test_a_swap_in_backups_during_decrypt_touches_nothing_outside(
-            self, paths, snap, system_container) -> None:
+            self, paths, snap, verified, system_container) -> None:
         """A container that could write backups/ plants links and a dir
         named like the old temp dir while age runs: the plaintext never
         goes near them, and nothing they point at changes."""
@@ -227,7 +249,7 @@ class TestDecryptedSnapshot:
             return subprocess.CompletedProcess(cmd, 0)
         system_container.handler = age_while_swapping
 
-        with decrypted_snapshot(snap, paths) as fd:
+        with decrypted_snapshot(verified, paths) as fd:
             assert os.read(fd, 100) == b"plaintext snapshot"
         assert victim.read_bytes() == b"VICTIM=1\n"
         assert sorted(f.name for f in victim_dir.iterdir()) == ["secrets.env"]
@@ -256,11 +278,9 @@ class TestSwappedNames:
                                                            system_container) -> None:
         dump = bdir / ".dump-x.tar.gz"
         dump.symlink_to(victim)
-        out = bdir / "myapp-2026.tar.gz.age"
         with pytest.raises(BackupError, match="link"):
-            encrypt_file(dump, out, paths)
+            encrypt_to_temp(dump, bdir, paths)
         assert system_container.calls == []
-        assert not out.exists()
         assert sorted(f.name for f in bdir.iterdir()) == [".dump-x.tar.gz"]
         assert victim.read_bytes() == b"VICTIM=1\n"
 
@@ -268,7 +288,6 @@ class TestSwappedNames:
                                                     system_container) -> None:
         dump = bdir / ".dump-x.tar.gz"
         dump.write_bytes(b"dump")
-        out = bdir / "myapp-2026.tar.gz.age"
 
         def age_while_swapped(cmd, stdin=None, stdout=None):
             [tmp] = [f for f in bdir.iterdir() if f.name.startswith(".encrypt-")]
@@ -280,15 +299,9 @@ class TestSwappedNames:
         system_container.handler = age_while_swapped
 
         with pytest.raises(BackupError, match="replaced"):
-            encrypt_file(dump, out, paths)
+            encrypt_to_temp(dump, bdir, paths)
         assert victim.read_bytes() == b"VICTIM=1\n"
-        assert not out.exists()
         assert [f for f in bdir.iterdir() if f.name.startswith(".encrypt-")] == []
 
-    def test_snapshot_swapped_for_a_link_is_refused(self, paths, bdir, victim,
-                                                    system_container) -> None:
-        snap = bdir / "myapp-1.tar.gz.age"
-        snap.symlink_to(victim)
-        with pytest.raises(BackupError, match="link"), tempfile.TemporaryFile() as out:
-            decrypt_file(snap, out.fileno(), paths)
-        assert system_container.calls == []
+    # A snapshot swapped for a link is refused by snapshot_trust before age
+    # runs: tests/test_snapshot_trust.py.

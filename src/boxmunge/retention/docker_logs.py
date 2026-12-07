@@ -79,6 +79,8 @@ def oldest_in(log: ContainerLog) -> tuple[datetime | None, str]:
         return None, f"driver {log.driver}: not read"
     if not log.log_path:
         return None, "not started: no log"
+    if not log.log_path.startswith("/"):
+        return None, "refused: LogPath is not an absolute path"
     try:
         dir_fd, names = _segments(log.log_path)
     except OSError as e:

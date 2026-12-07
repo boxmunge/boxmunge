@@ -46,13 +46,17 @@ def archive_path(active: Path, day: date) -> Path:
 
 
 def _archives(active: Path) -> list[tuple[date, Path]]:
-    """Archives of ``active``, oldest first."""
+    """Archives of ``active``, oldest first. logs/ is deploy-writable: a name
+    that only looks like an archive (2026-02-30) is skipped, never raised on."""
     pattern = re.compile(rf"{re.escape(active.name)}\.(\d{{4}}-\d{{2}}-\d{{2}})")
     found = []
     for p in active.parent.iterdir():
         m = pattern.fullmatch(p.name)
         if m:
-            found.append((date.fromisoformat(m.group(1)), p))
+            try:
+                found.append((date.fromisoformat(m.group(1)), p))
+            except ValueError:
+                continue
     return sorted(found)
 
 

@@ -15,6 +15,15 @@ from boxmunge.retention.rows import OWNER_DEBIAN, Row
 KEYS = ("MaxRetentionSec", "MaxFileSec", "SystemMaxUse", "SystemMaxFileSize")
 DEFAULT_BOUND = "size caps, no age (journald default: 10% of the filesystem, max 4 GiB)"
 READ_TIMEOUT = 30
+CONF_ENV = {"LC_ALL": "C", "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+CONF_LIMIT = 256 << 10
+VALUE_LIMIT = 40
+
+
+def safe_text(value: str) -> str:
+    """A configured value as shown: printable ASCII only, length-capped."""
+    clean = "".join(c if " " <= c <= "~" else "?" for c in value)
+    return clean[:VALUE_LIMIT] + ("..." if len(clean) > VALUE_LIMIT else "")
 
 
 def _merged_conf() -> str:
@@ -22,13 +31,16 @@ def _merged_conf() -> str:
     /run and /etc drop-ins), or JournalConfigError."""
     try:
         done = subprocess.run(["systemd-analyze", "cat-config", "systemd/journald.conf"],
-                              capture_output=True, text=True, timeout=READ_TIMEOUT, check=False)
+                              capture_output=True, text=True, timeout=READ_TIMEOUT, check=False,
+                              env=CONF_ENV, cwd="/")
     except FileNotFoundError as e:
         raise JournalConfigError("journald config: not measured (systemd-analyze missing)") from e
     except (OSError, subprocess.TimeoutExpired) as e:
         raise JournalConfigError(f"unreadable: systemd-analyze ({type(e).__name__})") from e
     if done.returncode != 0:
         raise JournalConfigError(f"unreadable: systemd-analyze cat-config exited {done.returncode}")
+    if len(done.stdout) > CONF_LIMIT:
+        raise JournalConfigError(f"unreadable: journald configuration is over {CONF_LIMIT >> 10} KiB")
     return done.stdout
 
 
@@ -46,7 +58,7 @@ def journald_bound() -> str:
     except configparser.Error as e:
         return f"unreadable: journald configuration ({type(e).__name__})"
     section = parser["Journal"] if parser.has_section("Journal") else {}
-    set_keys = [f"{k}={section[k]}" for k in KEYS if section.get(k)]   # an empty value resets
+    set_keys = [f"{k}={safe_text(section[k])}" for k in KEYS if section.get(k)]   # an empty value resets
     if not set_keys:
         return DEFAULT_BOUND
     aged = section.get("MaxRetentionSec", "") not in ("", "0")   # 0 turns the age limit off
@@ -90,4 +102,4 @@ def first_entry() -> tuple[datetime | None, str]:
 def collect(max_age: timedelta | None) -> Row:
     at, note = first_entry()
     return Row("journal (sshd, sudo, Docker, boxmunge timers)", OWNER_DEBIAN, journald_bound(),
-               max_age, at, note)
+               max_age, at, note, whole_files=True)

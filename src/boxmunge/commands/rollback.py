@@ -4,7 +4,9 @@ A bundle project puts back the release the last deploy replaced (kept in
 ``.releases/previous/``) together with the data snapshot taken just before
 that deploy. A git project checks out the commit the last deploy (or an
 open install) replaced and restores that snapshot (commands/rollback_git).
-Both run in a `rollback` install transaction, on the image digests the
+The snapshot is checked as its restore will check it, its contents hashed
+(snapshot_trust.preview_whole), before anything is installed: a snapshot
+restore would refuse never leaves a rollback half done. Both run in a `rollback` install transaction, on the image digests the
 target ran (recorded in the deploy history at its switch), never what a
 tag names now; a target recorded before digests were resolves them from
 the local image store, and says so. Whenever either half is
@@ -14,7 +16,7 @@ half-done rollback (audit C-02).
 
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from boxmunge.commands.deploy_steps import record_deploy_state
@@ -58,6 +60,7 @@ from boxmunge.release_keep import ensure_kept_pairing
 from boxmunge.redeploy_hint import deploy_known_good
 from boxmunge.release_target import DeployRefused
 from boxmunge.run_as import RunAsError
+from boxmunge.snapshot_trust import SnapshotRefused, TrustOptions, preview, preview_whole
 from boxmunge.release_txn import (
     InstallTxn, advance, close_txn, load_txn, open_txn, rewind_install, stale_reason,
     start_refusal, supersede_txn,
@@ -85,6 +88,8 @@ class RollbackTarget:
     # When/what replaced it, for the plan. Not compared: repairing an open
     # install's pairing rewrites it under the lock (ensure_kept_pairing).
     note: str = field(default="", compare=False)
+    # What the snapshot's signature says (snapshot_trust), for the plan.
+    signature: tuple[str, ...] = field(default=(), compare=False)
 
 
 def _backup_type(manifest_path: Path) -> str:
@@ -113,6 +118,28 @@ def required_snapshot(snapshot: str, backup_type: str, paths: BoxPaths,
             f"the pre-deploy data snapshot {snapshot} is no longer in backups/"
         )
     return snapshot
+
+
+def checked_target(paths: BoxPaths, project_name: str, target: RollbackTarget,
+                   txn: InstallTxn | None, *, whole: bool) -> RollbackTarget:
+    """`target`, with what its snapshot's signature says, once the snapshot
+    is one restore would accept (no override: a rollback passes none). With
+    `whole` (under the lock, before anything is installed) its contents are
+    hashed too (snapshot_trust.preview_whole, seconds per GiB), so a refused
+    snapshot never leaves a rollback half done; the plan checks only the
+    signature (preview). A rollback that already restored its snapshot does
+    not read it again. Raises RollbackUnavailable."""
+    if not target.snapshot or (txn is not None and txn.source == "rollback"
+                               and txn.reached("data_restored")):
+        return target
+    try:
+        check = preview_whole if whole else preview
+        claim = check(paths, project_name, target.snapshot, TrustOptions())
+    except SnapshotRefused as e:
+        raise RollbackUnavailable(
+            f"its data snapshot would be refused: {e.cause}. Nothing was changed. A "
+            f"rollback takes no override; {e.fix[0].lower()}{e.fix[1:]}") from None
+    return replace(target, signature=tuple(claim.describe()))
 
 
 def recorded_digests(paths: BoxPaths, project_name: str, ref: str) -> ReleaseDigests | None:
@@ -193,7 +220,9 @@ def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
     if _rollback_finished(paths, project_name, txn):
         return _locked(project_name, paths, None)
     try:
-        target = find_rollback_target(paths, project_name, txn)
+        target = checked_target(paths, project_name,
+                                find_rollback_target(paths, project_name, txn), txn,
+                                whole=False)
     except RollbackUnavailable as e:
         print(f"ERROR: Cannot roll back {project_name}: {e}", file=sys.stderr)
         return 1
@@ -202,6 +231,8 @@ def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
     print(f"  Code: {target.ref}" + (f" ({target.note})" if target.note else ""))
     if target.snapshot:
         print(f"  Data: restore snapshot {target.snapshot}")
+        for text in target.signature:
+            print(f"        {text}")
     else:
         print("  Data: nothing to restore (backup.type: none)")
     if target.digests is not None:
@@ -244,7 +275,9 @@ def rollback_locked(project_name: str, paths: BoxPaths,
     try:
         if txn is not None:
             ensure_kept_pairing(paths, project_name, txn)
-        target = find_rollback_target(paths, project_name, txn)
+        target = checked_target(paths, project_name,
+                                find_rollback_target(paths, project_name, txn), txn,
+                                whole=True)
     except (OSError, RollbackUnavailable) as e:
         print(f"ERROR: Cannot roll back {project_name}: {e}", file=sys.stderr)
         return 1

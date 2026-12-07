@@ -115,6 +115,7 @@ STARTED_UNITS=(
     boxmunge-health.timer
     boxmunge-jobs.path
     boxmunge-kev-watch.timer
+    boxmunge-log-retention.timer
     boxmunge-maintenance.timer
 )
 changed=()

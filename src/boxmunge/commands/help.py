@@ -67,7 +67,7 @@ Project operations:
   backup-sync [project]   Copy encrypted backups to off-box remote (never deletes)
   backup-key show         The backup signing key, its fingerprint and box ID
   restore <project>       Restore from a backup snapshot
-  test-restore <project>  Verify latest backup decrypts (no restore run)
+  test-restore <project>  Verify a backup's signature and that it decrypts
   caddy-status            Caddy's sites and each host's certificate (--json)
   domains [project]       Every domain served, its project, production or staging
   domain <name>           Which project serves a domain
@@ -140,6 +140,9 @@ Operator only (as root, not in the deploy shell):
   retention [--json]      Show each log's bound and its oldest line (read-only)
   backup-key rotate       A new backup signing key, same box ID (as root;
                           --distrust-old after a deploy compromise)
+  retention-apply         Bound the box's logs by logging.max_age now, as the
+                          daily timer does (--dry-run: show what it would do;
+                          --purge-now: also files spanning the limit, asked)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   bundle <dir>            Build a bundle on this machine (the client's
@@ -160,7 +163,7 @@ Options (run 'help <command>' to see exactly which a command accepts):
   -h, --help              Show a command's usage; never runs the command
   --dry-run               Preview without changing anything. Only prod-deploy,
                           stage, promote, unstage and upgrade (and the operator's
-                          container-update) support it; every other command
+                          container-update and retention-apply) support it; every other command
                           rejects it
   --yes                   Skip confirmation prompts (where the command asks)
   --json                  Machine-readable JSON output (where supported)

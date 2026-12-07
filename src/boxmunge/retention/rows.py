@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from boxmunge.log_bounds.horizon import Horizon
+
 UNSET_TARGET = "unset: no age limit"
 OWNER_BOXMUNGE = "boxmunge"
 OWNER_DEBIAN = "Debian default"
@@ -29,6 +31,10 @@ def parse_time(text: str) -> datetime:
         raise ValueError(f"time {text!r} is out of range") from e
 
 
+def _span(delta: timedelta) -> str:
+    return f"{delta.days} d" if delta.days else "less than a day"
+
+
 def describe_age(max_age: timedelta | None) -> str:
     if max_age is None:
         return UNSET_TARGET
@@ -48,6 +54,8 @@ class Row:
     oldest_note: str = ""
     newest: datetime | None = None
     judged: datetime | None = None   # what is compared with max_age, if not `oldest`
+    whole_files: bool = False        # bounded by removing whole files (retention-apply)
+    file_newest: datetime | None = None   # latest line in the file holding `oldest`, if known
     partial: str = ""                # set when `oldest` covers only some of the source
     kept: bool = False               # when set, only `judged` counts: the rest is kept
     notes: tuple[str, ...] = ()
@@ -55,6 +63,33 @@ class Row:
     @property
     def target(self) -> str:
         return describe_age(self.max_age)
+
+    @property
+    def removable_on(self) -> datetime | None:
+        """When retention-apply removes the file holding the oldest line: once
+        its newest line is past max_age minus a day (log_bounds.horizon)."""
+        if self.max_age is None or self.file_newest is None:
+            return None
+        return datetime.fromtimestamp(
+            Horizon(self.max_age, self.file_newest).removable_on(self.file_newest.timestamp()),
+            timezone.utc)
+
+    def status(self, now: datetime) -> str:
+        """'' within the limit; for a source bounded by whole files, why lines past it
+        are still there (kept, and until when); else EXCEEDS."""
+        over = self.exceeds_by(now)
+        if over is None:
+            return ""
+        if not self.whole_files:
+            return f"EXCEEDS max_age by {_span(over)}"
+        due = self.removable_on
+        if due is not None and due <= now:
+            return (f"EXCEEDS max_age by {_span(over)}: its file is removable now; the next "
+                    f"retention-apply run removes it")
+        when = f"removable on {due:%Y-%m-%d}" if due else \
+            "removed once its newest line passes the limit"
+        return (f"kept: holds lines older than the limit; {when}, or now with "
+                f"retention-apply --purge-now")
 
     def exceeds_by(self, now: datetime) -> timedelta | None:
         """How far the oldest line is past the box setting, or None."""

@@ -44,7 +44,7 @@ def test_json_document():
 def test_registered_and_documented_but_not_in_the_deploy_shell():
     assert cli.COMMANDS["retention"] is retention_cmd.cmd_retention
     assert "retention" in USAGE
-    assert "retention" not in shell.ALLOWED_COMMANDS
+    assert not {"retention", "retention-apply"} & shell.ALLOWED_COMMANDS
 
 
 def test_refuses_non_root(monkeypatch, capsys):

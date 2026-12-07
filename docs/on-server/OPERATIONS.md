@@ -1644,7 +1644,8 @@ narrows but does not eliminate server-side lock collisions: a database such as P
 notices the dead client only on its next socket I/O, so its locks can outlive the kill briefly. A backup stopped by SIGTERM
 (`systemctl stop`, shutdown) cleans up the same way. A plaintext dump left by a process that
 could not clean up (SIGKILL, power loss) is removed, and logged, by the project's next backup
-or restore:
+or restore, as are its encryption and signature temp files (`.encrypt-*.tmp`, `.sig-*.tmp`) and
+a signature file whose snapshot is gone:
 
 ```
 backup myapp
@@ -1678,7 +1679,7 @@ Every snapshot is named `<project>-<UTC timestamp>-<unique>-<kind>.tar.gz.age`, 
 | `prerestore` | `restore`, a safety snapshot of the data about to be replaced (unless `--no-safety-snapshot`) | 3 |
 | `manual` | `backup <project>`, the MCP `backup` tool, the console, `self-test` | 5 |
 
-After each backup, the oldest snapshots of that kind beyond its count are deleted, except a snapshot something is paired with: the one the kept previous release's rollback restores, an open install's, and the one `pause` or `data chown` recorded for the next deploy. Those stay however many newer ones arrive, so a run of failed deploy attempts cannot evict the snapshot `rollback` needs. Those records are `.releases/previous.json`, `.releases/install.json` and the `pending_snapshot` entry in `state/deploy/<project>.json`. If one of them is malformed or unreadable (corrupt JSON, not UTF-8, a link or other non-regular file), no snapshot of that project is pruned: each backup still succeeds but logs a WARN naming the record, so the nightly run warns every night and that kind's snapshots accumulate until the record is fixed or removed. The next backup after that prunes as usual. Nothing is pruned either while any snapshot of the project is named for a time more than ten minutes ahead of the clock (the clock ran ahead when it was taken, or has stepped back since): retention goes by the time in each name, and with such a snapshot present every new one would sort as the oldest and be the one deleted. Each backup then logs a WARN naming the latest such snapshot, and `health` (`backup-freshness`) reports the project. Pruning resumes when the clock passes those names, or once you move the files out of `backups/`. Archives from before kinds existed (`<project>-<timestamp>.tar.gz.age`) count as `nightly` and age out as new nightly backups arrive. Other files in `backups/` are never touched. `backup.retention` must be a whole number of at least 1. `validate`, `stage`, `promote` and `prod-deploy` refuse anything else; a project that already has a bad value keeps running through an upgrade (it is a warning there), but its backups fail before they dump until it is fixed.
+After each backup, the oldest snapshots of that kind beyond its count are deleted, each with its signature file, except a snapshot something is paired with: the one the kept previous release's rollback restores, an open install's, and the one `pause` or `data chown` recorded for the next deploy. Those stay however many newer ones arrive, so a run of failed deploy attempts cannot evict the snapshot `rollback` needs. Those records are `.releases/previous.json`, `.releases/install.json` and the `pending_snapshot` entry in `state/deploy/<project>.json`. If one of them is malformed or unreadable (corrupt JSON, not UTF-8, a link or other non-regular file), no snapshot of that project is pruned: each backup still succeeds but logs a WARN naming the record, so the nightly run warns every night and that kind's snapshots accumulate until the record is fixed or removed. The next backup after that prunes as usual. Nothing is pruned either while any snapshot of the project is named for a time more than ten minutes ahead of the clock (the clock ran ahead when it was taken, or has stepped back since): retention goes by the time in each name, and with such a snapshot present every new one would sort as the oldest and be the one deleted. Each backup then logs a WARN naming the latest such snapshot, and `health` (`backup-freshness`) reports the project. Pruning resumes when the clock passes those names, or once you move the files out of `backups/`: move each snapshot's `.sig` file with it, or the next backup removes the signature it finds without its snapshot. Archives from before kinds existed (`<project>-<timestamp>.tar.gz.age`) count as `nightly` and age out as new nightly backups arrive. Other files in `backups/` are never touched. `backup.retention` must be a whole number of at least 1. `validate`, `stage`, `promote` and `prod-deploy` refuse anything else; a project that already has a bad value keeps running through an upgrade (it is a warning there), but its backups fail before they dump until it is fixed.
 
 ### The backup signing key
 
@@ -1741,6 +1742,41 @@ checks that the key and its record match, and names the fix when they do not. To
 that the signer can sign (ssh-keygen present, key usable), run
 `sudo /opt/boxmunge/bin/boxmunge-backup-sign check`. It prints the fingerprint and box ID.
 
+### Signed snapshots
+
+Every snapshot is signed by the box when it is taken, whatever its kind: nightly, pre-deploy,
+pre-update, manual, pre-restore, pre-migrate, pre-chown and pre-pause. The signature is a small
+file beside the snapshot, `<snapshot>.sig` (for example
+`myapp-2026-03-30T020000-9f3c1a7e-nightly.tar.gz.age.sig`), owned by deploy, mode 0600. The
+snapshot itself is still a plain age file: `age -d` by hand works as before.
+
+The signature covers a statement of what the file is: its name, sha256 and size, the project
+(taken from the directory the file was in), the box ID, and when it was signed. It says that this
+box produced the snapshot, under that name, for that project, and that it has not changed
+since. It does not say the data was sound when it was taken: deploy makes the backups and asks
+for the signatures, so an account that controls deploy can have content of its choosing signed.
+
+A backup is encrypted to a temporary file, signed, and only then given its name, the signature
+first. So a snapshot in `backups/` always has its signature. If signing fails, nothing is
+published, the temporary file is removed, and the backup fails with the cause (`Snapshot not
+stored: the backup signer did not sign it: ...`), like any other failed backup: `backup-all`
+records it and sends the usual `scheduled backup failed` alert. Before it dumps anything, each
+backup checks that the signer can sign (`backup-all` checks once per run). A signer that
+cannot, for example because deploy's sudo rule is missing or the key is unreadable, fails the
+backup before the dump, so no service is stopped for a snapshot that could not be kept
+(`Snapshot not taken (nothing was dumped): the backup signer cannot sign: ...`). The message
+names the fix. What a snapshot that cannot be signed does to the operation that wanted it:
+
+| Operation | What happens |
+|---|---|
+| `restore` (its safety snapshot), `data chown`, `pause` | stops before it starts or stops anything, as any failure of that snapshot does |
+| `container-update` and autofix (the pre-update snapshot) | that project's update is aborted, as for any failed pre-update backup: fix the signer, then the next run updates it |
+| `prod-deploy` (the pre-deploy snapshot) | the deploy continues without a data snapshot, as for any failed pre-deploy backup, but loudly: `WARN: Pre-deploy backup NOT taken: the backup signer is not available (...). Fix: ...`. It is recorded as a failed backup (`backup-freshness` reports it until a good backup) and alerted at once. A rollback of that deploy cannot restore data |
+| a full `boxmunge upgrade` | the self-test, whose canary backup needs the signer, is skipped with a warning naming the fix; the upgrade goes on. A signing problem never fails or rolls back an upgrade |
+
+A snapshot and its signature are one unit: retention prunes them together, `backup-sync` copies
+both, and `project-delete` removes both.
+
 ### When a backup fails or goes stale
 
 How fresh a project's backups are is read from the snapshots in its `backups/` directory: the newest one's name says when it was taken. That needs no record, so a box upgraded to 0.11.9 with yesterday's snapshots is fresh at once, and a project whose backups stop is caught even when nothing can be recorded. What no snapshot shows is recorded per project in `state/backup/<project>.json`, and in `state/backup-sync.json` for the sync as a whole: a continuing failure and its cause, a night the project was rightly skipped, when its snapshots were last copied off-site, and which alerts went out.
@@ -1770,7 +1806,7 @@ If a snapshot was stored but the server could not confirm it was flushed to disk
 
 ### Off-site copies
 
-`backup-sync` uses `rclone copy`, not `rclone sync`. The remote is an archive, not a mirror: a local prune never deletes an off-site copy, and neither does `project-delete`. boxmunge never deletes anything off-site, so bound the remote's size with a lifecycle rule on the bucket (for example, expire objects after 90 days). The layout on the remote is `<backup_remote>/<project>/backups/<snapshot>`, for both the full sync and `backup-sync <project>`.
+`backup-sync` uses `rclone copy`, not `rclone sync`. The remote is an archive, not a mirror: a local prune never deletes an off-site copy, and neither does `project-delete`. boxmunge never deletes anything off-site, so bound the remote's size with a lifecycle rule on the bucket (for example, expire objects after 90 days). The layout on the remote is `<backup_remote>/<project>/backups/<snapshot>`, with each snapshot's signature `<snapshot>.sig` beside it, for both the full sync and `backup-sync <project>`. Give both the same lifecycle rule (a rule by age does), and when you copy a snapshot back from the remote, copy its `.sig` with it.
 
 The copy runs with `--immutable`. A snapshot is written once, under a unique name, and never rewritten, so a remote object with the same name but different content is not a normal event: it means the remote copy differs from the local file. The sync refuses to overwrite it and fails, naming the object, with the usual failure alert and `backup-freshness` warning. Investigate before syncing again: compare the two copies, and check who has write access to the remote. Nothing in boxmunge rewrites an off-site object in place.
 
@@ -1795,12 +1831,16 @@ age and rclone run only inside the `boxmunge-system` container. If it is not run
 sudo docker compose -f /opt/boxmunge/system/compose.yml up -d --build
 ```
 
-Restore from the most recent backup (it names the snapshot and asks first; `--yes` skips the
-prompt):
+Restore from the most recent backup (it names the snapshot, who signed it and when it was taken,
+and asks first; `--yes` skips the prompt):
 
 ```
 restore myapp
 ```
+
+"Most recent" is the newest time a trusted signature gives, not the newest file: a snapshot with
+no signature file, or one signed by a key this box does not trust, is never picked on its own, and
+each one passed over is named with why. Name it to use it (below).
 
 Restore from a specific snapshot:
 
@@ -1808,7 +1848,12 @@ Restore from a specific snapshot:
 restore myapp myapp-2026-03-30T020000-nightly.tar.gz.age
 ```
 
-Before `restore` stops anything, it decrypts the snapshot and checks that it unpacks: it must be
+Before `restore` stops, writes or decrypts anything, it checks the snapshot against its signature
+file (`<snapshot>.sig`, beside it): the signature is by a trusted key, it was made for this
+project and this file name, and the file has the size that was signed. The file is opened
+once; age reads it through a hash, and the decrypted data is used only if what age read is
+exactly what was signed (a file changed after the check, even while age reads it, is refused). See "Restore refusals" below for what each
+refusal means. It then decrypts the snapshot and checks that it unpacks: it must be
 non-empty, a gzip stream must decompress to the end, and a tar archive must list. It then takes a
 safety snapshot of the current data, named `myapp-<timestamp>-prerestore.tar.gz.age` (the three newest are kept). If either
 step fails, production is left running and untouched. Only then does it stop the project, restore
@@ -1838,13 +1883,52 @@ and runs the smoke test that clears the stop.
 
 Safety snapshots are kept separately: the three newest `prerestore` snapshots per project.
 
-Check that the newest snapshot decrypts and is not empty (nothing is restored and the
-`restore_command` is not run, so this does not prove an end-to-end restore; see "Proving
-Backup/Restore Works"):
+Check that the newest signed snapshot passes the same signature check, decrypts and is not empty
+(nothing is restored and the `restore_command` is not run, so this does not prove an end-to-end
+restore; see "Proving Backup/Restore Works"). Name a snapshot to check that one; the two flags
+below work the same way:
 
 ```
 test-restore myapp
+test-restore myapp myapp-2026-03-30T020000-nightly.tar.gz.age
 ```
+
+#### Restore refusals
+
+A refused snapshot stops `restore` (and `test-restore`) with exit code 3, before anything is
+stopped or restored (altered contents are found as age reads them; what it decrypted is
+discarded). The message names the cause and what to do. The trusted keys are
+this box's key, its retired keys (unless retired with `--distrust-old`), and the keys root lists
+under `backup_signing.trusted` in `boxmunge.yml` (see "The backup signing key").
+
+| Cause | What to do |
+|---|---|
+| No signature file (taken on another box, or a copy fetched back from off-site from before backups were signed) | If you know where it came from: `restore myapp <snapshot> --allow-unsigned` |
+| Signed by a key this box does not trust (another box's, or one distrusted at a rotation) | Compare the fingerprint in the message with `backup-key show` on the box that made it, then `restore myapp <snapshot> --trust-key bmsig-ed25519:...`. To trust it for good, root adds it to `backup_signing.trusted` |
+| Contents or size differ from what was signed (altered or truncated, even after the check) | No flag overrides this. Use another snapshot, or fetch an intact copy of both files |
+| Signed for another project, under another file name, or for another box ID with this box's key | No flag overrides this: a snapshot put in another's place |
+| Signature file broken, truncated, over 4 KiB, a link, of a newer format version, or with signed times that are not real dates | No flag overrides this. A newer format needs this box upgraded first |
+| The name is not one of the project's snapshot names | Name a file the listing shows |
+| No signing record (`config/backup-signing.pub`) | Restore it from your recovery notes, or `sudo boxmunge-server backup-key rotate` |
+
+Both flags apply to that one run only. Nothing is written for them: `--trust-key` never adds the
+key anywhere, so the next run refuses it again unless root has added it to `boxmunge.yml`. An
+unsigned snapshot needs the flag and its name every time; it is never picked by default. Snapshots
+that were on the box when the release that introduced signing was installed are adopted: signed
+then (or by a later retry, for a project that was busy), and shown as "Adopted (signed <time>;
+not signed when taken)". `backups.list` (API and
+MCP) gives each snapshot's status: `signed`, `adopted`, `unsigned`, `untrusted`, `invalid`
+(refused whatever the flags), `future` (signed, but dated ahead of the clock: never picked by
+default, only by name) or `unknown` (the trusted keys cannot be read, for example with no
+signing record).
+
+Rollback and `self-test` restore without either flag, and the API and MCP may not pass them on an
+agent's behalf (`allow_unsigned` and `trust_key` need the govern tier; the MCP `restore` tool takes
+neither). `rollback` shows who signed its snapshot in its plan and, before it installs anything,
+checks the snapshot as its restore will, contents included: a snapshot that would be refused (no
+signature file, an untrusted key, altered contents) stops the rollback at once, with nothing
+installed and nothing changed. That check reads the whole snapshot once (a few seconds per GiB)
+before the restore reads it again.
 
 ---
 
@@ -2875,6 +2959,7 @@ unless `health` also ran past its budget before the upgrade.
 | `container-updates` | the daily container update failed for a target (also when a service it updates has no container, so its running image is unknown, when the registry probe failed, or when a service runs a digest the box did not approve), or has not run for 48 hours | `log --component container-update`; the entry ends with the command's own error output. See [Container updates and the cooldown](#container-updates-and-the-cooldown) |
 | `backup-freshness` | a deployed project with a backup configured has no snapshot yet or none within 26 hours, its last scheduled backup failed, it has snapshots dated ahead of the clock (they stop pruning); with `backup_remote` set, no sync has copied its snapshots yet or one has waited over 26 hours for its copy, or the all-projects sync is failing; a backup record cannot be read, or `state/backup/` looks unwritable | the detail names the project and the cause; fix it, then `backup <project>` or `backup-sync`. See [When a backup fails or goes stale](#when-a-backup-fails-or-goes-stale) |
 | `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is (warning only) | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
+| `retention-bounds` | `logging.max_age` is set but the log bounds were never applied, last ran over 2 days ago, applied another value, or could not bound a source (the detail names it and why); or journald's retention drop-in is missing, or still installed with the setting unset (warning only; run as deploy, only the drop-in is checked) | the supervisor user runs `sudo boxmunge-server retention-apply` and reads what it prints. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `platform-updates` | a security or break-fix release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
@@ -2899,7 +2984,7 @@ unless `health` also ran past its budget before the upgrade.
 | `swap` | no swap is on (warning; skipped with `swap: {managed: false}`) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
 | `auto-updates` | OS security updates are not being fetched or installed | see [OS security updates](#os-security-updates) |
 | `docker-patching` | Docker is held for manual patching (`host_patching.docker: manual`) and an update is pending; the last window run failed or was rolled back; or an update has been pending for more than 2 nights (the window kept being deferred). The detail also names a newer Engine major when one is available | see [Docker patching](#docker-patching) |
-| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch) is inactive | the supervisor user runs `systemctl enable --now <timer>` |
+| `timers` | any boxmunge timer (health, backup, backup-sync, auto-update, maintenance, kev-watch, audit-rotate, docker-patch, log-retention) is inactive | the supervisor user runs `systemctl enable --now <timer>` |
 
 Because an error during probation that was not there before the upgrade rolls it back, only three
 things report an error. One is a
@@ -3100,13 +3185,114 @@ backup_remote_max_age: 35d      # or: backup_remote_lifecycle: external
 backup_max_age: 35d
 ```
 
-These settings are accepted and checked; this release does not yet delete anything on their
-account. While `backup_remote` is set and neither `backup_remote_max_age` nor
+`logging.max_age` is applied as described in [What logging.max_age bounds](#what-loggingmax_age-bounds).
+`backup_max_age`, `backup_remote_max_age` and `backup_remote_lifecycle` are accepted and checked,
+but nothing is deleted on their account yet. While `backup_remote` is set and neither `backup_remote_max_age` nor
 `backup_remote_lifecycle: external` is, `health` warns under `offsite-retention`, since the
 off-site archive then grows without bound. A warning only; it stops nothing.
 
 `logging.docker_max_size` and `logging.docker_max_file` are accepted but read by nothing: the
 Docker daemon's log limits (50m, 5 files) are fixed by the installer.
+
+#### What logging.max_age bounds
+
+With `logging.max_age` set, `sudo boxmunge-server retention-apply` bounds the logs below by age.
+The `boxmunge-log-retention` timer runs it daily at 04:30, and every platform upgrade runs it
+once, so a changed setting takes effect at once if you run it yourself, otherwise within a day.
+
+Logs are kept in whole files, and boxmunge removes whole files. Each run judges every closed
+log file against `max_age` minus one day (the limit):
+
+- **By default, a file goes only once its newest line is past the limit.** Nothing younger than
+  the limit is ever deleted. A file that spans the limit is kept, and its older lines linger:
+  the run lists it as `kept ...: holds lines older than the limit; removable on <date>, or now
+  with --purge-now`. Each run also rotates (renames aside, never deletes) any active log whose
+  first line is over a day old, and never removes a file it rotated itself. So in steady state a
+  file spans about a day and lines outlive the limit by about a day.
+- **When you first enable it**, the logs from before span the limit. They are rotated and kept,
+  and their old lines linger until each file's newest line ages out: **up to `max_age` days
+  after enabling**. That includes `audit.log`, the journal's active files, and CrowdSec's and
+  fail2ban's logs: an `audit.log` holding months of records keeps them all for up to `max_age`
+  more days.
+- **`--purge-now`** removes them at once: every file holding any line past the limit goes,
+  younger lines in it included, for good. It is one-shot (the daily timer and upgrades never
+  use it), shows the list, asks `Proceed? [y/N]` (`--yes` answers it, for a run without a
+  terminal), and is recorded in the audit log (`logs/audit.jsonl`, action
+  `retention.purge_now`: the files previewed, then the files the run planned, removed, found
+  already gone, and skipped as new; a purge that fails, however, is recorded as failed). It
+  removes only the files its preview listed: one that crossed the limit while the question
+  waited is reported as new since the preview and left for another `--purge-now`. With no file to
+  remove it says "Nothing to purge" and asks and records nothing. Run `sudo boxmunge-server retention-apply --purge-now --dry-run`
+  first: it lists each file it would delete with its first and last entry, its size and how
+  many days of it are inside the limit and would be lost.
+
+**Check with `--dry-run` before setting `logging.max_age` on a box.** Set the value in
+`boxmunge.yml`, then, before the next timer run or upgrade, run
+`sudo boxmunge-server retention-apply --dry-run`. It changes nothing (no write, removal,
+rotation, restart or log line) and prints, per source, each file it would write or remove (with
+its first and last entry and size), the files it keeps past the limit and when they become
+removable, the rotations, and the services it would restart or reload. With the setting unset it
+shows the revert. A dry run and a real run build the same plan from the same code, and a run
+executes only that plan, so it does what a dry run just before it printed (plus whatever aged
+past the limit in between), and prints the same list as it does it. Nothing to do is said as
+such. The first run restarts journald and, if it writes the CrowdSec setting, CrowdSec.
+
+With `1d`, the limit is the run itself: each run removes every closed file except the one it
+just rotated.
+
+| Source | What changes |
+|---|---|
+| journald (sshd, sudo, Docker, boxmunge's timers) | drop-in `/etc/systemd/journald.conf.d/boxmunge-retention.conf`: `MaxFileSec=1day`, and `MaxRetentionSec=<max_age>` as journald's own backstop; the size caps are unchanged. Each run rotates the journal when an active file is over a day old and removes archived files as above, by their header's first and last entry (a damaged `*.journal~` file is judged by the time in its name). Another drop-in or `journald.conf` setting `MaxRetentionSec` or `MaxFileSec` is reported, never edited: one read after `boxmunge-retention.conf` overrides the bound and is a problem |
+| CrowdSec's database | Debian's `config.yaml` already deletes alerts after 7 days (`db_config.flush`: `max_age: 7d`, `max_items: 5000`), and boxmunge never lengthens that: a `logging.max_age` of 7 days or more changes nothing here (the run notes it). A stricter one is written as `flush: {max_age: <hours>h}` in `/etc/crowdsec/config.yaml.local`, and `max_items` stays. Debian's package writes that file itself (`db_config:` / `use_wal: true`): boxmunge's lines go inside that `db_config`, between marker comments, and unsetting removes only them; your keys and comments stay. A key given twice in the file is refused, as CrowdSec would refuse it. Your own `flush` in `config.yaml.local` is left alone: noted when its `max_age` is as strict or stricter, reported as a problem otherwise. CrowdSec deletes, every minute, alerts older than that, with their decisions, events and metas. A manual ban longer than `max_age` goes with its alert. Deleted rows stay in the database file's free pages until reused |
+| CrowdSec's logs (`crowdsec.log`, `crowdsec_api.log`) | renamed to `<name>.<UTC time>` when the first line is over a day old, then `systemctl reload crowdsec` opens new ones; rotated files (CrowdSec's own `crowdsec-<time>.log.gz` too) are removed as above (newest line: when the file was last written). Logging to `stdout` instead is left to the journal |
+| fail2ban's log | the same, reopened with `fail2ban-client flushlogs`; logrotate's weekly `fail2ban.log.N` files are removed by the same rule. A log target of `SYSTEMD-JOURNAL` is left to the journal. Its ban database already purges after a day |
+| auditd | in `/etc/audit/auditd.conf`, `num_logs` (`max_age` in days plus 2, at most 99) and `max_log_file_action = ROTATE`, each after a comment holding the line it replaced. Debian keeps 5 files of `max_log_file` 8 MB; this can keep up to `num_logs` × `max_log_file` (32 × 8 MB = 256 MB for `30d`, 792 MB at most), which `--dry-run` prints. Lower `max_log_file` yourself if that is too much; auditd rotates (`SIGUSR1`) when its log's first record is over a day old, and `audit.log.N` files are removed as above (newest record: when the file was last written) |
+| `boxmunge.log` archives | daily archives are removed as above, judged by their day. An archive dated in the future, or a name like an archive that is not a regular file (a link), is noted and left alone; remove it by hand if it is not wanted. `audit.jsonl` keeps its 12 monthly archives: it records operators' actions, not visitors |
+
+Each configuration file is written only when it changes, and the service is restarted (journald,
+CrowdSec) or told to re-read it (auditd) only then. If that restart fails, the file is put back
+and the service restarted on its old configuration; the next run tries again. CrowdSec is never
+restarted or reloaded on a configuration that fails `crowdsec -c /etc/crowdsec/config.yaml -t`:
+checked before anything is done (a configuration broken by something else is reported with the
+check's first error line, and left alone) and again with boxmunge's change (refused: the file is
+put back). After every restart, reload or signal, the service must still be active a few seconds
+later, or the run reports it as failed. The daily timer does not retry a change whose restart
+failed until a week after the last failed attempt (each retry would restart the service twice);
+the skip names the original error, and a run by hand always retries. A change that could not
+even be written (a full disk, say) is retried at the next run. If the file cannot be put back
+either, the problem says so and names the file; the next run then retries the service on the
+file as it stands (by the same week rule), and CrowdSec is never restarted on a configuration
+`crowdsec -t` refuses. Rotations are
+separate and happen most days on a busy box: each run that finds an active log over a day old has
+journald rotate, CrowdSec reload (`systemctl reload crowdsec`), fail2ban reopen its log
+(`fail2ban-client flushlogs`) or auditd rotate (`SIGUSR1`). A reopen that fails renames the log
+back, so nothing is left half-rotated, and a reopened log gets back the owner and mode it had
+(fail2ban recreates its log `0600 root:root`; it stays `0640 root:adm`). Every file the plan
+removes is accounted for: removed, or `already gone` when journald (vacuuming on its own once its
+drop-in is in place) or something else moved or removed it first, or `not attempted` when its
+source stopped at a failure. A file with more than one hard link is never removed, whatever its
+age (it is noted). boxmunge owns only its marked block of
+`config.yaml.local`: your own keys in that file are kept. A `db_config.flush` of your own, or any
+other `db_config` block there, is refused rather than overwritten, as is a journald drop-in of that
+name without boxmunge's first line, and a managed `auditd.conf` line edited by hand. A service
+that is not installed (CrowdSec after `init-host --no-crowdsec`, say) is noted, not a failure. A
+source that cannot be bounded (its configuration unreadable or someone else's, or anything
+unexpected) is reported and the others are still bounded; the run exits 1 and
+the `retention-bounds` health check warns until it is fixed. A wrong `logging.max_age` refuses the
+whole run.
+
+Caddy's access log and the projects' container logs are not bounded by age yet: a later release
+bounds them. Until then their size caps (5 × 50 MB each) are their only bound.
+
+Unsetting `logging.max_age` reverts it at the next run: the drop-in is removed, boxmunge's block
+leaves `config.yaml.local` (and the file, if nothing else is in it), `auditd.conf` gets its replaced
+lines back, and each service is restarted or told once. With the setting unset and nothing of
+boxmunge's left, a run touches nothing at all. A `journald.conf.d/` directory boxmunge made for
+its drop-in goes with it when empty; one that was there stays. `upgrade-root/log-bounds.lock`, the
+lock that keeps two runs apart, is kept. Log files already rotated are kept; nothing
+prunes them any more, so remove them yourself if you no longer want them. Rolling back to a release
+older than this one leaves the managed files in place, unmanaged: unset `logging.max_age` and run
+`sudo boxmunge-server retention-apply` first if you want them gone.
 
 ### Where the box keeps data about visitors
 
@@ -3115,7 +3301,10 @@ site visitors, SSH scanners and operators. `sudo boxmunge-server retention` (`--
 lists the ones boxmunge can measure, read-only and without contacting the network: who owns the
 configuration, the bound now, the target from `logging.max_age` (or `unset: no age limit`), and the
 oldest line present, read from the log itself. A source whose oldest line is older than the setting
-shows `EXCEEDS max_age by N d`. The command is for the supervisor account; the deploy shell does
+shows `EXCEEDS max_age by N d`, except where `retention-apply` removes whole files and only once
+a file's newest line is past the limit: there the row says `kept: holds lines older than the limit;
+removable on <date>, or now with retention-apply --purge-now`, and shows EXCEEDS only when that date
+has passed (a run would remove it). The command is for the supervisor account; the deploy shell does
 not run it. It also prints `holds: none (not available yet)`, a placeholder for a later release.
 
 *boxmunge* below means boxmunge writes the configuration; *Debian* means a package default.
@@ -3338,9 +3527,11 @@ stderr, and runs nothing. That includes `--dry-run`: only `prod-deploy`, `stage`
 `check-all` accepts only `--read-only`; a typo such as `--raed-only` is an error, not a run of
 the mutator. `-h` or `--help` on any command prints its usage, exits 0, and never runs it.
 
-Exit code 3 is reserved for hardening rejections so an operator can
+Exit code 3 is reserved for security refusals so an operator can
 distinguish a security-policy failure ("fix your compose.yml") from a
-generic operational failure ("retry / investigate logs").
+generic operational failure ("retry / investigate logs"): hardening
+rejections, and a snapshot `restore` or `test-restore` refuses because its
+signature does not check out (see "Restore refusals").
 
 ## Proving Backup/Restore Works
 
@@ -3584,8 +3775,10 @@ How an upgrade is applied and undone:
    0.10.1 needs a redeploy (or the next upgrade) instead: its previous overlay names its
    image by the old name, which the upgrade dropped, and its previous record lacks this
    release's mounts, so the scan and the start checks refuse it.
-   Last, once every project has restarted, `upgrade --apply` restarts boxmunge's enabled
-   timers and the job runner's path unit (`[4/4] Starting the boxmunge timers`), so each
+   Once every project has restarted, `upgrade --apply` applies `logging.max_age`
+   (`[4/5] Applying log retention bounds`, as `retention-apply` does; a source it cannot bound
+   is a warning, never a rollback). Last, it restarts boxmunge's enabled
+   timers and the job runner's path unit (`[5/5] Starting the boxmunge timers`), so each
    runs this release's code on this release's schedule. Before the swap, the upgrade's
    `install.sh` only installs and enables them: a timer the new release adds never runs on
    the previous release's code, nor holds a project the apply needs. A timer that fails to

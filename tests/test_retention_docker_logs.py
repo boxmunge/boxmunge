@@ -128,3 +128,8 @@ def test_a_container_vanishing_before_inspect_keeps_the_others(monkeypatch):
     monkeypatch.setattr(docker_logs, "docker_run", all_gone)
     with pytest.raises(DockerError):
         docker_logs.list_containers()
+
+
+def test_relative_logpath_is_refused():
+    assert docker_logs.oldest_in(ContainerLog("x", "json-file", "rel/x-json.log")) == \
+        (None, "refused: LogPath is not an absolute path")

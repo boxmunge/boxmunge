@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from boxmunge.retention.rows import Report, Row, describe_age
+from boxmunge.retention.rows import Report, describe_age
 
 
 def _days(delta: timedelta) -> str:
@@ -14,11 +14,6 @@ def _days(delta: timedelta) -> str:
 
 def _when(at: datetime | None, now: datetime) -> str:
     return f"{at:%Y-%m-%d} ({_days(now - at)})" if at else "-"
-
-
-def _status(row: Row, now: datetime) -> str:
-    over = row.exceeds_by(now)
-    return f"EXCEEDS max_age by {_days(over)}" if over else ""
 
 
 def render_text(report: Report) -> str:
@@ -40,7 +35,7 @@ def render_text(report: Report) -> str:
             lines.append(f"  {oldest}")
         else:
             lines.append(f"  oldest:  not measured: {row.oldest_note}")
-        status = _status(row, now)
+        status = row.status(now)
         if status:
             lines.append(f"  status:  {status}")
         lines.extend(f"  note:    {n}" for n in row.notes)
@@ -63,6 +58,8 @@ def to_json_doc(report: Report) -> dict[str, Any]:
             "oldest_age_days": (now - r.oldest).days if r.oldest else None,
             "newest": r.newest.isoformat() if r.newest else None,
             "oldest_note": r.oldest_note,
+            "status": r.status(now),
+            "removable_on": r.removable_on.isoformat() if r.removable_on else None,
             "exceeds_by_days": round(over / timedelta(days=1), 2) if (over := r.exceeds_by(now)) else None,
             "partial": r.partial,
             "judged": r.judged.isoformat() if r.judged else None,

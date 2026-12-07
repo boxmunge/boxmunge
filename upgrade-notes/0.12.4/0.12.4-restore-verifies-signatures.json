@@ -1,0 +1,12 @@
+{
+ "id": "0.12.4-restore-verifies-signatures",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "restore and test-restore check each snapshot's signature first",
+ "change": "Before restore, test-restore or rollback uses a snapshot, it now checks the signature file beside it: a trusted key signed it for this project and file name, and the size and sha256 match. Anything else is refused (restore and test-restore exit 3) before anything is stopped or restored (rollback: before anything is installed), and the message names the cause and the fix. Without a snapshot name, the newest trusted signature is used, never an unsigned file. A snapshot with no signature file, such as an older copy fetched back from off-site, needs --allow-unsigned; one signed on another box needs --trust-key with that box's key. Both apply to that run only and are never saved. backups.list shows each snapshot's signature status.",
+ "verify": "Run 'test-restore <project>' for a project with backups: it names the snapshot and the key that signed it, then passes.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

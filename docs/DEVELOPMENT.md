@@ -43,6 +43,10 @@ src/boxmunge/            server package
                          references are validated to start with a letter or digit
   caddy.py               generates per-project Caddy site config
   backup.py              age encryption, run inside the system container
+  snapshot_publish.py    a snapshot is signed (signer_client) before it gets its name; it is
+                         published with its sidecar `<snapshot>.sig`, or not at all
+  snapshot_trust.py      the one gate before a snapshot is decrypted: its signature,
+                         project, name, size and sha256 (restore, test-restore, rollback)
   fileutil.py            atomic writes and the advisory locks every mutation uses
 cli/src/boxmunge_cli/    client package
 bootstrap/init-host.sh   one-time host provisioning (users, sshd, UFW, Docker, Caddy)
@@ -54,7 +58,7 @@ install.sh               lays down /opt/boxmunge from a release bundle; on every
                          dropped on the input and forward hooks by boxmunge's nftables tables)
 scripts/boxmunge-upgrade the root upgrade shim: download, verify signature, swap venvs, probation
 system/                  the boxmunge-system container (age, rclone)
-systemd/                 timers: backup, backup-sync, health, kev-watch (every 30 min), maintenance (scan then container-update), auto-update; boxmunge-autofix.service (no timer: the scans start it)
+systemd/                 timers: backup, backup-sync, health, kev-watch (every 30 min), maintenance (scan then container-update), auto-update, log-retention (daily); boxmunge-autofix.service (no timer: the scans start it)
 canary/                  the project self-test deploys to prove the pipeline works
 docs/on-server/          operator and agent docs, shipped to the box and served by agent-help
 services/version-check/  the public update-discovery service (itself deployed as a boxmunge project)
@@ -117,6 +121,17 @@ MCP still keep their own tables, so adding a command means touching several plac
   `system_container.connect(paths)` and pass every path through `tools.path()`. Paths must be
   under a mount of `boxmunge-system` (`projects/`, the backup key, `config/rclone/`), not `/tmp`;
   anything else raises before the tool runs.
+- **A snapshot's bytes come only from `snapshot_trust.open_verified`.** It opens the snapshot
+  once (no link followed), checks its `.sig` sidecar against the trusted keys and the file's
+  size, and yields that descriptor; `backup.decrypted_snapshot` takes only that. age reads it
+  through `hashed_pipe`, which hashes every byte it passes on, and the plaintext is used only
+  when what age was fed is the signed sha256 and size (`Verified.check_fed`): a write to the
+  file after the check, even mid-stream, is refused. rollback runs `snapshot_trust.preview_whole`
+  (the same checks, the contents hashed too) under the lock before it installs anything
+  (`rollback.checked_target`). A new consumer of a snapshot
+  (restore-like or not) goes through it, with no flag of its own: overrides are one run's
+  `--allow-unsigned` and `--trust-key` (`TrustOptions`), never stored, and an API parameter for
+  them carries `x-tier: govern`.
 
 - **Clean text that is not boxmunge's own** with `safe_text` before it is shown. Output of a
   container, hook or script, a TLS client's server name, a remote answer and a file the deploy user
@@ -133,7 +148,7 @@ MCP still keep their own tables, so adding a command means touching several plac
 |---|---|---|
 | `/opt/boxmunge/config/` | root:deploy | `boxmunge.yml`, backup key, host secrets, suppressions, and `backup-signing.pub` (root:deploy 0640): the backup signing key's public record (its key, retired keys and the random box ID; `backup_signing_key`) |
 | `/opt/boxmunge/config/signing/` | root:root 0700 | `backup-signing.key` (root 0600), the box's Ed25519 backup signing key in OpenSSH form. Never mounted into a container, never readable by deploy; read only by the root signer (`backup_sign_entry`, through `bin/boxmunge-backup-sign`) through descriptors |
-| `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups, data |
+| `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups (each snapshot with its signature, `<snapshot>.sig`, deploy 0600, written by the caller of the root signer: `snapshot_publish`), data |
 | `/opt/boxmunge/inbox/` | deploy | uploaded bundles waiting for `stage` or `prod-deploy` |
 | `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, the certificate watch (`cert-watch.json`) and the box's `certs retry` cooldown (`certs-retry.json`), and the unconfigured-alerts log throttle |
 | `/opt/boxmunge/state/supply-chain/` | deploy | `ledger/<target>.json` (each project's, and `caddy`'s, approved and seen image digests), `decisions/<p>.json` and `decisions/.host.json` (pins, trusted publishers, one-shot cooldown skips and drift acceptances), `inflight/<target>.json` (a container update in progress: the approvals it replaced, so the next run undoes one that was interrupted), `locks/` (their writers' locks) and `notices/<p>.json` (project trusts and untrusts not yet told in the nightly push; kept after `project-delete`) |
@@ -302,6 +317,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `blocklisted_update.py` | `blocklisted_warning` | `blocklisted-update.json`, what auto-update last skipped for the blocklist | `state/` |
 | `blocklisted_update.py` | `_last_alert` | `blocklisted-alert.json`, when that was last alerted | `upgrade-root/` |
 | `health_checks/upgrade_slot.py` | `check_upgrade_slot` | `active-slot` | `upgrade-state/` |
+| `log_bounds/files.py` | `read_config` | the configuration files `retention-apply` manages (journald's drop-in, CrowdSec's `config.yaml` and `.local`, `auditd.conf`; root's, read the same way all the same) | `/etc/` |
 | `health_checks/platform_files.py` | `_sudoers` | `boxmunge-deploy`, deploy's sudo rule, checked for its `Defaults` line (root's, not deploy-writable; read the same way all the same) | `/etc/sudoers.d/` |
 | `project_yaml.py` | `read_project_bytes` | a project's YAML file (`manifest.yml`, `compose.yml` and the files it includes; the staging base and a release tree's): see below. Cap: 1 MiB | `projects/<p>/` |
 | `health_checks/projects.py` | `_drifted` | `<p>.conf`, compared with the generated site (capped at the size of a site file) | `caddy/sites/` |
@@ -341,12 +357,14 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 |---|---|
 | `backup.py` | `publish_new` |
 | `backup_sign_entry.py` | `_open_temp` (the encrypted temp the signer hashes, beneath the descriptor of `projects/<p>/backups/` reached without following a link; regular, one link, the platform owner's, within `backup_signing.max_size`) |
+| `snapshot_trust.py` | `_resolve` (a snapshot named in `projects/<p>/backups/`, beneath that directory's descriptor reached without following a link; hashed in full through the held descriptor, which age then reads), `_read_sidecar` (its `.sig` beside it, the same way; read to `backup_signing.MAX_SIDECAR` + 1 bytes, refused past 4 KiB) |
 | `backup_signing_key.py` | `load_private_key`, `_new_key` (the signing key, beneath the checked descriptor of root's 0700 `config/signing/`; 4 KiB), `read_record` (`config/backup-signing.pub`, refused unless root's and not group- or other-writable; 64 KiB) |
 | `bind_sources.py` | `_hash_file`, `_open_in_project` |
 | `caddy.py` | `read_override` |
 | `compose_images.py` | `read_dockerfile` |
 | `fileutil.py` | `durable_rename`, `_sync_entry` |
 | `log_rotation.py` | `first_entry_day`, `_archive` |
+| `log_bounds/files.py` | `read_head`, `hold`, `match_owner_mode` |
 | `bundle.py` | `_open_archive` |
 | `stash.py` | `_open_archive`, `_add` |
 | `commands/log_cmd.py` | `parse_log_file` |

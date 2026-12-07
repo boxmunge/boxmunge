@@ -44,7 +44,7 @@ def test_the_timers_start_last_after_the_project_restarts(paths, fake_timers, ca
     assert _apply(paths, fake_timers.events) == 0
     assert fake_timers.events == ["projects restarted", "version written", "timers restarted"]
     out = capsys.readouterr().out
-    assert "[4/4] Starting the boxmunge timers" in out
+    assert "[5/5] Starting the boxmunge timers" in out
     assert "boxmunge-maintenance.timer" in out and "boxmunge-jobs.path" in out
 
 
@@ -141,3 +141,21 @@ def test_time_spent_applying_does_not_use_up_the_busy_wait(paths, quick_wait, tm
         _m, _regen, excluded = upgrade_exclusions.apply_projects(paths)
     holder.join()
     assert excluded.busy == [] and applied == ["aaa", "zzz"]
+
+
+def test_the_log_bounds_are_applied_before_the_timers_and_never_fail_it(
+        paths, fake_timers, capsys, monkeypatch) -> None:
+    """A changed logging.max_age takes effect at the upgrade, not a day later;
+    a source it cannot bound is a warning, never a rollback."""
+    from boxmunge.commands import upgrade_cmd
+    from boxmunge.log_bounds.apply import Outcome, SourceResult
+    from boxmunge.log_bounds.plan import SourcePlan
+    failed = SourceResult(SourcePlan("auditd"), problems=["/etc/audit/auditd.conf is missing"])
+    monkeypatch.setattr(upgrade_cmd, "running_as_root", lambda: True)
+    monkeypatch.setattr(upgrade_cmd, "run_log_bounds", lambda p: (
+        fake_timers.events.append("log bounds"), Outcome("30d", sources=[failed]))[1])
+    assert _apply(paths, fake_timers.events) == 0
+    assert fake_timers.events[-2:] == ["log bounds", "timers restarted"]
+    captured = capsys.readouterr()
+    assert "[4/5] Applying log retention bounds" in captured.out
+    assert "auditd.conf is missing" in captured.err and "WARNING" in captured.err

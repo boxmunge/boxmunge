@@ -20,7 +20,7 @@ from boxmunge.project_registry import add_project
 from boxmunge.release_txn import load_txn
 from boxmunge.state import read_state
 from tests.bundle_helpers import manifest_text, place_bundle
-from tests.txn_helpers import docker_off, fake_backups
+from tests.txn_helpers import docker_off, fake_backups, stub_restore
 
 V1, V2 = "2026-10-16T090000000000", "2026-10-16T100000000000"
 REF1, REF2 = f"myapp-{V1}", f"myapp-{V2}"
@@ -147,8 +147,7 @@ def test_a_rollback_whose_restore_started_v1_records_it(paths, capsys) -> None:
         restored.append(snapshot)
         guard.compose_up(pa.project_dir(p), project_name=p)   # restore's start of v1
         return 0
-    restore_patch = patch("boxmunge.commands.rollback.restore_locked", restore)
-    with docker_off() as up, restore_patch, BEFORE_UP["start check"]():
+    with docker_off() as up, stub_restore(restore), BEFORE_UP["start check"]():
         assert run_rollback("myapp", paths, yes=True) == 1
         assert up.call_count == 1   # only the restore's
     assert restored
@@ -156,6 +155,6 @@ def test_a_rollback_whose_restore_started_v1_records_it(paths, capsys) -> None:
     err = capsys.readouterr().err
     assert f"{REF1} runs on the restored data" in err and "not changed" not in err
     assert load_txn(paths, "myapp").phase == "switching"
-    with docker_off(), restore_patch:
+    with docker_off(), stub_restore(restore):
         assert run_rollback("myapp", paths, yes=True) == 0
     assert load_txn(paths, "myapp") is None

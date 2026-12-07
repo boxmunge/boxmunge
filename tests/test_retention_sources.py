@@ -19,7 +19,7 @@ def _fake(tmp_path, name, body):
 
 
 def test_journald_bound_from_the_merged_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(journal, "CONF_ENV", {"LC_ALL": "C", "PATH": str(tmp_path)})
     assert "systemd-analyze missing" in journal.journald_bound()
     _fake(tmp_path, "systemd-analyze", "echo '# /etc/systemd/journald.conf'; echo '[Journal]'\n")
     assert journal.journald_bound().startswith("size caps, no age (")
@@ -156,3 +156,38 @@ def test_a_future_dated_name_is_reported_and_does_not_become_the_newest(tmp_path
     assert "local snapshots: manual" not in rows
     assert "1 found" in rows["local snapshots dated ahead of the clock"].oldest_note
     assert rows["local snapshots: nightly"].exceeds_by(NOW) is None   # still its newest
+
+
+def test_journald_values_are_printable_and_capped(tmp_path, monkeypatch):
+    monkeypatch.setattr(journal, "CONF_ENV", {"LC_ALL": "C", "PATH": str(tmp_path)})
+    _fake(tmp_path, "systemd-analyze", "printf '[Journal]\\nSystemMaxUse=1G\\033[2J%s\\n' " + "x" * 200)
+    shown = journal.journald_bound()
+    assert "\033" not in shown and shown.endswith("...") and len(shown) < 90
+    _fake(tmp_path, "systemd-analyze", "/usr/bin/head -c 400000 /dev/zero")
+    assert "over 256 KiB" in journal.journald_bound()
+
+
+def test_whole_file_sources_explain_lines_past_the_limit(tmp_path):
+    from boxmunge.retention.rows import Row
+    old = NOW - timedelta(days=30, hours=5)
+    row = Row("boxmunge.log", "boxmunge", "b", timedelta(days=30), old, whole_files=True,
+              file_newest=NOW - timedelta(hours=5))
+    text = row.status(NOW)
+    assert text.startswith("kept: holds lines older than the limit; removable on 2027-")
+    assert "retention-apply --purge-now" in text and "EXCEEDS" not in text
+    due = Row("boxmunge.log", "boxmunge", "b", timedelta(days=30), old, whole_files=True,
+              file_newest=NOW - timedelta(days=40))
+    assert due.status(NOW).startswith("EXCEEDS") and "next retention-apply run" in due.status(NOW)
+    unknown = Row("journal", "d", "b", timedelta(days=30), old, whole_files=True)
+    assert "removed once its newest line passes the limit" in unknown.status(NOW)
+    assert Row("caddy", "b", "b", timedelta(days=30), old).status(NOW).startswith("EXCEEDS")
+
+
+def test_boxmunge_log_archive_is_a_whole_file_row(tmp_path):
+    paths = BoxPaths(tmp_path)
+    paths.logs.mkdir()
+    (paths.logs / "boxmunge.log.2026-11-01").write_text(
+        json.dumps({"ts": "2026-11-01T01:02:03.000000Z"}) + "\n")
+    row = boxlogs.collect(paths, timedelta(days=30))
+    assert row.whole_files and row.file_newest.date().isoformat() >= "2026-11-02"
+    assert row.status(NOW).startswith("EXCEEDS") and "next retention-apply run" in row.status(NOW)
