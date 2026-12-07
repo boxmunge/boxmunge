@@ -224,10 +224,10 @@ def pending_text(paths: BoxPaths, excluded: Exclusions) -> str:
     """Each busy project with its fix, and whether it is recorded."""
     fixes = "; ".join(f"{n}: run `{redeploy_or_bare(paths, n)}`" for n in sorted(excluded.busy))
     if excluded.unrecorded is None:
-        return (f"{fixes}. Each is recorded as pending regeneration: `health` warns until it "
-                f"is done, and the Docker patch waits for it if its generated config is older "
+        return (f"{fixes}. Boxmunge has noted that each still needs its config regenerated: "
+                f"`health` warns until it is done, and the Docker patch waits for it if its generated config is older "
                 f"than this release's rules need.")
-    return (f"{fixes}. They could NOT be recorded as pending regeneration "
+    return (f"{fixes}. They could NOT be noted as still needing their config regenerated "
             f"({excluded.unrecorded}), so the Docker patch will not wait for them.")
 
 

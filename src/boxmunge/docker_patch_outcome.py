@@ -11,7 +11,9 @@ from boxmunge import docker_patch_record as rec
 from boxmunge import docker_patch_steps as steps
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.commands.upgrade_steps import Restart, _project_dirs, _restart_locked
+from boxmunge.config import load_config
 from boxmunge.engine_version import engine_version_problem
+from boxmunge.host_patching import docker_patching
 from boxmunge.lifecycle import is_blocked
 from boxmunge.log import log_error
 from boxmunge.notify import notify
@@ -49,9 +51,9 @@ def bring_back_and_verify(paths: BoxPaths, names: list[str], before: set[str],
         if project_dir.name in names:
             _restart_locked(paths, project_dir, project_dir.name, (), result,
                             component=COMPONENT)
-    verdict.broken += [f"{n} did not start (log --component {COMPONENT} says why)"
+    verdict.broken += [f"{n} did not start (boxmunge log --component {COMPONENT} says why)"
                        for n in result.failed]
-    verdict.refused += [f"{n}: its start check refused it (log --component {COMPONENT} "
+    verdict.refused += [f"{n}: its start check refused it (boxmunge log --component {COMPONENT} "
                         f"names the rule; fix the project and redeploy it, as a Docker "
                         f"rollback would not)" for n in result.start_refused]
     missing = steps.missing_after(before)
@@ -69,23 +71,41 @@ def rollback_command(changes: dict[str, tuple[str, str]]) -> str:
 
 
 _STATUS = "sudo boxmunge-server docker-patch --status"
-_UNTOUCHED = ("This run did not change any Docker package. Fix the cause above; boxmunge "
-              "tries again in the next maintenance window, or run it now: "
-              "sudo boxmunge-server docker-patch --now. See the state with: " + _STATUS)
-_CHANGED = ("This run changed Docker packages (versions above) and could not confirm that "
-            "everything runs well on them. boxmunge will not retry by itself. Check the "
-            "projects with: boxmunge status. See the Docker state with: " + _STATUS +
-            ". If the message above gives a command, it is the way back.")
-_ROLLED_BACK = ("Docker is back on its previous packages, and the projects were restarted "
-                "and checked healthy again. boxmunge tries the patch again in the next "
-                "maintenance window; see what is pending with: " + _STATUS)
+_NOW = "sudo boxmunge-server docker-patch --now"
+
+
+def _in_window_mode(paths: BoxPaths) -> bool:
+    """Whether the timer patches Docker in the window (host_patching.docker),
+    so that a later window can run again; in manual mode only --now does."""
+    return not docker_patching(load_config(paths, reads=("host_patching",))).manual
+
+
+def _next_step(paths: BoxPaths, kind: str) -> str:
+    window = _in_window_mode(paths)
+    if kind == "untouched":
+        return ("This run did not change any Docker package. Fix the cause above, then "
+                + ("boxmunge tries again in the next maintenance window; or run it now: "
+                   if window else "run it: ") + _NOW + ". See the state with: " + _STATUS)
+    if kind == "changed":
+        return ("This run changed Docker packages and could not confirm that everything runs "
+                "well on them. boxmunge does not undo this by itself"
+                + ("; the next window patches again only if a newer version is available or "
+                   "the packages were rolled back" if window else "")
+                + ". Check the projects with: boxmunge status. See the Docker state with: "
+                + _STATUS + ". If the message above gives a command, it is the way back.")
+    return ("Docker is back on its previous packages, and the projects were restarted and "
+            "checked running again. "
+            + ("boxmunge tries the patch again in the next maintenance window; see what is "
+               "pending with: " if window else
+               "Docker patching is manual, so to try again run: " + _NOW + ". See what is "
+               "pending with: ") + _STATUS)
 
 
 def failed(paths: BoxPaths, night: str, detail: str,
            changes: dict[str, tuple[str, str]] | None = None, *, carry: bool = False) -> int:
     rec.record(paths, night, "failed", detail, changes=changes, carry=carry)
     log_error(COMPONENT, f"Docker patch failed: {detail}", paths)
-    notify(paths, "Docker patch failed", f"{detail}\n\n{_CHANGED if changes else _UNTOUCHED}",
+    notify(paths, "Docker patch failed", f"{detail}\n\n{_next_step(paths, 'changed' if changes else 'untouched')}",
            component=COMPONENT, priority=1)
     print(f"docker-patch: FAILED: {detail}")
     return 1
@@ -121,7 +141,7 @@ def roll_back(paths: BoxPaths, night: str, names: list[str],
               + ", ".join(f"{n} {a}" for n, (a, _) in sorted(changes.items())))
     rec.record(paths, night, "rolled_back", detail, changes=changes)
     log_error(COMPONENT, f"Docker patch rolled back: {detail}", paths)
-    notify(paths, "Docker patch rolled back", f"{detail}\n\n{_ROLLED_BACK}",
+    notify(paths, "Docker patch rolled back", f"{detail}\n\n{_next_step(paths, 'rolled_back')}",
            component=COMPONENT, priority=1)
     return 1
 

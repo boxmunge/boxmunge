@@ -3171,7 +3171,9 @@ is healthy, and a rollback would restart every container again without fixing a 
 project its own start check refuses is named, with no rollback suggested: fix it and redeploy.
 Each failure alert ends with the next step: when no package was changed, that boxmunge tries
 again in the next window (or `docker-patch --now`); when packages were changed, that boxmunge
-does not retry by itself and how to check the projects and the Docker state.
+does not undo it by itself (in window mode the next window patches again only if a newer version
+is available or the packages were rolled back) and how to check the projects and the Docker
+state. The retry sentences appear only when `host_patching.docker` is not `manual`.
 A run cut short (a reboot) keeps its mark and starting versions through deferrals, and the next
 tick in the window finishes it or rolls it back. The record of the runs is root's, in
 `upgrade-root/docker-patch.json`; `health` (as root) warns when a patch has been pending with no

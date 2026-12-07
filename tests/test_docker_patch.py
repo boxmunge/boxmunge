@@ -113,6 +113,24 @@ def test_manual_holds_the_packages_whatever_the_time(paths: BoxPaths, box: Box) 
     assert _run(paths) == 0 and box.installs == []
 
 
+def test_manual_mode_failure_from_now_promises_no_retry(paths: BoxPaths, box: Box,
+                                                        monkeypatch) -> None:
+    paths.config_file.write_text(yaml.safe_dump({
+        "hostname": "box", "admin_email": "ops@example.com",
+        "host_patching": {"docker": "manual", "accept_unpatched_docker": True}}))
+    monkeypatch.setattr(docker_patch, "held", lambda paths, name: name == "shop")
+    box.stopped = {"shop": ["shop-web-1"]}
+    assert docker_patch.run_now(paths) == 1
+    body = box.alerts[-1][1]
+    assert "docker-patch --now" in body and "tries again" not in body
+    box.alerts.clear()
+    box.stopped = {}
+    box.remapped_after = {1: False}
+    assert docker_patch.run_now(paths) == 1
+    assert "Docker patching is manual" in box.alerts[-1][1]
+    assert "tries the patch again" not in box.alerts[-1][1]
+
+
 def test_in_the_window_it_patches_within_each_major_and_restarts_projects(
         paths: BoxPaths, box: Box) -> None:
     assert _run(paths) == 0
@@ -166,6 +184,7 @@ def test_a_held_project_the_restart_could_wake_stops_the_patch(
     assert box.installs == [] and _record(paths)["result"] == "failed"
     assert "shop-web-1" in box.alerts[-1][1] and box.alerts[-1][0] == "Docker patch failed"
     assert "did not change any Docker package" in box.alerts[-1][1]
+    assert "tries again in the next maintenance window" in box.alerts[-1][1]
     assert "sudo boxmunge-server docker-patch --now" in box.alerts[-1][1]
 
 
@@ -176,7 +195,7 @@ def test_a_daemon_that_fails_its_checks_is_rolled_back(paths: BoxPaths, box: Box
     record = _record(paths)
     assert record["result"] == "rolled_back" and "remapping is off" in record["detail"]
     assert box.alerts[-1][0] == "Docker patch rolled back"
-    assert "checked healthy again" in box.alerts[-1][1]
+    assert "checked running again" in box.alerts[-1][1]
 
 
 def test_no_rollback_when_the_repository_no_longer_offers_the_previous_version(
