@@ -123,6 +123,13 @@ def test_oserror_names_url_and_cause() -> None:
     assert URL in str(e.value)
 
 
+def test_quiet_prints_nothing_even_on_a_terminal() -> None:
+    out = _Tty()
+    stream_download(URL, lambda b: None, max_bytes=10**9, quiet=True,
+                    opener=_Opener(_Resp(b"x" * (CHUNK * 4))), stderr=out)
+    assert out.getvalue() == ""
+
+
 def test_opener_called_with_stall_timeout() -> None:
     _, _, _, opener = _run(_Resp(b"x"))
     assert opener.timeout == STALL_SECONDS == 30

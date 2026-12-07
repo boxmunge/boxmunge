@@ -5,11 +5,13 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 import pytest
 
 from boxmunge_cli.server_setup import release
+from boxmunge_cli.server_setup.cosign import CosignError
 from boxmunge_cli.server_setup.release import (
     COSIGN_CERT_IDENTITY_REGEXP,
     COSIGN_OIDC_ISSUER,
@@ -65,14 +67,44 @@ def test_bad_signature_refuses(tmp_path: Path, fake_remote) -> None:
         fetch_verified_installer(TAG, tmp_path, fetch=_fetcher(_assets()))
 
 
-def test_missing_cosign_fails_loudly_before_downloading(tmp_path: Path,
-                                                        monkeypatch) -> None:
-    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+def test_cosign_resolved_before_any_release_download(tmp_path: Path) -> None:
+    def no_cosign() -> Path:
+        raise CosignError("There is no pinned cosign for Plan9 mips")
 
     def fetch(url: str) -> bytes:
-        raise AssertionError("must not download without cosign")
-    with pytest.raises(ReleaseError, match="cosign is not installed"):
-        fetch_verified_installer(TAG, tmp_path, fetch=fetch)
+        raise AssertionError("must not download the release without cosign")
+    with pytest.raises(ReleaseError, match="no pinned cosign"):
+        fetch_verified_installer(TAG, tmp_path, fetch=fetch, cosign=no_cosign)
+
+
+def test_resolved_cosign_path_is_the_one_run(tmp_path: Path, fake_remote) -> None:
+    ran = shutil.which("cosign")
+    fetch_verified_installer(TAG, tmp_path, fetch=_fetcher(_assets()),
+                             cosign=lambda: Path(ran))
+    assert len(fake_remote.calls("cosign")) == 1
+
+
+def test_production_fetch_announces_the_installer_download(monkeypatch, capsys) -> None:
+    real = release.stream_download
+    body = b"installer"
+    seen = []
+
+    class Resp:
+        headers = {"Content-Length": str(len(body))}
+        def __enter__(self): return self
+        def __exit__(self, *exc): return None
+        def read(self, n, _data=[body]):
+            return _data.pop() if _data else b""
+
+    def with_fake_opener(url, sink, **kw):
+        seen.append(url)
+        return real(url, sink, opener=lambda req, timeout=None: Resp(), **kw)
+    monkeypatch.setattr(release, "stream_download", with_fake_opener)
+
+    assert release._fetch(f"{BASE}/boxmunge-install.sh") == body
+    assert "boxmunge-install.sh" in capsys.readouterr().err
+    release._fetch(f"{BASE}/SHA256SUMS.sig")
+    assert capsys.readouterr().err == ""
 
 
 def test_checksum_mismatch_refuses(tmp_path: Path, fake_remote) -> None:
@@ -116,4 +148,4 @@ def test_fetch_refuses_plain_http() -> None:
 
 def test_fake_cosign_is_what_ran(fake_remote) -> None:
     # Guard for the tests above: the cosign on PATH is the recording fake.
-    assert os.path.dirname(release.shutil.which("cosign")) == str(fake_remote.bin)
+    assert os.path.dirname(shutil.which("cosign")) == str(fake_remote.bin)

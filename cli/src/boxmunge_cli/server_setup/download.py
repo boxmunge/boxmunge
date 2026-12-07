@@ -10,6 +10,7 @@ network error into a message that names the URL and the way out.
 
 from __future__ import annotations
 
+import io
 import sys
 import time
 import urllib.request
@@ -39,11 +40,18 @@ def _is_timeout(e: OSError) -> bool:
 
 
 def stream_download(url: str, sink: Callable[[bytes], None], *, max_bytes: int,
-                    notice: str | None = None, opener=urllib.request.urlopen,
+                    notice: str | None = None, quiet: bool = False,
+                    opener=urllib.request.urlopen,
                     clock: Callable[[], float] = time.monotonic,
                     stderr: TextIO | None = None) -> int:
-    """GET url, passing each chunk to sink. Returns the bytes received."""
+    """GET url, passing each chunk to sink. Returns the bytes received.
+
+    quiet suppresses all output (for small assets that finish instantly);
+    errors are raised either way.
+    """
     out = stderr if stderr is not None else sys.stderr
+    if quiet:
+        out = io.StringIO()
     if not url.startswith("https://"):
         raise DownloadError(f"Refusing non-HTTPS URL: {url}")
     if notice:
