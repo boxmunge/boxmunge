@@ -271,8 +271,8 @@ def test_install_records_crowdsec_failures_as_incomplete() -> None:
     """Fatal, a CrowdSec step would fail a shim upgrade and blocklist the release."""
     gate = INSTALL.index("if command -v cscli >/dev/null 2>&1; then\n")
     branch = INSTALL[gate:INSTALL.index("\nelse\n", gate)]
-    assert ('    acquis_rc=0; BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh"'
-            ' || acquis_rc=$?\n') in branch
+    assert ('    acquis_rc=0; BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}"'
+            ' bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh" || acquis_rc=$?\n') in branch
     # Exit 3 (only sshd unread) still applies the policy, and is still incomplete.
     policy = '    if [[ "${acquis_rc}" == 0 || "${acquis_rc}" == 3 ]]; then\n        apply_crowdsec_policy\n'
     sshd = ('    if [[ "${acquis_rc}" == 3 ]]; then\n        note_incomplete "CrowdSec does not '

@@ -56,6 +56,7 @@ ELSEWHERE: dict[Site, str] = {
     ("host_patching_carry.py", "carry_over_no_auto_updates"): "test_host_patching.py",
     ("health_checks/upgrade_slot.py", "check_upgrade_slot"): "test_health_checks/test_upgrade_slot.py",
     ("health_checks/platform_files.py", "_sudoers"): "test_health_checks/test_platform_files.py",
+    ("crowdsec_online_run.py", "capi_deferred"): "test_crowdsec_online.py",
     ("health_checks/backup_signing.py", "_sudo_entry"): "test_health_checks/test_backup_signing.py",
     ("log_bounds/files.py", "read_config"): "test_log_bounds/test_apply_config.py",
     ("commands/quarantine_gate.py", "lift_after_deploy"): "test_commands/test_quarantine_gate.py",
