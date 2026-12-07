@@ -3,6 +3,7 @@
 is not refused for want of one (#377); a failed fetch never fails the install."""
 from __future__ import annotations
 
+import contextlib
 import re
 import shutil
 import subprocess
@@ -31,6 +32,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(cmd, "log_warning", lambda *a, **k: None)
     monkeypatch.setattr(cmd, "log_operation", lambda *a, **k: None)
     monkeypatch.setattr(cmd, "load_kev", lambda p: KevCatalog(frozenset(), None, None, None))
+    monkeypatch.setattr(cmd, "fleet_lock", lambda p: contextlib.nullcontext())
     return paths
 
 
@@ -65,6 +67,28 @@ def test_a_hung_fetch_is_cut_off(box, monkeypatch, capsys):
     monkeypatch.setattr(cmd, "refresh_kev", lambda paths, **kw: time.sleep(10))
     cmd.cmd_kev_prime([])
     assert "no answer within 1s" in capsys.readouterr().err
+
+
+def test_deadline_after_the_catalog_was_cached_is_not_a_failure(box, monkeypatch, capsys):
+    loads = iter([KevCatalog(frozenset(), None, None, None),
+                  KevCatalog(frozenset({"CVE-1"}), NOW, NOW, "s")])
+    monkeypatch.setattr(cmd, "load_kev", lambda p: next(loads))
+    monkeypatch.setattr(cmd, "DEADLINE_SECONDS", 1)
+    monkeypatch.setattr(cmd, "refresh_kev", lambda paths, **kw: time.sleep(10))
+    cmd.cmd_kev_prime([])
+    out = capsys.readouterr()
+    assert "WARNING" not in out.err and "KEV catalog fetched." in out.out
+
+
+def test_a_scan_holding_the_fleet_lock_is_left_alone(box, monkeypatch, capsys):
+    from boxmunge.cve.fleet_lock import FleetLockBusy
+
+    def busy(p):
+        raise FleetLockBusy("held")
+    monkeypatch.setattr(cmd, "fleet_lock", busy)
+    monkeypatch.setattr(cmd, "refresh_kev", lambda *a, **k: pytest.fail("fetched"))
+    cmd.cmd_kev_prime([])
+    assert capsys.readouterr().err == ""
 
 
 def test_refuses_non_root(box, monkeypatch):

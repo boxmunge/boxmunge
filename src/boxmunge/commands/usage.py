@@ -541,8 +541,8 @@ global options block it can edit.""",
 Usage: boxmunge _kev-prime
 
 Internal: fetch the known-exploited (KEV) catalog once, as the KEV watch does,
-when the box has no usable one, so the first deploy is not refused for want of
-it. Run by install.sh, as root; silent when a usable catalog is cached. A fetch
+when the box has no fresh one, so the first deploy is not refused for want of
+it. Run by install.sh, as root; silent when a fresh catalog is cached. A fetch
 that fails (no network) is a warning, exit 0: the KEV watch retries within
 about 30 minutes.""",
     "_crowdsec-apply": """\

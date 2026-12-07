@@ -883,11 +883,8 @@ health state; `--json` prints the result as JSON:
 check myapp
 ```
 
-The installer fetches the known-exploited (KEV) catalog once, so the first deploy on a fresh box
-passes the deploy guard. With no network at install it only warns (`could not fetch the KEV
-catalog now`); the first deploy then says how to get one (`security scan`, or `--accept-stale-kev`),
-and the KEV watch fetches it within about 30 minutes. The deploy shell's `health` skips the
-`platform-files` check, which needs root: it shows under `sudo boxmunge-server health`.
+The deploy shell's `health` skips the `platform-files` check, which needs root: it shows under
+`sudo boxmunge-server health`.
 
 Run health checks for every registered project:
 
@@ -3696,7 +3693,11 @@ Scan cadence:
   `rollback` scan the release's images and refuse a release that carries a
   known-exploited CVE (`agent-help cve`, "The deploy guard"). That scan
   records nothing, so run `security scan <project>` after a deploy to see
-  the release judged in full at once
+  the release judged in full at once. The installer (and an upgrade) fetches the KEV catalog
+  once when the box has no fresh one, so the first deploy on a fresh box passes the guard.
+  With no network it only warns (`could not fetch the KEV catalog now`); the first deploy then
+  says how to get one (`security scan`, or `--accept-stale-kev`), and the KEV watch fetches
+  it within about 30 minutes
 - Ad-hoc:
 
   ```
