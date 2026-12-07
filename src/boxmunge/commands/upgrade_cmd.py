@@ -28,7 +28,10 @@ from boxmunge.commands.upgrade_steps import (
 from boxmunge.commands.upgrade_notify import (
     notify_locked_skips, notify_refused,
 )
+from boxmunge.commands.retention_apply_cmd import print_outcome
 from boxmunge.config import ConfigError
+from boxmunge.fs_walk import running_as_root
+from boxmunge.log_bounds.apply import run as run_log_bounds
 from boxmunge.deploy_dirs import prepare_deploy_dirs
 from boxmunge.docker import caddy_reload, DockerError
 from boxmunge import signer_client
@@ -198,6 +201,31 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     return 0
 
 
+def _apply_log_bounds(paths: BoxPaths, step: int, total: int) -> None:
+    """logging.max_age as this release bounds it, now rather than at the
+    next daily run. A source it cannot bound is reported here, in the log
+    and by the retention-bounds health check; it never fails the upgrade
+    nor keeps the timers from starting, whatever goes wrong in it."""
+    print(f"[{step}/{total}] Applying log retention bounds...")
+    if not running_as_root():
+        print("  Skipped: only root can (sudo boxmunge-server retention-apply)")
+        return
+    try:
+        outcome = run_log_bounds(paths)
+        print_outcome(outcome, indent="  ")
+    except Exception as e:   # noqa: BLE001 -- a retention failure must never roll back an upgrade
+        log_error("log-retention", f"upgrade --apply could not apply the bounds: {e!r}", paths)
+        print(f"  WARNING: applying the log retention bounds failed ({type(e).__name__}: {e}); "
+              f"the upgrade goes on. Run `sudo boxmunge-server retention-apply` to see why",
+              file=sys.stderr)
+        return
+    if not outcome.ok:
+        print("  WARNING: the log retention bounds are not all in place (see above). The daily "
+              "boxmunge-log-retention run tries again, except a change that made its service "
+              "fail, which it retries a week later; `sudo boxmunge-server retention-apply` "
+              "retries everything now", file=sys.stderr)
+
+
 def _report_busy(paths: BoxPaths, excluded: Exclusions, restart: Restart) -> None:
     """Last in the apply's output, where it is read: the projects another
     operation held, which this release has not fully reached. Those not
@@ -226,14 +254,15 @@ def _run_apply(paths: BoxPaths, current_version: str, new_version: str) -> int:
     print(f"  Current: {current_version}")
     print(f"  New:     {new_version}\n")
     try:
-        migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 4)
+        migrated, regen, excluded = _migrate_regenerate_reload(paths, 1, 5)
     except (ManifestError, MigrationError, UpgradeGateError, ConfigError) as e:
         return _gate_failed(paths, e)
-    restart = _restart(paths, 3, 4, regen.refused, excluded)
+    restart = _restart(paths, 3, 5, regen.refused, excluded)
     rc = _finish(paths, f"Apply {current_version} -> {new_version}",
                  migrated, regen, excluded, restart, new_version)
     if rc == 0:
-        rc = _start_timers(paths, 4, 4)
+        _apply_log_bounds(paths, 4, 5)
+        rc = _start_timers(paths, 5, 5)
     _report_busy(paths, excluded, restart)
     return rc
 

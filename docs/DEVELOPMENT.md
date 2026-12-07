@@ -58,7 +58,7 @@ install.sh               lays down /opt/boxmunge from a release bundle; on every
                          dropped on the input and forward hooks by boxmunge's nftables tables)
 scripts/boxmunge-upgrade the root upgrade shim: download, verify signature, swap venvs, probation
 system/                  the boxmunge-system container (age, rclone)
-systemd/                 timers: backup, backup-sync, health, kev-watch (every 30 min), maintenance (scan then container-update), auto-update; boxmunge-autofix.service (no timer: the scans start it)
+systemd/                 timers: backup, backup-sync, health, kev-watch (every 30 min), maintenance (scan then container-update), auto-update, log-retention (daily); boxmunge-autofix.service (no timer: the scans start it)
 canary/                  the project self-test deploys to prove the pipeline works
 docs/on-server/          operator and agent docs, shipped to the box and served by agent-help
 services/version-check/  the public update-discovery service (itself deployed as a boxmunge project)
@@ -317,6 +317,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `blocklisted_update.py` | `blocklisted_warning` | `blocklisted-update.json`, what auto-update last skipped for the blocklist | `state/` |
 | `blocklisted_update.py` | `_last_alert` | `blocklisted-alert.json`, when that was last alerted | `upgrade-root/` |
 | `health_checks/upgrade_slot.py` | `check_upgrade_slot` | `active-slot` | `upgrade-state/` |
+| `log_bounds/files.py` | `read_config` | the configuration files `retention-apply` manages (journald's drop-in, CrowdSec's `config.yaml` and `.local`, `auditd.conf`; root's, read the same way all the same) | `/etc/` |
 | `health_checks/platform_files.py` | `_sudoers` | `boxmunge-deploy`, deploy's sudo rule, checked for its `Defaults` line (root's, not deploy-writable; read the same way all the same) | `/etc/sudoers.d/` |
 | `project_yaml.py` | `read_project_bytes` | a project's YAML file (`manifest.yml`, `compose.yml` and the files it includes; the staging base and a release tree's): see below. Cap: 1 MiB | `projects/<p>/` |
 | `health_checks/projects.py` | `_drifted` | `<p>.conf`, compared with the generated site (capped at the size of a site file) | `caddy/sites/` |
@@ -363,6 +364,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `compose_images.py` | `read_dockerfile` |
 | `fileutil.py` | `durable_rename`, `_sync_entry` |
 | `log_rotation.py` | `first_entry_day`, `_archive` |
+| `log_bounds/files.py` | `read_head`, `hold`, `match_owner_mode` |
 | `bundle.py` | `_open_archive` |
 | `stash.py` | `_open_archive`, `_add` |
 | `commands/log_cmd.py` | `parse_log_file` |

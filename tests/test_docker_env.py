@@ -38,6 +38,8 @@ _SPAWN_MODULES = set(_SPAWNERS) | {"asyncio.subprocess"}
 # A new spawn site fails test_every_spawn_is_classified until it is one or
 # the other. "?" is a program the scan cannot read from the source.
 NOT_DOCKER = {
+    ("log_bounds/host.py", "run", "?"): "systemctl, journalctl and fail2ban-client for the log retention bounds; never talks to Docker",
+    ("log_bounds/host.py", "crowdsec_check", "crowdsec"): "crowdsec -t, CrowdSec's own config test; never talks to Docker",
     ("health_checks/jobs_runner.py", "unit_states", "?"): "systemctl show of the jobs units; never talks to Docker",
     ("api/job_runner.py", "_spawn_worker", "?"): "boxmunge-server _run-job <id>: the job worker, which builds its own docker_env() for any compose call",
     ("as_deploy.py", "run_as_deploy", "?"): "the manifest's pre_deploy hook, and git in the project's repo or the slot's clone",

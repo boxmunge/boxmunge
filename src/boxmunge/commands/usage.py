@@ -581,6 +581,17 @@ OPERATIONS.md) and boxmunge's gentler
 generic 401/403 tuning (10-minute ban, 30-event bucket). Reloads CrowdSec only
 if something changed. Run by install.sh, as root; run it again after editing
 the block.""",
+    "retention-apply": """\
+Usage: boxmunge retention-apply [--dry-run] [--purge-now [--yes]]
+
+Operator only (as root): bound the box's logs by logging.max_age (OPERATIONS.md,
+"Retention settings"). A log file goes once its newest line is past the limit;
+one spanning it is kept and listed with the day it becomes removable. Writes
+and restarts only what changed; unset, reverts. --dry-run shows what a run would
+do and changes nothing. --purge-now removes, once, every file holding a line
+past the limit, younger lines included: it lists them, asks Proceed? [y/N]
+(--yes answers) and is audited; with --dry-run it only lists them. The daily
+timer and upgrade --apply never purge. Exit 1 if a source was not bounded.""",
     "unban": """\
 Usage: boxmunge unban <ip>
 
