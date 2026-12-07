@@ -3483,16 +3483,22 @@ the run bounds them line by line, as sources `caddy log` and `container logs`:
   front, when the process stops (a full disk, a kill); after a power cut before the data reached
   the disk, any of the run's lines, blanked at the front, the back or in part. dockerd's lines
   begin with `{` and end with `}`, so a line beginning or ending with a space is the scrub's own,
-  and the next run finishes it (not while a hold keeps some of that log's lines); one blanked only
-  in its middle either still reads as an entry past the limit (blanked again) or stops the
-  blanking there, reported. Nothing is ever copied, so no space is needed, but
+  and the next run finishes it (not while a hold keeps some of that log's lines). One blanked only
+  in its middle (a long line, over a few KB, whose pages reached the disk out of order) either
+  still reads as an entry past the limit (blanked again) or stops the blanking at it for good: the
+  run reports it each day (exit 1, `retention-bounds` warns), lines before it are still blanked,
+  and the lines after it stay until dockerd deletes that segment when it rotates past `max-file`
+  (never, for a container with no `max-size`). boxmunge does not guess at such a line.
+  Recreating the container starts a new, empty log and clears it sooner; until then `docker logs`
+  may skip a few KB around it. Nothing is ever copied, so no space is needed, but
   a run refuses to start blanking a file with less free space than it blanks plus 64 MiB (a
   copy-on-write file system needs new blocks for it).
 
 Not bounded by age, and reported as a `WARNING` each run (in the run's output and record, so
 `retention-bounds` warns; the run does not exit 1 for it, since these are a project's own
-choices): a container on another log driver (`local`; `none` keeps nothing), and a container
-with `max-file` 1 and a `max-size`, because dockerd then truncates its active log in place when it
+choices; for Caddy, whose settings are boxmunge's, they are a problem and the run exits 1): a
+container on another log driver (`local`; `none` keeps nothing), and a container with `max-file`
+1 and a `max-size`, because dockerd then truncates its active log in place when it
 rotates, so a line planned for blanking could be a new one by the time it is written: give it
 `max-file` 2 or more. Also a warning: a line dated over a day ahead of the box's clock, at which
 blanking stops for that segment. Refused and reported as a problem (the run exits 1): a `LogPath`
@@ -3512,7 +3518,7 @@ left by a stopped run, meets invalid JSON there: dockerd's decoder starts again 
 lines it had buffered (several KB), or the command fails with an error; run it again. Blanking is
 not erasure: the old bytes can survive in a copy-on-write file system's old blocks, an SSD's
 remapped blocks, disk or VPS snapshots, and backups of Docker's data root. The run blanks
-Caddy's log before it restarts CrowdSec (which then reads the log again). The scrub relies on how
+Caddy's log before it restarts CrowdSec. The scrub relies on how
 `json-file` works today (Docker 29); after a Docker engine upgrade, check the first run's
 output.
 

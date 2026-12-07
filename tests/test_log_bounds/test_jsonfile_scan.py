@@ -67,7 +67,7 @@ def test_a_torn_blank_is_left_while_a_hold_keeps_lines() -> None:
     torn = b" " * 20 + jline(ago(40))[20:]
     data = jline(ago(40), "kept") + torn + jline(ago(39), "drop") + jline(ago(1))
     sc = scan([data], CUT, keep=lambda e: "kept" in e.log)
-    assert not sc.torn and sc.kept == 1 and sc.lines == 1
+    assert not sc.torn and sc.kept == 2 and sc.lines == 1    # the torn one counts as kept
     assert _runs_bytes(data, sc) == jline(ago(39), "drop")
 
 
@@ -105,3 +105,38 @@ def test_blanked_keeps_length_and_newlines() -> None:
     data = jline(ago(40)) + jline(ago(39))
     out = jsonfile.blanked(data)
     assert len(out) == len(data) and out.count(b"\n") == 2 and not out.strip()
+
+
+def test_a_torn_line_left_for_a_hold_keeps_the_segment_from_going_whole() -> None:
+    torn = b" " * 20 + jline(ago(40))[20:]
+    alone = scan([torn + jline(ago(39), "drop")], CUT, keep=lambda e: False)
+    assert not alone.whole and alone.kept == 1 and alone.lines == 1
+
+
+def test_every_power_cut_pattern_keeps_young_bytes_and_finishes_or_stops() -> None:
+    """A run of three expired lines written as 64-byte pages reaching the
+    disk in every subset, then scanned and blanked again until nothing is
+    left to do: young bytes are never touched, and the expired region ends
+    wholly blank, or the scan stops at a line blanked only in its middle
+    (reported, never guessed at)."""
+    old = b"".join(jline(ago(40 - i), "x" * 90) for i in range(3))
+    young = jline(ago(1))
+    pages = [(o, min(o + 64, len(old))) for o in range(0, len(old), 64)]
+    stopped = 0
+    for pattern in range(1 << len(pages)):
+        data = bytearray(old + young)
+        for i, (a, b) in enumerate(pages):
+            if pattern >> i & 1:
+                data[a:b] = jsonfile.blanked(old[a:b])
+        for _ in range(3):
+            sc = scan([bytes(data)], CUT)
+            for o, n, _ in sc.runs:
+                data[o:o + n] = jsonfile.blanked(bytes(data[o:o + n]))
+            if not sc.runs:
+                break
+        assert bytes(data[len(old):]) == young, pattern
+        if sc.unexpected:
+            stopped += 1
+        else:
+            assert not bytes(data[:len(old)]).strip(), pattern
+    assert stopped < 1 << len(pages)

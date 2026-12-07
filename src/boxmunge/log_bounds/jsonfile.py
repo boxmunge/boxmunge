@@ -159,7 +159,9 @@ def scan(chunks: Iterable[bytes], cutoff: float,
             if body.startswith(b" ") or body.endswith(b" "):
                 if keep is None:                           # TORN: finish what was begun,
                     out.torn = True                        # but not while a hold keeps
-                    out._blank(offset, line)               # lines: it may be one of them
+                    out._blank(offset, line)               # lines: it may be one of them,
+                else:                                      # so the segment is not whole
+                    out.kept += 1
                 continue
             try:
                 e = entry(body)

@@ -60,8 +60,8 @@ WHAT = "the log retention record"
 # (source, planner(layout, host, horizon, paths, held, holds)), in the order run;
 # `held`: a box preservation hold keeps the source (holding.py); `holds`: all
 # open holds, for the sources a project hold can keep in part (docker_json).
-# The json-file logs come before CrowdSec: a restart of CrowdSec makes it
-# reattach to Caddy's log and read it again, which should find it blanked.
+# The json-file logs come before CrowdSec, whose restart reattaches it to
+# Caddy's log through dockerd: the large first blanking is done by then.
 SOURCES = (
     (journald.SOURCE, lambda layout, host, horizon, paths, held, holds:
         journald.plan(layout, host, horizon, held)),

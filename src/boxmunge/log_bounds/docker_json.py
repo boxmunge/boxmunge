@@ -19,9 +19,11 @@ and changing max-size means recreating the container. So:
 Blanking removes only lines past the cutoff, never a younger one, so the
 daily run does it without --purge-now; --purge-now changes nothing here.
 
-Not bounded, as a standing warning (SourcePlan.warnings: printed, kept in
-the run's record for the retention-bounds health check, but the run does not
-exit 1, since compose_service_rules lets a project choose them): another log
+Not bounded, as a standing warning for a project's container
+(SourcePlan.warnings: printed, kept in the run's record for the
+retention-bounds health check, but the run does not exit 1, since
+compose_service_rules lets a project choose them; for Caddy, whose settings
+are boxmunge's, a problem): another log
 driver than json-file (`local`), and max-file 1 with a max-size (dockerd then
 truncates the active file in place when it rotates, so a planned offset
 could hold new lines). Also a warning: a line dated over a day ahead of the
@@ -79,7 +81,7 @@ def plan_caddy(layout: Layout, host, horizon, paths, holds: HoldSet) -> SourcePl
         plan.notes.append(f"container {CADDY_CONTAINER} not found: nothing to bound")
         return plan
     _container(plan, layout, host, horizon, host.docker_root(), found[0], holds,
-               _caddy_keep(paths, holds, plan))
+               _caddy_keep(paths, holds, plan), caddy=True)
     return plan
 
 
@@ -118,11 +120,14 @@ def _project_holds(holds: HoldSet, project: str | None) -> tuple[str, ...]:
 
 
 def _container(plan: SourcePlan, layout: Layout, host, horizon, root: str, c,
-               holds: HoldSet, keep) -> None:
+               holds: HoldSet, keep, *, caddy: bool = False) -> None:
+    # A project's log driver and max-file are its own choice (a standing
+    # warning); Caddy's are boxmunge's (caddy/compose.yml), so drift is a problem.
+    unbounded = plan.problems if caddy else plan.warnings
     label = _label(c)
     if c.driver != "json-file":
-        if c.driver != "none":
-            plan.warnings.append(f"{label}: log driver {ascii(c.driver)}: its logs are not "
+        if c.driver != "none" or caddy:
+            unbounded.append(f"{label}: log driver {ascii(c.driver)}: its logs are not "
                                  f"bounded by age (only json-file logs are scrubbed); give "
                                  f"it the json-file driver to bound them")
         return
@@ -156,7 +161,7 @@ def _container(plan: SourcePlan, layout: Layout, host, horizon, root: str, c,
             elif n and compress:
                 plan.notes.append(f"{where / name}: left to dockerd, which compresses it")
             elif not n and truncates:
-                plan.warnings.append(
+                unbounded.append(
                     f"{label}: max-file {max_file} with a max-size: dockerd truncates its active "
                     f"log in place when it rotates, so blanking it could hit new lines; not "
                     f"bounded by age (give it max-file 2 or more)")
@@ -215,8 +220,14 @@ def _plain(plan, actions, where, dir_fd, name, n, layout, horizon, keep, canary)
     finally:
         os.close(fd)
     if sc.unexpected:
-        plan.problems.append(f"{where / name}: {sc.unexpected}: not dockerd's json-file "
-                             f"format; nothing at or after it is blanked")
+        plan.problems.append(
+            f"{where / name}: {sc.unexpected}: not a line as dockerd writes it, so nothing at or "
+            f"after it is blanked. It may be a line an earlier run blanked only in part (it "
+            f"stopped, or the power went, mid-write); it is not finished by guesswork. Lines "
+            f"before it are still blanked each run; the lines after it stay until dockerd "
+            f"deletes this segment, when it rotates past max-file (never, with no max-size). "
+            f"Recreating the container starts a new, empty log and clears it sooner. `docker "
+            f"logs` may skip a few KB around that line meanwhile")
     if sc.young is not None and sc.young.time > horizon.now.timestamp() + DAY_SECONDS:
         plan.warnings.append(f"{where / name}: a line is dated {sc.young.raw_time}, over a day "
                              f"ahead of the clock; blanking stops there for this segment "
@@ -243,7 +254,8 @@ def _gz(plan, actions, where, dir_fd, name, layout, horizon, keep) -> None:
     finally:
         os.close(fd)
     if sc.unexpected:
-        plan.problems.append(f"{where / name}: {sc.unexpected}; not removed")
+        plan.problems.append(f"{where / name}: {sc.unexpected}; not removed (it goes once "
+                             f"dockerd's rotation removes it, or remove it by hand)")
     elif sc.whole:
         when = sc.last if sc.last is not None else st.st_mtime
         actions.append(Remove(where, name, files.ident_of(st),

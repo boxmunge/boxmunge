@@ -255,3 +255,29 @@ def test_a_torn_line_after_kept_lines_waits_for_the_hold(paths, layout, host, ro
     store.save(paths, ())
     _run(paths, layout, host)
     assert seg(root, cid=CADDY_ID).read_bytes() == blanked(kept + torn + other) + jline(ago(1))
+
+
+def test_a_held_torn_line_keeps_its_rotated_segment(paths, layout, host, root,
+                                                    monkeypatch) -> None:
+    from boxmunge import domain_index as di
+    monkeypatch.setattr(di, "collect", lambda paths: [di.ProjectDomains(
+        p, di.DEPLOYED, None, (di.Domain(f"{p}.example", p, di.PRODUCTION),))
+        for p in ("myapp", "other")])
+    store.save(paths, (_hold(paths, "01JF3Z8V4QK7W2M5N6P8R9S0TA", ("caddy",), "myapp"),))
+    torn = b" " * 20 + jline(ago(40))[20:]
+    other = caddy_line(ago(39), "other.example")
+    host.containers = [container(root, {".2.gz": gzip.compress(torn + other),
+                                        ".1": torn + other, "": jline(ago(1))},
+                                 cid=CADDY_ID, name="boxmunge-caddy", project="caddy")]
+    _run(paths, layout, host)
+    assert seg(root, ".2.gz", CADDY_ID).exists()
+    assert seg(root, ".1", CADDY_ID).read_bytes() == torn + blanked(other)
+
+
+def test_caddys_own_driver_drift_is_a_problem(paths, layout, host, root) -> None:
+    host.containers = [container(root, {"": jline(ago(40))}, cid=CADDY_ID,
+                                 name="boxmunge-caddy", project="caddy",
+                                 options={"max-size": "50m", "max-file": "1"})]
+    out = _run(paths, layout, host)
+    assert any("truncates its active log" in p for p in _source(out, CADDY_SOURCE).problems)
+    assert not out.ok

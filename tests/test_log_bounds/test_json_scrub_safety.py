@@ -184,10 +184,11 @@ def test_a_scrub_only_finishing_a_torn_line_is_described(layout, host, root) -> 
 
 
 @pytest.mark.parametrize("unwritten", [0, 1, 2])
-def test_a_power_cut_leaving_any_page_unwritten_is_finished(layout, host, root, small_runs,
+def test_a_power_cut_leaving_a_slice_unwritten_is_finished(layout, host, root, small_runs,
                                                             unwritten) -> None:
     """Pages reach the disk in any order: one 1 KiB slice of a run left as it
-    was (front, middle-ish or back of its lines) is finished by the next run."""
+    was, at three places, is finished by the next run (every page pattern of
+    a small run: test_jsonfile_scan)."""
     plan = _plan(layout, host, root)
     offset, length, _ = plan.actions[0].runs[1]
     data = seg(root).read_bytes()
