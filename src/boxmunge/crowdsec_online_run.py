@@ -118,20 +118,28 @@ def run(paths: BoxPaths, *, etc: Path = CROWDSEC_ETC, call: Cscli = cscli,
         now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     try:
-        state = online.read(paths)
         lock = _lock(paths)
-    except (RecordError, OSError) as e:   # RootLockDirError and PermissionError among them
-        print(f"ERROR: CrowdSec: {e}. CrowdSec's servers were not contacted; fix that, then "
-              f"run install.sh again.", file=sys.stderr)
-        return 1
+    except OSError as e:   # RootLockDirError and PermissionError among them
+        return _refuse(e)
     if lock is None:
         print("CrowdSec: another install.sh run is in its hub step; this one skipped it and "
               "did not contact CrowdSec's servers.")
         return DEGRADED
     try:
+        # Read under the lock: a run that recorded a refusal just before is seen.
+        try:
+            state = online.read(paths)
+        except (RecordError, OSError) as e:
+            return _refuse(e)
         return _run_locked(paths, etc, call, now, state)
     finally:
         os.close(lock)
+
+
+def _refuse(e: Exception) -> int:
+    print(f"ERROR: CrowdSec: {e}. CrowdSec's servers were not contacted; fix that, then "
+          f"run install.sh again.", file=sys.stderr)
+    return 1
 
 
 def _lock(paths: BoxPaths) -> int | None:
@@ -141,6 +149,9 @@ def _lock(paths: BoxPaths) -> int | None:
     except BlockingIOError:
         os.close(fd)
         return None
+    except BaseException:
+        os.close(fd)
+        raise
     return fd
 
 

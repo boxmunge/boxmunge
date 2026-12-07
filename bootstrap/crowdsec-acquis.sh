@@ -192,6 +192,9 @@ hub_steps() {
 # after 10s, each later one longer, reaching RestartMaxDelaySec=1h after
 # RestartSteps=10 (about 10s, 18s, 32s, 58s, 1.7m, 3.1m, 5.6m, 10m, 18m, 32m, then
 # 1h), so a sustained loop settles at one start an hour and never gives up.
+# RestartSteps and RestartMaxDelaySec need systemd 254+ (Debian 13 has 257);
+# an older systemd only warns about them, and the restart is a flat 10s with
+# no limit.
 # StartLimitIntervalSec=0 turns systemd's start limit off: it would otherwise
 # stop the unit for good after 5 starts in 10s. The delay's count is systemd's
 # NRestarts, which a start by hand (an install, an upgrade, the retention run)

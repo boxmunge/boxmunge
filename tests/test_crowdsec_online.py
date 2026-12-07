@@ -409,3 +409,29 @@ def test_the_error_line_wins_over_a_trailing_warning(paths, etc) -> None:
               'level=warning msg="Run \'sudo systemctl reload crowdsec\'"')
     _run(paths, etc, FakeCscli({"collections install": output}), T0)
     assert _record(paths)["detail"].endswith('level=fatal msg="while installing crowdsecurity/caddy: 403"')
+
+
+def test_the_record_is_read_under_the_lock(paths, etc, monkeypatch) -> None:
+    """A refusal another run records while this one waits for the lock is seen."""
+    (etc / "collections" / "caddy.yaml").unlink()
+    real_lock = runner._lock
+
+    def lock_then_other_run_records(p):
+        fd = real_lock(p)
+        online.write(p, online.failed(None, T0, online.RATE_LIMITED, "x: 403", ("hub-index",)))
+        return fd
+    monkeypatch.setattr(runner, "_lock", lock_then_other_run_records)
+    cscli = FakeCscli()
+    assert _run(paths, etc, cscli, T0 + timedelta(minutes=1)) == runner.DEGRADED
+    assert cscli.calls == []
+
+
+def test_a_failing_flock_closes_its_descriptor(paths, monkeypatch) -> None:
+    opened = []
+    real_open = runner.open_root_lock
+    monkeypatch.setattr(runner, "open_root_lock", lambda *a: opened.append(real_open(*a)) or opened[-1])
+    monkeypatch.setattr(runner.fcntl, "flock", lambda fd, op: (_ for _ in ()).throw(OSError("io")))
+    with pytest.raises(OSError, match="io"):
+        runner._lock(paths)
+    with pytest.raises(OSError):
+        os.fstat(opened[0])        # closed

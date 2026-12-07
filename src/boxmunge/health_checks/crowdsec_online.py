@@ -26,8 +26,9 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 NAME = "crowdsec-online"
-_RESET = ("`sudo journalctl -u crowdsec` says why it failed; once fixed, the supervisor user "
-          "runs `sudo systemctl restart crowdsec`")
+_WHY = "`sudo journalctl -u crowdsec` says why it failed"
+_START = "once fixed, the supervisor user runs `sudo systemctl restart crowdsec`"
+_RESET = f"{_WHY}; {_START}"
 
 
 def _unit_problem(run=_run) -> str | None:
@@ -45,8 +46,7 @@ def _unit_problem(run=_run) -> str | None:
     if props.get("SubState") == "auto-restart":
         return ("crowdsec.service crashed and is waiting to be started again; after "
                 f"{props.get('NRestarts') or '?'} automatic restart(s) systemd waits longer each "
-                "time, up to 1 hour, and never stops trying. `sudo journalctl -u crowdsec` says "
-                f"why; {_RESET.split('; ', 1)[1]}")
+                f"time, up to 1 hour, and never stops trying. {_WHY}; {_START}")
     return None
 
 
