@@ -22,13 +22,15 @@ expect 0 "Wrote deploy sudo rule" "install-sudoers writes the rule"
 shim="$BOXMUNGE_ROOT/bin/boxmunge-upgrade"
 # The exact paths and argument patterns of every entry, named by an alias that
 # carries its own env_reset, !setenv and secure_path.
-entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *"
+signer="$BOXMUNGE_ROOT/bin/boxmunge-backup-sign"
+shim_entries="$shim auto, $shim target *, $shim repair-deps, $shim check *, $shim guide *"
+entries="$shim_entries, $signer check, $signer sign *"
 defaults='Defaults!BOXMUNGE_DEPLOY_CMDS env_reset, !setenv, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
 expected_rule="Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $entries
 $defaults
 deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS"
 rules="$(grep -v '^#' "$BOXMUNGE_SUDOERS_FILE")"
-[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check and guide" \
+[[ "$rules" == "$expected_rule" ]] && pass "sudoers grants exactly auto, target, repair-deps, check, guide and the signer's check and sign" \
     || fail "unexpected sudoers rule: $rules"
 # Every NOPASSWD command is the alias the Defaults line covers, nothing else.
 nopasswd="$(grep 'NOPASSWD:' "$BOXMUNGE_SUDOERS_FILE" | sed 's/.*NOPASSWD:[[:space:]]*//')"
@@ -58,7 +60,7 @@ expect 0 "" "install-sudoers is idempotent"
 # the next install-sudoers, which every upgrade runs, and only once.
 rm -f "$BOXMUNGE_SUDOERS_FILE"
 printf '%s\n' "# Managed by boxmunge-upgrade install-sudoers; rewritten on every install and upgrade." \
-    "deploy ALL=(root) NOPASSWD: $entries" > "$BOXMUNGE_SUDOERS_FILE"
+    "deploy ALL=(root) NOPASSWD: $shim_entries" > "$BOXMUNGE_SUDOERS_FILE"
 chmod 0440 "$BOXMUNGE_SUDOERS_FILE"
 run_shim install-sudoers
 expect 0 "Wrote deploy sudo rule" "install-sudoers replaces the previous release's rule"
@@ -66,6 +68,18 @@ expect 0 "Wrote deploy sudo rule" "install-sudoers replaces the previous release
     || fail "previous rule not rewritten: $(cat "$BOXMUNGE_SUDOERS_FILE")"
 run_shim install-sudoers
 [[ "$RC" -eq 0 && "$OUT" != *"Wrote"* ]] && pass "the rewritten rule is left alone after" || fail "rewritten again: $OUT"
+
+# The 0.12.3 rule (the alias and its Defaults, without the backup signer)
+# gains the signer's two entries in the same alias, under the same Defaults.
+rm -f "$BOXMUNGE_SUDOERS_FILE"
+printf '%s\n' "# Managed by boxmunge-upgrade install-sudoers; rewritten on every install and upgrade." \
+    "Cmnd_Alias BOXMUNGE_DEPLOY_CMDS = $shim_entries" "$defaults" \
+    "deploy ALL=(root) NOPASSWD: BOXMUNGE_DEPLOY_CMDS" > "$BOXMUNGE_SUDOERS_FILE"
+chmod 0440 "$BOXMUNGE_SUDOERS_FILE"
+run_shim install-sudoers
+expect 0 "Wrote deploy sudo rule" "install-sudoers adds the signer to the 0.12.3 rule"
+[[ "$(grep -v '^#' "$BOXMUNGE_SUDOERS_FILE")" == "$expected_rule" ]] && pass "the signer joins the alias" \
+    || fail "0.12.3 rule not rewritten: $(cat "$BOXMUNGE_SUDOERS_FILE")"
 
 # The shim runs with umask 022 whatever its caller's (visudo, run by the
 # shim, reports the umask it inherited).

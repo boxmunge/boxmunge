@@ -134,6 +134,18 @@ class TestAllowedCommands:
         assert "supply-chain" in ALLOWED_COMMANDS
         assert operator_only_reason("supply-chain", args) is None
 
+    @pytest.mark.parametrize("args,allowed", [
+        (["show"], True), (["show", "--json"], True), (["--help"], True),
+        (["rotate"], False), (["rotate", "--distrust-old"], False), ([], False),
+        (["--json", "rotate"], False),
+    ])
+    def test_shell_allows_backup_key_show_only(self, args, allowed) -> None:
+        from boxmunge.shell import operator_only_reason
+        assert "backup-key" in ALLOWED_COMMANDS
+        reason = operator_only_reason("backup-key", args)
+        assert (reason is None) == allowed
+        assert allowed or "sudo boxmunge-server backup-key rotate" in reason
+
     def test_shell_allows_job_and_jobs(self) -> None:
         assert {"job", "jobs"} <= ALLOWED_COMMANDS
 
@@ -180,6 +192,7 @@ class TestAllowedCommands:
             "_supply-chain-grandfather",  # root install step
             "_caddy-trust-apply",  # root install step
             "_crowdsec-apply",  # root install step
+            "_backup-key-ensure",  # root install step: writes the root-only signing key
             "unban",             # Operator-only (root): cscli needs root.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.
             "docker-patch",      # Installs the Docker packages: root's (its timer, the supervisor).

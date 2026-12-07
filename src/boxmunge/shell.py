@@ -55,6 +55,8 @@ ALLOWED_COMMANDS: set[str] = {
     # at systemd/boxmunge-health.service uses the mutator form.
     "check", "check-all", "log", "logs",
     "backup", "backup-all", "backup-sync",
+    # The signing key's public half; `rotate` is refused by operator_only_reason
+    "backup-key",
     "restore", "validate",
     "caddy-status", "test-restore",
     # Domains and certificates (read-only; tls-log shows one project's entries)
@@ -132,6 +134,9 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
         )
     if command == "supply-chain":
         return _supply_chain_operator_only(args)
+    if command == "backup-key" and args[:1] != ["show"] and not {"-h", "--help"} & set(args):
+        return ("only `backup-key show` is available here; rotating the signing key is "
+                "root's: sudo boxmunge-server backup-key rotate")
     if command == "job" and args[:1] == ["run"]:
         named = [a for a in args[1:] if not a.startswith("-")][:1]
         if named and _supervisor_only(named[0]):

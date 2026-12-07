@@ -22,6 +22,7 @@ from boxmunge.paths import BoxPaths
 BASE_ARGS: dict[str, list[str]] = {
     "add-git-project": ["myapp", "https://example.com/r.git"],
     "backup": ["myapp"],
+    "backup-key": ["show"],
     "bundle": ["./myapp"],
     "check": ["myapp"],
     "data": ["adopt", "myapp", "db:/data", "pgdata"],
