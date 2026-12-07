@@ -108,6 +108,9 @@ def refresh(paths: BoxPaths) -> str | None:
             except PermissionError as e:
                 return (f"the holds record cannot be read ({e}): refresh must run as root; "
                         f"the off-site holds mirror was not refreshed")
+            except OSError as e:
+                return (f"the holds record cannot be read ({e}): the off-site holds mirror "
+                        f"was not refreshed")
             if holds is not None:
                 try:
                     write_mirror(paths, holds)
