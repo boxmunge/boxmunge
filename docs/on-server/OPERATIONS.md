@@ -3741,10 +3741,43 @@ How an upgrade is applied and undone:
    0.10.1 needs a redeploy (or the next upgrade) instead: its previous overlay names its
    image by the old name, which the upgrade dropped, and its previous record lacks this
    release's mounts, so the scan and the start checks refuse it.
-   Once every project has restarted, `upgrade --apply` applies `logging.max_age`
-   (`[4/5] Applying log retention bounds`, as `retention-apply` does; a source it cannot bound
-   is a warning, never a rollback). Last, it restarts boxmunge's enabled
-   timers and the job runner's path unit (`[5/5] Starting the boxmunge timers`), so each
+   Then, if the release being replaced predates backup signing (before 0.12.4), the apply
+   signs the snapshots already in each project's `backups/` (`[4/6] Adopting the backup
+   snapshots taken before signing`), so a restore or the first rollback after the upgrade
+   still finds them trusted. This happens once per upgrade from such a release, including a
+   re-upgrade after a rollback to one; a box that already signs adopts nothing. Each adopted
+   signature says `adopted`, takes the snapshot's time from its name, and covers the bytes on
+   disk at the upgrade: **adoption endorses whatever is in `backups/` at that moment**, a
+   file put there by hand included. Nothing is adopted later, so a file copied in after the
+   upgrade (a copy fetched back from off-site, say) needs `--allow-unsigned` to restore.
+   Per project, under its lock: a snapshot that already has a signature file is left alone;
+   a link, a file with another hard link, one not owned by deploy, one over
+   `backup_signing.max_size`, or a name that is not that project's snapshot or is dated after
+   the upgrade (it would be restore's newest pick until then) is not adopted
+   (`WARNING: Not adopted: <project>/<file>: <why>`) and then needs `--allow-unsigned`, as
+   does a file replaced or written to between being listed and being signed. Names dated after
+   the upgrade are left out first (one line says how many); then the newest snapshots go
+   first, at most 500 per project (one line names the rest). The timers wait for this step,
+   so it starts no file once less than 70 seconds of its two minutes are left (the time two
+   ssh-keygen runs may take) and stops a hash when only their minute is left. In the worst case
+   it ends a few seconds past two minutes, plus the time to list the `backups/` of the
+   projects it did not reach. A project it did not reach, one busy with another operation, or
+   one whose signing fails for a reason that is not the file's (the key, `boxmunge.yml`) is
+   listed as `Deferred`: its snapshots are recorded with their inode, size and ctime in
+   root's `upgrade-root/adopt-pending.json` (5000 at most, filled project by project in
+   alphabetical order), and root's `check-all` (the 5-minute health timer) carries on,
+   starting files for a minute per run, each hash allowed at most 15 minutes past that. A
+   file whose hash runs past its limit three times is reported as not adoptable and dropped.
+   It signs a recorded file only if the file it opens still has that inode, size and ctime,
+   and neither moves while it is hashed (ctime has the kernel's granularity: see
+   TRUST_MODEL.md). Each adoption is logged with the start of its sha256 (`log --component
+   backup-adopt`). Adoption never fails the upgrade nor triggers a rollback: a problem is a
+   warning. It runs first: the log bounds and the timers wait at most that worst case for it.
+   Next, `upgrade --apply` applies `logging.max_age`
+   (`[5/6] Applying log retention bounds`, as `retention-apply` does; a source it cannot bound
+   is a warning, never a rollback). A failure in either step never skips the other or the
+   timers. Last, it restarts boxmunge's enabled
+   timers and the job runner's path unit (`[6/6] Starting the boxmunge timers`), so each
    runs this release's code on this release's schedule. Before the swap, the upgrade's
    `install.sh` only installs and enables them: a timer the new release adds never runs on
    the previous release's code, nor holds a project the apply needs. A timer that fails to
