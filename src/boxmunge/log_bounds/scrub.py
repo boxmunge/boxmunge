@@ -31,8 +31,11 @@ with a space, which dockerd's never do: the next scan finishes it (jsonfile
 TORN). One blanked only in its middle either still parses (its time is past
 the limit, so it is blanked again) or stops the scan there, reported. Until
 then a `docker logs` reading such a line hits a JSON error: moby's decoder
-starts again and can drop what it had buffered (several KB of lines), or the
-read fails. The same can happen to a `docker logs` that reads a line while
+starts again and can drop what it had buffered, or the read fails. Docker 29
+may silently stop reading the segment at such a line, with nothing on stderr:
+lines after it can be missing from `docker logs` until the segment rotates or
+the container is recreated. Only a power loss or crash mid-write can leave one
+(a plain kill did not, in rehearsal); the files themselves are intact. The same can happen to a `docker logs` that reads a line while
 it is being blanked. Followers read only new lines, so never meet either.
 
 Nothing is ever copied, so no space is needed, except on a copy-on-write

@@ -1,5 +1,6 @@
 """Tests for the system container abstraction (unit tests, docker mocked)."""
 
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -96,7 +97,17 @@ class TestConnect:
         msg = str(exc.value)
         assert f"runs as '{owner.st_uid + 1}:{owner.st_gid}'" in msg
         assert f"{owner.st_uid}:{owner.st_gid}" in msg
-        assert "BOXMUNGE_UID" in msg
+        assert "BOXMUNGE_UID" in msg and "unmounted" not in msg
+
+    def test_root_owned_projects_dir_also_names_an_unmounted_directory(self, paths, monkeypatch) -> None:
+        real = paths.projects.stat()
+        monkeypatch.setattr(type(paths.projects), "stat",
+                            lambda self, **kw: os.stat_result((real.st_mode, 0, 0, 1, 0, 0, 0, 0, 0, 0)))
+        monkeypatch.setattr(sc, "_inspect", lambda name: healthy_inspect(paths, user="1001:1001"))
+        with pytest.raises(SystemContainerError) as exc:
+            connect(paths)
+        msg = str(exc.value)
+        assert "may be unmounted" in msg and "BOXMUNGE_UID" in msg
 
     def test_named_image_user_is_rejected(self, paths, monkeypatch) -> None:
         """A container started without compose's `user:` runs as the image

@@ -227,7 +227,8 @@ def _plain(plan, actions, where, dir_fd, name, n, layout, horizon, keep, canary)
             f"before it are still blanked each run; the lines after it stay until dockerd "
             f"deletes this segment, when it rotates past max-file (never, with no max-size). "
             f"Recreating the container starts a new, empty log and clears it sooner. `docker "
-            f"logs` may skip a few KB around that line meanwhile")
+            f"logs` may silently stop reading the segment at that line, so lines after it can be "
+            f"missing from its output meanwhile")
     if sc.young is not None and sc.young.time > horizon.now.timestamp() + DAY_SECONDS:
         plan.warnings.append(f"{where / name}: a line is dated {sc.young.raw_time}, over a day "
                              f"ahead of the clock; blanking stops there for this segment "
