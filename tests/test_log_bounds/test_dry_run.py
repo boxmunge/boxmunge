@@ -4,6 +4,7 @@ nothing written, removed, rotated or restarted."""
 from __future__ import annotations
 
 import gzip
+import os
 
 import pytest
 
@@ -45,14 +46,27 @@ def _plan_view(outcome) -> tuple[set, list, set]:
     return removes, configs, rotations
 
 
-def _inodes(root, paths) -> dict[tuple[int, int], str]:
-    found = {}
+def _hold(root, paths) -> dict[tuple[int, int], tuple[str, int]]:
+    """Every file, held open: (dev, ino) -> (path, descriptor). An open
+    descriptor keeps its inode allocated, so no file the run creates can
+    reuse it (Linux reuses freed inode numbers at once), and a file the run
+    unlinked is told by its link count dropping to 0."""
+    held = {}
     for base in (root, paths.logs):
         for p in base.rglob("*"):
-            if p.is_file():
-                st = p.stat()
-                found[(st.st_dev, st.st_ino)] = str(p)
-    return found
+            if p.is_file() and not p.is_symlink():
+                fd = os.open(p, os.O_RDONLY)
+                st = os.fstat(fd)
+                held[(st.st_dev, st.st_ino)] = (str(p), fd)
+    return held
+
+
+def _unlinked(held) -> dict[tuple[int, int], str]:
+    try:
+        return {ident: path for ident, (path, fd) in held.items() if os.fstat(fd).st_nlink == 0}
+    finally:
+        for _path, fd in held.values():
+            os.close(fd)
 
 
 @pytest.mark.parametrize("purge", [False, True], ids=["safe", "purge"])
@@ -62,13 +76,13 @@ def test_the_plan_is_exactly_what_the_run_does(paths, layout, host, root, age, p
     set_age(paths, age)
     dry = bounds.run(paths, dry_run=True, purge=purge, layout=layout, host=host, now=NOW)
     assert host.calls == ["fail2ban get logtarget"]       # a read, nothing else
-    before = _inodes(root, paths)
+    held = _hold(root, paths)
     real = bounds.run(paths, purge=purge, layout=layout, host=host, now=NOW)
+    unlinked = _unlinked(held)
     assert real.ok, real.problems
-    after = _inodes(root, paths)
     planned_removes, planned_configs, planned_rotations = _plan_view(dry)
-    # Managed config files are replaced atomically (a new inode): compared by path below.
-    gone = {i for i in set(before) - set(after) if before[i] not in planned_configs}
+    # Managed config files are replaced atomically (the old inode unlinked): compared by path.
+    gone = {i for i, path in unlinked.items() if path not in planned_configs}
     assert gone == planned_removes and gone
     assert _plan_view(real) == (planned_removes, planned_configs, planned_rotations)
     done = [d for r in real.sources for d in r.done]
