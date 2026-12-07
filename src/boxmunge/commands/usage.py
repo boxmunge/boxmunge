@@ -292,7 +292,7 @@ Back up every configured project.""",
 Usage: boxmunge backup-sync [project]
 
 Copy encrypted backups to the off-box remote (backup_remote in boxmunge.yml).
-Never deletes anything there.""",
+Then expires old ones there if backup_remote_max_age is set (OPERATIONS.md).""",
     "backup-key": """\
 Usage: boxmunge backup-key show [--json]
        boxmunge backup-key rotate [--distrust-old]   (root: sudo boxmunge-server ...)

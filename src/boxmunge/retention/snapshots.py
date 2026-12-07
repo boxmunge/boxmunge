@@ -65,13 +65,15 @@ def collect_local(paths: BoxPaths, max_age: timedelta | None, now: datetime) -> 
         if max_age is not None:
             would_remove = sum(1 for at in others if now - at > max_age)
             if would_remove:
-                notes.append(f"{would_remove} snapshot(s) older than backup_max_age would be removed")
+                notes.append(f"{would_remove} snapshot(s) older than backup_max_age: the "
+                             f"next backup-all expires them")
             if min(times) not in others:
                 notes.append("oldest is its project's newest snapshot: newest, kept")
+        count = (f"count: {SNAPSHOT_RETENTION[kind]} per project" if kind in SNAPSHOT_RETENTION
+                 else "count: manifest backup.retention per project")
         rows.append(Row(
             f"local snapshots: {kind.value}", OWNER_BOXMUNGE,
-            (f"count: {SNAPSHOT_RETENTION[kind]} per project" if kind in SNAPSHOT_RETENTION
-             else "count: manifest backup.retention per project"),
+            count if max_age is None else f"{count}, and backup_max_age",
             max_age, min(times), newest=max(times), judged=min(others) if others else None,
             kept=True, notes=tuple(notes)))
     return rows
@@ -83,6 +85,7 @@ def collect_offsite(remote: str | None, max_age: timedelta | None, external: boo
                    max_age, None, "nothing off-site")
     bound = ("expiry by the bucket's own lifecycle rule (backup_remote_lifecycle: external)"
              if external else "none: rclone copy, never deleted" if max_age is None
-             else "backup_remote_max_age (expiry job: not available yet)")
+             else "backup_remote_max_age, expired by the nightly backup-sync; offsite "
+             "holds kept")
     return Row("off-site snapshots", OWNER_BOXMUNGE, f"remote {remote}; {bound}", max_age,
                None, "not checked: this command does not contact the network")

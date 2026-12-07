@@ -14,6 +14,6 @@ start: the reason is plain text (at most 300 characters; no personal data).
 Box-wide unless --project. --sources is a comma-separated list of journal,
 crowdsec, fail2ban, audit, boxlogs, containers, caddy, offsite (default: all a
 hold can keep; a project hold keeps only containers, caddy (its domains'
-lines) and offsite; offsite is not enforced yet). renew restarts its 90-day clock. end asks Proceed?
+lines) and offsite). renew restarts its 90-day clock. end asks Proceed?
 [y/N] (--yes answers): pruning resumes at the next retention run. Each start,
 renewal and end is recorded in the audit log."""}

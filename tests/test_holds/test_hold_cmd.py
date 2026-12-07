@@ -71,13 +71,12 @@ def test_a_fail2ban_or_crowdsec_hold_warns_what_it_cannot_keep(box, capsys) -> N
     assert "fail2ban, partly: Debian's logrotate" in capsys.readouterr().out
 
 
-def test_a_project_hold_says_loudly_it_is_not_enforced_yet(box, capsys) -> None:
+def test_a_project_hold_says_what_it_keeps(box, capsys) -> None:
     assert _run(["start", "complaint", "--project", "myapp"]) == 0
     captured = capsys.readouterr()
-    assert "not enforced yet for offsite" in captured.err
-    assert "does not protect them today" in captured.err
-    assert _run(["list"]) == 0
-    assert "not enforced yet" in capsys.readouterr().out
+    assert "off-site expiry (backup-sync) deletes none" in captured.out
+    assert "its domains' Caddy lines" in captured.out
+    assert "not enforced" not in captured.out + captured.err
 
 
 @pytest.mark.parametrize("args", [

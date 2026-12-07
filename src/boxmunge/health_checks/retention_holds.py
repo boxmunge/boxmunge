@@ -66,8 +66,7 @@ def _message(hold: Hold, now: datetime) -> str:
     return (f"Preservation hold {hold.id} ({'box-wide' if hold.project is None else 'one project'}, "
             f"keeps {', '.join(hold.sources)}) has been open {_age(hold, now)} and was last "
             f"started or renewed on {since:%Y-%m-%d}, over 90 days ago. While it is open it stops "
-            f"boxmunge's age-based pruning of what it covers (`sudo boxmunge-server hold "
-            f"list` names any source not enforced yet). If it is still needed, renew it: {_RENEW.format(id=hold.id)}. If not, end it: "
+            f"boxmunge's age-based pruning of what it covers. If it is still needed, renew it: {_RENEW.format(id=hold.id)}. If not, end it: "
             f"{_END.format(id=hold.id)}. This alert repeats daily until one is done.")
 
 

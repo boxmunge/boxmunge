@@ -44,6 +44,7 @@ from boxmunge.log_bounds import (
 )
 from boxmunge.log_bounds.base import BoundsError, Layout
 from boxmunge.holds.api import HoldSet, HoldStateError
+from boxmunge.holds.offsite_mirror import refresh
 from boxmunge.log_bounds.holding import hold_back, holding
 from boxmunge.log_bounds.horizon import Horizon
 from boxmunge.log_bounds.host import Host
@@ -111,10 +112,12 @@ class Outcome:
     purge: bool = False
     sources: list[SourceResult] = field(default_factory=list)
     refused: str | None = None
+    mirror_problem: str | None = None   # offsite_mirror.refresh's
 
     @property
     def problems(self) -> list[str]:
-        return [f"{r.plan.source}: {p}" for r in self.sources for p in r.problems]
+        return ([f"{r.plan.source}: {p}" for r in self.sources for p in r.problems]
+                + ([f"off-site holds: {self.mirror_problem}"] if self.mirror_problem else []))
 
     @property
     def warnings(self) -> list[str]:
@@ -211,6 +214,20 @@ def plan_all(paths: BoxPaths, layout: Layout, host, horizon: Horizon | None,
 def run(paths: BoxPaths, *, dry_run: bool = False, purge: bool = False,
         only: frozenset[tuple] | None = None, layout: Layout | None = None,
         host=None, now: datetime | None = None) -> Outcome:
+    """_run; a real run first rewrites off-site expiry's mirror of the holds
+    (offsite_mirror.refresh), whatever logging.max_age says, so it never
+    goes stale while the daily job runs."""
+    mirror_problem = None if dry_run else refresh(paths)
+    if mirror_problem:
+        log_error(COMPONENT, mirror_problem, paths)
+    outcome = _run(paths, dry_run=dry_run, purge=purge, only=only, layout=layout, host=host,
+                   now=now)
+    outcome.mirror_problem = mirror_problem
+    return outcome
+
+
+def _run(paths: BoxPaths, *, dry_run: bool, purge: bool, only: frozenset[tuple] | None,
+         layout: Layout | None, host, now: datetime | None) -> Outcome:
     """`purge` (--purge-now: the operator's, confirmed and audited by the
     command; never the timer's) removes files that merely span the cutoff;
     `only` limits removals to the files its preview listed."""
