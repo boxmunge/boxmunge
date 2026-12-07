@@ -117,19 +117,44 @@ def disk_use(text: str) -> str:
     return f"num_logs {num} x max_log_file {size} MB: {total}"
 
 
+def num_logs(text: str) -> str:
+    return _value(text, "num_logs", "5")
+
+
 def log_file(text: str) -> str:
     return _value(text, "log_file", "/var/log/audit/audit.log")
 
 
-def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
+def keeps_fewer(current: str, wanted: str) -> bool:
+    """Whether auditd would delete logs sooner with `wanted` than `current`:
+    ROTATE (the only action that deletes) where it was another, or fewer
+    num_logs. An unreadable num_logs counts as fewer."""
+    action = _value(wanted, "max_log_file_action", "ROTATE").upper()
+    if action != "ROTATE":
+        return False
+    if _value(current, "max_log_file_action", "ROTATE").upper() != "ROTATE":
+        return True
+    try:
+        return int(_value(wanted, "num_logs", "5")) < int(_value(current, "num_logs", "5"))
+    except ValueError:
+        return True
+
+
+def plan(layout: Layout, host, horizon: Horizon | None, held: bool = False) -> SourcePlan:
+    """While a preservation hold keeps auditd, a change to auditd.conf that
+    would keep fewer logs is not made (keeps_fewer); one keeping more is."""
     out = SourcePlan(SOURCE)
     path = layout.auditd_conf
     current = files.read_config(path)
     if current is None:
-        if horizon is not None:
+        if horizon is not None or held:
             out.notes.append(f"auditd is not installed ({path} is missing): nothing to bound")
         return out
     wanted = render(original(current, path), horizon, path)
+    if held and wanted != current and keeps_fewer(current, wanted):
+        out.notes.append(f"held: {path} left as it is ({disk_use(current)}); the change "
+                         f"would keep fewer audit logs")
+        wanted = current
     if wanted != current or str(path) in layout.unconfirmed:
         out.actions.append(Config(path, wanted, "auditd re-reads it (SIGHUP)",
                                   lambda: _signal(host, "HUP"),

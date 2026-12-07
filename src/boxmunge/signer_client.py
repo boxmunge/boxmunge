@@ -91,9 +91,9 @@ def _run(paths: BoxPaths, args: list[str], timeout: float) -> bytes:
                       f"{line(said[-1]) if said else stderr_tail(stderr)}", fix)
 
 
-def check(paths: BoxPaths) -> SignerInfo:
+def check(paths: BoxPaths, timeout: float = CHECK_TIMEOUT) -> SignerInfo:
     """The signer's key and record work: its fingerprint and box ID. Raises SignerError."""
-    out = _run(paths, ["check"], CHECK_TIMEOUT)
+    out = _run(paths, ["check"], timeout)
     try:
         doc = json.loads(out)
         if not isinstance(doc, dict) or set(doc) != {"box", "fingerprint", "public_key"} \

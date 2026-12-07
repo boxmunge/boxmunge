@@ -143,6 +143,9 @@ Operator only (as root, not in the deploy shell):
   retention-apply         Bound the box's logs by logging.max_age now, as the
                           daily timer does (--dry-run: show what it would do;
                           --purge-now: also files spanning the limit, asked)
+  hold start|list|renew|end
+                          Preservation holds: keep chosen logs from age
+                          pruning (as root; OPERATIONS.md)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   bundle <dir>            Build a bundle on this machine (the client's

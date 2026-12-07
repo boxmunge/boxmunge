@@ -74,6 +74,9 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             worst = 2
         if not _pre_pass(paths, "the backup alerts", lambda: alert_backups(paths))[0]:
             worst = max(worst, 1)
+        from boxmunge.health_checks.retention_holds import alert_retention_holds
+        if not _pre_pass(paths, "the hold alerts", lambda: alert_retention_holds(paths))[0]:
+            worst = max(worst, 1)
         if not _watch_certificates(paths):
             worst = max(worst, 1)
         if running_as_root():

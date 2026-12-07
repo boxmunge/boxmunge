@@ -51,6 +51,7 @@ BASE_ARGS: dict[str, list[str]] = {
     "_discover-update": ["--json"],
     "_run-job": ["01J" + "A" * 23],
     "job": ["run", "project.backup"],
+    "hold": ["list"],
 }
 
 # Subcommand forms that need their own coverage.
@@ -75,6 +76,9 @@ EXTRA_FORMS: list[list[str]] = [
     ["agent-help", "rules"],
     ["job", "show", "01J" + "A" * 23],
     ["job", "run", "project.backup", '{"project":"myapp"}'],
+    ["hold", "start", "a reason"],
+    ["hold", "renew", "01J" + "A" * 23],
+    ["hold", "end", "01J" + "A" * 23],
 ]
 
 

@@ -6,12 +6,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 from boxmunge.docker_run import DockerError
+from boxmunge.holds.report import summary_line
 from boxmunge.paths import BoxPaths
 from boxmunge.retention import boxlogs, crowdsec, docker_logs, journal, snapshots
 from boxmunge.retention.rows import Report, Row
 from boxmunge.retention_config import retention_settings
 
-HOLDS = "holds: none (not available yet)"
 NOT_MEASURED = ("fail2ban, auditd, CrowdSec's own logs, btmp/wtmpdb: bounded by Debian "
                 "packages; listed in OPERATIONS.md, not measured here yet",)
 
@@ -52,4 +52,4 @@ def collect_report(paths: BoxPaths, config: dict[str, Any], now: datetime | None
                                                      settings.remote_max_age,
                                                      settings.remote_lifecycle_external)),
     ]
-    return Report(now, log_age, tuple(rows), HOLDS, NOT_MEASURED)
+    return Report(now, log_age, tuple(rows), summary_line(paths, now), NOT_MEASURED)

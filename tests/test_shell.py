@@ -199,6 +199,7 @@ class TestAllowedCommands:
             "_backup-key-ensure",  # root install step: writes the root-only signing key
             "_kev-prime",  # root install step
             "retention-apply",  # Operator-only (root): writes journald/CrowdSec/auditd config.
+            "hold",  # Operator-only (root): preservation holds; deploy must not see them.
             "unban",             # Operator-only (root): cscli needs root.
             "retention",         # Operator-only (root): reads docker's and the journal's files.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.

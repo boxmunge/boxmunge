@@ -18,4 +18,8 @@ Sources: journald (journald.py), CrowdSec's database and its own log files
 (crowdsec_db.py, text_logs.py), fail2ban's log (text_logs.py), auditd
 (auditd.py) and boxmunge.log's archives (boxmunge_logs.py). Caddy's and the
 containers' json-file logs are a later step.
+
+A source kept by a preservation hold (boxmunge.holds) is neither pruned nor
+rotated, and its service's own age deletion is switched off (holding.py,
+hold_apply.py); a holds record that cannot be read refuses the whole run.
 """

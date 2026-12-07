@@ -7,6 +7,7 @@ must describe exactly the arguments the handler accepts; the handler rejects
 anything else. A test keeps the keys in step with `cli.COMMANDS`.
 """
 
+from boxmunge.commands.usage_hold import HOLD_USAGE
 from boxmunge.commands.usage_supply_chain import SUPPLY_CHAIN_USAGE
 
 USAGE: dict[str, str] = {
@@ -564,6 +565,7 @@ do and changes nothing. --purge-now removes, once, every file holding a line
 past the limit, younger lines included: it lists them, asks Proceed? [y/N]
 (--yes answers) and is audited; with --dry-run it only lists them. The daily
 timer and upgrade --apply never purge. Exit 1 if a source was not bounded.""",
+    **HOLD_USAGE,
     "unban": """\
 Usage: boxmunge unban <ip>
 
