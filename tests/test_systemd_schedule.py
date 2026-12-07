@@ -138,3 +138,15 @@ def test_the_docker_patch_unit_is_root_and_never_bound_to_the_daemon_it_restarts
     assert service["ExecStart"] == "/opt/boxmunge/bin/boxmunge docker-patch"
     timer = _unit("boxmunge-docker-patch.timer")["Timer"]
     assert timer["OnCalendar"] == "*:00/15" and "Persistent" not in timer
+
+
+def test_the_log_retention_unit_is_daily_root_and_after_backup_sync() -> None:
+    """It rewrites journald's, CrowdSec's and auditd's configuration: root's.
+    Daily, so the hard ceiling (max_age minus a day, log_bounds.horizon) holds."""
+    timer = _unit("boxmunge-log-retention.timer")["Timer"]
+    assert (timer["OnCalendar"], timer["Persistent"]) == ("*-*-* 04:30:00", "true")
+    sync, _ = _window("boxmunge-backup-sync.timer")
+    assert _window("boxmunge-log-retention.timer")[0] > sync
+    service = _unit("boxmunge-log-retention.service")["Service"]
+    assert (service["Type"], service["User"]) == ("oneshot", "root")
+    assert service["ExecStart"] == "/opt/boxmunge/bin/boxmunge-server _retention-apply"

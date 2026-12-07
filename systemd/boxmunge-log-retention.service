@@ -1,0 +1,10 @@
+[Unit]
+Description=boxmunge log retention (bounds the box's logs by logging.max_age)
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/boxmunge/bin/boxmunge-server _retention-apply
+TimeoutStartSec=30min
+StandardOutput=journal
+StandardError=journal

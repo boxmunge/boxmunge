@@ -180,6 +180,7 @@ class TestAllowedCommands:
             "_supply-chain-grandfather",  # root install step
             "_caddy-trust-apply",  # root install step
             "_crowdsec-apply",  # root install step
+            "_retention-apply",  # root: the daily log-retention timer and upgrade --apply
             "unban",             # Operator-only (root): cscli needs root.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.
             "docker-patch",      # Installs the Docker packages: root's (its timer, the supervisor).

@@ -191,6 +191,7 @@ ADDED = ("boxmunge-audit-rotate.service", "boxmunge-audit-rotate.timer",
          "boxmunge-autofix.service", "boxmunge-docker-patch.service",
          "boxmunge-docker-patch.timer", "boxmunge-jobs.path", "boxmunge-jobs.service",
          "boxmunge-kev-watch.service", "boxmunge-kev-watch.timer",
+         "boxmunge-log-retention.service", "boxmunge-log-retention.timer",
          "boxmunge-maintenance.service", "boxmunge-maintenance.timer")
 RETIRED = ("boxmunge-container-update.timer", "boxmunge-cve-scan.timer")
 
