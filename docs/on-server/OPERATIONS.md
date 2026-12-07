@@ -1702,6 +1702,8 @@ If a snapshot was stored but the server could not confirm it was flushed to disk
 
 `backup-sync` uses `rclone copy`, not `rclone sync`. The remote is an archive, not a mirror: a local prune never deletes an off-site copy, and neither does `project-delete`. boxmunge never deletes anything off-site, so bound the remote's size with a lifecycle rule on the bucket (for example, expire objects after 90 days). The layout on the remote is `<backup_remote>/<project>/backups/<snapshot>`, for both the full sync and `backup-sync <project>`.
 
+The copy runs with `--immutable`. A snapshot is written once, under a unique name, and never rewritten, so a remote object with the same name but different content is not a normal event: it means the remote copy differs from the local file. The sync refuses to overwrite it and fails, naming the object, with the usual failure alert and `backup-freshness` warning. Investigate before syncing again: compare the two copies, and check who has write access to the remote. Nothing in boxmunge rewrites an off-site object in place.
+
 `backup-sync` needs `backup_remote` in `boxmunge.yml` (for example `offsite:my-bucket/boxmunge`). A named remote such as `offsite` is defined in `/opt/boxmunge/config/rclone/rclone.conf`, which `install.sh` creates empty (`root:deploy`, mode 0640). Edit it as root, for example:
 
 ```ini

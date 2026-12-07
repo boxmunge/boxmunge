@@ -73,6 +73,37 @@ def test_a_failed_nightly_sync_alerts_once_with_the_cause(box, system_container)
     assert check_backup_freshness(box).status == "warn"
 
 
+IMMUTABLE_LINE = ("ERROR : shop/backups/shop-x.tar.gz.age: Source and destination exist "
+                  "but do differ in size or time: immutable file modified")
+
+
+def test_the_sync_never_overwrites_a_remote_object(box, system_container) -> None:
+    seen: list[list[str]] = []
+    system_container.handler = lambda cmd: (seen.append(cmd), _ok(cmd))[1]
+    for project in (None, P):
+        assert _sync(box, Alerts(), project) == 0
+    assert len(seen) == 2 and all("--immutable" in cmd and cmd[:2] == ["rclone", "copy"]
+                                  for cmd in seen)
+
+
+def test_a_refused_overwrite_alerts_naming_the_object_and_what_it_means(
+        box, system_container, capsys) -> None:
+    def refuse(cmd):
+        raise sc.SystemContainerError(
+            f"Command failed in system container: rclone copy\n{IMMUTABLE_LINE}\nother noise")
+    system_container.handler = refuse
+    alerts = Alerts()
+    assert _sync(box, alerts) == 1
+    [(title, body, priority)] = alerts.sent
+    assert (title, priority) == SYNC_FAILED
+    assert "shop-x.tar.gz.age" in body and "differs from the local file" in body
+    assert "investigate" in body and "other noise" not in body
+    err = capsys.readouterr().err
+    assert "shop-x.tar.gz.age" in err and "was not overwritten" in err
+    assert check_backup_freshness(box).status == "warn"
+    assert sync_evidence(box).failing_since is not None
+
+
 def test_a_sync_alert_that_was_not_delivered_is_tried_again(box, system_container) -> None:
     system_container.handler = _rclone_fails
     alerts = Alerts()

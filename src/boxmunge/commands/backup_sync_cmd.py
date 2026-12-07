@@ -14,6 +14,24 @@ from boxmunge.host_config_alert import load_for_job
 from boxmunge.log import log_error, log_operation
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
+from boxmunge.system_container import SystemContainerError
+
+
+_IMMUTABLE_REFUSAL = "immutable file modified"
+
+
+def _failure_text(error: SystemContainerError) -> str:
+    """The error, with a refused overwrite (``--immutable``) explained: rclone
+    names the object, but not what it means for the operator."""
+    text = str(error)
+    refused = [ln.strip() for ln in text.splitlines() if _IMMUTABLE_REFUSAL in ln]
+    if not refused:
+        return text
+    return (
+        "the remote copy of a snapshot differs from the local file, and was not "
+        "overwritten; investigate before syncing again. rclone reported:\n"
+        + "\n".join(refused)
+    )
 
 
 def run_backup_sync(paths: BoxPaths, project_name: str | None = None) -> int:
@@ -22,7 +40,9 @@ def run_backup_sync(paths: BoxPaths, project_name: str | None = None) -> int:
     ``rclone copy``, never ``sync``: the remote is an archive, not a mirror,
     so a local prune or ``project-delete`` never deletes an off-site copy.
     Off-site retention is the remote's job (for example a bucket lifecycle
-    rule). Layout on the remote: ``<remote>/<project>/backups/<snapshot>``.
+    rule). ``--immutable``: a snapshot is written once under a unique name,
+    so a remote object that already exists with different content is never
+    overwritten; the sync fails naming it. Layout on the remote: ``<remote>/<project>/backups/<snapshot>``.
 
     The all-projects form is the nightly timer's: its outcome is recorded,
     and a failure alerts (backup_alerts). A one-project sync records only
@@ -64,19 +84,21 @@ def _sync(paths: BoxPaths, project_name: str | None) -> int:
 
     print(f"Copying backups to {dest}...")
 
-    from boxmunge.system_container import RCLONE_CONFIG, SystemContainerError, connect
+    from boxmunge.system_container import RCLONE_CONFIG, connect
 
     started = datetime.now(timezone.utc)
     try:
         tools = connect(paths)
         tools.run(["rclone", "copy", tools.path(src), dest,
                    "--include", include,
+                   "--immutable",
                    "--config", RCLONE_CONFIG])
     except SystemContainerError as e:
-        print(f"ERROR: rclone copy failed: {e}", file=sys.stderr)
-        log_error("backup", f"Backup sync to {dest} failed: {e}", paths)
+        failure = _failure_text(e)
+        print(f"ERROR: rclone copy failed: {failure}", file=sys.stderr)
+        log_error("backup", f"Backup sync to {dest} failed: {failure}", paths)
         if project_name is None:
-            record_sync_run(paths, f"rclone copy to {dest} failed: {e}")
+            record_sync_run(paths, f"rclone copy to {dest} failed: {failure}")
             deliver(paths, notify)
         return 1
 
