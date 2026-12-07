@@ -546,9 +546,12 @@ would be restore's default pick until then) is refused. The statement says
 the descriptor of `backups/` it walked to, as a new name (it replaces nothing), the platform
 owner's, 0600. A signature made this way endorses the bytes in `backups/` at the upgrade,
 whoever put them there: a file planted before the upgrade is adopted like one the box made.
-Snapshots of a project busy at the upgrade are recorded by inode, size and ctime in root's
-`upgrade-root/adopt-pending.json`, and root's `check-all` signs only those, while they are
-unchanged.
+The signer compares the descriptor it hashes with the inode, size and ctime listed for the
+file, and checks the size and ctime again after hashing, so a file swapped in or rewritten
+between listing and signing is refused. The apply spends at most two minutes on adoption.
+Snapshots of a project it did not reach, or that was busy, are recorded by inode, size and
+ctime in root's `upgrade-root/adopt-pending.json` (bounded), and root's `check-all` signs only
+those, under the same checks.
 
 **What a compromised deploy can and cannot do.** A signature means "this box made or accepted
 this backup". It does not mean "nobody tampered with the content before it was signed".

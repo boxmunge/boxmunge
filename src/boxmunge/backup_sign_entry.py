@@ -80,6 +80,7 @@ TEMP_NAME = re.compile(r"\.encrypt-[0-9a-f]{12}\.tmp")
 _ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}|\.encrypt-[0-9a-f]{12}\.tmp")
 _UID = re.compile(r"[0-9]{1,10}")
 CHUNK = 1024 * 1024
+Identity = list[int]   # identity(): dev, ino, size, ctime_ns
 
 
 class SignerExit(enum.IntEnum):
@@ -179,9 +180,12 @@ def _checked(fd: int, where: Path, owner: int, max_size: int) -> os.stat_result:
     return st
 
 
-def _hash(fd: int, size: int, max_size: int, where: Path) -> str:
-    """sha256 of exactly `size` bytes read from `fd` before the time limit."""
+def _hash(fd: int, size: int, max_size: int, where: Path, until: float | None = None) -> str:
+    """sha256 of exactly `size` bytes read from `fd` before the time limit
+    (or `until`, a time.monotonic() value, if that comes first)."""
     deadline = time.monotonic() + time_limit(size)
+    if until is not None:
+        deadline = min(deadline, until)
     digest, total = hashlib.sha256(), 0
     while chunk := os.read(fd, CHUNK):
         total += len(chunk)
@@ -190,7 +194,8 @@ def _hash(fd: int, size: int, max_size: int, where: Path) -> str:
         digest.update(chunk)
         if time.monotonic() > deadline:
             raise Refused(SignerExit.TIMEOUT, "timeout",
-                          f"hashing {where} took over {time_limit(size):.0f} seconds")
+                          f"hashing {where} ran past its time limit "
+                          f"({time_limit(size):.0f} seconds at most)")
     if total != size:
         raise Refused(SignerExit.REFUSED_INPUT, "changed",
                       f"{where} changed size while it was being signed")
@@ -239,8 +244,15 @@ def _sign(paths: BoxPaths, names: list[str], projects_fd: int, max_size: int,
     return sidecar
 
 
+def identity(st: os.stat_result) -> Identity:
+    """What adoption takes a file to be: its device, inode, size and ctime.
+    ctime moves with any write, rename onto it or chown, and cannot be set."""
+    return [st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns]
+
+
 def adopt(paths: BoxPaths, backups_fd: int, project: str, name: str, owner: int,
-          upgraded_at: datetime) -> tuple[bytes, Statement]:
+          upgraded_at: datetime, expect: Identity, until: float | None = None,
+          ) -> tuple[bytes, Statement]:
     """The sidecar for a snapshot already published in the project's
     backups/ (open at `backups_fd`, reached with no link followed), and its
     statement: `adopted` true, `created` the time in its name.
@@ -249,10 +261,14 @@ def adopt(paths: BoxPaths, backups_fd: int, project: str, name: str, owner: int,
     introduces signing (`upgraded_at`) and from root's check-all. It has no
     argv form, so no sudo rule reaches it. The checks are sign's, on the
     published file: a regular file with one link, `owner`'s, within
-    backup_signing.max_size, hashed from the descriptor opened; and its name
+    backup_signing.max_size, hashed from the descriptor opened. That
+    descriptor must be the file `expect` names (identity(), as the caller
+    listed or recorded it), and its size and ctime must not move while it
+    is hashed: a file swapped in or rewritten meanwhile is refused. Its name
     is this project's snapshot's, for a real time no later than the upgrade
     (AHEAD_SLACK allowed): a name dated later would be restore's default
-    pick until that time came. It signs the bytes there now: that is what
+    pick until that time came. Hashing stops at `until` (time.monotonic())
+    if that comes before its own limit. It signs the bytes there now: that is what
     adoption endorses. Writes nothing; the caller publishes the sidecar and
     logs it. Raises Refused (REFUSED_INPUT for the file's own problems; any
     other code is the box's: the key, the config, I/O)."""
@@ -273,8 +289,15 @@ def adopt(paths: BoxPaths, backups_fd: int, project: str, name: str, owner: int,
     fd = _open_plain(backups_fd, name, where, "gone")
     try:
         st = _checked(fd, where, owner, max_size)
+        if identity(st) != list(expect):
+            raise Refused(SignerExit.REFUSED_INPUT, "changed",
+                          f"{where} is not the file listed for adoption: replaced or "
+                          f"rewritten since")
         key, record = _load_signer(paths)
-        sha256 = _hash(fd, st.st_size, max_size, where)
+        sha256 = _hash(fd, st.st_size, max_size, where, until)
+        if identity(os.fstat(fd)) != identity(st):
+            raise Refused(SignerExit.REFUSED_INPUT, "changed",
+                          f"{where} was written to while it was being signed")
     finally:
         os.close(fd)
     stmt = Statement(v=FORMAT_VERSION, scope=project_scope(project), name=name, sha256=sha256,

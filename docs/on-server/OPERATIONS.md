@@ -3602,12 +3602,16 @@ How an upgrade is applied and undone:
    a link, a file with another hard link, one not owned by deploy, one over
    `backup_signing.max_size`, or a name that is not that project's snapshot or is dated after
    the upgrade (it would be restore's newest pick until then) is not adopted
-   (`WARNING: Not adopted: <project>/<file>: <why>`) and then needs `--allow-unsigned`. A
-   project busy with another operation, or one whose signing fails for a reason that is not
-   the file's (the key, `boxmunge.yml`), is listed as `Deferred`: its snapshots are recorded
-   with their inode, size and ctime in root's `upgrade-root/adopt-pending.json`, and root's
-   `check-all` (the 5-minute health timer) signs each of them once it can, unless it changed
-   since. Each adoption is logged with the start of its sha256 (`log --component
+   (`WARNING: Not adopted: <project>/<file>: <why>`) and then needs `--allow-unsigned`, as
+   does a file replaced or written to between being listed and being signed. Newest snapshots
+   go first, at most 500 per project. The step takes at most two minutes, since the timers
+   wait for it. A project it did not reach in that time, one busy with another operation, or
+   one whose signing fails for a reason that is not the file's (the key, `boxmunge.yml`) is
+   listed as `Deferred`: its snapshots are recorded with their inode, size and ctime in
+   root's `upgrade-root/adopt-pending.json` (5000 at most), and root's `check-all` (the
+   5-minute health timer) carries on, a minute's worth of files per run. It signs a recorded
+   file only if the file it opens still has that inode, size and ctime, and neither moves
+   while it is hashed. Each adoption is logged with the start of its sha256 (`log --component
    backup-adopt`). Adoption never fails the upgrade nor triggers a rollback: a problem is a
    warning.
    Last, once every project has restarted, `upgrade --apply` restarts boxmunge's enabled

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import time
 
 import pytest
 
@@ -80,14 +81,15 @@ def test_the_upgrade_from_a_release_before_signing_adopts_each_snapshot(box) -> 
     assert not box.adopt_pending.exists()
 
 
-@pytest.mark.parametrize("replaced", ["0.12.4", "0.12.4+abc1234", "0.12.5", "0.13.0-rc.1"])
+@pytest.mark.parametrize("replaced", ["0.12.4", "0.12.4+abc1234", "0.12.4-rc.1", "0.12.5",
+                                      "0.13.0-rc.1"])
 def test_a_box_that_already_signs_adopts_nothing(box, replaced) -> None:
     path = _snap(box)
     assert "Not needed" in _text(adopt_at_upgrade(box, replaced))
     assert not _sig(path).exists()
 
 
-@pytest.mark.parametrize("replaced", ["0.12.3", "0.12.4-rc.1", "0.11.11+abc", "0.0.0"])
+@pytest.mark.parametrize("replaced", ["0.12.3", "0.12.3-rc.2", "0.11.11+abc", "0.0.0"])
 def test_any_release_before_signing_counts(replaced) -> None:
     assert backup_adopt.predates_signing(replaced)
 
@@ -298,10 +300,10 @@ def test_one_projects_failure_does_not_stop_the_others(box, monkeypatch) -> None
     theirs = _snap(box, f"{Q}-2026-11-30T030000-manual.tar.gz.age", project=Q)
     real = backup_sign_entry.adopt
 
-    def adopt(paths, backups_fd, project, name, owner, upgraded_at):
+    def adopt(paths, backups_fd, project, *args):
         if project == P:
             raise RuntimeError("disk on fire")
-        return real(paths, backups_fd, project, name, owner, upgraded_at)
+        return real(paths, backups_fd, project, *args)
     monkeypatch.setattr(backup_sign_entry, "adopt", adopt)
     lines = adopt_at_upgrade(box, OLD)
     assert any(w and "Deferred: myapp: RuntimeError: disk on fire" in t for t, w in lines)
@@ -312,13 +314,13 @@ def test_one_projects_failure_does_not_stop_the_others(box, monkeypatch) -> None
 def test_a_project_that_cannot_be_walked_does_not_stop_the_others(box, monkeypatch) -> None:
     theirs = _snap(box, f"{Q}-2026-11-30T030000-manual.tar.gz.age", project=Q)
     _snap(box)
-    real = backup_adopt._adopt_project
+    real = backup_adopt._Run.adopt
 
-    def walk(paths, projects_fd, uid, gid, project, only, upgraded_at, report):
-        if project == P:
+    def walk(self, projects_fd, only):
+        if self.project == P:
             raise ValueError("unexpected")
-        return real(paths, projects_fd, uid, gid, project, only, upgraded_at, report)
-    monkeypatch.setattr(backup_adopt, "_adopt_project", walk)
+        return real(self, projects_fd, only)
+    monkeypatch.setattr(backup_adopt._Run, "adopt", walk)
     lines = adopt_at_upgrade(box, OLD)
     assert any(w and "adoption failed (ValueError: unexpected)" in t for t, w in lines)
     assert _sig(theirs).exists()
@@ -345,7 +347,8 @@ def test_the_signer_adopts_for_root_only(box, monkeypatch) -> None:
     fd = os.open(box.project_backups(P), os.O_RDONLY | os.O_DIRECTORY)
     try:
         with pytest.raises(Refused) as e:
-            backup_sign_entry.adopt(box, fd, P, SNAP, os.getuid(), utc_now())
+            backup_sign_entry.adopt(box, fd, P, SNAP, os.getuid(), utc_now(),
+                                    backup_sign_entry.identity(os.lstat(_snap(box))))
     finally:
         os.close(fd)
     assert e.value.code == SignerExit.CALLER_REFUSED
@@ -404,3 +407,107 @@ def test_check_all_not_as_root_leaves_the_record_alone(box, monkeypatch) -> None
         adopt_at_upgrade(box, OLD)
     check_all.run_check_all(box, read_only=False)
     assert pending(box) == {P: 1}
+
+
+def test_a_file_swapped_in_after_it_was_listed_is_not_adopted(box, monkeypatch) -> None:
+    """The signer compares the descriptor it hashes with the identity listed."""
+    path = _snap(box)
+    real = backup_sign_entry._open_plain
+
+    def swap_then_open(backups_fd, name, where, missing):
+        planted = box.project_backups(P) / "planted"
+        planted.write_bytes(DATA)   # same size, other inode
+        os.replace(planted, path)
+        return real(backups_fd, name, where, missing)
+    monkeypatch.setattr(backup_sign_entry, "_open_plain", swap_then_open)
+    _skipped(box, "replaced or rewritten since")
+    assert not _sig(path).exists()
+
+
+def test_a_file_rewritten_while_it_is_hashed_is_not_adopted(box, monkeypatch) -> None:
+    path = _snap(box)
+    real = backup_sign_entry._hash
+
+    def hash_then_rewrite(fd, *args):
+        digest = real(fd, *args)
+        with open(path, "r+b") as f:
+            f.write(b"X")
+        return digest
+    monkeypatch.setattr(backup_sign_entry, "_hash", hash_then_rewrite)
+    _skipped(box, "written to while it was being signed")
+    assert not _sig(path).exists()
+
+
+def test_the_retry_refuses_a_recorded_file_swapped_after_its_listing(box, monkeypatch) -> None:
+    path = _snap(box)
+    with project_lock(P, box):
+        adopt_at_upgrade(box, OLD)
+    real = backup_sign_entry._open_plain
+
+    def swap_then_open(backups_fd, name, where, missing):
+        planted = box.project_backups(P) / "planted"
+        planted.write_bytes(DATA)
+        os.replace(planted, path)
+        return real(backups_fd, name, where, missing)
+    monkeypatch.setattr(backup_sign_entry, "_open_plain", swap_then_open)
+    report = retry_pending(box)
+    assert report is not None and report.adopted == []
+    assert any("replaced or rewritten" in why for _p, _n, why in report.skipped)
+    assert not _sig(path).exists() and pending(box) == {}
+
+
+def test_out_of_time_the_apply_hands_the_rest_to_check_all(box, monkeypatch) -> None:
+    """The timers wait for the apply: adoption stops at its budget."""
+    path = _snap(box)
+    monkeypatch.setattr(backup_adopt, "APPLY_BUDGET", 0)
+    lines = adopt_at_upgrade(box, OLD)
+    assert any(w and "continues in the background" in t for t, w in lines)
+    assert not _sig(path).exists() and pending(box) == {P: 1}
+    retry_pending(box)
+    assert _statement(box, path).adopted is True and pending(box) == {}
+
+
+def test_a_hash_past_the_apply_budget_is_deferred_not_refused(box, monkeypatch) -> None:
+    path = _snap(box)
+    real = backup_sign_entry._hash
+
+    def slow(fd, size, max_size, where, until=None):
+        assert until is not None, "the apply bounds the hash by its budget"
+        return real(fd, size, max_size, where, time.monotonic() - 1)   # the budget is gone
+    monkeypatch.setattr(backup_sign_entry, "_hash", slow)
+    lines = adopt_at_upgrade(box, OLD)
+    assert any(w and "Deferred" in t for t, w in lines) and pending(box) == {P: 1}
+    assert not _sig(path).exists()
+
+
+def test_the_newest_snapshots_come_first_and_a_project_is_capped(box, monkeypatch) -> None:
+    monkeypatch.setattr(backup_adopt, "MAX_PER_PROJECT", 2)
+    old, mid, new = (_snap(box, f"{P}-2026-11-{d}T020000-0a1b2c3d-nightly.tar.gz.age")
+                     for d in ("01", "02", "03"))
+    lines = adopt_at_upgrade(box, OLD)
+    assert _sig(new).exists() and _sig(mid).exists() and not _sig(old).exists()
+    assert any(w and old.name in t and "only the newest 2" in t for t, w in lines)
+
+
+def test_the_pending_record_holds_only_snapshot_names_and_is_capped(box, monkeypatch) -> None:
+    monkeypatch.setattr(backup_adopt, "MAX_PENDING", 1)
+    _snap(box, f"{P}-2026-11-01T020000-0a1b2c3d-nightly.tar.gz.age")
+    newest = _snap(box, f"{P}-2026-11-02T020000-0a1b2c3d-nightly.tar.gz.age")
+    _snap(box, f"evil-{P}.tar.gz.age")
+    with project_lock(P, box):
+        lines = adopt_at_upgrade(box, OLD)
+    record = read_json(box, box.adopt_pending, "x")
+    assert list(record[P]["files"]) == [newest.name]
+    text = _text(lines)
+    assert f"evil-{P}.tar.gz.age" in text and "past the 1 the pending record holds" in text
+
+
+def test_a_lock_that_cannot_be_taken_defers_the_project(box, monkeypatch) -> None:
+    path = _snap(box)
+
+    def broken(project, paths):
+        raise PermissionError("lock file")
+    monkeypatch.setattr(backup_adopt, "project_lock", broken)
+    lines = adopt_at_upgrade(box, OLD)
+    assert any(w and "Deferred: myapp: its lock could not be taken" in t for t, w in lines)
+    assert pending(box) == {P: 1} and not _sig(path).exists()
