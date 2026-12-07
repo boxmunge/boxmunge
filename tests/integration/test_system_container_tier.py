@@ -30,7 +30,7 @@ from pathlib import Path
 import pytest
 
 import boxmunge.system_container as sc
-from boxmunge.backup import BackupKind, decrypt_file, encrypt_file
+from boxmunge.backup import BackupKind, decrypt_file, encrypt_to_temp
 from boxmunge.commands.backup_cmd import list_snapshots, run_backup
 from boxmunge.commands.backup_sync_cmd import run_backup_sync
 from boxmunge.commands.restore import run_restore
@@ -210,7 +210,7 @@ class TestV0916Regression:
         plain = bdir / ".dump-v0916.tar.gz"
         plain.write_bytes(b"snapshot payload")
         snapshot = bdir / "snap.tar.gz.age"
-        encrypt_file(plain, snapshot, int_paths)
+        encrypt_to_temp(plain, bdir, int_paths).path.rename(snapshot)
         plain.unlink()
         return snapshot
 

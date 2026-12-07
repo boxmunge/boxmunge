@@ -16,6 +16,8 @@ from boxmunge import backup_sign_entry, signer_client
 from boxmunge.backup_signing import parse_sidecar
 from boxmunge.backup_signing_key import ensure
 
+pytestmark = pytest.mark.real_signer
+
 P = "myapp"
 TEMP = ".encrypt-0123456789ab.tmp"
 FINAL = "myapp-2026-12-01T020000-0a1b2c3d-predeploy.tar.gz.age"

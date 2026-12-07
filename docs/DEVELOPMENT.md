@@ -43,6 +43,8 @@ src/boxmunge/            server package
                          references are validated to start with a letter or digit
   caddy.py               generates per-project Caddy site config
   backup.py              age encryption, run inside the system container
+  snapshot_publish.py    a snapshot is signed (signer_client) before it gets its name; it is
+                         published with its sidecar `<snapshot>.sig`, or not at all
   snapshot_trust.py      the one gate before a snapshot is decrypted: its signature,
                          project, name, size and sha256 (restore, test-restore, rollback)
   fileutil.py            atomic writes and the advisory locks every mutation uses
@@ -142,7 +144,7 @@ MCP still keep their own tables, so adding a command means touching several plac
 |---|---|---|
 | `/opt/boxmunge/config/` | root:deploy | `boxmunge.yml`, backup key, host secrets, suppressions, and `backup-signing.pub` (root:deploy 0640): the backup signing key's public record (its key, retired keys and the random box ID; `backup_signing_key`) |
 | `/opt/boxmunge/config/signing/` | root:root 0700 | `backup-signing.key` (root 0600), the box's Ed25519 backup signing key in OpenSSH form. Never mounted into a container, never readable by deploy; read only by the root signer (`backup_sign_entry`, through `bin/boxmunge-backup-sign`) through descriptors |
-| `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups, data |
+| `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups (each snapshot with its signature, `<snapshot>.sig`, deploy 0600, written by the caller of the root signer: `snapshot_publish`), data |
 | `/opt/boxmunge/inbox/` | deploy | uploaded bundles waiting for `stage` or `prod-deploy` |
 | `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, the certificate watch (`cert-watch.json`) and the box's `certs retry` cooldown (`certs-retry.json`), and the unconfigured-alerts log throttle |
 | `/opt/boxmunge/state/supply-chain/` | deploy | `ledger/<target>.json` (each project's, and `caddy`'s, approved and seen image digests), `decisions/<p>.json` and `decisions/.host.json` (pins, trusted publishers, one-shot cooldown skips and drift acceptances), `inflight/<target>.json` (a container update in progress: the approvals it replaced, so the next run undoes one that was interrupted), `locks/` (their writers' locks) and `notices/<p>.json` (project trusts and untrusts not yet told in the nightly push; kept after `project-delete`) |

@@ -14,6 +14,7 @@ from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.pause import is_paused
 from boxmunge.paths import BoxPaths
 from boxmunge.probation import clear_probation_if_active
+from boxmunge.signer_client import SignerError
 from boxmunge.pending_snapshot import KEY as PENDING_SNAPSHOT, age, pending_for_live
 from boxmunge.state import StateError, read_state, write_state
 from boxmunge.supply_chain.ledger import read_ledger
@@ -197,16 +198,40 @@ def take_pre_deploy_snapshot(
         return None
     print("  Taking pre-deploy snapshot...")
     from boxmunge.backup import BackupKind
-    from boxmunge.commands.backup_cmd import take_snapshot
-    rc, name = take_snapshot(project_name, paths, BackupKind.PREDEPLOY, manifest)
-    if rc != 0:
+    from boxmunge.commands.backup_cmd import snapshot_locked
+    result = snapshot_locked(project_name, paths, kind=BackupKind.PREDEPLOY, manifest=manifest)
+    if result.rc != 0 and result.signer is not None:
+        _signer_failed(paths, project_name, result.signer)
+        return None
+    if result.rc != 0:
         print("  WARN: Pre-deploy backup failed — continuing deploy. "
               "A rollback of this deploy will not be able to restore data.")
         return None
+    name = result.snapshot.name if result.snapshot is not None else None
     if name is None:
         print("  WARN: The backup wrote no pre-deploy snapshot (it said why above). "
               "A rollback of this deploy will not be able to restore data.")
     return name
+
+
+def _signer_failed(paths: BoxPaths, project_name: str, signer: SignerError) -> None:
+    """A pre-deploy snapshot the backup signer could not sign: the deploy
+    goes on, as for any failed pre-deploy backup, but loudly. The failure
+    is recorded as a backup failure (backup-freshness reports it until a
+    good backup) and alerted now."""
+    from boxmunge.backup_alerts import deliver
+    from boxmunge.backup_evidence import record_failure
+    from boxmunge.notify import notify
+    cause = (f"the pre-deploy snapshot was not taken: the backup signer is not available "
+             f"({signer.cause}). Fix: {signer.fix}")
+    print(f"  WARN: Pre-deploy backup NOT taken: the backup signer is not available "
+          f"({signer.cause}). Fix: {signer.fix}. The deploy continues without a data "
+          f"snapshot: a rollback of this deploy will not be able to restore data.",
+          file=sys.stderr)
+    log_warning("deploy", f"Deploy continues without a data snapshot: {cause}", paths,
+                project=project_name)
+    record_failure(paths, project_name, cause)
+    deliver(paths, notify)
 
 
 def snapshot_live_release(

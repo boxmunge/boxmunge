@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from boxmunge import backup_signing as bs
-from boxmunge.backup import AHEAD_SLACK, parse_snapshot, utc_now
+from boxmunge.backup import AHEAD_SLACK, SIDECAR_SUFFIX, parse_snapshot, utc_now
 from boxmunge.backup_signing_config import KEY_MUST_BE, raw_public_key
 from boxmunge.backup_signing_key import (
     ROTATE, PublicRecord, SigningKeyProblem, read_record, trusted_keys,
@@ -66,7 +66,6 @@ from boxmunge.ssh_signing import SshKeygenError
 if TYPE_CHECKING:
     from boxmunge.hashed_pipe import Fed
 
-SIDECAR_SUFFIX = ".sig"
 EXIT_REFUSED = 3   # as a hardening rejection: a security refusal, not a failure
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
 

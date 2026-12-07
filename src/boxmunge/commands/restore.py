@@ -53,7 +53,9 @@ from boxmunge.probation import clear_probation_if_active
 from boxmunge.data_dirs import ReleaseStateError
 from boxmunge.release_txn import load_txn, refuse_if_install_open
 from boxmunge.safe_text import clean
-from boxmunge.restore_safety import RestoreError, take_safety_snapshot, verify_plaintext
+from boxmunge.restore_safety import (
+    RestoreError, safety_signer, take_safety_snapshot, verify_plaintext,
+)
 from boxmunge.service_exec import ServiceCommandTimeout, run_in_service
 from boxmunge.snapshot_pairings import prune_unpaired
 from boxmunge.snapshot_trust import (
@@ -303,15 +305,17 @@ def _safety_snapshot(project_name: str, paths: BoxPaths, dump_command: str,
                      txn: str | None = None) -> Path:
     """Dump the current data. The monitor removed a stopped project's
     containers, so the backup service is started for the dump, and stopped
-    again if the dump does not happen."""
+    again if the dump does not happen. The backup signer is asked first, so
+    a broken one starts nothing."""
+    signer = safety_signer(paths)
     if not stopped:
-        return take_safety_snapshot(project_name, paths, dump_command, service)
+        return take_safety_snapshot(project_name, paths, dump_command, service, signer)
     project_dir = paths.project_dir(project_name)
     compose_files = _compose_files(paths, project_name)
     try:
         _start_service(paths, project_name, compose_files, service, canary, txn)
         _wait_ready(project_name, service)
-        return take_safety_snapshot(project_name, paths, dump_command, service)
+        return take_safety_snapshot(project_name, paths, dump_command, service, signer)
     except subprocess.CalledProcessError as e:
         _stop_all(project_dir, compose_files, project_name)
         raise RestoreError(f"could not start {service} for the safety snapshot: "

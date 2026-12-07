@@ -12,6 +12,7 @@ from boxmunge.commands import backup_cmd, chown_snapshot, data_cmd
 from boxmunge.docker_containers import StartState
 from boxmunge.pending_snapshot import pending, record_pending
 from boxmunge.run_as import ServiceUser, read_users, write_users
+from boxmunge.signer_client import SignerError
 from boxmunge.state import write_state
 
 from tests.bundle_helpers import manifest_text
@@ -169,6 +170,18 @@ def test_a_failed_snapshot_refuses_and_changes_nothing(
     assert "--no-snapshot" in err
     assert calls == ["dump"]
     assert read_users(paths, "shop")["app"] == ServiceUser(None, "image", "node")
+    assert pending(paths, "shop") is None and _snapshots(paths) == []
+
+
+def test_a_backup_signer_that_cannot_sign_refuses_before_the_dump_and_the_stop(
+        paths, monkeypatch, system_container, fake_signer, capsys) -> None:
+    _project_dir, calls = _setup(paths, monkeypatch, backup="postgres")
+    _dumping(paths, monkeypatch, calls)
+    fake_signer.fail_check = SignerError("sudo refused the backup signer", "install-sudoers")
+    assert data_cmd.run_data_chown(paths, "shop", "app", "10001:10001") == 1
+    err = capsys.readouterr().err
+    assert "sudo refused the backup signer" in err and "nothing was dumped" in err
+    assert calls == []   # no dump, no stop
     assert pending(paths, "shop") is None and _snapshots(paths) == []
 
 

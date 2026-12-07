@@ -1,6 +1,8 @@
 """Tests for boxmunge.backup — service resolution, encryption, decryption."""
 
+import hashlib
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -12,7 +14,7 @@ from unittest.mock import patch, MagicMock
 from tests.fake_system_container import read_fd
 
 from boxmunge.backup import (
-    encrypt_file,
+    encrypt_to_temp,
     decrypt_file,
     decrypted_snapshot,
     resolve_backup_service,
@@ -70,7 +72,6 @@ class TestEncryptFile:
         bdir.mkdir(parents=True)
         input_file = bdir / ".dump-x.tar.gz"
         input_file.write_bytes(b"fake archive data here")
-        output_file = bdir / "myapp-2026.tar.gz.age"
         seen = {}
 
         def age(cmd, stdin=None, stdout=None):
@@ -79,19 +80,25 @@ class TestEncryptFile:
             return subprocess.CompletedProcess(cmd, 0)
         system_container.handler = age
 
-        encrypt_file(input_file, output_file, paths)
+        encrypted = encrypt_to_temp(input_file, bdir, paths)
+        temp = encrypted.path
 
         [cmd] = system_container.calls
         assert cmd == ["age", "--encrypt", "-r", RECIPIENT]  # no path at all
         assert seen["input"] == b"fake archive data here"
-        assert output_file.read_bytes() == b"ciphertext"
-        assert [f.name for f in bdir.iterdir() if f.name.startswith(".encrypt-")] == []
+        # Not published: the temp, named as the backup signer accepts, waits
+        # for its signature (snapshot_publish).
+        assert re.fullmatch(r"\.encrypt-[0-9a-f]{12}\.tmp", temp.name)
+        assert temp.read_bytes() == b"ciphertext"
+        assert (encrypted.sha256, encrypted.size) == (
+            hashlib.sha256(b"ciphertext").hexdigest(), len(b"ciphertext"))
+        assert sorted(f.name for f in bdir.iterdir()) == sorted([".dump-x.tar.gz", temp.name])
 
     def test_encrypt_raises_on_missing_key(self, paths) -> None:
         input_file = paths.projects / "data.tar.gz"
         input_file.write_bytes(b"data")
         with pytest.raises(FileNotFoundError, match="key"):
-            encrypt_file(input_file, paths.projects / "out.age", paths)
+            encrypt_to_temp(input_file, paths.projects, paths)
 
 
 class TestNoHostFallback:
@@ -113,7 +120,7 @@ class TestNoHostFallback:
         dump.write_bytes(b"x")
         with patch("subprocess.run") as host_run:
             with pytest.raises(BackupError, match="does not exist.*up -d --build"):
-                encrypt_file(dump, no_container / "out.tar.gz.age", paths)
+                encrypt_to_temp(dump, no_container, paths)
         host_run.assert_not_called()
         assert sorted(f.name for f in no_container.iterdir()) == [".dump-x.tar.gz"]
 
@@ -271,11 +278,9 @@ class TestSwappedNames:
                                                            system_container) -> None:
         dump = bdir / ".dump-x.tar.gz"
         dump.symlink_to(victim)
-        out = bdir / "myapp-2026.tar.gz.age"
         with pytest.raises(BackupError, match="link"):
-            encrypt_file(dump, out, paths)
+            encrypt_to_temp(dump, bdir, paths)
         assert system_container.calls == []
-        assert not out.exists()
         assert sorted(f.name for f in bdir.iterdir()) == [".dump-x.tar.gz"]
         assert victim.read_bytes() == b"VICTIM=1\n"
 
@@ -283,7 +288,6 @@ class TestSwappedNames:
                                                     system_container) -> None:
         dump = bdir / ".dump-x.tar.gz"
         dump.write_bytes(b"dump")
-        out = bdir / "myapp-2026.tar.gz.age"
 
         def age_while_swapped(cmd, stdin=None, stdout=None):
             [tmp] = [f for f in bdir.iterdir() if f.name.startswith(".encrypt-")]
@@ -295,9 +299,8 @@ class TestSwappedNames:
         system_container.handler = age_while_swapped
 
         with pytest.raises(BackupError, match="replaced"):
-            encrypt_file(dump, out, paths)
+            encrypt_to_temp(dump, bdir, paths)
         assert victim.read_bytes() == b"VICTIM=1\n"
-        assert not out.exists()
         assert [f for f in bdir.iterdir() if f.name.startswith(".encrypt-")] == []
 
     # A snapshot swapped for a link is refused by snapshot_trust before age
