@@ -4,7 +4,9 @@
 Uses the `age` CLI for encryption with an identity file (age-keygen key pair).
 Every stored archive is encrypted. The dump it is made from is not: it sits
 in the project's backups dir as a 0600 ``.dump-*`` file until encryption
-finishes, and is removed whether or not encryption succeeds.
+finishes, and is removed whether or not encryption succeeds. The encrypted
+temp is signed before it gets its name (snapshot_publish): every snapshot
+has its signature beside it (sidecar_path), and is removed with it.
 
 The backup key at /opt/boxmunge/config/backup.key must be an age identity file
 (contains AGE-SECRET-KEY-1...). On first run after upgrade from passphrase mode,
@@ -12,12 +14,14 @@ run `boxmunge doctor` to migrate the key.
 """
 
 import enum
+import hashlib
 import os
 import re
 import secrets
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -162,6 +166,7 @@ SNAPSHOT_RETENTION = {
     BackupKind.PREPAUSE: 3,
 }
 
+SNAPSHOT_SUFFIX = ".tar.gz.age"
 _TIMESTAMP = r"\d{4}-\d{2}-\d{2}T\d{6}"
 _TIMESTAMP_FORMAT = "%Y-%m-%dT%H%M%S"
 _UNIQUE = r"[0-9a-f]{8}"
@@ -184,7 +189,7 @@ def backup_filename(project_name: str, kind: BackupKind) -> str:
     part is what keeps every snapshot's name its own.
     """
     ts = utc_now().strftime(_TIMESTAMP_FORMAT)
-    return f"{project_name}-{ts}-{secrets.token_hex(4)}-{kind.value}.tar.gz.age"
+    return f"{project_name}-{ts}-{secrets.token_hex(4)}-{kind.value}{SNAPSHOT_SUFFIX}"
 
 
 def parse_snapshot(path: Path, project_name: str) -> tuple[str, BackupKind] | None:
@@ -263,6 +268,30 @@ def dated_ahead(backups_dir: Path, project_name: str) -> list[Path]:
             if at - now > AHEAD_SLACK]
 
 
+SIDECAR_SUFFIX = ".sig"
+# The temps a snapshot passes through in its backups/: the ciphertext (the
+# name the backup signer accepts) and its sidecar, before each is published.
+ENCRYPT_TEMP_PREFIX = ".encrypt-"
+SIG_TEMP_PREFIX = ".sig-"
+TEMP_SUFFIX = ".tmp"
+
+
+def sidecar_path(snapshot: Path) -> Path:
+    """Where a snapshot's signature (backup_signing's sidecar) lives:
+    ``<snapshot>.sig``, beside it. A snapshot and its sidecar are one unit:
+    published, pruned, swept and copied off-site together."""
+    return snapshot.with_name(snapshot.name + SIDECAR_SUFFIX)
+
+
+def remove_snapshot(path: Path) -> None:
+    """Remove a snapshot and its sidecar (no link followed). The snapshot
+    goes first: an interruption between the two leaves an orphan sidecar,
+    which the next backup's sweep removes, never a snapshot without its
+    signature."""
+    unlink_nofollow(path)
+    unlink_nofollow(sidecar_path(path), missing_ok=True)
+
+
 def publish_new(tmp_path: Path, path: Path) -> None:
     """Give a fully written temp file its final name, durably, replacing nothing.
 
@@ -321,15 +350,29 @@ def _open_for_age(path: Path, flags: int, what: str) -> int:
                           f"file, so something replaced it. {e}") from e
 
 
-def encrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
-    """Encrypt a file to the recipient of ``paths.backup_key`` using age.
+@dataclass(frozen=True)
+class Encrypted:
+    """A finished, unpublished ciphertext: its temp, and the sha256 and size
+    of what age wrote, read back from the temp's own descriptor."""
+
+    path: Path
+    sha256: str
+    size: int
+
+
+def encrypt_to_temp(input_path: Path, backups_dir: Path, paths: BoxPaths) -> Encrypted:
+    """Encrypt a file to the recipient of ``paths.backup_key`` using age,
+    into a new temp file in ``backups_dir``.
 
     age reads the input from a no-follow descriptor on stdin and writes the
     ciphertext to the temp file's own descriptor on stdout: it opens no name
     in backups/, so a name swapped for a link there redirects nothing. The
-    temp is then published under the final name (publish_new), once it is
-    confirmed still the file written: no partial file appears there, and a
-    file already there is never replaced (BackupError).
+    temp (``.encrypt-<12 hex>.tmp``, the name the backup signer accepts) is
+    the platform owner's, and is confirmed still the file written. Its
+    digest is taken from that descriptor, so the signature can be checked
+    against the bytes age wrote. It is not published: snapshot_publish
+    signs it and gives it its name. On any failure the temp is removed and
+    nothing is left.
     """
     key_path = paths.backup_key
     if not key_path.exists():
@@ -338,8 +381,8 @@ def encrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
     with _system_tools(paths) as tools:
         in_fd = _open_for_age(input_path, os.O_RDONLY, "dump")
         try:
-            fd, tmp_path = mkstemp_beneath(output_path.parent, prefix=".encrypt-",
-                                           suffix=".tmp")
+            fd, tmp_path = mkstemp_beneath(backups_dir, prefix=ENCRYPT_TEMP_PREFIX,
+                                           suffix=TEMP_SUFFIX)
             try:
                 try:
                     # The snapshot is deploy's whoever runs the backup (rclone
@@ -349,16 +392,25 @@ def encrypt_file(input_path: Path, output_path: Path, paths: BoxPaths) -> None:
                     tools.pipe(["age", "--encrypt", "-r", recipient],
                                stdin=in_fd, stdout=fd, timeout=BACKUP_CMD_TIMEOUT)
                     _check_still_named(fd, tmp_path)
+                    sha256, size = _digest(fd)
                 finally:
                     os.close(fd)
-                publish_new(tmp_path, output_path)
-            except SnapshotUnconfirmed:
-                raise   # the snapshot is stored; the message says what is left over
             except BaseException:
                 unlink_nofollow(tmp_path, missing_ok=True)
                 raise
+            return Encrypted(tmp_path, sha256, size)
         finally:
             os.close(in_fd)
+
+
+def _digest(fd: int) -> tuple[str, int]:
+    """sha256 and size of everything in the open file, read from its start."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    digest, size = hashlib.sha256(), 0
+    while chunk := os.read(fd, 1 << 20):
+        digest.update(chunk)
+        size += len(chunk)
+    return digest.hexdigest(), size
 
 
 def _check_still_named(fd: int, path: Path) -> None:
@@ -425,7 +477,8 @@ def prune_backups(
     one named in ``keep`` (a paired one: snapshot_pairings).
 
     Only files whose names parse as this project's snapshots of this kind are
-    counted or removed; anything else in the directory is left alone.
+    counted or removed, each with its signature (remove_snapshot); anything
+    else in the directory is left alone.
     """
     if retention < 1:
         raise BackupError(
@@ -438,5 +491,5 @@ def prune_backups(
     )
     to_prune = [f for _, f in snapshots[:-retention] if f.name not in keep]
     for f in to_prune:
-        unlink_nofollow(f)
+        remove_snapshot(f)
     return to_prune

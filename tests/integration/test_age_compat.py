@@ -4,7 +4,7 @@
 Boxes keep their backup key and their old snapshots across an upgrade of the
 system image's age (1.2.1 up to boxmunge 0.11.3). tests/fixtures/age-v1.2.1
 holds an identity made by age-keygen v1.2.1 and a snapshot it encrypted, as
-backup.encrypt_file does (`age --encrypt -r <recipient>`). This decrypts it
+backup.encrypt_to_temp does (`age --encrypt -r <recipient>`). This decrypts it
 with the age in the real system image, through the running container.
 """
 from __future__ import annotations
