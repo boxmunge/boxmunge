@@ -10,6 +10,11 @@ users:
 # known_hosts, so nothing has to scan for it.
 __HOST_KEY_CONFIG__
 
+# Rehearsal VMs never contact CrowdSec: the Central API opt-out, the routing of
+# its names to the host's local mirror and the mirror's throwaway CA
+# (crowdsec_offline.py).
+__OFFLINE_CROWDSEC_CONFIG__
+
 # Do NOT run package_update — init-host.sh does its own apt update
 # and the two would race for the apt lock.
 package_update: false

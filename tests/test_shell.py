@@ -200,6 +200,7 @@ class TestAllowedCommands:
             "_kev-prime",  # root install step
             "retention-apply",  # Operator-only (root): writes journald/CrowdSec/auditd config.
             "unban",             # Operator-only (root): cscli needs root.
+            "retention",         # Operator-only (root): reads docker's and the journal's files.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.
             "docker-patch",      # Installs the Docker packages: root's (its timer, the supervisor).
             "_job-runner",       # Internal: boxmunge-jobs.service's queue runner.

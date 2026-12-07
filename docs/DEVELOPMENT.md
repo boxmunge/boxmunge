@@ -374,6 +374,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `commands/upgrade_offline.py` | `_read` |
 | `commands/userns_cmd.py` | `_held_on` |
 | `health_checks/userns.py` | `_alert_state` |
+| `retention/head.py` | `first_live_line` (a log segment's head: docker's `<id>-json.log*` under the data root, `logs/boxmunge.log*`; opened no-follow, only the first live line read, up to 64 KiB, after walking past a blanked prefix of up to 64 MiB; the retention command) |
 | `api/audit_seal.py` | `open_log` (`logs/audit.jsonl` and its archives `audit.jsonl.<YYYY-MM-DD>`, for their attribute: seal, rotation and the `audit-log` health check), `read_unsupported` (`upgrade-root/audit-append-unsupported`, root-only, refused unless root's; 4 KiB), `reopen_logs` (`upgrade-root/audit-logs-closed`, the owner and mode of `logs/` recorded while root has it closed; root-only, refused unless root's; 4 KiB) |
 
 An uploaded bundle in `inbox/` is the other deploy-written input. `bundle.inspect_bundle` is its

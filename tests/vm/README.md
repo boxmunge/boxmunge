@@ -78,6 +78,55 @@ ssh -p 19220 supervisor@localhost
 
 Run `./tests/vm/vm-test.py teardown` when done.
 
+## CrowdSec stays offline
+
+A rehearsal VM never contacts a crowdsec.net host: many fresh installs from
+one workstation IP got it rate-limited by CrowdSec's CDN (HTTP 403, and every
+further request prolongs the block). Every driver that boots through
+`vm-test.py`'s `build_cloud_init_iso`, `launch_qemu`, `check_guest_egress` and
+`kill_qemu` (vm-test, vm-staging, vm-userns and the one-off drivers that import
+them) gets this with no switch to set:
+
+- **Central API: off.** cloud-init writes `/etc/crowdsec/online_api_credentials.yaml`
+  as a comment, the Debian package's documented opt-out. Its postinst skips
+  `cscli capi register`; crowdsec runs with "push and pull to Central API
+  disabled".
+- **Hub: a local mirror.** cloud-init maps `hub-cdn`, `cdn-hub`, `version`,
+  `hub-data` and `api` `.crowdsec.net` to 10.0.2.100 in the guest. QEMU's
+  `guestfwd` sends 10.0.2.100:443 to a Python mirror on the host's loopback
+  (random free port; started by `build_cloud_init_iso`, stopped by
+  `kill_qemu`) that serves the hub snapshot from Debian's `crowdsec` package.
+  A per-run throwaway CA (its key deleted at creation) is installed in the
+  guest. The mirror answers anything else 403 and logs it to
+  `.cache/vm/crowdsec-mirror/mirror.log` (api.crowdsec.net must never appear
+  there). After boot, `check_guest_egress` stops the run unless every name
+  routes to the mirror and the mirror answers.
+- **The cache** is built on first use into `.cache/vm/crowdsec-hub/` from the
+  trixie package (host: deb.debian.org only). Digests of items Debian patches
+  (the sshd parser) are rewritten in the index so cscli accepts them.
+
+What a rehearsal still exercises: the real `crowdsec` and firewall-bouncer
+packages, `cscli hub update`, `collections install` of linux, sshd and caddy,
+the Docker and journalctl acquisitions, parsing Caddy and sshd lines into
+scenarios, decisions, flush config, reload, and the bouncer's pull from the
+local API. What it does not: CAPI registration and login, the community
+blocklist and signal sharing, and the real hub's files (Debian's copy is the
+package's snapshot, with its own patched sshd parser). Data lists the items
+name come from GitHub and Cloudflare, not CrowdSec, and are fetched normally.
+
+Optional, rare: `BOXMUNGE_ALLOW_CROWDSEC_FETCH=1 tests/vm/fetch_crowdsec_hub_cache.py`
+replaces the cache with the real hub's files. It is the only script that may
+contact CrowdSec: it logs every request, refuses to run within 90 minutes of
+the last, asks once per URL and stops at the first HTTP error. Never run it
+while the IP may be blocked.
+
+A one-off driver that copies `vm-test.py` instead of importing it must call
+`crowdsec_offline.start(cache_dir)` (its return value goes into the
+cloud-config), add `crowdsec_offline.nic_option(cache_dir)` to `-nic user,...`,
+call `crowdsec_offline.check_guest(ssh_run, port, cache_dir)` after boot and
+`crowdsec_offline.stop(cache_dir)` at teardown. The unit tests are
+`tests/test_vm_crowdsec_offline.py`.
+
 ## Other scenarios
 
 - `tests/vm/vm-staging.py <scenario>` — a 0.10.1 box upgrading to this tree's

@@ -544,6 +544,15 @@ OPERATIONS.md) and boxmunge's gentler
 generic 401/403 tuning (10-minute ban, 30-event bucket). Reloads CrowdSec only
 if something changed. Run by install.sh, as root; run it again after editing
 the block.""",
+    "retention": """\
+Usage: boxmunge retention [--json]
+
+Where the box keeps data about visitors (Caddy and container logs, journal,
+CrowdSec, boxmunge's log, local and off-site snapshots): who owns each bound,
+the bound now, logging.max_age as the target, and the oldest line present.
+A source whose oldest line is past the setting shows EXCEEDS, or, for whole-file
+removal (retention-apply), "kept" with the day the file becomes removable. Read-only, as
+root: sudo boxmunge-server retention. Does not contact the network.""",
     "retention-apply": """\
 Usage: boxmunge retention-apply [--dry-run] [--purge-now [--yes]]
 

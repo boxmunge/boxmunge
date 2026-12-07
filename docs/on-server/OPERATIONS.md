@@ -3391,6 +3391,40 @@ prunes them any more, so remove them yourself if you no longer want them. Rollin
 older than this one leaves the managed files in place, unmanaged: unset `logging.max_age` and run
 `sudo boxmunge-server retention-apply` first if you want them gone.
 
+### Where the box keeps data about visitors
+
+Several places on the box hold addresses, URLs, user names and times of the people who reach it:
+site visitors, SSH scanners and operators. `sudo boxmunge-server retention` (`--json` for scripts)
+lists the ones boxmunge can measure, read-only and without contacting the network: who owns the
+configuration, the bound now, the target from `logging.max_age` (or `unset: no age limit`), and the
+oldest line present, read from the log itself. A source whose oldest line is older than the setting
+shows `EXCEEDS max_age by N d`, except where `retention-apply` removes whole files and only once
+a file's newest line is past the limit: there the row says `kept: holds lines older than the limit;
+removable on <date>, or now with retention-apply --purge-now`, and shows EXCEEDS only when that date
+has passed (a run would remove it). The command is for the supervisor account; the deploy shell does
+not run it. It also prints `holds: none (not available yet)`, a placeholder for a later release.
+
+*boxmunge* below means boxmunge writes the configuration; *Debian* means a package default.
+
+| Source | What it holds | Bound when unset | Owner | Measured by `retention` |
+|---|---|---|---|---|
+| Caddy access and runtime log | client address, host, URL, method, user agent, basic-auth user name, status, time; TLS handshake errors with the remote address | 5 files of 50 MB, size only | boxmunge | yes |
+| Container logs (every container, stopped ones too) | whatever a service prints, often addresses | the daemon default, 5 files of 50 MB; a project may choose another size, or the `local` or `none` driver | boxmunge (default), project | yes; `local` is reported, not read |
+| journald | SSH source addresses, user names, what boxmunge's timers print | size caps, no age | Debian | yes |
+| CrowdSec database | alerts (source address, country, scenario), decisions, parsed log lines | none: no flush is configured | Debian | yes |
+| CrowdSec's own logs | ban decisions | rotation by size and by file age | Debian | not yet |
+| fail2ban log and database | banned SSH addresses | weekly rotation, 4 files | Debian | not yet |
+| auditd log | SSH client addresses, operator commands | 5 files of 8 MB, size only | boxmunge rules, Debian config | not yet |
+| `logs/boxmunge.log` and daily archives | operator actions; an unban records the address | 90 daily archives, by count | boxmunge | yes |
+| `logs/audit.jsonl` and monthly archives | operator and agent actions, parameters redacted | 12 monthly archives | boxmunge | not yet |
+| Local snapshots, `projects/<p>/backups/` | everything in a project's data | by count per kind (5, 3 or 2), not by age | boxmunge | yes, per kind |
+| Off-site snapshots | the same | none: copied, never deleted | boxmunge | settings only |
+| Stashes, staging copies, `state/restore-scratch` | copies of project data | lifecycle, not age | boxmunge | no |
+
+A source can hold older lines than its bound suggests: a rotated file keeps its lines until the file
+is replaced, and a quiet site fills a size-bounded file slowly. `retention` shows the oldest line
+actually present rather than the configured limit.
+
 ### A wrong setting in boxmunge.yml
 
 Every setting is checked for its type and range (`ssh_port` a whole number from 1 to 65535,
