@@ -2,7 +2,7 @@
 """Local snapshots (per kind, across projects) and the off-site archive's settings."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from boxmunge.backup import SNAPSHOT_RETENTION, BackupKind, dated_snapshots
 from boxmunge.paths import BoxPaths, InvalidProjectName
@@ -24,23 +24,42 @@ def _projects(paths: BoxPaths) -> list[str]:
     return valid
 
 
-def collect_local(paths: BoxPaths, max_age: timedelta | None) -> list[Row]:
-    by_kind: dict[BackupKind, list[datetime]] = {}
+def collect_local(paths: BoxPaths, max_age: timedelta | None,
+                  now: datetime | None = None) -> list[Row]:
+    """One row per kind. A project's newest snapshot (across kinds) is never
+    removed by backup_max_age, so it is shown as 'newest, kept' and not judged;
+    only the others count against the setting."""
+    now = now or datetime.now(timezone.utc)
+    per_kind: dict[BackupKind, list[tuple[datetime, bool]]] = {}   # (time, newest of its project)
     try:
         for name in _projects(paths):
-            for at, kind, _ in dated_snapshots(paths.project_dir(name) / "backups", name):
-                by_kind.setdefault(kind, []).append(at)
+            snaps = dated_snapshots(paths.project_dir(name) / "backups", name)
+            for i, (at, kind, _) in enumerate(snaps):
+                per_kind.setdefault(kind, []).append((at, i == len(snaps) - 1))
     except OSError as e:
         return [Row("local snapshots", OWNER_BOXMUNGE, "unreadable", max_age, None,
                     f"cannot list projects: {e.strerror or e}")]
-    if not by_kind:
+    if not per_kind:
         return [Row("local snapshots", OWNER_BOXMUNGE, "count per kind", max_age, None,
                     "no snapshots")]
-    return [Row(f"local snapshots: {kind.value}", OWNER_BOXMUNGE,
-                (f"count: {SNAPSHOT_RETENTION[kind]} per project" if kind in SNAPSHOT_RETENTION
-                 else "count: manifest backup.retention per project"),
-                max_age, min(times), newest=max(times))
-            for kind, times in sorted(by_kind.items(), key=lambda kv: kv[0].value)]
+    rows = []
+    for kind, items in sorted(per_kind.items(), key=lambda kv: kv[0].value):
+        times = [at for at, _ in items]
+        others = [at for at, keep in items if not keep]
+        notes = []
+        if max_age is not None:
+            would_remove = sum(1 for at in others if now - at > max_age)
+            if would_remove:
+                notes.append(f"{would_remove} snapshot(s) older than backup_max_age would be removed")
+            if min(times) not in others:
+                notes.append("oldest is its project's newest snapshot: newest, kept")
+        rows.append(Row(
+            f"local snapshots: {kind.value}", OWNER_BOXMUNGE,
+            (f"count: {SNAPSHOT_RETENTION[kind]} per project" if kind in SNAPSHOT_RETENTION
+             else "count: manifest backup.retention per project"),
+            max_age, min(times), newest=max(times), judged=min(others) if others else None, kept=True,
+            notes=tuple(notes)))
+    return rows
 
 
 def collect_offsite(remote: str | None, max_age: timedelta | None, external: bool) -> Row:

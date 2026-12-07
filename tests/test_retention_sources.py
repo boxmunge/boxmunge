@@ -92,10 +92,11 @@ def test_local_snapshots_per_kind(tmp_path):
     _snap(paths, "app", "2026-10-01T020000", "nightly")
     _snap(paths, "app", "2026-12-06T020000", "nightly")
     _snap(paths, "blog", "2026-11-15T020000", "manual")
-    rows = {r.source: r for r in snapshots.collect_local(paths, timedelta(days=35))}
+    rows = {r.source: r for r in snapshots.collect_local(paths, timedelta(days=35), NOW)}
     nightly = rows["local snapshots: nightly"]
     assert nightly.oldest.month == 10 and nightly.newest.day == 6
     assert nightly.exceeds_by(NOW).days == 31
+    assert any("1 snapshot(s)" in n for n in nightly.notes)
     assert rows["local snapshots: manual"].bound == "count: 5 per project"
     assert rows["local snapshots: manual"].exceeds_by(NOW) is None
 
@@ -106,3 +107,15 @@ def test_offsite_row_makes_no_network_claim():
     assert "never deleted" in row.bound and "does not contact the network" in row.oldest_note
     assert "lifecycle" in snapshots.collect_offsite("b2:bucket", None, True).bound
     assert "35d" == snapshots.collect_offsite("b2:b", timedelta(days=35), False).target
+
+
+def test_a_projects_only_snapshot_is_kept_not_flagged(tmp_path):
+    paths = BoxPaths(tmp_path)
+    _snap(paths, "quiet", "2026-08-01T020000", "nightly")     # only snapshot, far past the limit
+    _snap(paths, "busy", "2026-09-01T020000", "manual")       # older extra: would go
+    _snap(paths, "busy", "2026-12-06T020000", "nightly")      # newest of busy: kept
+    rows = {r.source: r for r in snapshots.collect_local(paths, timedelta(days=35), NOW)}
+    nightly, manual = rows["local snapshots: nightly"], rows["local snapshots: manual"]
+    assert nightly.exceeds_by(NOW) is None and "newest, kept" in " ".join(nightly.notes)
+    assert nightly.oldest.month == 8                           # still shown as measured
+    assert manual.exceeds_by(NOW) is not None and "1 snapshot(s)" in manual.notes[0]

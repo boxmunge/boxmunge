@@ -44,6 +44,8 @@ class Row:
     oldest: datetime | None
     oldest_note: str = ""
     newest: datetime | None = None
+    judged: datetime | None = None   # what is compared with max_age, if not `oldest`
+    kept: bool = False               # when set, only `judged` counts: the rest is kept
     notes: tuple[str, ...] = ()
 
     @property
@@ -52,9 +54,10 @@ class Row:
 
     def exceeds_by(self, now: datetime) -> timedelta | None:
         """How far the oldest line is past the box setting, or None."""
-        if self.oldest is None or self.max_age is None:
+        at = self.judged if self.kept else self.oldest
+        if at is None or self.max_age is None:
             return None
-        over = now - self.oldest - self.max_age
+        over = now - at - self.max_age
         return over if over > timedelta(0) else None
 
 
