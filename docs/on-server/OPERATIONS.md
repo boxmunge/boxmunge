@@ -310,7 +310,7 @@ client takes longer than that to send its request headers.
 Addresses never banned for what CrowdSec detects on this box (your office, a monitor) go in
 `boxmunge.yml` (default: none). The allowlist covers every scenario, SSH brute force included, so
 keep it to your own addresses. It is a parser whitelist: it does not stop decisions CrowdSec pulls
-from its central API (community blocklist; this box is registered with it) or that someone adds with
+from its central API (community blocklist, once this box is registered with it: see "CrowdSec and its servers") or that someone adds with
 `cscli decisions add`, and it does not lift a ban already in place (see "Locked out"):
 
 ```yaml
@@ -334,6 +334,72 @@ resolve it by accepting the packaged version, boxmunge's block is gone: run
 `sudo boxmunge-server _crowdsec-apply` again. As a result `cscli collections list` shows
 `crowdsecurity/base-http-scenarios` as "tainted"; that is expected, and hub updates to those three
 scenarios do not reach the box. To lift a ban see "Locked out: CrowdSec banned your address".
+
+### CrowdSec and its servers
+
+CrowdSec detects and bans from this box's own logs; it does not need CrowdSec's servers to do
+that. boxmunge's own calls to those servers come only from the installer's hub step (`crowdsec-acquis.sh`,
+which runs `boxmunge.crowdsec_online_run` on every install and every upgrade that runs
+`install.sh`), and only for what the box still needs:
+
+- the hub index (`cscli hub update`) and the collections boxmunge relies on
+  (`crowdsecurity/linux`, `crowdsecurity/sshd`, `crowdsecurity/caddy`), from CrowdSec's hub
+  (`hub-cdn.crowdsec.net`, data files from `hub-data.crowdsec.net`; CrowdSec 1.4.6's `cscli` asks
+  `version.crowdsec.net` which hub branch to use before each of these). A collection is missing
+  when its file in `/etc/crowdsec/collections/` is; boxmunge does not ask CrowdSec what is installed;
+- the registration with CrowdSec's central API (`cscli capi register`, `api.crowdsec.net`), on a
+  box whose CrowdSec the installer set up. Debian's package registers during its own installation
+  unless `/etc/crowdsec/online_api_credentials.yaml` already holds something, and a refusal there
+  failed the whole install, so `crowdsec.sh`, before it installs the package, writes a one-line
+  comment to that file when the file is missing or empty. Until the hub step registers, CrowdSec's central API is off: the
+  daemon logs "Communication with CrowdSec Central API disabled from configuration file" and makes
+  no call there, so the box neither receives the community blocklist nor reports what it detects.
+  A file with credentials, or a comment of your own, is left alone (to opt out, see Debian's
+  `/usr/share/doc/crowdsec/README.Debian`). On a fresh install the first hub step reinstalls
+  `crowdsecurity/linux` and `crowdsecurity/sshd` from the hub as the installer always did, and
+  until then CrowdSec runs on the items Debian's package enables from its own copy of the hub.
+
+What a registered CrowdSec shares with the central API is described in
+[What boxmunge sends home](#what-boxmunge-sends-home).
+
+**Rate limiting.** CrowdSec's servers refuse a client that calls them too often (an HTTP 403),
+for example a CrowdSec restarting in a loop or many installs behind one address, and by CrowdSec's
+own guidance a client that keeps calling while refused may stay refused longer. So each run of the hub step makes one attempt,
+stopping at the first step that fails. A failure (rate limited, the servers unreachable, or any
+other error) is not an install failure: the run prints one notice saying what failed, what is
+still to do and when boxmunge asks again, and records it in `/opt/boxmunge/upgrade-root/crowdsec-online.json`
+(root's). No run calls CrowdSec's servers before the time recorded there: 90 minutes after the
+first failure, 6 hours after the second, 24 hours after the third and each one after it. A record
+boxmunge cannot read makes it wait 24 hours from the record's last change. A record dated in the
+future (a clock that was or is wrong) is re-dated to the run that finds it, with the 24-hour wait,
+so no wait is longer than that. Two installer runs at once do not both call: the second skips the
+step. While a record exists, or the step did not run to the end, the installer does not record its fingerprint, so the next upgrade runs `install.sh`, and the hub step,
+again; re-running the installer by hand (`sudo bash boxmunge-install.sh`) after the recorded time
+retries too. A successful attempt removes the record. Retrying sooner gains nothing: the run
+before the recorded time skips the step, and calling while refused may make the block last longer.
+A registration still pending is dropped when `online_api_credentials.yaml` no longer holds
+boxmunge's placeholder (checked again right before `cscli capi register`), so credentials or an
+opt-out you write meanwhile are never overwritten.
+If you know the block is over, the supervisor user may delete the record and re-run the installer.
+
+**Degraded states.** While steps are pending, `health` warns (`crowdsec-online`) with what is
+pending and when the next attempt is allowed. Without `crowdsecurity/caddy` the installer's check
+that a Caddy access line reaches CrowdSec's HTTP scenarios may fail; it then prints `DEGRADED`
+with `cscli explain`'s output instead of failing the install (with the collection installed, that
+check failing still fails the step). The items Debian's package enables include the HTTP
+scenario the check uses, so on a box set up from Debian 13's package the check passes without it.
+
+**Restarts after a crash.** Each start of a registered CrowdSec calls its central API, so a crash
+loop must not restart it every few seconds, and it must not stop restarting either (a log flood
+that keeps hitting the memory bound would then switch detection off for good).
+`crowdsec.service.d/boxmunge-limits.conf` sets `RestartSec=10s`, `RestartSteps=10` and
+`RestartMaxDelaySec=1h`, with systemd's start limit off (`StartLimitIntervalSec=0`): the first
+automatic restart comes after 10 seconds and each later one waits longer, reaching one hour after
+ten restarts, so a sustained loop settles at one start an hour and never gives up. The delay
+counts systemd's automatic restarts (`NRestarts`), which a start by hand resets, as do the
+installer's and the log retention's restarts. `health` warns (`crowdsec`, `crowdsec-online`) while
+CrowdSec waits to be restarted; `sudo journalctl -u crowdsec` says why it failed, and
+`sudo systemctl restart crowdsec` starts it at once.
 
 ### When a certificate does not arrive
 
@@ -3080,6 +3146,7 @@ unless `health` also ran past its budget before the upgrade.
 | `ufw`, `crowdsec`, `aide`, `auditd`, `sysctl` | a host hardening component is off or misconfigured; `crowdsec` also warns while active when systemd has restarted it after a failure (its memory bound killing it among the causes; the count clears when it is restarted by hand) | `doctor`, then the supervisor user; `journalctl -u crowdsec` |
 | `crowdsec-bouncer` | `crowdsec-firewall-bouncer` is not active, so CrowdSec's bans do not reach the firewall, or (as root) no firewall bouncer registered with CrowdSec has pulled its decisions (warning; skipped on a box without CrowdSec) | the supervisor user runs `sudo systemctl status crowdsec-firewall-bouncer` and `sudo cscli bouncers list`, then re-runs the installer, which registers it if CrowdSec refuses its key and checks it pulls |
 | `crowdsec-firewall` | nftables table `crowdsec` or `crowdsec6` is not loaded, or does not drop CrowdSec's bans on both the input and the forward hook, so a banned address can still reach the host or the ports Docker publishes (warning; needs root) | the supervisor user runs `sudo nft list chains` and `sudo systemctl status crowdsec-firewall-bouncer`, then re-runs the installer, which loads the tables and checks a ban reaches them |
+| `crowdsec-online` | the installer's hub step has steps pending because CrowdSec's servers refused or could not be reached (the detail names them, the last error and when the next attempt is allowed; needs root), or the box is not yet registered with CrowdSec's central API and no attempt is recorded (needs root), or `crowdsec.service` is failed or waiting to be restarted after a crash (warning; skipped on a box without CrowdSec) | for pending steps nothing: the next `install.sh` run after the time shown retries (an upgrade, or the supervisor user re-running the installer); see [CrowdSec and its servers](#crowdsec-and-its-servers). For the unit, `sudo journalctl -u crowdsec`, then `sudo systemctl restart crowdsec` |
 | `crowdsec-sshd` | `/etc/crowdsec/parsers/s01-boxmunge/sshd-session.yaml` is missing, so CrowdSec's SSH scenarios see no failed login (OpenSSH logs them as `sshd-session`) (warning) | the supervisor user re-runs the installer, which writes it and checks a failed login reaches `crowdsecurity/ssh-bf` |
 | `fail2ban` | fail2ban's sshd jail is not running, so nothing bans repeated SSH login failures (warning; needs root). A jail you turned off in `jail.local` stays off: the installer says so, and this warns | the supervisor user runs `sudo journalctl -u fail2ban`, then re-runs the installer, which puts the jail on the systemd journal and checks it runs |
 | `swap` | no swap is on (warning; skipped with `swap: {managed: false}`) | the supervisor user re-runs the installer, which makes `/swapfile`; see [Swap](#swap) |
@@ -4258,8 +4325,9 @@ The box's other outbound requests go to third parties, never to a boxmunge servi
   upgrade), CISA's list of exploited vulnerabilities, OS and image registries;
 - Let's Encrypt (or another ACME authority), which Caddy contacts to issue and renew
   each site's TLS certificate, naming the site's hostnames;
-- CrowdSec's central API: the Debian CrowdSec package registers the box with it at
-  install (check with `cscli capi status`), and a registered box shares with CrowdSec the
+- CrowdSec's central API: the installer registers the box with it (on boxes installed before
+  0.12.4 the Debian CrowdSec package did; check with `cscli capi status`; see
+  [CrowdSec and its servers](#crowdsec-and-its-servers)), and a registered box shares with CrowdSec the
   IP addresses of requests that trigger its attack scenarios, and receives its community
   blocklist;
 - alert channels the operator set up (Pushover, webhooks).

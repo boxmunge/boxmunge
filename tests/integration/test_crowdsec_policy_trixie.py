@@ -151,7 +151,12 @@ def box(tmp_path_factory):
                   "echo 'APT::Install-Recommends \"false\";' > /etc/apt/apt.conf.d/99norecommends\n"
                   "apt-get update -qq >/dev/null\n"
                   "apt-get install -y -qq ca-certificates curl python3 python3-yaml python3-bcrypt >/dev/null\n"
-                  "bash /bootstrap/crowdsec.sh > /tmp/cs.log 2>&1 || { tail -20 /tmp/cs.log; exit 1; }\n")
+                  "bash /bootstrap/crowdsec.sh > /tmp/cs.log 2>&1 || { tail -20 /tmp/cs.log; exit 1; }\n"
+                  # What install.sh's hub step (crowdsec-acquis.sh) adds on a box:
+                  # crowdsec.sh itself calls none of CrowdSec's servers.
+                  "cscli hub update >/dev/null\n"
+                  "for c in linux sshd caddy; do"
+                  " cscli collections install crowdsecurity/$c --force >/dev/null; done\n")
         _run(["docker", "cp", str(tmp / "parser.yaml"),
               f"{name}:/etc/crowdsec/parsers/s01-parse/boxmunge-caddy-logs.yaml"])
         _run(["docker", "cp", str(tmp / "boxmunge.yml"), f"{name}:/root/boxmunge.yml.tmp"])

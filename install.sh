@@ -419,7 +419,7 @@ apply_crowdsec_policy() {
 }
 # Last, the firewall bouncer: registered and pulling, then its bans dropped on input and forward.
 if command -v cscli >/dev/null 2>&1; then
-    acquis_rc=0; BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh" || acquis_rc=$?
+    acquis_rc=0; BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/crowdsec-acquis.sh" || acquis_rc=$?
     # 3: Caddy's log is read and parsed; only sshd's failed logins are not.
     if [[ "${acquis_rc}" == 0 || "${acquis_rc}" == 3 ]]; then
         apply_crowdsec_policy

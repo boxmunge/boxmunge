@@ -52,6 +52,7 @@ NOT_DOCKER = {
     ("cdn_trust.py", "apply", "systemctl"): "reloads CrowdSec after its allowlist changes; never talks to Docker",
     ("crowdsec_policy.py", "apply", "systemctl"): "reloads CrowdSec after its policy changes; never talks to Docker",
     ("commands/unban_cmd.py", "_cscli", "?"): "runs cscli (CrowdSec's CLI) as root; never talks to Docker",
+    ("crowdsec_online_run.py", "cscli", "cscli"): "cscli's hub and central API steps, with PATH and LC_ALL only; never talks to Docker",
     ("retention/journal.py", "_merged_conf", "systemd-analyze"): "reads journald's merged configuration; never talks to Docker",
     ("retention/journal.py", "first_entry", "journalctl"): "reads the journal's first entry, read-only; never talks to Docker",
     ("commands/doctor.py", "run_doctor", "systemctl"): "reads timer state",
