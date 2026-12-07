@@ -12,6 +12,7 @@ from boxmunge.commands.inbox_cmd import cmd_inbox
 from boxmunge.commands.console import cmd_console
 from boxmunge.commands.backup_cmd import cmd_backup, cmd_backup_all
 from boxmunge.commands.backup_sync_cmd import cmd_backup_sync
+from boxmunge.commands.backup_key_cmd import cmd_backup_key, cmd_backup_key_ensure
 from boxmunge.commands.caddy_status import cmd_caddy_status
 from boxmunge.commands.certs_cmd import cmd_certs
 from boxmunge.commands.check import cmd_check
@@ -93,6 +94,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "backup": cmd_backup,
     "backup-all": cmd_backup_all,
     "backup-sync": cmd_backup_sync,
+    "backup-key": cmd_backup_key,
     "restore": cmd_restore,
     "validate": cmd_validate,
     "caddy-status": cmd_caddy_status,
@@ -129,6 +131,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_supply-chain-grandfather": cmd_supply_chain_grandfather,
     "_caddy-trust-apply": cmd_caddy_trust_apply,
     "_crowdsec-apply": cmd_crowdsec_apply,
+    "_backup-key-ensure": cmd_backup_key_ensure,
     "_kev-prime": cmd_kev_prime,
     "unban": cmd_unban,
     "_run-job": cmd_run_job,

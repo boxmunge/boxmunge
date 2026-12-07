@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from boxmunge.paths import BoxPaths
-from boxmunge.upgrade_shim import check_command, guide_command, sudo_refusal
+from boxmunge.upgrade_shim import SHIM_VERB, check_command, guide_command, sudo_refusal
 from boxmunge.upgrade_target import (
     TargetError, installed_release, is_newer, resolve_target,
 )
@@ -178,7 +178,8 @@ def test_shim_argv_for_check_and_guide() -> None:
     "required\n",
 ])
 def test_sudo_refusal_names_install_sudoers(stderr: str) -> None:
-    assert "boxmunge-upgrade install-sudoers" in sudo_refusal(stderr)
+    hint = sudo_refusal(stderr, entry="the backup signer")
+    assert "boxmunge-upgrade install-sudoers" in hint and "permit the backup signer" in hint
 
 
 @pytest.mark.parametrize("stderr", [
@@ -189,4 +190,4 @@ def test_sudo_refusal_names_install_sudoers(stderr: str) -> None:
     "boxmunge-upgrade: FATAL: Release 0.12.0 publishes no upgrade-notes.json\n",
 ])
 def test_sudo_warnings_and_shim_errors_are_not_a_refusal(stderr: str) -> None:
-    assert sudo_refusal(stderr) is None
+    assert sudo_refusal(stderr, entry=SHIM_VERB) is None

@@ -155,6 +155,13 @@ class BoxPaths:
         self.userns_marker = root / "userns-migrating"
         self.active_slot = self.upgrade_state / "active-slot"
         self.cosign_pub = self.config / "cosign.pub"
+        # Backup signing (backup_signing_key): the private key in a
+        # root:root 0700 directory, never mounted into any container; the
+        # public record root:deploy 0640; the root entry deploy reaches by sudo.
+        self.signing_dir = self.config / "signing"
+        self.backup_signing_key = self.signing_dir / "backup-signing.key"
+        self.backup_signing_record = self.config / "backup-signing.pub"
+        self.backup_sign_wrapper = self.bin / "boxmunge-backup-sign"
         self.container_update_state = self.state / "container-updates"
         # Root's alone: only root runs container-update (lock_file.open_root_lock).
         self.container_update_lock = self.upgrade_root / "container-update.lock"

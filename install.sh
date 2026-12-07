@@ -470,6 +470,10 @@ chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-server"
 # shellcheck source=bootstrap/install-ssh.sh
 source "${SCRIPT_DIR}/bootstrap/install-ssh.sh"
 
+# The backup signer's root wrapper, and the signing key on a box without one.
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/backup-signer.sh" \
+    || note_incomplete "the backup signer is not ready (see above); backups fail until install.sh runs again"
+
 # ---------------------------------------------------------------------------
 # Install the boxmunge-upgrade shim (orchestrates auto-updates)
 #
@@ -531,14 +535,10 @@ echo "========================================================"
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_SLOT_UNITS="${BOXMUNGE_ROOT}/env-active/boxmunge-systemd" \
     FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/systemd-units.sh" "${SCRIPT_DIR}"
 
-# ---------------------------------------------------------------------------
-# Sudoers: deploy may run exactly `boxmunge-upgrade auto`, `target <version>`
-# and `repair-deps` as root, so the deploy shell's `upgrade`, `--target` and
-# `--repair-deps` reach the shim. The rule text lives in the shim
-# (install-sudoers), which validates it with visudo before replacing
-# /etc/sudoers.d/boxmunge-deploy. Every upgrade rewrites it too, so a box
-# carrying an older, wider rule is tightened on upgrade.
-# ---------------------------------------------------------------------------
+# Sudoers: the root entries deploy may run (the shim's verbs and the backup
+# signer). The rule text lives in the shim (install-sudoers), which checks it
+# with visudo before replacing /etc/sudoers.d/boxmunge-deploy; every upgrade
+# rewrites it too, so an older, wider rule is tightened.
 "${BOXMUNGE_ROOT}/bin/boxmunge-upgrade" install-sudoers
 
 # ---------------------------------------------------------------------------

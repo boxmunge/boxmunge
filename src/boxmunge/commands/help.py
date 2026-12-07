@@ -65,6 +65,7 @@ Project operations:
   backup <project>        Backup, encrypt, store locally
   backup-all              Backup all configured projects
   backup-sync [project]   Copy encrypted backups to off-box remote (never deletes)
+  backup-key show         The backup signing key, its fingerprint and box ID
   restore <project>       Restore from a backup snapshot
   test-restore <project>  Verify latest backup decrypts (no restore run)
   caddy-status            Caddy's sites and each host's certificate (--json)
@@ -136,6 +137,8 @@ Operator only (as root, not in the deploy shell):
                           Take a host-wide publisher trust back
   project-forget <p>      Drop a registry entry whose project directory is gone
   unban <ip>              Lift CrowdSec's ban on one address (as root)
+  backup-key rotate       A new backup signing key, same box ID (as root;
+                          --distrust-old after a deploy compromise)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   bundle <dir>            Build a bundle on this machine (the client's
@@ -150,7 +153,7 @@ Operator only (as root, not in the deploy shell):
 Internal (run by the upgrade shim, a timer or the job runner, not by hand):
 stash, _discover-update, staging-teardown-all, _audit-rotate, _run-job,
 _job-runner, _supply-chain-caddy-seed, _supply-chain-grandfather,
-_caddy-trust-apply, _crowdsec-apply, _kev-prime
+_caddy-trust-apply, _crowdsec-apply, _kev-prime, _backup-key-ensure
 
 Options (run 'help <command>' to see exactly which a command accepts):
   -h, --help              Show a command's usage; never runs the command

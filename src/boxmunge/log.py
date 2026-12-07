@@ -130,6 +130,23 @@ def no_log_file(paths: BoxPaths) -> Iterator[None]:
             logger.addHandler(handler)
 
 
+@contextmanager
+def log_file_only(paths: BoxPaths) -> Iterator[None]:
+    """Log entries reach the log file only while the block runs, not
+    stderr: for a command whose stderr is a contract (the backup signer
+    prints exactly one line per refusal)."""
+    logger = get_logger(paths)
+    streams = [h for h in logger.handlers if isinstance(h, logging.StreamHandler)
+               and not isinstance(h, SharedLogFileHandler)]
+    for handler in streams:
+        logger.removeHandler(handler)
+    try:
+        yield
+    finally:
+        for handler in streams:
+            logger.addHandler(handler)
+
+
 def _log(
     level: int,
     component: str,
