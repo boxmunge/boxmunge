@@ -46,7 +46,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 from boxmunge import backup_sign_entry as signer
-from boxmunge.backup import utc_now
+from boxmunge.backup import (
+    SIDECAR_SUFFIX, SIG_TEMP_PREFIX, SNAPSHOT_SUFFIX, TEMP_SUFFIX, utc_now,
+)
 from boxmunge.backup_signing_key import utc_text
 from boxmunge.fileutil import LockError, project_lock
 from boxmunge.fs_tree import lstat_beneath
@@ -63,9 +65,6 @@ __all__ = ["SIGNING_SINCE", "AdoptionReport", "RecordError", "adopt_at_upgrade",
 # The first release that signs its snapshots when it takes them.
 SIGNING_SINCE = "0.12.4"
 COMPONENT = "backup-adopt"
-SNAPSHOT_SUFFIX = ".tar.gz.age"
-SIDECAR_SUFFIX = ".sig"       # backup.sidecar_path's form: <snapshot>.sig
-SIG_TEMP_PREFIX = ".sig-"     # swept by backup's stale sweep when left behind
 _WHAT = "the pending backup adoption record"
 _BUSY = "busy with another operation"
 _UNSIGNED = "it needs --allow-unsigned to restore"
@@ -316,7 +315,7 @@ def _publish(backups_fd: int, name: str, data: bytes, uid: int, gid: int) -> Non
     """Write `name` beneath `backups_fd` as a new name, replacing nothing:
     a `.sig-<hex>.tmp` temp made O_EXCL, given to the platform owner on its
     descriptor, synced, then linked to `name` (FileExistsError if taken)."""
-    tmp = f"{SIG_TEMP_PREFIX}{secrets.token_hex(6)}.tmp"
+    tmp = f"{SIG_TEMP_PREFIX}{secrets.token_hex(6)}{TEMP_SUFFIX}"   # the stale sweep's form
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                  0o600, dir_fd=backups_fd)
     try:
