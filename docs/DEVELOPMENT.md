@@ -345,7 +345,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `compose_images.py` | `read_dockerfile` |
 | `fileutil.py` | `durable_rename`, `_sync_entry` |
 | `log_rotation.py` | `first_entry_day`, `_archive` |
-| `log_bounds/files.py` | `read_head` |
+| `log_bounds/files.py` | `read_head`, `hold`, `match_owner_mode` |
 | `bundle.py` | `_open_archive` |
 | `stash.py` | `_open_archive`, `_add` |
 | `commands/log_cmd.py` | `parse_log_file` |

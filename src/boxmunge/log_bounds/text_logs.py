@@ -115,14 +115,19 @@ def _plan_log(log: TextLog, horizon: Horizon, out: SourcePlan) -> bool:
                 rename = True
             # Its newest line: when it was last written.
             out.judge(horizon, log.path.parent, name, st, oldest, st.st_mtime,
-                      rotated_from=name if active else None)
+                      rotated_from=name if active else None,
+                      rotated_to=_target(log, horizon) if active else None)
     finally:
         os.close(fd)
     return rename
 
 
+def _target(log: TextLog, horizon: Horizon) -> str:
+    return f"{log.path.name}.{horizon.now.strftime('%Y%m%dT%H%M%SZ')}"
+
+
 def _rename(log: TextLog, horizon: Horizon) -> str:
-    target = f"{log.path.name}.{horizon.now.strftime('%Y%m%dT%H%M%SZ')}"
+    target = _target(log, horizon)
     _in_dir(log, lambda fd: files.rename_away(fd, log.path.name, target, log.path.parent))
     return target
 
@@ -154,6 +159,7 @@ def _plan(source: str, logs: list[TextLog], horizon: Horizon, reopen, how: str) 
     removals, out.actions = out.actions, []
     if due:
         def run() -> None:
+            modes = {log.path: os.stat(log.path, follow_symlinks=False) for log in due}
             renamed = [(log, _rename(log, horizon)) for log in due]
             try:
                 reopen()
@@ -161,6 +167,8 @@ def _plan(source: str, logs: list[TextLog], horizon: Horizon, reopen, how: str) 
                 for log, target in renamed:
                     _rename_back(log, target)
                 raise
+            for log in due:      # fail2ban recreates its log 0600 root: as it was instead
+                files.match_owner_mode(log.path, modes[log.path])
         out.actions.append(Rotate(f"rename {', '.join(str(log.path) for log in due)} "
                                   f"aside; {how}", run))
     out.actions.extend(removals)
@@ -177,7 +185,7 @@ def _merged(base: dict, over: dict) -> dict:
 
 def _yaml_mapping(text: str | None, path: Path) -> dict:
     try:
-        doc = yaml.safe_load(text) if text else {}
+        doc = (yaml.safe_load(text) if text else None) or {}   # empty or comments only
     except yaml.YAMLError as e:
         raise BoundsError(f"{path} is not valid YAML: {e}") from e
     if not isinstance(doc, dict):
@@ -206,7 +214,14 @@ def crowdsec(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
                           f"'stdout'; its logs are not bounded")
     log_dir = layout.at(str(common.get("log_dir") or "/var/log/"))
     logs = [TextLog(log_dir / name, logrus_time) for name in ("crowdsec.log", "crowdsec_api.log")]
-    return _plan(source, logs, horizon, lambda: host.reload("crowdsec"), "reload crowdsec")
+    def reopen() -> None:
+        host.crowdsec_check(layout.crowdsec_config)     # never reload on a broken config
+        host.reload("crowdsec")
+        host.ensure_active("crowdsec")
+    out = _plan(source, logs, horizon, reopen, "reload crowdsec")
+    if out.actions:
+        host.crowdsec_check(layout.crowdsec_config)
+    return out
 
 
 def fail2ban_target(answer: str) -> str:
@@ -231,5 +246,8 @@ def fail2ban(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
     if not target.startswith("/"):
         raise BoundsError(f"fail2ban's log target {target!r} is not a file boxmunge can bound")
     log = TextLog(layout.at(target), fail2ban_time)
-    return _plan(source, [log], horizon, lambda: host.fail2ban("flushlogs"),
+    def reopen() -> None:
+        host.fail2ban("flushlogs")
+        host.ensure_active("fail2ban")
+    return _plan(source, [log], horizon, reopen,
                  "fail2ban-client flushlogs")

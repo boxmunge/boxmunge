@@ -14,6 +14,7 @@ actions, not visitors.
 from __future__ import annotations
 
 import os
+import re
 import stat
 from datetime import datetime, time, timedelta, timezone
 
@@ -23,6 +24,7 @@ from boxmunge.log_rotation import _archives, first_entry_day
 from boxmunge.paths import BoxPaths
 
 SOURCE = "boxmunge.log"
+_LOOKALIKE = re.compile(r"boxmunge\.log\.\d{4}-\d{2}-\d{2}")
 _EARLIEST_ZONE = timezone(timedelta(hours=14))
 
 
@@ -40,6 +42,11 @@ def plan(paths: BoxPaths, horizon: Horizon | None) -> SourcePlan:
     if horizon is None or not paths.logs.is_dir():
         return out
     candidates = [(day, path.name, None) for day, path in _archives(paths.log_file)]
+    valid = {name for _day, name, _r in candidates}
+    for name in sorted(os.listdir(paths.logs)):
+        if _LOOKALIKE.fullmatch(name) and name not in valid:
+            out.notes.append(f"{paths.logs / name} is named like an archive but its date is "
+                             f"not a valid date: ignored; remove it by hand if it is not wanted")
     try:
         active_day = first_entry_day(paths.log_file)
     except FileNotFoundError:

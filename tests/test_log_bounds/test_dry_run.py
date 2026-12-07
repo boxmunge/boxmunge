@@ -221,7 +221,10 @@ def test_purge_needs_a_yes_and_is_audited(paths, layout, host, root, monkeypatch
     records = _audit(paths)
     assert [r["outcome"] for r in records] == ["accepted", "succeeded"]
     assert records[0]["action"] == "retention.purge_now"
-    assert records[0]["principal"].startswith("operator") and records[0]["params"]["files"] > 0
+    assert records[0]["principal"].startswith("operator")
+    assert records[0]["params"]["files_previewed"] > 0
+    done = records[1]["params"]
+    assert done["files_planned"] == done["removed"] + done["already_gone"] > 0
 
 
 def test_purge_without_a_terminal_needs_yes(paths, layout, host, root, monkeypatch,

@@ -12,11 +12,16 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import time
+from pathlib import Path
 
-from boxmunge.log_bounds.base import BoundsError
+from boxmunge.log_bounds.base import BoundsError, InvalidConfig
 
 TIMEOUT_SECONDS = 120
 _SBIN_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+ACTIVE_SETTLE_SECONDS = 3.0
 
 
 class Host:
@@ -42,6 +47,34 @@ class Host:
 
     def signal_main(self, unit: str, signal: str) -> None:
         self.run("systemctl", "kill", "--kill-whom=main", f"--signal={signal}", unit)
+
+    def crowdsec_check(self, config: Path) -> None:
+        """`crowdsec -c <config> -t`: CrowdSec's own test of its configuration
+        (config.yaml.local included). Raises InvalidConfig naming its first
+        error line."""
+        try:
+            self.run("crowdsec", "-c", str(config), "-t")
+        except BoundsError as e:
+            detail = next((line for line in str(e).split(": ", 1)[-1].splitlines()
+                           if line.strip()), str(e))
+            raise InvalidConfig(f"CrowdSec's configuration does not pass `crowdsec -t`: "
+                                f"{detail.strip()}") from e
+
+    def ensure_active(self, unit: str) -> None:
+        """The unit is active now and still a few seconds later (a service
+        that dies on its new configuration is caught). Raises BoundsError."""
+        for attempt in range(2):
+            if attempt:
+                time.sleep(ACTIVE_SETTLE_SECONDS)
+            try:
+                self.run("systemctl", "is-active", "--quiet", unit)
+            except BoundsError as e:
+                raise BoundsError(f"{unit} is not active after boxmunge restarted or "
+                                  f"signalled it; `sudo journalctl -u {unit}` says why") from e
+
+    def restart_checked(self, unit: str) -> None:
+        self.restart(unit)
+        self.ensure_active(unit)
 
     def journal_rotate(self) -> None:
         self.run("journalctl", "--rotate")

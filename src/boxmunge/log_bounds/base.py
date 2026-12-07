@@ -20,6 +20,11 @@ class BoundsError(Exception):
     """One source cannot be bounded as asked; the message says why and what to do."""
 
 
+class InvalidConfig(BoundsError):
+    """A service's configuration does not pass its own check: it is not
+    restarted or reloaded on it."""
+
+
 @dataclass(frozen=True)
 class Layout:
     root: Path = Path("/")

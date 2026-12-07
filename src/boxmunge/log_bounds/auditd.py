@@ -132,7 +132,7 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
     wanted = render(original(current, path), horizon, path)
     if wanted != current:
         out.actions.append(Config(path, wanted, "auditd re-reads it (SIGHUP)",
-                                  lambda: host.signal_main(UNIT, "HUP"),
+                                  lambda: _signal(host, "HUP"),
                                   detail=disk_use(wanted) if horizon else ""))
     if horizon is not None:
         _plan_logs(layout.at(log_file(wanted)), host, horizon, out)
@@ -164,11 +164,11 @@ def _plan_logs(active: Path, host, horizon: Horizon, out: SourcePlan) -> None:
             ident = files.ident_of(st)
 
             def rotate() -> None:
-                host.signal_main(UNIT, "USR1")
+                _signal(host, "USR1")
                 _wait_rotated(active, ident)
             out.actions.append(Rotate(f"{active} (auditd SIGUSR1)", rotate))
             out.judge(horizon, active.parent, active.name, st, oldest, st.st_mtime,
-                      rotated_from=active.name)
+                      rotated_from=active.name, rotated_to=f"{active.name}.1")
         for name in files.entries(fd):
             suffix = name[len(active.name):] if name.startswith(active.name) else ""
             if not _ROTATED.fullmatch(suffix):
@@ -201,3 +201,8 @@ def _identity(path: Path) -> tuple[int, int] | None:
         return files.identity(fd, path.name)
     finally:
         os.close(fd)
+
+
+def _signal(host, signal: str) -> None:
+    host.signal_main(UNIT, signal)
+    host.ensure_active(UNIT)

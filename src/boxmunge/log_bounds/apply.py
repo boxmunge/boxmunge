@@ -37,7 +37,7 @@ from boxmunge.log_bounds import auditd, boxmunge_logs, crowdsec_db, journald, te
 from boxmunge.log_bounds.base import Layout
 from boxmunge.log_bounds.horizon import Horizon
 from boxmunge.log_bounds.host import Host
-from boxmunge.log_bounds.plan import SourcePlan, execute, failure
+from boxmunge.log_bounds.plan import Remove, SourcePlan, execute, failure
 from boxmunge.paths import BoxPaths
 from boxmunge.retention_config import parse_age
 
@@ -70,6 +70,8 @@ class SourceResult:
     plan: SourcePlan
     done: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    removed: int = 0
+    gone: int = 0             # planned, but unlinked by something else first
 
 
 @dataclass
@@ -84,6 +86,18 @@ class Outcome:
     @property
     def problems(self) -> list[str]:
         return [f"{r.plan.source}: {p}" for r in self.sources for p in r.problems]
+
+    @property
+    def planned_removals(self) -> int:
+        return sum(1 for r in self.sources for a in r.plan.actions if isinstance(a, Remove))
+
+    @property
+    def removed(self) -> int:
+        return sum(r.removed for r in self.sources)
+
+    @property
+    def already_gone(self) -> int:
+        return sum(r.gone for r in self.sources)
 
     @property
     def changed(self) -> bool:
@@ -175,9 +189,9 @@ def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
         log_operation(COMPONENT, f"applying {SETTING} {outcome.max_age}", paths)
     outcome.sources = plan_all(paths, layout, host, horizon)
     for result in outcome.sources:
-        done, problems = execute(result.plan, outcome.cutoff, layout)
-        result.done = done
-        result.problems += problems
+        executed = execute(result.plan, outcome.cutoff, layout)
+        result.done, result.removed, result.gone = executed.done, executed.removed, executed.gone
+        result.problems += executed.problems
     try:
         _record(paths, outcome, now)
     except (OSError, root_record.RecordError) as e:

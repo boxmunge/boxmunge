@@ -15,11 +15,10 @@ is as strict as logging.max_age or stricter, nothing is written (a block of
 boxmunge's from a longer-lived setting is removed) and that is noted. Only a
 stricter logging.max_age is written, and the merge keeps max_items.
 
-boxmunge owns one block of the file, between marker lines, and nothing else
-in it: an operator's own keys stay as written. The block is appended, so an
-operator's top-level db_config would collide with it (a YAML key given
-twice): that is refused, naming what to do, as is a file that is not YAML.
-Unset, the block is removed, and so is a file left with nothing else.
+In config.yaml.local, which Debian's package writes itself (`db_config:` /
+`use_wal: true`), boxmunge owns one marked block and nothing else
+(crowdsec_local: inserted under an existing db_config, or appended). Unset,
+the block is removed, and so is a file left with nothing else.
 CrowdSec is restarted only when the file changes (a reload is not relied on
 to restart the scheduler).
 """
@@ -29,85 +28,23 @@ import re
 
 import yaml
 
-from boxmunge.log_bounds import files
+from boxmunge.log_bounds import crowdsec_local, files
 from boxmunge.log_bounds.base import BoundsError, Layout
 from boxmunge.log_bounds.plan import Config, SourcePlan
 from boxmunge.log_bounds.horizon import Horizon
 
 SOURCE = "crowdsec database"
 UNIT = "crowdsec"
-BEGIN = "# >>> boxmunge retention (logging.max_age; managed by retention-apply, do not edit)"
-END = "# <<< boxmunge retention"
 
 
-def block(horizon: Horizon) -> str:
-    return (f"{BEGIN}\n"
-            f"db_config:\n"
-            f"  flush:\n"
-            f"    max_age: {horizon.days * 24}h\n"
-            f"{END}\n")
-
-
-def split(text: str, path) -> str:
-    """The file without boxmunge's block. Raises BoundsError for markers
-    that are not one BEGIN line followed by one END line."""
-    lines = text.splitlines(keepends=True)
-    begins = [i for i, line in enumerate(lines) if line.rstrip("\n") == BEGIN]
-    ends = [i for i, line in enumerate(lines) if line.rstrip("\n") == END]
-    if not begins and not ends:
-        return text
-    if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
-        raise BoundsError(f"{path} has boxmunge's retention markers out of order or "
-                          f"repeated; remove the lines from '{BEGIN}' to '{END}' and run "
-                          f"`sudo boxmunge-server retention-apply`")
-    return "".join(lines[:begins[0]] + lines[ends[0] + 1:])
-
-
-def _operators_keys(rest: str, path) -> None:
-    try:
-        doc = yaml.safe_load(rest) if rest.strip() else None
-    except yaml.YAMLError as e:
-        raise BoundsError(f"{path} is not valid YAML ({e}); boxmunge will not edit it") from e
-    if doc is None:
-        return
-    if not isinstance(doc, dict):
-        raise BoundsError(f"{path} is not a YAML mapping; boxmunge will not edit it")
-    db = doc.get("db_config")
-    if isinstance(db, dict) and "flush" in db:
-        raise BoundsError(f"{path} sets its own db_config.flush, which boxmunge did not write, "
-                          f"without a max_age as strict as logging.max_age; it is left as it "
-                          f"is and logging.max_age does not bound CrowdSec's database. Set its "
-                          f"max_age yourself, or remove that flush setting to let boxmunge "
-                          f"manage it")
-    if db is not None:
-        raise BoundsError(f"{path} has its own db_config block, which boxmunge's would repeat; "
-                          f"move those settings into config.yaml, then run "
-                          f"`sudo boxmunge-server retention-apply`")
-
-
-def _operators_flush_age(rest: str, path) -> str | None:
-    """The operator's own db_config.flush.max_age in config.yaml.local, if any
-    (a broken file is _operators_keys' to report)."""
-    try:
-        doc = yaml.safe_load(rest) if rest.strip() else None
-    except yaml.YAMLError:
-        return None
-    db = doc.get("db_config") if isinstance(doc, dict) else None
-    flush = db.get("flush") if isinstance(db, dict) else None
-    age = flush.get("max_age") if isinstance(flush, dict) else None
-    return None if age is None else str(age)
-
-
-def desired(current: str | None, horizon: Horizon | None, path) -> str | None:
-    rest = split(current or "", path)
-    if horizon is None:
+def desired(current: str | None, hours: int | None, path) -> str | None:
+    """The file with boxmunge's flush at `hours` (None: without it)."""
+    rest = crowdsec_local.split(current or "", path)
+    if hours is None:
         if current is None or rest == current:
             return current       # nothing of boxmunge's in it
         return rest if rest.strip() else None
-    _operators_keys(rest, path)
-    if rest and not rest.endswith("\n"):
-        rest += "\n"
-    return rest + block(horizon)
+    return crowdsec_local.with_flush(rest, hours, path)
 
 
 _DAYS = re.compile(r"(\d+)d")
@@ -160,14 +97,23 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
                              f"stricter: left as it is")
             wanted_horizon = None
     if wanted_horizon is not None:
-        own = _operators_flush_age(split(current or "", path), path)
+        own = crowdsec_local.operators_flush_age(
+            crowdsec_local.load(crowdsec_local.split(current or "", path), path))
         if own is not None and duration_seconds(own) <= horizon.days * 86400:
             out.notes.append(f"{path} sets its own flush max_age {own}, as strict as "
                              f"{horizon.label()} or stricter: left as it is")
             wanted_horizon = None
-    wanted = desired(current, wanted_horizon, path)
+    wanted = desired(current, None if wanted_horizon is None else wanted_horizon.days * 24,
+                     path)
     if wanted is not None and current is None and not path.parent.is_dir():
         raise BoundsError(f"{path.parent} does not exist")
     if wanted != current:
-        out.actions.append(Config(path, wanted, f"restart {UNIT}", lambda: host.restart(UNIT)))
+        # Checked as it stands first: invalid for a reason not boxmunge's, it is
+        # left alone (a restart on it would crash CrowdSec).
+        host.crowdsec_check(layout.crowdsec_config)
+
+        def restart() -> None:      # on boxmunge's change: checked again first
+            host.crowdsec_check(layout.crowdsec_config)
+            host.restart_checked(UNIT)
+        out.actions.append(Config(path, wanted, f"restart {UNIT}", restart))
     return out

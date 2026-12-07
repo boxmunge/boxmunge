@@ -18,7 +18,7 @@ from pathlib import Path
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import open_regular_nofollow, read_text_nofollow_or_none, unlink_nofollow
 from boxmunge.fs_walk import open_dir_path
-from boxmunge.log_bounds.base import BoundsError, Layout
+from boxmunge.log_bounds.base import BoundsError, InvalidConfig, Layout
 
 FIRST_LINE_LIMIT = 64 * 1024
 
@@ -70,6 +70,10 @@ def sync_then(path: Path, text: str | None, layout: Layout, then, **kwargs) -> b
         return False
     try:
         then()
+    except InvalidConfig as e:
+        sync_config(path, before, layout, **kwargs)     # never restarted on it
+        raise InvalidConfig(f"{e}; {path} was put back as it was, and nothing was "
+                            f"restarted") from e
     except BoundsError as e:
         sync_config(path, before, layout, **kwargs)
         try:
@@ -93,6 +97,21 @@ def _parent(path: Path, make: bool) -> None:
         os.mkdir(path.parent.name, 0o755, dir_fd=fd)
     except OSError as e:
         raise BoundsError(f"cannot make {path.parent}: {e}") from e
+    finally:
+        os.close(fd)
+
+
+def remove_dir_if_empty(path: Path) -> None:
+    """rmdir, beneath a descriptor of its parent; a directory that is not
+    empty (or gone) is left as it is."""
+    fd = open_dir(path.parent)
+    if fd is None:
+        return
+    try:
+        os.rmdir(path.name, dir_fd=fd)
+    except OSError as e:
+        if e.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+            raise BoundsError(f"cannot remove {path}: {e}") from e
     finally:
         os.close(fd)
 
@@ -128,6 +147,53 @@ def find_ident(dir_fd: int, ident: tuple[int, int], *, prefer: str) -> str | Non
     if identity(dir_fd, prefer) == ident:
         return prefer
     return next((n for n in entries(dir_fd) if identity(dir_fd, n) == ident), None)
+
+
+def hold(where: Path, name: str, ident: tuple[int, int]) -> int | None:
+    """A read-only descriptor of the file `ident` at `name`, or None when the
+    name no longer holds it."""
+    fd = open_dir(where)
+    if fd is None:
+        return None
+    try:
+        try:
+            held = open_regular_nofollow(Path(name), os.O_RDONLY, dir_fd=fd)
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            raise BoundsError(f"cannot open {where / name}: {e}") from e
+        if ident_of(os.fstat(held)) != ident:
+            os.close(held)
+            return None
+        return held
+    finally:
+        os.close(fd)
+
+
+def match_owner_mode(path: Path, like: os.stat_result) -> None:
+    """Give the file at `path` (if any) the owner and mode `like` had."""
+    fd = open_dir(path.parent)
+    if fd is None:
+        return
+    try:
+        try:
+            f = open_regular_nofollow(Path(path.name), os.O_RDONLY, dir_fd=fd)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            raise BoundsError(f"cannot open {path} to restore its mode: {e}") from e
+        try:
+            st = os.fstat(f)
+            if (st.st_uid, st.st_gid) != (like.st_uid, like.st_gid):
+                os.fchown(f, like.st_uid, like.st_gid)
+            if stat.S_IMODE(st.st_mode) != stat.S_IMODE(like.st_mode):
+                os.fchmod(f, stat.S_IMODE(like.st_mode))
+        except OSError as e:
+            raise BoundsError(f"cannot give {path} back its owner and mode: {e}") from e
+        finally:
+            os.close(f)
+    finally:
+        os.close(fd)
 
 
 def read_head(dir_fd: int, name: str, where: Path, size: int) -> tuple[bytes, os.stat_result]:

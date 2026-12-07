@@ -43,10 +43,15 @@ _DROPIN_DIRS = ("/etc/systemd/journald.conf.d", "/run/systemd/journald.conf.d",
 _ACTIVE = re.compile(r"[^@]+\.journal")
 
 
-def render(horizon: Horizon | None) -> str | None:
+# In the drop-in when boxmunge made journald.conf.d/ for it: removing the
+# drop-in then removes the directory too, if nothing else is in it.
+MADE_DIR = "# boxmunge made this directory for this file; it goes with it when empty.\n"
+
+
+def render(horizon: Horizon | None, made_dir: bool = False) -> str | None:
     if horizon is None:
         return None
-    return (f"{MARK}\n"
+    return (f"{MARK}\n" + (MADE_DIR if made_dir else "") +
             f"# Age bounds; journald's size caps are unchanged. The daily run removes\n"
             f"# archived files whose last entry is past max_age minus one day.\n"
             f"[Journal]\n"
@@ -65,9 +70,12 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
                           f"else's; boxmunge will not replace or remove it. Move it aside "
                           f"(its settings into another drop-in), then run "
                           f"`sudo boxmunge-server retention-apply`")
-    if current != render(horizon):
-        out.actions.append(Config(path, render(horizon), f"restart {UNIT}",
-                                  lambda: host.restart(UNIT), make_parent=True))
+    made_dir = (MADE_DIR in current) if current is not None else not path.parent.is_dir()
+    wanted = render(horizon, made_dir)
+    if current != wanted:
+        out.actions.append(Config(path, wanted, f"restart {UNIT}",
+                                  lambda: host.restart_checked(UNIT), make_parent=True,
+                                  remove_parent=wanted is None and made_dir))
     if horizon is None:
         return out
     _conflicts(layout, out)
@@ -180,7 +188,8 @@ def _plan_vacuum(dirs: list[tuple[int, Path]], host, horizon: Horizon, out: Sour
                     if h.entries and h.head < horizon.rotate_before:
                         rotate = True
                         out.judge(horizon, where, name, h.st, h.head, max(h.tail, h.head),
-                                  rotated_from=name)
+                                  rotated_from=name,
+                                  rotated_to=f"{name[:-8]}@…-{h.head_us:016x}.journal")
                     continue
                 h = _closed(fd, name, where)
                 if h is not None and h.entries:

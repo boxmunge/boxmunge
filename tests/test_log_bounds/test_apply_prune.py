@@ -73,7 +73,8 @@ def test_a_spanning_journal_and_audit_log_are_kept_until_they_age_out(
     assert "journal rotate" in host.calls and "signal USR1 auditd.service" in host.calls
     archived = [p for p in j.iterdir() if "@" in p.name]
     assert len(archived) == 1 and (audit / "audit.log.1").exists()
-    assert sorted(_kept(first)) == ["audit.log", "system.journal"]
+    # Named as the files kept after this run's rotation.
+    assert sorted(_kept(first)) == ["audit.log.1", f"system@…-{_us(120):016x}.journal"]
     for p in (audit / "audit.log.1",):        # the run's rotation: last written now
         when = NOW.timestamp()
         os.utime(p, (when, when))

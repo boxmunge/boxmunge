@@ -15,15 +15,16 @@ import sys
 from boxmunge.commands.confirm import confirm
 from boxmunge.fs_walk import running_as_root
 from boxmunge.log_bounds.apply import SETTING, Outcome, run
-from boxmunge.log_bounds.plan import Remove, describe, describe_kept
+from boxmunge.log_bounds.plan import describe, describe_kept
 from boxmunge.paths import BoxPaths
 
 COMMAND = "retention-apply"
 AUDIT_ACTION = "retention.purge_now"
 
 
-def _head(outcome: Outcome, acted: bool) -> str:
-    mode = "dry run, nothing changed: " if outcome.dry_run else ""
+def _head(outcome: Outcome, acted: bool, preview: bool = False) -> str:
+    mode = ("this will delete, if you go on: " if preview else
+            "dry run, nothing changed: " if outcome.dry_run else "")
     if outcome.max_age is None:
         return (f"{mode}{SETTING} is unset: reverting boxmunge's earlier bounds" if acted
                 else f"{mode}{SETTING} is unset")
@@ -35,7 +36,7 @@ def _head(outcome: Outcome, acted: bool) -> str:
            f"{days} day(s) go"
 
 
-def print_outcome(outcome: Outcome, indent: str = "") -> None:
+def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False) -> None:
     """What a dry run would do, or what a run did, per source, and the files
     kept past the limit."""
     if outcome.refused is not None:
@@ -50,7 +51,7 @@ def print_outcome(outcome: Outcome, indent: str = "") -> None:
             for note in result.plan.notes:
                 print(f"{indent}  {result.plan.source}: {note}")
         return
-    print(f"{indent}{_head(outcome, acted)}")
+    print(f"{indent}{_head(outcome, acted, preview)}")
     for result in outcome.sources:
         lines = ([describe(a, outcome.cutoff, done=False) for a in result.plan.actions]
                  if outcome.dry_run else result.done)
@@ -59,6 +60,8 @@ def print_outcome(outcome: Outcome, indent: str = "") -> None:
         print(f"{indent}  {result.plan.source}:")
         for line in lines:
             print(f"{indent}    {'would ' if outcome.dry_run else ''}{line}")
+        if not outcome.dry_run and result.gone:
+            print(f"{indent}    ({result.removed} removed, {result.gone} already gone)")
         for kept_file in result.plan.kept:
             print(f"{indent}    {describe_kept(kept_file)}")
         for note in result.plan.notes:
@@ -72,10 +75,10 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
     from boxmunge.api.audit import AuditError, AuditLog, audit_record
     from boxmunge.api.principal import SUPERVISOR_VIA, Principal
     preview = run(paths, dry_run=True, purge=True)
-    print_outcome(preview)
+    print_outcome(preview, preview=True)
     if preview.refused is not None:
         return 1
-    files = sum(1 for r in preview.sources for a in r.plan.actions if isinstance(a, Remove))
+    files = preview.planned_removals
     if not files:
         print("Nothing to purge: no file holds a line past the limit. (Any other change "
               "listed is the daily run's: sudo boxmunge-server retention-apply.)")
@@ -86,8 +89,11 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
         return 1
     audit = AuditLog(paths.audit_log, create=False)
     who = Principal.operator(SUPERVISOR_VIA).id
+    # The run plans again: files can cross the limit, or journald archive or
+    # remove some, between the preview and the run. The accepted record holds
+    # the preview's count, the outcome what the run planned and did.
     params = {"max_age": preview.max_age, "sudo_user": os.environ.get("SUDO_USER"),
-              "files": files}
+              "files_previewed": files}
     try:
         audit.append(audit_record(who, AUDIT_ACTION, "accepted", params=params))
     except AuditError as e:
@@ -109,8 +115,10 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
     print()
     print_outcome(outcome)
     try:
+        done = {**params, "files_planned": outcome.planned_removals,
+                "removed": outcome.removed, "already_gone": outcome.already_gone}
         audit.append(audit_record(who, AUDIT_ACTION, "succeeded" if outcome.ok else "failed",
-                                  params=params, message="; ".join(outcome.problems) or None))
+                                  params=done, message="; ".join(outcome.problems) or None))
     except AuditError as e:
         print(f"ERROR: the purge ran, but its outcome was not recorded in the audit log: {e}",
               file=sys.stderr)

@@ -100,8 +100,29 @@ class FakeHost:
     missing: set[str] = field(default_factory=set)   # commands not installed
     lapi: bool = True     # CrowdSec's API server on: it makes crowdsec_api.log
 
+    invalid_crowdsec: str | None = None              # crowdsec -t's first error line
+    inactive: set[str] = field(default_factory=set)  # units not active after a restart
+    checks: list[str] = field(default_factory=list)  # validations and is-active checks
+
     def installed(self, command: str) -> bool:
         return command not in self.missing
+
+    def crowdsec_check(self, config) -> None:
+        self.checks.append("crowdsec -t")
+        if self.invalid_crowdsec is not None:
+            from boxmunge.log_bounds.base import InvalidConfig
+            raise InvalidConfig(f"CrowdSec's configuration does not pass `crowdsec -t`: "
+                                f"{self.invalid_crowdsec}")
+
+    def ensure_active(self, unit: str) -> None:
+        self.checks.append(f"active {unit}")
+        if unit in self.inactive:
+            from boxmunge.log_bounds.base import BoundsError
+            raise BoundsError(f"{unit} is not active after boxmunge restarted or signalled it")
+
+    def restart_checked(self, unit: str) -> None:
+        self.restart(unit)
+        self.ensure_active(unit)
 
     def _call(self, what: str) -> None:
         self.calls.append(what)

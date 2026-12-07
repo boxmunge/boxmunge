@@ -33,6 +33,7 @@ def _run(paths, layout, host, age):
 
 def _dropin(days: int) -> str:
     return (f"{MARK}\n"
+            "# boxmunge made this directory for this file; it goes with it when empty.\n"
             "# Age bounds; journald's size caps are unchanged. The daily run removes\n"
             "# archived files whose last entry is past max_age minus one day.\n"
             f"[Journal]\nMaxRetentionSec={days}day\nMaxFileSec=1day\n")
@@ -145,7 +146,8 @@ def test_a_changed_age_rewrites_and_restarts_once(paths, layout, host, root) -> 
 
 @pytest.mark.parametrize(("local", "says"), [
     ("db_config:\n  flush:\n    max_items: 5000\n", "sets its own db_config.flush"),
-    ("db_config:\n  use_wal: true\n", "has its own db_config block"),
+    ("db_config: {use_wal: true}\n", "not a block mapping"),
+    ("db_config:\n  flush:\n    max_items: 1\n  flush:\n    max_items: 2\n", "given twice"),
     ("api: [unclosed\n", "is not valid YAML"),
     ("- a list\n", "is not a YAML mapping"),
 ])

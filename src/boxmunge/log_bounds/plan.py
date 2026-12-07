@@ -31,6 +31,7 @@ class Config:
     then: Callable[[], None]
     make_parent: bool = False
     detail: str = ""                   # e.g. auditd's disk use at most
+    remove_parent: bool = False        # boxmunge made the directory: remove it when empty
 
 
 @dataclass(frozen=True)
@@ -59,7 +60,7 @@ class Kept:
     """A file holding records older than the limit, kept because younger
     ones share it (no purge): removable on `removable`, or now with --purge-now."""
     where: Path
-    name: str
+    name: str                          # the file kept (after this run's rotation)
     first: float
     last: float
     removable: float
@@ -74,19 +75,22 @@ class SourcePlan:
     kept: list[Kept] = field(default_factory=list)
 
     def judge(self, horizon, where: Path, name: str, st: os.stat_result, first: float,
-              last: float, rotated_from: str | None = None) -> None:
+              last: float, rotated_from: str | None = None,
+              rotated_to: str | None = None) -> None:
         """Add the closed (or about to be rotated) file's fate: removed,
         kept past the limit, or nothing to say. A file this run rotates is
-        written until now, and is removed by this run only when purging."""
+        written until now, and is removed by this run only when purging;
+        kept, it is named as it will be after the rotation (`rotated_to`)."""
         if first >= horizon.cutoff:
             return
         if rotated_from is not None:
             last = max(last, horizon.now.timestamp())
-        if horizon.goes(first, last):
-            self.actions.append(Remove(where, name, files.ident_of(st), first,
-                                       max(last, first), st.st_size, rotated_from))
-        else:
-            self.kept.append(Kept(where, name, first, last, horizon.removable_on(last)))
+        if not horizon.goes(first, last):
+            self.kept.append(Kept(where, rotated_to or name, first, last,
+                                  horizon.removable_on(last)))
+            return
+        self.actions.append(Remove(where, name, files.ident_of(st), first, max(last, first),
+                                   st.st_size, rotated_from))
 
 
 def _day(when: float) -> str:
@@ -115,26 +119,58 @@ def describe_kept(kept: Kept) -> str:
             f"or now with --purge-now")
 
 
-def execute(plan: SourcePlan, cutoff: float | None, layout: Layout) -> tuple[list[str], list[str]]:
+@dataclass
+class Executed:
+    done: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    removed: int = 0
+    gone: int = 0              # planned for removal, unlinked by something else first
+
+
+def execute(plan: SourcePlan, cutoff: float | None, layout: Layout) -> Executed:
     """Run the plan's actions in order; stop the source at its first failure.
-    Returns (what was done, the failure if any)."""
-    done: list[str] = []
-    problems: list[str] = []
+    Every planned removal is accounted for: removed, or already gone.
+
+    Each file to remove is held open from the start: its inode number then
+    cannot be reused by a file created meanwhile (Linux reuses one at once,
+    and a restart here can have journald delete and create files), so the
+    file removed is the very one planned, and one unlinked by something else
+    shows as such (no links left)."""
+    out = Executed()
+    held = {id(a): files.hold(a.where, a.name, a.ident)
+            for a in plan.actions if isinstance(a, Remove)}
+    try:
+        _run_actions(plan, cutoff, layout, held, out)
+    finally:
+        for fd in held.values():
+            if fd is not None:
+                os.close(fd)
+    return out
+
+
+def _run_actions(plan: SourcePlan, cutoff: float | None, layout: Layout,
+                 held: dict[int, int | None], out: Executed) -> None:
     for action in plan.actions:
         try:
             if isinstance(action, Config):
                 if not files.sync_then(action.path, action.text, layout, action.then,
                                        make_parent=action.make_parent):
                     continue     # someone made the change meanwhile: nothing to restart
+                if action.remove_parent:
+                    files.remove_dir_if_empty(action.path.parent)
             elif isinstance(action, Rotate):
                 action.run()
-            elif not _remove(action):
+            elif not _remove(action, held[id(action)]):
+                out.gone += 1
+                out.done.append(f"already gone: {action.where / action.name} (removed by "
+                                f"journald or another process before this run reached it)")
                 continue
+            else:
+                out.removed += 1
         except Exception as e:   # one source's failure never stops the others
-            problems.append(failure(e))
+            out.problems.append(failure(e))
             break
-        done.append(describe(action, cutoff, done=True))
-    return done, problems
+        out.done.append(describe(action, cutoff, done=True))
 
 
 def failure(e: Exception) -> str:
@@ -142,14 +178,17 @@ def failure(e: Exception) -> str:
     return str(e) if isinstance(e, BoundsError) else f"unexpected {type(e).__name__}: {e}"
 
 
-def _remove(action: Remove) -> bool:
+def _remove(action: Remove, held: int | None) -> bool:
+    """True when removed; False when something else unlinked it first."""
+    if held is None or os.fstat(held).st_nlink == 0:
+        return False
     fd = files.open_dir(action.where)
     if fd is None:
         raise BoundsError(f"{action.where} vanished before {action.name} was removed")
     try:
         name = files.find_ident(fd, action.ident, prefer=action.name)
         if name is None:
-            return False         # gone already
+            return False         # moved out of the directory or unlinked just now
         if action.rotated_from is not None and name == action.rotated_from:
             raise BoundsError(f"{action.where / name} was not rotated as planned; left in place")
         return files.remove_same(fd, name, action.ident, action.where)
