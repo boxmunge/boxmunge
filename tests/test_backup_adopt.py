@@ -499,7 +499,9 @@ def test_the_pending_record_holds_only_snapshot_names_and_is_capped(box, monkeyp
     record = read_json(box, box.adopt_pending, "x")
     assert list(record[P]["files"]) == [newest.name]
     text = _text(lines)
-    assert f"evil-{P}.tar.gz.age" in text and "past the 1 the pending record holds" in text
+    assert f"evil-{P}.tar.gz.age" in text
+    assert "1 snapshot(s) of 1 project(s) (myapp 1) were not queued" in text
+    assert record[P]["dropped"] == 1 and backup_adopt.dropped(box) == {P: 1}
 
 
 def test_a_lock_that_cannot_be_taken_defers_the_project(box, monkeypatch) -> None:

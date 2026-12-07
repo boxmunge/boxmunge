@@ -1899,8 +1899,10 @@ warning, a file that is a link or has another hard link, is not the platform own
 file needs `--allow-unsigned` to restore. A project whose lock was held, whose signing failed for
 a reason other than its files, or that the upgrade's time budget (two minutes) did not reach is
 recorded in root's `upgrade-root/adopt-pending.json`, and root's `check-all` (every five
-minutes) signs those snapshots, and only those, under the same checks. The `backup-signing` health
-check names what is still waiting. Nothing here fails or rolls back the upgrade.
+minutes) signs those snapshots, and only those, under the same checks. The record holds at most
+5000, shared among projects so that each keeps its newest; any that had no room stay unsigned and
+are named in the upgrade output. The `backup-signing` health check names what is still waiting,
+and what had no room until the retry is done. Nothing here fails or rolls back the upgrade.
 
 #### Health check: `backup-signing`
 
@@ -1916,6 +1918,7 @@ and what to do:
 | `the backup signer cannot sign (...)`, with a cause: the signing key or `config/backup-signing.pub` missing, unreadable, with the wrong mode or not matching; `bin/boxmunge-backup-sign` missing or failing | The message names the fix. For a lost or damaged key or record: `sudo boxmunge-server backup-key rotate` (same box ID), then `backup-all`. If the wrapper is missing, an upgrade or the release's `install.sh` as root writes it |
 | `<sudoers file> has no entry for the backup signer` | deploy's backups cannot be signed. `sudo /opt/boxmunge/bin/boxmunge-upgrade install-sudoers` rewrites the rule. `platform-files` reports the rule's other faults |
 | `N snapshot(s) of M project(s) (...) still wait to be signed after the upgrade` | Root's `check-all` retries them; if one is never adopted (a file that cannot be hashed in time, or that changed) it needs `--allow-unsigned` to restore. A damaged `upgrade-root/adopt-pending.json` is named: repair or remove the file |
+| `N snapshot(s) of M project(s) (...) were not queued for adoption because the pending list holds at most 5000` | The upgrade queued the newest of each project; these older ones stay unsigned and need `restore <project> <snapshot> --allow-unsigned`. Take a new backup of each project named; they age out with retention. The line goes once the retry is done |
 | `<project>: its newest snapshot <name> has no signature file` | `backup <project>` makes a signed snapshot. A snapshot with no signature file in `backups/` was put there by hand, copied without its `.sig` file, or predates signing and was not adopted |
 | (information, not a warning) `N older snapshot(s) have no signature file` | Those need `--allow-unsigned` to restore. Take a new backup; they age out with retention |
 
@@ -2088,8 +2091,9 @@ under `backup_signing.trusted` in `boxmunge.yml` (see "The backup signing key").
 
 | Cause | What to do |
 |---|---|
-| No signature file (taken on another box, or a copy fetched back from off-site from before backups were signed) | If you know where it came from: `restore myapp <snapshot> --allow-unsigned` |
-| Signed by a key this box does not trust (another box's, or one distrusted at a rotation) | Compare the fingerprint in the message with `backup-key show` on the box that made it, then `restore myapp <snapshot> --trust-key bmsig-ed25519:...`. To trust it for good, root adds it to `backup_signing.trusted` |
+| No signature file (taken on another box, a copy fetched back from off-site from before backups were signed, or taken before this box signed backups and not adopted) | If you know where it came from: `restore myapp <snapshot> --allow-unsigned` |
+| Signed by a key this box does not trust (another box's) | Compare the fingerprint in the message with `backup-key show` on the box that made it, then `restore myapp <snapshot> --trust-key bmsig-ed25519:...`. To trust it for good, root adds it to `backup_signing.trusted` |
+| Signed by this box's retired key, which it no longer trusts (retired with `--distrust-old`) | Prefer a snapshot signed since the rotation. If you are sure this one predates the reason for distrusting the key, the message gives the exact `--trust-key` run for it |
 | Contents or size differ from what was signed (altered or truncated, even after the check) | No flag overrides this. Use another snapshot, or fetch an intact copy of both files |
 | Signed for another project, under another file name, or for another box ID with this box's key | No flag overrides this: a snapshot put in another's place |
 | Signature file broken, truncated, over 4 KiB, a link, of a newer format version, or with signed times that are not real dates | No flag overrides this. A newer format needs this box upgraded first |
@@ -4195,15 +4199,23 @@ How an upgrade is applied and undone:
    the upgrade are left out first (one line says how many); then the newest snapshots go
    first, at most 500 per project (one line names the rest). The timers wait for this step,
    so it starts no file once less than 70 seconds of its two minutes are left (the time two
-   ssh-keygen runs may take) and stops a hash when only their minute is left. In the worst case
+   ssh-keygen runs may take): files are started only in its first 50 seconds (then it
+   says `the time left for adoption (50 of the upgrade's 120 s, after 70 s kept for signing
+   the last file) ran out`), and stops a hash when only their minute is left. In the worst case
    it ends a few seconds past two minutes, plus the time to list the `backups/` of the
    projects it did not reach. A project it did not reach, one busy with another operation, or
    one whose signing fails for a reason that is not the file's (the key, `boxmunge.yml`) is
    listed as `Deferred`: its snapshots are recorded with their inode, size and ctime in
-   root's `upgrade-root/adopt-pending.json` (5000 at most, filled project by project in
-   alphabetical order), and root's `check-all` (the 5-minute health timer) carries on,
-   starting files for a minute per run, each hash allowed at most 15 minutes past that. A
+   root's `upgrade-root/adopt-pending.json`, and root's `check-all` (the 5-minute health
+   timer) carries on, starting files for a minute per run, each hash allowed at most 15 minutes past that. A
    file whose hash runs past its limit three times is reported as not adoptable and dropped.
+   The record holds 5000 snapshots at most, shared fairly: each project keeps its newest,
+   and a project with fewer than an equal share keeps all of them, its unused places going
+   to the others. When more wait than that, one line says so (`WARNING: Not queued: N
+   snapshot(s) of M project(s) (<project> <count>, ...) were not queued for adoption because
+   the pending list holds at most 5000; the newest of each project are queued`); those stay
+   unsigned and need `--allow-unsigned` to restore, and the `backup-signing` health check
+   names them until the retry is done.
    It signs a recorded file only if the file it opens still has that inode, size and ctime,
    and neither moves while it is hashed (ctime has the kernel's granularity: see
    TRUST_MODEL.md). Each adoption is logged with the start of its sha256 (`log --component

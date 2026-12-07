@@ -88,6 +88,19 @@ def test_pending_adoption_warns_with_the_count(box):
     assert "--allow-unsigned" in check.detail
 
 
+def test_snapshots_the_pending_list_had_no_room_for_are_named(box):
+    write_json(box, box.adopt_pending, {
+        "p": {"why": "busy", "at": "2026-01-01T00:00:00Z", "files": {"a": [1, 2, 3, 4]},
+              "dropped": 7},
+        "q": {"why": "busy", "at": "2026-01-01T00:00:00Z", "files": {}, "dropped": 2}}, "test")
+    check = run(box)
+    assert check.status == "warn"
+    assert "1 snapshot(s) of 1 project(s) (p) still wait" in check.detail
+    assert ("9 snapshot(s) of 2 project(s) (p 7, q 2) were not queued for adoption because "
+            "the pending list holds at most 5000") in check.detail
+    assert "--allow-unsigned" in check.detail
+
+
 def test_a_damaged_adoption_record_warns(box):
     write_json(box, box.adopt_pending, {"p": 3}, "test")
     assert run(box).status == "warn"

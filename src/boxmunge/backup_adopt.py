@@ -38,7 +38,11 @@ newest first (the likeliest restore and rollback targets):
     runs) did not reach, has its candidates recorded by identity
     (backup_sign_entry.identity: device, inode, size, ctime) in root's
     upgrade-root/adopt-pending.json, at most MAX_PER_PROJECT newest each
-    and MAX_PENDING in all. Root's check-all retries exactly those
+    and MAX_PENDING in all, shared fairly (_shares): each project keeps its
+    newest, and one with few snapshots keeps them all. The rest are not
+    queued (counted as `dropped` in the project's entry, which the
+    backup-signing health check names until the retry is done), and need
+    --allow-unsigned to restore. Root's check-all retries exactly those
     (retry_pending, starting files for at most RETRY_BUDGET per run, each
     hash at most RETRY_FILE_EXTRA past it; a file that times out MAX_TRIES
     times is dropped as not adoptable); the signer compares the descriptor
@@ -101,8 +105,9 @@ MAX_PER_PROJECT = 500
 MAX_PENDING = 5000
 _WHAT = "the pending backup adoption record"
 _BUSY = "busy with another operation"
-_OUT_OF_TIME = (f"the upgrade's {APPLY_BUDGET} s for adoption ran out; adoption continues in "
-                f"the background (root's check-all)")
+_OUT_OF_TIME = (f"the time left for adoption ({APPLY_BUDGET - SIGN_RESERVE} of the upgrade's "
+                f"{APPLY_BUDGET} s, after {SIGN_RESERVE} s kept for signing the last file) ran "
+                f"out; adoption continues in the background (root's check-all)")
 _RUN_OUT = "this run's time for adoption ran out"
 _UNSIGNED = "it needs --allow-unsigned to restore"
 
@@ -112,6 +117,7 @@ class AdoptionReport:
     adopted: list[tuple[str, str, str]] = field(default_factory=list)  # project, name, sha256[:12]
     skipped: list[tuple[str, str, str]] = field(default_factory=list)  # project, name, why
     deferred: dict[str, str] = field(default_factory=dict)             # project -> why
+    dropped: dict[str, int] = field(default_factory=dict)  # project -> not queued (MAX_PENDING)
     already: int = 0   # snapshots that had a signature file
 
     def lines(self) -> list[tuple[str, bool]]:
@@ -129,7 +135,19 @@ class AdoptionReport:
         for project, why in sorted(self.deferred.items()):
             out.append((f"Deferred: {project}: {why}. Its snapshots are recorded; root's "
                         f"check-all signs them once it can.", True))
+        if self.dropped:
+            out.append((f"Not queued: {not_queued(self.dropped)}", True))
         return out
+
+
+def not_queued(dropped: dict[str, int]) -> str:
+    """What the upgrade output and the health check say of the snapshots
+    the pending list had no room for."""
+    return (f"{sum(dropped.values())} snapshot(s) of {len(dropped)} project(s) "
+            f"({', '.join(f'{p} {n}' for p, n in sorted(dropped.items()))}) were not queued "
+            f"for adoption because the pending list holds at most {MAX_PENDING}; the newest "
+            f"of each project are queued. The rest stay unsigned: restoring one needs "
+            f"`restore <project> <snapshot> --allow-unsigned` (a new backup is signed)")
 
 
 def predates_signing(version: str) -> bool:
@@ -169,7 +187,13 @@ def adopt_at_upgrade(paths: BoxPaths, replaced: str) -> list[tuple[str, bool]]:
 def pending(paths: BoxPaths) -> dict[str, int]:
     """{project: snapshots still to adopt} from root's record. Raises
     RecordError, or PermissionError run as deploy."""
-    return {p: len(e["files"]) for p, e in sorted(_entries(paths).items())}
+    return {p: len(e["files"]) for p, e in sorted(_entries(paths).items()) if e["files"]}
+
+
+def dropped(paths: BoxPaths) -> dict[str, int]:
+    """{project: snapshots the upgrade did not queue (MAX_PENDING)}, while
+    the record lasts. Raises RecordError, or PermissionError run as deploy."""
+    return {p: e["dropped"] for p, e in sorted(_entries(paths).items()) if e.get("dropped")}
 
 
 def retry_pending(paths: BoxPaths) -> AdoptionReport | None:
@@ -200,16 +224,19 @@ def _entries(paths: BoxPaths) -> dict[str, dict[str, Any]]:
             files = entry["files"]
             _upgraded_at(entry)
             tries = entry.get("tries", {})
+            lost = entry.get("dropped", 0)
             if not (isinstance(files, dict) and isinstance(entry["why"], str) and all(
                     isinstance(v, list) and len(v) == 4 and all(type(i) is int for i in v)
                     for v in files.values()) and isinstance(tries, dict)
-                    and all(type(n) is int for n in tries.values())):
+                    and all(type(n) is int for n in tries.values())
+                    and type(lost) is int and lost >= 0 and (files or lost)
+                    and not set(entry) - {"why", "at", "files", "tries", "dropped"}):
                 raise ValueError
         except (KeyError, TypeError, ValueError):
             raise RecordError(f"{paths.adopt_pending}: the entry for {project!r} is not "
                               f"{{why, at (UTC), files: {{name: [dev, ino, size, ctime_ns]}}, "
-                              f"tries: {{name: count}}}};"
-                              f" repair or remove the file") from None
+                              f"tries: {{name: count}}, dropped: count}} with files or "
+                              f"dropped; repair or remove the file") from None
     return doc
 
 
@@ -229,13 +256,16 @@ def _adopt_box(paths: BoxPaths, report: AdoptionReport,
         projects_fd = open_dir_path(paths.projects)
     except FileNotFoundError:
         return {}
-    left: dict[str, dict[str, Any]] = {}
-    room = MAX_PENDING
+    queued: list[tuple[str, dict[str, Identity], datetime, dict[str, int]]] = []
+    carried: dict[str, dict[str, Any]] = {}
     now = utc_now()
     try:
         st = os.fstat(projects_fd)
         names = sorted(record) if record is not None else _project_names(projects_fd)
         for project in names:
+            if record is not None and not record[project]["files"]:
+                carried[project] = record[project]   # only its dropped count is left
+                continue
             only = record[project]["files"] if record is not None else None
             at = _upgraded_at(record[project]) if record is not None else now
             tries = dict(record[project].get("tries", {})) if record is not None else {}
@@ -245,26 +275,65 @@ def _adopt_box(paths: BoxPaths, report: AdoptionReport,
             except Exception as e:  # noqa: BLE001 -- one project's failure never stops the rest
                 report.skipped.append((project, "", f"adoption failed "
                                                     f"({type(e).__name__}: {e})"))
-                continue
+                files = {}
             if files:
-                kept = dict(list(files.items())[:room])
-                if len(kept) < len(files):
-                    report.skipped.append((project, "", f"{len(files) - len(kept)} older "
-                                                        f"snapshot(s) are past the {MAX_PENDING} "
-                                                        f"the pending record holds"))
-                room -= len(kept)
-                if kept:
-                    left[project] = {"why": report.deferred[project], "at": utc_text(at),
-                                     "files": kept}
-                    counted = {n: c for n, c in run.tries.items() if n in kept}
-                    if counted:
-                        left[project]["tries"] = counted
+                queued.append((project, files, at, run.tries))
+            elif record is not None and record[project].get("dropped"):
+                carried[project] = {**record[project], "files": {}}
+                carried[project].pop("tries", None)
     finally:
         os.close(projects_fd)
+    left = _record(report, queued, carried, record)
     for project, name, why in report.skipped:
         log_warning(COMPONENT, f"not adopted: {name or 'the project'}: {why}", paths,
                     project=project)
+    for project, n in report.dropped.items():
+        log_warning(COMPONENT, f"{n} snapshot(s) not queued for adoption: the pending list "
+                               f"holds at most {MAX_PENDING}", paths, project=project)
     return left
+
+
+def _record(report: AdoptionReport,
+            queued: list[tuple[str, dict[str, Identity], datetime, dict[str, int]]],
+            carried: dict[str, dict[str, Any]],
+            record: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
+    """The new pending record: each project's newest files within its share
+    of MAX_PENDING, its dropped count carried (the retry never drops: it
+    holds no more than the record did). Empty once no file is left, so the
+    dropped counts last as long as the retry does."""
+    shares = _shares({project: len(files) for project, files, _at, _tries in queued},
+                     MAX_PENDING)
+    left = dict(carried)
+    for project, files, at, tries in queued:
+        kept = dict(list(files.items())[:shares[project]])
+        if len(kept) < len(files):
+            report.dropped[project] = len(files) - len(kept)
+        lost = (record[project].get("dropped", 0) if record is not None
+                else 0) + report.dropped.get(project, 0)
+        entry: dict[str, Any] = {"why": report.deferred[project], "at": utc_text(at),
+                                 "files": kept}
+        counted = {n: c for n, c in tries.items() if n in kept}
+        if counted:
+            entry["tries"] = counted
+        if lost:
+            entry["dropped"] = lost
+        if kept or lost:
+            left[project] = entry
+    return left if any(e["files"] for e in left.values()) else {}
+
+
+def _shares(demand: dict[str, int], cap: int) -> dict[str, int]:
+    """Split `cap` places among projects wanting `demand` of them: smallest
+    demand first, each gets the lesser of its demand and an equal share of
+    what is left, so what one cannot use goes to the others. Every place is
+    used while demand lasts; no project gets more than it asked for."""
+    shares: dict[str, int] = {}
+    room = cap
+    order = sorted(demand, key=lambda p: (demand[p], p))
+    for i, project in enumerate(order):
+        shares[project] = min(demand[project], room // (len(order) - i))
+        room -= shares[project]
+    return shares
 
 
 def _project_names(projects_fd: int) -> list[str]:

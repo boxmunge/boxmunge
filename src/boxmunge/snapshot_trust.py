@@ -222,11 +222,20 @@ class _Trust:
 
 
 def _untrusted(project: str, name: str, key: bs.PublicKey, options: TrustOptions,
-               verb: str) -> SnapshotRefused:
+               verb: str, record: PublicRecord) -> SnapshotRefused:
     given = ""
     if options.trust_key:
         given = (f"; the key given with --trust-key "
                  f"({bs.parse_key_text(options.trust_key).fingerprint}) is not that key")
+    retired = next((r for r in record.retired if r.key == key.text), None)
+    if retired is not None:   # verify trusts each retired key that was not distrusted
+        return SnapshotRefused(
+            "unknown-key", f"{name} is signed by this box's retired key ({key.fingerprint}, "
+                           f"retired {retired.retired_at}), which this box no longer trusts: "
+                           f"it was retired with '{ROTATE} --distrust-old'{given}",
+            f"Use a snapshot signed since then if one will do. If you are sure this one was "
+            f"made before the reason that key was distrusted, trust it for this run only: "
+            f"{verb} {project} {name} --trust-key {key.text}")
     return SnapshotRefused(
         "unknown-key", f"{name} is signed by a key this box does not trust "
                        f"({key.fingerprint}){given}",
@@ -285,7 +294,8 @@ def _judge(trust: _Trust, project: str, backups_fd: int, name: str, size: int,
         raise SnapshotRefused(
             "unsigned", f"{name} has no signature file ({sidecar_name(name)}): this box did "
                         f"not sign it, so nothing shows where it came from (a copy fetched "
-                        f"back from off-site, or a backup from another box)",
+                        f"back from off-site, a backup from another box, or one taken "
+                        f"before this box signed backups and not adopted)",
             f"If you know where it came from, run it again with --allow-unsigned: "
             f"{verb} {project} {name} --allow-unsigned")
     key = (name, size, raw)
@@ -314,7 +324,8 @@ def _judge_sidecar(trust: _Trust, project: str, name: str, size: int, raw: bytes
         stmt = bs.verify(sidecar, keys)
     except bs.SignatureRefused as e:
         if e.reason == "unknown-key":
-            raise _untrusted(project, name, sidecar.key, trust.options, verb) from None
+            raise _untrusted(project, name, sidecar.key, trust.options, verb,
+                             record) from None
         raise SnapshotRefused(e.reason, f"{name}: {e}", _no_override(project)) from None
     except SshKeygenError as e:
         raise SnapshotRefused("ssh-keygen", f"the signature on {name} could not be checked: "

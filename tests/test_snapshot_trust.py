@@ -90,9 +90,15 @@ def test_a_retired_key_is_still_trusted_unless_distrusted(box) -> None:
 def test_a_key_distrusted_at_rotation_is_refused(box) -> None:
     _snap(box)
     bk.rotate(box, distrust_old=True)
+    retired = bk.read_record(box).retired[0]
     e = _refused(box)
     assert (e.reason, e.exit_code) == ("unknown-key", EXIT_REFUSED)
-    assert "--distrust-old" in e.fix
+    assert "this box's retired key" in e.cause and "no longer trusts" in e.cause
+    assert retired.retired_at in e.cause and "--distrust-old" in e.cause
+    assert f"restore {P} {NEW} --trust-key {retired.key}" in e.fix
+    assert "another box" not in str(e) + e.fix
+    v, _ = _verified(box, options=TrustOptions(trust_key=retired.key))
+    assert v.signer.startswith("a retired key of this box")
 
 
 def test_a_key_the_operator_trusts_in_boxmunge_yml_is_accepted(box, tmp_path) -> None:
