@@ -31,7 +31,7 @@ from boxmunge.staged_release import ComposeTarget
 from boxmunge.supply_chain.ledger import Ledger
 from boxmunge.supply_chain.refs import context_name
 from boxmunge.supply_chain.release_digests import ReleaseDigests
-from tests.integration.conftest import skip_no_docker
+from tests.integration.conftest import remove_registry_images, skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
 
@@ -66,6 +66,7 @@ def registry():
         yield f"localhost:{port}"
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        remove_registry_images(f"localhost:{port}")
 
 
 def _base(tmp_path: Path, ref: str, version: str) -> str:

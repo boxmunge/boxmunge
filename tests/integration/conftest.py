@@ -274,6 +274,22 @@ def helper_image(real_system_container: str, monkeypatch) -> str:
     return image
 
 
+def remove_registry_images(host: str) -> None:
+    """Remove the local images pulled from the throwaway registry `host`
+    (localhost:<port>); once it is gone they are dead weight. Runs after the
+    registry container is removed; a failed removal raises, not hides."""
+    # Match in Python: a `reference=` filter's glob does not cross the `/`
+    # in a path. By ID, since untagged leftovers have no usable name.
+    listed = subprocess.run(
+        ["docker", "image", "ls", "-a", "--format", "{{.Repository}} {{.ID}}"],
+        capture_output=True, text=True, check=True).stdout.splitlines()
+    ids = {i for r, i in (line.split() for line in listed)
+           if r.startswith(f"{host}/")}
+    if ids:
+        subprocess.run(["docker", "image", "rm", "-f", *sorted(ids)],
+                       capture_output=True, text=True, check=True)
+
+
 @pytest.fixture(scope="module")
 def registry() -> Iterator[str]:
     """A throwaway registry (registry:2) on a random high local port;
@@ -295,3 +311,4 @@ def registry() -> Iterator[str]:
         yield f"localhost:{port}"
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        remove_registry_images(f"localhost:{port}")
