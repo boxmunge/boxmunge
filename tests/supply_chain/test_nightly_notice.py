@@ -103,15 +103,48 @@ def test_held_and_not_yet_identified_is_not_told_to_approve() -> None:
     assert "- a/db: 222222222222 (pinned)" in alert.body
 
 
-def test_a_note_that_may_need_action_is_not_a_no_action_night() -> None:
-    for note, action in (("rebuild on web FROM x failed; the push says why", True),
-                         ("web runs its autofix patch (built on x)", False),
-                         ("rebuilt on web FROM x at 1a2b3c4d5e6f", False)):
-        alert = digest_alert([TargetOutcome("a", (), (), (note,))])
-        assert alert is not None
-        first = alert.body.splitlines()[0]
-        assert ("Action may be needed: see the notes below." in first) is action
-        assert ("No action needed." in first) is not action
+def _base_notes() -> dict[str, list[str]]:
+    """Real base notes, prefixed as container_update's hook does. The soaking,
+    pending and probe lines and the multi-service hold come from the producing
+    functions; the rebuilt / failed / window / not-judged / install lines are
+    f-strings inline in rebuild_bases.rebuild_moved_bases and its hook, so are
+    typed as they are there."""
+    from boxmunge.supply_chain import rebuild
+    base = lambda kind, **kw: Step("web", kind, D2, None, kw.get("clears"), "d",  # noqa: E731
+                                   held=kw.get("held"), base="python:3.13")
+    lines = rebuild.base_lines([base(StepKind.SOAKING, clears=CLEARS)])
+    held = rebuild.base_lines([base(StepKind.PENDING, held="manual update stance")])
+    failed = rebuild.base_lines([base(StepKind.PROBE_FAILED)])
+    pair = [Step("a", StepKind.APPLY, D2, "cooldown", None, "d", base="python:3.13"),
+            Step("b", StepKind.SOAKING, D2, None, CLEARS, "d", base="python:3.13")]
+    held += list(rebuild.moved_bases(pair).held)
+    moved = rebuild.moved_text({"web": {"python:3.13": D2}})
+    return {
+        "info": [*lines, f"rebuilt on {moved}", f"not rebuilt on {moved}: the nightly "
+                 f"window closed"],
+        "action": [*held, *failed, f"rebuild on {moved} failed; the push says why",
+                   "bases not judged: OSError: boom",
+                   "not rebuilt: an install is open (x)"],
+    }
+
+
+def _night(notes) -> str:
+    alert = digest_alert([TargetOutcome("a", (), (), tuple(f"bases: {n}" for n in notes))])
+    assert alert is not None
+    return alert.body.splitlines()[0]
+
+
+def test_each_base_note_is_classified_from_its_real_text() -> None:
+    notes = _base_notes()
+    for note in notes["info"]:
+        assert _night([note]).endswith("No action needed."), note
+    for note in notes["action"]:
+        assert _night([note]).endswith("Action may be needed: see the notes below."), note
+    # A mixed night is an action night.
+    assert "Action may be needed" in _night([*notes["info"], notes["action"][0]])
+    # The autofix note carries no prefix and needs nothing.
+    autofix = digest_alert([TargetOutcome("a", (), (), ("web runs its autofix patch (x)",))])
+    assert autofix is not None and "No action needed." in autofix.body.splitlines()[0]
 
 
 def test_manual_stance_hold_has_no_unpin_hint() -> None:

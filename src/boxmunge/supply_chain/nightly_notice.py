@@ -91,10 +91,23 @@ def _brief(text: str) -> str:
 
 
 def _informational(note: str) -> bool:
-    """Notes known to need nothing from the operator: the autofix patch note
-    (container_update_apply) and a finished base rebuild (rebuild_bases).
-    Any other note may be a failure or a hold, so it may need action."""
-    return "runs its autofix patch" in note or note.startswith("rebuilt on ")
+    """Notes that need nothing from the operator. Every producer, decided
+    (base notes arrive as "bases: <line>", rebuild_bases.py):
+      - "runs its autofix patch" (container_update_apply): informational.
+      - "<svc> FROM x: newer base image .. is soaking, rebuilt after .."
+        (rebuild.base_lines): informational, recurs while it soaks.
+      - "rebuilt on ..": informational.
+      - "not rebuilt on ..: the nightly window closed": informational; the
+        next run rebuilds (its log line says so).
+    Everything else may need action: "not rebuilt until approved" and "is not
+    rebuilt: one build resolves it once" (holds), "could not check, nothing
+    rebuilt", "rebuild on .. failed", "bases not judged", "not rebuilt: an
+    install is open", and any note not listed here."""
+    line = note.removeprefix("bases: ")
+    return ("runs its autofix patch" in line
+            or ("newer base image" in line and "is soaking, rebuilt after" in line)
+            or line.startswith("rebuilt on ")
+            or (line.startswith("not rebuilt on ") and line.endswith("the nightly window closed")))
 
 
 def _groups(results: Sequence[TargetOutcome]) -> list[_Group]:
@@ -125,7 +138,7 @@ def _groups(results: Sequence[TargetOutcome]) -> list[_Group]:
             if step.warning is not None:
                 signature.append(f"{where}: {step.warning}")
         notes.extend(f"{outcome.target}: {note}" for note in outcome.notes)
-    note_action = any(not _informational(n.split(": ", 1)[-1]) for n in notes)
+    note_action = any(not _informational(n) for o in results for n in o.notes)
     return [g for g in (
         _Group(_COULD_NOT_CHECK, failed, True, "Could not check"),
         _Group(_HELD + (_HELD_PINNED if pinned else ""), held, True, "Held"),
