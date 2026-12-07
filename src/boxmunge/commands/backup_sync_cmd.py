@@ -14,6 +14,7 @@ from boxmunge.host_config_alert import load_for_job
 from boxmunge.log import log_error, log_operation
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
+from boxmunge.safe_text import line
 from boxmunge.system_container import SystemContainerError
 
 
@@ -24,7 +25,7 @@ def _failure_text(error: SystemContainerError) -> str:
     """The error, with a refused overwrite (``--immutable``) explained: rclone
     names the object, but not what it means for the operator."""
     text = str(error)
-    refused = [ln.strip() for ln in text.splitlines() if _IMMUTABLE_REFUSAL in ln]
+    refused = [line(ln) for ln in text.splitlines() if _IMMUTABLE_REFUSAL in ln]
     if not refused:
         return text
     return (
@@ -42,7 +43,8 @@ def run_backup_sync(paths: BoxPaths, project_name: str | None = None) -> int:
     Off-site retention is the remote's job (for example a bucket lifecycle
     rule). ``--immutable``: a snapshot is written once under a unique name,
     so a remote object that already exists with different content is never
-    overwritten; the sync fails naming it. Layout on the remote: ``<remote>/<project>/backups/<snapshot>``.
+    overwritten; the sync fails naming it.
+    Layout on the remote: ``<remote>/<project>/backups/<snapshot>``.
 
     The all-projects form is the nightly timer's: its outcome is recorded,
     and a failure alerts (backup_alerts). A one-project sync records only
