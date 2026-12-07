@@ -27,6 +27,7 @@ def _show(stdout: str, rc: int = 0):
 @pytest.fixture
 def paths(tmp_path: Path, monkeypatch) -> BoxPaths:
     monkeypatch.setattr(check_mod, "_cscli_installed", lambda: True)
+    monkeypatch.setattr(check_mod, "capi_deferred", lambda: False)
     paths = BoxPaths(tmp_path)
     paths.upgrade_root.mkdir(mode=0o700)
     return paths
@@ -82,3 +83,9 @@ def test_an_untrusted_record_directory_warns(paths) -> None:
 def test_an_unreadable_systemctl_answer_warns(paths) -> None:
     check = check_crowdsec_online(paths, run=_show("", rc=1), now=T0)
     assert check.status == "warn" and "did not give its state" in check.detail
+
+
+def test_warns_while_the_central_api_registration_never_ran(paths, monkeypatch) -> None:
+    monkeypatch.setattr(check_mod, "capi_deferred", lambda: True)
+    check = check_crowdsec_online(paths, run=_show(RUNNING), now=T0)
+    assert check.status == "warn" and "not registered with its central API" in check.detail

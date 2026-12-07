@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from boxmunge import crowdsec_online as online
+from boxmunge.crowdsec_online_run import capi_deferred
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.health_checks.hardening import _run
 from boxmunge.health_checks.host_defences import _cscli_installed
@@ -88,6 +89,11 @@ def check_crowdsec_online(paths: BoxPaths, *, run=_run, now: datetime | None = N
         state = None
     if state is not None:
         problems.append(_pending_detail(state, now))
+    elif capi_deferred():
+        problems.append("CrowdSec is not registered with its central API (no community "
+                        "blocklist, nothing shared) and no attempt is recorded: the hub step "
+                        "registers it on the next install.sh run (the supervisor user re-runs "
+                        "the installer, or an upgrade does it)")
     if problems:
         return HealthCheck(NAME, "warn", "; ".join(problems))
     return HealthCheck(NAME, "ok", "nothing pending from CrowdSec's servers; crowdsec.service "
