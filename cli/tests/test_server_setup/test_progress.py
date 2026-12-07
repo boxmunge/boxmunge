@@ -1,7 +1,25 @@
 """Tests for progress marker parsing and rendering."""
 
 
-from boxmunge_cli.server_setup.progress import parse_marker, render_progress_bar
+import pytest
+
+from boxmunge_cli.server_setup.progress import format_elapsed, parse_marker, render_progress_bar
+
+
+@pytest.mark.parametrize("seconds,text", [(0, "0s"), (59.9, "59s"), (60, "1m00s"),
+                                          (130, "2m10s"), (3725, "1h02m")])
+def test_format_elapsed(seconds: float, text: str) -> None:
+    assert format_elapsed(seconds) == text
+
+
+def test_marker_description_may_contain_colons() -> None:
+    assert parse_marker("##BOXMUNGE:STEP:2:24:Building: AIDE (a minute or more)") == (
+        2, 24, "Building: AIDE (a minute or more)")
+
+
+def test_bar_shows_elapsed_when_given() -> None:
+    assert "2m10s" in render_progress_bar(8, 15, "Installing security tools", elapsed=130)
+    assert "m" not in render_progress_bar(8, 15, "x", elapsed=None).replace("%", "")[-6:]
 
 
 class TestParseMarker:

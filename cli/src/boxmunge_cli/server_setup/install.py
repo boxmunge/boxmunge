@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+import queue
 import re
 import subprocess
 import sys
+import threading
+import time
+from typing import TextIO
 
-from boxmunge_cli.server_setup.progress import parse_marker, render_progress_bar
+from boxmunge_cli.server_setup.progress import format_elapsed, parse_marker, render_progress_bar
 from boxmunge_cli.server_setup.release import INSTALLER, VerifiedInstaller
 from boxmunge_cli.server_setup.remote import Target
 
@@ -74,24 +78,81 @@ def upload_local_bundle(target: Target, bundle: str) -> list[str]:
     return ["sh", "-c", _RUN_LOCAL_BUNDLE, "sh", workdir]
 
 
-def run_with_progress(argv: list[str]) -> int:
-    """Run the install over ssh, rendering progress markers; dump the log on failure."""
+_STARTING = "Starting the installer on the server"
+
+
+def run_with_progress(argv: list[str], *, out: TextIO | None = None, tick: float = 1.0,
+                      heartbeat: float = 30.0) -> int:
+    """Run the install over ssh, rendering progress markers; dump the log on failure.
+
+    A silent step must never look hung. On a terminal the bar line is redrawn
+    every `tick` seconds with the time spent in the current step. Elsewhere
+    (logs, agents) there are no redraws: a line when a step starts and a
+    "still working" line every `heartbeat` seconds. The installer's output is
+    read on a thread so the display moves even while the server is quiet.
+    """
+    out = out if out is not None else sys.stdout
+    tty = out.isatty()
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def read() -> None:
+        for line in proc.stdout:  # type: ignore[union-attr]
+            lines.put(line)
+        lines.put(None)
+    threading.Thread(target=read, daemon=True).start()
+
     log_buffer: list[str] = []
-    last_bar = ""
-    for line in proc.stdout:  # type: ignore[union-attr]
-        line = line.rstrip("\n")
-        log_buffer.append(line)
-        marker = parse_marker(line)
-        if marker:
-            current, total, desc = marker
-            bar = render_progress_bar(current, total, desc)
-            print(f"\r{bar}    ", end="", flush=True)
-            last_bar = bar
+    step = None  # (current, total, description) of the latest marker
+    step_started = last_shown = time.monotonic()
+    drew = False
+
+    def show() -> None:
+        nonlocal drew, last_shown
+        now = time.monotonic()
+        last_shown = now
+        spent = now - step_started
+        if step is None:
+            text = f"{_STARTING}... {format_elapsed(spent)}"
+        else:
+            text = render_progress_bar(*step, elapsed=spent)
+        out.write(f"\r{text}    " if tty else f"  still working: {step[2] if step else _STARTING} "
+                  f"({format_elapsed(spent)})\n")
+        out.flush()
+        drew = True
+
+    if not tty:
+        out.write(f"{_STARTING}...\n")
+    try:
+        while True:
+            try:
+                line = lines.get(timeout=tick)
+            except queue.Empty:
+                line = ""
+            else:
+                if line is None:
+                    break
+                line = line.rstrip("\n")
+                log_buffer.append(line)
+                marker = parse_marker(line)
+                if marker:
+                    step, step_started = marker, time.monotonic()
+                    if tty:
+                        show()
+                    else:
+                        out.write(render_progress_bar(*marker) + "\n")
+                        out.flush()
+                        last_shown = step_started
+            if time.monotonic() - last_shown >= (tick if tty else heartbeat):
+                show()
+    except KeyboardInterrupt:
+        proc.terminate()
+        out.write("\n")
+        raise
     proc.wait()
-    if last_bar:
-        print()
+    if tty and drew:
+        out.write("\n")
     if proc.returncode != 0:
         print("\nERROR: Server setup failed. Full log:\n", file=sys.stderr)
         print("\n".join(log_buffer), file=sys.stderr)
