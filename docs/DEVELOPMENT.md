@@ -126,8 +126,9 @@ MCP still keep their own tables, so adding a command means touching several plac
   size, and yields that descriptor; `backup.decrypted_snapshot` takes only that. age reads it
   through `hashed_pipe`, which hashes every byte it passes on, and the plaintext is used only
   when what age was fed is the signed sha256 and size (`Verified.check_fed`): a write to the
-  file after the check, even mid-stream, is refused. rollback runs `snapshot_trust.preview`
-  before it installs anything (`rollback.checked_target`). A new consumer of a snapshot
+  file after the check, even mid-stream, is refused. rollback runs `snapshot_trust.preview_whole`
+  (the same checks, the contents hashed too) under the lock before it installs anything
+  (`rollback.checked_target`). A new consumer of a snapshot
   (restore-like or not) goes through it, with no flag of its own: overrides are one run's
   `--allow-unsigned` and `--trust-key` (`TrustOptions`), never stored, and an API parameter for
   them carries `x-tier: govern`.

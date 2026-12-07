@@ -36,7 +36,9 @@ from boxmunge.commands.backup_sync_cmd import run_backup_sync
 from boxmunge.commands.restore import run_restore
 from boxmunge.commands.test_restore_cmd import run_test_restore
 from boxmunge.paths import BoxPaths
-from tests.snapshot_signing_helpers import sign_snapshot, signing_box, trust_backup_signer
+from tests.snapshot_signing_helpers import (
+    sign_snapshot, signing_box, trust_backup_signer, trust_keys,
+)
 from tests.deploy_helpers import mark_deployed
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("system_container")]
@@ -287,12 +289,14 @@ class TestBackupSync:
 
 
 class TestSelfTest:
-    def test_self_test_round_trip(self, int_paths, tripwire, monkeypatch) -> None:
+    def test_self_test_round_trip(self, int_paths, tripwire, monkeypatch, fake_signer) -> None:
         """The real self-test (canary deploy, backup, wipe, restore) through the
         container. Name and port are made unique so a real canary is never
-        touched."""
+        touched. Its backup is signed by the fake signer, which this box
+        trusts as it would another box (no other test's setup is relied on)."""
         from boxmunge.commands import self_test_cmd
         from tests.integration.conftest import _random_port
+        trust_keys(int_paths, {fake_signer.key.text})
         project = f"canary-it-{uuid.uuid4().hex[:6]}"
         monkeypatch.setattr(self_test_cmd, "CANARY_PROJECT", project)
         monkeypatch.setattr(self_test_cmd, "CANARY_PORT", _random_port())

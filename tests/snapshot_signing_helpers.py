@@ -62,14 +62,18 @@ def sign_snapshot(paths: BoxPaths, project: str, name: str, *, key_path: Path | 
     return sidecar
 
 
-def trust_backup_signer(paths: BoxPaths, project: str) -> None:
-    """This box trusts the key that signed the project's snapshots (in tests
-    the fake signer's, tests/fake_signer.py), as root trusts another box's
-    key: in backup_signing.trusted in boxmunge.yml."""
+def trust_keys(paths: BoxPaths, keys: set[str]) -> None:
+    """This box (its signing record made if absent) trusts `keys`, as root
+    trusts another box's key: in backup_signing.trusted in boxmunge.yml."""
     signing_box(paths)
-    keys = {bs.parse_sidecar(sig.read_bytes()).key.text
-            for sig in paths.project_backups(project).glob(f"{project}-*.tar.gz.age.sig")}
     config = yaml.safe_load(paths.config_file.read_text()) or {}
     trusted = config.setdefault("backup_signing", {}).setdefault("trusted", [])
     trusted += [{"key": k} for k in sorted(keys - {e["key"] for e in trusted})]
     paths.config_file.write_text(yaml.safe_dump(config))
+
+
+def trust_backup_signer(paths: BoxPaths, project: str) -> None:
+    """This box trusts the key that signed the project's snapshots (in tests
+    the fake signer's, tests/fake_signer.py)."""
+    trust_keys(paths, {bs.parse_sidecar(sig.read_bytes()).key.text for sig in
+                       paths.project_backups(project).glob(f"{project}-*.tar.gz.age.sig")})

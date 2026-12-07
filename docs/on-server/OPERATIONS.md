@@ -1924,9 +1924,11 @@ signing record).
 
 Rollback and `self-test` restore without either flag, and the API and MCP may not pass them on an
 agent's behalf (`allow_unsigned` and `trust_key` need the govern tier; the MCP `restore` tool takes
-neither). `rollback` checks its snapshot this way before it installs anything, and shows who
-signed it in its plan: a snapshot that would be refused stops the rollback at once, with nothing
-installed and nothing changed.
+neither). `rollback` shows who signed its snapshot in its plan and, before it installs anything,
+checks the snapshot as its restore will, contents included: a snapshot that would be refused (no
+signature file, an untrusted key, altered contents) stops the rollback at once, with nothing
+installed and nothing changed. That check reads the whole snapshot once (a few seconds per GiB)
+before the restore reads it again.
 
 ---
 

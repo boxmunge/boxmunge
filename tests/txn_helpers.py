@@ -86,9 +86,10 @@ def snapshot_passes(paths, project, name, options, verb="restore"):
 @contextmanager
 def stub_restore(fake: Callable[..., int] = lambda *a, **k: 0):
     """rollback's data restore replaced by `fake`, and with it rollback's
-    check that its snapshot's signature would pass (rollback.preview,
-    tested in tests/test_restore_trust.py): these tests' snapshots are
+    check that its snapshot would pass (rollback.preview and preview_whole,
+    tested in tests/test_rollback_trust.py): these tests' snapshots are
     stand-ins, not signed backups."""
     with patch("boxmunge.commands.rollback.restore_locked", fake), \
-            patch("boxmunge.commands.rollback.preview", snapshot_passes):
+            patch("boxmunge.commands.rollback.preview", snapshot_passes), \
+            patch("boxmunge.commands.rollback.preview_whole", snapshot_passes):
         yield

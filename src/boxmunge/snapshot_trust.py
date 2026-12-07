@@ -10,7 +10,7 @@ through hashed_pipe, and the plaintext is used only once what age was fed
 has the signed sha256 and size (Verified.check_fed): what is decrypted is
 what was signed, even if the file is written meanwhile. rollback runs
 preview before it installs anything, so a snapshot that would be refused
-never leaves a rollback half done.
+(its contents hashed too, preview_whole) never leaves a rollback half done.
 
 A snapshot `<name>` is judged by its sidecar `<name>.sig` (backup_signing):
 
@@ -39,6 +39,7 @@ backups/ and may ask root to sign, it is not (docs/on-server/TRUST_MODEL.md).
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import sys
@@ -47,7 +48,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from boxmunge import backup_signing as bs
 from boxmunge.backup import AHEAD_SLACK, SIDECAR_SUFFIX, parse_snapshot, utc_now
@@ -59,12 +60,10 @@ from boxmunge.config import ConfigError
 from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.fs_tree import lstat_beneath
 from boxmunge.fs_walk import open_dir_beneath
+from boxmunge.hashed_pipe import CHUNK, Fed
 from boxmunge.paths import BoxPaths
 from boxmunge.safe_text import line
 from boxmunge.ssh_signing import SshKeygenError
-
-if TYPE_CHECKING:
-    from boxmunge.hashed_pipe import Fed
 
 EXIT_REFUSED = 3   # as a hardening rejection: a security refusal, not a failure
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
@@ -426,6 +425,25 @@ def preview(paths: BoxPaths, project: str, name: str | None, options: TrustOptio
     Raises SnapshotRefused."""
     claim, fd = _resolve(_Trust(paths, options), project, name, verb)
     os.close(fd)
+    return claim
+
+
+def preview_whole(paths: BoxPaths, project: str, name: str, options: TrustOptions,
+                  verb: str = "restore") -> Claim:
+    """preview, and the contents hashed against the signed sha256 too: for
+    rollback, which must not install anything for a snapshot its restore
+    would then refuse. Reads the whole file once (seconds per GiB); the
+    restore still hashes what age reads. Raises SnapshotRefused."""
+    claim, fd = _resolve(_Trust(paths, options), project, name, verb)
+    try:
+        digest, size = hashlib.sha256(), 0
+        while chunk := os.read(fd, CHUNK):
+            digest.update(chunk)
+            size += len(chunk)
+        Verified(claim.project, claim.name, claim.status, claim.statement, claim.signer,
+                 fd=fd).check_fed(Fed(digest.hexdigest(), size, complete=True))
+    finally:
+        os.close(fd)
     return claim
 
 

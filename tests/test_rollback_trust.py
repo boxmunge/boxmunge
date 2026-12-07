@@ -70,12 +70,16 @@ def _git(paths, tmp_path) -> tuple[str, str]:
 def _break(paths, snapshot: str, how: str) -> None:
     if how == "sig-deleted":
         (paths.project_backups(P) / f"{snapshot}.sig").unlink()
+    elif how == "byte-flipped":   # its .sig left alone: only the hash shows it
+        with open(paths.project_backups(P) / snapshot, "r+b") as f:
+            f.write(b"C")
     else:
         bk.rotate(paths, distrust_old=True)
 
 
 CAUSES = {"sig-deleted": "has no signature file",
-          "distrusted": "signed by a key this box does not trust"}
+          "distrusted": "signed by a key this box does not trust",
+          "byte-flipped": "contents are not what was signed (sha256 differs)"}
 
 
 @pytest.mark.parametrize("how", sorted(CAUSES))

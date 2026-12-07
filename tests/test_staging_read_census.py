@@ -117,7 +117,8 @@ def _rollback(box, seen):
 
     with staging_docker_off(), patch("boxmunge.commands.backup_cmd.snapshot_locked", backup), \
             patch("boxmunge.commands.rollback.restore_locked", return_value=0) as restore, \
-            patch("boxmunge.commands.rollback.preview", snapshot_passes):
+            patch("boxmunge.commands.rollback.preview", snapshot_passes), \
+            patch("boxmunge.commands.rollback.preview_whole", snapshot_passes):
         assert run_deploy("myapp", box.paths, ref=V3) == 0
         assert rollback_locked("myapp", box.paths) == 0
     assert restore.call_args.kwargs["snapshot"] == snapshot.name
