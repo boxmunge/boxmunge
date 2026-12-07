@@ -161,8 +161,8 @@ def test_moved_base_under_manual_is_pending_not_rebuilt(box) -> None:
     lines, up = box.night(stance="manual")
     assert not up and box.built_on == [{FROM: (PY, D1)}]
     assert box.base().approved.digest == D1
-    assert lines == [f"web FROM {FROM}: {D2.removeprefix('sha256:')[:12]} pending "
-                     f"(manual update stance)"]
+    assert lines == [f"web FROM {FROM}: newer base image {D2.removeprefix('sha256:')[:12]} "
+                     f"not rebuilt until approved (manual update stance)"]
     # Under auto the same soaked digest rebuilds: the stance is the only difference.
     lines, up = box.night()
     assert up and box.built_on[-1] == {FROM: (PY, D2)}

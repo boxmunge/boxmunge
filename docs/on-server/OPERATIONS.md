@@ -883,6 +883,9 @@ health state; `--json` prints the result as JSON:
 check myapp
 ```
 
+The deploy shell's `health` skips the `platform-files` check, which needs root: it shows under
+`sudo boxmunge-server health`.
+
 Run health checks for every registered project:
 
 ```
@@ -1151,9 +1154,15 @@ Only digests first seen after the one a service runs are candidates, with the co
 puts a service on an older digest, the newer digests the box has seen become candidates again,
 and the nightly run moves it forward once they have soaked. To hold a version, pin it.
 
-The run ends with one quiet "Supply chain tonight" push listing what was applied, what is
-soaking and when its cooldown clears, what is pending, what was identified, which probes
-failed, and which signature checks failed. A night with none of those sends nothing. Project
+The run ends with one quiet "Supply chain tonight" push in plain words, grouped by what happened:
+"Could not check" (the probe failed; retried next night, or run `container-update <project>`),
+"Held" (a newer image waits behind a pin or the manual update stance; `supply-chain approve
+<project> <service>` applies it), "Updated", "Waiting" (soaking, with when it is applied),
+"First seen" (the images running now were recorded as the approved baseline; nothing changed),
+and which signature checks failed, then any notes. Each group says whether anything is needed
+from the operator, and the first line says so for the whole night ("No action needed." or
+"Action may be needed"). A group lists at most three services, then "and K more", and image
+codes are the first 12 characters of the digest. A night with none of those sends nothing. Project
 publisher trusts and untrusts not yet told come in a quiet push of their own, "Publisher trust
 changed". `container-update --dry-run` prints each
 target's plan and pulls, records and recreates nothing (a service not yet identified is not
@@ -1239,7 +1248,7 @@ explicit deploy, resolves each base afresh rather than waiting out the cooldown.
 One build resolves each `FROM` ref once, so a ref two build services share moves only when both
 move to the same digest: one whose new digest is still soaking holds it back for both, and the
 push says so. Only `security.update_stance: manual` holds a base: every build service's moved
-base is then listed as pending (`pending (manual update stance)`), and nothing is rebuilt for
+base is then listed as not rebuilt until approved (`(manual update stance)`), and nothing is rebuilt for
 it. `supply-chain pin` holds registry services only; it refuses a build service. `container_updates.enabled: false` (in
 `boxmunge.yml`, or a project's manifest) turns the rebuild off with the rest of
 container-update; a dry run (`container-update --dry-run`) does not judge bases.
@@ -1381,7 +1390,7 @@ an empty value fail manifest validation.
 - `auto`: the nightly container-update applies each digest once the cooldown clears it, as above.
 - `manual`: every registry service and every build service's bases are held, as if each were
   pinned. The nightly still probes and records first sightings, but a digest that would have
-  applied is listed as pending instead (`<project>/<service>: <digest> pending (manual update
+  applied is listed under "Held" instead (`<project>/<service>: <digest> (manual update
   stance)` in the quiet "Supply chain tonight" push), and nothing is pulled or recreated. Every
   service shows the `pinned` tier with the why "manual update stance". `boxmunge supply-chain
   approve <project> [<service>]` applies the pending digests, through the same path as the
@@ -1701,6 +1710,8 @@ If a snapshot was stored but the server could not confirm it was flushed to disk
 ### Off-site copies
 
 `backup-sync` uses `rclone copy`, not `rclone sync`. The remote is an archive, not a mirror: a local prune never deletes an off-site copy, and neither does `project-delete`. boxmunge never deletes anything off-site, so bound the remote's size with a lifecycle rule on the bucket (for example, expire objects after 90 days). The layout on the remote is `<backup_remote>/<project>/backups/<snapshot>`, for both the full sync and `backup-sync <project>`.
+
+The copy runs with `--immutable`. A snapshot is written once, under a unique name, and never rewritten, so a remote object with the same name but different content is not a normal event: it means the remote copy differs from the local file. The sync refuses to overwrite it and fails, naming the object, with the usual failure alert and `backup-freshness` warning. Investigate before syncing again: compare the two copies, and check who has write access to the remote. Nothing in boxmunge rewrites an off-site object in place.
 
 `backup-sync` needs `backup_remote` in `boxmunge.yml` (for example `offsite:my-bucket/boxmunge`). A named remote such as `offsite` is defined in `/opt/boxmunge/config/rclone/rclone.conf`, which `install.sh` creates empty (`root:deploy`, mode 0640). Edit it as root, for example:
 
@@ -3808,7 +3819,11 @@ Scan cadence:
   `rollback` scan the release's images and refuse a release that carries a
   known-exploited CVE (`agent-help cve`, "The deploy guard"). That scan
   records nothing, so run `security scan <project>` after a deploy to see
-  the release judged in full at once
+  the release judged in full at once. The installer (and an upgrade) fetches the KEV catalog
+  once when the box has no fresh one, so the first deploy on a fresh box passes the guard.
+  With no network it only warns (`could not fetch the KEV catalog now`); the first deploy then
+  says how to get one (`security scan`, or `--accept-stale-kev`), and the KEV watch fetches
+  it within about 30 minutes
 - Ad-hoc:
 
   ```

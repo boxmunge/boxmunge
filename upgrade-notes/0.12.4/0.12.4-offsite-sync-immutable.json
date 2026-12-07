@@ -1,0 +1,12 @@
+{
+ "id": "0.12.4-offsite-sync-immutable",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Off-site sync refuses to overwrite a differing remote file",
+ "change": "backup-sync now copies with rclone --immutable. Snapshots are written once under unique names, so nothing changes in normal use. If a remote object already exists with different content, the sync fails, names the object, and raises the usual sync failure alert instead of overwriting it. OPERATIONS.md (Off-site copies) says what to check.",
+ "verify": "Run 'boxmunge-server backup-sync' as the deploy user: it completes as before.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

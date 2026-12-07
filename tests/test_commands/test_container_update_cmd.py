@@ -476,7 +476,9 @@ def test_a_real_run_sends_one_quiet_supply_chain_digest(paths) -> None:
         assert run_container_update(paths) == 0
     ((alerts, _),) = [c.args for c in send.call_args_list]
     (alert,) = alerts
-    assert alert.priority == -1 and "caddy/caddy: applied 222222222222" in alert.body
+    assert alert.priority == -1
+    assert "Updated: these services now run a newer image." in alert.body
+    assert "- caddy/caddy: now 222222222222 (its cooldown passed)" in alert.body
 
     with patch("boxmunge.commands.container_update_cmd._dry_run_target",
                side_effect=fake_update), \

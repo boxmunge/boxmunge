@@ -143,13 +143,14 @@ def base_lines(steps: Iterable[Step]) -> list[str]:
         where = f"{step.service} {base_label(str(step.base))}"
         if step.kind is StepKind.SOAKING:
             assert step.clears_at is not None
-            lines.append(f"{where}: {_short(step.digest)} soaking, cooldown clears "
-                         f"{to_z(step.clears_at)}")
+            lines.append(f"{where}: newer base image {_short(step.digest)} is soaking, "
+                         f"rebuilt after {to_z(step.clears_at)}")
         elif step.kind is StepKind.PENDING:
             assert step.held is not None
-            lines.append(f"{where}: {_short(step.digest)} pending ({step.held})")
+            lines.append(f"{where}: newer base image {_short(step.digest)} not rebuilt "
+                         f"until approved ({step.held})")
         elif step.kind is StepKind.PROBE_FAILED:
-            lines.append(f"{where}: probe failed, nothing rebuilt: {step.detail}")
+            lines.append(f"{where}: could not check, nothing rebuilt: {step.detail}")
     return lines
 
 
