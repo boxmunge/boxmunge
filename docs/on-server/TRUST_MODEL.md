@@ -540,7 +540,8 @@ that predates signing (and at a re-upgrade after a rollback to one), never at an
 It calls the signer's checks in process (`backup_sign_entry.adopt`): adoption has no argument
 form, so the wrapper and deploy's sudo rule reach nothing new. Each file gets the same checks as
 `sign` gives a temp: a link, another hard link, a file not the platform owner's, one over the
-size cap, or a name that is not that project's snapshot is refused. The statement says
+size cap, a name that is not that project's snapshot, or one dated after the upgrade (it
+would be restore's default pick until then) is refused. The statement says
 `adopted`, and its time is the one in the file's name. Root writes the signature file beneath
 the descriptor of `backups/` it walked to, as a new name (it replaces nothing), the platform
 owner's, 0600. A signature made this way endorses the bytes in `backups/` at the upgrade,

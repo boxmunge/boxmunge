@@ -3564,7 +3564,8 @@ How an upgrade is applied and undone:
    upgrade (a copy fetched back from off-site, say) needs `--allow-unsigned` to restore.
    Per project, under its lock: a snapshot that already has a signature file is left alone;
    a link, a file with another hard link, one not owned by deploy, one over
-   `backup_signing.max_size`, or a name that is not that project's snapshot is not adopted
+   `backup_signing.max_size`, or a name that is not that project's snapshot or is dated after
+   the upgrade (it would be restore's newest pick until then) is not adopted
    (`WARNING: Not adopted: <project>/<file>: <why>`) and then needs `--allow-unsigned`. A
    project busy with another operation, or one whose signing fails for a reason that is not
    the file's (the key, `boxmunge.yml`), is listed as `Deferred`: its snapshots are recorded

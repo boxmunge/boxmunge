@@ -341,7 +341,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | Module | Functions |
 |---|---|
 | `backup.py` | `publish_new` |
-| `backup_sign_entry.py` | `_open_plain` (the encrypted temp the signer hashes, and for `adopt` a published snapshot an upgrade adopts, beneath the descriptor of `projects/<p>/backups/` reached without following a link; regular, one link, the platform owner's, within `backup_signing.max_size`) |
+| `backup_sign_entry.py` | `_open_plain` (the encrypted temp the signer hashes, and a published snapshot an upgrade adopts, beneath the descriptor of `projects/<p>/backups/` reached without following a link; regular, one link, the platform owner's, within `backup_signing.max_size`) |
 | `backup_signing_key.py` | `load_private_key`, `_new_key` (the signing key, beneath the checked descriptor of root's 0700 `config/signing/`; 4 KiB), `read_record` (`config/backup-signing.pub`, refused unless root's and not group- or other-writable; 64 KiB) |
 | `bind_sources.py` | `_hash_file`, `_open_in_project` |
 | `caddy.py` | `read_override` |

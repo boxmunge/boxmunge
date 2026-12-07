@@ -1,0 +1,12 @@
+{
+ "id": "0.12.4-backups-adopted-at-upgrade",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Snapshots already on the box are signed once at this upgrade",
+ "change": "Restore now checks a snapshot's signature, so the snapshots this box took before signing are signed (adopted) once, at the upgrade from a release before 0.12.4. Each such signature is marked adopted, takes its time from the snapshot's name, and covers the file's bytes as they are at the upgrade: adoption vouches for whatever is in backups/ then, a file placed there by hand included. Links, files with another hard link, files not owned by deploy, files over backup_signing.max_size, and names that are not the project's snapshots or are dated after the upgrade are not adopted; they need --allow-unsigned to restore. A project busy during the upgrade is recorded and finished by the 5-minute health timer. Adoption problems are warnings and never fail the upgrade.",
+ "verify": "The upgrade output's 'Adopting the backup snapshots taken before signing' step lists what was adopted, skipped or deferred, and 'log --component backup-adopt' shows each one.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
