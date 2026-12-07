@@ -294,7 +294,8 @@ def _judge(trust: _Trust, project: str, backups_fd: int, name: str, size: int,
         raise SnapshotRefused(
             "unsigned", f"{name} has no signature file ({sidecar_name(name)}): this box did "
                         f"not sign it, so nothing shows where it came from (a copy fetched "
-                        f"back from off-site, or a backup from another box)",
+                        f"back from off-site, a backup from another box, or one taken "
+                        f"before this box signed backups and not adopted)",
             f"If you know where it came from, run it again with --allow-unsigned: "
             f"{verb} {project} {name} --allow-unsigned")
     key = (name, size, raw)

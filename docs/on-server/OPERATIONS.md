@@ -2091,7 +2091,7 @@ under `backup_signing.trusted` in `boxmunge.yml` (see "The backup signing key").
 
 | Cause | What to do |
 |---|---|
-| No signature file (taken on another box, or a copy fetched back from off-site from before backups were signed) | If you know where it came from: `restore myapp <snapshot> --allow-unsigned` |
+| No signature file (taken on another box, a copy fetched back from off-site from before backups were signed, or taken before this box signed backups and not adopted) | If you know where it came from: `restore myapp <snapshot> --allow-unsigned` |
 | Signed by a key this box does not trust (another box's) | Compare the fingerprint in the message with `backup-key show` on the box that made it, then `restore myapp <snapshot> --trust-key bmsig-ed25519:...`. To trust it for good, root adds it to `backup_signing.trusted` |
 | Signed by this box's retired key, which it no longer trusts (retired with `--distrust-old`) | Prefer a snapshot signed since the rotation. If you are sure this one predates the reason for distrusting the key, the message gives the exact `--trust-key` run for it |
 | Contents or size differ from what was signed (altered or truncated, even after the check) | No flag overrides this. Use another snapshot, or fetch an intact copy of both files |
