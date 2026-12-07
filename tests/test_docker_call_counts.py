@@ -118,6 +118,10 @@ def _restore(box, monkeypatch, while_restoring=lambda: None) -> tuple[int, Docke
     box.backup_key.write_text("# public key: age1test\nAGE-SECRET-KEY-1TEST\n")
 
     def age(cmd, stdin=None, stdout=None):
+        # Read the snapshot to its end, as age does: a reader that closes the
+        # pipe early makes the feed incomplete, and restore refuses that.
+        while os.read(stdin, 65536):
+            pass
         os.write(stdout, b"a dump")
         return subprocess.CompletedProcess(cmd, 0)
 

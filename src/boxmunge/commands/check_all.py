@@ -21,6 +21,7 @@ from boxmunge.commands.health_state import (
 from boxmunge.config import ConfigError
 from boxmunge.fileutil import project_lock, LockError
 from boxmunge.fleet import report_project_failure
+from boxmunge.fs_walk import running_as_root
 from boxmunge.lifecycle import BlockReason, is_blocked
 from boxmunge.pause import awaiting_deploy
 from boxmunge.log import log_error, log_operation
@@ -50,7 +51,8 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
     A project whose check fails (an unreadable manifest or state file, or
     any other error) is reported on stderr and in the log, and the loop
     carries on with the rest. A host config that cannot be loaded, and a
-    pre-pass (docker-userns, backup alerts, certificates) that fails, are
+    pre-pass (docker-userns, backup alerts, certificates, and as root the
+    retry of backup adoptions an upgrade deferred) that fails, are
     reported the same way.
 
     Returns the worst per-project status (0 ok, 1 warning, 2 critical),
@@ -74,6 +76,11 @@ def run_check_all(paths: BoxPaths, *, read_only: bool) -> int:
             worst = max(worst, 1)
         if not _watch_certificates(paths):
             worst = max(worst, 1)
+        if running_as_root():
+            from boxmunge.backup_adopt import retry_pending
+            if not _pre_pass(paths, "the backup adoption retry",
+                             lambda: retry_pending(paths))[0]:
+                worst = max(worst, 1)
     projects_dir = paths.projects
     if not projects_dir.exists():
         print("No projects directory.")
