@@ -58,6 +58,11 @@ class TestDumpOwnership:
         assert raw.exists()
 
 
+def _includes(cmd: list[str]) -> list[str]:
+    """rclone's --include patterns: every snapshot, and its signature with it."""
+    return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--include"]
+
+
 class TestBackupSync:
     def test_rclone_uses_the_mounted_operator_config(self, configured, system_container) -> None:
         system_container.handler = _ok
@@ -75,7 +80,7 @@ class TestBackupSync:
         [cmd] = system_container.calls
         assert cmd[:4] == ["rclone", "copy", "/projects", "offsite:bucket"]
         assert "sync" not in cmd
-        assert cmd[cmd.index("--include") + 1] == "/*/backups/*.tar.gz.age"
+        assert _includes(cmd) == ["/*/backups/*.tar.gz.age", "/*/backups/*.tar.gz.age.sig"]
 
     def test_single_project_uses_the_same_remote_layout(self, configured, system_container) -> None:
         system_container.handler = _ok
@@ -83,7 +88,7 @@ class TestBackupSync:
         [cmd] = system_container.calls
         assert cmd[:4] == ["rclone", "copy", "/projects/myapp/backups",
                            "offsite:bucket/myapp/backups"]
-        assert cmd[cmd.index("--include") + 1] == "/*.tar.gz.age"
+        assert _includes(cmd) == ["/*.tar.gz.age", "/*.tar.gz.age.sig"]
 
     def test_missing_container_fails_without_host_rclone(
         self, configured, monkeypatch, capsys,

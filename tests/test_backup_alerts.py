@@ -242,6 +242,7 @@ def test_a_snapshot_the_filesystem_will_not_name_fails_that_backup_alone(
     # The next night the filesystem allows it: one snapshot, nothing left over.
     assert _nightly(paths, alerts, _dump_works) == 0
     [snapshot] = list_snapshots(paths, P)
-    assert [f.name for f in paths.project_backups(P).iterdir()] == [snapshot.name]
+    assert sorted(f.name for f in paths.project_backups(P).iterdir()) == [
+        snapshot.name, f"{snapshot.name}.sig"]
     assert project_evidence(paths, P).failing_since is None
     assert len(alerts.sent) == 1 and check_backup_freshness(paths).status == "ok"

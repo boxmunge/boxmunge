@@ -93,7 +93,7 @@ def test_backup_all_reports_the_damaged_project_and_still_backs_up_the_rest(
     seen = []
     real = backup_cmd._attempt_isolated
     monkeypatch.setattr(backup_cmd, "_attempt_isolated",
-                        lambda name, p: seen.append(name) or real(name, p)
+                        lambda name, p, signer: seen.append(name) or real(name, p, signer)
                         if name == DAMAGED else seen.append(name) or backup_cmd.BackupAttemptResult.OK)
     monkeypatch.setattr(backup_cmd, "notify", lambda *a, **k: True)
     assert backup_cmd.run_backup_all(paths) == 1
