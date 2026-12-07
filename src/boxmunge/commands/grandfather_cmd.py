@@ -50,8 +50,8 @@ CADDY_UNCONFIRMED = 3
 # through the lock wait: not an error, install.sh retries it on its next run.
 PROJECT_BUSY = 4
 COMPONENT = "supply-chain"
-_TONIGHT = ("tonight's container-update identifies them (a project with container "
-          "updates disabled needs a redeploy)")
+_TONIGHT = ("tonight's update records them (a project with container updates "
+          "disabled needs a redeploy)")
 
 
 def cmd_supply_chain_grandfather(args: list[str]) -> None:
@@ -67,9 +67,10 @@ def cmd_supply_chain_grandfather(args: list[str]) -> None:
         result = grandfather(paths, datetime.now(timezone.utc))
     except GrandfatherFailed as e:
         result, rc = e.result, 1
-        message = (f"the running digests of {', '.join(sorted(e.failures))} were not "
-                   f"recorded as approved; nothing was stopped or pulled, and {_TONIGHT}. "
-                   f"To record them now, fix the cause and run: sudo boxmunge-server {COMMAND}")
+        message = (f"boxmunge could not record the running images of "
+                   f"{', '.join(sorted(e.failures))} as your approved baseline. Nothing was "
+                   f"stopped or pulled and they keep running; {_TONIGHT}. To record them "
+                   f"now, fix the cause below and run: sudo boxmunge-server {COMMAND}")
         log_error(COMPONENT, f"{message}: {e}", paths)
         print(f"ERROR: {message}", file=sys.stderr)
         for target, why in sorted(e.failures.items()):
@@ -151,14 +152,14 @@ def _report(paths: BoxPaths, result: Grandfathered) -> None:
         for service, why in sorted(r.skipped.items()):
             print(f"  {target}/{service}: not recorded, {why}; redeploy to identify")
     if result.unidentified:
-        print(f"Not yet identified ({_TONIGHT}):")
+        print(f"Not yet recorded as approved; {_TONIGHT}:")
         for target, services in result.unidentified.items():
             print(f"  {target}: {', '.join(services)}")
     for project in sorted(result.busy):
-        line = (f"{project}: its lock stayed held, so its running digests were not recorded as "
-                f"approved. It keeps running unchanged on its tags; nothing is quarantined or "
-                f"blocked. Tonight's container-update records them; if container updates are "
-                f"disabled for it, run: {redeploy_command(paths, project)} (or "
+        line = (f"{project} was busy, so boxmunge could not record its running images as your "
+                f"approved baseline. Nothing changed and it keeps running on its image tags; "
+                f"nothing is quarantined or blocked. Tonight's update records them; if container updates "
+                f"are disabled for it, run: {redeploy_command(paths, project)} (or "
                 f"`sudo boxmunge-server {COMMAND}` once it is idle)")
         print(f"WARNING: {line}", file=sys.stderr)
         log_warning(COMPONENT, line, paths, project=project)

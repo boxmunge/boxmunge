@@ -1154,9 +1154,15 @@ Only digests first seen after the one a service runs are candidates, with the co
 puts a service on an older digest, the newer digests the box has seen become candidates again,
 and the nightly run moves it forward once they have soaked. To hold a version, pin it.
 
-The run ends with one quiet "Supply chain tonight" push listing what was applied, what is
-soaking and when its cooldown clears, what is pending, what was identified, which probes
-failed, and which signature checks failed. A night with none of those sends nothing. Project
+The run ends with one quiet "Supply chain tonight" push in plain words, grouped by what happened:
+"Could not check" (the probe failed; retried next night, or run `container-update <project>`),
+"Held" (a newer image waits behind a pin or the manual update stance; `supply-chain approve
+<project> <service>` applies it), "Updated", "Waiting" (soaking, with when it is applied),
+"First seen" (the images running now were recorded as the approved baseline; nothing changed),
+and which signature checks failed, then any notes. Each group says whether anything is needed
+from the operator, and the first line says so for the whole night ("No action needed." or
+"Action may be needed"). A group lists at most three services, then "and K more", and image
+codes are the first 12 characters of the digest. A night with none of those sends nothing. Project
 publisher trusts and untrusts not yet told come in a quiet push of their own, "Publisher trust
 changed". `container-update --dry-run` prints each
 target's plan and pulls, records and recreates nothing (a service not yet identified is not
@@ -1242,7 +1248,7 @@ explicit deploy, resolves each base afresh rather than waiting out the cooldown.
 One build resolves each `FROM` ref once, so a ref two build services share moves only when both
 move to the same digest: one whose new digest is still soaking holds it back for both, and the
 push says so. Only `security.update_stance: manual` holds a base: every build service's moved
-base is then listed as pending (`pending (manual update stance)`), and nothing is rebuilt for
+base is then listed as not rebuilt until approved (`(manual update stance)`), and nothing is rebuilt for
 it. `supply-chain pin` holds registry services only; it refuses a build service. `container_updates.enabled: false` (in
 `boxmunge.yml`, or a project's manifest) turns the rebuild off with the rest of
 container-update; a dry run (`container-update --dry-run`) does not judge bases.
@@ -1384,7 +1390,7 @@ an empty value fail manifest validation.
 - `auto`: the nightly container-update applies each digest once the cooldown clears it, as above.
 - `manual`: every registry service and every build service's bases are held, as if each were
   pinned. The nightly still probes and records first sightings, but a digest that would have
-  applied is listed as pending instead (`<project>/<service>: <digest> pending (manual update
+  applied is listed under "Held" instead (`<project>/<service>: <digest> (manual update
   stance)` in the quiet "Supply chain tonight" push), and nothing is pulled or recreated. Every
   service shows the `pinned` tier with the why "manual update stance". `boxmunge supply-chain
   approve <project> [<service>]` applies the pending digests, through the same path as the
@@ -1673,6 +1679,67 @@ Every snapshot is named `<project>-<UTC timestamp>-<unique>-<kind>.tar.gz.age`, 
 | `manual` | `backup <project>`, the MCP `backup` tool, the console, `self-test` | 5 |
 
 After each backup, the oldest snapshots of that kind beyond its count are deleted, except a snapshot something is paired with: the one the kept previous release's rollback restores, an open install's, and the one `pause` or `data chown` recorded for the next deploy. Those stay however many newer ones arrive, so a run of failed deploy attempts cannot evict the snapshot `rollback` needs. Those records are `.releases/previous.json`, `.releases/install.json` and the `pending_snapshot` entry in `state/deploy/<project>.json`. If one of them is malformed or unreadable (corrupt JSON, not UTF-8, a link or other non-regular file), no snapshot of that project is pruned: each backup still succeeds but logs a WARN naming the record, so the nightly run warns every night and that kind's snapshots accumulate until the record is fixed or removed. The next backup after that prunes as usual. Nothing is pruned either while any snapshot of the project is named for a time more than ten minutes ahead of the clock (the clock ran ahead when it was taken, or has stepped back since): retention goes by the time in each name, and with such a snapshot present every new one would sort as the oldest and be the one deleted. Each backup then logs a WARN naming the latest such snapshot, and `health` (`backup-freshness`) reports the project. Pruning resumes when the clock passes those names, or once you move the files out of `backups/`. Archives from before kinds existed (`<project>-<timestamp>.tar.gz.age`) count as `nightly` and age out as new nightly backups arrive. Other files in `backups/` are never touched. `backup.retention` must be a whole number of at least 1. `validate`, `stage`, `promote` and `prod-deploy` refuse anything else; a project that already has a bad value keeps running through an upgrade (it is a warning there), but its backups fail before they dump until it is fixed.
+
+### The backup signing key
+
+Each box has its own backup signing key, so its snapshots can carry a signature that says this
+box made them. The installer creates the key on a box that has none. The key is an Ed25519 key
+made by OpenSSH's `ssh-keygen`. It is kept at `config/signing/backup-signing.key` (the directory
+is root:root 0700, the key root 0600). No other user and no container can read it: not deploy,
+not a project. The public half is in `config/backup-signing.pub` (root:deploy 0640). That file
+also holds the box ID: 128 random bits, with no time in it. The box ID is the only thing that
+identifies the box: no
+hostname or label is recorded.
+
+Signing is done by root, through `bin/boxmunge-backup-sign`. deploy reaches it only through its
+sudo rule. The signer signs one file per call: an encrypted snapshot in a project's `backups/`.
+It records the file's sha256 and size, its name, the project (taken from the directory the file
+is in), the box ID and the time. It hands the signature back to the caller and writes nothing
+itself. The largest file it will sign is set by `backup_signing.max_size` (below).
+
+Show the key, its fingerprint and the box ID (the deploy shell allows this):
+
+```
+backup-key show
+```
+
+Copy the lines it prints into your recovery notes, next to `backup.key`. The signing key is not
+secret. Keep it somewhere the off-site store cannot change: it is what proves which snapshots
+this box made. The `ssh-ed25519` line is the same key in OpenSSH's form, so a signature can be
+checked by hand with `ssh-keygen -Y verify` (namespace `boxmunge-backup-signature-v1`).
+
+Make a new key, keeping the same box ID (root only):
+
+```
+sudo boxmunge-server backup-key rotate
+sudo boxmunge-server backup-key rotate --distrust-old
+```
+
+After a plain rotation the old key is retired but still trusted, so snapshots it signed keep
+restoring. Use `--distrust-old` after a compromise of the deploy account: deploy could have had
+signatures made for content of its choosing. Snapshots signed by a distrusted key then need the
+old key given explicitly. Take fresh backups after any rotation (`backup-all`). Rotation also
+repairs a lost key: if `config/signing/backup-signing.key` is gone, `rotate` makes a new one
+under the same box ID.
+
+The keys of other boxes, for example the box this one replaced, are trusted only if root lists
+them in `boxmunge.yml`. No command writes this block, and the installer never changes it:
+
+```yaml
+backup_signing:
+  trusted:
+    - key: bmsig-ed25519:...   # as `backup-key show` prints it on that box
+      label: old box           # your own note; optional
+  max_size: 100G               # the largest snapshot the signer signs (M or G); default 100G
+```
+
+If the key or its record is missing, has the wrong mode, or the two do not match, the installer
+stops a hand-run install and names the fix. Under an upgrade, the upgrade is not failed:
+`install.sh` warns and is re-run by the next upgrade. To check by hand:
+`sudo boxmunge-server _backup-key-ensure`. It makes the key on a box that has none. Otherwise it
+checks that the key and its record match, and names the fix when they do not. To also check
+that the signer can sign (ssh-keygen present, key usable), run
+`sudo /opt/boxmunge/bin/boxmunge-backup-sign check`. It prints the fingerprint and box ID.
 
 ### When a backup fails or goes stale
 
@@ -3205,6 +3272,13 @@ apt failure that changed nothing is reported and nothing is rolled back. When co
 come back, the alert names them and the rollback command, and nothing is rolled back: the daemon
 is healthy, and a rollback would restart every container again without fixing a project. A
 project its own start check refuses is named, with no rollback suggested: fix it and redeploy.
+Each failure alert ends with the next step: when no package was changed, that boxmunge tries
+again in the next window (or `docker-patch --now`); when packages were changed, that boxmunge
+does not undo it by itself (in window mode the next window patches again only if a newer version
+is available or the packages were rolled back) and how to check the projects and the Docker
+state. The retry sentences appear only when `host_patching.docker` is not `manual`; when
+`host_patching` cannot be used, the alert says so and promises no retry (if the whole
+`boxmunge.yml` cannot be read, no push can be sent at all: the failure is only logged).
 A run cut short (a reboot) keeps its mark and starting versions through deferrals, and the next
 tick in the window finishes it or rolls it back. The record of the runs is root's, in
 `upgrade-root/docker-patch.json`; `health` (as root) warns when a patch has been pending with no

@@ -373,7 +373,7 @@ def test_a_failed_grandfathering_is_noted_and_caddy_still_starts(
     proc = _policy(tmp_path, from_shim=from_shim, script_rc=0, grandfather_rc=1)
     assert "rest of the install" in proc.stdout
     assert proc.returncode == (0 if from_shim else 1), proc.stderr
-    assert "the running digests were not all recorded as approved" in proc.stderr
+    assert "could not record all running images as your approved baseline" in proc.stderr
     assert "sudo boxmunge-server _supply-chain-grandfather" in proc.stderr
     calls = (tmp_path / "calls").read_text().splitlines()
     assert [c.split(" ", 2)[1] for c in calls[:2]] == [
@@ -416,9 +416,9 @@ def test_a_busy_project_is_noted_gently_and_the_install_carries_on(tmp_path: Pat
     proc = _policy(tmp_path, from_shim=from_shim, script_rc=0, grandfather_rc=4)
     assert "rest of the install" in proc.stdout
     assert proc.returncode == (0 if from_shim else 1), proc.stderr
-    assert "a busy project's digests are not yet recorded" in proc.stderr
+    assert "a busy project's running images are not yet recorded" in proc.stderr
     assert "not all recorded" not in proc.stderr
-    assert "the running digests were not all recorded" not in proc.stderr
+    assert "could not record all running images" not in proc.stderr
     calls = (tmp_path / "calls").read_text().splitlines()
     assert calls[1].split(" ", 2)[1] == "_supply-chain-caddy-seed"
     assert calls[2].startswith("docker compose ")

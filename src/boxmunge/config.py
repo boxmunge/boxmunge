@@ -116,6 +116,8 @@ def read_config(paths: BoxPaths) -> tuple[dict[str, Any], list[Problem]]:
             raw = yaml.safe_load(f) or {}
     except yaml.YAMLError as e:
         raise ConfigError(f"Config is not valid YAML: {config_file}{yaml_position(e)}") from e
+    except RecursionError as e:
+        raise ConfigError(f"Config is nested too deeply to read: {config_file}") from e
     except (OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"Cannot read config {config_file}: {e}") from e
     if not isinstance(raw, dict):
@@ -140,7 +142,7 @@ def _validate_boolean_block(config: dict[str, Any], name: str, key: str, example
     block = config[name]
     if not isinstance(block, dict):
         raise ConfigError(f"'{name}' in {config_file} must be a mapping, e.g. '{example}'")
-    unknown = sorted(set(block) - {key})
+    unknown = sorted(set(block) - {key}, key=str)
     if unknown:
         raise ConfigError(
             f"Unknown key(s) under '{name}' in {config_file}: "

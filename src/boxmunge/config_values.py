@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable, NamedTuple
 
 from boxmunge.host_patching import DOCKER_MODES, acknowledgement_problem, parse_window
 from boxmunge.manifest_fields import VALID_STRATEGIES
+from boxmunge.backup_signing_config import setting_problems as signing_problems
 from boxmunge.retention_config import setting_problems as retention_problems
 from boxmunge.supply_chain.settings import cooldown_problem
 
@@ -255,6 +256,7 @@ TOP_LEVEL: dict[str, Check] = {
 }
 # backup_max_age, backup_remote_max_age, backup_remote_lifecycle and
 # logging.max_age are checked together by retention_config.
+# The optional backup_signing block is checked by backup_signing_config.
 
 # reboot_window is handed to the OS's unattended upgrades as written
 # (bootstrap/init-host.sh), which take more forms than HH:MM; boxmunge
@@ -301,7 +303,7 @@ def value_problems(config: dict[str, Any], where: object) -> list[Problem]:
                 problems.append(Problem(
                     "security.cooldown_hours", f"'security.cooldown_hours' in {where}: {wrong}"))
     problems += [Problem(name, f"'{name}' in {where} {what}")
-                 for name, what in retention_problems(config)]
+                 for name, what in retention_problems(config) + signing_problems(config)]
     if "public_addresses" in config:
         wrong = public_addresses_problem(config["public_addresses"])
         if wrong is not None:

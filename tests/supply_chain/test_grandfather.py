@@ -409,7 +409,7 @@ def test_the_command_renders_what_it_changed_and_reports(box, fake_containers, m
     out = capsys.readouterr().out
     assert "running images were recorded as approved; nothing was frozen" in out
     assert f"  myapp/api: not recorded, {BUILD_NAME}; redeploy to identify" in out
-    assert "  myapp: web" in out and "container-update identifies them" in out
+    assert "  myapp: web" in out and "tonight's update records them" in out
     assert rendered == [("myapp", "supply-chain")]
     assert f"docker.io/library/caddy@{D1}" in (box.caddy / "compose.override.yml").read_text()
 
@@ -440,8 +440,8 @@ def test_a_busy_project_warns_and_exits_4_without_an_error(
         assert _cmd(monkeypatch, box, rendered=[]) == 4
     err = capsys.readouterr().err
     assert "ERROR" not in err
-    assert "WARNING: myapp: its lock stayed held" in err
-    assert "keeps running unchanged on its tags" in err
+    assert "WARNING: myapp was busy" in err
+    assert "keeps running on its image tags" in err
     assert "nothing is quarantined or blocked" in err
     assert "container updates are disabled" in err and "--redeploy" in err
 
@@ -458,8 +458,8 @@ def test_a_genuine_failure_is_still_an_error_and_wins_over_busy(
     with project_lock("myapp", box):
         assert _cmd(monkeypatch, box, rendered=[]) == 1
     err = capsys.readouterr().err
-    assert "ERROR: the running digests of other were not recorded" in err
-    assert "WARNING: myapp: its lock stayed held" in err
+    assert "ERROR: boxmunge could not record the running images of other" in err
+    assert "WARNING: myapp was busy" in err
 
 
 def test_the_command_is_root_only(box, monkeypatch, capsys) -> None:

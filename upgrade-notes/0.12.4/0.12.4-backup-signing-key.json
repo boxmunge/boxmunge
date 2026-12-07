@@ -1,0 +1,12 @@
+{
+ "id": "0.12.4-backup-signing-key",
+ "scope": "box",
+ "when": "after",
+ "kind": "recommended",
+ "title": "Each box has a backup signing key: add it to your recovery notes",
+ "change": "The installer makes a backup signing key for this box. It is an Ed25519 key in config/signing/, readable by root alone, never by deploy or a project. Its public half and the box's random ID are in config/backup-signing.pub. Root signs through bin/boxmunge-backup-sign; deploy's sudo rule now also allows its check and sign. boxmunge.yml accepts an optional backup_signing block: trusted (other boxes' keys) and max_size. If the key cannot be made or checked, the upgrade still completes: install.sh warns and runs again at the next upgrade.",
+ "verify": "As the deploy user, 'backup-key show' prints the key, its fingerprint and the box ID. Copy them into your recovery notes beside backup.key.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

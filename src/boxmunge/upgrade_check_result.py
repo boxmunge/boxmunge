@@ -25,7 +25,9 @@ from typing import Any
 
 from boxmunge.readiness_contract import ContractError, Finding, Readiness, parse, to_json
 from boxmunge.upgrade_notes import NotesError, _unique_keys
-from boxmunge.upgrade_shim import printable, printable_lines, stderr_tail, sudo_refusal
+from boxmunge.upgrade_shim import (
+    SHIM_VERB, printable, printable_lines, stderr_tail, sudo_refusal,
+)
 
 CHECK_CONTRACT = 1
 RESULTS = ("pass", "blocked", "cant_verify")
@@ -157,7 +159,7 @@ def parse_check(stdout: str, stderr: str, returncode: int, *, target: str,
     except (ValueError, RecursionError):
         doc = None
     if not isinstance(doc, dict) or "check" not in doc:
-        hint = sudo_refusal(stderr)
+        hint = sudo_refusal(stderr, entry=SHIM_VERB)
         return _no_verdict(target, installed, "the upgrade shim gave no verdict: "
                            + stderr_tail(stderr) + (f". {hint}" if hint else ""))
     try:

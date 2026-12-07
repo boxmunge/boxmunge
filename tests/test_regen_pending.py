@@ -122,9 +122,9 @@ def test_a_lock_held_past_the_wait_is_retried_recorded_and_said_last(
     assert regen_pending.pending(paths) == {P: RUNNING}
     last = err.strip().splitlines()[-1]
     assert last.startswith("WARNING: 1 project(s) were busy")
-    assert "recorded as pending regeneration" in last
+    assert "still needs its config regenerated" in last
     assert f"`prod-deploy {P} --redeploy`" in last
-    assert any("recorded as pending regeneration" in a for a in alerts)
+    assert any("still needs its config regenerated" in a for a in alerts)
 
 
 def test_a_project_released_before_the_retry_is_applied_not_recorded(
@@ -162,7 +162,7 @@ def test_a_record_that_cannot_be_written_is_said_and_the_apply_goes_on(
         release.set()
         holder.join()
     assert excluded.busy == [P] and "disk full" in excluded.unrecorded
-    assert "could NOT be recorded" in upgrade_exclusions.pending_text(paths, excluded)
+    assert "could NOT be noted" in upgrade_exclusions.pending_text(paths, excluded)
 
 
 # --- ending an entry ---

@@ -64,3 +64,25 @@ class TestAllCommandsDispatch:
     ])
     def test_dangerous_command_rejected(self, command: str) -> None:
         assert run_command(command, []) == 1
+
+
+class TestBackupKeyInTheDeployShell:
+    """Only the read-only forms of backup-key reach boxmunge-server."""
+
+    @patch("boxmunge.shell.subprocess.run")
+    @pytest.mark.parametrize("args", [["show"], ["show", "--json"], [], ["--help"]])
+    def test_read_only_forms_dispatch(self, mock_run: MagicMock, args: list[str]) -> None:
+        mock_run.return_value = MagicMock(returncode=0)
+        assert run_command("backup-key", args) == 0
+        mock_run.assert_called_once_with(["boxmunge-server", "backup-key", *args])
+
+    @patch("boxmunge.shell.subprocess.run")
+    @pytest.mark.parametrize("args", [
+        ["rotate"], ["rotate", "--distrust-old"], ["--rotate"], ["x", "rotate"], ["ROTATE"],
+        ["rotate=1"], ["--", "rotate"], ["--json", "show"], ["list"],
+    ])
+    def test_every_other_form_is_refused(self, mock_run: MagicMock, args: list[str],
+                                         capsys) -> None:
+        assert run_command("backup-key", args) == 1
+        mock_run.assert_not_called()
+        assert "sudo boxmunge-server backup-key rotate" in capsys.readouterr().err

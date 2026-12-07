@@ -131,7 +131,8 @@ MCP still keep their own tables, so adding a command means touching several plac
 
 | Path | Owner | Contents |
 |---|---|---|
-| `/opt/boxmunge/config/` | root:deploy | `boxmunge.yml`, backup key, host secrets, suppressions |
+| `/opt/boxmunge/config/` | root:deploy | `boxmunge.yml`, backup key, host secrets, suppressions, and `backup-signing.pub` (root:deploy 0640): the backup signing key's public record (its key, retired keys and the random box ID; `backup_signing_key`) |
+| `/opt/boxmunge/config/signing/` | root:root 0700 | `backup-signing.key` (root 0600), the box's Ed25519 backup signing key in OpenSSH form. Never mounted into a container, never readable by deploy; read only by the root signer (`backup_sign_entry`, through `bin/boxmunge-backup-sign`) through descriptors |
 | `/opt/boxmunge/projects/<p>/` | deploy | manifest, compose files, generated overlay, secrets, backups, data |
 | `/opt/boxmunge/inbox/` | deploy | uploaded bundles waiting for `stage` or `prod-deploy` |
 | `/opt/boxmunge/state/` | deploy | registry, locks, health, deploy, staging, scan, KEV, container-update, platform-update and OS-update state, the certificate watch (`cert-watch.json`) and the box's `certs retry` cooldown (`certs-retry.json`), and the unconfigured-alerts log throttle |
@@ -339,6 +340,8 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | Module | Functions |
 |---|---|
 | `backup.py` | `publish_new` |
+| `backup_sign_entry.py` | `_open_temp` (the encrypted temp the signer hashes, beneath the descriptor of `projects/<p>/backups/` reached without following a link; regular, one link, the platform owner's, within `backup_signing.max_size`) |
+| `backup_signing_key.py` | `load_private_key`, `_new_key` (the signing key, beneath the checked descriptor of root's 0700 `config/signing/`; 4 KiB), `read_record` (`config/backup-signing.pub`, refused unless root's and not group- or other-writable; 64 KiB) |
 | `bind_sources.py` | `_hash_file`, `_open_in_project` |
 | `caddy.py` | `read_override` |
 | `compose_images.py` | `read_dockerfile` |
