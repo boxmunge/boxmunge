@@ -68,11 +68,25 @@ def rollback_command(changes: dict[str, tuple[str, str]]) -> str:
     return f"apt-get install --allow-downgrades {versions}"
 
 
+_STATUS = "sudo boxmunge-server docker-patch --status"
+_UNTOUCHED = ("This run did not change any Docker package. Fix the cause above; boxmunge "
+              "tries again in the next maintenance window, or run it now: "
+              "sudo boxmunge-server docker-patch --now. See the state with: " + _STATUS)
+_CHANGED = ("This run changed Docker packages (versions above) and could not confirm that "
+            "everything runs well on them. boxmunge will not retry by itself. Check the "
+            "projects with: boxmunge status. See the Docker state with: " + _STATUS +
+            ". If the message above gives a command, it is the way back.")
+_ROLLED_BACK = ("Docker is back on its previous packages, and the projects were restarted "
+                "and checked healthy again. boxmunge tries the patch again in the next "
+                "maintenance window; see what is pending with: " + _STATUS)
+
+
 def failed(paths: BoxPaths, night: str, detail: str,
            changes: dict[str, tuple[str, str]] | None = None, *, carry: bool = False) -> int:
     rec.record(paths, night, "failed", detail, changes=changes, carry=carry)
     log_error(COMPONENT, f"Docker patch failed: {detail}", paths)
-    notify(paths, "Docker patch failed", detail, component=COMPONENT, priority=1)
+    notify(paths, "Docker patch failed", f"{detail}\n\n{_CHANGED if changes else _UNTOUCHED}",
+           component=COMPONENT, priority=1)
     print(f"docker-patch: FAILED: {detail}")
     return 1
 
@@ -107,7 +121,8 @@ def roll_back(paths: BoxPaths, night: str, names: list[str],
               + ", ".join(f"{n} {a}" for n, (a, _) in sorted(changes.items())))
     rec.record(paths, night, "rolled_back", detail, changes=changes)
     log_error(COMPONENT, f"Docker patch rolled back: {detail}", paths)
-    notify(paths, "Docker patch rolled back", detail, component=COMPONENT, priority=1)
+    notify(paths, "Docker patch rolled back", f"{detail}\n\n{_ROLLED_BACK}",
+           component=COMPONENT, priority=1)
     return 1
 
 

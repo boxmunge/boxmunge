@@ -212,10 +212,11 @@ def notify_exclusions(paths: BoxPaths, excluded: Exclusions) -> None:
                  f"The upgrade did not migrate, regenerate or restart these projects; their "
                  f"containers keep running as they are:\n{lines}", priority=1)
     if excluded.busy:
-        _summary(paths, "upgrade: busy projects skipped, not regenerated",
-                 f"These projects stayed busy through the wait and a retry, and keep the "
-                 f"configs an older release wrote until their next deploy, resume or "
-                 f"recover: {pending_text(paths, excluded)}",
+        _summary(paths, "upgrade: busy projects skipped, still on old generated config",
+                 f"The upgrade skipped these busy projects (they stayed busy through the wait "
+                 f"and a retry), so their generated config is still the old version; they "
+                 f"keep running. When one is idle, run its command (its next deploy, resume "
+                 f"or recover also regenerates it): {pending_text(paths, excluded)}",
                  priority=1)
 
 
@@ -223,9 +224,9 @@ def pending_text(paths: BoxPaths, excluded: Exclusions) -> str:
     """Each busy project with its fix, and whether it is recorded."""
     fixes = "; ".join(f"{n}: run `{redeploy_or_bare(paths, n)}`" for n in sorted(excluded.busy))
     if excluded.unrecorded is None:
-        return (f"{fixes}. Each is recorded as pending regeneration (health warns, and the "
-                f"Docker patch waits for it if its configs predate this release's overlay "
-                f"rules) until that runs.")
+        return (f"{fixes}. Each is recorded as pending regeneration: `health` warns until it "
+                f"is done, and the Docker patch waits for it if its generated config is older "
+                f"than this release's rules need.")
     return (f"{fixes}. They could NOT be recorded as pending regeneration "
             f"({excluded.unrecorded}), so the Docker patch will not wait for them.")
 

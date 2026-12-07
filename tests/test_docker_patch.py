@@ -165,6 +165,8 @@ def test_a_held_project_the_restart_could_wake_stops_the_patch(
     assert _run(paths) == 1
     assert box.installs == [] and _record(paths)["result"] == "failed"
     assert "shop-web-1" in box.alerts[-1][1] and box.alerts[-1][0] == "Docker patch failed"
+    assert "did not change any Docker package" in box.alerts[-1][1]
+    assert "sudo boxmunge-server docker-patch --now" in box.alerts[-1][1]
 
 
 def test_a_daemon_that_fails_its_checks_is_rolled_back(paths: BoxPaths, box: Box) -> None:
@@ -174,6 +176,7 @@ def test_a_daemon_that_fails_its_checks_is_rolled_back(paths: BoxPaths, box: Box
     record = _record(paths)
     assert record["result"] == "rolled_back" and "remapping is off" in record["detail"]
     assert box.alerts[-1][0] == "Docker patch rolled back"
+    assert "checked healthy again" in box.alerts[-1][1]
 
 
 def test_no_rollback_when_the_repository_no_longer_offers_the_previous_version(

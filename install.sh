@@ -342,10 +342,10 @@ grandfather_digests() {
         3) note_incomplete "Docker Hub did not confirm the digest Caddy runs (see the WARNING" \
                "above), so Caddy starts on the release floor digest instead; the nightly" \
                "container-update moves it on from there as for any approved digest." ;;
-        4) note_incomplete "a busy project's digests are not yet recorded (see the WARNING" \
-               "above); it runs on unchanged, and the next run retries." ;;
-        *) note_incomplete "the running digests were not all recorded as approved (see above);" \
-               "every container keeps running, and tonight's container-update identifies them." \
+        4) note_incomplete "a busy project's running images are not yet recorded as your approved" \
+               "baseline (see the WARNING above); it keeps running, and the next run retries." ;;
+        *) note_incomplete "boxmunge could not record all running images as your approved baseline" \
+               "(see above); every container keeps running, and tonight's update records them." \
                "To record them now, once the cause is fixed: sudo ${GRANDFATHER}" ;;
     esac
 }
@@ -571,8 +571,8 @@ fi
 fail_if_incomplete() {
     [[ -n "${INCOMPLETE}" ]] || return 0
     BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/installer-fingerprint.sh" forget
-    echo "  Installer fingerprint not recorded: the next upgrade re-runs install.sh" \
-         "to retry what did not complete"
+    echo "  Install not marked complete: the next upgrade will run install.sh again" \
+         "to retry the steps listed above"
     [[ "${FROM_UPGRADE_SHIM}" -eq 0 ]] || return 0
     echo "" >&2
     echo "ERROR: boxmunge is installed, but these steps did not complete (see the WARNINGs above):" >&2
@@ -592,7 +592,7 @@ fi
 echo ""
 echo "========================================================"
 if [[ -n "${INCOMPLETE}" ]]; then
-    echo "  boxmunge ${INSTALLED_VERSION} installed, but not every step completed:"
+    echo "  boxmunge ${INSTALLED_VERSION} is installed and running; fix each step below, then run: boxmunge doctor"
     printf '%s' "${INCOMPLETE}"
 else
     echo "  boxmunge ${INSTALLED_VERSION} installed successfully"
