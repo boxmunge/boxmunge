@@ -57,6 +57,7 @@ from boxmunge.commands.caddy_trust_cmd import cmd_caddy_trust_apply
 from boxmunge.commands.crowdsec_apply_cmd import cmd_crowdsec_apply
 from boxmunge.commands.kev_prime_cmd import cmd_kev_prime
 from boxmunge.commands.unban_cmd import cmd_unban
+from boxmunge.commands.retention_cmd import cmd_retention
 from boxmunge.commands.grandfather_cmd import cmd_supply_chain_grandfather
 from boxmunge.commands.supply_chain_cmd import cmd_supply_chain
 from boxmunge.commands.readiness_cmd import cmd_upgrade_readiness
@@ -131,6 +132,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "_crowdsec-apply": cmd_crowdsec_apply,
     "_kev-prime": cmd_kev_prime,
     "unban": cmd_unban,
+    "retention": cmd_retention,
     "_run-job": cmd_run_job,
     "job": cmd_job,
     "jobs": cmd_jobs,

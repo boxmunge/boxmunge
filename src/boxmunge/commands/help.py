@@ -136,6 +136,7 @@ Operator only (as root, not in the deploy shell):
                           Take a host-wide publisher trust back
   project-forget <p>      Drop a registry entry whose project directory is gone
   unban <ip>              Lift CrowdSec's ban on one address (as root)
+  retention [--json]      Show each log's bound and its oldest line (read-only)
   _audit-seal             Make the action audit log append-only again (install
                           does it; health's audit-log check names it)
   bundle <dir>            Build a bundle on this machine (the client's

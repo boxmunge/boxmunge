@@ -1,0 +1,12 @@
+{
+ "id": "0.12.4-retention-view",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "A retention command shows each log's bound and its oldest line",
+ "change": "New operator command 'sudo boxmunge-server retention' (--json for scripts): read-only, it lists the Caddy and container logs, the journal, CrowdSec's alert database, boxmunge's own log and the local and off-site snapshots, each with who owns its configuration, the bound now, the logging.max_age (or backup_max_age) target and the oldest line present, and marks a source EXCEEDS when its oldest line is older than the setting. It does not contact the network and changes nothing; the deploy shell does not run it. OPERATIONS.md gains a table of where the box keeps data about visitors.",
+ "verify": "As the supervisor user, 'sudo boxmunge-server retention' prints one block per source and ends with 'holds: none (not available yet)'.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}
