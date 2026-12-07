@@ -570,6 +570,12 @@ Snapshots of a project it did not reach, or that was busy, are recorded by inode
 ctime in root's `upgrade-root/adopt-pending.json` (bounded), and root's `check-all` signs only
 those, under the same checks.
 
+**Health.** `health` (`backup-signing`, root only; skipped in the deploy shell) warns when the
+signer cannot sign, deploy's sudo rule lacks its entry, adopted snapshots still wait, or a
+project's newest snapshot has no signature file. It never reports an error, so it cannot roll
+back an upgrade on probation. The operator's side of all this, with every refusal and its fix,
+is "Signed backups" in `OPERATIONS.md`.
+
 **What a compromised deploy can and cannot do.** A signature means "this box made or accepted
 this backup". It does not mean "nobody tampered with the content before it was signed".
 deploy writes the backups, so a compromised deploy can:

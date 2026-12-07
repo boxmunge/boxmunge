@@ -320,6 +320,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `health_checks/upgrade_slot.py` | `check_upgrade_slot` | `active-slot` | `upgrade-state/` |
 | `log_bounds/files.py` | `read_config` | the configuration files `retention-apply` manages (journald's drop-in, CrowdSec's `config.yaml` and `.local`, `auditd.conf`; root's, read the same way all the same) | `/etc/` |
 | `health_checks/platform_files.py` | `_sudoers` | `boxmunge-deploy`, deploy's sudo rule, checked for its `Defaults` line (root's, not deploy-writable; read the same way all the same) | `/etc/sudoers.d/` |
+| `health_checks/backup_signing.py` | `_sudo_entry` | `boxmunge-deploy`, deploy's sudo rule, checked for its backup signer entry (read the same way as `platform_files._sudoers`) | `/etc/sudoers.d/` |
 | `project_yaml.py` | `read_project_bytes` | a project's YAML file (`manifest.yml`, `compose.yml` and the files it includes; the staging base and a release tree's): see below. Cap: 1 MiB | `projects/<p>/` |
 | `health_checks/projects.py` | `_drifted` | `<p>.conf`, compared with the generated site (capped at the size of a site file) | `caddy/sites/` |
 | `commands/diff_cmd.py` | `run_diff` | `<p>.conf` and `compose.boxmunge.yml`, compared (the site cap; 1 MiB) | `caddy/sites/`, `projects/<p>/` |
