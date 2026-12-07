@@ -218,8 +218,10 @@ def _apply_log_bounds(paths: BoxPaths, step: int, total: int) -> None:
               file=sys.stderr)
         return
     if not outcome.ok:
-        print("  WARNING: the log retention bounds are not all in place (see above); the "
-              "daily boxmunge-log-retention run tries again", file=sys.stderr)
+        print("  WARNING: the log retention bounds are not all in place (see above). The daily "
+              "boxmunge-log-retention run tries again, except a change that made its service "
+              "fail, which it retries a week later; `sudo boxmunge-server retention-apply` "
+              "retries everything now", file=sys.stderr)
 
 
 def _report_busy(paths: BoxPaths, excluded: Exclusions, restart: Restart) -> None:

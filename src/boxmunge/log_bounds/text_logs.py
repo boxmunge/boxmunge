@@ -34,8 +34,8 @@ from typing import Any
 import yaml
 
 from boxmunge.log_bounds import files
-from boxmunge.log_bounds.base import BoundsError, Layout
-from boxmunge.log_bounds.plan import Rotate, SourcePlan
+from boxmunge.log_bounds.base import InvalidConfig, BoundsError, Layout
+from boxmunge.log_bounds.plan import Remove, Rotate, SourcePlan
 from boxmunge.log_bounds.horizon import Horizon
 
 # logrus TextFormatter with CrowdSec's TimestampFormat "02-01-2006 15:04:05".
@@ -225,7 +225,15 @@ def crowdsec(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
                 reopen=lambda: host.reload("crowdsec"),
                 check=lambda: host.ensure_active("crowdsec"))
     if any(isinstance(a, Rotate) for a in out.actions):   # removals alone need no reload
-        host.crowdsec_check(layout.crowdsec_config)
+        try:
+            host.crowdsec_check(layout.crowdsec_config)
+        except InvalidConfig as e:
+            # No rotation (it needs a reload); old closed logs still go.
+            out.problems.append(f"{e}; its logs are not rotated (that needs a reload)")
+            out.actions = [a for a in out.actions if not isinstance(a, Rotate)
+                           and not (isinstance(a, Remove) and a.rotated_from)]
+            out.kept = [k for k in out.kept if k.name not in {_target(log, horizon)
+                                                              for log in logs}]
     return out
 
 

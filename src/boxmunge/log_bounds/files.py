@@ -18,7 +18,7 @@ from pathlib import Path
 from boxmunge.fileutil import atomic_write_bytes
 from boxmunge.fs_nofollow import open_regular_nofollow, read_text_nofollow_or_none, unlink_nofollow
 from boxmunge.fs_walk import open_dir_path
-from boxmunge.log_bounds.base import BoundsError, InvalidConfig, Layout
+from boxmunge.log_bounds.base import BoundsError, InvalidConfig, Layout, ServiceFailed
 
 FIRST_LINE_LIMIT = 64 * 1024
 
@@ -79,10 +79,10 @@ def sync_then(path: Path, text: str | None, layout: Layout, then, **kwargs) -> b
         try:
             then()
         except BoundsError as again:
-            raise BoundsError(f"{e}; {path} was put back as it was, and the restart on it "
-                              f"failed too: {again}") from e
-        raise BoundsError(f"{e}; {path} was put back as it was and the service restarted on "
-                          f"it; the next run tries again") from e
+            raise ServiceFailed(f"{e}; {path} was put back as it was, and the restart on it "
+                                f"failed too: {again}") from e
+        raise ServiceFailed(f"{e}; {path} was put back as it was and the service restarted "
+                            f"on it") from e
     return True
 
 

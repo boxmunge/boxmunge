@@ -37,7 +37,9 @@ from boxmunge.log_bounds import auditd, boxmunge_logs, crowdsec_db, journald, te
 from boxmunge.log_bounds.base import Layout
 from boxmunge.log_bounds.horizon import Horizon
 from boxmunge.log_bounds.host import Host
-from boxmunge.log_bounds.plan import Limits, Remove, SourcePlan, execute, failure
+from boxmunge.log_bounds.plan import (
+    Limits, Remove, SourcePlan, execute, failure, preview_key,
+)
 from boxmunge.paths import BoxPaths
 from boxmunge.retention_config import parse_age
 
@@ -74,6 +76,7 @@ class SourceResult:
     gone: int = 0             # planned, but moved or removed by something else first
     not_attempted: int = 0    # planned, but the source stopped at a failure first
     new_since_preview: int = 0
+    hold_failed: int = 0      # planned, but replaced since (reported as a problem)
 
 
 @dataclass
@@ -102,9 +105,13 @@ class Outcome:
         return sum(r.gone for r in self.sources)
 
     @property
-    def removal_idents(self) -> frozenset[tuple[int, int]]:
-        return frozenset(a.ident for r in self.sources for a in r.plan.actions
+    def removal_idents(self) -> frozenset[tuple]:
+        return frozenset(preview_key(a) for r in self.sources for a in r.plan.actions
                          if isinstance(a, Remove))
+
+    @property
+    def hold_failed(self) -> int:
+        return sum(r.hold_failed for r in self.sources)
 
     @property
     def not_attempted(self) -> int:
@@ -149,7 +156,7 @@ def plan_all(paths: BoxPaths, layout: Layout, host, horizon: Horizon | None) -> 
 
 
 def run(paths: BoxPaths, *, dry_run: bool = False, purge: bool = False,
-        only: frozenset[tuple[int, int]] | None = None, layout: Layout | None = None,
+        only: frozenset[tuple] | None = None, layout: Layout | None = None,
         host=None, now: datetime | None = None) -> Outcome:
     """`purge` (--purge-now: the operator's, confirmed and audited by the
     command; never the timer's) removes files that merely span the cutoff;
@@ -201,7 +208,7 @@ def _revert_needed(paths: BoxPaths, layout: Layout, host) -> bool:
 
 def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
             horizon: Horizon | None, outcome: Outcome,
-            only: frozenset[tuple[int, int]] | None) -> None:
+            only: frozenset[tuple] | None) -> None:
     """Execute every source's plan; the record and the log are written
     whatever happens on the way."""
     previous = _previous_failures(paths, now)
@@ -211,7 +218,7 @@ def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
             # Also archives boxmunge.log's active file if it is from an earlier day.
             log_operation(COMPONENT, f"applying {SETTING} {outcome.max_age}", paths)
         outcome.sources = plan_all(paths, layout, host, horizon)
-        limits = Limits(only, {p: f["sha"] for p, f in previous.items()} if unattended() else {})
+        limits = Limits(only, previous if unattended() else {})
         for result in outcome.sources:
             try:
                 ex = execute(result.plan, outcome.cutoff, layout, limits)
@@ -221,11 +228,13 @@ def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
             result.done, result.removed, result.gone = ex.done, ex.removed, ex.gone
             result.not_attempted, result.new_since_preview = (ex.not_attempted,
                                                               ex.new_since_preview)
+            result.hold_failed = ex.hold_failed
             result.problems += ex.problems
-            for path, sha in ex.failed_configs.items():
-                same = previous.get(path, {}).get("sha") == sha
-                failed[path] = {"sha": sha, "at": previous[path]["at"] if same
-                                else now.isoformat()}
+            for path, entry in ex.failed_configs.items():
+                # A real attempt starts the week again; a skip leaves it as it was.
+                failed[path] = ({"sha": entry["sha"], "error": entry["error"],
+                                 "at": now.isoformat()} if entry["attempted"]
+                                else previous[path])
     finally:
         try:
             _record(paths, outcome, now, failed)

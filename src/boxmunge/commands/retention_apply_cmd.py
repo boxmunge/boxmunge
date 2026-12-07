@@ -62,6 +62,7 @@ def print_outcome(outcome: Outcome, indent: str = "", *, preview: bool = False) 
             print(f"{indent}    {'would ' if outcome.dry_run else ''}{line}")
         counts = [(n, what) for n, what in ((result.gone, "already gone"),
                                             (result.new_since_preview, "new since the preview"),
+                                            (result.hold_failed, "replaced since planned"),
                                             (result.not_attempted, "not attempted"))
                   if n and not outcome.dry_run]
         if counts:
@@ -124,7 +125,7 @@ def _purge(paths: BoxPaths, yes: bool) -> int:
     try:
         done = {**params, "files_planned": outcome.planned_removals,
                 "removed": outcome.removed, "already_gone": outcome.already_gone,
-                "skipped_new": outcome.new_since_preview,
+                "skipped_new": outcome.new_since_preview, "hold_failed": outcome.hold_failed,
                 "not_attempted": outcome.not_attempted}
         audit.append(audit_record(who, AUDIT_ACTION, "succeeded" if outcome.ok else "failed",
                                   params=done, message="; ".join(outcome.problems) or None))

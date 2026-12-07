@@ -193,7 +193,7 @@ def test_an_unattended_run_does_not_retry_a_failed_change_daily(paths, layout, h
     host.calls.clear()
     outcome = _run(paths, layout, host, "3d", now=NOW + timedelta(days=1))
     assert "restart crowdsec" not in host.calls
-    assert any("retries it after a week" in p for p in outcome.problems)
+    assert any("not retried" in p and "crowdsec is not active" in p for p in outcome.problems)
     host.calls.clear()
     _run(paths, layout, host, "3d", now=NOW + timedelta(days=8))
     assert "restart crowdsec" in host.calls                   # a week on: tried again

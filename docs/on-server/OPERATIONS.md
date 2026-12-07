@@ -3173,7 +3173,9 @@ checked before anything is done (a configuration broken by something else is rep
 check's first error line, and left alone) and again with boxmunge's change (refused: the file is
 put back). After every restart, reload or signal, the service must still be active a few seconds
 later, or the run reports it as failed. The daily timer does not retry a change whose restart
-failed for a week (each retry would restart the service twice); a run by hand always retries. Rotations are
+failed until a week after the last failed attempt (each retry would restart the service twice);
+the skip names the original error, and a run by hand always retries. A change that could not
+even be written (a full disk, say) is retried at the next run. Rotations are
 separate and happen most days on a busy box: each run that finds an active log over a day old has
 journald rotate, CrowdSec reload (`systemctl reload crowdsec`), fail2ban reopen its log
 (`fail2ban-client flushlogs`) or auditd rotate (`SIGUSR1`). A reopen that fails renames the log

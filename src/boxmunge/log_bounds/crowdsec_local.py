@@ -68,12 +68,7 @@ _StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _m
 def load(text: str, path) -> dict[str, Any]:
     """The document as a mapping ({} for an empty or comment-only file).
     Raises BoundsError for invalid YAML, a repeated key or a non-mapping."""
-    if "\r" in text:
-        raise BoundsError(f"{path} has CR (Windows or old Mac) line endings; boxmunge will not "
-                          f"edit it. Convert it to plain newlines")
-    if text.startswith("\ufeff"):
-        raise BoundsError(f"{path} starts with a byte-order mark; boxmunge will not edit it. "
-                          f"Remove the mark")
+    _plain(text, path)
     try:
         doc = yaml.load(text, Loader=_StrictLoader) if text.strip() else None  # noqa: S506
     except yaml.YAMLError as e:
@@ -83,6 +78,18 @@ def load(text: str, path) -> dict[str, Any]:
     if not isinstance(doc, dict):
         raise BoundsError(f"{path} is not a YAML mapping; boxmunge will not edit it")
     return doc
+
+
+def _plain(text: str, path) -> None:
+    if "\r" in text:
+        raise BoundsError(f"{path} has CR (Windows or old Mac) line endings; boxmunge will not "
+                          f"edit it. Convert it to plain newlines")
+    if text.startswith("\ufeff"):
+        raise BoundsError(f"{path} starts with a byte-order mark; boxmunge will not edit it. "
+                          f"Remove the mark")
+
+
+_END_LINE = re.compile(re.escape(END) + rf"(?:{re.escape(CREATED)})?(?:{re.escape(NO_FINAL_NEWLINE)})?")
 
 
 @dataclass(frozen=True)
@@ -102,6 +109,11 @@ def split(text: str, path) -> Split:
     ends = [i for i, line in enumerate(lines) if line.strip().startswith(END)]
     if not begins and not ends:
         return Split(text, ours=False)
+    _plain(text, path)
+    if any(not _END_LINE.fullmatch(lines[i].strip()) for i in ends):
+        raise BoundsError(f"{path}: boxmunge's end marker line was changed (edited by hand?); "
+                          f"nothing is changed or restarted. Put back the line from '{END}', "
+                          f"then run `sudo boxmunge-server retention-apply`")
     if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
         raise BoundsError(f"{path} has boxmunge's retention markers out of order or "
                           f"repeated; remove the lines from '{BEGIN}' to '{END}' and run "

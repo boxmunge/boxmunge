@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from boxmunge.log_bounds import files
-from boxmunge.log_bounds.base import BoundsError, Layout
+from boxmunge.log_bounds.base import BoundsError, Layout, ServiceFailed
 
 DAY_SECONDS = 86400.0
 
@@ -132,17 +132,27 @@ class Executed:
     gone: int = 0              # planned, but moved or removed by something else first
     not_attempted: int = 0     # planned, but the source stopped at a failure first
     new_since_preview: int = 0 # planned, but not in the preview the operator confirmed
-    failed_configs: dict[str, str] = field(default_factory=dict)   # path -> sha256
+    hold_failed: int = 0       # planned, but could not be held open (replaced meanwhile)
+    # path -> {"sha", "error", "attempted"}: a change whose service failed on
+    # it (attempted), or one skipped for an earlier such failure.
+    failed_configs: dict[str, dict] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class Limits:
-    """What a run may do beyond its plan. `only`: the (dev, ino) of the files
-    a confirmed --purge-now preview listed; nothing else is removed. `skip`:
-    managed files whose same change failed recently (path -> sha256 of the
-    content), not retried by an unattended run."""
-    only: frozenset[tuple[int, int]] | None = None
-    skip: dict[str, str] = field(default_factory=dict)
+    """What a run may do beyond its plan. `only`: the identities (preview_key)
+    of the files a confirmed --purge-now preview listed; nothing else is
+    removed. `skip`: managed files whose same change made their service fail
+    recently, not retried by an unattended run."""
+    only: frozenset[tuple] | None = None
+    skip: dict[str, dict] = field(default_factory=dict)    # path -> {"sha", "error"}
+
+
+def preview_key(action: "Remove") -> tuple:
+    """What a confirmed preview matches a removal by: device, inode and name,
+    and the size of a closed file (an active one grows while the question
+    waits), so an inode number reused under another name cannot match."""
+    return (*action.ident, action.name, None if action.rotated_from else action.size)
 
 
 def text_sha(text: str | None) -> str:
@@ -167,9 +177,12 @@ def execute(plan: SourcePlan, cutoff: float | None, layout: Layout,
     try:
         for action in plan.actions:
             if isinstance(action, Remove):
+                if limits.only is not None and preview_key(action) not in limits.only:
+                    continue              # not removed: counted when its turn comes
                 try:
                     held[id(action)] = files.hold(action.where, action.name, action.ident)
                 except Exception as e:   # left in place, reported; the rest goes on
+                    out.hold_failed += 1
                     out.problems.append(f"{action.where / action.name} not removed: "
                                         f"{failure(e)}")
                     held[id(action)] = _UNHOLDABLE
@@ -193,13 +206,13 @@ def _run_actions(plan: SourcePlan, cutoff: float | None, layout: Layout,
                     continue
             elif isinstance(action, Rotate):
                 action.run()
-            elif held.get(id(action)) == _UNHOLDABLE:
-                continue                  # reported when it could not be held
-            elif limits.only is not None and action.ident not in limits.only:
+            elif limits.only is not None and preview_key(action) not in limits.only:
                 out.new_since_preview += 1
                 out.done.append(f"not removed: {action.where / action.name} is new since the "
                                 f"preview you confirmed; run --purge-now again to see it")
                 continue
+            elif held.get(id(action)) == _UNHOLDABLE:
+                continue                  # reported (and counted) when it could not be held
             elif not _remove(action, held.get(id(action))):
                 out.gone += 1
                 out.done.append(f"already gone: {action.where / action.name} (moved or "
@@ -219,21 +232,24 @@ def _run_actions(plan: SourcePlan, cutoff: float | None, layout: Layout,
 
 def _config(action: Config, layout: Layout, out: Executed, limits: Limits) -> bool:
     """Write one managed file and restart its service. False when nothing was
-    done: the change was made meanwhile, or the same change failed recently
-    and this unattended run does not retry it."""
+    done: the change was made meanwhile. A change whose service failed on it
+    recently is not retried by an unattended run (raises, naming that
+    failure); a failure to write is an ordinary problem, retried next run."""
     sha = text_sha(action.text)
-    if limits.skip.get(str(action.path)) == sha:
-        out.failed_configs[str(action.path)] = sha
-        raise BoundsError(f"{action.path}: the same change failed at a recent run ("
-                          f"{action.service}); the daily run retries it after a week. Fix the "
-                          f"cause, then run `sudo boxmunge-server retention-apply` by hand, "
-                          f"which retries now")
+    earlier = limits.skip.get(str(action.path))
+    if earlier is not None and earlier.get("sha") == sha:
+        out.failed_configs[str(action.path)] = {"sha": sha, "error": earlier.get("error"),
+                                                "attempted": False}
+        raise BoundsError(f"{action.path}: not retried: the same change made its service fail "
+                          f"at a recent run ({earlier.get('error')}). The daily run retries it a "
+                          f"week after that failure; fix the cause, then run `sudo "
+                          f"boxmunge-server retention-apply` by hand, which retries now")
     try:
         if not files.sync_then(action.path, action.text, layout, action.then,
                                make_parent=action.make_parent):
             return False     # someone made the change meanwhile: nothing to restart
-    except BoundsError:
-        out.failed_configs[str(action.path)] = sha
+    except ServiceFailed as e:
+        out.failed_configs[str(action.path)] = {"sha": sha, "error": str(e), "attempted": True}
         raise
     if action.remove_parent:
         files.remove_dir_if_empty(action.path.parent)
