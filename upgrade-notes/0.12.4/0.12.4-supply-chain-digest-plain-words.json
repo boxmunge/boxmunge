@@ -8,5 +8,7 @@
  "verify": "After the next nightly container update that has something to report, the Supply chain tonight push opens with 'No action needed.' or 'Action may be needed'.",
  "files": [],
  "superseded_by": null,
- "refs": []
+ "refs": [
+  "#382"
+ ]
 }
