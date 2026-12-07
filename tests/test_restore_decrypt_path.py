@@ -20,6 +20,7 @@ from boxmunge.commands.test_restore_cmd import run_test_restore
 from boxmunge.paths import BoxPaths
 from tests.deploy_helpers import mark_deployed
 from tests.fake_system_container import FakeSystemContainer, read_fd
+from tests.snapshot_signing_helpers import sign_snapshot, signing_box
 
 PROJECT = "myapp"
 SNAPSHOT = f"{PROJECT}-2026-10-11T181604.tar.gz.age"
@@ -53,6 +54,7 @@ def project(paths: BoxPaths) -> BoxPaths:
     bdir = paths.project_backups(PROJECT)
     bdir.mkdir(parents=True)
     (bdir / SNAPSHOT).write_bytes(b"encrypted")
+    sign_snapshot(signing_box(paths), PROJECT, SNAPSHOT)
     return paths
 
 
@@ -65,7 +67,7 @@ def fake_age(project: BoxPaths, monkeypatch):
 
 def _leftovers(paths: BoxPaths) -> list[str]:
     return sorted(p.name for p in paths.project_backups(PROJECT).iterdir()
-                  if p.name != SNAPSHOT)
+                  if p.name not in (SNAPSHOT, f"{SNAPSHOT}.sig"))
 
 
 class TestProjectNamedConfig:
@@ -73,6 +75,7 @@ class TestProjectNamedConfig:
         bdir = project.project_backups("config")
         bdir.mkdir(parents=True)
         (bdir / "config-2026-10-11T181604.tar.gz.age").write_bytes(b"encrypted")
+        sign_snapshot(project, "config", "config-2026-10-11T181604.tar.gz.age")
         fake = fake_age
         assert run_test_restore("config", project) == 0
         assert fake.calls == [["age", "--decrypt", "-i", "/config/backup.key"]]

@@ -44,7 +44,7 @@ def test_the_timers_start_last_after_the_project_restarts(paths, fake_timers, ca
     assert _apply(paths, fake_timers.events) == 0
     assert fake_timers.events == ["projects restarted", "version written", "timers restarted"]
     out = capsys.readouterr().out
-    assert "[5/5] Starting the boxmunge timers" in out
+    assert "[6/6] Starting the boxmunge timers" in out
     assert "boxmunge-maintenance.timer" in out and "boxmunge-jobs.path" in out
 
 
@@ -161,7 +161,7 @@ def test_snapshots_are_adopted_after_the_version_and_before_the_timers(
     assert fake_timers.events == ["projects restarted", "version written", "adopted",
                                   "timers restarted"]
     captured = capsys.readouterr()
-    assert "[4/5] Adopting the backup snapshots taken before signing" in captured.out
+    assert "[4/6] Adopting the backup snapshots taken before signing" in captured.out
     assert "Adopted 2 snapshot(s)" in captured.out
     assert "WARNING: Not adopted: myapp/x.tar.gz.age" in captured.err
 
@@ -205,3 +205,50 @@ def test_the_full_upgrade_adopts_once_the_version_is_written(paths, monkeypatch)
                   lambda *a: events.append("version written")):
         assert upgrade_cmd._run_full(paths, "0.12.3", "0.12.4", True) == 0
     assert events == ["version written", "adopted after 0.12.3"]
+
+
+def test_the_log_bounds_are_applied_before_the_timers_and_never_fail_it(
+        paths, fake_timers, capsys, monkeypatch) -> None:
+    """A changed logging.max_age takes effect at the upgrade, not a day later;
+    a source it cannot bound is a warning, never a rollback."""
+    from boxmunge.commands import upgrade_cmd
+    from boxmunge.log_bounds.apply import Outcome, SourceResult
+    from boxmunge.log_bounds.plan import SourcePlan
+    failed = SourceResult(SourcePlan("auditd"), problems=["/etc/audit/auditd.conf is missing"])
+    monkeypatch.setattr(upgrade_cmd, "running_as_root", lambda: True)
+    monkeypatch.setattr(upgrade_cmd, "run_log_bounds", lambda p: (
+        fake_timers.events.append("log bounds"), Outcome("30d", sources=[failed]))[1])
+    assert _apply(paths, fake_timers.events) == 0
+    assert fake_timers.events[-2:] == ["log bounds", "timers restarted"]
+    captured = capsys.readouterr()
+    assert "[5/6] Applying log retention bounds" in captured.out
+    assert "auditd.conf is missing" in captured.err and "WARNING" in captured.err
+
+
+@pytest.mark.parametrize("broken", ["adoption", "log bounds"])
+def test_adoption_then_the_log_bounds_then_the_timers_each_whatever_the_other_does(
+        paths, fake_timers, capsys, monkeypatch, broken) -> None:
+    """Adoption first (the timers wait for it, and it must not wait for an
+    optional step), then the log bounds; an exception in either never skips
+    the other or the timers."""
+    from boxmunge.commands import upgrade_cmd
+    from boxmunge.log_bounds.apply import Outcome
+
+    def adopt(p, replaced):
+        fake_timers.events.append("adopted")
+        if broken == "adoption":
+            raise RuntimeError("adoption broke")
+        return []
+
+    def bounds(p):
+        fake_timers.events.append("log bounds")
+        if broken == "log bounds":
+            raise RuntimeError("bounds broke")
+        return Outcome("30d", sources=[])
+    monkeypatch.setattr(upgrade_cmd, "running_as_root", lambda: True)
+    monkeypatch.setattr(upgrade_cmd, "adopt_at_upgrade", adopt)
+    monkeypatch.setattr(upgrade_cmd, "run_log_bounds", bounds)
+    assert _apply(paths, fake_timers.events) == 0
+    assert fake_timers.events == ["projects restarted", "version written", "adopted",
+                                  "log bounds", "timers restarted"]
+    assert f"{broken.split()[0]}" in capsys.readouterr().err

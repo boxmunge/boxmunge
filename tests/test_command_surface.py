@@ -231,6 +231,7 @@ def test_bad_input_is_a_usage_error_not_a_traceback(
 # Commands that implement --dry-run. Every other command must reject it.
 DRY_RUN_SUPPORTED = {
     "prod-deploy", "stage", "promote", "unstage", "upgrade", "container-update",
+    "retention-apply",
 }
 
 

@@ -1,0 +1,12 @@
+[Unit]
+Description=boxmunge log retention (bounds the box's logs by logging.max_age)
+
+[Service]
+Type=oneshot
+User=root
+# A change whose restart failed is retried after a week, not daily (a run by hand retries).
+Environment=BOXMUNGE_RETENTION_UNATTENDED=1
+ExecStart=/opt/boxmunge/bin/boxmunge-server retention-apply
+TimeoutStartSec=30min
+StandardOutput=journal
+StandardError=journal

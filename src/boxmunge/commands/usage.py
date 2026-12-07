@@ -305,15 +305,28 @@ neither (install.sh, as root). Both present and matching: nothing to do.
 Anything else is refused, naming both files and the fix.""",
     "restore": """\
 Usage: boxmunge restore <project> [snapshot] [--yes] [--no-safety-snapshot]
+                        [--allow-unsigned] [--trust-key <key>]
 
-Restore from a backup snapshot (latest if none given). The snapshot is
-verified before production stops, and the current data is saved as a
-pre-restore safety snapshot first unless --no-safety-snapshot is given.
+Restore from a backup snapshot (if none is given: the newest with a trusted
+signature, never an unsigned one or one dated in the future).
+Before anything stops, the snapshot's signature, project, name, size and
+contents are checked, then it is decrypted and checked to unpack, and the
+current data is saved as a pre-restore safety snapshot unless
+--no-safety-snapshot is given. A snapshot that fails the check is refused
+(exit 3), naming why and what to do. For this run only:
+  --allow-unsigned    accept the named snapshot though it has no .sig file
+                      (one taken elsewhere, or a copy fetched back from
+                      before backups were signed)
+  --trust-key <key>   trust another box's signing key, as 'backup-key show'
+                      prints it there. To trust it for good, root adds it to
+                      backup_signing.trusted in boxmunge.yml.
 Does not support --dry-run.""",
     "test-restore": """\
-Usage: boxmunge test-restore <project>
+Usage: boxmunge test-restore <project> [snapshot] [--allow-unsigned] [--trust-key <key>]
 
-Verify the latest backup decrypts. Does not restore anything.""",
+Check a snapshot (if none is given, as restore picks it) as restore does,
+and that it decrypts. Restores nothing. Exit 3 when it is refused; the
+flags are restore's, for this run only.""",
     "caddy-status": """\
 Usage: boxmunge caddy-status [--json]
 
@@ -568,6 +581,17 @@ OPERATIONS.md) and boxmunge's gentler
 generic 401/403 tuning (10-minute ban, 30-event bucket). Reloads CrowdSec only
 if something changed. Run by install.sh, as root; run it again after editing
 the block.""",
+    "retention-apply": """\
+Usage: boxmunge retention-apply [--dry-run] [--purge-now [--yes]]
+
+Operator only (as root): bound the box's logs by logging.max_age (OPERATIONS.md,
+"Retention settings"). A log file goes once its newest line is past the limit;
+one spanning it is kept and listed with the day it becomes removable. Writes
+and restarts only what changed; unset, reverts. --dry-run shows what a run would
+do and changes nothing. --purge-now removes, once, every file holding a line
+past the limit, younger lines included: it lists them, asks Proceed? [y/N]
+(--yes answers) and is audited; with --dry-run it only lists them. The daily
+timer and upgrade --apply never purge. Exit 1 if a source was not bounded.""",
     "unban": """\
 Usage: boxmunge unban <ip>
 

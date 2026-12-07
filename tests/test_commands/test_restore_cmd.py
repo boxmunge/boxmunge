@@ -5,6 +5,7 @@ import pytest
 from boxmunge.commands.restore import run_restore
 from boxmunge.paths import BoxPaths
 from boxmunge.pause import write_paused_state
+from tests.snapshot_signing_helpers import sign_snapshot, signing_box
 
 
 MANIFEST = """\
@@ -37,6 +38,7 @@ def _setup_project(paths: BoxPaths) -> None:
     bdir = pdir / "backups"
     bdir.mkdir()
     (bdir / "myapp-2026-03-29T020000.tar.gz.age").write_bytes(b"encrypted")
+    sign_snapshot(signing_box(paths), "myapp", "myapp-2026-03-29T020000.tar.gz.age")
     scripts = pdir / "boxmunge-scripts"
     scripts.mkdir()
     (scripts / "restore.sh").write_text("#!/bin/bash\ncat > /dev/null")

@@ -15,6 +15,7 @@ import time
 import pytest
 
 from boxmunge import backup_adopt, backup_sign_entry
+from boxmunge import snapshot_trust as trust
 from boxmunge.backup_adopt import adopt_at_upgrade, pending, retry_pending
 from boxmunge.backup import utc_now
 from boxmunge.backup_sign_entry import Refused, SignerExit
@@ -369,13 +370,11 @@ def test_an_adopted_statement_round_trips_as_canonical_text(box) -> None:
 
 
 def test_restore_accepts_an_adopted_snapshot_and_says_so(box) -> None:
-    trust = pytest.importorskip("boxmunge.snapshot_trust",
-                                reason="restore's verification (snapshot_trust) not merged yet")
     path = _snap(box)
     adopt_at_upgrade(box, OLD)
     with trust.open_verified(box, P, SNAP, trust.TrustOptions()) as verified:
         assert verified.status == "adopted"
-        assert any("Adopted at the upgrade on" in line for line in verified.describe())
+        assert any(line.startswith("Adopted (signed ") for line in verified.describe())
     assert path.exists()
 
 

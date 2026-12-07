@@ -163,7 +163,7 @@ install -m 0755 "$OLD" "$R/bin/boxmunge-upgrade"
 export PATH="/stub/bin:$PATH" BOXMUNGE_SUDOERS_FILE=/tmp/sudoers-boxmunge BOXMUNGE_SYSTEMD_DIR=/tmp/units
 mkdir -p "$BOXMUNGE_SYSTEMD_DIR"
 cp /bundle/boxmunge/systemd/boxmunge-* "$BOXMUNGE_SYSTEMD_DIR/"
-rm "$BOXMUNGE_SYSTEMD_DIR"/boxmunge-{maintenance,kev-watch,audit-rotate,docker-patch}.{timer,service} "$BOXMUNGE_SYSTEMD_DIR/boxmunge-autofix.service" \
+rm "$BOXMUNGE_SYSTEMD_DIR"/boxmunge-{maintenance,kev-watch,audit-rotate,docker-patch,log-retention}.{timer,service} "$BOXMUNGE_SYSTEMD_DIR/boxmunge-autofix.service" \
     "$BOXMUNGE_SYSTEMD_DIR"/boxmunge-jobs.{path,service}
 for t in cve-scan container-update; do
     printf '[Timer]\nOnCalendar=daily\nUnit=boxmunge-%s.service\n' "$t" > "$BOXMUNGE_SYSTEMD_DIR/boxmunge-$t.timer"

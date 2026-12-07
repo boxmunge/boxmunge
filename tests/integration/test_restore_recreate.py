@@ -12,6 +12,7 @@ import uuid
 
 import pytest
 
+from tests.snapshot_signing_helpers import trust_backup_signer
 from tests.deploy_helpers import mark_deployed
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("system_container")]
@@ -102,6 +103,7 @@ def test_restored_data_is_loaded_by_the_backup_service(project) -> None:
     _compose(project_dir, "restart", "app")
     assert _loaded(project_dir) == "mutated"
 
+    trust_backup_signer(paths, name)
     assert run_restore(name, paths, yes=True, safety_snapshot=False) == 0
 
     assert _compose(project_dir, "exec", "-T", "app", "cat", "/data/value") == "original"

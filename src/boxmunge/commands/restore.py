@@ -2,9 +2,12 @@
 
 Order of work, all under the project lock (audit C-09):
 
-1. Decrypt the snapshot into a private temp dir under the project's
-   backups/ (mounted into the system container, where age runs) and verify
-   it unpacks. Production is still running.
+0. Verify the snapshot (snapshot_trust.open_verified): its signature,
+   that it is this project's under this name, and its size and sha256,
+   read through the descriptor age then reads. A refusal names the cause
+   and the fix; nothing has been written, stopped or decrypted.
+1. Decrypt the snapshot into an unnamed private file (age runs in the
+   system container) and verify it unpacks. Production is still running.
 2. Take a pre-restore safety snapshot of the current data (unless
    ``--no-safety-snapshot``). Production is still running.
 3. Stop the project, start the backup service, wait until it is ready,
@@ -25,6 +28,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from boxmunge.backup import (
     SNAPSHOT_RETENTION, BackupError, BackupKind, decrypted_snapshot,
@@ -54,6 +58,12 @@ from boxmunge.restore_safety import (
 )
 from boxmunge.service_exec import ServiceCommandTimeout, run_in_service
 from boxmunge.snapshot_pairings import prune_unpaired
+from boxmunge.snapshot_trust import (
+    SnapshotRefused, TrustOptions, Verified, open_verified, preview, survey,
+)
+
+if TYPE_CHECKING:
+    from boxmunge.commands.argv import Args
 
 RESTORE_COMMAND_TIMEOUT = 600  # seconds; matches the backup dump budget
 _READY_ATTEMPTS = 30
@@ -63,14 +73,12 @@ _NO_HEALTHCHECK_GRACE = 2.0
 
 @dataclass(frozen=True)
 class _RestorePlan:
-    snapshot_path: Path
     service: str
     restore_command: str
     dump_command: str
 
 
-def _restore_plan(project_name: str, paths: BoxPaths,
-                  snapshot: str | None) -> _RestorePlan | None:
+def _restore_plan(project_name: str, paths: BoxPaths) -> _RestorePlan | None:
     """What a restore would do, from the manifest on disk. None (after
     printing why) if it cannot."""
     project_dir = paths.project_dir(project_name)
@@ -107,14 +115,20 @@ def _restore_plan(project_name: str, paths: BoxPaths,
         )
         return None
 
-    snapshot_path = _choose_snapshot(paths, project_name, snapshot)
-    if snapshot_path is None:
-        return None
     if not paths.backup_key.exists():
         print(f"ERROR: Backup key not found: {paths.backup_key}", file=sys.stderr)
         return None
-    return _RestorePlan(snapshot_path, service, restore_command,
-                        backup_conf.get("dump_command", ""))
+    return _RestorePlan(service, restore_command, backup_conf.get("dump_command", ""))
+
+
+def _refused(e: SnapshotRefused, paths: BoxPaths, project_name: str) -> int:
+    """A snapshot that may not be used: this restore stopped, wrote and
+    restored nothing (any plaintext it decrypted is discarded)."""
+    print(f"ERROR: {e.cause}.\n  {e.fix}.", file=sys.stderr)
+    print("  This restore stopped nothing and restored nothing.", file=sys.stderr)
+    log_error("restore", f"Snapshot refused; nothing was restored: {e.cause}",
+              paths, project=project_name)
+    return e.exit_code
 
 
 def run_restore(
@@ -124,20 +138,33 @@ def run_restore(
     yes: bool = False,
     safety_snapshot: bool = True,
     canary: bool = False,
+    trust: TrustOptions = TrustOptions(),
 ) -> int:
     """restore: confirm, take the project lock and restore. Returns 0 on
-    success, 1 on failure.
+    success, 1 on failure, snapshot_trust.EXIT_REFUSED for a snapshot whose
+    signature does not check out.
 
     `canary` is for `self-test` alone: its canary is boxmunge's own fixture,
-    started without the project checks (see compose_guard.compose_up_canary)."""
+    started without the project checks (see compose_guard.compose_up_canary).
+    `trust` is this run's --allow-unsigned and --trust-key, never kept."""
     if refuse_if_install_open(paths, project_name, component="restore"):
         return 1   # before the prompt; restore_locked checks again under the lock
-    plan = _restore_plan(project_name, paths, snapshot)
-    if plan is None:
+    if _restore_plan(project_name, paths) is None:
         return 1
+    try:   # checked again under the lock, its contents as age reads them
+        if snapshot is None:
+            found = [path.name for path in list_snapshots(paths, project_name)]
+            claim = survey(paths, project_name, found, trust,
+                           lambda statuses: _show_snapshots(project_name, found, statuses))
+        else:
+            claim = preview(paths, project_name, snapshot, trust)
+    except SnapshotRefused as e:
+        return _refused(e, paths, project_name)
 
     if not yes:
-        print(f"\nWill restore {project_name} from {plan.snapshot_path.name}")
+        print(f"\nWill restore {project_name} from {claim.name}")
+        for text in claim.describe():
+            print(f"  {text}")
         print("This will STOP the project and overwrite current data.")
         if not confirm("restore"):
             return 1
@@ -145,16 +172,24 @@ def run_restore(
     try:
         with project_lock(project_name, paths):
             # The snapshot the operator confirmed, not whatever is newest now.
-            return restore_locked(project_name, paths, plan.snapshot_path.name,
-                                  safety_snapshot, canary=canary)
+            return restore_locked(project_name, paths, claim.name,
+                                  safety_snapshot, canary=canary, trust=trust)
     except LockError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
 
 
+def _show_snapshots(project_name: str, found: list[str], statuses: dict[str, str]) -> None:
+    """The project's snapshots, newest file first, with each one's signature
+    status: the names a restore can be given."""
+    print(f"Snapshots of {project_name}:")
+    for name in found:
+        print(f"  {name}  [{statuses[name]}]")
+
+
 def restore_locked(project_name: str, paths: BoxPaths, snapshot: str | None,
                    safety_snapshot: bool = True, canary: bool = False,
-                   txn: str | None = None) -> int:
+                   txn: str | None = None, trust: TrustOptions = TrustOptions()) -> int:
     """The restore core. Caller holds the project lock; never takes it.
 
     Refuses a paused or CVE-quarantined project — the operator must resume
@@ -163,9 +198,9 @@ def restore_locked(project_name: str, paths: BoxPaths, snapshot: str | None,
     restores as part of its own transaction). Reads the backup config,
     checked under the lock immediately before production is touched. A
     project the health monitor stopped gets its data back but is left
-    stopped, for `recover`.
+    stopped, for `recover`. The snapshot is verified (snapshot_trust)
+    before anything is written, stopped or decrypted.
     """
-    sweep_stale_dumps(paths, project_name)
     # A rollback's own restore may run on a pause handed to a deploy; the
     # rollback's start ends that pause.
     if refuse_if_blocked(project_name, paths,
@@ -173,9 +208,21 @@ def restore_locked(project_name: str, paths: BoxPaths, snapshot: str | None,
         return 1
     if refuse_if_install_open(paths, project_name, component="restore", txn=txn):
         return 1
-    plan = _restore_plan(project_name, paths, snapshot)
+    plan = _restore_plan(project_name, paths)
     if plan is None:
         return 1
+    try:
+        with open_verified(paths, project_name, snapshot, trust) as verified:
+            return _restore_verified(project_name, paths, verified, plan, safety_snapshot,
+                                     canary, txn)
+    except SnapshotRefused as e:
+        return _refused(e, paths, project_name)
+
+
+def _restore_verified(project_name: str, paths: BoxPaths, verified: Verified,
+                      plan: _RestorePlan, safety_snapshot: bool, canary: bool,
+                      txn: str | None) -> int:
+    sweep_stale_dumps(paths, project_name)
     clear_probation_if_active(paths, "restore")
     leave_stopped = is_monitor_stopped(project_name, paths) or is_paused(project_name, paths)
     if leave_stopped:
@@ -184,7 +231,7 @@ def restore_locked(project_name: str, paths: BoxPaths, snapshot: str | None,
         print(f"  '{project_name}' {why}: only {plan.service} is started for the restore, "
               f"and it stays stopped.")
     return _run_restore_inner(
-        project_name, paths, plan.snapshot_path, plan.service,
+        project_name, paths, verified, plan.service,
         plan.restore_command, plan.dump_command if safety_snapshot else None,
         leave_stopped, canary, txn,
     )
@@ -202,34 +249,10 @@ def _open_rollback(paths: BoxPaths, project_name: str, txn: str | None) -> bool:
     return open_txn is not None and open_txn.id == txn and open_txn.source == "rollback"
 
 
-def _choose_snapshot(paths: BoxPaths, project_name: str, snapshot: str | None) -> Path | None:
-    snapshots = list_snapshots(paths, project_name)
-    if not snapshots:
-        print(f"ERROR: No backup snapshots found for {project_name}", file=sys.stderr)
-        return None
-    if not snapshot:
-        print(f"Available snapshots for {project_name}:")
-        for i, s in enumerate(snapshots):
-            print(f"  [{i+1}] {s.name}")
-        print(f"\nUsing most recent: {snapshots[0].name}")
-        return snapshots[0]
-    snapshot_path = paths.project_backups(project_name) / snapshot
-    # Prevent path traversal
-    resolved = snapshot_path.resolve()
-    expected_root = paths.project_backups(project_name).resolve()
-    if not str(resolved).startswith(str(expected_root) + "/"):
-        print("ERROR: Invalid snapshot path (path traversal detected)", file=sys.stderr)
-        return None
-    if not snapshot_path.exists():
-        print(f"ERROR: Snapshot not found: {snapshot}", file=sys.stderr)
-        return None
-    return snapshot_path
-
-
 def _run_restore_inner(
     project_name: str,
     paths: BoxPaths,
-    snapshot_path: Path,
+    verified: Verified,
     service: str,
     restore_command: str,
     dump_command: str | None,
@@ -237,14 +260,17 @@ def _run_restore_inner(
     canary: bool = False,
     txn: str | None = None,
 ) -> int:
-    """Verify, save, replace. Caller holds the project lock.
+    """Decrypt and check, save, replace. Caller holds the project lock and
+    the verified snapshot.
 
     ``dump_command`` None means no safety snapshot was requested.
     """
-    print(f"Restoring {project_name} from {snapshot_path.name}...")
+    print(f"Restoring {project_name} from {verified.name}...")
+    for text in verified.describe():
+        print(f"  {text}")
     phase = "verify"
     try:
-        with decrypted_snapshot(snapshot_path, paths) as plaintext:
+        with decrypted_snapshot(verified, paths) as plaintext:
             print("  Decrypting and verifying snapshot...")
             verify_plaintext(plaintext)
             safety: Path | None = None
@@ -255,7 +281,7 @@ def _run_restore_inner(
                 print(f"  Safety snapshot: {safety.name}")
             phase = "replace"
             rc = _replace_data(project_name, paths, service, restore_command,
-                               plaintext, snapshot_path, safety, leave_stopped, canary, txn)
+                               plaintext, verified.name, safety, leave_stopped, canary, txn)
             phase = "cleanup"
     except (BackupError, RestoreError, OSError, subprocess.TimeoutExpired) as e:
         if phase == "verify":
@@ -312,7 +338,7 @@ def _replace_data(
     service: str,
     restore_command: str,
     plaintext: int,
-    snapshot_path: Path,
+    snapshot: str,
     safety: Path | None,
     leave_stopped: bool,
     canary: bool = False,
@@ -372,7 +398,7 @@ def _replace_data(
         return 1
     if not started:
         return 1
-    log_operation("restore", f"Restored from {snapshot_path.name}", paths, project=project_name)
+    log_operation("restore", f"Restored from {snapshot}", paths, project=project_name)
     prune_unpaired(paths, project_name, BackupKind.PRERESTORE,
                    SNAPSHOT_RETENTION[BackupKind.PRERESTORE],
                    published=safety.name if safety is not None else None)
@@ -471,17 +497,27 @@ def _stop_all(project_dir: Path, compose_files: list[str], project_name: str) ->
     return True
 
 
+def trust_options(command: str, parsed: "Args") -> TrustOptions:
+    """This run's --allow-unsigned and --trust-key, or exit 2 for a
+    --trust-key that is not a key (the message never repeats it)."""
+    from boxmunge.commands.argv import usage_error
+    try:
+        return TrustOptions(allow_unsigned=parsed.has("--allow-unsigned"),
+                            trust_key=parsed.get("--trust-key"))
+    except ValueError as e:
+        usage_error(command, str(e))
+
+
 def cmd_restore(args: list[str]) -> None:
     from boxmunge.commands.argv import parse_args, require_project_name
     parsed = parse_args(
-        "restore", args, flags={"--yes", "--no-safety-snapshot"},
-        min_positional=1, max_positional=2,
+        "restore", args, flags={"--yes", "--no-safety-snapshot", "--allow-unsigned"},
+        options={"--trust-key"}, min_positional=1, max_positional=2,
     )
     project = require_project_name("restore", parsed.positional[0])
     snapshot = parsed.positional[1] if len(parsed.positional) > 1 else None
-    yes = parsed.has("--yes")
-    safety_snapshot = not parsed.has("--no-safety-snapshot")
+    trust = trust_options("restore", parsed)
 
     paths = BoxPaths()
-    sys.exit(run_restore(project, paths, snapshot=snapshot, yes=yes,
-                         safety_snapshot=safety_snapshot))
+    sys.exit(run_restore(project, paths, snapshot=snapshot, yes=parsed.has("--yes"),
+                         safety_snapshot=not parsed.has("--no-safety-snapshot"), trust=trust))
