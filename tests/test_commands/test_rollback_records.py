@@ -16,6 +16,7 @@ from boxmunge.commands.restore import _compose_files
 from boxmunge.commands.rollback import find_rollback_target, run_rollback
 from boxmunge.compose_guard import ComposeRefused, check_start
 from boxmunge.project_registry import add_project
+from tests.txn_helpers import stub_restore
 from tests.test_commands import test_rollback as rb
 from tests.test_commands.test_rollback import V1, V2, _deploy, _docker
 
@@ -49,7 +50,7 @@ def test_rollback_with_a_snapshot_and_a_changed_compose_passes_restores_check(pa
         return 0
 
     sent: list[str] = []
-    with patch("boxmunge.commands.rollback.restore_locked", restore_with_its_real_start_check), \
+    with stub_restore(restore_with_its_real_start_check), \
             _docker(), \
             patch("boxmunge.notify.send_notification",
                   lambda u, t, title, body, priority=0: sent.append(title) or True):

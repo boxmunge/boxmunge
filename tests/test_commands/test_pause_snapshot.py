@@ -21,9 +21,10 @@ from boxmunge.pause import is_paused
 from boxmunge.pending_snapshot import pending
 from boxmunge.project_registry import add_project
 from boxmunge.state import read_state
+from tests.snapshot_signing_helpers import sign_snapshot, signing_box
 from tests.bundle_helpers import manifest_text, place_bundle
 from tests.test_commands.test_chown_then_deploy import _backups
-from tests.txn_helpers import docker_off
+from tests.txn_helpers import docker_off, stub_restore
 
 V1, V2 = "2026-10-13T090000000000", "2026-10-13T100000000000"
 MANIFEST = manifest_text(backup="postgres")
@@ -129,7 +130,7 @@ def test_a_failed_handover_deploy_rolls_back_to_the_paused_data(
     assert state["current_ref"] == f"myapp-{V2}" and state["pre_deploy_snapshot"] == taken
     assert "rollback myapp" in capsys.readouterr().err
     restored: list[str] = []
-    with docker_off(), patch("boxmunge.commands.rollback.restore_locked",
+    with docker_off(), stub_restore(
                              lambda p, pa, snapshot, txn=None: restored.append(snapshot) or 0):
         assert run_rollback("myapp", paths, yes=True) == 0
     assert restored == [taken]
@@ -149,6 +150,7 @@ def test_a_rollbacks_restore_on_a_paused_project_leaves_it_stopped(live_v1) -> N
     assert _pause(paths) == 0
     mark_awaiting_deploy("myapp", paths)
     snapshot = pending(paths, "myapp")["name"]
+    sign_snapshot(signing_box(paths), "myapp", snapshot)
     txn = open_txn(paths, "myapp", source="rollback", ref=f"myapp-{V1}",
                    replaced_ref=f"myapp-{V2}", staged_id=None, snapshot=snapshot).id
     with patch.object(restore, "_run_restore_inner", return_value=0) as inner:

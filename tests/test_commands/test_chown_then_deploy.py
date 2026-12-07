@@ -29,6 +29,7 @@ from boxmunge.pending_snapshot import pending, record_pending
 from boxmunge.project_registry import add_project
 from boxmunge.state import read_state, write_state
 
+from tests.txn_helpers import stub_restore
 from tests.bundle_helpers import manifest_text, place_bundle
 
 V1 = "2026-10-13T090000000000"
@@ -120,7 +121,7 @@ def test_the_deploy_uses_the_chown_snapshot_and_its_rollback_restores_it(
     def fake_restore(project_name, paths_, snapshot=None, txn=None):
         restored["snapshot"] = snapshot
         return 0
-    with patch("boxmunge.commands.rollback.restore_locked", fake_restore), _docker():
+    with stub_restore(fake_restore), _docker():
         assert run_rollback("myapp", paths, yes=True) == 0
     assert restored == {"snapshot": taken}
 

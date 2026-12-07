@@ -8,6 +8,7 @@ slot path in a production docker argument or working directory is a
 violation."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import subprocess
 import tarfile
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ from boxmunge.commands.smoke_result import SmokeResult
 from tests.bundle_helpers import manifest_text, place_bundle
 from tests.read_census_spy import Seen, reads
 from tests.stage_helpers import V3, nest_slot, prod_and_stage, staging_docker_off
+from tests.txn_helpers import snapshot_passes
 
 SMOKE = "    port: 8080\n    smoke: boxmunge-scripts/{}\n"
 PROD = {"manifest.yml": manifest_text(backup="postgres").replace(
@@ -79,11 +81,16 @@ def _restore(box, seen):
     from boxmunge.commands.restore import restore_locked
     paths = box.paths
     paths.project_backups("myapp").mkdir(parents=True, exist_ok=True)
-    (paths.project_backups("myapp") / "myapp-x.tar.gz.age").write_text("s")
+    snapshot = "myapp-2026-03-29T020000.tar.gz.age"
+    (paths.project_backups("myapp") / snapshot).write_text("s")
     # The decrypt runs in the boxmunge-system container (not in the census);
-    # the restore's inputs are what production's manifest names.
-    with patch("boxmunge.commands.restore._run_restore_inner", return_value=0) as inner:
-        assert restore_locked("myapp", paths, snapshot="myapp-x.tar.gz.age") == 0
+    # the restore's inputs are what production's manifest names. The
+    # snapshot's signature check (ssh-keygen) is a process the census does
+    # not run; it reads only backups/ (tests/test_snapshot_trust.py).
+    with patch("boxmunge.commands.restore._run_restore_inner", return_value=0) as inner, \
+            patch("boxmunge.commands.restore.open_verified",
+                  lambda *a, **k: nullcontext(snapshot)):
+        assert restore_locked("myapp", paths, snapshot=snapshot) == 0
     assert "POISON" not in str(inner.call_args)
 
 
@@ -109,7 +116,9 @@ def _rollback(box, seen):
         return BackupResult(0, snapshot=snapshot)
 
     with staging_docker_off(), patch("boxmunge.commands.backup_cmd.snapshot_locked", backup), \
-            patch("boxmunge.commands.rollback.restore_locked", return_value=0) as restore:
+            patch("boxmunge.commands.rollback.restore_locked", return_value=0) as restore, \
+            patch("boxmunge.commands.rollback.preview", snapshot_passes), \
+            patch("boxmunge.commands.rollback.preview_whole", snapshot_passes):
         assert run_deploy("myapp", box.paths, ref=V3) == 0
         assert rollback_locked("myapp", box.paths) == 0
     assert restore.call_args.kwargs["snapshot"] == snapshot.name

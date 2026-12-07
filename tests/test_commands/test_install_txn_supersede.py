@@ -14,7 +14,7 @@ from boxmunge.project_registry import add_project
 from boxmunge.release_txn import load_txn, stale_reason
 from boxmunge.state import read_state
 from tests.bundle_helpers import manifest_text, place_bundle
-from tests.txn_helpers import crash_at, docker_off, fake_backups, hook_manifest
+from tests.txn_helpers import crash_at, docker_off, fake_backups, hook_manifest, stub_restore
 
 V1, V2, V3, V4 = ("2026-10-16T090000000000", "2026-10-16T100000000000",
                   "2026-10-16T110000000000", "2026-10-16T120000000000")
@@ -59,7 +59,7 @@ def test_a_fix_forward_after_data_may_have_changed_is_not_abandonable(paths, cap
             assert crash_at("txn.replaced", lambda: run_deploy(P, paths, ref=V2)) == 137
     else:
         _v1_then(paths, {"manifest.yml": hook_manifest("false", "postgres")})
-        with docker_off(), fake_backups([]):
+        with docker_off(), fake_backups([]), stub_restore():
             assert run_deploy(P, paths, ref=V2) == 1
             assert crash_at("rollback.committed",
                             lambda: run_rollback(P, paths, yes=True)) == 137
@@ -70,7 +70,7 @@ def test_a_fix_forward_after_data_may_have_changed_is_not_abandonable(paths, cap
     assert "rollback myapp" in capsys.readouterr().err
     assert load_txn(paths, P) is not None
     restored: list[str] = []
-    with docker_off(), patch("boxmunge.commands.rollback.restore_locked",
+    with docker_off(), stub_restore(
                              lambda p, pa, snapshot, txn=None: restored.append(snapshot) or 0):
         assert run_rollback(P, paths, yes=True) == 0
     assert _version(paths) == "v1" and restored == [f"{P}-p1.tar.gz.age"]
@@ -161,7 +161,7 @@ def test_over_a_rollback_a_crash_before_pairing_is_repaired(paths) -> None:
     _v1_then(paths, {"manifest.yml": hook_manifest("false", "postgres")})
     with docker_off(), fake_backups([]):
         assert run_deploy(P, paths, ref=V2) == 1
-    with docker_off(), patch("boxmunge.commands.rollback.restore_locked", lambda *a, **k: 0):
+    with docker_off(), stub_restore(lambda *a, **k: 0):
         assert crash_at("rollback.data_restored",
                         lambda: run_rollback(P, paths, yes=True)) == 137
     real = dt.ensure_kept_pairing
@@ -177,7 +177,7 @@ def test_over_a_rollback_a_crash_before_pairing_is_repaired(paths) -> None:
     assert crash_at("never", child) == 137
     assert load_txn(paths, P).snapshot == f"{P}-fresh1.tar.gz.age"
     restored: list[str] = []
-    with docker_off(), patch("boxmunge.commands.rollback.restore_locked",
+    with docker_off(), stub_restore(
                              lambda p, pa, snapshot, txn=None: restored.append(snapshot) or 0):
         assert run_rollback(P, paths, yes=True) == 0
     assert restored == [f"{P}-fresh1.tar.gz.age"]

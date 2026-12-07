@@ -31,6 +31,7 @@ from boxmunge.project_registry import add_project
 from tests.bundle_helpers import manifest_text, place_bundle
 from tests.docker_call_counter import DockerCalls, docker_calls
 from tests.fake_system_container import FakeSystemContainer
+from tests.snapshot_signing_helpers import sign_snapshot, signing_box
 from tests.stage_helpers import V1, V2
 
 SNAPSHOT = "myapp-2026-03-29T020000.tar.gz.age"
@@ -112,6 +113,7 @@ def _restore(box, monkeypatch, while_restoring=lambda: None) -> tuple[int, Docke
         assert run_deploy("myapp", box, ref=V1) == 0
     box.project_backups("myapp").mkdir(exist_ok=True)
     (box.project_backups("myapp") / SNAPSHOT).write_bytes(b"encrypted")
+    sign_snapshot(signing_box(box), "myapp", SNAPSHOT)
     box.backup_key.parent.mkdir(parents=True, exist_ok=True)
     box.backup_key.write_text("# public key: age1test\nAGE-SECRET-KEY-1TEST\n")
 

@@ -29,6 +29,7 @@ from boxmunge.commands.deploy import deploy_locked
 from boxmunge.pause import awaiting_deploy, is_paused, mark_pause_complete, write_paused_state
 from boxmunge.project_registry import add_project
 from boxmunge.release_txn import load_txn
+from boxmunge.snapshot_trust import TrustOptions
 from boxmunge.state import read_state, write_state
 from tests.api.fakes import StubHost, make_invoker, registry_results
 from tests.bundle_helpers import place_bundle
@@ -38,6 +39,7 @@ from tests.test_lifecycle_locks import _setup
 from tests.txn_helpers import docker_off
 
 NAME = "myapp"
+KEY = "bmsig-ed25519:" + "A" * 43
 REGISTRY = build_registry()
 CLIS = {
     "project.pause": "pause", "project.resume": "resume", "project.backup": "backup",
@@ -269,8 +271,12 @@ def test_a_blank_pause_reason_is_refused_before_anything_runs(paths) -> None:
      (NAME, "PATHS", "migrating"), {"no_snapshot": True}),
     ("project.pause", {}, (NAME, "PATHS", None), {"no_snapshot": False}),
     ("project.restore", {"snapshot": "s.tar.gz.age", "no_safety_snapshot": True},
-     (NAME, "PATHS", "s.tar.gz.age"), {"safety_snapshot": False}),
-    ("project.restore", {}, (NAME, "PATHS", None), {"safety_snapshot": True}),
+     (NAME, "PATHS", "s.tar.gz.age"), {"safety_snapshot": False, "trust": TrustOptions()}),
+    ("project.restore", {}, (NAME, "PATHS", None),
+     {"safety_snapshot": True, "trust": TrustOptions()}),
+    ("project.restore", {"snapshot": "s.tar.gz.age", "allow_unsigned": True, "trust_key": KEY},
+     (NAME, "PATHS", "s.tar.gz.age"),
+     {"safety_snapshot": True, "trust": TrustOptions(allow_unsigned=True, trust_key=KEY)}),
     ("project.resume", {"skip_security_checks": True}, (NAME, "PATHS", True), {}),
     ("project.resume", {}, (NAME, "PATHS", False), {}),
 ])
@@ -298,14 +304,38 @@ def test_failed_core_raises_core_failed_with_the_verb(paths, monkeypatch, name) 
     ("project.pause", "no_snapshot", "--no-snapshot"),
     ("project.resume", "skip_security_checks", "--skip-security-checks"),
     ("project.restore", "no_safety_snapshot", "--no-safety-snapshot"),
+    ("project.restore", "allow_unsigned", "--allow-unsigned"),
+    ("project.restore", "trust_key", "--trust-key"),
 ])
 def test_flags_that_skip_a_safety_net_are_govern(paths, name, param, flag) -> None:
+    value = KEY if param == "trust_key" else True
     with pytest.raises(ActionError) as excinfo:
-        make_invoker(paths).invoke(name, {"project": NAME, param: True},
+        make_invoker(paths).invoke(name, {"project": NAME, param: value},
                                    Principal.agent("claude-code"))
     assert excinfo.value.code is ErrorCode.FORBIDDEN
     assert f"{param} needs the govern tier" in excinfo.value.message
     assert f"boxmunge {CLIS[name]} ... {flag}." in excinfo.value.message
+
+
+@pytest.mark.parametrize("key", ["bmsig-ed25519:short", "ssh-ed25519 AAAA",
+                                 "bmsig-ed25519:" + "A" * 42 + "B"])
+def test_a_trust_key_that_is_not_a_key_is_refused_without_repeating_it(paths, key) -> None:
+    with pytest.raises(ActionError) as excinfo:
+        make_invoker(paths).invoke("project.restore", {"project": NAME, "trust_key": key},
+                                   Principal.operator())
+    assert excinfo.value.code is ErrorCode.INVALID_PARAMS
+    assert key not in excinfo.value.message
+
+
+def test_a_refused_snapshot_fails_the_job_with_the_refusal_exit_code(paths) -> None:
+    _setup_project(paths)
+    unsigned = paths.project_backups(NAME) / "myapp-2026-03-30T020000.tar.gz.age"
+    unsigned.write_bytes(b"forged")
+    with patch.object(restore, "_run_restore_inner") as inner, \
+            pytest.raises(CoreFailed) as excinfo:
+        _run(paths, "project.restore", snapshot=unsigned.name)
+    assert (excinfo.value.verb, excinfo.value.rc) == ("restore", 3)
+    inner.assert_not_called()
 
 
 def test_recover_and_abandon_are_govern_and_refused_to_agents(paths) -> None:

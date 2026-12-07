@@ -20,6 +20,7 @@ import pytest
 
 from tests.deploy_helpers import mark_deployed
 from tests.fake_system_container import FakeSystemContainer, read_fd
+from tests.snapshot_signing_helpers import sign_snapshot, signing_box
 
 from boxmunge.commands.backup_cmd import list_snapshots
 from boxmunge.commands.restore import run_restore
@@ -28,6 +29,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.supply_chain.release_digests import ReleaseDigests
 
 NO_DIGESTS = ReleaseDigests({}, {})
+REAL_RUN = subprocess.run   # ssh-keygen checks the snapshot's signature for real
 
 
 PROJECT = "myapp"
@@ -71,6 +73,7 @@ class Box:
         mark_deployed(paths, PROJECT)
         paths.project_backups(PROJECT).mkdir()
         (paths.project_backups(PROJECT) / SNAPSHOT).write_bytes(b"encrypted")
+        sign_snapshot(signing_box(paths), PROJECT, SNAPSHOT)
         paths.backup_key.write_text("# public key: age1test\nAGE-SECRET-KEY-1TEST\n")
 
     def _host(self, container_path: str) -> Path:
@@ -97,6 +100,8 @@ class Box:
 
     def docker_run(self, cmd, cwd=None, stdin=None, stdout=None, **kw):
         """Stands in for subprocess.run (one module object, patched once)."""
+        if cmd[0].endswith("ssh-keygen"):
+            return REAL_RUN(cmd, cwd=cwd, stdin=stdin, stdout=stdout, **kw)
         if "boxmunge-stop" in cmd:
             self.events.append("stop-in-container")
             return subprocess.CompletedProcess(cmd, 0, "42\n", "")
@@ -159,6 +164,25 @@ class TestVerifiedBeforeStop:
         safety = [s.name for s in list_snapshots(box.paths, PROJECT) if s.name.endswith("-prerestore.tar.gz.age")]
         assert len(safety) == 1, "safety snapshot is listed for restore"
         assert box.leftovers() == [], "plaintext and dump temp files removed"
+
+    @pytest.mark.parametrize("tamper", ["altered", "no-sidecar"])
+    def test_a_snapshot_that_fails_its_signature_check_touches_nothing(self, box, capsys,
+                                                                        tamper):
+        """No sidecar: refused before age runs. Altered contents: refused as
+        age is fed them, its plaintext discarded. Either way before the
+        safety dump, any stop, and any new file in backups/."""
+        bdir = box.paths.project_backups(PROJECT)
+        if tamper == "altered":
+            (bdir / SNAPSHOT).write_bytes(b"ENCRYPTED")   # same size, other bytes
+        else:
+            (bdir / f"{SNAPSHOT}.sig").unlink()
+        before = sorted(p.name for p in bdir.iterdir())
+        assert _restore(box) == 3
+        assert box.events == (["decrypt"] if tamper == "altered" else [])
+        assert sorted(p.name for p in bdir.iterdir()) == before
+        assert not box.paths.restore_scratch.exists() or not any(
+            box.paths.restore_scratch.iterdir())
+        assert "This restore stopped nothing and restored nothing" in capsys.readouterr().err
 
     def test_snapshot_that_does_not_decrypt_leaves_prod_alone(self, box, capsys):
         from boxmunge.backup import BackupError
