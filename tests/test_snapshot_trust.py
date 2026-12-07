@@ -130,7 +130,7 @@ def test_an_adopted_snapshot_is_signed_and_says_it_was_adopted(box) -> None:
     _snap(box, adopted=True, created="2026-12-01T02:00:00Z", signed_at="2026-12-05T10:00:00Z")
     v, _ = _verified(box)
     assert v.status == "adopted"
-    assert any("Adopted at the upgrade on 2026-12-05T10:00:00Z" in line for line in v.describe())
+    assert "Adopted (signed 2026-12-05T10:00:00Z; not signed when taken)." in v.describe()
 
 
 def test_an_unsigned_snapshot_is_refused_unless_allow_unsigned(box) -> None:

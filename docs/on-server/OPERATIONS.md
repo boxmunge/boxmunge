@@ -1915,7 +1915,8 @@ Both flags apply to that one run only. Nothing is written for them: `--trust-key
 key anywhere, so the next run refuses it again unless root has added it to `boxmunge.yml`. An
 unsigned snapshot needs the flag and its name every time; it is never picked by default. Snapshots
 that were on the box when the release that introduced signing was installed are adopted: signed
-then, and shown as "adopted at the upgrade", not as signed when taken. `backups.list` (API and
+then (or by a later retry, for a project that was busy), and shown as "Adopted (signed <time>;
+not signed when taken)". `backups.list` (API and
 MCP) gives each snapshot's status: `signed`, `adopted`, `unsigned`, `untrusted`, `invalid`
 (refused whatever the flags), `future` (signed, but dated ahead of the clock: never picked by
 default, only by name) or `unknown` (the trusted keys cannot be read, for example with no

@@ -17,8 +17,8 @@ A snapshot `<name>` is judged by its sidecar `<name>.sig` (backup_signing):
   signed    a trusted key signed it for this project, under this name, with
             this size and sha256 (and, by one of this box's own keys, for
             this box's ID)
-  adopted   the same, but signed at the upgrade that introduced signing, not
-            when it was taken: its time comes from its name
+  adopted   the same, but signed after it was taken (at the upgrade that
+            introduced signing, or a later retry): its time comes from its name
   unsigned  no sidecar: refused unless this run passes --allow-unsigned
 
 The trusted keys (backup_signing_key.trusted_keys) are this box's key, its
@@ -126,8 +126,7 @@ class Claim:
         lines = [f"Signed by {self.signer}, box {stmt.box}.",
                  f"Taken {stmt.created} ({_age(stmt.created, now)})."]
         if stmt.adopted:
-            lines.append(f"Adopted at the upgrade on {stmt.signed_at}: signed then, not "
-                         f"when it was taken.")
+            lines.append(f"Adopted (signed {stmt.signed_at}; not signed when taken).")
         return lines
 
 
