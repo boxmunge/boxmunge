@@ -25,9 +25,11 @@ boxmunge --version
 boxmunge --help
 ```
 
-`boxmunge server-setup` also needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
-on your machine: it verifies the release's signature locally before installing anything on the
-server, and refuses to continue without it.
+`boxmunge server-setup` verifies the release's signature locally with
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) before installing anything
+on the server, and refuses to continue if it cannot. You don't need to install cosign: if there is
+none on your PATH, the client downloads a prebuilt, hash-pinned copy (about 110 MB, usually under a
+minute, once) into your cache directory and says so first. If you already have cosign, it is used.
 
 ## Set up a server and ship a project
 

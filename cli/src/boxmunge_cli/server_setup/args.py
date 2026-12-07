@@ -16,8 +16,9 @@ Turn a fresh Debian VPS into a boxmunge server. Connects as [user@]host
 (default user root; a non-root user needs passwordless sudo), runs pre-flight
 checks, then installs the signed boxmunge release.
 
-The release is downloaded and verified on this machine first: cosign must be
-installed locally. Its keyless signature on SHA256SUMS must come from the
+The release is downloaded and verified on this machine first, with cosign (a
+cosign on your PATH, else a pinned prebuilt copy of about 110 MB that is
+downloaded once and cached). Its keyless signature on SHA256SUMS must come from the
 boxmunge release workflow for that tag, and the installer must match
 SHA256SUMS. Nothing is installed if either check fails.
 
