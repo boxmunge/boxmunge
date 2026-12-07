@@ -19,7 +19,7 @@ from boxmunge.commands.git_deploy import prove_disjoint_git
 from boxmunge.supply_chain.release_digests import ReleaseDigests
 from boxmunge.commands.rollback import (
     RollbackTarget, RollbackUnavailable, recorded_digests, required_snapshot,
-    restore_rolled_back_data, restored_already, start_rolled_back,
+    restore_rolled_back_data, start_rolled_back,
 )
 from boxmunge.crashpoint import crash_point
 from boxmunge.data_dirs import ReleaseStateError
@@ -61,11 +61,10 @@ def git_rollback_target(paths: BoxPaths, project_name: str,
         backup = manifest.get("backup", {}).get("type", "none")
     except (GitRefError, ManifestError, StateError) as e:
         raise RollbackUnavailable(f"cannot read the release to roll back to ({ref}): {e}") from e
-    snapshot, signature = required_snapshot(snapshot, backup, paths, project_name,
-                                            check=not restored_already(txn))
-    return RollbackTarget(ref=sha, snapshot=snapshot, tree=None,
-                          digests=recorded_digests(paths, project_name, ref), note=note,
-                          signature=signature)
+    return RollbackTarget(ref=sha, snapshot=required_snapshot(snapshot, backup, paths,
+                                                              project_name),
+                          tree=None, digests=recorded_digests(paths, project_name, ref),
+                          note=note)
 
 
 def roll_back_git(project_name: str, paths: BoxPaths, target: RollbackTarget,

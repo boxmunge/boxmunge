@@ -11,7 +11,7 @@ import yaml
 
 from boxmunge.commands.deploy import run_deploy
 from boxmunge.project_registry import add_project, is_registered
-from tests.snapshot_signing_helpers import sign_unsigned
+from tests.snapshot_signing_helpers import trust_backup_signer
 from tests.bundle_helpers import manifest_text, place_bundle
 
 BUSYBOX = "busybox:1.36"
@@ -208,7 +208,7 @@ def case_chown_snapshot_pairs_with_the_next_deploy(paths, p, capsys) -> None:
     assert "Pre-deploy backup failed" not in out
     assert f"has not run since) as the pre-deploy snapshot: {taken}" in out, out
     compose(paths, p, "exec", "-T", "app", "sh", "-c", "echo after-deploy > /uploads/f")
-    sign_unsigned(paths, p)
+    trust_backup_signer(paths, p)
     rc, out = _rollback(paths, p, capsys)
     assert rc == 0, out
     assert compose(paths, p, "exec", "-T", "app", "cat", "/uploads/f").strip() == "before-chown"

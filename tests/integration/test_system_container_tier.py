@@ -36,7 +36,7 @@ from boxmunge.commands.backup_sync_cmd import run_backup_sync
 from boxmunge.commands.restore import run_restore
 from boxmunge.commands.test_restore_cmd import run_test_restore
 from boxmunge.paths import BoxPaths
-from tests.snapshot_signing_helpers import sign_unsigned
+from tests.snapshot_signing_helpers import sign_snapshot, signing_box, trust_backup_signer
 from tests.deploy_helpers import mark_deployed
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("system_container")]
@@ -178,7 +178,7 @@ class TestRoundTrip:
         assert run_backup(name, int_paths) == 0
         [snapshot] = list_snapshots(int_paths, name)
         assert snapshot.name.endswith("-manual.tar.gz.age")
-        sign_unsigned(int_paths, name)
+        trust_backup_signer(int_paths, name)
 
         assert run_test_restore(name, int_paths) == 0
 
@@ -236,8 +236,9 @@ class TestV0916Regression:
     ) -> None:
         snapshot = self._snapshot(int_paths)
         project = snapshot.parent.parent.name
-        snapshot.rename(snapshot.with_name(f"{project}-2026-01-01T000000-manual.tar.gz.age"))
-        sign_unsigned(int_paths, project)   # past the signature check, to the container
+        named = f"{project}-2026-01-01T000000-manual.tar.gz.age"
+        snapshot.rename(snapshot.with_name(named))
+        sign_snapshot(signing_box(int_paths), project, named)   # past the check, to the container
         monkeypatch.setattr(sc, "CONTAINER_NAME", f"absent-{uuid.uuid4().hex[:8]}")
         assert run_test_restore(project, int_paths) == 1
         assert "does not exist" in capsys.readouterr().out

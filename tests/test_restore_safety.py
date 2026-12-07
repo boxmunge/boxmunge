@@ -168,21 +168,21 @@ class TestVerifiedBeforeStop:
     @pytest.mark.parametrize("tamper", ["altered", "no-sidecar"])
     def test_a_snapshot_that_fails_its_signature_check_touches_nothing(self, box, capsys,
                                                                         tamper):
-        """Refused before age runs, before the safety dump, before any stop,
-        and before anything is written or swept in backups/."""
+        """No sidecar: refused before age runs. Altered contents: refused as
+        age is fed them, its plaintext discarded. Either way before the
+        safety dump, any stop, and any new file in backups/."""
         bdir = box.paths.project_backups(PROJECT)
         if tamper == "altered":
             (bdir / SNAPSHOT).write_bytes(b"ENCRYPTED")   # same size, other bytes
         else:
             (bdir / f"{SNAPSHOT}.sig").unlink()
-        stale = bdir / ".dump-killed.tar.gz"
-        stale.write_bytes(b"left by a killed backup")
         before = sorted(p.name for p in bdir.iterdir())
         assert _restore(box) == 3
-        assert box.events == []
+        assert box.events == (["decrypt"] if tamper == "altered" else [])
         assert sorted(p.name for p in bdir.iterdir()) == before
-        assert not box.paths.restore_scratch.exists()
-        assert "Production was not touched" in capsys.readouterr().err
+        assert not box.paths.restore_scratch.exists() or not any(
+            box.paths.restore_scratch.iterdir())
+        assert "This restore stopped nothing and restored nothing" in capsys.readouterr().err
 
     def test_snapshot_that_does_not_decrypt_leaves_prod_alone(self, box, capsys):
         from boxmunge.backup import BackupError

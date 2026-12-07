@@ -20,6 +20,7 @@ from boxmunge.commands.smoke_result import SmokeResult
 from tests.bundle_helpers import manifest_text, place_bundle
 from tests.read_census_spy import Seen, reads
 from tests.stage_helpers import V3, nest_slot, prod_and_stage, staging_docker_off
+from tests.txn_helpers import snapshot_passes
 
 SMOKE = "    port: 8080\n    smoke: boxmunge-scripts/{}\n"
 PROD = {"manifest.yml": manifest_text(backup="postgres").replace(
@@ -115,7 +116,8 @@ def _rollback(box, seen):
         return BackupResult(0, snapshot=snapshot)
 
     with staging_docker_off(), patch("boxmunge.commands.backup_cmd.snapshot_locked", backup), \
-            patch("boxmunge.commands.rollback.restore_locked", return_value=0) as restore:
+            patch("boxmunge.commands.rollback.restore_locked", return_value=0) as restore, \
+            patch("boxmunge.commands.rollback.preview", snapshot_passes):
         assert run_deploy("myapp", box.paths, ref=V3) == 0
         assert rollback_locked("myapp", box.paths) == 0
     assert restore.call_args.kwargs["snapshot"] == snapshot.name

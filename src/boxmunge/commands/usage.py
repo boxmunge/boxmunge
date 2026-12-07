@@ -307,7 +307,8 @@ Anything else is refused, naming both files and the fix.""",
 Usage: boxmunge restore <project> [snapshot] [--yes] [--no-safety-snapshot]
                         [--allow-unsigned] [--trust-key <key>]
 
-Restore from a backup snapshot (the newest this box signed if none given).
+Restore from a backup snapshot (if none is given: the newest with a trusted
+signature, never an unsigned one or one dated in the future).
 Before anything stops, the snapshot's signature, project, name, size and
 contents are checked, then it is decrypted and checked to unpack, and the
 current data is saved as a pre-restore safety snapshot unless
@@ -323,7 +324,7 @@ Does not support --dry-run.""",
     "test-restore": """\
 Usage: boxmunge test-restore <project> [snapshot] [--allow-unsigned] [--trust-key <key>]
 
-Check a snapshot (the newest this box signed if none given) as restore does,
+Check a snapshot (if none is given, as restore picks it) as restore does,
 and that it decrypts. Restores nothing. Exit 3 when it is refused; the
 flags are restore's, for this run only.""",
     "caddy-status": """\

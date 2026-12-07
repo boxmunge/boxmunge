@@ -14,7 +14,7 @@ from boxmunge.commands.rollback import run_rollback
 from boxmunge.project_registry import add_project
 from boxmunge.release_txn import load_txn, options_text
 from tests.bundle_helpers import manifest_text, place_bundle
-from tests.txn_helpers import crash_at, docker_off, fake_backups, hook_manifest
+from tests.txn_helpers import crash_at, docker_off, fake_backups, hook_manifest, stub_restore
 
 V1, V2, V3 = ("2026-10-16T090000000000", "2026-10-16T100000000000",
               "2026-10-16T110000000000")
@@ -137,7 +137,7 @@ def test_rollback_rerun_finishes_one_that_crashed_before_closing(paths, capsys) 
     _failed_v2(paths)
 
     def child():
-        with docker_off(), patch("boxmunge.commands.rollback.restore_locked",
+        with docker_off(), stub_restore(
                                  lambda *a, **k: 0), \
                 patch("boxmunge.commands.rollback.close_txn", lambda *a: os._exit(137)):
             run_rollback(P, paths, yes=True)
@@ -298,7 +298,7 @@ def test_abandon_of_a_first_deploy_reports_the_code_removed(paths, capsys) -> No
 
 def test_rollback_config_failure_leaves_it_open_and_says_so(paths, capsys) -> None:
     _failed_v2(paths)
-    with docker_off(), patch("boxmunge.commands.rollback.restore_locked", lambda *a, **k: 0), \
+    with docker_off(), stub_restore(lambda *a, **k: 0), \
             patch("boxmunge.commands.rollback.generate_release_config",
                   side_effect=OSError("disk full")):
         assert run_rollback(P, paths, yes=True) == 1
@@ -364,7 +364,7 @@ def test_rollback_syncs_the_code_it_installed_before_recording_it(paths) -> None
     _failed_v2(paths)
     events: list[str] = []
     real_sync, real_advance = rb.sync_release_code, rb.advance
-    with docker_off(), patch("boxmunge.commands.rollback.restore_locked", lambda *a, **k: 0), \
+    with docker_off(), stub_restore(lambda *a, **k: 0), \
             patch.object(rb, "sync_release_code",
                          lambda d: (events.append("sync"), real_sync(d))), \
             patch.object(rb, "advance",

@@ -53,7 +53,7 @@ def test_restore_refuses_an_unsigned_snapshot_before_the_prompt_or_the_lock(box,
     err = capsys.readouterr().err
     assert f"{UNSIGNED} has no signature file" in err
     assert f"restore {P} {UNSIGNED} --allow-unsigned" in err
-    assert "Production was not touched" in err
+    assert "This restore stopped nothing and restored nothing" in err
 
 
 def test_restore_prompt_shows_who_signed_it(box, capsys):

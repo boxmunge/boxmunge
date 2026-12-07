@@ -9,7 +9,7 @@ from boxmunge.commands.rollback import run_rollback
 from boxmunge.project_registry import add_project
 from boxmunge.release_txn import load_txn
 from tests.bundle_helpers import manifest_text, place_bundle
-from tests.txn_helpers import crash_at, docker_off, fake_backups, hook_manifest
+from tests.txn_helpers import crash_at, docker_off, fake_backups, hook_manifest, stub_restore
 
 V1, V2, V3 = ("2026-10-16T090000000000", "2026-10-16T100000000000",
               "2026-10-16T110000000000")
@@ -29,7 +29,7 @@ def _failed_v2(paths):
 def test_rollback_from_an_open_install_restores_code_and_snapshot(paths) -> None:
     _failed_v2(paths)
     restored: list[tuple] = []
-    with docker_off(), patch("boxmunge.commands.rollback.restore_locked",
+    with docker_off(), stub_restore(
                              lambda p, pa, snapshot, txn=None: restored.append((snapshot, txn)) or 0):
         assert run_rollback("myapp", paths, yes=True) == 0
     assert (paths.project_dir("myapp") / "VERSION").read_text() == "v1\n"
@@ -53,7 +53,7 @@ def test_interrupted_rollback_resumes_without_a_second_restore(paths) -> None:
     _failed_v2(paths)
     restored: list[str] = []
     fake = lambda p, pa, snapshot, txn=None: restored.append(snapshot) or 0  # noqa: E731
-    with docker_off(), patch("boxmunge.commands.rollback.restore_locked", fake):
+    with docker_off(), stub_restore(fake):
         assert crash_at("rollback.data_restored",
                         lambda: run_rollback("myapp", paths, yes=True)) == 137
         restored.clear()
@@ -77,7 +77,7 @@ def test_fix_forward_over_a_rollback_before_data_restored_uses_its_target_snapsh
                                              "manifest.yml": manifest_text(backup="postgres")})
     taken: list[dict] = []
     with docker_off(), fake_backups(taken), \
-            patch("boxmunge.commands.rollback.restore_locked", lambda *a, **k: 0):
+            stub_restore(lambda *a, **k: 0):
         assert crash_at("rollback.installed", lambda: run_rollback("myapp", paths, yes=True)) == 137
         assert run_deploy("myapp", paths, ref=V3) == 0
     assert taken == []
@@ -90,7 +90,7 @@ def test_fix_forward_over_a_rollback_after_data_restored_takes_a_new_snapshot(pa
     place_bundle(paths, timestamp=V3, files={"manifest.yml": manifest_text(backup="postgres")})
     taken: list[dict] = []
     with docker_off(), fake_backups(taken, prefix="new"), \
-            patch("boxmunge.commands.rollback.restore_locked", lambda *a, **k: 0):
+            stub_restore(lambda *a, **k: 0):
         assert crash_at("rollback.data_restored",
                         lambda: run_rollback("myapp", paths, yes=True)) == 137
         assert run_deploy("myapp", paths, ref=V3) == 0

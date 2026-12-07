@@ -42,7 +42,7 @@ from boxmunge.commands.unstage_cmd import run_unstage
 from boxmunge.commands.upgrade_steps import restart_projects
 from boxmunge.staged_release import has_slot, release_dir, slot_dir, staging_target
 from boxmunge.staging_isolation import production_model, staging_model
-from tests.snapshot_signing_helpers import sign_unsigned
+from tests.snapshot_signing_helpers import trust_backup_signer
 from tests.bundle_helpers import place_bundle, tree_snapshot
 from tests.integration.docker_images import docker
 from tests.integration.slot_release import (
@@ -248,7 +248,7 @@ def test_prod_deploy_and_rollback_during_a_stage_leave_staging_alone(paths, proj
         assert runs(_live(project), "v3")
         assert containers(f"{project}-staging") == staged
         assert _slot_snapshot(paths, project) == slot
-        sign_unsigned(paths, project)
+        trust_backup_signer(paths, project)
         assert run_rollback(project, paths, yes=True) == 0
     assert runs(_live(project), "v1") and runs(_staged(project), "v2")
     assert containers(f"{project}-staging") == staged
@@ -367,7 +367,7 @@ def test_restore_during_a_stage_uses_production_files(int_paths, system_containe
             docker("exec", _staged(project), "sh", "-c", "echo staging-own > /data/rows")
             assert run_backup(project, paths) == 0
             docker("exec", _live(project), "sh", "-c", "echo 'changed since' > /data/rows")
-            sign_unsigned(paths, project)
+            trust_backup_signer(paths, project)
             assert run_restore(project, paths, yes=True) == 0
         assert (pdir / "data" / "rows").read_text() == "backed-up\n"
         assert (pdir / "data-staging" / "rows").read_text() == "staging-own\n"

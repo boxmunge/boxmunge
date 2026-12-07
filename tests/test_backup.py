@@ -216,7 +216,7 @@ class TestDecryptedSnapshot:
     def verified(self, snap):
         with open(snap, "rb") as f:
             f.read()   # wherever the hash left it, age starts at 0
-            yield SimpleNamespace(fd=f.fileno())
+            yield SimpleNamespace(fd=f.fileno(), check_fed=lambda fed: None)
 
     def test_yields_the_plaintext_and_leaves_no_name(self, paths, snap, verified,
                                                      system_container) -> None:

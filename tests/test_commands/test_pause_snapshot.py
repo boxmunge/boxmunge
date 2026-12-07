@@ -24,7 +24,7 @@ from boxmunge.state import read_state
 from tests.snapshot_signing_helpers import sign_snapshot, signing_box
 from tests.bundle_helpers import manifest_text, place_bundle
 from tests.test_commands.test_chown_then_deploy import _backups
-from tests.txn_helpers import docker_off
+from tests.txn_helpers import docker_off, stub_restore
 
 V1, V2 = "2026-10-13T090000000000", "2026-10-13T100000000000"
 MANIFEST = manifest_text(backup="postgres")
@@ -130,7 +130,7 @@ def test_a_failed_handover_deploy_rolls_back_to_the_paused_data(
     assert state["current_ref"] == f"myapp-{V2}" and state["pre_deploy_snapshot"] == taken
     assert "rollback myapp" in capsys.readouterr().err
     restored: list[str] = []
-    with docker_off(), patch("boxmunge.commands.rollback.restore_locked",
+    with docker_off(), stub_restore(
                              lambda p, pa, snapshot, txn=None: restored.append(snapshot) or 0):
         assert run_rollback("myapp", paths, yes=True) == 0
     assert restored == [taken]

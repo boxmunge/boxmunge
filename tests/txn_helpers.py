@@ -76,3 +76,19 @@ def fake_backups(taken: list[dict], prefix: str = "p"):
         return BackupResult(0, snapshot=snap)
     with patch("boxmunge.commands.backup_cmd.snapshot_locked", fake):
         yield
+
+
+def snapshot_passes(paths, project, name, options, verb="restore"):
+    from boxmunge.snapshot_trust import Claim
+    return Claim(project, name, "unsigned", None, None)
+
+
+@contextmanager
+def stub_restore(fake: Callable[..., int] = lambda *a, **k: 0):
+    """rollback's data restore replaced by `fake`, and with it rollback's
+    check that its snapshot's signature would pass (rollback.preview,
+    tested in tests/test_restore_trust.py): these tests' snapshots are
+    stand-ins, not signed backups."""
+    with patch("boxmunge.commands.rollback.restore_locked", fake), \
+            patch("boxmunge.commands.rollback.preview", snapshot_passes):
+        yield

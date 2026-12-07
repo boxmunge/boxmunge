@@ -7,6 +7,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import yaml
+
 from boxmunge import backup_signing as bs
 from boxmunge import backup_signing_key as bk
 from boxmunge import ssh_signing
@@ -60,11 +62,14 @@ def sign_snapshot(paths: BoxPaths, project: str, name: str, *, key_path: Path | 
     return sidecar
 
 
-def sign_unsigned(paths: BoxPaths, project: str) -> None:
-    """Sign each of the project's snapshots that has no sidecar, as the
-    signer does at backup: for tests whose backup ran without the root
-    signer."""
+def trust_backup_signer(paths: BoxPaths, project: str) -> None:
+    """This box trusts the key that signed the project's snapshots (in tests
+    the fake signer's, tests/fake_signer.py), as root trusts another box's
+    key: in backup_signing.trusted in boxmunge.yml."""
     signing_box(paths)
-    for snap in sorted(paths.project_backups(project).glob(f"{project}-*.tar.gz.age")):
-        if not (snap.parent / f"{snap.name}.sig").exists():
-            sign_snapshot(paths, project, snap.name)
+    keys = {bs.parse_sidecar(sig.read_bytes()).key.text
+            for sig in paths.project_backups(project).glob(f"{project}-*.tar.gz.age.sig")}
+    config = yaml.safe_load(paths.config_file.read_text()) or {}
+    trusted = config.setdefault("backup_signing", {}).setdefault("trusted", [])
+    trusted += [{"key": k} for k in sorted(keys - {e["key"] for e in trusted})]
+    paths.config_file.write_text(yaml.safe_dump(config))

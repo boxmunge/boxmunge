@@ -16,7 +16,7 @@ half-done rollback (audit C-02).
 
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from boxmunge.commands.deploy_steps import record_deploy_state
@@ -101,13 +101,10 @@ def _backup_type(manifest_path: Path) -> str:
 
 
 def required_snapshot(snapshot: str, backup_type: str, paths: BoxPaths,
-                       project_name: str, *, check: bool = True) -> tuple[str, tuple[str, ...]]:
-    """The data snapshot to restore ("" for a project with no data) and
-    what its signature says. Its signature is checked as restore checks it
-    (no override: rollback passes none) unless `check` is False, for a
-    rollback that already restored it."""
+                       project_name: str) -> str:
+    """The data snapshot to restore ("" for a project with no data)."""
     if backup_type == "none":
-        return "", ()
+        return ""
     if not snapshot:
         raise RollbackUnavailable(
             "no pre-deploy data snapshot was taken when that release was "
@@ -120,21 +117,26 @@ def required_snapshot(snapshot: str, backup_type: str, paths: BoxPaths,
         raise RollbackUnavailable(
             f"the pre-deploy data snapshot {snapshot} is no longer in backups/"
         )
-    if not check:
-        return snapshot, ()
+    return snapshot
+
+
+def checked_target(paths: BoxPaths, project_name: str, target: RollbackTarget,
+                   txn: InstallTxn | None) -> RollbackTarget:
+    """`target`, with what its snapshot's signature says, once the snapshot
+    is one restore would accept (snapshot_trust.preview, no override: a
+    rollback passes none). Run before anything is installed, so a refused
+    snapshot never leaves a rollback half done. A rollback that already
+    restored its snapshot does not read it again. Raises RollbackUnavailable."""
+    if not target.snapshot or (txn is not None and txn.source == "rollback"
+                               and txn.reached("data_restored")):
+        return target
     try:
-        claim = preview(paths, project_name, snapshot, TrustOptions())
+        claim = preview(paths, project_name, target.snapshot, TrustOptions())
     except SnapshotRefused as e:
         raise RollbackUnavailable(
             f"its data snapshot would be refused: {e.cause}. Nothing was changed. A "
             f"rollback takes no override; {e.fix[0].lower()}{e.fix[1:]}") from None
-    return snapshot, tuple(claim.describe())
-
-
-def restored_already(txn: InstallTxn | None) -> bool:
-    """An open rollback that has restored its snapshot: finishing it does
-    not read the snapshot again."""
-    return txn is not None and txn.source == "rollback" and txn.reached("data_restored")
+    return replace(target, signature=tuple(claim.describe()))
 
 
 def recorded_digests(paths: BoxPaths, project_name: str, ref: str) -> ReleaseDigests | None:
@@ -194,11 +196,10 @@ def find_rollback_target(paths: BoxPaths, project_name: str,
     if (txn is not None and txn.source != "rollback" and txn.replaced_ref is not None
             and not txn.abandoning and txn.reached("previous_kept")):
         paired = txn.snapshot
-    snapshot, signature = required_snapshot(
-        paired, _backup_type(previous.tree / "manifest.yml"), paths, project_name,
-        check=not restored_already(txn))
+    snapshot = required_snapshot(
+        paired, _backup_type(previous.tree / "manifest.yml"), paths, project_name)
     return RollbackTarget(
-        ref=previous.ref, snapshot=snapshot, tree=previous.tree, signature=signature,
+        ref=previous.ref, snapshot=snapshot, tree=previous.tree,
         digests=recorded_digests(paths, project_name, previous.ref),
         note=f"replaced {previous.replaced_at} by {previous.replaced_by}",
     )
@@ -216,7 +217,8 @@ def run_rollback(project_name: str, paths: BoxPaths, yes: bool = False) -> int:
     if _rollback_finished(paths, project_name, txn):
         return _locked(project_name, paths, None)
     try:
-        target = find_rollback_target(paths, project_name, txn)
+        target = checked_target(paths, project_name,
+                                find_rollback_target(paths, project_name, txn), txn)
     except RollbackUnavailable as e:
         print(f"ERROR: Cannot roll back {project_name}: {e}", file=sys.stderr)
         return 1
@@ -269,7 +271,8 @@ def rollback_locked(project_name: str, paths: BoxPaths,
     try:
         if txn is not None:
             ensure_kept_pairing(paths, project_name, txn)
-        target = find_rollback_target(paths, project_name, txn)
+        target = checked_target(paths, project_name,
+                                find_rollback_target(paths, project_name, txn), txn)
     except (OSError, RollbackUnavailable) as e:
         print(f"ERROR: Cannot roll back {project_name}: {e}", file=sys.stderr)
         return 1

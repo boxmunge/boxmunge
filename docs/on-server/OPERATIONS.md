@@ -1850,8 +1850,9 @@ restore myapp myapp-2026-03-30T020000-nightly.tar.gz.age
 
 Before `restore` stops, writes or decrypts anything, it checks the snapshot against its signature
 file (`<snapshot>.sig`, beside it): the signature is by a trusted key, it was made for this
-project and this file name, and the file has the size and sha256 that were signed. The file is read
-once, and age decrypts the very bytes that were checked. See "Restore refusals" below for what each
+project and this file name, and the file has the size that was signed. The file is opened
+once; age reads it through a hash, and the decrypted data is used only if what age read is
+exactly what was signed (a file changed after the check, even while age reads it, is refused). See "Restore refusals" below for what each
 refusal means. It then decrypts the snapshot and checks that it unpacks: it must be
 non-empty, a gzip stream must decompress to the end, and a tar archive must list. It then takes a
 safety snapshot of the current data, named `myapp-<timestamp>-prerestore.tar.gz.age` (the three newest are kept). If either
@@ -1895,7 +1896,8 @@ test-restore myapp myapp-2026-03-30T020000-nightly.tar.gz.age
 #### Restore refusals
 
 A refused snapshot stops `restore` (and `test-restore`) with exit code 3, before anything is
-stopped, written or decrypted. The message names the cause and what to do. The trusted keys are
+stopped or restored (altered contents are found as age reads them; what it decrypted is
+discarded). The message names the cause and what to do. The trusted keys are
 this box's key, its retired keys (unless retired with `--distrust-old`), and the keys root lists
 under `backup_signing.trusted` in `boxmunge.yml` (see "The backup signing key").
 
@@ -1903,9 +1905,9 @@ under `backup_signing.trusted` in `boxmunge.yml` (see "The backup signing key").
 |---|---|
 | No signature file (taken on another box, or a copy fetched back from off-site from before backups were signed) | If you know where it came from: `restore myapp <snapshot> --allow-unsigned` |
 | Signed by a key this box does not trust (another box's, or one distrusted at a rotation) | Compare the fingerprint in the message with `backup-key show` on the box that made it, then `restore myapp <snapshot> --trust-key bmsig-ed25519:...`. To trust it for good, root adds it to `backup_signing.trusted` |
-| Contents or size differ from what was signed (altered or truncated) | No flag overrides this. Use another snapshot, or fetch an intact copy of both files |
+| Contents or size differ from what was signed (altered or truncated, even after the check) | No flag overrides this. Use another snapshot, or fetch an intact copy of both files |
 | Signed for another project, under another file name, or for another box ID with this box's key | No flag overrides this: a snapshot put in another's place |
-| Signature file broken, truncated, over 4 KiB, a link, or of a newer format version | No flag overrides this. A newer format needs this box upgraded first |
+| Signature file broken, truncated, over 4 KiB, a link, of a newer format version, or with signed times that are not real dates | No flag overrides this. A newer format needs this box upgraded first |
 | The name is not one of the project's snapshot names | Name a file the listing shows |
 | No signing record (`config/backup-signing.pub`) | Restore it from your recovery notes, or `sudo boxmunge-server backup-key rotate` |
 
@@ -1914,12 +1916,16 @@ key anywhere, so the next run refuses it again unless root has added it to `boxm
 unsigned snapshot needs the flag and its name every time; it is never picked by default. Snapshots
 that were on the box when the release that introduced signing was installed are adopted: signed
 then, and shown as "adopted at the upgrade", not as signed when taken. `backups.list` (API and
-MCP) gives each snapshot's status: `signed`, `adopted`, `unsigned`, `untrusted` or `invalid`.
+MCP) gives each snapshot's status: `signed`, `adopted`, `unsigned`, `untrusted`, `invalid`
+(refused whatever the flags), `future` (signed, but dated ahead of the clock: never picked by
+default, only by name) or `unknown` (the trusted keys cannot be read, for example with no
+signing record).
 
 Rollback and `self-test` restore without either flag, and the API and MCP may not pass them on an
 agent's behalf (`allow_unsigned` and `trust_key` need the govern tier; the MCP `restore` tool takes
-neither). A rollback whose snapshot is refused stops at its data restore, with the refusal's
-cause; the restore itself touched nothing.
+neither). `rollback` checks its snapshot this way before it installs anything, and shows who
+signed it in its plan: a snapshot that would be refused stops the rollback at once, with nothing
+installed and nothing changed.
 
 ---
 

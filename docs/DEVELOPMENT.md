@@ -123,8 +123,11 @@ MCP still keep their own tables, so adding a command means touching several plac
   anything else raises before the tool runs.
 - **A snapshot's bytes come only from `snapshot_trust.open_verified`.** It opens the snapshot
   once (no link followed), checks its `.sig` sidecar against the trusted keys and the file's
-  size and sha256, and yields the descriptor it hashed; `backup.decrypted_snapshot` takes only
-  that, so age decrypts exactly the bytes that were verified. A new consumer of a snapshot
+  size, and yields that descriptor; `backup.decrypted_snapshot` takes only that. age reads it
+  through `hashed_pipe`, which hashes every byte it passes on, and the plaintext is used only
+  when what age was fed is the signed sha256 and size (`Verified.check_fed`): a write to the
+  file after the check, even mid-stream, is refused. rollback runs `snapshot_trust.preview`
+  before it installs anything (`rollback.checked_target`). A new consumer of a snapshot
   (restore-like or not) goes through it, with no flag of its own: overrides are one run's
   `--allow-unsigned` and `--trust-key` (`TrustOptions`), never stored, and an API parameter for
   them carries `x-tier: govern`.

@@ -20,6 +20,7 @@ from boxmunge.commands.rollback import (
 from boxmunge.project_registry import add_project
 from boxmunge.state import read_state, write_state
 
+from tests.txn_helpers import stub_restore
 from tests.bundle_helpers import HOSTILE_COMPOSE, manifest_text, place_bundle, tree_snapshot
 
 V1 = "2026-10-13T090000000000"
@@ -153,7 +154,7 @@ class TestRollbackRestoresData:
             restored["code"] = (pdir / "VERSION").read_text()
             return 0
 
-        with patch("boxmunge.commands.rollback.restore_locked", fake_restore), _docker():
+        with stub_restore(fake_restore), _docker():
             assert run_rollback("myapp", paths, yes=True) == 0
         # Data is restored with the previous release's code already in place.
         assert restored == {"snapshot": "myapp-snap0.tar.gz.age", "code": "v1\n"}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, get_args
 
 from boxmunge.api.actions._common import PROJECT_PARAM, existing_project
 from boxmunge.api.context import ActionContext
@@ -14,7 +14,7 @@ from boxmunge.api.timefmt import NULLABLE_TIMESTAMP
 from boxmunge.api.schema import INTEGER, STRING, arr, enum, nullable, obj
 from boxmunge.backup import BackupKind, parse_snapshot
 from boxmunge.commands.backup_cmd import list_snapshots
-from boxmunge.snapshot_trust import SnapshotRefused, list_statuses
+from boxmunge.snapshot_trust import ListStatus, SnapshotRefused, list_statuses
 
 SNAPSHOT = obj({
     "name": STRING,
@@ -22,10 +22,8 @@ SNAPSHOT = obj({
     "taken_at": NULLABLE_TIMESTAMP,
     "size": INTEGER,
     # Its signature file, checked as restore checks it but for the contents
-    # (a restore hashes those): signed, adopted (signed at the upgrade that
-    # introduced signing), unsigned, untrusted (a key this box does not
-    # trust) or invalid (broken, or not about this file).
-    "status": enum("signed", "adopted", "unsigned", "untrusted", "invalid"),
+    # (hashed as a restore reads them): snapshot_trust.ListStatus.
+    "status": enum(*get_args(ListStatus)),
 })
 
 
