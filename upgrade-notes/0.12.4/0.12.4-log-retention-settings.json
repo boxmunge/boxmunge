@@ -1,0 +1,14 @@
+{
+ "id": "0.12.4-log-retention-settings",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Optional retention settings in boxmunge.yml, and an off-site expiry warning",
+ "change": "boxmunge.yml accepts four optional settings: logging.max_age, backup_max_age, backup_remote_max_age (each a whole number of days or weeks, such as 30d or 4w, from 1d to 3650d) and backup_remote_lifecycle (only 'external'). Unset changes nothing, and this release only validates them; nothing is deleted on their account yet. backup_remote_max_age together with backup_remote_lifecycle, or either without backup_remote, is reported as a wrong setting. health gains an offsite-retention warning while backup_remote is set and neither backup_remote_max_age nor backup_remote_lifecycle: external is; it is a warning only.",
+ "verify": "As the supervisor user, 'sudo boxmunge-server health' lists offsite-retention (it warns only when backup_remote is set with no expiry).",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#378"
+ ]
+}

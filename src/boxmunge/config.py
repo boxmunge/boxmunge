@@ -18,9 +18,15 @@ DEFAULTS: dict[str, Any] = {
     "ssh_port": 922,
     "pushover": {"user_key": "", "app_token": ""},
     "backup_remote": "",
+    # Retention (retention_config): unset = no age limit.
+    "backup_max_age": None,
+    "backup_remote_max_age": None,
+    "backup_remote_lifecycle": None,
     "health": {"check_interval_minutes": 5, "alert_threshold": 3},
     "reboot": {"auto_reboot": True, "reboot_window": "04:00"},
-    "logging": {"docker_max_size": "50m", "docker_max_file": 5},
+    # docker_max_size and docker_max_file are read by nothing (daemon.json
+    # hard-codes 50m and 5); they are kept only so existing files stay valid.
+    "logging": {"docker_max_size": "50m", "docker_max_file": 5, "max_age": None},
     "container_updates": {
         "enabled": True,
         "strategy": "leave_broken",

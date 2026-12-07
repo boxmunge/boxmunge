@@ -2802,6 +2802,7 @@ unless `health` also ran past its budget before the upgrade.
 | `host-config` | a setting in `boxmunge.yml` is of the wrong type or out of range (warning; the detail names each setting, never its value) | see [A wrong setting in boxmunge.yml](#a-wrong-setting-in-boxmungeyml) |
 | `container-updates` | the daily container update failed for a target (also when a service it updates has no container, so its running image is unknown, when the registry probe failed, or when a service runs a digest the box did not approve), or has not run for 48 hours | `log --component container-update`; the entry ends with the command's own error output. See [Container updates and the cooldown](#container-updates-and-the-cooldown) |
 | `backup-freshness` | a deployed project with a backup configured has no snapshot yet or none within 26 hours, its last scheduled backup failed, it has snapshots dated ahead of the clock (they stop pruning); with `backup_remote` set, no sync has copied its snapshots yet or one has waited over 26 hours for its copy, or the all-projects sync is failing; a backup record cannot be read, or `state/backup/` looks unwritable | the detail names the project and the cause; fix it, then `backup <project>` or `backup-sync`. See [When a backup fails or goes stale](#when-a-backup-fails-or-goes-stale) |
+| `offsite-retention` | `backup_remote` is set and neither `backup_remote_max_age` nor `backup_remote_lifecycle: external` is (warning only) | set one of them, or leave the archive unbounded and accept the warning. See [Retention settings](#retention-settings-in-boxmungeyml) |
 | `platform-updates` | a security or break-fix release cannot be installed automatically, or the version-check service has given no usable answer for 48 hours. A release that needs a manual upgrade is added to the detail with the status unchanged | see [Upgrading the Platform](#upgrading-the-platform) |
 | `upgrade-probation` | a platform upgrade's probation expired more than 30 minutes ago and the health timer has not promoted it, or `probation.json` cannot be read | the supervisor user runs `sudo /opt/boxmunge/bin/boxmunge-upgrade check-probation` to see why; `sudo rm /opt/boxmunge/upgrade-state/probation.json` accepts the release, as does `backup <project>` from the deploy shell when it can read the file |
 | `upgrade-slot` | `upgrade-state/active-slot` does not agree with root's `env-active` symlink outside an interrupted swap, so every upgrade and `check-probation` refuses to run (the refusal is also in `log --level error`) | unless an upgrade is running, the supervisor user puts back the slot `env-active` names, as the warning shows: `echo a \| sudo tee /opt/boxmunge/upgrade-state/active-slot` |
@@ -3000,6 +3001,40 @@ Then run `test-alert` to confirm a notification arrives.
 
 `alerts` also warns when `boxmunge.yml` cannot be loaded at all, or `pushover` is not a mapping:
 no alert can be sent until that is corrected. A wrong value in any other setting stops no alert.
+
+### Retention settings in boxmunge.yml
+
+Four optional settings bound how long data is kept. Unset, each leaves today's behaviour
+unchanged.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `logging.max_age` | the age limit for the box's logs | unset |
+| `backup_max_age` | the age limit for local snapshots (a project's newest snapshot is always kept) | unset: snapshots are kept by count |
+| `backup_remote_max_age` | the age limit for off-site snapshots; needs `backup_remote` | unset: the archive is never expired |
+| `backup_remote_lifecycle` | only `external`: the bucket's own lifecycle rule expires the off-site archive; needs `backup_remote` | unset |
+
+An age is a whole number followed by `d` (days) or `w` (weeks): `30d`, `4w`. The minimum is `1d`
+and the maximum `3650d`. A bare number (`30`), hours (`12h`), decimals and anything else are
+refused. Setting `backup_remote_max_age` together with `backup_remote_lifecycle: external` is
+refused, since either boxmunge or the bucket expires the archive, not both. A wrong value is
+reported like any other (see [A wrong setting in boxmunge.yml](#a-wrong-setting-in-boxmungeyml)).
+
+```yaml
+logging:
+  max_age: 30d
+backup_remote: offsite:my-bucket/boxmunge
+backup_remote_max_age: 35d      # or: backup_remote_lifecycle: external
+backup_max_age: 35d
+```
+
+These settings are accepted and checked; this release does not yet delete anything on their
+account. While `backup_remote` is set and neither `backup_remote_max_age` nor
+`backup_remote_lifecycle: external` is, `health` warns under `offsite-retention`, since the
+off-site archive then grows without bound. A warning only; it stops nothing.
+
+`logging.docker_max_size` and `logging.docker_max_file` are accepted but read by nothing: the
+Docker daemon's log limits (50m, 5 files) are fixed by the installer.
 
 ### A wrong setting in boxmunge.yml
 
