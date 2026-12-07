@@ -42,6 +42,27 @@ def line(hold: Hold, now: datetime) -> str:
             f"by {who_label(hold.who)}")
 
 
+def summary_line(paths: BoxPaths, now: datetime) -> str:
+    """The `retention` view's holds line (root only): ids, scopes and dates,
+    never reasons. An unreadable record says so: nothing is pruned then."""
+    from boxmunge.holds import store
+    try:
+        open_ = [h for h in store.load(paths) if h.open]
+    except (store.HoldStateError, OSError) as e:
+        return (f"holds: the holds record cannot be read ({e}); the log retention run "
+                f"prunes nothing until it can (sudo boxmunge-server hold list)")
+    if not open_:
+        return "holds: none open"
+    parts = []
+    for h in open_:
+        note = (f"; {', '.join(unenforced(h))}: {NOT_ENFORCED_NOTE}" if unenforced(h) else "")
+        parts.append(f"{h.id} ({h.scope}, keeps {', '.join(h.sources)}, since "
+                     f"{h.started_at:%Y-%m-%d}, "
+                     f"{'OVERDUE' if h.overdue(now) else f'renew by {h.renew_by():%Y-%m-%d}'}"
+                     f"{note})")
+    return f"holds: {len(open_)} open: " + "; ".join(parts)
+
+
 def unenforced(hold: Hold) -> list[str]:
     return sorted(NOT_ENFORCED_YET & set(hold.sources))
 
@@ -66,7 +87,7 @@ def print_holds(holds: tuple[Hold, ...], now: datetime) -> None:
 
 
 def as_json(holds: tuple[Hold, ...], now: datetime) -> dict[str, Any]:
-    return {"holds": [{**h.to_doc(), "open": h.open, "renew_by": h.renew_by().isoformat(),
+    return {"holds": [{**{k: v for k, v in h.to_doc().items() if k != "salt"}, "open": h.open, "renew_by": h.renew_by().isoformat(),
                        "overdue": h.overdue(now), "not_enforced_yet": unenforced(h),
                        "partly": {s: PARTLY[s] for s in h.sources if s in PARTLY}}
                       for h in holds],

@@ -134,3 +134,30 @@ def test_unknown_or_hostile_ids_are_refused_before_anything(paths) -> None:
     for bad in ("../../holds.json", "01JF3Z8V4QK7W2M5N6P8R9S0TZ"):
         with pytest.raises(HoldError):
             actions.end(paths, bad, who=WHO, audit=FakeAudit())
+
+
+def test_a_clock_stepped_back_never_writes_a_record_that_cannot_load(paths) -> None:
+    h = _start(paths)
+    renewed = actions.renew(paths, h.id, who=WHO, now=NOW - timedelta(days=3),
+                            audit=FakeAudit())
+    assert renewed.renewed_at == NOW
+    ended = actions.end(paths, h.id, who=WHO, now=NOW - timedelta(days=5), audit=FakeAudit())
+    assert ended.ended_at == NOW and store.load(paths) == (ended,)
+
+
+def test_hold_list_json_never_shows_the_salt(paths) -> None:
+    from boxmunge.holds import report
+    h = _start(paths)
+    doc = report.as_json(store.load(paths), NOW)
+    assert "salt" not in doc["holds"][0] and h.salt not in json.dumps(doc)
+
+
+def test_the_retention_view_line_names_holds_but_never_reasons(paths) -> None:
+    from boxmunge.holds import report
+    assert report.summary_line(paths, NOW) == "holds: none open"
+    h = _start(paths, project="myapp", sources=("caddy",), reason="secret matter")
+    line = report.summary_line(paths, NOW)
+    assert h.id in line and "project myapp" in line and "secret" not in line
+    assert "not enforced yet" in line
+    store.record_path(paths).write_text("garbage")
+    assert "cannot be read" in report.summary_line(paths, NOW)

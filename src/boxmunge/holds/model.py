@@ -209,7 +209,8 @@ class Hold:
                    _when(doc["ended_at"], optional=True), _who(doc["ended_by"], True),
                    _salt(doc["salt"]))
         times = [t for t in (hold.started_at, hold.renewed_at, hold.ended_at) if t is not None]
-        if any(t > now + CLOCK_SLACK or t < hold.started_at for t in times):
+        if any(t > now + CLOCK_SLACK or t < hold.started_at for t in times) or (
+                hold.ended_at and hold.renewed_at and hold.ended_at < hold.renewed_at):
             raise HoldError("a hold holds a time in the future, or a renewal or end before "
                             "its start")
         if hold.reason != doc["reason"]:

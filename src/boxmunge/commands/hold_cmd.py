@@ -56,7 +56,7 @@ def _start(paths: BoxPaths, parsed: Args) -> int:
     try:
         with bounds_lock(paths, waiting=lambda: print(
                 "Waiting for the log retention run to finish (it holds its lock)...",
-                flush=True)):
+                file=sys.stderr, flush=True)):
             try:
                 hold = actions.start(paths, reason=reason, project=project, sources=sources,
                                      who=who)

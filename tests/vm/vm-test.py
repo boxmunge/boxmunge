@@ -25,10 +25,11 @@ import time
 import urllib.request
 from pathlib import Path
 
+import crowdsec_offline
 from vm_guest_access import (
     KNOWN_HOSTS,
     check_cloud_init,
-    check_guest_egress,
+    check_guest_egress as _check_internet_egress,
     cloud_init_host_key_block,
     forget_host_keys,
     generate_host_key,
@@ -162,7 +163,7 @@ def build_cloud_init_iso(ssh_pubkey: str):
     key too, so it is written 0600 and removed by cleanup_vm.
     """
     user_data_template = (CLOUD_INIT_DIR / "user-data").read_text()
-    for placeholder in ("__SSH_PUBLIC_KEY__", "__HOST_KEY_CONFIG__"):
+    for placeholder in ("__SSH_PUBLIC_KEY__", "__HOST_KEY_CONFIG__", "__OFFLINE_CROWDSEC_CONFIG__"):
         if placeholder not in user_data_template:
             raise RuntimeError(f"cloud-init user-data lacks {placeholder}")
     meta_data = (CLOUD_INIT_DIR / "meta-data").read_text()
@@ -175,7 +176,8 @@ def build_cloud_init_iso(ssh_pubkey: str):
         host_public_key = generate_host_key(host_key)
         user_data = (user_data_template
                      .replace("__SSH_PUBLIC_KEY__", ssh_pubkey)
-                     .replace("__HOST_KEY_CONFIG__", cloud_init_host_key_block(host_key)))
+                     .replace("__HOST_KEY_CONFIG__", cloud_init_host_key_block(host_key))
+                     .replace("__OFFLINE_CROWDSEC_CONFIG__", crowdsec_offline.start(CACHE_DIR)))
 
         staging = tmp_dir / "cidata"
         staging.mkdir(mode=0o700)
@@ -239,7 +241,7 @@ def launch_qemu():
         "-accel", accel,
         "-drive", f"file={OVERLAY_DISK},if=virtio",
         "-drive", f"file={CLOUD_INIT_ISO},media=cdrom",
-        "-nic", f"user,{hostfwd}",
+        "-nic", f"user,{hostfwd},{crowdsec_offline.nic_option(CACHE_DIR)}",
         "-nographic",
         "-serial", "mon:stdio",
         "-pidfile", str(PID_FILE),
@@ -301,8 +303,15 @@ def ssh_run(user: str, port: int, command: str, check: bool = True) -> subproces
     return result
 
 
+def check_guest_egress(run, port: int) -> None:
+    """The guest reaches the hosts the install needs, and CrowdSec only via the mirror."""
+    _check_internet_egress(run, port)
+    crowdsec_offline.check_guest(run, port, CACHE_DIR)
+
+
 def kill_qemu():
-    """Kill QEMU via PID file."""
+    """Kill QEMU via PID file, and the CrowdSec mirror it used."""
+    crowdsec_offline.stop(CACHE_DIR)
     if PID_FILE.exists():
         try:
             pid = int(PID_FILE.read_text().strip())

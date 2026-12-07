@@ -139,7 +139,11 @@ def _replace(paths: BoxPaths, hold_id: str, kind: str, who: dict[str, Any], now:
         with store.locked(paths):
             holds = store.load(paths)
             old = _find(holds, hold_id)        # still open under the lock
-            new = old.renewed(now, who) if kind == "renew" else old.ended(now, who)
+            # A clock stepped back since the last change must not write a time
+            # before it: the record would then never load again.
+            at = max(now, old.clock)
+            new = old.renewed(at, who) if kind == "renew" else old.ended(at, who)
+            Hold.from_doc(new.to_doc(), at)    # only what a later load accepts is saved
             store.save(paths, tuple(new if h.id == hold_id else h for h in holds))
         return new
     return _audited(paths, kind, before, who, change, audit)

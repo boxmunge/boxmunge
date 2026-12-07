@@ -169,3 +169,12 @@ def test_a_missing_or_bad_salt_is_refused(paths, salt) -> None:
     _write(paths, json.dumps({"version": 1, "holds": [doc]}))
     with pytest.raises(store.HoldStateError):
         store.load(paths)
+
+
+def test_an_end_before_the_renewal_is_refused(paths) -> None:
+    doc = hold().to_doc()
+    doc.update(renewed_at=(NOW + timedelta(days=2)).isoformat(), renewed_by=WHO,
+               ended_at=(NOW + timedelta(days=1)).isoformat(), ended_by=WHO)
+    _write(paths, json.dumps({"version": 1, "holds": [doc]}))
+    with pytest.raises(store.HoldStateError):
+        store.load(paths)
