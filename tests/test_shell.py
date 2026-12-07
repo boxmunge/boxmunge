@@ -193,6 +193,7 @@ class TestAllowedCommands:
             "_caddy-trust-apply",  # root install step
             "_crowdsec-apply",  # root install step
             "_backup-key-ensure",  # root install step: writes the root-only signing key
+            "_kev-prime",  # root install step
             "unban",             # Operator-only (root): cscli needs root.
             "_run-job",          # Internal: one job, run by boxmunge-jobs.service.
             "docker-patch",      # Installs the Docker packages: root's (its timer, the supervisor).

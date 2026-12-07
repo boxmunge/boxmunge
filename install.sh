@@ -202,14 +202,11 @@ if [[ -d "${BOXMUNGE_ROOT}/upgrade-state" ]]; then
     BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/upgrade-state-perms.sh"
 fi
 
-# The Caddy site journal (boxmunge.caddy_journal) is written by deploy-run
-# deploys, but caddy/ is root:deploy 750, so deploy cannot create it: the
-# first site write on a box without it would fail. Idempotent.
+# The Caddy site journal (boxmunge.caddy_journal) is written by deploy-run deploys,
+# but caddy/ is root:deploy 750, so deploy cannot create it. Idempotent.
 install -d -m 700 -o deploy -g deploy "${BOXMUNGE_ROOT}/caddy/.site-journal"
 
-# Ensure maintenance dir exists and is mounted into Caddy. Used by the
-# pause/resume feature (v0.4) — Caddy serves a static 503 page from here
-# while a project is paused. Idempotent.
+# The maintenance dir pause/resume's static 503 page is served from (mounted into Caddy). Idempotent.
 mkdir -p "${BOXMUNGE_ROOT}/caddy/maintenance"
 chown root:deploy "${BOXMUNGE_ROOT}/caddy/maintenance"
 chmod 755 "${BOXMUNGE_ROOT}/caddy/maintenance"
@@ -319,17 +316,15 @@ refresh_caddy() {
         "fixed: sudo ${CADDY_UP}"
 }
 
-# Grandfather (supply_chain.grandfather): the digest each running registry
-# service (Caddy's and every project's) runs is recorded as approved, for
-# each its ledger lacks, with this release's code, before the Caddy seed:
-# so an upgraded box keeps the Caddy digest it runs instead of moving to the
-# release floor. Nothing is pulled, stopped or restarted. Run by hand, it then
-# renders the overlay of each project whose ledger it changed; under the upgrade
-# shim it does not (--no-render): its `upgrade --apply`, after the swap,
-# regenerates every overlay with this release's code. A failure is noted, never
-# fatal: the containers run on, and that night's container-update identifies
-# what was not recorded. Caddy's digest unconfirmed (exit 3, containerd store)
-# or a project busy (exit 4) is noted too.
+# Grandfather (supply_chain.grandfather): each running registry service's digest
+# (Caddy's and every project's) is recorded as approved, where its ledger lacks
+# one, with this release's code, before the Caddy seed: an upgraded box keeps
+# the Caddy digest it runs. Nothing is pulled, stopped or restarted. By hand it
+# then renders the overlay of each project it changed; under the upgrade shim it
+# does not (--no-render): `upgrade --apply`, after the swap, regenerates every
+# overlay. A failure is noted, never fatal (tonight's container-update
+# identifies what was not recorded); exit 3 (Caddy's digest unconfirmed) and
+# exit 4 (a project busy) are noted too.
 GRANDFATHER="boxmunge-server _supply-chain-grandfather"
 grandfather_digests() {
     local venv render="" rc=0
@@ -392,6 +387,10 @@ apply_cdn_trust() {
     esac
 }
 apply_cdn_trust
+
+# Prime the KEV catalog (no-op if cached) so the first deploy is not refused; a failed fetch only warns.
+"$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server" _kev-prime \
+    || echo "WARNING: _kev-prime failed (see above); the first deploy will say how to get the KEV catalog" >&2
 
 # Host defences, made and checked on every install and upgrade, so a box
 # bootstrapped by any earlier release gets them too: swap, and fail2ban's sshd
