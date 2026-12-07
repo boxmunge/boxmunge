@@ -33,6 +33,7 @@ class Config:
     make_parent: bool = False
     detail: str = ""                   # e.g. auditd's disk use at most
     remove_parent: bool = False        # boxmunge made the directory: remove it when empty
+    restart_only: bool = False         # the file reads as wanted; its service is unconfirmed
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,9 @@ def describe(action: Action, cutoff: float | None, *, done: bool) -> str:
     if isinstance(action, Config):
         verb = ("wrote" if done else "write") if action.text is not None else \
                ("removed" if done else "remove")
+        if action.restart_only:
+            verb = ("retried the service of" if done else
+                    "retry the service of (a failed restart left boxmunge's change in)")
         detail = f" ({action.detail})" if action.detail else ""
         return f"{verb} {action.path}{detail}; {action.service}"
     if isinstance(action, Rotate):
@@ -244,6 +248,16 @@ def _config(action: Config, layout: Layout, out: Executed, limits: Limits) -> bo
                           f"at a recent run ({earlier.get('error')}). The daily run retries it a "
                           f"week after that failure; fix the cause, then run `sudo "
                           f"boxmunge-server retention-apply` by hand, which retries now")
+    if action.restart_only:
+        try:
+            action.then()
+        except BoundsError as e:
+            out.failed_configs[str(action.path)] = {"sha": sha, "error": str(e),
+                                                    "attempted": True}
+            raise ServiceFailed(f"{action.path} still holds boxmunge's change from a run whose "
+                                f"restart and restore both failed, and its service still "
+                                f"fails on it: {e}") from e
+        return True
     try:
         if not files.sync_then(action.path, action.text, layout, action.then,
                                make_parent=action.make_parent):

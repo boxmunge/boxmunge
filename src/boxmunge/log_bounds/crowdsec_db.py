@@ -110,7 +110,7 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
                      path)
     if wanted is not None and current is None and not path.parent.is_dir():
         raise BoundsError(f"{path.parent} does not exist")
-    if wanted != current:
+    if wanted != current or str(path) in layout.unconfirmed:
         # Checked as it stands first: invalid for a reason not boxmunge's, it is
         # left alone (a restart on it would crash CrowdSec).
         host.crowdsec_check(layout.crowdsec_config)
@@ -118,5 +118,6 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
         def restart() -> None:      # on boxmunge's change: checked again first
             host.crowdsec_check(layout.crowdsec_config)
             host.restart_checked(UNIT)
-        out.actions.append(Config(path, wanted, f"restart {UNIT}", restart))
+        out.actions.append(Config(path, wanted, f"restart {UNIT}", restart,
+                                  restart_only=wanted == current))
     return out

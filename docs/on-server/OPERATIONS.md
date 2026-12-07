@@ -3211,7 +3211,10 @@ put back). After every restart, reload or signal, the service must still be acti
 later, or the run reports it as failed. The daily timer does not retry a change whose restart
 failed until a week after the last failed attempt (each retry would restart the service twice);
 the skip names the original error, and a run by hand always retries. A change that could not
-even be written (a full disk, say) is retried at the next run. Rotations are
+even be written (a full disk, say) is retried at the next run. If the file cannot be put back
+either, the problem says so and names the file; the next run then retries the service on the
+file as it stands (by the same week rule), and CrowdSec is never restarted on a configuration
+`crowdsec -t` refuses. Rotations are
 separate and happen most days on a busy box: each run that finds an active log over a day old has
 journald rotate, CrowdSec reload (`systemctl reload crowdsec`), fail2ban reopen its log
 (`fail2ban-client flushlogs`) or auditd rotate (`SIGUSR1`). A reopen that fails renames the log

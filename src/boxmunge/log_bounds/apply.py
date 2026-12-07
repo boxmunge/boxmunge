@@ -22,8 +22,10 @@ revert, a run writes nothing at all.
 """
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import os
+from pathlib import Path
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -33,12 +35,12 @@ from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.host_config_alert import load_for_job
 from boxmunge.lock_file import open_root_lock
 from boxmunge.log import log_error, log_operation
-from boxmunge.log_bounds import auditd, boxmunge_logs, crowdsec_db, journald, text_logs
-from boxmunge.log_bounds.base import Layout
+from boxmunge.log_bounds import auditd, boxmunge_logs, crowdsec_db, files, journald, text_logs
+from boxmunge.log_bounds.base import BoundsError, Layout
 from boxmunge.log_bounds.horizon import Horizon
 from boxmunge.log_bounds.host import Host
 from boxmunge.log_bounds.plan import (
-    Limits, Remove, SourcePlan, execute, failure, preview_key,
+    Limits, Remove, SourcePlan, execute, failure, preview_key, text_sha,
 )
 from boxmunge.paths import BoxPaths
 from boxmunge.retention_config import parse_age
@@ -173,6 +175,7 @@ def run(paths: BoxPaths, *, dry_run: bool = False, purge: bool = False,
     if purge and age is None:
         return Outcome(None, dry_run, refused="--purge-now needs logging.max_age set")
     horizon = None if age is None else Horizon(age, now, purge=purge)
+    layout = dataclasses.replace(layout, unconfirmed=unconfirmed(paths))
     outcome = Outcome(None if horizon is None else horizon.label(), dry_run,
                       None if horizon is None else horizon.cutoff, purge=purge)
     if dry_run:
@@ -246,6 +249,25 @@ def _locked(paths: BoxPaths, layout: Layout, host, now: datetime,
                                                for r in outcome.sources for d in r.done), paths)
         for problem in outcome.problems:
             log_error(COMPONENT, problem, paths)
+
+
+def unconfirmed(paths: BoxPaths) -> frozenset[str]:
+    """Managed files that still hold, byte for byte, a change whose service
+    failed on it and which could not be put back: the next run must retry
+    (or, by the week rule, hold back) their service, though they already read
+    as wanted. A record that cannot be read gives none (health reports it)."""
+    try:
+        entries = (read_record(paths).get("failed_changes") or {}).items()
+    except (OSError, root_record.RecordError):
+        return frozenset()
+    found = set()
+    for path, entry in entries:
+        try:
+            if text_sha(files.read_config(Path(path))) == entry.get("sha"):
+                found.add(path)
+        except BoundsError:
+            continue
+    return frozenset(found)
 
 
 def unattended() -> bool:

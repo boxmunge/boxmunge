@@ -130,10 +130,11 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
             out.notes.append(f"auditd is not installed ({path} is missing): nothing to bound")
         return out
     wanted = render(original(current, path), horizon, path)
-    if wanted != current:
+    if wanted != current or str(path) in layout.unconfirmed:
         out.actions.append(Config(path, wanted, "auditd re-reads it (SIGHUP)",
                                   lambda: _signal(host, "HUP"),
-                                  detail=disk_use(wanted) if horizon else ""))
+                                  detail=disk_use(wanted) if horizon else "",
+                                  restart_only=wanted == current))
     if horizon is not None:
         _plan_logs(layout.at(log_file(wanted)), host, horizon, out)
     return out

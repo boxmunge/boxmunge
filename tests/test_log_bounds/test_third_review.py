@@ -145,3 +145,69 @@ def test_the_upgrade_warning_says_when_it_is_retried(paths, fake_timers, capsys,
     assert _apply(paths, fake_timers.events) == 0
     assert "which it retries a week later" in capsys.readouterr().err
     assert os.environ.get("BOXMUNGE_RETENTION_UNATTENDED") is None
+
+
+def _fail_second_write(monkeypatch):
+    """config.yaml.local (Debian's own) gets boxmunge's change; putting it
+    back then hits a full disk."""
+    real, writes = files.atomic_write_bytes, {"n": 0}
+
+    def write(path, *a, **kw):
+        if path.name == "config.yaml.local":
+            writes["n"] += 1
+        if writes["n"] == 2 and path.name == "config.yaml.local":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(path, *a, **kw)
+    monkeypatch.setattr(files, "atomic_write_bytes", write)
+
+
+def test_restart_and_restore_failing_is_recorded_and_retried_by_hand(
+        paths, layout, host, root, no_packaged_flush, monkeypatch) -> None:
+    host.inactive.add("crowdsec")
+    (root / LOCAL).write_text("db_config:\n  use_wal: true\n")
+    _fail_second_write(monkeypatch)
+    first = _run(paths, layout, host)
+    problem = next(p for p in first.problems if p.startswith("crowdsec database"))
+    assert problem.index("crowdsec is not active") < problem.index("No space left")
+    assert "boxmunge's change is still in" in problem
+    local = str(root / LOCAL)
+    assert local in bounds.read_record(paths)["failed_changes"]
+    monkeypatch.setattr(files, "atomic_write_bytes",
+                        __import__("boxmunge.fileutil", fromlist=["x"]).atomic_write_bytes)
+    monkeypatch.setenv("BOXMUNGE_RETENTION_UNATTENDED", "1")
+    host.calls.clear()
+    timer = _run(paths, layout, host, now=NOW + timedelta(days=1))
+    assert "restart crowdsec" not in host.calls
+    assert any("not retried" in p for p in timer.problems)
+    monkeypatch.delenv("BOXMUNGE_RETENTION_UNATTENDED")
+    host.inactive.clear()
+    host.calls.clear()
+    manual = _run(paths, layout, host, now=NOW + timedelta(days=2))
+    assert manual.ok, manual.problems
+    assert host.calls.count("restart crowdsec") == 1           # the service, not a rewrite
+    assert bounds.read_record(paths)["failed_changes"] == {}
+
+
+def test_an_invalid_change_that_cannot_be_put_back_is_loud_and_reported_next_run(
+        paths, layout, host, root, no_packaged_flush, monkeypatch) -> None:
+    checks = {"n": 0}
+    real = host.crowdsec_check
+
+    def check(config):
+        checks["n"] += 1
+        if checks["n"] >= 2:                  # valid before, refused with boxmunge's change
+            host.invalid_crowdsec = "unknown field"
+        real(config)
+    host.crowdsec_check = check
+    (root / LOCAL).write_text("db_config:\n  use_wal: true\n")
+    _fail_second_write(monkeypatch)
+    first = _run(paths, layout, host)
+    assert any("the configuration CrowdSec refuses is STILL in" in p and str(root / LOCAL) in p
+               for p in first.problems)
+    assert "restart crowdsec" not in host.calls
+    monkeypatch.setattr(files, "atomic_write_bytes",
+                        __import__("boxmunge.fileutil", fromlist=["x"]).atomic_write_bytes)
+    host.calls.clear()
+    second = _run(paths, layout, host, now=NOW + timedelta(days=1))
+    assert any("does not pass `crowdsec -t`" in p for p in second.problems)
+    assert "restart crowdsec" not in host.calls and "reload crowdsec" not in host.calls

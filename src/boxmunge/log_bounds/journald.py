@@ -72,13 +72,14 @@ def plan(layout: Layout, host, horizon: Horizon | None) -> SourcePlan:
                           f"`sudo boxmunge-server retention-apply`")
     made_dir = (MADE_DIR in current) if current is not None else not path.parent.is_dir()
     wanted = render(horizon, made_dir)
-    if current != wanted:
+    if current != wanted or str(path) in layout.unconfirmed:
         service = f"restart {UNIT}" + (
             " (journald may then remove some of the files listed below itself, by its "
             "MaxRetentionSec: they show as already gone)" if wanted else "")
         out.actions.append(Config(path, wanted, service,
                                   lambda: host.restart_checked(UNIT), make_parent=True,
-                                  remove_parent=wanted is None and made_dir))
+                                  remove_parent=wanted is None and made_dir,
+                                  restart_only=wanted == current))
     if horizon is None:
         return out
     _conflicts(layout, out)

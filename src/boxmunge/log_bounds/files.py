@@ -71,11 +71,11 @@ def sync_then(path: Path, text: str | None, layout: Layout, then, **kwargs) -> b
     try:
         then()
     except InvalidConfig as e:
-        sync_config(path, before, layout, **kwargs)     # never restarted on it
+        _put_back(path, before, layout, e, kwargs, refused=True)     # never restarted on it
         raise InvalidConfig(f"{e}; {path} was put back as it was, and nothing was "
                             f"restarted") from e
     except BoundsError as e:
-        sync_config(path, before, layout, **kwargs)
+        _put_back(path, before, layout, e, kwargs, refused=False)
         try:
             then()
         except BoundsError as again:
@@ -84,6 +84,23 @@ def sync_then(path: Path, text: str | None, layout: Layout, then, **kwargs) -> b
         raise ServiceFailed(f"{e}; {path} was put back as it was and the service restarted "
                             f"on it") from e
     return True
+
+
+def _put_back(path: Path, before: str | None, layout: Layout, failed: BoundsError,
+              kwargs: dict, *, refused: bool) -> None:
+    """Restore the file after its service failed on it. Should that fail too,
+    raise ServiceFailed naming both, so the run records it and the next run
+    deals with the file still holding boxmunge's change (apply.unconfirmed)."""
+    try:
+        sync_config(path, before, layout, **kwargs)
+    except BoundsError as e:
+        left = (f"the configuration CrowdSec refuses is STILL in {path}, and CrowdSec was "
+                f"not restarted or reloaded on it" if refused else
+                f"boxmunge's change is still in {path}, and the service was not restarted "
+                f"on its old configuration")
+        raise ServiceFailed(f"{failed}; then {path} could not be put back as it was ({e}): "
+                            f"{left}. Free the space or fix the cause; the next run checks it "
+                            f"again") from e
 
 
 def _parent(path: Path, make: bool) -> None:

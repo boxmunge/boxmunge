@@ -35,6 +35,10 @@ class Layout:
     root: Path = Path("/")
     # (uid, gid) of the files written: root's on a box.
     owner: tuple[int, int] = (0, 0)
+    # Managed files still holding a change whose service failed on it and which
+    # could not be put back (apply.unconfirmed): their service is retried even
+    # though the file already reads as wanted.
+    unconfirmed: frozenset[str] = frozenset()
 
     def at(self, absolute: str | Path) -> Path:
         text = str(absolute)
