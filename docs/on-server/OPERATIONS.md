@@ -3520,9 +3520,11 @@ the run bounds them line by line, as sources `caddy log` and `container logs`:
   run reports it each day (exit 1, `retention-bounds` warns), lines before it are still blanked,
   and the lines after it stay until dockerd deletes that segment when it rotates past `max-file`
   (never, for a container with no `max-size`). boxmunge does not guess at such a line.
-  Recreating the container starts a new, empty log and clears it sooner; until then `docker logs`
-  may skip a few KB around it. Nothing is ever copied, so no space is needed, but
-  a run refuses to start blanking a file with less free space than it blanks plus 64 MiB (a
+  Recreating the container starts a new, empty log and clears it sooner; until then Docker may
+  silently stop reading the segment at that line (nothing on stderr), so lines after it can be
+  missing from `docker logs` output. Only a power loss or crash mid-write can leave such a line (a
+  plain kill never did in rehearsal); the files themselves are intact.
+  Nothing is ever copied, so no space is needed, but a run refuses to start blanking a file with less free space than it blanks plus 64 MiB (a
   copy-on-write file system needs new blocks for it).
 
 Not bounded by age, and reported as a `WARNING` each run (in the run's output and record, so

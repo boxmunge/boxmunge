@@ -181,7 +181,10 @@ def _check_user(info: dict[str, Any], paths: BoxPaths, name: str) -> None:
         raise SystemContainerError(
             f"{name} runs as '{actual or 'the image default'}' but the deploy "
             f"user (owner of {paths.projects}) is {expected}, so age and rclone "
-            "would hit 'permission denied'. Set BOXMUNGE_UID and BOXMUNGE_GID in "
+            "would hit 'permission denied'. "
+            + ("If the projects directory should not be root's, it may be unmounted (an "
+               "empty root-owned directory over it). " if uid == 0 else "")
+            + "Set BOXMUNGE_UID and BOXMUNGE_GID in "
             f"{paths.system / '.env'} (install.sh writes them) and recreate it: "
             f"docker compose -f {paths.system_compose} up -d --force-recreate"
         )

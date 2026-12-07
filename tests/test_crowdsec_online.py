@@ -435,3 +435,10 @@ def test_a_failing_flock_closes_its_descriptor(paths, monkeypatch) -> None:
         runner._lock(paths)
     with pytest.raises(OSError):
         os.fstat(opened[0])        # closed
+
+
+def test_a_long_detail_is_cut_at_its_end_so_the_step_name_stays_whole() -> None:
+    step = "refresh CrowdSec's hub index"
+    rec = online.failed(None, T0, online.ERROR, f"{step}: " + "x" * 1000, (online.HUB_INDEX,))
+    assert rec.detail.startswith(f"{step}: x")
+    assert rec.detail.endswith("\u2026") and len(rec.detail) == online.DETAIL_LIMIT

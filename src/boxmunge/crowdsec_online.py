@@ -112,13 +112,19 @@ class Degraded:
                 "pending": list(self.pending)}
 
 
+def _clip(detail: str) -> str:
+    """`detail` within DETAIL_LIMIT: it begins with the step's name, so it is the
+    end, the cscli output, that is cut, and marked."""
+    return detail if len(detail) <= DETAIL_LIMIT else detail[:DETAIL_LIMIT - 1] + "\u2026"
+
+
 def failed(previous: Degraded | None, now: datetime, error_class: str, detail: str,
            pending: tuple[str, ...]) -> Degraded:
     """The record after an attempt at `now` failed with `pending` left to do."""
     failures = 1 if previous is None or previous.error_class == UNREADABLE \
         else previous.failures + 1
     first = now if previous is None else min(previous.first_failed_at, now)
-    return Degraded(first, now, failures, error_class, detail[-DETAIL_LIMIT:],
+    return Degraded(first, now, failures, error_class, _clip(detail),
                     now + backoff(failures), pending)
 
 
@@ -150,7 +156,7 @@ def parse(doc: dict[str, Any]) -> Degraded:
             or any(p not in STEPS for p in pending) or len(set(pending)) != len(pending)):
         raise RecordError(f"'pending' is not a list of steps from {', '.join(STEPS)}")
     state = Degraded(_time(doc, "first_failed_at"), _time(doc, "last_attempt_at"), failures,
-                     error_class, detail[-DETAIL_LIMIT:], _time(doc, "next_attempt_at"),
+                     error_class, _clip(detail), _time(doc, "next_attempt_at"),
                      tuple(sorted(pending, key=STEPS.index)))
     if state.next_attempt_at - state.last_attempt_at != backoff(failures):
         raise RecordError("'next_attempt_at' is not the backoff after 'last_attempt_at'")
