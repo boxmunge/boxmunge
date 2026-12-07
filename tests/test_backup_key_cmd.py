@@ -118,3 +118,30 @@ def test_a_wrong_setting_is_named_without_its_value(box, block, setting) -> None
 def test_the_largest_cap_is_accepted(box) -> None:
     _config(box, "backup_signing:\n  max_size: 16384G\n")
     assert signing_settings(load_config(box, strict=True)).max_size == 16384 * GIB
+
+
+def test_rotate_refuses_a_non_root_caller_whatever_the_shell(box, monkeypatch, capsys) -> None:
+    """Defence in depth: the command checks root itself, not only the deploy shell."""
+    _as_root(monkeypatch)
+    cmd.cmd_backup_key_ensure([])
+    key = box.backup_signing_key.read_bytes()
+    _as_root(monkeypatch, False)
+    for args in (["rotate"], ["rotate", "--distrust-old"]):
+        with pytest.raises(SystemExit) as e:
+            cmd.cmd_backup_key(args)
+        assert e.value.code == 1
+    assert box.backup_signing_key.read_bytes() == key
+    assert "writes the root-only signing key" in capsys.readouterr().err
+
+
+def test_show_reveals_only_the_public_record(box, monkeypatch, capsys) -> None:
+    _as_root(monkeypatch)
+    cmd.cmd_backup_key_ensure([])
+    capsys.readouterr()
+    secret = box.backup_signing_key.read_text().splitlines()
+    _as_root(monkeypatch, False)
+    for args in (["show"], ["show", "--json"]):
+        cmd.cmd_backup_key(args)
+        out = capsys.readouterr().out
+        assert "PRIVATE KEY" not in out and str(box.backup_signing_key) not in out
+        assert not any(line in out for line in secret[1:-1])

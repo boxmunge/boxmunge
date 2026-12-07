@@ -134,7 +134,9 @@ def operator_only_reason(command: str, args: list[str]) -> str | None:
         )
     if command == "supply-chain":
         return _supply_chain_operator_only(args)
-    if command == "backup-key" and "rotate" in args:
+    # An allow-list: only the read-only forms (`show`, help, and a bare
+    # `backup-key` for its usage error); everything else is root's.
+    if command == "backup-key" and args and args[0] not in ("show", "-h", "--help"):
         return ("rotating the backup signing key is root's: sudo boxmunge-server "
                 "backup-key rotate")
     if command == "job" and args[:1] == ["run"]:

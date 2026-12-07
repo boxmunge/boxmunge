@@ -139,6 +139,9 @@ class TestAllowedCommands:
         ([], True),   # the command itself gives the usage error
         (["rotate"], False), (["rotate", "--distrust-old"], False),
         (["--json", "rotate"], False), (["--distrust-old", "rotate"], False),
+        (["--rotate"], False), (["x", "rotate"], False), (["ROTATE"], False),
+        (["rotate=1"], False), (["--", "rotate"], False), (["list"], False),
+        (["--json", "show"], False),
     ])
     def test_shell_allows_backup_key_show_only(self, args, allowed) -> None:
         from boxmunge.shell import operator_only_reason
