@@ -3553,12 +3553,14 @@ Caddy's log before it restarts CrowdSec. The scrub relies on how
 output.
 
 **Holds.** A box hold on `caddy` or `containers` keeps that whole source: nothing in it is removed
-or blanked. A project hold on `containers` keeps every container of the project and of its
-staging copy. A project hold on `caddy` keeps Caddy's lines whose request host is one of the
+or blanked. A project hold on `containers` keeps the log lines of every container of the project
+and of its staging copy from age-based scrubbing. A project hold on `caddy` keeps Caddy's lines whose request host is one of the
 project's domains (production, and staging while it is up), every line Caddy writes to stderr,
 and any line that cannot be tied to another project (no host, or a host no project serves now,
 which may be one the held project served before); while a held project's domains cannot be
-read (no longer deployed, or its manifest unreadable), every Caddy line is kept.
+read (no longer deployed, or its manifest unreadable), every Caddy line is kept. A hold keeps lines
+only from the scrub: recreating or removing a container deletes its log (see
+[What a hold does not do](#preservation-holds)).
 
 Unsetting `logging.max_age` reverts it at the next run: the drop-in is removed, boxmunge's block
 leaves `config.yaml.local` (and the file, if nothing else is in it), `auditd.conf` gets its replaced
@@ -3598,8 +3600,8 @@ keeps every source and a project hold keeps `containers`, `caddy` and `offsite`:
 | `fail2ban` | fail2ban's log file, **in part**: Debian's logrotate keeps 4 weekly files, so lines older than about 5 weeks are still removed during a hold. Copy them aside when you start the hold |
 | `audit` | auditd's logs |
 | `boxlogs` | `boxmunge.log`'s daily archives |
-| `containers` | the containers' json-file logs; a project hold keeps the project's containers (and its staging copy's) |
-| `caddy` | Caddy's access and runtime log; a project hold keeps the lines for the project's domains, all of stderr and any line it cannot tie to another project ([Caddy's and the containers' logs](#caddys-and-the-containers-logs-json-file)) |
+| `containers` | the containers' json-file logs, **in part**: a project hold keeps the log lines of the project's containers (and its staging copy's) from age-based scrubbing; recreating or removing a container deletes its log (below) |
+| `caddy` | Caddy's access and runtime log, **in part** (recreating Caddy's container deletes its log, below); a project hold keeps the lines for the project's domains, all of stderr and any line it cannot tie to another project ([Caddy's and the containers' logs](#caddys-and-the-containers-logs-json-file)) |
 | `offsite` | off-site snapshots: `backup-sync`'s off-site expiry deletes none of the held project's (or, for a box hold, any project's); a `backup-sync` already expiring when the hold starts may not see it |
 
 The journal, CrowdSec, fail2ban, auditd and `boxmunge.log` are shared by every project, so a
@@ -3644,6 +3646,12 @@ run tries again (a change whose service failed on it, a week later, as above);
   logrotate of `fail2ban.log` (4 weekly files: lines older than about 5 weeks go) and CrowdSec's
   pruning of its own `crowdsec-<time>.log` backups by `log_max_age` (28 days by default).
   `hold start` and `hold list` warn about both; copy those files aside if they matter.
+- Nothing that recreates or removes a container checks holds, and that deletes the container's
+  json-file log with every line in it: a deploy, rollback, staging teardown or `project-delete`
+  (`containers`), and a platform upgrade or Caddy image update that recreates `boxmunge-caddy`
+  (`caddy`). Copy a held container's log aside first, as root, into a file only root can read:
+  `sudo sh -c 'umask 077; docker logs --timestamps <container> > /root/<container>.log 2>&1'`.
+  `hold start` and `hold list` say so for a hold on `containers` or `caddy`.
 - dockerd's size rotation of the json-file logs (`containers`, `caddy`) goes on: a held log still
   loses its oldest segment when it reaches its cap (5 × 50 MB for Caddy).
 - A bucket lifecycle rule (`backup_remote_lifecycle: external`) is the bucket's own: no hold

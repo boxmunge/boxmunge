@@ -77,6 +77,23 @@ def test_a_project_hold_says_what_it_keeps(box, capsys) -> None:
     assert "off-site expiry (backup-sync) deletes none" in captured.out
     assert "its domains' Caddy lines" in captured.out
     assert "not enforced" not in captured.out + captured.err
+    assert "WARNING: containers: recreating or removing a container" in captured.out
+    assert "WARNING: caddy: recreating Caddy's container" in captured.out
+    assert "docker logs --timestamps" in captured.out
+    assert _run(["list"]) == 0
+    listed = capsys.readouterr().out
+    assert "containers, partly: recreating or removing" in listed
+    assert "caddy, partly: recreating Caddy's container" in listed
+    assert _run(["list", "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert set(doc["holds"][0]["partly"]) == {"containers", "caddy"}
+
+
+def test_a_box_hold_on_the_journal_names_neither_containers_nor_projects(box,
+                                                                         capsys) -> None:
+    assert _run(["start", "incident", "--sources", "journal"]) == 0
+    out = capsys.readouterr().out
+    assert "a project hold keeps" not in out and "recreating" not in out
 
 
 @pytest.mark.parametrize("args", [
