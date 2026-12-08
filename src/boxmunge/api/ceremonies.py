@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Purpose-bound, single-use enrollment, login and action challenges.
+
+This service is an apid component, not an HTTP server. Its host and resource
+checker must come from trusted platform configuration. It cannot enable
+plugin operate calls until Invoker and live grant revalidation are wired.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+import time
+from typing import Any, Callable
+
+from boxmunge.api.admission import canonical, parse
+from boxmunge.api.audit import AuditLog, audit_record
+from boxmunge.api.param_tiers import param_tier_refusal
+from boxmunge.api.passkey_audit import outcome
+from boxmunge.api.passkeys import PasskeyStore, _label, _operator
+from boxmunge.api.plans import require_plugin_plan
+from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
+from boxmunge.api.registry import Registry
+from boxmunge.api.schema import validate
+from boxmunge.api.webauthn import VerificationError, decode, encode, registration
+from boxmunge.fileutil import atomic_write_text, exclusive_lock, project_lock
+from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.paths import BoxPaths
+from boxmunge.state import StateError
+from boxmunge.ulid import generate_ulid
+
+MAX_PENDING = 256
+_FIELDS = {"id", "purpose", "challenge", "expires", "used", "status", "payload", "binding", "credential"}
+
+
+def binding(payload: dict[str, Any]) -> str:
+    return hashlib.sha256(canonical(payload).encode()).hexdigest()
+
+
+class Ceremonies:
+    def __init__(self, paths: BoxPaths, rp_id: str, registry: Registry, *,
+                 authorize_resource: Callable[[Principal, dict[str, Any]], None],
+                 clock: Callable[[], float] = time.time) -> None:
+        self.paths, self.rp_id, self.registry = paths, rp_id, registry
+        self.authorize_resource, self.clock = authorize_resource, clock
+        self.file, self.lock = paths.state / "ui-ceremonies.json", paths.state / "ui-ceremonies.lock"
+        self.keys = PasskeyStore(paths)
+
+    def _read(self) -> dict[str, dict[str, Any]]:
+        try:
+            text = read_text_nofollow_or_none(self.file, limit=4 * 1024 * 1024)
+            if text is None:
+                return {}
+            doc = parse(text)
+            if (not isinstance(doc, dict) or set(doc) != {"version", "records"}
+                    or type(doc["version"]) is not int or doc["version"] != 1
+                    or not isinstance(doc["records"], dict) or len(doc["records"]) > MAX_PENDING):
+                raise ValueError("invalid ceremony store shape/version")
+            for key, record in doc["records"].items():
+                if (not isinstance(record, dict) or set(record) != _FIELDS or record["id"] != key
+                        or record["purpose"] not in ("enroll", "login", "approve")
+                        or type(record["used"]) is not bool
+                        or record["status"] not in ("pending", "approved")
+                        or type(record["expires"]) is not int
+                        or not isinstance(record["payload"], dict)
+                        or not hmac.compare_digest(binding(record["payload"]), record["binding"])):
+                    raise ValueError("invalid ceremony record/binding")
+                if len(decode(record["challenge"], maximum=32)) != 32:
+                    raise ValueError("invalid challenge size")
+            return doc["records"]
+        except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+            raise StateError(f"Cannot read {self.file}: {exc}. Inspect the ceremony store "
+                             "before restarting apid; no challenge was accepted.") from exc
+
+    def _write(self, records: dict[str, dict[str, Any]]) -> None:
+        text = canonical({"version": 1, "records": records}) + "\n"
+        if len(text.encode()) > 4 * 1024 * 1024:
+            raise VerificationError("Pending ceremony storage is full; wait two minutes and retry.")
+        atomic_write_text(self.file, text, mode=0o600, refuse_link=True)
+
+    def _issue(self, purpose: str, payload: dict[str, Any], lifetime: int) -> dict[str, Any]:
+        with exclusive_lock(self.lock):
+            now = int(self.clock())
+            records = {key: record for key, record in self._read().items() if record["expires"] > now}
+            if len(records) >= MAX_PENDING:
+                raise VerificationError("256 passkey ceremonies are pending; wait two minutes and retry.")
+            identifier = generate_ulid()
+            record = {"id": identifier, "purpose": purpose, "payload": payload,
+                      "binding": binding(payload), "challenge": encode(secrets.token_bytes(32)),
+                      "expires": now + lifetime, "used": False, "status": "pending", "credential": None}
+            audit = AuditLog(self.paths.audit_log, create=False)
+            actor = payload.get("principal", "gate")
+            metadata = {"id": identifier, "purpose": purpose}
+            audit.append(audit_record(actor, "ui.challenge", "accepted", params=metadata))
+            records[identifier] = record
+            try:
+                self._write(records)
+            except BaseException:
+                outcome(audit, self.paths, actor, "ui.challenge", "failed", metadata)
+                raise
+            outcome(audit, self.paths, actor, "ui.challenge", "succeeded", metadata)
+            return record
+
+    def enrollment(self, principal: Principal, label: str) -> dict[str, Any]:
+        _operator(principal)
+        _label(label)
+        token = secrets.token_urlsafe(32)
+        record = self._issue("enroll", {"principal": principal.id, "label": label,
+            "token_hash": hashlib.sha256(token.encode()).hexdigest()}, 600)
+        return {"id": record["id"], "token": token, "publicKey": {
+            "challenge": record["challenge"], "rp": {"id": self.rp_id, "name": "boxmunge"},
+            "user": {"id": encode(hashlib.sha256(f"operator:{self.rp_id}".encode()).digest()),
+                     "name": "operator", "displayName": "Operator"},
+            "pubKeyCredParams": [{"type": "public-key", "alg": alg} for alg in (-7, -8, -257)],
+            "authenticatorSelection": {"userVerification": "required", "residentKey": "preferred"},
+            "attestation": "none", "timeout": 120000}}
+
+    def login(self) -> dict[str, Any]:
+        with exclusive_lock(self.keys.lock):
+            ids = [entry["credential_id"] for entry in self.keys._read()]
+        if not ids:
+            raise VerificationError("No passkey enrolled; the operator runs ui enroll over SSH.")
+        record = self._issue("login", {}, 120)
+        return {"id": record["id"], "publicKey": {"challenge": record["challenge"],
+            "rpId": self.rp_id, "allowCredentials": [{"type": "public-key", "id": key} for key in ids],
+            "userVerification": "required", "timeout": 120000}}
+
+    def request_approval(self, principal: Principal, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        action = self.registry.get(name)
+        if principal.kind is not PrincipalKind.PLUGIN or action.tier is not Tier.OPERATE:
+            raise VerificationError("Only plugin operate calls may request an action approval.")
+        violations = validate(action.params, params)
+        if violations:
+            raise VerificationError("Invalid action parameters; read the action catalog schema.")
+        why = refusal(principal, action.tier) or param_tier_refusal(action, params, principal, frozenset(Tier))
+        if why:
+            raise VerificationError(why)
+        problem = action.param_check(params) if action.param_check else None
+        if problem:
+            raise VerificationError(problem)
+        self.authorize_resource(principal, params)
+        require_plugin_plan(name)
+        if action.resolve is None:
+            raise VerificationError("Action has no pinned resolver; use its command over SSH.")
+        with project_lock(params["project"], self.paths):
+            plan = action.resolve(params, self.paths)
+        record = self._issue("approve", {"principal": principal.id, "action": name,
+            "params": params, "plan": plan}, 120)
+        return {"approval_id": record["id"],
+                "approve_url": f"https://{self.rp_id}/approve/{record['id']}"}
+
+    def pending(self, identifier: str, purpose: str) -> dict[str, Any]:
+        with exclusive_lock(self.lock):
+            record = self._require(self._read(), identifier, purpose)
+            return {key: value for key, value in record.items() if key not in ("binding",)}
+
+    def _require(self, records, identifier: str, purpose: str) -> dict[str, Any]:
+        record = records.get(identifier)
+        if record is None or record["purpose"] != purpose or record["expires"] <= self.clock():
+            raise VerificationError("Challenge is unknown, expired or for another purpose; start again.")
+        return record
+
+    def complete(self, identifier: str, purpose: str, response: dict[str, Any], *, token: str = "") -> dict:
+        with exclusive_lock(self.lock):
+            records = self._read()
+            record = self._require(records, identifier, purpose)
+            if record["used"]:
+                raise VerificationError("Challenge was already used; start a new ceremony.")
+            if purpose == "enroll" and (not isinstance(token, str) or not hmac.compare_digest(
+                    hashlib.sha256(token.encode()).hexdigest(), record["payload"]["token_hash"])):
+                raise VerificationError("Wrong enrollment token; run ui enroll over SSH again.")
+            audit = AuditLog(self.paths.audit_log, create=False)
+            action, metadata = f"ui.{purpose}", {"id": identifier}
+            audit.append(audit_record("gate", action, "accepted", params=metadata))
+            try:
+                record["used"] = True
+                self._write(records)  # single-use even when verification fails
+                challenge = decode(record["challenge"], maximum=32)
+                if purpose == "enroll":
+                    key = registration(response, challenge, self.rp_id)
+                    principal = record["payload"]["principal"]
+                    operator = Principal.operator(principal.partition(":")[2])
+                    self.keys.add(operator, key, record["payload"]["label"])
+                else:
+                    key = self.keys.verify(response, challenge, self.rp_id)
+                # The credential counter is durable BEFORE approval status.
+                record["status"], record["credential"] = "approved", key.credential_id
+                self._write(records)
+            except BaseException:
+                outcome(audit, self.paths, "gate", action, "failed", metadata)
+                raise
+            outcome(audit, self.paths, "gate", action, "succeeded", metadata)
+            return {"id": identifier, "credential": key.credential_id, "status": "approved"}
+
+    def approved(self, identifier: str, principal: Principal, name: str, params: dict[str, Any]) -> dict:
+        with exclusive_lock(self.lock):
+            record = self._require(self._read(), identifier, "approve")
+            payload = record["payload"]
+            if (record["status"] != "approved" or not record["used"]
+                    or payload["principal"] != principal.id or payload["action"] != name
+                    or canonical(payload["params"]) != canonical(params)):
+                raise VerificationError("Approval is not verified or belongs to another call; request a new approval.")
+            with exclusive_lock(self.keys.lock):
+                if not any(entry["credential_id"] == record["credential"] for entry in self.keys._read()):
+                    raise VerificationError("Approval's passkey was removed; request a new approval with an active key.")
+            self.authorize_resource(principal, params)
+            return record

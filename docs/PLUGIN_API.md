@@ -411,3 +411,12 @@ A 0.12 worker reads the unchanged job format and refuses plugin principals even 
 present. Downgrade therefore cannot turn a plugin job into an operator job. Production plugin
 approvals remain unavailable in this build; complete pinned execution plumbing is still required
 for release/image-selecting actions before they can be offered to plugins.
+
+### Passkey components (internal; production flow still planned)
+
+The server includes a bounded COSE/SPKI verifier for ES256, Ed25519 and RS256, a locked atomic
+passkey store and purpose-bound enrollment/login/approval challenge components. The gate never
+gets credential write access. Challenges are single-use, and a verified credential counter is
+synced before an approval becomes approved. An app or plugin must not use these internal Python
+components as a substitute for the planned production gate, socket-derived principal and live
+grant checks. This build does not expose enrollment or approval HTTP routes or `ui` commands.

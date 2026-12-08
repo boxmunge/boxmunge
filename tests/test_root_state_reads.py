@@ -30,7 +30,8 @@ from unittest.mock import patch
 
 import pytest
 
-from boxmunge.api import admission, plans
+from boxmunge.api import admission, ceremonies, passkeys, plans
+from boxmunge.api.registry import Registry
 
 from boxmunge import (
     bind_mounts, bind_sources, compose_up_steps, data_dirs, fs_nofollow, fs_walk, image_pins,
@@ -259,6 +260,11 @@ _ADMISSION_JOB = {"id": "01J00000000000000000000000", "action": "project.backup"
 
 
 READERS = [
+    Reader("ceremony store", lambda p: p.state / "ui-ceremonies.json",
+           {"version": 1, "records": {}}, lambda p: ceremonies.Ceremonies(
+               p, "auth.box.example.com", Registry(), authorize_resource=lambda *args: None)._read()),
+    Reader("passkey store", lambda p: p.state / "passkeys.json",
+           {"version": 1, "credentials": []}, lambda p: passkeys.PasskeyStore(p)._read()),
     Reader("plan state file", lambda p: p.project_deploy_state(P), {},
            lambda p: plans.file_hash(p.project_deploy_state(P))),
     Reader("job admission", lambda p: p.jobs_dir / "01J00000000000000000000000.admission.json",
