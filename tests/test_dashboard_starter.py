@@ -31,6 +31,7 @@ class UnixPreview(dev.DevServer):
         self.assets, self.api_socket = assets, api
         self.slots = threading.BoundedSemaphore(12)
         self.streams, self.stream_lock = set(), threading.Lock()
+        self.closing = threading.Event()
         self.host, self.origin = "127.0.0.1:47479", "http://127.0.0.1:47479"
         socketserver.ThreadingUnixStreamServer.__init__(self, str(path), dev.Handler)
 
@@ -88,3 +89,27 @@ def test_cross_origin_and_rebinding_refused_before_data(tmp_path, headers):
     with preview(tmp_path) as (path, server):
         status, _, body = fetch(path, server, "/api/status", headers=headers)
         assert status == 403 and b"cross-origin" in body
+
+
+def test_preview_shutdown_interrupts_an_open_upstream_stream(tmp_path, monkeypatch):
+    finished = threading.Event()
+    original = dev.Handler._stream
+    def tracking(self, parsed):
+        try:
+            return original(self, parsed)
+        finally:
+            finished.set()
+    monkeypatch.setattr(dev.Handler, "_stream", tracking)
+    with preview(tmp_path) as (path, server):
+        connection = UnixHTTPConnection(path)
+        connection.putrequest("GET", "/api/live", skip_host=True)
+        connection.putheader("Host", server.host)
+        connection.endheaders()
+        response = connection.getresponse()
+        assert response.status == 200
+        assert response.readline().startswith(b"retry:")
+        server.shutdown()
+        server.server_close()
+        assert finished.wait(1), "preview left an upstream SSE reader behind after shutdown"
+        response.close()
+        connection.close()

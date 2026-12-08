@@ -46,6 +46,7 @@ class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path: Path) -> None:
         super().__init__("localhost", timeout=5)
         self.path = str(path)
+        self.stream_transport: socket.socket | None = None
 
     def connect(self) -> None:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -106,6 +107,7 @@ class DevServer(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(12)
         self.streams: set[UnixConnection] = set()
         self.stream_lock = threading.Lock()
+        self.closing = threading.Event()
         super().__init__(("127.0.0.1", port), Handler)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.host}"
@@ -131,11 +133,13 @@ class DevServer(ThreadingHTTPServer):
             self.slots.release()
 
     def server_close(self):
+        self.closing.set()
         with self.stream_lock:
             for connection in self.streams:
-                if connection.sock:
+                transport = connection.stream_transport or connection.sock
+                if transport:
                     try:
-                        connection.sock.shutdown(socket.SHUT_RDWR)
+                        transport.shutdown(socket.SHUT_RDWR)
                     except OSError:
                         pass
         super().server_close()
@@ -209,9 +213,19 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.stream_lock:
             self.server.streams.add(connection)
         started = False
+        response = None
         try:
+            if self.server.closing.is_set():
+                raise UpstreamError("Preview is stopping; restart it before reconnecting.")
             connection.request("GET", target, headers={"Last-Event-ID": last[0]} if last else {})
             connection.sock.settimeout(15)
+            # HTTPConnection drops its socket reference on a close-delimited
+            # response. Keep a separate descriptor so shutdown can interrupt
+            # the response read, even while its file object owns the socket.
+            with self.server.stream_lock:
+                if self.server.closing.is_set():
+                    raise UpstreamError("Preview is stopping; restart it before reconnecting.")
+                connection.stream_transport = connection.sock.dup()
             response = connection.getresponse()
             if response.status != 200 or response.getheader("Content-Type") != "text/event-stream":
                 raise UpstreamError("apid refused the event stream; restart boxmunge-apid --dev and refresh.")
@@ -241,6 +255,10 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             with self.server.stream_lock:
                 self.server.streams.discard(connection)
+            if response is not None:
+                response.close()
+            if connection.stream_transport is not None:
+                connection.stream_transport.close()
             connection.close()
             self.close_connection = True
 

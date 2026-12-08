@@ -6,6 +6,8 @@ let selectedJob = null;
 let selectedProject = null;
 let fleetStream = null;
 let jobStream = null;
+let fleetRetry = null;
+let jobRetry = null;
 let detailRequest = 0;
 let lastSequence = 0;
 const statusNames = {
@@ -128,46 +130,70 @@ function renderJobs(jobs) {
 }
 
 function streamData(event) {
-  const body = JSON.parse(event.data);
+  let body;
+  try { body = JSON.parse(event.data); }
+  catch { throw new Error("The event stream returned invalid JSON. Restart boxmunge-apid --dev and refresh."); }
   if (!body.ok) throw new Error(body.error?.message || "Event stream failed; restart boxmunge-apid --dev.");
   return body.data;
 }
 
-function loadEvents(scroll = false) {
+function showJobError(error) {
+  $("events-title").textContent = `Job ${selectedJob.slice(-8)} · reconnecting…`;
+  let note = $("events").querySelector(".events-error");
+  if (!note) {
+    note = el("li", undefined, "error events-error");
+    note.setAttribute("role", "alert");
+    $("events").append(note);
+  }
+  note.textContent = error.message;
+}
+
+function loadEvents(scroll = false, reset = true) {
   if (!selectedJob) return;
   jobStream?.close();
-  lastSequence = 0;
+  clearTimeout(jobRetry);
+  if (reset) lastSequence = 0;
   $("events-panel").hidden = false;
   $("events-title").textContent = `Job ${selectedJob.slice(-8)} · connecting…`;
-  $("events").replaceChildren();
+  if (reset) $("events").replaceChildren();
   if (scroll) $("events-panel").scrollIntoView({block: "nearest"});
   const source = new EventSource(`/api/job-stream?id=${encodeURIComponent(selectedJob)}`);
   jobStream = source;
   source.addEventListener("job", (message) => {
+    if (jobStream !== source) return;
     try {
       const event = streamData(message).event;
       if (!Number.isSafeInteger(event.seq) || event.seq <= 0) throw new Error("Invalid event sequence. Inspect job show.");
       if (event.seq <= lastSequence) return; // resumed delivery can overlap a displayed event
       lastSequence = event.seq;
+      $("events").querySelector(".events-error")?.remove();
       $("events-title").textContent = `Job ${selectedJob.slice(-8)} · live event log`;
       $("events").append(el("li", `${date(event.ts)} · ${event.message || event.step || event.state || event.type}`));
-    } catch (error) { showError(error); }
+    } catch (error) { showJobError(error); }
   });
   source.addEventListener("complete", (message) => {
+    if (jobStream !== source) return;
     try {
       const job = streamData(message);
       $("events-title").textContent = `Job ${job.id.slice(-8)} · ${job.state}`;
       if (job.error) $("events").append(el("li", job.error.message, "error"));
       if (!$("events").childNodes.length) $("events").append(el("li", "No events were recorded. The job record holds the outcome."));
       source.close();
-    } catch (error) { showError(error); }
+    } catch (error) { showJobError(error); }
   });
   source.addEventListener("api_error", (message) => {
-    try { streamData(message); } catch (error) { showError(error); }
+    if (jobStream !== source) return;
+    try { streamData(message); } catch (error) { showJobError(error); }
   });
   source.onerror = () => {
-    if (source.readyState !== EventSource.CLOSED) {
-      $("events-title").textContent = `Job ${selectedJob.slice(-8)} · disconnected, reconnecting…`;
+    if (jobStream !== source) return;
+    if (document.hidden) return;
+    showJobError(new Error("Job stream disconnected. Reconnecting; start boxmunge-apid --dev if it stopped."));
+    if (source.readyState === EventSource.CLOSED) {
+      clearTimeout(jobRetry);
+      jobRetry = setTimeout(() => {
+        if (jobStream === source && !document.hidden) loadEvents(false, false);
+      }, 2000);
     }
   };
 }
@@ -192,22 +218,34 @@ function renderSnapshot(data) {
 
 function refresh() {
   fleetStream?.close();
+  clearTimeout(fleetRetry);
   $("updated").textContent = "Connecting to live fixture stream…";
   const source = new EventSource("/api/live");
-  let rotating = false;
+  let rotationUntil = 0;
   fleetStream = source;
   source.addEventListener("snapshot", (event) => {
-    try { rotating = false; renderSnapshot(streamData(event)); } catch (error) { showError(error); }
+    if (fleetStream !== source) return;
+    try { rotationUntil = 0; renderSnapshot(streamData(event)); } catch (error) { showError(error); }
   });
   source.addEventListener("reconnect", () => {
-    rotating = true;
+    if (fleetStream !== source) return;
+    rotationUntil = Date.now() + 5000;
     $("updated").textContent = "Renewing live connection…";
   });
   source.addEventListener("api_error", (event) => {
+    if (fleetStream !== source) return;
     try { streamData(event); } catch (error) { showError(error); }
   });
   source.onerror = () => {
-    if (rotating) return;
+    if (fleetStream !== source) return;
+    if (document.hidden) return;
+    if (source.readyState === EventSource.CLOSED) {
+      clearTimeout(fleetRetry);
+      fleetRetry = setTimeout(() => {
+        if (fleetStream === source && !document.hidden) refresh();
+      }, 2000);
+    }
+    if (Date.now() < rotationUntil && source.readyState !== EventSource.CLOSED) return;
     showError(new Error("The fixture event stream disconnected. Reconnecting automatically; start boxmunge-apid --dev if it stopped."));
   };
 }
@@ -225,8 +263,14 @@ $("mode").addEventListener("click", () => {
   $("mode").setAttribute("aria-pressed", String(dark));
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { fleetStream?.close(); jobStream?.close(); }
+  if (document.hidden) {
+    clearTimeout(fleetRetry); clearTimeout(jobRetry);
+    fleetStream?.close(); jobStream?.close();
+  }
   else { refresh(); if (selectedJob) loadEvents(); }
 });
-window.addEventListener("pagehide", () => { fleetStream?.close(); jobStream?.close(); });
+window.addEventListener("pagehide", () => {
+  clearTimeout(fleetRetry); clearTimeout(jobRetry);
+  fleetStream?.close(); jobStream?.close();
+});
 refresh();
