@@ -68,7 +68,10 @@ _RETRY_PAUSE = 1.0  # seconds before asking a type again after a failed attempt
 def _exit_text(result: subprocess.CompletedProcess[str]) -> str:
     rc = result.returncode
     if rc < 0:
-        name = signal.Signals(-rc).name
+        try:
+            name = signal.Signals(-rc).name
+        except ValueError:
+            return f"killed by signal {-rc}"
         extra = " (a connection was reset)" if name == "SIGPIPE" else ""
         return f"killed by {name}{extra}"
     return f"exit {rc}"
@@ -100,7 +103,9 @@ def _scan_type(target: Target, scan_type: str) -> tuple[list[tuple[str, str]], s
             keys.append((parts[1], parts[2]))
         if keys:
             return keys, None
-        stderr = result.stderr.strip()
+        # `# host:port banner` lines are comments, not errors.
+        stderr = "\n".join(line for line in result.stderr.splitlines()
+                           if line.strip() and not line.startswith("#"))
         if result.returncode == 0 and not stderr:
             return [], None
         problem = f"{scan_type}: {stderr or '(nothing on stderr)'} ({_exit_text(result)})"
@@ -117,17 +122,25 @@ def _scan(target: Target) -> tuple[list[tuple[str, str]], list[str]]:
         if problem:
             problems.append(problem)
     if not keys:
-        raise HostKeyError(
-            f"Could not read the SSH host key of {target.host}:{target.port}.\n"
-            "ssh-keyscan said:\n  " + ("\n  ".join(problems) or "(no keys offered)") + "\n"
-            "Likely causes: nothing is listening on that port, a firewall, or the "
-            "connection was reset on the way (by the network or by sshd limiting "
-            "connections from this address). Retry in a minute (with "
-            "--host-key-fingerprint SHA256:... so the retry needs no prompt), or "
-            "skip the scan: add the server's /etc/ssh/ssh_host_ed25519_key.pub "
-            f"(from its console) to {target.known_hosts} as "
+        skip = (
+            "Retry in a minute (with --host-key-fingerprint SHA256:... so the retry "
+            "needs no prompt), or skip the scan: add the server's "
+            "/etc/ssh/ssh_host_ed25519_key.pub (from its console) to "
+            f"{target.known_hosts} as "
             f"'{host_pattern(target.host, target.port)} ssh-ed25519 AAAA...'."
         )
+        where = f"{target.host}:{target.port}"
+        if not problems:
+            raise HostKeyError(
+                f"Could not read the SSH host key of {where}: ssh-keyscan reported no "
+                "error and no key, so the server offered no ed25519, ecdsa or rsa key "
+                f"or did not answer within 15 seconds. {skip}")
+        raise HostKeyError(
+            f"Could not read the SSH host key of {where}.\nssh-keyscan said:\n  "
+            + "\n  ".join(problems) + "\n"
+            "Likely causes: nothing is listening on that port, a firewall, or the "
+            "connection was reset on the way (by the network or by sshd limiting "
+            f"connections from this address). {skip}")
     return keys, problems
 
 
@@ -158,7 +171,11 @@ def ensure_trusted(target: Target, expected: str | None, confirm: Confirm | None
         if not trusted:
             seen = ", ".join(f"{t} {fingerprint(k)}" for t, k in offered)
             if problems:
-                seen += ". Could not scan: " + "; ".join(problems)
+                raise HostKeyError(
+                    f"The host key offered by {target.host}:{target.port} does not match "
+                    f"--host-key-fingerprint {expected} (offered: {seen}), but some key "
+                    "types could not be scanned, so the key you expect may be one of "
+                    "them:\n  " + "\n  ".join(problems) + "\nRetry in a minute.")
             raise HostKeyError(
                 f"The host key offered by {target.host}:{target.port} does not match "
                 f"--host-key-fingerprint {expected}. Offered: {seen}. Do not continue "
@@ -167,6 +184,9 @@ def ensure_trusted(target: Target, expected: str | None, confirm: Confirm | None
     elif confirm is not None:
         key_type, key = sorted(offered, key=lambda k: _rank(k[0]))[0]
         print(f"The server {target.host}:{target.port} is not in {target.known_hosts}.")
+        if problems:
+            print("Some key types could not be scanned, so this may not be the server's "
+                  "preferred key:\n  " + "\n  ".join(problems))
         print(f"  {key_type} key fingerprint: {fingerprint(key)}")
         print("Compare it with the fingerprint your VPS provider shows, or with\n"
               "  ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n"

@@ -266,3 +266,45 @@ def test_full_setup_with_a_verified_host(tmp_path, keys, fake_remote, monkeypatc
 def keys_line(keys) -> str:
     t, b, _ = keys["ed"]
     return f"{t} {b} me@example.com"
+
+
+def test_banner_comment_on_stderr_is_not_a_failure(target, keys, fake_remote) -> None:
+    _offer(fake_remote, keys["ed"])
+    fake_remote.respond("ssh-keyscan", "-t rsa -p", stderr="# box.example.com:22 SSH-2.0-x\n")
+    ensure_trusted(target, keys["ed"][2], None)
+    assert len([a for a in fake_remote.calls("ssh-keyscan") if "rsa" in a]) == 1
+
+
+def test_an_unknown_signal_number_is_still_reported() -> None:
+    from boxmunge_cli.server_setup.hostkeys import _exit_text
+    result = subprocess.CompletedProcess([], returncode=-63, stdout="", stderr="")
+    assert "63" in _exit_text(result)
+
+
+def test_silent_empty_scan_does_not_list_connection_failures(target, keys, fake_remote) -> None:
+    with pytest.raises(HostKeyError) as exc:
+        ensure_trusted(target, keys["ed"][2], None)
+    message = str(exc.value)
+    assert "no error" in message and "Likely causes" not in message
+    assert "--host-key-fingerprint" in message
+
+
+def test_mismatch_after_a_failed_type_does_not_cry_man_in_the_middle(
+        target, keys, fake_remote, tmp_path) -> None:
+    _offer(fake_remote, _keygen(tmp_path, "ec2.key", "ecdsa"))
+    fake_remote.respond("ssh-keyscan", "-t ed25519 -p", stderr="boom\n", rc=1)
+    with pytest.raises(HostKeyError) as exc:
+        ensure_trusted(target, keys["ed"][2], None)
+    message = str(exc.value)
+    assert "could not be scanned" in message
+    assert "man-in-the-middle" not in message
+
+
+def test_confirmation_names_the_types_that_could_not_be_scanned(target, keys, fake_remote,
+                                                                tmp_path, capsys) -> None:
+    ecdsa = _keygen(tmp_path, "ec.key", "ecdsa")
+    _offer(fake_remote, ecdsa)
+    fake_remote.respond("ssh-keyscan", "-t ed25519 -p", stderr="boom\n", rc=1)
+    ensure_trusted(target, None, lambda prompt: True)
+    out = capsys.readouterr().out
+    assert "ed25519" in out.split("fingerprint")[0] and "boom" in out
