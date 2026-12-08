@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, MutableMapping
 
 from boxmunge.as_deploy import shell_environment
+from boxmunge.shell_history import open_history
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -431,12 +432,15 @@ def dispatch_command(command: str, args: list[str]) -> None:
 def interactive_loop() -> None:
     """Run an interactive command loop for human SSH sessions."""
     print(_shell_banner())
+    history = open_history()
     while True:
         try:
             line = input("boxmunge> ")
         except (EOFError, KeyboardInterrupt):
             print()
             break
+        if history:
+            history.save()
         try:
             command, args = parse_shell_command(line)
         except ValueError as e:
