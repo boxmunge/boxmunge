@@ -6,7 +6,7 @@ The client works with boxmunge-server 0.10.0 or newer; a feature that needs a
 newer server says which, and the client refuses it on an older server before
 anything is sent.
 
-## Unreleased
+## 0.5.0
 
 - `server-setup` no longer needs cosign installed. With none on your PATH it
   downloads a prebuilt, hash-pinned cosign (v2.4.1, about 110 MB, usually
