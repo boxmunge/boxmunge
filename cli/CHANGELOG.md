@@ -16,6 +16,12 @@ anything is sent.
 - Every `server-setup` download that takes noticeable time says what it is,
   shows progress, and, if the connection stalls for 30 seconds, stops and
   tells you to re-run. The release installer's download is announced too.
+- The install progress bar no longer looks hung during a slow step. On a
+  terminal it shows the time spent in the current step and redraws every
+  second; when output goes to a log or an agent it prints a "still working"
+  line every 30 seconds instead. "Starting the installer on the server" now
+  shows with a running timer from the first second, before the first step
+  reports. Works with any server release.
 
 ## 0.4.0
 
