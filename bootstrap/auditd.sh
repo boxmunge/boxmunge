@@ -64,7 +64,6 @@ fi
 
 # Why auditd is not running with the rules, from the units and the kernel.
 auditd_failed() {
-    echo "ERROR: auditd is not running with boxmunge's audit rules." >&2
     local unit
     for unit in "${audit_units[@]}"; do
         echo "--- systemctl status ${unit}" >&2
@@ -76,14 +75,16 @@ auditd_failed() {
         echo "         This host runs without auditd; the 'auditd' health check reports it." >&2
         return 0
     fi
+    echo "ERROR: auditd is not running with boxmunge's audit rules." >&2
     echo "       The kernel's audit subsystem answers (auditctl -s), so the cause is above." >&2
     echo "       Fix it, then: systemctl restart ${audit_units[*]}" >&2
     exit 1
 }
 
 # The package started auditd with its own rules. augenrules loads the merged
-# rules into the kernel now; auditd itself is started only if it is not
-# running (it refuses a manual stop, so a restart of a running one fails).
+# rules into the kernel now, so a running auditd needs nothing more; one not
+# running is started. (The old `systemctl restart auditd` re-ran the
+# audit-rules oneshot through Requires=, before /opt/boxmunge/bin existed.)
 systemctl enable auditd
 if ! load_output="$(augenrules --load 2>&1)"; then
     echo "--- augenrules --load" >&2

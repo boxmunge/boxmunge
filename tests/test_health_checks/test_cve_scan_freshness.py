@@ -113,18 +113,18 @@ def _started(paths, project, *, hours_ago):
                        "last_started_at": (_NOW - timedelta(hours=hours_ago)).isoformat()})
 
 
-def test_incomplete_scan_from_before_the_last_start_is_not_repeated(tmp_path):
+def test_incomplete_scan_from_before_the_last_start_says_it_predates_it(tmp_path):
     """The rehearsal: a scan of a project left 'installed' recorded "no
-    container"; the deploy that then started it must not keep that reason."""
+    container"; after the deploy that started it the row says the scan is older."""
     paths = make_box(tmp_path, projects=("aaa",))
     _scanned(paths, "aaa", hours_ago=3, unscanned=[_NO_CONTAINER])
     _started(paths, "aaa", hours_ago=2)
     result = check_cve_scan_freshness(paths, now=_NOW)
     assert result.status == "warn"
-    assert "no container" not in result.detail
-    assert ("aaa: the last scan was incomplete and predates the last deploy or start "
-            "(scanned 2026-10-13 09:00Z, started 2026-10-13 10:00Z)") in result.detail
-    assert "`boxmunge security scan` now" in result.detail
+    assert ("aaa: the last scan predates the last deploy or start (scanned 2026-10-13 "
+            "09:00Z, started 2026-10-13 10:00Z; the nightly scan records it, or `boxmunge "
+            f"security scan` now) and was incomplete then ({_NO_CONTAINER})") in result.detail
+    assert "last scan incomplete" not in result.detail
 
 
 def test_incomplete_scan_after_the_last_start_still_names_its_reason(tmp_path):

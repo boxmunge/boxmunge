@@ -20,17 +20,35 @@ def _watched() -> list[str]:
     return re.findall(r"^-w (\S+)", rules, re.M)
 
 
+# An `install -d` command, with its continuation lines, at the start of a line.
+_INSTALL_D = re.compile(r"^install -d (?:[^\n]*\\\n)*[^\n]*", re.M)
+
+
+def _made_before_auditd(script: str, watched: str) -> bool:
+    """Whether an `install -d` command (not a comment) creates `watched`
+    before auditd.sh is sourced."""
+    at = script.index(SOURCE_LINE)
+    made = '"${BOXMUNGE_ROOT}/' + watched.removeprefix("/opt/boxmunge/").rstrip("/") + '"'
+    return any(made in m.group(0) for m in _INSTALL_D.finditer(script) if m.start() < at)
+
+
 def test_init_host_creates_every_watched_boxmunge_dir_before_the_rules_load() -> None:
     """The rehearsal: auditd.sh ran before /opt/boxmunge/bin existed, so
     auditctl refused the watch and auditd never started."""
     assert INIT_HOST.count(SOURCE_LINE) == 1
-    at = INIT_HOST.index(SOURCE_LINE)
     ours = [w for w in _watched() if w.startswith("/opt/boxmunge/")]
     assert ours, "auditd.sh watches no /opt/boxmunge path"
     for watched in ours:
-        made = '"${BOXMUNGE_ROOT}/' + watched.removeprefix("/opt/boxmunge/").rstrip("/") + '"'
-        assert made in INIT_HOST, watched
-        assert INIT_HOST.index(made) < at, f"{watched} is created after auditd.sh runs"
+        assert _made_before_auditd(INIT_HOST, watched), f"{watched} is not created before auditd.sh"
+
+
+def test_a_comment_naming_the_dirs_does_not_count_as_creating_them() -> None:
+    script = ('# install -d "${BOXMUNGE_ROOT}/bin" "${BOXMUNGE_ROOT}/config"\n'
+              f"{SOURCE_LINE}\n"
+              'install -d -m 755 -o root -g root \\\n    "${BOXMUNGE_ROOT}/bin"\n')
+    assert not _made_before_auditd(script, "/opt/boxmunge/bin/")
+    moved = script.split(SOURCE_LINE + "\n")
+    assert _made_before_auditd(moved[0] + moved[1] + SOURCE_LINE + "\n", "/opt/boxmunge/bin/")
 
 
 def test_every_watched_path_is_checked_before_loading() -> None:

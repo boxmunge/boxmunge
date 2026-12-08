@@ -275,7 +275,7 @@ EOF
 # bootstrap/fail2ban.sh on every install and upgrade.
 
 # ---------------------------------------------------------------------------
-# Step 7b: CrowdSec, AIDE, Auditd, AppArmor
+# Step 7b: CrowdSec, AIDE, AppArmor (auditd follows the directory layout)
 # ---------------------------------------------------------------------------
 echo "##BOXMUNGE:STEP:8:15:Installing security tools"
 if [[ "${INSTALL_CROWDSEC}" == "true" ]]; then
@@ -290,8 +290,6 @@ else
     echo "Skipping AIDE (--no-aide)"
 fi
 
-# auditd.sh runs after the directory layout (Step 9): its rules watch
-# /opt/boxmunge/bin and /opt/boxmunge/config.
 source "$(dirname "$0")/apparmor.sh"
 
 # ---------------------------------------------------------------------------
@@ -362,8 +360,9 @@ install -d -m 755 -o "${DEPLOY_USER}" -g "${DEPLOY_USER}" "${BOXMUNGE_ROOT}/inbo
 install -d -m 755 -o "${DEPLOY_USER}" -g "${DEPLOY_USER}" "${BOXMUNGE_ROOT}/inbox/.tmp"
 install -d -m 755 -o "${DEPLOY_USER}" -g "${DEPLOY_USER}" "${BOXMUNGE_ROOT}/inbox/.consumed"
 
-# Its rules watch directories made above: a watch on a missing path stops
-# auditd from starting.
+# auditd.sh runs here, after the directory layout: its rules watch
+# /opt/boxmunge/bin and /opt/boxmunge/config, and a watch on a missing path
+# stops auditd from starting.
 source "$(dirname "$0")/auditd.sh"
 
 # ---------------------------------------------------------------------------

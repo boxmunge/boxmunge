@@ -179,9 +179,9 @@ def scan_problem(path: Path, project: str, now: datetime,
     None when it has one: recorded within SCAN_MAX_AGE, nothing unscanned.
 
     ``started_at`` is the project's last start (deploy, resume, recover). An
-    incomplete scan made before it named containers that start replaced (a
-    service with no container yet, say), so its reasons are not repeated:
-    the row says the scan predates the start. A complete one stays current:
+    incomplete scan made before it may name containers that start replaced
+    (a service with no container yet, say), so the row says the scan
+    predates the start before its reasons. A complete one stays current:
     the deploy guard scanned the release that start ran."""
     try:
         raw = read_text_nofollow_or_none(path)
@@ -198,9 +198,9 @@ def scan_problem(path: Path, project: str, now: datetime,
         return f"{project}: last scanned {age.days}d {age.seconds // 3600}h ago"
     unscanned = state.get("unscanned") or []
     if unscanned and started_at is not None and started_at > scanned_at:
-        return (f"{project}: the last scan was incomplete and predates the last deploy or "
-                f"start (scanned {_utc(scanned_at)}, started {_utc(started_at)}), "
-                f"so it does not describe what runs now; {NEXT_SCAN}")
+        return (f"{project}: the last scan predates the last deploy or start (scanned "
+                f"{_utc(scanned_at)}, started {_utc(started_at)}; {NEXT_SCAN}) and was "
+                f"incomplete then ({'; '.join(unscanned)})")
     if unscanned:
         return f"{project}: last scan incomplete ({'; '.join(unscanned)})"
     return None

@@ -157,7 +157,7 @@ class TestCheckAuditd:
         mock_run.return_value = MagicMock(returncode=3, stdout="")
         check = check_auditd()
         assert check.status == "warn"
-        assert "`sudo systemctl start auditd`" in check.detail
+        assert "`systemctl status auditd`" in check.detail
 
     @patch("boxmunge.health_checks.hardening.subprocess.run")
     def test_rules_that_failed_to_load_name_the_restart(self, mock_run: MagicMock) -> None:

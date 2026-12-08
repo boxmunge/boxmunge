@@ -187,8 +187,8 @@ def check_auditd() -> HealthCheck:
                 "(`journalctl -u audit-rules` says why); once they load, "
                 "`sudo systemctl restart audit-rules auditd` starts both"))
         return HealthCheck("auditd", "warn", (
-            "Auditd not active: `systemctl status auditd` says why; "
-            "`sudo systemctl start auditd` starts it"))
+            "Auditd not active: `systemctl status auditd` and `auditctl -s` say why "
+            "(a host whose kernel offers no audit subsystem cannot run it)"))
     except FileNotFoundError:
         return HealthCheck("auditd", "warn", "systemctl not available")
     except subprocess.TimeoutExpired:

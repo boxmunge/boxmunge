@@ -187,7 +187,7 @@ def adopt_at_upgrade(paths: BoxPaths, replaced: str) -> list[tuple[str, bool]]:
 def pending(paths: BoxPaths) -> dict[str, int]:
     """{project: snapshots still to adopt} from root's record. Raises
     RecordError, or PermissionError run as deploy."""
-    return {p: len(e["files"]) for p, e in sorted(_entries(paths).items()) if e["files"]}
+    return {p: len(names) for p, names in queued(paths).items()}
 
 
 def queued(paths: BoxPaths) -> dict[str, frozenset[str]]:
