@@ -911,3 +911,14 @@ transaction holds a lock it waits for, then it gives up. Restore with `restore b
 which stops the project, runs the restore in the backup service alone and recreates the
 service on the restored data; never run `backup_db.py restore` against the service while it
 serves.
+
+## Git-source v2 primitives (not activated for projects)
+
+`git_mirror.py` provides bare-mirror creation/fetch, unambiguous full-SHA resolution and independent
+per-release trees. It reuses `git_slot`'s as-deploy runner, ref validation, filter refusal and detached
+clone path; mirror releases disable object hardlinks and retain no alternates. Callers hold the
+project/source lock and choose managed paths. `PreparedRelease.sha` is the immutable ref a future
+install transaction must record. Existing checkout-based project registration, deployment and host
+hooks remain unchanged. Per-project source keys, optional signed-tag policy, explicit remote-hook
+acceptance and journaled migration/rollback are not wired; do not treat the primitives as a complete
+or enabled Git-source v2 deployment path.
