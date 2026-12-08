@@ -121,6 +121,34 @@ def test_unsigned_older_snapshots_are_counted_not_warned(box):
     assert check.status == "ok" and "1 older snapshot(s) have no signature file" in check.detail
 
 
+MID = "p-2026-01-01T120000-cccccccc-nightly.tar.gz.age"
+
+
+def test_queued_older_snapshots_are_told_apart_from_those_not_queued(box):
+    """The rehearsal: snapshots queued for adoption read as needing
+    --allow-unsigned, though the health timer's check-all signs them."""
+    snap(box, OLD, signed=False)
+    snap(box, MID, signed=False)
+    snap(box, NEW)
+    write_json(box, box.adopt_pending, {"p": {
+        "why": "busy", "at": "2026-01-03T00:00:00Z", "files": {MID: [1, 2, 3, 4]}}}, "test")
+    detail = run(box).detail
+    assert ("1 older snapshot(s) wait in the adoption queue (the health timer's check-all "
+            "signs them, every 5 minutes)") in detail
+    assert ("1 older snapshot(s) have no signature file and are not queued (restoring one "
+            "needs --allow-unsigned)") in detail
+
+
+def test_a_queued_newest_snapshot_is_only_in_the_pending_line(box):
+    snap(box, OLD)
+    snap(box, NEW, signed=False)
+    write_json(box, box.adopt_pending, {"p": {
+        "why": "busy", "at": "2026-01-03T00:00:00Z", "files": {NEW: [1, 2, 3, 4]}}}, "test")
+    detail = run(box).detail
+    assert "1 snapshot(s) of 1 project(s) (p) still wait to be signed" in detail
+    assert "its newest snapshot" not in detail
+
+
 def test_a_sidecar_that_is_a_link_does_not_count(box):
     snap(box, NEW, signed=False)
     (box.project_backups("p") / (NEW + ".sig")).symlink_to(box.project_backups("p") / NEW)

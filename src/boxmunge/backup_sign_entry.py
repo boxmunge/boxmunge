@@ -127,13 +127,14 @@ def caller(env: Mapping[str, str], euid: int, owner_uid: int) -> Caller:
 
 
 def _check_args(argv: list[str]) -> None:
+    """The shape first, so `--help` (or any wrong shape) gets the usage line;
+    then each argument of a `sign` must be a plain name."""
+    if not (argv == ["check"] or (len(argv) == 4 and argv[0] == "sign")):
+        raise Refused(SignerExit.USAGE, "usage",
+                      f"{PROG} check | {PROG} sign <project> <temp-name> <final-name>")
     for arg in argv:
         if not _ARG.fullmatch(arg):
             raise Refused(SignerExit.USAGE, "usage", "an argument is not a plain ASCII name")
-    if argv == ["check"] or (len(argv) == 4 and argv[0] == "sign"):
-        return
-    raise Refused(SignerExit.USAGE, "usage",
-                  f"{PROG} check | {PROG} sign <project> <temp-name> <final-name>")
 
 
 def _backups_dir(projects_fd: int, project: str, paths: BoxPaths) -> int:
