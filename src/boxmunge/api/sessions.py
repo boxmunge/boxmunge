@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Apid owns browser sessions; gate and apid share only the proof MAC key.
+
+Session cookies and exchange codes are random bearer secrets. Only their hashes
+are stored. Plugin proofs expire within sixty seconds, are plugin-bound and
+single use across daemon instances. Consuming one never refreshes session idle
+time: only a new authenticated browser request through the gate does that.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+import time
+from typing import Callable
+
+from boxmunge.api.admission import canonical, parse
+from boxmunge.api.webauthn import VerificationError, decode, encode
+from boxmunge.fileutil import atomic_write_text, exclusive_lock
+from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.paths import BoxPaths
+from boxmunge.state import StateError
+
+IDLE = 12 * 60 * 60
+ABSOLUTE = 7 * 24 * 60 * 60
+PROOF_LIFETIME = 60
+MAX_SESSIONS = 128
+MAX_PROOFS = 4096
+
+
+def digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def make_proof(key: bytes, session: str, plugin: str, *, now: int | None = None) -> str:
+    if len(key) != 32:
+        raise ValueError("Session proof key must contain 32 bytes.")
+    payload = {"session": digest(session), "plugin": plugin,
+               "expires": int(time.time() if now is None else now) + PROOF_LIFETIME,
+               "nonce": secrets.token_hex(16)}
+    body = encode(canonical(payload).encode())
+    return body + "." + encode(hmac.digest(key, body.encode(), "sha256"))
+
+
+class Sessions:
+    def __init__(self, paths: BoxPaths, key: bytes, *,
+                 credential_active: Callable[[str], bool],
+                 clock: Callable[[], float] = time.time) -> None:
+        if len(key) != 32:
+            raise ValueError("Session proof key must contain 32 bytes.")
+        self.file, self.lock = paths.state / "ui-sessions.json", paths.state / "ui-sessions.lock"
+        self.key, self.clock, self.credential_active = key, clock, credential_active
+
+    def _read(self) -> dict:
+        try:
+            raw = read_text_nofollow_or_none(self.file, limit=2 * 1024 * 1024)
+            doc = parse(raw) if raw is not None else {"version": 1, "sessions": {}, "codes": {}, "nonces": {}}
+            if (not isinstance(doc, dict) or set(doc) != {"version", "sessions", "codes", "nonces"}
+                    or type(doc["version"]) is not int or doc["version"] != 1
+                    or any(not isinstance(doc[k], dict) for k in ("sessions", "codes", "nonces"))
+                    or len(doc["sessions"]) > MAX_SESSIONS or len(doc["nonces"]) > MAX_PROOFS
+                    or len(doc["codes"]) > MAX_SESSIONS):
+                raise ValueError("invalid session store")
+            return doc
+        except (ValueError, TypeError, OSError, RecursionError) as exc:
+            raise StateError(f"Cannot read {self.file}: {exc}. Inspect session state and sign in again.") from exc
+
+    def _write(self, doc: dict) -> None:
+        atomic_write_text(self.file, canonical(doc) + "\n", mode=0o600, refuse_link=True)
+
+    def _active(self, doc: dict, sid: str) -> dict:
+        record = doc["sessions"].get(sid)
+        now = self.clock()
+        if (not record or now >= record["created"] + ABSOLUTE or now >= record["seen"] + IDLE
+                or not self.credential_active(record["credential"])):
+            raise VerificationError("Your session ended or its passkey was removed. Sign in again.")
+        return record
+
+    def _prune(self, doc: dict) -> None:
+        now = self.clock()
+        doc["sessions"] = {k: v for k, v in doc["sessions"].items()
+                           if now < v["created"] + ABSOLUTE and now < v["seen"] + IDLE}
+        doc["codes"] = {k: v for k, v in doc["codes"].items() if now < v["expires"]}
+        doc["nonces"] = {k: v for k, v in doc["nonces"].items() if now < v}
+
+    def issue_code(self, credential: str, host: str) -> str:
+        if not self.credential_active(credential):
+            raise VerificationError("Passkey was removed. Enroll a passkey over SSH.")
+        with exclusive_lock(self.lock):
+            doc = self._read()
+            self._prune(doc)
+            if len(doc["sessions"]) >= MAX_SESSIONS or len(doc["codes"]) >= MAX_SESSIONS:
+                raise VerificationError("Too many browser sessions. Sign out an unused browser and retry.")
+            code = secrets.token_urlsafe(32)
+            doc["codes"][digest(code)] = {"credential": credential, "host": host,
+                                          "expires": int(self.clock()) + 60}
+            self._write(doc)
+            return code
+
+    def exchange(self, code: str, host: str) -> str:
+        with exclusive_lock(self.lock):
+            doc = self._read()
+            record = doc["codes"].get(digest(code))
+            if (not record or record["host"] != host or self.clock() >= record["expires"]
+                    or not self.credential_active(record["credential"])):
+                raise VerificationError("Login code is invalid or expired. Sign in again.")
+            del doc["codes"][digest(code)]
+            self._prune(doc)
+            if len(doc["sessions"]) >= MAX_SESSIONS:
+                raise VerificationError("Too many browser sessions. Sign out an unused browser and retry.")
+            session = secrets.token_urlsafe(32)
+            now = int(self.clock())
+            doc["sessions"][digest(session)] = {"credential": record["credential"],
+                                                "host": host, "created": now, "seen": now}
+            self._write(doc)
+            return session
+
+    def touch(self, session: str, host: str) -> dict:
+        with exclusive_lock(self.lock):
+            doc = self._read()
+            record = self._active(doc, digest(session))
+            if record["host"] != host:
+                raise VerificationError("Session belongs to another UI host. Sign in here.")
+            record["seen"] = int(self.clock())
+            self._write(doc)
+            return {"session": digest(session), "credential": record["credential"]}
+
+    def revoke(self, session: str) -> None:
+        with exclusive_lock(self.lock):
+            doc = self._read()
+            doc["sessions"].pop(digest(session), None)
+            self._write(doc)
+
+    def active_id(self, sid: str) -> None:
+        with exclusive_lock(self.lock):
+            self._active(self._read(), sid)
+
+    def consume(self, proof: str, plugin: str) -> dict:
+        try:
+            if not isinstance(proof, str) or len(proof) > 1024:
+                raise ValueError("missing proof")
+            body, mac = proof.split(".")
+            if not hmac.compare_digest(hmac.digest(self.key, body.encode(), "sha256"), decode(mac, maximum=32)):
+                raise ValueError("invalid MAC")
+            value = parse(decode(body, maximum=512).decode())
+            now = self.clock()
+            if (set(value) != {"session", "plugin", "expires", "nonce"}
+                    or value["plugin"] != plugin or type(value["expires"]) is not int
+                    or not now < value["expires"] <= now + PROOF_LIFETIME
+                    or not isinstance(value["nonce"], str) or len(value["nonce"]) != 32):
+                raise ValueError("wrong plugin, expiry or nonce")
+            with exclusive_lock(self.lock):
+                doc = self._read()
+                self._prune(doc)
+                self._active(doc, value["session"])
+                nonce = digest(proof)
+                if nonce in doc["nonces"] or len(doc["nonces"]) >= MAX_PROOFS:
+                    raise ValueError("proof already used or proof capacity reached")
+                doc["nonces"][nonce] = value["expires"]
+                self._write(doc)
+            return {"session": value["session"]}
+        except (ValueError, TypeError, KeyError, UnicodeError) as exc:
+            raise VerificationError("A fresh proof from the gate is required. Reload the UI and retry.") from exc

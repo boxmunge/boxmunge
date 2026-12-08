@@ -43,6 +43,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from boxmunge.api.admission import write as write_admission
+from boxmunge.api import plugin_scope
+from boxmunge.api.authorization import Authorized, seal
 from boxmunge.api.audit import AuditError, AuditLog, audit_record, redact
 from boxmunge.api.actions._common import existing_project
 from boxmunge.api.context import ActionContext, HostProbe
@@ -55,7 +57,7 @@ from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal, supe
 from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ActionResult, ErrorCode
 from boxmunge.api.schema import validate
-from boxmunge.fileutil import LockError, project_lock
+from boxmunge.fileutil import LockError, exclusive_lock, project_lock
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
 from boxmunge.log import log_error
 from boxmunge.notify import notify
@@ -71,13 +73,14 @@ MAX_AUDITED_NAME = 128
 class Invoker:
     def __init__(self, registry: Registry, paths: BoxPaths, host: HostProbe,
                  audit: AuditLog, *, served_tiers: frozenset[Tier] = ALL_TIERS,
-                 jobs: bool = False) -> None:
+                 jobs: bool = False, authorization=None) -> None:
         self._registry = registry
         self._paths = paths
         self._host = host
         self._audit = audit
         self._served = served_tiers
         self._jobs = jobs
+        self._authorization = authorization
 
     @property
     def paths(self) -> BoxPaths:
@@ -90,10 +93,27 @@ class Invoker:
 
     def invoke(self, name: str, params: Any, principal: Principal,
                approval: dict[str, Any] | None = None, *,
-               command: str | None = None) -> ActionResult:
+               command: str | None = None, session_proof: str | None = None) -> ActionResult:
         """*command* is the boxmunge-server command line the caller ran, when
         it was not `job run`: a supervisor_only refusal names that form."""
         action = self._admit(name, params, principal, approval, command)
+        authorized = None
+        if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
+            grant = self._authorization.grants.authorize(principal, params)
+            plugin_scope.check(grant, name, params, self._paths, self._result_schema_of)
+            if action.tier is Tier.OPERATE:
+                # A single publication lock serializes same-approval retries, including
+                # restart after a synced sidecar but before queue publication.
+                with exclusive_lock(self._paths.jobs_dir / "plugin-publish.lock"):
+                    existing = self._existing_plugin_job(action, params, principal, approval)
+                    if existing is not None:
+                        return existing
+                    try:
+                        authorized = self._authorization.check(action, params, principal, approval, session_proof)
+                    except ActionError as exc:
+                        self._refusal(principal, name, exc)
+                        raise
+                    return self._publish(action, params, redact(action.params, params), principal, authorized)
         safe_params = redact(action.params, params)
         if action.job and not action.supervisor_only:
             return self._publish(action, params, safe_params, principal)
@@ -113,7 +133,25 @@ class Invoker:
             raise
         if audited:
             self._outcome(principal, name, safe_params, "succeeded")
+        if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
+            # Re-read the grant after the handler too. A revocation cannot leak a
+            # response assembled under a grant that has since been narrowed.
+            grant = self._authorization.grants.authorize(principal, params)
+            data = plugin_scope.filter_result(grant, name, data)
         return ActionResult(action=name, data=data)
+
+    def _existing_plugin_job(self, action, params, principal, approval):
+        if not isinstance(approval, dict) or set(approval) != {"id"}:
+            return None
+        from boxmunge.api.jobs import JobStore
+        from boxmunge.api.admission import canonical
+        record = JobStore(self._paths, result_schemas=self._result_schema_of).get(approval["id"])
+        if record is None:
+            return None
+        if (record["action"] != action.name or record["principal"] != principal.id
+                or record["params"] != canonical(params)):
+            raise ActionError(ErrorCode.APPROVAL_INVALID, "Approval id already belongs to another call. Request a new approval.")
+        return ActionResult(action=action.name, data=record, job=True)
 
     def _admit(self, name: str, params: Any, principal: Principal,
                approval: dict[str, Any] | None, command: str | None = None) -> Action:
@@ -141,7 +179,8 @@ class Invoker:
             problem = action.param_check(params) if action.param_check else None
             if problem is not None:
                 raise ActionError(ErrorCode.INVALID_PARAMS, problem)
-            _check_approval(action, principal, approval)
+            if self._authorization is None or principal.kind is not PrincipalKind.PLUGIN:
+                _check_approval(action, principal, approval)
             if action.supervisor_only and "project" in params:
                 existing_project(self._paths, params["project"])
             elif action.job:
@@ -174,10 +213,13 @@ class Invoker:
             ) from e
 
     def _publish(self, action: Action, params: dict[str, Any], safe_params: dict[str, Any],
-                 principal: Principal) -> ActionResult:
+                 principal: Principal, authorized: Authorized | None = None) -> ActionResult:
         """Queue a job action durably and return its record."""
         name = action.name
-        job_id = generate_ulid()
+        job_id = authorized.job_id if authorized and authorized.job_id else generate_ulid()
+        if authorized:
+            safe_params = {**safe_params, "_ui_session": authorized.evidence["session"],
+                           "_passkey": authorized.evidence["credential"]}
         self._accepted(principal, name, safe_params, job=job_id)
         now = datetime.now(timezone.utc)
         queued = self._paths.jobs_queue / f"{job_id}.json"
@@ -188,12 +230,18 @@ class Invoker:
             prune(self._paths, now)
             if principal.kind is not PrincipalKind.OPERATOR:
                 step = "resolving and durably writing admission evidence"
-                if "project" in action.locks:
+                if authorized:
+                    plan = seal(record, authorized, self._authorization.key)
+                elif "project" in action.locks:
                     with project_lock(params["project"], self._paths):
                         plan = action.resolve(params, self._paths) if action.resolve else {}
                 else:
                     plan = action.resolve(params, self._paths) if action.resolve else {}
-                write_admission(self._paths, record, plan)
+                if authorized:
+                    from boxmunge.api.admission import reuse_or_write
+                    reuse_or_write(self._paths, record, plan)
+                else:
+                    write_admission(self._paths, record, plan)
             step = f"writing the queued record {queued}"
             published = publish(self._paths, record)
         except LockError as exc:

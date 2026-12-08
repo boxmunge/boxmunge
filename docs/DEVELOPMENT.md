@@ -334,7 +334,10 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/plans.py` | `file_hash` | release/lifecycle/slot, manifest/Compose and supply-chain inputs for admission state tokens | `projects/`, `state/` |
 | `api/ceremonies.py` | `_read` | purpose-bound pending challenges and approval bindings, under a stable file lock | `state/ui-ceremonies.json` |
 | `api/passkeys.py` | `_read` | apid credential store, under its stable lock; gate has no access | `state/passkeys.json` |
-| `api/admission.py` | `read` | immutable admission evidence bound to a job, before a non-operator worker can run it | `state/jobs/<id>.admission.json` |
+| `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
+| `api/sessions.py` | `_read` | browser sessions, single-use login codes and proof replay records | `state/ui-sessions.json` |
+| `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
+| `api/ui_keys.py` | `key_bytes` | root-owned admission public/private key and session proof secret, with owner/mode checks | `config/ui-*` |
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |
 | `commands/logs.py` | `_show_boxmunge_logs` | `boxmunge.log` and its archives | `logs/` |
 | `commands/quarantine_gate.py` | `lift_after_deploy` | `<p>.conf`, the site a lift republishes (capped at the size of a site file) | `caddy/sites/` |

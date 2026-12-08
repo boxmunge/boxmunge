@@ -23,6 +23,7 @@ from boxmunge.api.context import ActionContext
 from boxmunge.api.param_tiers import tier_rule_problem
 from boxmunge.api.principal import Principal, Tier, refusal, supervisor_refusal
 from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.risk import Risk
 from boxmunge.api.schema import SchemaDefinitionError, check_schema, keyword_values
 
 ACTION_NAME_RE = re.compile(r"[a-z][a-z_]*\.[a-z][a-z_]*")
@@ -54,6 +55,7 @@ class Action:
     supervisor_only: bool = False
     param_check: ParamCheck | None = None
     resolve: Callable[[dict[str, Any], Any], dict[str, Any]] | None = None
+    risk: Risk = Risk.HIGH
 
     def catalog_entry(self) -> dict[str, Any]:
         """The public description a caller sees in GET /v1/actions."""
@@ -64,6 +66,7 @@ class Action:
             "params": self.params,
             "result": self.result,
             "job": self.job,
+            "risk": self.risk.value,
         }
 
 
@@ -83,6 +86,8 @@ class Registry:
             raise RegistryError(f"{name}: registered twice")
         if not isinstance(action.tier, Tier):
             raise RegistryError(f"{name}: tier must be a Tier")
+        if not isinstance(action.risk, Risk):
+            raise RegistryError(f"{name}: risk must be a Risk")
         if not action.summary.strip():
             raise RegistryError(f"{name}: summary is empty")
         for label, schema in (("params", action.params), ("result", action.result)):

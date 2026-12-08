@@ -56,7 +56,7 @@ def test_catalog(served) -> None:
     data = body["data"]
     assert (data["principal"], data["mode"]) == ("plugin:webui", "dev")
     assert {entry["tier"] for entry in data["actions"]} == {"observe"}
-    assert set(data["actions"][0]) == {"name", "tier", "summary", "params", "result", "job"}
+    assert set(data["actions"][0]) == {"name", "tier", "summary", "params", "result", "job", "risk"}
 
 
 def test_invoke(served) -> None:

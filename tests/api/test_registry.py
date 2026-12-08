@@ -86,7 +86,7 @@ def test_catalog_entry_exposes_only_the_public_fields() -> None:
     assert entry == {
         "name": "thing.get", "tier": "observe", "summary": "Read a thing.",
         "params": obj({"project": STRING}, optional=("project",)),
-        "result": obj({"ok": BOOLEAN}), "job": False,
+        "result": obj({"ok": BOOLEAN}), "job": False, "risk": "high",
     }
 
 

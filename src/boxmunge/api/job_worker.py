@@ -49,7 +49,7 @@ from boxmunge.api.job_failure import COMPONENT, fail_if_expired
 from boxmunge.api.job_writer import claim, finish, load_for_recovery
 from boxmunge.api.plans import revalidate
 from boxmunge.api.param_tiers import param_tier_refusal
-from boxmunge.api.principal import Principal, Tier, refusal
+from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.schema import validate
@@ -225,7 +225,11 @@ class _Worker:
         try:
             if not self._record["principal"].startswith("operator:"):
                 admission = read_admission(self._paths, self._record)
-            principal = _principal(self._record["principal"])
+            if self._record["principal"].startswith("plugin:"):
+                from boxmunge.api.ui_keys import worker_verifier
+                principal, execution, _ = worker_verifier(self._paths, self._record, admission["plan"], action)
+            else:
+                principal = _principal(self._record["principal"])
         except StateError as e:
             return _failed(ErrorCode.FAILED, f"{e} Nothing was run.")
         why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or \
@@ -236,6 +240,8 @@ class _Worker:
                            f"(boxmunge changed between publish and run): {why} Nothing "
                            f"was run.")
         plan = admission["plan"] if not self._record["principal"].startswith("operator:") else None
+        if principal.kind is PrincipalKind.PLUGIN:
+            plan = execution
         return _Prepared(action, params, principal, plan=plan)
 
     def _execute(self, job: _Prepared, events: EventLog) -> _Outcome:
@@ -297,10 +303,16 @@ class _Worker:
                                f"{self._retry_command()}")
             if job.plan is not None and job.action.resolve is not None:
                 try:
+                    if job.principal.kind is PrincipalKind.PLUGIN:
+                        from boxmunge.api.ui_keys import worker_verifier
+                        worker_verifier(self._paths, self._record,
+                                        read_admission(self._paths, self._record)["plan"], job.action)
                     revalidate(job.action.name, job.params, self._paths, job.plan,
                                resolver=job.action.resolve)
                 except ActionError as exc:
                     return _failed(exc.code, exc.message)
+                except StateError as exc:
+                    return _failed(ErrorCode.FORBIDDEN, str(exc))
             job.started = True
             job.returned = self._handle(job, ctx)
             return job.returned

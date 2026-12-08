@@ -120,3 +120,29 @@ def read(paths: BoxPaths, record: dict[str, Any]) -> dict[str, Any]:
             "was run. Inspect the job with job show, then request a new approval or "
             "run the action again over SSH; never repair an admission in place.") from exc
     return doc
+
+
+def reuse_or_write(paths: BoxPaths, record: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    """Recover an identical immutable orphan; caller holds publication lock.
+
+    Re-sync both the existing file and directory before publishing a queue
+    record. A previous failed fsync is not proof that admission is durable.
+    """
+    from boxmunge.fs_nofollow import open_regular_nofollow
+    try:
+        return write(paths, record, plan)
+    except FileExistsError:
+        existing = read(paths, record)
+        if canonical(existing) != canonical(document(record, plan)):
+            raise StateError("Existing admission belongs to a different plan. Request a new approval; never edit the sidecar.")
+        fd = open_regular_nofollow(admission_path(paths, record["id"]), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        directory = open_dir_path(paths.jobs_dir)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        return existing

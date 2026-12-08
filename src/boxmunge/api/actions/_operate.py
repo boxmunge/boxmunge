@@ -25,6 +25,7 @@ from boxmunge.api.plans import resolve
 from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action, Handler, ParamCheck
+from boxmunge.api.risk import platform_risk
 from boxmunge.api.schema import BOOLEAN, obj
 from boxmunge.commands.security_regression_guard import regression_override
 from boxmunge.paths import BoxPaths
@@ -90,6 +91,7 @@ def operate_job(name: str, summary: str, *, params: dict[str, dict[str, Any]],
         params=obj({"project": PROJECT, **params}, optional=tuple(params)),
         result=result, handler=handler, locks=("project",), job=True, cli=cli,
         resolve=partial(resolve, name),
+        risk=platform_risk(name),
         param_check=_first_problem(checks) if checks else None,
     )
 

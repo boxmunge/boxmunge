@@ -451,3 +451,26 @@ status/envelope; after headers, `api_error` messages carry an error envelope and
 A browser should show disconnection/stale data and retry; it must not silently show old data as live.
 JSON `job.events` remains available. No change to API_VERSION is made in this parcel; the maintainer
 must assign the additive API minor when preparing the release.
+
+## Risk and the gate trust boundary
+
+The gate is trusted platform code. It controls the page on which the operator uses a passkey.
+A passkey proves that the operator touched their authenticator for a server challenge. It does
+not prove which words the browser displayed. Keep plugin HTML, scripts and styles off that origin.
+The gate uses its own static files and a strict Content-Security-Policy. Its container has a
+read-only root filesystem and no passkey store or admission signing key.
+
+Action definitions set risk. Plugins cannot lower it in request parameters. Restore, rollback,
+deploy, promote and pause require a fresh passkey. Resume, backup, stage, unstage and re-scan use
+the current login session. App actions require a fresh passkey unless the project's action
+declaration says `risk: low`. A missing or unknown app risk means high risk.
+
+A routine action needs a fresh, plugin-specific proof from the gate. Apid verifies its MAC
+(a message authentication code), expiry, one-use nonce and live session. Proofs last at most
+60 seconds. Using one does not extend the session. Sessions end after 12 idle hours or seven days,
+and removing their passkey revokes them. Audit records name the session used for routine actions.
+
+These admission components now support signed plugin jobs. Workers check the signature, current
+grant revision, project scope and active passkey or session. An approved action keeps the same
+job id on retry; a terminal job is never started again. Actions whose release or image plan is
+not yet complete still refuse plugin execution and name the SSH command to use.

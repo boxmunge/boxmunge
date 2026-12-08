@@ -35,7 +35,7 @@ def setup(paths, monkeypatch):
 
 def approve(service, device, *, params=None, counter=2):
     params = params or {"project": "myapp"}
-    requested = service.request_approval(PLUGIN, "project.backup", params)
+    requested = service.request_approval(PLUGIN, "project.pause", params)
     pending = service.pending(requested["approval_id"], "approve")
     service.complete(pending["id"], "approve", device.response(decode(pending["challenge"]), counter=counter))
     return pending["id"]
@@ -44,17 +44,17 @@ def approve(service, device, *, params=None, counter=2):
 def test_approval_bound_to_plugin_action_params_and_plan(setup):
     service, device, now = setup
     identifier = approve(service, device)
-    assert service.approved(identifier, PLUGIN, "project.backup", {"project": "myapp"})["payload"]["plan"]["state"]
+    assert service.approved(identifier, PLUGIN, "project.pause", {"project": "myapp"})["payload"]["plan"]["state"]
     for principal, name, params in (
-        (Principal.plugin("other", Tier.OPERATE), "project.backup", {"project": "myapp"}),
-        (PLUGIN, "project.pause", {"project": "myapp"}),
-        (PLUGIN, "project.backup", {"project": "other"}),
+        (Principal.plugin("other", Tier.OPERATE), "project.pause", {"project": "myapp"}),
+        (PLUGIN, "project.backup", {"project": "myapp"}),
+        (PLUGIN, "project.pause", {"project": "other"}),
     ):
         with pytest.raises(VerificationError, match="another call"):
             service.approved(identifier, principal, name, params)
     now[0] = 1120
     with pytest.raises(VerificationError, match="expired"):
-        service.approved(identifier, PLUGIN, "project.backup", {"project": "myapp"})
+        service.approved(identifier, PLUGIN, "project.pause", {"project": "myapp"})
 
 
 def test_challenges_are_single_use_and_purpose_bound(setup):
@@ -70,21 +70,21 @@ def test_challenges_are_single_use_and_purpose_bound(setup):
 
 def test_wrong_origin_consumes_challenge_without_approval(setup):
     service, device, _ = setup
-    requested = service.request_approval(PLUGIN, "project.backup", {"project": "myapp"})
+    requested = service.request_approval(PLUGIN, "project.pause", {"project": "myapp"})
     record = service.pending(requested["approval_id"], "approve")
     response = device.response(decode(record["challenge"]), counter=2,
                                origin="https://dashboard.box.example.com")
     with pytest.raises(VerificationError, match="origin"):
         service.complete(record["id"], "approve", response)
     with pytest.raises(VerificationError, match="not verified"):
-        service.approved(record["id"], PLUGIN, "project.backup", {"project": "myapp"})
+        service.approved(record["id"], PLUGIN, "project.pause", {"project": "myapp"})
     with pytest.raises(VerificationError, match="already used"):
         service.complete(record["id"], "approve", response)
 
 
 def test_counter_is_persisted_before_approval_state(setup, monkeypatch):
     service, device, _ = setup
-    requested = service.request_approval(PLUGIN, "project.backup", {"project": "myapp"})
+    requested = service.request_approval(PLUGIN, "project.pause", {"project": "myapp"})
     pending = service.pending(requested["approval_id"], "approve")
     write = service._write
     def checked(records):
@@ -97,7 +97,7 @@ def test_counter_is_persisted_before_approval_state(setup, monkeypatch):
 
 def test_counter_persistence_failure_never_marks_approved(setup, monkeypatch):
     service, device, _ = setup
-    requested = service.request_approval(PLUGIN, "project.backup", {"project": "myapp"})
+    requested = service.request_approval(PLUGIN, "project.pause", {"project": "myapp"})
     record = service.pending(requested["approval_id"], "approve")
     def failed(*args):
         raise OSError("injected counter write failure")
@@ -105,7 +105,7 @@ def test_counter_persistence_failure_never_marks_approved(setup, monkeypatch):
     with pytest.raises(OSError, match="counter write"):
         service.complete(record["id"], "approve", device.response(decode(record["challenge"]), counter=2))
     with pytest.raises(VerificationError, match="not verified"):
-        service.approved(record["id"], PLUGIN, "project.backup", {"project": "myapp"})
+        service.approved(record["id"], PLUGIN, "project.pause", {"project": "myapp"})
 
 
 def test_removed_passkey_invalidates_pending_approved_record(setup):
@@ -114,7 +114,7 @@ def test_removed_passkey_invalidates_pending_approved_record(setup):
     key = service.keys.listing(Principal.operator())[0]["credential_id"]
     service.keys.remove(Principal.operator(), key)
     with pytest.raises(VerificationError, match="removed"):
-        service.approved(identifier, PLUGIN, "project.backup", {"project": "myapp"})
+        service.approved(identifier, PLUGIN, "project.pause", {"project": "myapp"})
 
 
 def test_live_resource_grant_is_checked_again(setup):
@@ -124,7 +124,7 @@ def test_live_resource_grant_is_checked_again(setup):
         raise VerificationError("Grant revoked")
     service.authorize_resource = revoked
     with pytest.raises(VerificationError, match="revoked"):
-        service.approved(identifier, PLUGIN, "project.backup", {"project": "myapp"})
+        service.approved(identifier, PLUGIN, "project.pause", {"project": "myapp"})
 
 
 def test_two_simultaneous_assertions_only_one_succeeds(setup):

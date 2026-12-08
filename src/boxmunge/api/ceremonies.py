@@ -21,6 +21,7 @@ from boxmunge.api.passkeys import PasskeyStore, _label, _operator
 from boxmunge.api.plans import require_plugin_plan
 from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
+from boxmunge.api.risk import Risk
 from boxmunge.api.schema import validate
 from boxmunge.api.webauthn import VerificationError, decode, encode, registration
 from boxmunge.fileutil import atomic_write_text, exclusive_lock, project_lock
@@ -129,6 +130,8 @@ class Ceremonies:
         action = self.registry.get(name)
         if principal.kind is not PrincipalKind.PLUGIN or action.tier is not Tier.OPERATE:
             raise VerificationError("Only plugin operate calls may request an action approval.")
+        if action.risk is not Risk.HIGH:
+            raise VerificationError("This action uses your login session. Send it through the UI without an approval.")
         violations = validate(action.params, params)
         if violations:
             raise VerificationError("Invalid action parameters; read the action catalog schema.")
