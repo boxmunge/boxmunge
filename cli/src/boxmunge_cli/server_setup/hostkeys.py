@@ -12,7 +12,9 @@ silently.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -55,40 +57,78 @@ def _lookup(target: Target, port: int, host: str | None = None) -> list[tuple[st
     return keys
 
 
-# Only the types server-setup can record. Asking for the sk-* types too makes
-# ssh-keyscan open more unauthenticated connections, each of which sshd's
-# PerSourcePenalties (OpenSSH >= 9.8, on by default in Debian 13) counts
-# against this address.
-_SCAN_TYPES = "ed25519,ecdsa,rsa"
+# Only the types server-setup can record, asked for one per call, best first.
+# A single call asking for several types opens one connection per type, and a
+# reset on any of them used to kill ssh-keyscan before it printed anything.
+_SCAN_TYPES = ("ed25519", "ecdsa", "rsa")
+_ATTEMPTS = 2
+_RETRY_PAUSE = 1.0  # seconds before asking a type again after a failed attempt
 
 
-def _scan(target: Target) -> list[tuple[str, str]]:
-    result = subprocess.run(
-        ["ssh-keyscan", "-T", "15", "-t", _SCAN_TYPES, "-p", str(target.port), target.host],
-        capture_output=True, text=True, check=False,
-    )
-    keys = []
-    for line in result.stdout.splitlines():
-        parts = line.split()
-        if line.startswith("#") or len(parts) < 3:
-            continue
-        keys.append((parts[1], parts[2]))
+def _exit_text(result: subprocess.CompletedProcess[str]) -> str:
+    rc = result.returncode
+    if rc < 0:
+        name = signal.Signals(-rc).name
+        extra = " (a connection was reset)" if name == "SIGPIPE" else ""
+        return f"killed by {name}{extra}"
+    return f"exit {rc}"
+
+
+def _scan_type(target: Target, scan_type: str) -> tuple[list[tuple[str, str]], str | None]:
+    """Ask for one key type; return its keys and, when it failed, what went wrong.
+
+    A server without this type answers with no keys and no error: that is not
+    a failure. An attempt that fails (non-zero exit, or output on stderr) is
+    repeated once after a pause.
+    """
+    problem = None
+    for attempt in range(_ATTEMPTS):
+        if attempt:
+            time.sleep(_RETRY_PAUSE)
+        # restore_signals=False: Python ignores SIGPIPE, and the child keeps
+        # that, so a reset connection is reported on stderr instead of
+        # killing ssh-keyscan silently.
+        result = subprocess.run(
+            ["ssh-keyscan", "-T", "15", "-t", scan_type, "-p", str(target.port), target.host],
+            capture_output=True, text=True, check=False, restore_signals=False,
+        )
+        keys = []
+        for line in result.stdout.splitlines():
+            parts = line.split()
+            if line.startswith("#") or len(parts) < 3:
+                continue
+            keys.append((parts[1], parts[2]))
+        if keys:
+            return keys, None
+        stderr = result.stderr.strip()
+        if result.returncode == 0 and not stderr:
+            return [], None
+        problem = f"{scan_type}: {stderr or '(nothing on stderr)'} ({_exit_text(result)})"
+    return [], problem
+
+
+def _scan(target: Target) -> tuple[list[tuple[str, str]], list[str]]:
+    """Every host key the server offers, and what went wrong asking for the rest."""
+    keys: list[tuple[str, str]] = []
+    problems: list[str] = []
+    for scan_type in _SCAN_TYPES:
+        found, problem = _scan_type(target, scan_type)
+        keys.extend(k for k in found if k not in keys)
+        if problem:
+            problems.append(problem)
     if not keys:
-        stderr = result.stderr.strip() or "(nothing)"
         raise HostKeyError(
-            f"Could not read the SSH host key of {target.host}:{target.port}: "
-            f"ssh-keyscan returned no keys (exit {result.returncode}).\n"
-            f"ssh-keyscan said: {stderr}\n"
-            "If sshd is reachable, it may be rate-limiting this address: OpenSSH "
-            "9.8 and later (PerSourcePenalties, on by default in Debian 13) "
-            "refuses an address for a while after unauthenticated connections "
-            "such as ssh-keyscan's. Wait a few minutes and retry (with "
+            f"Could not read the SSH host key of {target.host}:{target.port}.\n"
+            "ssh-keyscan said:\n  " + ("\n  ".join(problems) or "(no keys offered)") + "\n"
+            "Likely causes: nothing is listening on that port, a firewall, or the "
+            "connection was reset on the way (by the network or by sshd limiting "
+            "connections from this address). Retry in a minute (with "
             "--host-key-fingerprint SHA256:... so the retry needs no prompt), or "
             "skip the scan: add the server's /etc/ssh/ssh_host_ed25519_key.pub "
             f"(from its console) to {target.known_hosts} as "
             f"'{host_pattern(target.host, target.port)} ssh-ed25519 AAAA...'."
         )
-    return keys
+    return keys, problems
 
 
 def _append(known_hosts: Path, pattern: str, keys: list[tuple[str, str]]) -> None:
@@ -112,11 +152,13 @@ def ensure_trusted(target: Target, expected: str | None, confirm: Confirm | None
         print(f"Host key for {target.host}:{target.port} is already in "
               f"{target.known_hosts}; ssh will verify it.")
         return
-    offered = _scan(target)
+    offered, problems = _scan(target)
     if expected is not None:
         trusted = [k for k in offered if fingerprint(k[1]) == expected]
         if not trusted:
             seen = ", ".join(f"{t} {fingerprint(k)}" for t, k in offered)
+            if problems:
+                seen += ". Could not scan: " + "; ".join(problems)
             raise HostKeyError(
                 f"The host key offered by {target.host}:{target.port} does not match "
                 f"--host-key-fingerprint {expected}. Offered: {seen}. Do not continue "
