@@ -21,6 +21,11 @@ _FIELDS = {"credential_id", "algorithm", "public_key", "counter", "aaguid", "lab
 
 
 class PasskeyStore:
+    def listing_for_gate(self) -> list[dict]:
+        """Credential ids only. The gate never receives public keys or counters."""
+        with exclusive_lock(self.lock):
+            return [{"credential_id": key["credential_id"]} for key in self._read()]
+
     def __init__(self, paths: BoxPaths) -> None:
         self.paths = paths
         self.file = paths.state / "passkeys.json"

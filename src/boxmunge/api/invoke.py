@@ -141,11 +141,11 @@ class Invoker:
         return ActionResult(action=name, data=data)
 
     def _existing_plugin_job(self, action, params, principal, approval):
-        if not isinstance(approval, dict) or set(approval) != {"id"}:
+        if not isinstance(approval, dict) or set(approval) != {"approval_id"}:
             return None
         from boxmunge.api.jobs import JobStore
         from boxmunge.api.admission import canonical
-        record = JobStore(self._paths, result_schemas=self._result_schema_of).get(approval["id"])
+        record = JobStore(self._paths, result_schemas=self._result_schema_of).get(approval["approval_id"])
         if record is None:
             return None
         if (record["action"] != action.name or record["principal"] != principal.id

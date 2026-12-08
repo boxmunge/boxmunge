@@ -77,6 +77,7 @@ Project operations:
   job run <action> [params]  Queue a job action and follow it (--detach: don't)
   job show <id>           One job's record (--events, --json)
   jobs                    Recent jobs (--running, --project P, --json)
+  ui                      Enroll, list and remove passkeys; configure the gate
   console                 Open the boxmunge TUI
 
 Container security & CVE policy:

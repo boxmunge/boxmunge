@@ -41,7 +41,7 @@ MAX_CONNECTIONS = 16
 # Seconds a stopping server gives in-flight requests to finish.
 DRAIN_TIMEOUT = 5.0
 _CONTENT_LENGTH_RE = re.compile(r"[0-9]{1,9}")
-_BODY_KEYS = frozenset({"params", "approval"})
+_BODY_KEYS = frozenset({"params", "approval", "session_proof"})
 _ACTIONS_PREFIX = "/v1/actions/"
 _JOBS_PREFIX = "/v1/jobs/"
 # Request lines are client-chosen: C0 controls and DEL are logged as \xNN so
@@ -98,10 +98,25 @@ class ApiApp:
                                  "actions": self._invoker.catalog(self._principal)})
         if method == "POST" and path.startswith(_ACTIONS_PREFIX):
             params, approval = parse_invoke_body(body)
+            from boxmunge.api.admission import parse
+            proof = parse(body.decode()).get("session_proof")
             result = self._invoker.invoke(path[len(_ACTIONS_PREFIX):], params,
-                                          self._principal, approval)
+                                          self._principal, approval, session_proof=proof)
             # 202: a job action was queued, and data is its job record.
             return 202 if result.job else 200, ok_body(result.data, action=result.action)
+        if method == "POST" and path == "/v1/approvals":
+            from boxmunge.api.admission import parse
+            from boxmunge.api.principal import PrincipalKind
+            if self._principal.kind is not PrincipalKind.PLUGIN or self._invoker._authorization is None:
+                raise ActionError(ErrorCode.UNAVAILABLE, "Approvals need an installed plugin and the gate. Ask the operator to run ui setup.")
+            try:
+                doc = parse(body.decode()) if body else {}
+                if set(doc) != {"action", "params"}:
+                    raise ValueError("Send action and params only.")
+                result = self._invoker._authorization.ceremonies.request_approval(self._principal, doc["action"], doc["params"])
+                return 200, ok_body(result)
+            except (ValueError, TypeError, KeyError) as exc:
+                raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
         if method == "GET" and path.startswith(_JOBS_PREFIX) and path.count("/") == 3:
             result = self._invoker.invoke("job.get", {"id": path[len(_JOBS_PREFIX):]},
                                           self._principal)
@@ -133,7 +148,8 @@ def parse_invoke_body(body: bytes | None) -> tuple[dict[str, Any], dict[str, Any
         raise ActionError(ErrorCode.INVALID_PARAMS,
                           'The request body must be a JSON object: {"params": {...}}.')
     try:
-        doc = json.loads(body.decode("utf-8"), parse_constant=_reject_constant)
+        from boxmunge.api.admission import parse
+        doc = parse(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as e:
         raise ActionError(ErrorCode.INVALID_PARAMS,
                           f"The request body is not valid JSON: {e}") from e
@@ -155,6 +171,8 @@ def parse_invoke_body(body: bytes | None) -> tuple[dict[str, Any], dict[str, Any
     approval = doc.get("approval")
     if "approval" in doc and not isinstance(approval, dict):
         raise ActionError(ErrorCode.INVALID_PARAMS, "approval must be a JSON object.")
+    if "session_proof" in doc and (not isinstance(doc["session_proof"], str) or len(doc["session_proof"]) > 1024):
+        raise ActionError(ErrorCode.INVALID_PARAMS, "session_proof must be a short proof string from the gate.")
     return doc["params"], approval
 
 

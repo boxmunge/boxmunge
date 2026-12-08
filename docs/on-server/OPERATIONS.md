@@ -4639,3 +4639,15 @@ then submit the action again over SSH; do not edit or reconstruct the evidence b
 agent jobs without evidence fail closed after upgrade and need resubmission. Operator jobs keep
 their existing behavior. Job retention also removes old orphan evidence. On downgrade to 0.12,
 plugin job records keep their readable format but are refused by the old worker.
+
+## UI passkeys
+
+`sudo boxmunge-server ui setup --auth-host auth.example.com` creates the gate's keys once.
+It never replaces keys left by an interrupted setup. Inspect partial files over SSH first.
+After installing the gate, run `ui enroll --label phone --wait` over SSH. Open the private link
+it prints and register a passkey. The link works once and expires after ten minutes.
+`ui enrollment ID` checks completion. `ui passkeys list --json` lists keys;
+`ui passkeys remove ID` revokes a key and its sessions and unused approvals.
+To change the passkey host, remove every key first, run
+`sudo boxmunge-server ui auth-host set auth.example.com`, and enroll again.
+The new host needs valid DNS and HTTPS before browser enrollment can work.

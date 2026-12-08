@@ -68,7 +68,7 @@ ALLOWED_COMMANDS: set[str] = {
     # Health audit
     "health",
     # Jobs: start a job action and follow it; list what is queued or running
-    "job", "jobs",
+    "job", "jobs", "ui",
     # Supply chain: the views, approve, pin and unpin. skip-cooldown,
     # accept-drift and --host are refused by operator_only_reason below.
     "supply-chain",

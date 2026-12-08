@@ -108,20 +108,23 @@ class Ceremonies:
         token = secrets.token_urlsafe(32)
         record = self._issue("enroll", {"principal": principal.id, "label": label,
             "token_hash": hashlib.sha256(token.encode()).hexdigest()}, 600)
-        return {"id": record["id"], "token": token, "publicKey": {
+        return {"id": record["id"], "token": token, "publicKey": self.registration_options(record)}
+
+    def registration_options(self, record: dict) -> dict:
+        return {
             "challenge": record["challenge"], "rp": {"id": self.rp_id, "name": "boxmunge"},
             "user": {"id": encode(hashlib.sha256(f"operator:{self.rp_id}".encode()).digest()),
                      "name": "operator", "displayName": "Operator"},
             "pubKeyCredParams": [{"type": "public-key", "alg": alg} for alg in (-7, -8, -257)],
             "authenticatorSelection": {"userVerification": "required", "residentKey": "preferred"},
-            "attestation": "none", "timeout": 120000}}
+            "attestation": "none", "timeout": 120000}
 
-    def login(self) -> dict[str, Any]:
+    def login(self, host: str | None = None) -> dict[str, Any]:
         with exclusive_lock(self.keys.lock):
             ids = [entry["credential_id"] for entry in self.keys._read()]
         if not ids:
             raise VerificationError("No passkey enrolled; the operator runs ui enroll over SSH.")
-        record = self._issue("login", {}, 120)
+        record = self._issue("login", {"host": host}, 120)
         return {"id": record["id"], "publicKey": {"challenge": record["challenge"],
             "rpId": self.rp_id, "allowCredentials": [{"type": "public-key", "id": key} for key in ids],
             "userVerification": "required", "timeout": 120000}}

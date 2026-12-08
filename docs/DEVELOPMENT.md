@@ -335,6 +335,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/ceremonies.py` | `_read` | purpose-bound pending challenges and approval bindings, under a stable file lock | `state/ui-ceremonies.json` |
 | `api/passkeys.py` | `_read` | apid credential store, under its stable lock; gate has no access | `state/passkeys.json` |
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
+| `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
 | `api/sessions.py` | `_read` | browser sessions, single-use login codes and proof replay records | `state/ui-sessions.json` |
 | `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
 | `api/ui_keys.py` | `key_bytes` | root-owned admission public/private key and session proof secret, with owner/mode checks | `config/ui-*` |

@@ -57,10 +57,10 @@ class PluginAuthorization:
         require_plugin_plan(action.name)
         try:
             if action.risk is Risk.HIGH:
-                if not isinstance(approval, dict) or set(approval) != {"id"}:
+                if not isinstance(approval, dict) or set(approval) != {"approval_id"}:
                     raise ActionError(ErrorCode.APPROVAL_REQUIRED,
                                       f"{action.name} needs a fresh passkey. Confirm the action in the UI.")
-                record = self.ceremonies.approved(approval["id"], principal, action.name, params)
+                record = self.ceremonies.approved(approval["approval_id"], principal, action.name, params)
                 return Authorized(record["payload"]["plan"], {"revision": grant.revision,
                     "risk": "high", "credential": record["credential"], "session": None}, record["id"])
             if approval is not None:

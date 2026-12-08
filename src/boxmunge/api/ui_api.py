@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Narrow gate socket API. The gate cannot invoke platform actions."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+
+from boxmunge.api.admission import canonical, parse
+from boxmunge.api.audit import AuditLog, audit_record
+from boxmunge.api.passkey_audit import outcome
+from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.server import ApiApp, ok_body
+from boxmunge.api.webauthn import VerificationError
+
+
+def plan_text(action: str, params: dict, plan: dict) -> str:
+    """Only apid writes the words used by the approval page and digest."""
+    lines = [f"Action: {action}", f"Project: {params.get('project', 'box')}"]
+    lines += [f"{key}: {canonical(value)}" for key, value in sorted(params.items()) if key != "project"]
+    lines += [f"Approved targets: {canonical(plan.get('targets', {}))}",
+              "If the project changes, this action will stop without running."]
+    return "\n".join(lines)
+
+
+class UiService:
+    def __init__(self, authorization):
+        self.auth = authorization
+        self.ceremonies, self.sessions = authorization.ceremonies, authorization.sessions
+        self.audit = AuditLog(authorization.paths.audit_log, create=False)
+
+    def host_plugin(self, host):
+        for grant in self.auth.grants.read().values():
+            if grant.host == host:
+                return grant.name
+        raise VerificationError("Unknown UI host. Ask the operator to inspect plugin list over SSH.")
+
+    def call(self, name: str, params: dict) -> dict:
+        fields = {
+            "login.start": {"host"}, "login.complete": {"host", "id", "response"},
+            "session.exchange": {"host", "code"}, "session.check": {"host", "session"},
+            "session.logout": {"session"}, "enroll.options": {"id", "token"},
+            "enroll.complete": {"id", "token", "response"}, "approval.options": {"id"},
+            "approval.complete": {"id", "response"},
+        }
+        if name not in fields or not isinstance(params, dict) or set(params) != fields[name]:
+            raise ActionError(ErrorCode.INVALID_PARAMS, "Unknown gate request or fields. Use the gate's current static pages.")
+        if "host" in params:
+            self.host_plugin(params["host"])
+        metadata = {"operation": name, "id": params.get("id"), "host": params.get("host")}
+        # Do not log cookies, codes, enrollment tokens, assertions or proofs.
+        action = "ui." + name.replace(".", "_")
+        self.audit.append(audit_record("gate", action, "accepted", params=metadata))
+        try:
+            result = self._call(name, params)
+        except BaseException:
+            outcome(self.audit, self.auth.paths, "gate", action, "failed", metadata)
+            raise
+        outcome(self.audit, self.auth.paths, "gate", action, "succeeded", metadata)
+        return result
+
+    def _call(self, name, p):
+        c = self.ceremonies
+        if name == "login.start":
+            return c.login(p["host"])
+        if name == "login.complete":
+            pending = c.pending(p["id"], "login")
+            if pending["payload"]["host"] != p["host"]:
+                raise VerificationError("Login belongs to another UI host. Start again here.")
+            result = c.complete(p["id"], "login", p["response"])
+            return {"code": self.sessions.issue_code(result["credential"], p["host"])}
+        if name == "session.exchange":
+            return {"session": self.sessions.exchange(p["code"], p["host"])}
+        if name == "session.check":
+            return {**self.sessions.touch(p["session"], p["host"]), "plugin": self.host_plugin(p["host"])}
+        if name == "session.logout":
+            self.sessions.revoke(p["session"])
+            return {}
+        if name == "enroll.options":
+            pending = c.pending(p["id"], "enroll")
+            if pending["used"] or not hmac.compare_digest(hashlib.sha256(p["token"].encode()).hexdigest(),
+                                                         pending["payload"]["token_hash"]):
+                raise VerificationError("Enrollment link is invalid or used. Run ui enroll over SSH again.")
+            return {"id": p["id"], "publicKey": c.registration_options(pending)}
+        if name == "enroll.complete":
+            return c.complete(p["id"], "enroll", p["response"], token=p["token"])
+        if name == "approval.options":
+            pending = c.pending(p["id"], "approve")
+            payload = pending["payload"]
+            return {"id": pending["id"], "plan": plan_text(payload["action"], payload["params"], payload["plan"]),
+                "publicKey": {"challenge": pending["challenge"], "rpId": c.rp_id,
+                    "userVerification": "required", "timeout": 120000,
+                    "allowCredentials": [{"type": "public-key", "id": key["credential_id"]}
+                                         for key in c.keys.listing_for_gate()]}}
+        if name == "approval.complete":
+            pending = c.pending(p["id"], "approve")
+            # Live resource grants are checked before the assertion can be approved.
+            principal = self.auth.grants.get(pending["payload"]["principal"].partition(":")[2]).principal
+            self.auth.grants.authorize(principal, pending["payload"]["params"])
+            result = c.complete(p["id"], "approve", p["response"])
+            text = plan_text(pending["payload"]["action"], pending["payload"]["params"], pending["payload"]["plan"])
+            self.audit.append(audit_record(principal.id, "ui.high_risk_approved", "succeeded",
+                                           params={"approval": p["id"], "plan": text}))
+            return result
+        raise AssertionError(name)
+
+
+class GateApiApp(ApiApp):
+    def __init__(self, invoker, service):
+        from boxmunge.api.principal import Principal
+        super().__init__(invoker, Principal.gate(), mode="gate")
+        self.service = service
+
+    def _route(self, method, path, body):
+        if method != "POST" or not path.startswith("/v1/gate/"):
+            raise ActionError(ErrorCode.FORBIDDEN, "The gate socket serves login and approval only.")
+        try:
+            params = parse(body.decode()) if body else {}
+            return 200, ok_body(self.service.call(path.removeprefix("/v1/gate/"), params))
+        except (ValueError, TypeError, KeyError, UnicodeError) as exc:
+            raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
+
+    def event_stream(self, target, last_ids):
+        raise ActionError(ErrorCode.FORBIDDEN, "The gate cannot read project event streams.")

@@ -63,7 +63,7 @@ def approved(auth, device):
     request = auth.ceremonies.request_approval(PLUGIN, "project.pause", {"project": "myapp"})
     pending = auth.ceremonies.pending(request["approval_id"], "approve")
     auth.ceremonies.complete(pending["id"], "approve", device.response(decode(pending["challenge"]), counter=2))
-    return {"id": pending["id"]}
+    return {"approval_id": pending["id"]}
 
 
 def test_registry_is_the_only_source_of_risk():
@@ -110,7 +110,7 @@ def test_high_risk_job_is_same_id_and_retry_never_republishes(system, paths):
     invoker, auth, device, _, _ = system
     approval = approved(auth, device)
     first = invoker.invoke("project.pause", {"project": "myapp"}, PLUGIN, approval).data
-    assert first["id"] == approval["id"]
+    assert first["id"] == approval["approval_id"]
     assert invoker.invoke("project.pause", {"project": "myapp"}, PLUGIN, approval).data == first
     assert len(list(paths.jobs_queue.glob("*.json"))) == 1
     # Retrying an already published job does not require another assertion.

@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+"""SSH-only UI setup, passkey enrollment and recovery."""
+import json
+import os
+import sys
+import time
+
+from boxmunge.api.actions import build_registry
+from boxmunge.api.ceremonies import Ceremonies
+from boxmunge.api.passkeys import PasskeyStore
+from boxmunge.api.plugin_grants import PluginGrants
+from boxmunge.api.principal import Principal
+from boxmunge.commands.argv import parse_args, usage_error
+from boxmunge.paths import BoxPaths
+from boxmunge.state import StateError
+from boxmunge import ui_config
+
+
+def cmd_ui(args):
+    try:
+        run(args, BoxPaths())
+    except (ValueError, OSError, StateError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def run(args, paths):
+    if not args:
+        usage_error("ui", "Choose setup, enroll, enrollment, passkeys, or auth-host.")
+    principal = Principal.operator("supervisor" if os.geteuid() == 0 else "ssh")
+    if args[0] == "setup":
+        parsed = parse_args("ui", args[1:], options={"--auth-host"})
+        if not parsed.get("--auth-host"):
+            usage_error("ui", "setup needs --auth-host auth.example.com")
+        ui_config.setup(paths, parsed.get("--auth-host"))
+        print("UI keys created. Install the gate, then run ui enroll over SSH.")
+    elif args[:2] == ["auth-host", "set"]:
+        parsed = parse_args("ui", args[2:], max_positional=1)
+        if len(parsed.positional) != 1:
+            usage_error("ui", "auth-host set needs one hostname")
+        ui_config.set_auth_host(paths, parsed.positional[0])
+        print("Auth host changed. Every passkey must be enrolled again with ui enroll.")
+    elif args[:2] == ["passkeys", "list"]:
+        parsed = parse_args("ui", args[2:], flags={"--json"})
+        keys = PasskeyStore(paths).listing(principal)
+        print(json.dumps(keys, indent=2) if parsed.has("--json") else
+              "\n".join(f"{key['credential_id']}  {key['label']}" for key in keys) or "No passkeys. Run ui enroll.")
+    elif args[:2] == ["passkeys", "remove"]:
+        parsed = parse_args("ui", args[2:], max_positional=1)
+        if len(parsed.positional) != 1:
+            usage_error("ui", "passkeys remove needs one credential id from ui passkeys list")
+        PasskeyStore(paths).remove(principal, parsed.positional[0])
+        print("Passkey removed. Its browser sessions and unused approvals are now refused.")
+    elif args[0] in {"enroll", "enrollment"}:
+        config = ui_config.read(paths)
+        service = Ceremonies(paths, config["auth_host"], build_registry(),
+                             authorize_resource=PluginGrants(paths).authorize)
+        if args[0] == "enroll":
+            parsed = parse_args("ui", args[1:], options={"--label"}, flags={"--wait"})
+            result = service.enrollment(principal, parsed.get("--label") or "passkey")
+            print(f"Open https://{config['auth_host']}/enroll/{result['id']}#token={result['token']}")
+            print("This link expires in ten minutes and works once. Keep it private.")
+            if parsed.has("--wait"):
+                deadline = time.monotonic() + 120
+                while time.monotonic() < deadline:
+                    pending = service.pending(result["id"], "enroll")
+                    if pending["status"] == "approved":
+                        print("Passkey enrolled.")
+                        return
+                    time.sleep(1)
+                raise StateError(f"Still waiting. Check ui enrollment {result['id']} after completing the browser step.")
+        else:
+            parsed = parse_args("ui", args[1:], max_positional=1)
+            if len(parsed.positional) != 1:
+                usage_error("ui", "enrollment needs the id printed by ui enroll")
+            record = service.pending(parsed.positional[0], "enroll")
+            print("Passkey enrolled." if record["status"] == "approved" else
+                  "Passkey not enrolled yet. Complete the browser step or run ui enroll again.")
+    else:
+        usage_error("ui", "Choose setup, enroll, enrollment, passkeys list/remove, or auth-host set.")

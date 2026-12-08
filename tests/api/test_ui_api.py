@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+import json
+
+import pytest
+
+from boxmunge.api.ui_api import GateApiApp, UiService
+from boxmunge.api.webauthn import VerificationError, decode
+from tests.api.test_plugin_authorization import RP
+
+pytest_plugins = ["tests.api.test_plugin_authorization"]
+
+
+def test_gate_login_exchange_cookie_host_and_revocation(system):
+    _, auth, device, _, _ = system
+    service = UiService(auth)
+    options = service.call("login.start", {"host": "ui.example.com"})
+    response = device.response(decode(options["publicKey"]["challenge"]), rp=RP, counter=2)
+    result = service.call("login.complete", {"id": options["id"], "host": "ui.example.com", "response": response})
+    session = service.call("session.exchange", {"host": "ui.example.com", "code": result["code"]})["session"]
+    assert service.call("session.check", {"host": "ui.example.com", "session": session})["plugin"] == "dashboard"
+    service.call("session.logout", {"session": session})
+    with pytest.raises(VerificationError):
+        service.call("session.check", {"host": "ui.example.com", "session": session})
+
+
+def test_gate_never_gets_key_material_or_general_actions(system):
+    invoker, auth, _, _, _ = system
+    app = GateApiApp(invoker, UiService(auth))
+    for method, path in (("GET", "/v1/actions"), ("POST", "/v1/actions/project.pause"), ("GET", "/v1/jobs/x")):
+        status, body = app.handle(method, path, b"{}")
+        assert status == 403 and not body["ok"]
+    with pytest.raises(Exception, match="cannot read"):
+        app.event_stream("/v1/events", None)
+
+
+def test_approval_page_text_and_challenge_come_from_apid(system, paths):
+    _, auth, device, _, _ = system
+    from tests.api.test_plugin_authorization import PLUGIN
+    result = auth.ceremonies.request_approval(PLUGIN, "project.pause", {"project": "myapp"})
+    service = UiService(auth)
+    options = service.call("approval.options", {"id": result["approval_id"]})
+    assert "Action: project.pause\nProject: myapp" in options["plan"]
+    assert "public_key" not in json.dumps(options)
+    service.call("approval.complete", {"id": result["approval_id"], "response": device.response(
+        decode(options["publicKey"]["challenge"]), counter=2)})
+    audit = [json.loads(line) for line in paths.audit_log.read_text().splitlines()]
+    assert any(r["action"] == "ui.high_risk_approved" and r["params"]["plan"] == options["plan"] for r in audit)
+
+
+def test_unknown_destination_or_fields_cannot_start_login(system):
+    _, auth, _, _, _ = system
+    service = UiService(auth)
+    with pytest.raises(VerificationError):
+        service.call("login.start", {"host": "evil.example.com"})
+    with pytest.raises(Exception):
+        service.call("login.start", {"host": "ui.example.com", "redirect": "https://evil.example.com"})

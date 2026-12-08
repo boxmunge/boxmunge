@@ -38,6 +38,7 @@ from boxmunge import (
     overlay_stamp, overlay_users, pause, release, release_txn, run_as, staged_release,
     upgrade_state, user_drift,
 )
+from boxmunge import ui_config
 from boxmunge.api import job_writer
 from boxmunge.api.job_events import EventLog
 from boxmunge.api.job_retention import JOB_RETAIN_COUNT, prune
@@ -260,6 +261,8 @@ _ADMISSION_JOB = {"id": "01J00000000000000000000000", "action": "project.backup"
 
 
 READERS = [
+    Reader("UI configuration", lambda p: p.config / "ui.json",
+           {"version": 1, "auth_host": "auth.example.com"}, lambda p: ui_config.read(p, owner=os.getuid())),
     Reader("UI public key", lambda p: p.config / "ui-admission.pub", "p" * 32,
            lambda p: ui_keys.key_bytes(p.config / "ui-admission.pub", owner=os.getuid())),
     Reader("browser sessions", lambda p: p.state / "ui-sessions.json",
