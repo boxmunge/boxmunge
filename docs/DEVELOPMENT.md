@@ -331,6 +331,8 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `secrets.py` | `_parse` | a project's `secrets.env`. Cap: 1 MiB | `projects/<p>/` |
 | `api/jobs.py` | `_read` | a job's record and events; the record under the job's lock, for `JobStore` (the `jobs.*` actions, and root's `jobs-runner` health check, which reads every record in `queue/`) and for `api/job_writer.py` before a claim, finish or recovery (a record mid-move, one file under both names, is read with its two links) | `state/jobs/`, `state/jobs/queue/` |
 | `api/job_retention.py` | `_finished_at` | a finished job's record: its id and `finished_at` | `state/jobs/` |
+| `api/plans.py` | `file_hash` | release/lifecycle/slot, manifest/Compose and supply-chain inputs for admission state tokens | `projects/`, `state/` |
+| `api/admission.py` | `read` | immutable admission evidence bound to a job, before a non-operator worker can run it | `state/jobs/<id>.admission.json` |
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |
 | `commands/logs.py` | `_show_boxmunge_logs` | `boxmunge.log` and its archives | `logs/` |
 | `commands/quarantine_gate.py` | `lift_after_deploy` | `<p>.conf`, the site a lift republishes (capped at the size of a site file) | `caddy/sites/` |

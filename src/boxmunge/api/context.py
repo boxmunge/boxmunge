@@ -46,3 +46,4 @@ class ActionContext:
     result_schemas: ResultSchemas
     emit: Emit | None = None
     after_release: AfterRelease | None = None
+    plan: dict[str, Any] | None = None

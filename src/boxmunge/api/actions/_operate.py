@@ -19,6 +19,9 @@ from contextlib import contextmanager
 from typing import Any
 
 from boxmunge.api.actions._common import PROJECT_PARAM
+from functools import partial
+
+from boxmunge.api.plans import resolve
 from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.principal import Tier
 from boxmunge.api.registry import Action, Handler, ParamCheck
@@ -86,6 +89,7 @@ def operate_job(name: str, summary: str, *, params: dict[str, dict[str, Any]],
         name=name, tier=Tier.OPERATE, summary=summary,
         params=obj({"project": PROJECT, **params}, optional=tuple(params)),
         result=result, handler=handler, locks=("project",), job=True, cli=cli,
+        resolve=partial(resolve, name),
         param_check=_first_problem(checks) if checks else None,
     )
 

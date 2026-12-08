@@ -53,6 +53,7 @@ class Action:
     # already running as deploy.
     supervisor_only: bool = False
     param_check: ParamCheck | None = None
+    resolve: Callable[[dict[str, Any], Any], dict[str, Any]] | None = None
 
     def catalog_entry(self) -> dict[str, Any]:
         """The public description a caller sees in GET /v1/actions."""

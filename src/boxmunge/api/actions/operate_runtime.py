@@ -106,7 +106,8 @@ def _restore(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     trust = TrustOptions(allow_unsigned=params.get("allow_unsigned", False),
                          trust_key=params.get("trust_key"))
     run_core("restore", lambda: restore_locked(
-        params["project"], ctx.paths, params.get("snapshot"),
+        params["project"], ctx.paths,
+        ctx.plan["targets"]["snapshot"] if ctx.plan else params.get("snapshot"),
         safety_snapshot=not params.get("no_safety_snapshot", False), trust=trust))
     return {}
 

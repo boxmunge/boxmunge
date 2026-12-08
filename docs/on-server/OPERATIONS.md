@@ -4629,3 +4629,13 @@ environment only. Do not `pip install` it by hand: that is unpinned.
 
 Note: `boxmunge` on PyPI is the *client* CLI. The server package is
 `boxmunge-server` and is installed from GitHub releases, not PyPI.
+
+### Job admission evidence
+
+New jobs submitted by a non-operator carry immutable admission evidence beside the job record,
+`state/jobs/<id>.admission.json`. It is synced before the job can run. A worker that cannot read or
+match it fails the job without executing its handler. Inspect the failure with `job show <id>`,
+then submit the action again over SSH; do not edit or reconstruct the evidence by hand. Old queued
+agent jobs without evidence fail closed after upgrade and need resubmission. Operator jobs keep
+their existing behavior. Job retention also removes old orphan evidence. On downgrade to 0.12,
+plugin job records keep their readable format but are refused by the old worker.

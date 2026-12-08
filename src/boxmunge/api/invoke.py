@@ -42,6 +42,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from typing import Any
 
+from boxmunge.api.admission import write as write_admission
 from boxmunge.api.audit import AuditError, AuditLog, audit_record, redact
 from boxmunge.api.actions._common import existing_project
 from boxmunge.api.context import ActionContext, HostProbe
@@ -185,8 +186,27 @@ class Invoker:
             record = new_record(job_id, name, params, principal.id, params.get("project"), now)
             step = f"pruning old jobs in {self._paths.jobs_dir}"
             prune(self._paths, now)
+            if principal.kind is not PrincipalKind.OPERATOR:
+                step = "resolving and durably writing admission evidence"
+                if "project" in action.locks:
+                    with project_lock(params["project"], self._paths):
+                        plan = action.resolve(params, self._paths) if action.resolve else {}
+                else:
+                    plan = action.resolve(params, self._paths) if action.resolve else {}
+                write_admission(self._paths, record, plan)
             step = f"writing the queued record {queued}"
             published = publish(self._paths, record)
+        except LockError as exc:
+            error = ActionError(ErrorCode.BUSY,
+                                f"The project lock is held while resolving {name}: {exc}. "
+                                "Nothing was queued; retry the identical call shortly.")
+            self._outcome(principal, name, safe_params, "failed", error.code.value,
+                          error.message, job=job_id)
+            raise error from exc
+        except ActionError as exc:
+            self._outcome(principal, name, safe_params, "failed", exc.code.value,
+                          exc.message, job=job_id)
+            raise
         except OSError as e:
             error = ActionError(ErrorCode.UNAVAILABLE,
                                 f"Job {job_id} for {name} was not queued, so it will not run: "

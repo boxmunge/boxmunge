@@ -397,3 +397,17 @@ curl -s --unix-socket $S -d '{"params": {"project": "shop\n"}}' \
 ```
 
 `curl -d` sends a POST with `Content-Length`, which is all the server needs.
+
+### Admission evidence and rollback
+
+Job records retain their existing format. Newly queued non-operator jobs have an immutable,
+versioned `<id>.admission.json` sidecar in `state/jobs/`, written and synced before publication.
+It binds the job id, action, canonical parameters, principal and plan. The worker refuses missing,
+unreadable or mismatched evidence before running anything, and rechecks admitted state under the
+project lock. An old agent job without evidence must be submitted again. Operator jobs keep their
+existing behavior. Retention removes evidence with its job and eventually removes orphan evidence.
+
+A 0.12 worker reads the unchanged job format and refuses plugin principals even when a sidecar is
+present. Downgrade therefore cannot turn a plugin job into an operator job. Production plugin
+approvals remain unavailable in this build; complete pinned execution plumbing is still required
+for release/image-selecting actions before they can be offered to plugins.

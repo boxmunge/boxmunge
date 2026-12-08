@@ -485,7 +485,7 @@ def test_a_job_whose_principal_cannot_be_rebuilt_fails_without_running(box):
     handler = Handler()
     assert _run(box, handler) == 0
     error = _record(box)["error"]
-    assert "published by plugin:webui" in error["message"]
+    assert "Admission" in error["message"]
     assert "Nothing was run" in error["message"]
     assert handler.calls == []
 
@@ -493,6 +493,8 @@ def test_a_job_whose_principal_cannot_be_rebuilt_fails_without_running(box):
 def test_an_agents_job_runs_as_that_agent(box):
     record = job_writer.new_record(JOB_ID, "project.backup", {"project": "myapp"},
                                    "agent:mcp(claude-code)", "myapp", NOW)
+    from boxmunge.api.admission import write
+    write(box, record, {})
     assert job_writer.publish(box, record)
     handler = Handler()
     assert _run(box, handler) == 0
@@ -508,6 +510,8 @@ def test_an_agent_job_whose_action_became_govern_only_is_forbidden(box):
         handler=handler, locks=("project",), job=True, cli="backup"))
     record = job_writer.new_record(JOB_ID, "project.backup", {"project": "myapp"},
                                    "agent:mcp(claude-code)", "myapp", NOW)
+    from boxmunge.api.admission import write
+    write(box, record, {})
     assert job_writer.publish(box, record)
     assert _run(box, handler, registry=registry) == 0
     error = _record(box)["error"]
@@ -625,3 +629,25 @@ def test_the_worker_refuses_any_queued_supervisor_only_job(box, principal, monke
     assert "never runs from the job queue" in done["error"]["message"]
     assert "sudo boxmunge-server job run supply_chain.skip_cooldown" in done["error"]["message"]
     assert ran == []
+
+
+def test_admitted_state_drift_fails_before_handler_under_project_lock(box):
+    from dataclasses import replace
+    from functools import partial
+    from boxmunge.api import admission, plans
+    handler = Handler()
+    registry = _registry(handler)
+    action = replace(registry.get("project.backup"),
+                     resolve=partial(plans.resolve, "project.backup"))
+    registry = Registry()
+    registry.register(action)
+    params = {"project": "myapp"}
+    plan = action.resolve(params, box)
+    record = job_writer.new_record(JOB_ID, action.name, params,
+                                   "agent:mcp(test)", "myapp", NOW)
+    admission.write(box, record, plan)
+    job_writer.publish(box, record)
+    box.project_paused_state("myapp").write_text('{"paused_at":"2026-12-08T00:00:00Z"}')
+    assert _run(box, handler, registry=registry) == 0
+    assert _record(box)["error"]["code"] == "stale_approval"
+    assert handler.calls == []

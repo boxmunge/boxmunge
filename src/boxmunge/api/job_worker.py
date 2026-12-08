@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from boxmunge.api.admission import read as read_admission
 from boxmunge.api.audit import AuditError, AuditLog, audit_record, redact
 from boxmunge.api.context import ActionContext, HostProbe
 from boxmunge.api.job_capture import (
@@ -46,6 +47,7 @@ from boxmunge.api.job_gate import GateTimeout, job_gate
 from boxmunge.api.job_recovery import advice_text, retry_command
 from boxmunge.api.job_failure import COMPONENT, fail_if_expired
 from boxmunge.api.job_writer import claim, finish, load_for_recovery
+from boxmunge.api.plans import revalidate
 from boxmunge.api.param_tiers import param_tier_refusal
 from boxmunge.api.principal import Principal, Tier, refusal
 from boxmunge.api.registry import Action, Registry
@@ -115,6 +117,7 @@ class _Prepared:
     action: Action
     params: dict[str, Any]
     principal: Principal
+    plan: dict[str, Any] | None = None
     after: list[Callable[[], None]] = field(default_factory=list)
     tail: OutputTail = field(default_factory=OutputTail)
     # Set once the handler is called, and once it has returned or raised:
@@ -220,6 +223,8 @@ class _Worker:
                            f"{', '.join(unknown)}, which the job worker cannot take. Nothing "
                            f"was run. This is a boxmunge bug; please report it.")
         try:
+            if not self._record["principal"].startswith("operator:"):
+                admission = read_admission(self._paths, self._record)
             principal = _principal(self._record["principal"])
         except StateError as e:
             return _failed(ErrorCode.FAILED, f"{e} Nothing was run.")
@@ -230,7 +235,8 @@ class _Worker:
                            f"{principal.id} may no longer make this {self._name} call "
                            f"(boxmunge changed between publish and run): {why} Nothing "
                            f"was run.")
-        return _Prepared(action, params, principal)
+        plan = admission["plan"] if not self._record["principal"].startswith("operator:") else None
+        return _Prepared(action, params, principal, plan=plan)
 
     def _execute(self, job: _Prepared, events: EventLog) -> _Outcome:
         def on_line(line: str) -> None:
@@ -240,7 +246,7 @@ class _Worker:
         ctx = ActionContext(principal=job.principal, paths=self._paths, host=self._host,
                             result_schemas=self._result_schema_of,
                             emit=lambda event: _emit(events, event),
-                            after_release=job.after.append)
+                            after_release=job.after.append, plan=job.plan)
         outcome: _Outcome | None = None
         captured: CaptureResult | None = None
         try:
@@ -289,6 +295,12 @@ class _Worker:
                                f"{project}'s lock could not be taken: {type(e).__name__}: "
                                f"{e}. Nothing was run. Run the same call again: "
                                f"{self._retry_command()}")
+            if job.plan is not None and job.action.resolve is not None:
+                try:
+                    revalidate(job.action.name, job.params, self._paths, job.plan,
+                               resolver=job.action.resolve)
+                except ActionError as exc:
+                    return _failed(exc.code, exc.message)
             job.started = True
             job.returned = self._handle(job, ctx)
             return job.returned
