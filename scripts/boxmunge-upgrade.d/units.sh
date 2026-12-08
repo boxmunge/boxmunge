@@ -35,7 +35,7 @@ slot_units() { echo "$BOXMUNGE_ROOT/env-$1/boxmunge-systemd"; }
 
 # The unit kinds a release ships: services, the timers that start most of
 # them, and the path unit that starts the job runner.
-UNIT_GLOBS=('boxmunge-*.service' 'boxmunge-*.timer' 'boxmunge-*.path')
+UNIT_GLOBS=('boxmunge-*.service' 'boxmunge-*.timer' 'boxmunge-*.path' 'boxmunge-*.socket')
 
 # units_in <dir>: the boxmunge unit files in <dir>, one per line.
 units_in() {
@@ -130,6 +130,18 @@ heal_slot_units() {
     restore_slot_units "$ACTIVE_SLOT" || true   # a refusal is logged; the check goes on
 }
 
+# Numeric socket instances have no files of their own. Retire them before
+# removing a template, otherwise they could keep serving the newer code.
+retire_apid_instances() {
+    local kind="$1" units candidate rest
+    units="$(systemctl list-units --all --plain --no-legend "boxmunge-apid@*.${kind}")" || return 1
+    while read -r candidate rest; do
+        [[ "$candidate" =~ ^boxmunge-apid@[0-9]+\.(socket|service)$ ]] || continue
+        if [[ "$kind" == socket ]]; then systemctl disable --now "$candidate" || return 1
+        else systemctl stop "$candidate" || return 1; fi
+    done <<< "$units"
+}
+
 # restore_slot_units <slot>: best effort, since a units failure must not undo
 # the rollback; each failure is logged loudly. The installer fingerprint
 # named the newer release's units, so it is dropped: the next upgrade runs
@@ -160,11 +172,17 @@ restore_slot_units() {
     for unit in "${removed[@]+"${removed[@]}"}"; do
         name="${unit##*/}"
         [[ "$name" != *.service ]] || continue
+        if [[ "$name" == boxmunge-apid@.socket ]]; then
+            retire_apid_instances socket || { ok=0; log "ERROR: could not retire plugin socket instances"; }
+        fi
         systemctl disable --now "$name" || { ok=0; log "ERROR: could not disable $name"; }
     done
     for unit in "${removed[@]+"${removed[@]}"}"; do
         name="${unit##*/}"
         [[ "$name" == *.service ]] || continue
+        if [[ "$name" == boxmunge-apid@.service ]]; then
+            retire_apid_instances service || { ok=0; log "ERROR: could not retire plugin API instances"; }
+        fi
         systemctl stop "$name" || { ok=0; log "ERROR: could not stop $name"; }
     done
     for unit in "${removed[@]+"${removed[@]}"}"; do
@@ -175,7 +193,7 @@ restore_slot_units() {
     # watch it loaded, so each whose file changes is restarted.
     while IFS= read -r unit; do
         name="${unit##*/}"
-        [[ "$name" != *.service ]] || continue
+        [[ "$name" != *.service && "$name" != *.socket ]] || continue
         enabled+=("$name")
         cmp -s "$unit" "$SYSTEMD_UNIT_DIR/$name" || changed+=("$name")
     done < <(units_in "$src")

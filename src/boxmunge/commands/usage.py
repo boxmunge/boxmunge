@@ -8,21 +8,12 @@ anything else. A test keeps the keys in step with `cli.COMMANDS`.
 """
 
 from boxmunge.commands.usage_hold import HOLD_USAGE
+from boxmunge.commands.usage_plugins import PLUGIN_USAGE
 from boxmunge.commands.usage_retention import RETENTION_APPLY_USAGE
 from boxmunge.commands.usage_supply_chain import SUPPLY_CHAIN_USAGE
 
 USAGE: dict[str, str] = {
-    "ui": """Usage: boxmunge ui enroll [--label NAME] [--wait]
-       boxmunge ui enrollment ID
-       boxmunge ui passkeys list [--json]
-       boxmunge ui passkeys remove ID
-       sudo boxmunge-server ui setup --auth-host auth.example.com
-       sudo boxmunge-server ui auth-host set auth.example.com
-
-Enroll and recover passkeys over SSH. Links expire after ten minutes.
---wait checks for completion for two minutes. Removing a key revokes its sessions
-and unused approvals. Changing the host requires removing all passkeys first;
-enroll them again afterwards. Setup creates keys once and never replaces them.""",
+    **PLUGIN_USAGE,
     "help": """\
 Usage: boxmunge help [command]
 

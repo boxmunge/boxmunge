@@ -130,6 +130,8 @@ def validate_manifest(
     if not isinstance(manifest, dict):
         errors.append("manifest.yml must be a YAML mapping at the top level")
         return errors, warnings
+    from boxmunge.plugin_manifest import problems as plugin_problems
+    errors.extend(plugin_problems(manifest))
     if USER_ENTRIES in manifest:
         errors.append(f"'{USER_ENTRIES}' is boxmunge's own name for the user-only service "
                       f"entries; write those under services:")

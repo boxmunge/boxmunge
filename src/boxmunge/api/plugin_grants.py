@@ -22,6 +22,8 @@ class PluginGrant:
     projects: tuple[str, ...] | str
     host: str
     uid: int
+    release: dict | None = None
+    phase: str = "active"
 
     @property
     def principal(self) -> Principal:
@@ -53,7 +55,8 @@ class PluginGrants:
             result = {}
             for name, entry in doc["plugins"].items():
                 Principal.plugin(name, Tier.OBSERVE)
-                if not isinstance(entry, dict) or set(entry) != {"revision", "grant", "projects", "host", "uid"}:
+                if (not isinstance(entry, dict) or not {"revision", "grant", "projects", "host", "uid"} <= set(entry)
+                        or set(entry) - {"revision", "grant", "projects", "host", "uid", "release", "phase"}):
                     raise ValueError("invalid plugin registration")
                 tier = Tier(entry["grant"])
                 if tier not in (Tier.OBSERVE, Tier.OPERATE):
@@ -70,7 +73,12 @@ class PluginGrants:
                         or len(entry["revision"]) > 64 or not isinstance(entry["host"], str)
                         or type(entry["uid"]) is not int or not 62000 <= entry["uid"] < 62128):
                     raise ValueError("invalid registration revision, host or uid")
-                result[name] = PluginGrant(name, entry["revision"], tier, projects, entry["host"], entry["uid"])
+                release, phase = entry.get("release"), entry.get("phase", "active")
+                if phase not in ("installing", "active", "failed", "removing") or (release is not None and not isinstance(release, dict)):
+                    raise ValueError("invalid plugin release or install phase")
+                result[name] = PluginGrant(name, entry["revision"], tier, projects, entry["host"], entry["uid"], release, phase)
+            if len({g.uid for g in result.values()}) != len(result) or len({g.host for g in result.values()}) != len(result):
+                raise ValueError("plugin UIDs and UI hosts must be unique")
             return result
         except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
             raise StateError(f"Cannot read plugin registrations {self.path}: {exc}. "
@@ -80,6 +88,8 @@ class PluginGrants:
         grant = self.read().get(name)
         if grant is None:
             raise ActionError(ErrorCode.FORBIDDEN, "Plugin is not installed. The operator must run plugin install.")
+        if grant.phase != "active":
+            raise ActionError(ErrorCode.FORBIDDEN, "Plugin installation is not active. Inspect plugin list over SSH and retry its install or removal.")
         return grant
 
     def authorize(self, principal: Principal, params: dict) -> PluginGrant:

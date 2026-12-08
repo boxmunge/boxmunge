@@ -266,6 +266,9 @@ def _imports_of_the_api(path: Path) -> list[str]:
 
 # Modules outside boxmunge.api that route through it, each added deliberately.
 API_FRONTENDS = frozenset({
+    "plugin_host.py",  # gate key copies for host provisioning; plugins receive no key files
+    "plugin_store.py",  # root-owned registrations shared with admission/worker readers
+    "plugin_lifecycle.py",  # operator-only lifecycle and grant changes are audited
     "ui_config.py",  # operator-owned UI setup and audited key provisioning
     "commands/ui_cmd.py",  # SSH-only passkey enrollment and recovery
     "commands/autofix_nightly.py",  # normal nightly batch of approved dashboard plans

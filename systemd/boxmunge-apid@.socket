@@ -1,0 +1,13 @@
+[Unit]
+Description=boxmunge plugin API socket for host UID %i
+
+[Socket]
+ListenStream=/run/boxmunge/plugins/%i/api.sock
+SocketUser=%i
+SocketGroup=%i
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

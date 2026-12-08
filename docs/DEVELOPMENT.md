@@ -336,6 +336,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/passkeys.py` | `_read` | apid credential store, under its stable lock; gate has no access | `state/passkeys.json` |
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
 | `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
+| `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
 | `api/ui_digest.py` | `read` | durable approved action plans for the normal nightly digest | `state/ui-digest.json` |
 | `api/sessions.py` | `_read` | browser sessions, single-use login codes and proof replay records | `state/ui-sessions.json` |
 | `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |

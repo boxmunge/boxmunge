@@ -78,6 +78,7 @@ Project operations:
   job show <id>           One job's record (--events, --json)
   jobs                    Recent jobs (--running, --project P, --json)
   ui                      Enroll, list and remove passkeys; configure the gate
+  plugin                  List plugins; install and manage them as supervisor
   console                 Open the boxmunge TUI
 
 Container security & CVE policy:

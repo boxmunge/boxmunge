@@ -507,6 +507,15 @@ if [[ -d "${SCRIPT_DIR}/canary" ]]; then
     chown -R root:root "${BOXMUNGE_ROOT}/canary"
 fi
 
+# The gate is inert until plugin installation provisions keys and enables its units.
+# Copy source files only; runtime secrets retain their remapped gate ownership.
+if [[ -d "${SCRIPT_DIR}/gate" ]]; then
+    install -d -o root -g root -m 755 "${BOXMUNGE_ROOT}/gate" "${BOXMUNGE_ROOT}/gate/static"
+    install -o root -g root -m 644 "${SCRIPT_DIR}/gate/"*.py "${SCRIPT_DIR}/gate/Dockerfile" \
+        "${SCRIPT_DIR}/gate/Dockerfile.dockerignore" "${SCRIPT_DIR}/gate/compose.yml" "${BOXMUNGE_ROOT}/gate/"
+    install -o root -g root -m 644 "${SCRIPT_DIR}/gate/static/"* "${BOXMUNGE_ROOT}/gate/static/"
+fi
+
 # ---------------------------------------------------------------------------
 # The action audit log, sealed append-only by this release's own code (under
 # the upgrade shim, its standby slot): see bootstrap/audit-seal.sh.

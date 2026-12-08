@@ -46,7 +46,7 @@ record_units() {
     local unit stage previous record="$2"
     mkdir -p "$(dirname "${record}")"
     stage="$(mktemp -d "$(dirname "${record}")/.boxmunge-systemd.XXXXXX")"
-    for unit in "$1"/boxmunge-*.service "$1"/boxmunge-*.timer "$1"/boxmunge-*.path; do
+    for unit in "$1"/boxmunge-*.service "$1"/boxmunge-*.timer "$1"/boxmunge-*.path "$1"/boxmunge-*.socket; do
         if [[ -f "${unit}" ]] && ! cp "${unit}" "${stage}/"; then
             rm -rf "${stage}"
             echo "ERROR: could not copy ${unit} into ${record}; the record is left as it was" >&2
@@ -122,7 +122,7 @@ changed=()
 for watcher in "${SRC}/"*.timer "${SRC}/"*.path; do
     cmp -s "${watcher}" "${DEST}/${watcher##*/}" || changed+=("${watcher##*/}")
 done
-cp "${SRC}/"*.service "${SRC}/"*.timer "${SRC}/"*.path "${DEST}/"
+cp "${SRC}/"*.service "${SRC}/"*.timer "${SRC}/"*.path "${SRC}/"*.socket "${DEST}/"
 systemctl daemon-reload
 if [[ "${FROM_UPGRADE_SHIM:-0}" == 1 ]]; then
     systemctl enable "${STARTED_UNITS[@]}"   # upgrade --apply restarts them

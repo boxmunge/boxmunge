@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Operator plugin commands. No web route reaches this lifecycle."""
+import json
+import os
+import sys
+
+from boxmunge.commands.argv import parse_args, usage_error
+from boxmunge.fileutil import exclusive_lock
+from boxmunge.paths import BoxPaths
+from boxmunge.plugin_backend import DockerPluginBackend
+from boxmunge.plugin_lifecycle import PluginManager
+from boxmunge.plugin_store import PluginStore
+from boxmunge.state import StateError
+from boxmunge.supply_chain.verify import Identity, VerifyError
+
+
+def cmd_plugin(args):
+    try:
+        run(args, BoxPaths())
+    except (ValueError, OSError, StateError, VerifyError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def run(args, paths):
+    if not args:
+        usage_error("plugin", "Choose install, list, grants, remove or heal.")
+    sub = args[0]
+    if sub == "list":
+        parsed = parse_args("plugin", args[1:], flags={"--json"})
+        records = PluginStore(paths).entries()
+        print(json.dumps(records, indent=2) if parsed.has("--json") else
+              "\n".join(f"{name}  {entry['phase']}  {entry['grant']}  {entry['host']}" for name, entry in records.items())
+              or "No plugins installed.")
+        return
+    if sub not in {"install", "grants", "remove", "heal"}:
+        usage_error("plugin", "Choose install, list, grants, remove or heal.")
+    if os.geteuid() != 0:
+        raise PermissionError("Plugin changes need the supervisor account. Run sudo boxmunge-server plugin " + sub)
+    # Same root-only lock as the upgrade shim: no unit/network change can
+    # race a slot swap or a user-namespace migration.
+    with exclusive_lock(paths.upgrade_lock):
+        if sub == "install":
+            parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
+                options={"--version", "--host", "--publisher-issuer", "--publisher-subject", "--publisher-repository"},
+                flags={"--confirm-all-projects"})
+            source, version = parsed.positional[0], parsed.get("--version")
+            issuer, subject = parsed.get("--publisher-issuer"), parsed.get("--publisher-subject")
+            if not version or not issuer or not subject:
+                usage_error("plugin", "Install needs --version, --publisher-issuer and --publisher-subject. These explicitly pin the publisher you reviewed.")
+            identity = Identity(issuer, subject, source, parsed.get("--publisher-repository"))
+            manager = PluginManager(paths, DockerPluginBackend(paths))
+            record = manager.install(source, version, identity, host=parsed.get("--host"),
+                                     confirm_all=parsed.has("--confirm-all-projects"))
+            print(f"Plugin {record['name']} installed at https://{record['host']}. Sign in with your passkey.")
+        elif sub == "grants":
+            parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
+                                options={"--grant", "--projects"}, flags={"--confirm-all-projects"})
+            if not parsed.get("--grant") or not parsed.get("--projects"):
+                usage_error("plugin", "grants needs NAME --grant observe|operate --projects myapp,other (or all)")
+            projects = parsed.get("--projects")
+            manager = PluginManager(paths, DockerPluginBackend(paths))
+            manager.grants(parsed.positional[0], parsed.get("--grant"), "all" if projects == "all" else projects.split(","),
+                           confirm_all=parsed.has("--confirm-all-projects"))
+            print("Plugin grant updated. Queued jobs and sessions still obey the current project scope.")
+        elif sub == "remove":
+            parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1)
+            manager = PluginManager(paths, DockerPluginBackend(paths))
+            manager.remove(parsed.positional[0])
+            print("Plugin removed. Its grant, route, socket and running container are gone. Files remain for inspection.")
+        elif sub == "heal":
+            parse_args("plugin", args[1:])
+            manager = PluginManager(paths, DockerPluginBackend(paths))
+            manager.heal()
+            print("Plugin units, mapped identities and private ingress are restored.")
+        else:
+            usage_error("plugin", "Choose install, list, grants, remove or heal.")

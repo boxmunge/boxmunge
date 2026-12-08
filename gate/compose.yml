@@ -1,5 +1,6 @@
 services:
   gate:
+    container_name: boxmunge-gate
     build:
       context: ..
       dockerfile: gate/Dockerfile
@@ -18,4 +19,5 @@ services:
     restart: unless-stopped
 networks:
   gate-ingress:
+    name: boxmunge-gate-ingress
     internal: true

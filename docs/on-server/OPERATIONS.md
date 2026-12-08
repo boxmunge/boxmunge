@@ -4651,3 +4651,23 @@ it prints and register a passkey. The link works once and expires after ten minu
 To change the passkey host, remove every key first, run
 `sudo boxmunge-server ui auth-host set auth.example.com`, and enroll again.
 The new host needs valid DNS and HTTPS before browser enrollment can work.
+
+## Plugin installation
+
+`plugin list --json` shows each plugin's grant, projects and install state. Changes need the
+supervisor account. First run `ui setup` as described above and enroll a passkey.
+Use `sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z` with
+`--publisher-issuer URL --publisher-subject '^EXPECTED$'`. These flags pin the publisher
+you reviewed. GitHub publishers also need `--publisher-repository owner/repository`.
+The signed image must contain `/boxmunge/manifest.yml`. Installation reads it without running
+the image. The image then runs by digest, with only its API socket directory mounted.
+The UI and auth hosts must have DNS records pointing to this box. `--host` sets the UI host.
+A declaration for all projects needs `--confirm-all-projects`.
+
+`sudo boxmunge-server plugin grants NAME --grant observe|operate --projects myapp,other`
+changes scope and revokes earlier queued authority. Use `all --confirm-all-projects` only after
+reviewing that wider access. Plugins can never receive govern or platform authority.
+`sudo boxmunge-server plugin remove NAME` revokes access before removing routes, sockets and
+containers. It keeps files for inspection. A failed install stays unadmitted and visible in
+`plugin list`. Retry that install or removal. `sudo boxmunge-server plugin heal` rebuilds host
+wiring from the root-owned registrations after an interrupted install or platform upgrade.

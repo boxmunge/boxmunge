@@ -174,6 +174,7 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--make-fixture", type=Path, metavar="DIR",
                       help="write a realistic fixture box into DIR (new or empty)")
     mode.add_argument("--gate", action="store_true", help="serve the platform gate on its systemd socket")
+    mode.add_argument("--installed-uid", type=int, metavar="HOST_UID", help="serve the plugin whose registered mapped UID matches this systemd instance")
     mode.add_argument("--installed-plugin", metavar="NAME", help="serve a root-registered plugin on its systemd socket")
     parser.add_argument("--root", type=Path, metavar="DIR", help="fixture box to serve")
     parser.add_argument("--socket", type=Path, metavar="PATH", help="unix socket to listen on")
@@ -201,13 +202,22 @@ def main(argv: list[str] | None = None) -> None:
                   f"Serve it with: boxmunge-apid --dev --root {args.make_fixture} "
                   f"--socket ./api.sock")
             return
-        if args.gate or args.installed_plugin:
+        if args.gate or args.installed_plugin or args.installed_uid is not None:
             from boxmunge.api.ui_runtime import build
             if args.socket is not None or args.root is not None:
                 parser.error("Installed mode uses the host root and systemd socket, not --root or --socket")
             if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
                 parser.error("Installed mode needs exactly one socket passed by systemd")
             paths = BoxPaths()
+            if args.installed_uid is not None:
+                from boxmunge.api.plugin_grants import PluginGrants
+                from boxmunge.userns.offset import remap_offset
+                offset = remap_offset(paths)
+                names = [g.name for g in PluginGrants(paths).read().values()
+                         if offset + g.uid == args.installed_uid and g.phase == "active"]
+                if len(names) != 1:
+                    parser.error("Socket UID has no active plugin registration; inspect plugin list over SSH")
+                args.installed_plugin = names[0]
             app = build(paths, plugin=args.installed_plugin)
             _serve(app, paths.root, Path("systemd"), args.installed_plugin, activated_fd=3)
             return

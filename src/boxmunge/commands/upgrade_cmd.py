@@ -15,6 +15,8 @@ Dispatch modes:
 import subprocess
 import sys
 
+from boxmunge.state import StateError
+
 from boxmunge.backup_adopt import adopt_at_upgrade
 from boxmunge.commands.health_cmd import run_health
 from boxmunge.commands.self_test_cmd import run_self_test
@@ -195,7 +197,9 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     print(f"[{step}/{total}] Starting the boxmunge timers...")
     try:
         started, disabled = SystemdTimers().restart_enabled()
-    except (ControlError, subprocess.TimeoutExpired) as e:
+        from boxmunge.plugin_store import heal_installed
+        heal_installed(paths)
+    except (ControlError, subprocess.TimeoutExpired, OSError, ValueError, StateError) as e:
         return _gate_failed(paths, UpgradeGateError(f"starting the boxmunge timers failed: {e}"))
     print(f"  Started: {', '.join(started) or 'none'}")
     if disabled:

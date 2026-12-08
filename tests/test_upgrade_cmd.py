@@ -25,6 +25,8 @@ def paths_stub(tmp_path, monkeypatch):
     from boxmunge.paths import BoxPaths
     monkeypatch.setattr(BoxPaths, "__init__", lambda self: None)
     paths = BoxPaths()
+    paths.config = tmp_path / "config"
+    paths.config.mkdir()
     paths.projects = tmp_path / "projects"
     paths.projects.mkdir(parents=True)
     paths.logs = tmp_path / "logs"
