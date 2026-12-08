@@ -94,7 +94,7 @@ def test_job_route(served, fixture_paths) -> None:
      "invalid_params"),
     ("GET", "/v1/events/missing", None, 404, "not_found"),
     ("GET", "/v1/jobs/01JAAAAAAAAAAAAAAAAAAAAAA1/events", None, 404, "not_found"),
-    ("POST", "/v1/approvals", {"action": "project.rollback"}, 404, "not_found"),
+    ("POST", "/v1/approvals", {"action": "project.rollback"}, 503, "unavailable"),
     ("DELETE", "/v1/actions/status.get", None, 404, "not_found"),
 ])
 def test_errors_are_json_envelopes(served, method, path, body, status, code) -> None:

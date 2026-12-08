@@ -5,21 +5,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 
-from boxmunge.api.admission import canonical, parse
+from boxmunge.api.admission import parse
+from boxmunge.api.plan_text import describe as plan_text
 from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp, ok_body
 from boxmunge.api.webauthn import VerificationError
-
-
-def plan_text(action: str, params: dict, plan: dict) -> str:
-    """Only apid writes the words used by the approval page and digest."""
-    lines = [f"Action: {action}", f"Project: {params.get('project', 'box')}"]
-    lines += [f"{key}: {canonical(value)}" for key, value in sorted(params.items()) if key != "project"]
-    lines += [f"Approved targets: {canonical(plan.get('targets', {}))}",
-              "If the project changes, this action will stop without running."]
-    return "\n".join(lines)
 
 
 class UiService:
@@ -41,9 +33,14 @@ class UiService:
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
             "enroll.complete": {"id", "token", "response"}, "approval.options": {"id"},
             "approval.complete": {"id", "response"},
+            "login.failure": {"count"},
         }
         if name not in fields or not isinstance(params, dict) or set(params) != fields[name]:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Unknown gate request or fields. Use the gate's current static pages.")
+        if any(not isinstance(value, dict) if key == "response" else
+               type(value) is not int if key == "count" else
+               not isinstance(value, str) or len(value) > 2048 for key, value in params.items()):
+            raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid gate request values. Reload this page and start again.")
         if "host" in params:
             self.host_plugin(params["host"])
         metadata = {"operation": name, "id": params.get("id"), "host": params.get("host")}
@@ -60,6 +57,14 @@ class UiService:
 
     def _call(self, name, p):
         c = self.ceremonies
+        if name == "login.failure":
+            if p["count"] != 5:
+                raise VerificationError("Invalid login failure threshold.")
+            from boxmunge.notify import notify
+            notify(self.auth.paths, "boxmunge: repeated UI login failures",
+                   "Five passkey attempts failed in five minutes. Inspect the gate access log over SSH.",
+                   component="ui", priority=1)
+            return {}
         if name == "login.start":
             return c.login(p["host"])
         if name == "login.complete":
@@ -87,6 +92,7 @@ class UiService:
             pending = c.pending(p["id"], "approve")
             payload = pending["payload"]
             return {"id": pending["id"], "plan": plan_text(payload["action"], payload["params"], payload["plan"]),
+                "return_origin": "https://" + self.auth.grants.get(payload["principal"].partition(":")[2]).host,
                 "publicKey": {"challenge": pending["challenge"], "rpId": c.rp_id,
                     "userVerification": "required", "timeout": 120000,
                     "allowCredentials": [{"type": "public-key", "id": key["credential_id"]}

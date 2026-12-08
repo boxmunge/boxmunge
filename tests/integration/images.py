@@ -25,6 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 IMAGES = frozenset({
+    "python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
     "alpine:3.19.0",
     "alpine:3.20",
     "busybox:1.36",
@@ -51,6 +52,7 @@ IMAGES = frozenset({
 # Strings shaped like an image reference that are not one to pull: images
 # the tests build or tag themselves, compose and Docker syntax, user:group.
 NOT_IMAGES = frozenset({
+    "boxmunge.invalid/gate:qualification-",  # unique locally built gate image
     "boxmunge-remap:boxmunge-remap",   # user:group
     "boxmunge.invalid/projb/web:latest",  # built by the test
     "container:projb-db-1",            # network_mode

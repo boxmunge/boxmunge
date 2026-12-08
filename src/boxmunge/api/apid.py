@@ -45,14 +45,20 @@ def build_dev_app(root: Path, plugin: str) -> ApiApp:
 
 def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bool = False) -> None:
     app = build_dev_app(root, plugin)
+    _serve(app, root, socket_path, plugin, exit_on_stdin_eof=exit_on_stdin_eof)
+
+
+def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated_fd=None):
     if exit_on_stdin_eof:
         os.fstat(_STDIN_FD)  # a closed stdin must fail now, not leave the server unwatched
-    prepare_socket_path(socket_path)
+    if activated_fd is None:
+        prepare_socket_path(socket_path)
     # Stop requests are held back until the handler is installed and we are inside
     # the try below, so a stop at any point after the bind unwinds through the
     # socket cleanup.
     held = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
-    server = UnixHTTPServer(socket_path, app, socket_mode=DEV_SOCKET_MODE, access_log=True)
+    server = UnixHTTPServer(socket_path, app, socket_mode=DEV_SOCKET_MODE, access_log=True,
+                            activated_fd=activated_fd)
     stop = _ShutdownRequest(server)
     stop.start_stopper()
     for sig in _STOP_SIGNALS:
@@ -64,13 +70,17 @@ def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bo
             if exit_on_stdin_eof:
                 threading.Thread(target=_stop_at_stdin_eof, args=(stop, watcher_failure),
                                  daemon=True).start()
-            print(f"boxmunge-apid DEV MODE: serving the fixture box {root} on {socket_path} "
-                  f"as plugin:{plugin}, observe actions only. Not a real box. Ctrl-C stops.",
-                  file=sys.stderr)
+            if activated_fd is None:
+                print(f"boxmunge-apid DEV MODE: serving the fixture box {root} on {socket_path} "
+                      f"as plugin:{plugin}, observe actions only. Not a real box. Ctrl-C stops.",
+                      file=sys.stderr)
+            else:
+                print(f"boxmunge-apid: serving {app._mode} on its systemd socket.", file=sys.stderr)
             server.serve_forever()
         finally:
             server.server_close()
-            socket_path.unlink(missing_ok=True)
+            if activated_fd is None:
+                socket_path.unlink(missing_ok=True)
         unwatched = (f"cannot watch stdin for --exit-on-stdin-eof: {watcher_failure[0]}"
                      if watcher_failure else None)
         try:
@@ -163,6 +173,8 @@ def _parser() -> argparse.ArgumentParser:
                       help="serve a fixture box made by --make-fixture")
     mode.add_argument("--make-fixture", type=Path, metavar="DIR",
                       help="write a realistic fixture box into DIR (new or empty)")
+    mode.add_argument("--gate", action="store_true", help="serve the platform gate on its systemd socket")
+    mode.add_argument("--installed-plugin", metavar="NAME", help="serve a root-registered plugin on its systemd socket")
     parser.add_argument("--root", type=Path, metavar="DIR", help="fixture box to serve")
     parser.add_argument("--socket", type=Path, metavar="PATH", help="unix socket to listen on")
     parser.add_argument("--exit-on-stdin-eof", action="store_true",
@@ -188,6 +200,16 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Fixture box written to {args.make_fixture}.\n"
                   f"Serve it with: boxmunge-apid --dev --root {args.make_fixture} "
                   f"--socket ./api.sock")
+            return
+        if args.gate or args.installed_plugin:
+            from boxmunge.api.ui_runtime import build
+            if args.socket is not None or args.root is not None:
+                parser.error("Installed mode uses the host root and systemd socket, not --root or --socket")
+            if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
+                parser.error("Installed mode needs exactly one socket passed by systemd")
+            paths = BoxPaths()
+            app = build(paths, plugin=args.installed_plugin)
+            _serve(app, paths.root, Path("systemd"), args.installed_plugin, activated_fd=3)
             return
         run_dev(args.root, args.socket, args.plugin,
                     exit_on_stdin_eof=args.exit_on_stdin_eof)

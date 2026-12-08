@@ -36,7 +36,7 @@ def system(paths, monkeypatch):
     paths.project_dir("myapp").mkdir(parents=True)
     paths.jobs_queue.mkdir(parents=True)
     doc = {"version": 1, "plugins": {"dashboard": {"revision": "r1", "grant": "operate",
-        "projects": ["myapp"], "host": "ui.example.com", "uid": 200000}}}
+        "projects": ["myapp"], "host": "ui.example.com", "uid": 62000}}}
     path = paths.config / "plugins.yml"
     path.write_text(yaml.safe_dump(doc))
     path.chmod(0o600)

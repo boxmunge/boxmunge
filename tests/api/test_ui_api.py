@@ -7,7 +7,9 @@ from boxmunge.api.ui_api import GateApiApp, UiService
 from boxmunge.api.webauthn import VerificationError, decode
 from tests.api.test_plugin_authorization import RP
 
-pytest_plugins = ["tests.api.test_plugin_authorization"]
+from tests.api import test_plugin_authorization as shared
+
+system = shared.system
 
 
 def test_gate_login_exchange_cookie_host_and_revocation(system):

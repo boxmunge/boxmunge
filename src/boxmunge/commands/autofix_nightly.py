@@ -175,6 +175,8 @@ def nightly_digest(paths: BoxPaths, results: Sequence[dict[str, Any]], done: Col
     attempts += autofix_the_rest(paths, done, only=only, until=until)
     attempts += urgent_unpatched(paths, only=only)
     send_nightly_results(paths, attempts)
+    from boxmunge.api.ui_digest import send_nightly
+    send_nightly(paths)
     return attempts
 
 

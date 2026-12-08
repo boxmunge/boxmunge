@@ -39,7 +39,7 @@ from boxmunge import (
     upgrade_state, user_drift,
 )
 from boxmunge import ui_config
-from boxmunge.api import job_writer
+from boxmunge.api import job_writer, ui_digest
 from boxmunge.api.job_events import EventLog
 from boxmunge.api.job_retention import JOB_RETAIN_COUNT, prune
 from boxmunge.api.jobs import JobStore
@@ -261,6 +261,8 @@ _ADMISSION_JOB = {"id": "01J00000000000000000000000", "action": "project.backup"
 
 
 READERS = [
+    Reader("UI approval digest", lambda p: p.state / "ui-digest.json",
+           {"version": 1, "approvals": {}}, lambda p: ui_digest.read(p)),
     Reader("UI configuration", lambda p: p.config / "ui.json",
            {"version": 1, "auth_host": "auth.example.com"}, lambda p: ui_config.read(p, owner=os.getuid())),
     Reader("UI public key", lambda p: p.config / "ui-admission.pub", "p" * 32,

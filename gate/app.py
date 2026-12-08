@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Static passkey pages and a narrow apid relay. No plugin assets are served."""
+from __future__ import annotations
+
+import hmac
+import json
+import secrets
+import socket
+import threading
+import time
+from socketserver import TCPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, Limits, check_csrf,
+                           cookie, proof, read_cookie)
+
+ASSETS = Path(__file__).parent / "static"
+
+
+class Gate:
+    def __init__(self, config, apid, proof_key, proxy_token):
+        self.auth_host, self.hosts = config["auth_host"], config["hosts"]
+        self.apid, self.proof_key, self.proxy_token = apid, proof_key, proxy_token
+        self.limits = Limits()
+
+    def handle(self, method, target, headers, body):
+        host = headers.get("Host", "")
+        if (not hmac.compare_digest(headers.get("X-Gate-Proxy", ""), self.proxy_token)
+                or host not in (self.auth_host, *self.hosts)):
+            return 403, {}, b"Gate proxy or host is not trusted. Inspect the Caddy gate configuration."
+        path, query = urlsplit(target).path, parse_qs(urlsplit(target).query, max_num_fields=8)
+        if method == "GET" and path == "/forward-auth":
+            session = read_cookie(headers, SESSION_COOKIE)
+            try:
+                result = self.apid("session.check", {"host": host, "session": session})
+                if result["plugin"] != self.hosts.get(host):
+                    raise ValueError("Plugin host changed. Sign in again.")
+            except OSError:
+                return 503, {}, b"The gate cannot reach apid. Inspect systemctl status boxmunge-apid-gate.service over SSH."
+            except ValueError:
+                return 303, {"Location": f"https://{self.auth_host}/login?" + urlencode({"host": host})}, b""
+            return 200, {"X-Boxmunge-Session-Proof": proof(self.proof_key, session, result["plugin"])}, b""
+        if method == "GET" and path == "/__boxmunge/session" and host in self.hosts:
+            values = query.get("code", [])
+            if len(values) != 1 or len(values[0]) > 128:
+                raise ValueError("Login code is missing. Sign in again.")
+            result = self.apid("session.exchange", {"host": host, "code": values[0]})
+            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": cookie(SESSION_COOKIE, result["session"])}, (ASSETS / "session.html").read_bytes()
+        if method == "GET" and path == "/__boxmunge/session.js" and host in self.hosts:
+            return 200, {"Content-Type": "text/javascript"}, (ASSETS / "session.js").read_bytes()
+        if method == "POST" and path == "/__boxmunge/logout" and host in self.hosts:
+            check_csrf(headers, host)
+            self.apid("session.logout", {"session": read_cookie(headers, SESSION_COOKIE)})
+            return 200, {"Set-Cookie": cookie(SESSION_COOKIE, "", clear=True)}, b"{}"
+        if method == "GET" and path == "/__boxmunge/csrf" and host in self.hosts:
+            self.apid("session.check", {"host": host, "session": read_cookie(headers, SESSION_COOKIE)})
+            token = secrets.token_urlsafe(32)
+            return 200, {"Set-Cookie": cookie(CSRF_COOKIE, token)}, json.dumps({"csrf": token}).encode()
+        if host != self.auth_host:
+            return 404, {}, b"No gate page here. Open the login page."
+        if method == "GET" and path in ("/gate.js", "/gate.css"):
+            name, mime = ("gate.js", "text/javascript") if path.endswith(".js") else ("gate.css", "text/css")
+            return 200, {"Content-Type": mime}, (ASSETS / name).read_bytes()
+        if method == "GET" and (path == "/login" or path.startswith(("/enroll/", "/approve/"))):
+            token = secrets.token_urlsafe(32)
+            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": cookie(CSRF_COOKIE, token)}, (ASSETS / "index.html").read_bytes()
+        if method == "GET" and path == "/api/context":
+            return 200, {}, json.dumps({"csrf": read_cookie(headers, CSRF_COOKIE), "hosts": list(self.hosts)}).encode()
+        if method == "POST" and path.startswith("/api/"):
+            check_csrf(headers, host)
+            ip = headers.get("X-Real-IP", "unknown")
+            self.limits.attempt(ip)
+            operation = path.removeprefix("/api/")
+            if operation not in {"login.start", "login.complete", "enroll.options", "enroll.complete",
+                                  "approval.options", "approval.complete"}:
+                return 404, {}, b"Unknown gate operation. Reload the page."
+            try:
+                params = json.loads(body)
+                if "host" in params and params["host"] not in self.hosts:
+                    raise ValueError("Unknown UI host. Choose an installed plugin.")
+                result = self.apid(operation, params)
+            except (ValueError, OSError):
+                if self.limits.failure(ip):
+                    self.apid("login.failure", {"count": 5})
+                raise
+            return 200, {}, json.dumps(result).encode()
+        return 404, {}, b"No gate page here. Open /login."
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address, gate):
+        self.gate, self.slots = gate, threading.BoundedSemaphore(16)
+        super().__init__(address, Handler)
+
+    def server_bind(self):
+        # HTTPServer resolves its own hostname during bind. Gate needs no
+        # DNS access and must also start on a network with no DNS route.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = "boxmunge-gate", self.server_address[1]
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            request.close()
+            return
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 5
+    server_version = "boxmunge-gate"
+    sys_version = ""
+
+    def handle_one_request(self):
+        watchdog = threading.Timer(15, self._expire)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            super().handle_one_request()
+        finally:
+            watchdog.cancel()
+
+    def _expire(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RD)
+        except OSError:
+            pass
+
+    def do_GET(self):
+        self._serve()
+
+    do_POST = do_GET
+
+    def _serve(self):
+        self.close_connection = True
+        try:
+            if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Host", [])) != 1:
+                raise ValueError("Use one Host header and a fixed request size.")
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) > 1 or (lengths and (not lengths[0].isascii() or not lengths[0].isdigit())):
+                raise ValueError("Use one decimal Content-Length header.")
+            length = int(lengths[0]) if lengths else 0
+            if length > 65536 or (self.command == "GET" and length):
+                raise ValueError("Gate request is too large or has an unexpected body. Reload the page.")
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError("Gate request was incomplete. Reload the page.")
+            status, headers, payload = self.server.gate.handle(self.command, self.path, self.headers, raw)
+        except (ValueError, TypeError, KeyError) as exc:
+            status, headers, payload = 400, {}, json.dumps({"error": str(exc)}).encode()
+        except OSError:
+            status, headers, payload = 503, {}, b'{"error":"The gate cannot reach apid. Inspect its systemd service over SSH."}'
+        self.send_response(status)
+        for key, value in {"Content-Type": "application/json", "Cache-Control": "no-store",
+                           "Content-Security-Policy": CSP, "Referrer-Policy": "no-referrer",
+                           "X-Content-Type-Options": "nosniff", **headers}.items():
+            self.send_header(key, value)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(payload)
+        # Caddy access-log shape for CrowdSec. Query strings hold login codes;
+        # never log them, cookies, assertions, proofs or forwarded secrets.
+        print(json.dumps({"logger": "http.log.access.gate", "ts": time.time(), "status": status,
+            "request": {"remote_ip": self.headers.get("X-Real-IP", "unknown"),
+                        "method": self.command, "host": self.headers.get("Host", ""),
+                        "uri": urlsplit(self.path).path}}), flush=True)
+
+    def log_message(self, *_):
+        pass  # access log above deliberately excludes query strings

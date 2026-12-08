@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Bounded gate image hardening and Caddy syntax qualification."""
+import json
+import subprocess
+import uuid
+from pathlib import Path
+
+import pytest
+
+from boxmunge.ui_caddy import generate
+from tests.integration.conftest import skip_no_docker
+
+pytestmark = [pytest.mark.integration, skip_no_docker]
+BASE = "python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e"
+
+
+def docker(*args, input=None, timeout=90):
+    result = subprocess.run(["docker", *args], input=input, text=True, capture_output=True, timeout=timeout)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def test_gate_image_readonly_and_private(tmp_path):
+    image = "boxmunge.invalid/gate:qualification-" + uuid.uuid4().hex[:12]
+    container = "bm-gate-" + uuid.uuid4().hex[:12]
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o755)
+    config = {"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"},
+              "proof_key_file": "/config/proof", "proxy_token_file": "/config/proxy", "api_socket": "/missing/api.sock"}
+    for name, body in (("gate.json", json.dumps(config).encode()), ("proof", b"p" * 32), ("proxy", b"a" * 64)):
+        file = runtime / name
+        file.write_bytes(body)
+        file.chmod(0o644)  # disposable, non-secret test material
+    try:
+        docker("build", "-q", "-t", image, "-f", "gate/Dockerfile", str(Path.cwd()), timeout=120)
+        docker("run", "-d", "--name", container, "--network", "none", "--read-only", "--cap-drop", "ALL",
+               "--security-opt", "no-new-privileges:true", "--pids-limit", "64", "--memory", "128m",
+               "--mount", f"type=bind,src={runtime},dst=/config,readonly", image)
+        script = '''import json, os, time, urllib.request
+for attempt in range(40):
+    try:
+        request = urllib.request.Request('http://127.0.0.1:8000/login',
+            headers={'Host': 'auth.example.com', 'X-Gate-Proxy': 'a' * 64})
+        response = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=1)
+        break
+    except OSError:
+        if attempt == 39: raise
+        time.sleep(.05)
+assert os.getuid() == 65530
+assert 'frame-ancestors' in response.headers['Content-Security-Policy']
+assert '__Host-boxmunge-csrf=' in response.headers['Set-Cookie']
+assert b'gate.js' in response.read()
+try: open('/app/planted', 'w')
+except OSError: pass
+else: raise AssertionError('root filesystem is writable')
+assert not os.path.exists('/var/run/docker.sock')
+assert not os.path.exists('/config/passkeys.json')
+print('gate confinement passed')
+'''
+        try:
+            assert "gate confinement passed" in docker("exec", container, "python", "-c", script)
+        except AssertionError as exc:
+            logs = subprocess.run(["docker", "logs", container], capture_output=True, text=True, timeout=5)
+            state = subprocess.run(["docker", "inspect", "--format", "{{.State.Status}} {{.Config.Entrypoint}} {{.Config.Cmd}}", container],
+                                   capture_output=True, text=True, timeout=5)
+            raise AssertionError(logs.stdout + logs.stderr + state.stdout) from exc
+    finally:
+        subprocess.run(["docker", "rm", "-f", "-v", container], capture_output=True, timeout=15)
+        subprocess.run(["docker", "image", "rm", image], capture_output=True, timeout=15)
+
+
+def test_generated_gate_caddy_config_is_valid():
+    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64)
+    result = docker("run", "--rm", "-i", "--network", "none", "caddy:2-alpine", "caddy", "adapt",
+                    "--config", "/dev/stdin", "--adapter", "caddyfile", "--validate", input=config)
+    assert '"apps"' in result

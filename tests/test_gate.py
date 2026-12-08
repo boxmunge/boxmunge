@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: Apache-2.0
+
+import pytest
+
+from gate.app import Gate
+from gate.security import CSRF_COOKIE, CSP, Limits, cookie, proof
+from boxmunge.api.sessions import Sessions
+from boxmunge.ui_caddy import generate
+
+KEY = b"g" * 32
+TOKEN = "a" * 64
+
+
+@pytest.fixture
+def gate():
+    calls = []
+    def apid(operation, params):
+        calls.append((operation, params))
+        if operation == "session.check":
+            if params["session"] != "live-session":
+                raise ValueError("Session expired")
+            return {"plugin": "dashboard"}
+        if operation == "session.exchange":
+            return {"session": "live-session"}
+        return {"id": "challenge"}
+    app = Gate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}}, apid, KEY, TOKEN)
+    app.calls = calls
+    return app
+
+
+def headers(host="auth.example.com", *, csrf=False):
+    result = {"Host": host, "X-Gate-Proxy": TOKEN, "X-Real-IP": "192.0.2.1"}
+    if csrf:
+        result.update({"Cookie": CSRF_COOKIE + "=" + "c" * 32, "X-CSRF-Token": "c" * 32,
+                       "Origin": "https://" + host})
+    return result
+
+
+def test_proxy_token_and_host_are_required(gate):
+    assert gate.handle("GET", "/login", {"Host": "auth.example.com"}, b"")[0] == 403
+    assert gate.handle("GET", "/login", headers("evil.example.com"), b"")[0] == 403
+    assert not gate.calls
+
+
+def test_forward_auth_redirects_without_session_and_attaches_proof(gate):
+    status, result, _ = gate.handle("GET", "/forward-auth", headers("ui.example.com"), b"")
+    assert status == 303 and result["Location"] == "https://auth.example.com/login?host=ui.example.com"
+    h = {**headers("ui.example.com"), "Cookie": "__Host-boxmunge-session=live-session"}
+    status, result, _ = gate.handle("GET", "/forward-auth", h, b"")
+    assert status == 200 and result["X-Boxmunge-Session-Proof"].count(".") == 1
+    assert "live-session" not in result["X-Boxmunge-Session-Proof"]
+
+
+def test_gate_proof_matches_apid_verifier(paths):
+    store = Sessions(paths, KEY, credential_active=lambda _: True, clock=lambda: 1000)
+    session = store.exchange(store.issue_code("key", "ui.example.com"), "ui.example.com")
+    assert store.consume(proof(KEY, session, "dashboard", now=1000), "dashboard")
+
+
+def test_csrf_and_origin_checked_before_apid(gate):
+    for h in (headers(), {**headers(csrf=True), "Origin": "https://evil.example.com"}):
+        with pytest.raises(ValueError, match="security check"):
+            gate.handle("POST", "/api/login.start", h, b'{"host":"ui.example.com"}')
+    assert not gate.calls
+    assert gate.handle("POST", "/api/login.start", headers(csrf=True), b'{"host":"ui.example.com"}')[0] == 200
+
+
+def test_gate_serves_only_own_static_content_and_strict_cookie(gate):
+    status, result, body = gate.handle("GET", "/enroll/123", headers(), b"")
+    assert status == 200 and b"gate.js" in body and "HttpOnly" in result["Set-Cookie"]
+    assert "'unsafe-inline'" not in CSP and "frame-ancestors 'none'" in CSP
+    assert gate.handle("GET", "/../../config/ui-admission.key", headers(), b"")[0] == 404
+    assert gate.handle("GET", "/api/context", headers("ui.example.com"), b"")[0] == 404
+    value = cookie("__Host-boxmunge-session", "x")
+    assert "Domain=" not in value and "Secure" in value and "SameSite=Strict" in value
+
+
+def test_exchange_uses_a_new_same_origin_page_before_dashboard(gate):
+    status, result, body = gate.handle("GET", "/__boxmunge/session?code=abc", headers("ui.example.com"), b"")
+    assert status == 200 and "__Host-boxmunge-session=" in result["Set-Cookie"]
+    assert b"/__boxmunge/session.js" in body
+    assert gate.calls == [("session.exchange", {"host": "ui.example.com", "code": "abc"})]
+
+
+def test_limits_are_bounded_and_alert_once_per_threshold():
+    now = [1000]
+    limits = Limits(clock=lambda: now[0])
+    alerts = []
+    for _ in range(12):
+        limits.attempt("192.0.2.1")
+        alerts.append(limits.failure("192.0.2.1"))
+    assert sum(alerts) == 1
+    with pytest.raises(ValueError, match="Too many"):
+        limits.attempt("192.0.2.1")
+    now[0] += 300
+    limits.attempt("192.0.2.1")
+
+
+def test_caddy_strips_incoming_proof_cookies_and_login_queries():
+    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN)
+    assert "forward_auth boxmunge-gate:8000" in config
+    assert "request_header -X-Boxmunge-Session-Proof" in config
+    assert "header_up -Cookie" in config
+    assert 'request>uri regexp "^([^?]{0,1000}).*$" "${1}"' in config
+    assert "@gate path /login" in config
+    assert TOKEN in config
+
+
+def test_image_has_no_dependencies_and_compose_is_confined():
+    from pathlib import Path
+    import yaml
+    dockerfile = Path("gate/Dockerfile").read_text()
+    assert "pip install" not in dockerfile and "@sha256:" in dockerfile
+    svc = yaml.safe_load(Path("gate/compose.yml").read_text())["services"]["gate"]
+    assert svc["read_only"] and svc["cap_drop"] == ["ALL"]
+    assert "ports" not in svc and "privileged" not in svc
+    assert all("docker.sock" not in mount and "passkeys" not in mount for mount in svc["volumes"])

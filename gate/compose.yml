@@ -1,0 +1,21 @@
+services:
+  gate:
+    build:
+      context: ..
+      dockerfile: gate/Dockerfile
+    user: "65530:65530"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=8m]
+    volumes:
+      - ./runtime:/config:ro
+      - /run/boxmunge/gate:/run/boxmunge/gate:rw
+    networks: [gate-ingress]
+    restart: unless-stopped
+networks:
+  gate-ingress:
+    internal: true

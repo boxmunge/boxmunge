@@ -189,7 +189,10 @@ class Ceremonies:
                     self.keys.add(operator, key, record["payload"]["label"])
                 else:
                     key = self.keys.verify(response, challenge, self.rp_id)
-                # The credential counter is durable BEFORE approval status.
+                if purpose == "approve":
+                    from boxmunge.api.ui_digest import record as record_digest
+                    record_digest(self.paths, record)
+                # The credential counter and nightly digest are durable BEFORE approval status.
                 record["status"], record["credential"] = "approved", key.credential_id
                 self._write(records)
             except BaseException:

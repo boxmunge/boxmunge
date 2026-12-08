@@ -348,7 +348,7 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
 
     def __init__(self, socket_path: Path, app: ApiApp, *, socket_mode: int,
-                 access_log: bool = False) -> None:
+                 access_log: bool = False, activated_fd: int | None = None) -> None:
         self.app = app
         self.stream_slots = threading.BoundedSemaphore(sse.MAX_STREAMS)
         self.stopping = threading.Event()
@@ -358,7 +358,15 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
         self._max_connections = MAX_CONNECTIONS
         self._live: set[Any] = set()  # connections with a request thread running
         self._live_changed = threading.Condition()
-        super().__init__(str(socket_path), _RequestHandler)
+        super().__init__(str(socket_path), _RequestHandler, bind_and_activate=activated_fd is None)
+        if activated_fd is not None:
+            self.socket.close()
+            self.socket = socket.socket(fileno=os.dup(activated_fd))
+            if (self.socket.family != socket.AF_UNIX or self.socket.type != socket.SOCK_STREAM
+                    or not self.socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)):
+                self.socket.close()
+                raise ServerError("Systemd must pass exactly one listening Unix stream socket.")
+            self.server_address = self.socket.getsockname()
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):

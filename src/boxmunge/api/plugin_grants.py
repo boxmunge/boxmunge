@@ -68,7 +68,7 @@ class PluginGrants:
                     projects = tuple(projects)
                 if (not isinstance(entry["revision"], str) or not entry["revision"]
                         or len(entry["revision"]) > 64 or not isinstance(entry["host"], str)
-                        or type(entry["uid"]) is not int or not 200000 <= entry["uid"] < 200128):
+                        or type(entry["uid"]) is not int or not 62000 <= entry["uid"] < 62128):
                     raise ValueError("invalid registration revision, host or uid")
                 result[name] = PluginGrant(name, entry["revision"], tier, projects, entry["host"], entry["uid"])
             return result
