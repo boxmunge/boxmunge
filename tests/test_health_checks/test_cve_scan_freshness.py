@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from boxmunge.cve.scan_state import write_scan_state
+from boxmunge.cve.scan_state import NO_CONTAINER_REASON, write_scan_state
 from boxmunge.health_checks.security import check_cve_scan_freshness
 from tests.test_commands.cve_helpers import make_box
 
@@ -101,8 +101,7 @@ def test_malformed_registry_line_warns_and_the_rest_are_still_checked(tmp_path):
     assert "bbb: never scanned" in result.detail
 
 
-_NO_CONTAINER = ("service 'app': should be running but has no container, so the image it "
-                 "runs cannot be identified; redeploy the project so it can be scanned")
+_NO_CONTAINER = f"service 'app': {NO_CONTAINER_REASON}"
 
 
 def _started(paths, project, *, hours_ago):
@@ -113,9 +112,9 @@ def _started(paths, project, *, hours_ago):
                        "last_started_at": (_NOW - timedelta(hours=hours_ago)).isoformat()})
 
 
-def test_incomplete_scan_from_before_the_last_start_says_it_predates_it(tmp_path):
-    """The rehearsal: a scan of a project left 'installed' recorded "no
-    container"; after the deploy that started it the row says the scan is older."""
+def test_stale_no_container_scan_says_it_predates_the_start_without_redeploy_advice(tmp_path):
+    """The rehearsal: the project runs now; the row must not say it has no
+    container or tell the operator to redeploy."""
     paths = make_box(tmp_path, projects=("aaa",))
     _scanned(paths, "aaa", hours_ago=3, unscanned=[_NO_CONTAINER])
     _started(paths, "aaa", hours_ago=2)
@@ -123,8 +122,19 @@ def test_incomplete_scan_from_before_the_last_start_says_it_predates_it(tmp_path
     assert result.status == "warn"
     assert ("aaa: the last scan predates the last deploy or start (scanned 2026-10-13 "
             "09:00Z, started 2026-10-13 10:00Z; the nightly scan records it, or `boxmunge "
-            f"security scan` now) and was incomplete then ({_NO_CONTAINER})") in result.detail
-    assert "last scan incomplete" not in result.detail
+            "security scan` now)") in result.detail
+    for gone in ("no container", "redeploy", "incomplete"):
+        assert gone not in result.detail
+
+
+def test_stale_scan_keeps_reasons_unrelated_to_a_missing_container(tmp_path):
+    paths = make_box(tmp_path, projects=("aaa",))
+    pull = "image 'x:1': registry unreachable"
+    _scanned(paths, "aaa", hours_ago=3, unscanned=[_NO_CONTAINER, pull])
+    _started(paths, "aaa", hours_ago=2)
+    detail = check_cve_scan_freshness(paths, now=_NOW).detail
+    assert f"now) and was incomplete then ({pull})" in detail
+    assert "redeploy" not in detail
 
 
 def test_incomplete_scan_after_the_last_start_still_names_its_reason(tmp_path):

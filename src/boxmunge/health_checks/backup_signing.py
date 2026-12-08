@@ -101,7 +101,7 @@ def _pending(paths: BoxPaths) -> tuple[list[str], dict[str, frozenset[str]] | No
     if waiting:
         problems.append(f"{sum(map(len, waiting.values()))} snapshot(s) of {len(waiting)} "
                         f"project(s) ({', '.join(waiting)}) still wait to be signed after the "
-                        f"upgrade; root's check-all retries them every few minutes, and one never "
+                        f"upgrade; root's check-all retries them every 5 minutes, and one never "
                         f"adopted needs --allow-unsigned to restore")
     if lost:
         problems.append(backup_adopt.not_queued(lost))

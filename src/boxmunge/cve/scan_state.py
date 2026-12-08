@@ -172,6 +172,13 @@ def _utc(when: datetime) -> str:
 # describes what runs.
 NEXT_SCAN = "the nightly scan records it, or `boxmunge security scan` now"
 
+# Why a service the project should run has no image to scan. The scan writes it
+# (`identify_images`); `scan_problem` drops it from a scan that predates the
+# last start, since that start may have created the container.
+NO_CONTAINER_REASON = (
+    "should be running but has no container, so the image it runs cannot be "
+    "identified; redeploy the project so it can be scanned")
+
 
 def scan_problem(path: Path, project: str, now: datetime,
                  started_at: datetime | None = None) -> str | None:
@@ -181,7 +188,8 @@ def scan_problem(path: Path, project: str, now: datetime,
     ``started_at`` is the project's last start (deploy, resume, recover). An
     incomplete scan made before it may name containers that start replaced
     (a service with no container yet, say), so the row says the scan
-    predates the start before its reasons. A complete one stays current:
+    predates the start before its reasons, minus the no-container ones that
+    start may have resolved. A complete one stays current:
     the deploy guard scanned the release that start ran."""
     try:
         raw = read_text_nofollow_or_none(path)
@@ -198,9 +206,10 @@ def scan_problem(path: Path, project: str, now: datetime,
         return f"{project}: last scanned {age.days}d {age.seconds // 3600}h ago"
     unscanned = state.get("unscanned") or []
     if unscanned and started_at is not None and started_at > scanned_at:
-        return (f"{project}: the last scan predates the last deploy or start (scanned "
-                f"{_utc(scanned_at)}, started {_utc(started_at)}; {NEXT_SCAN}) and was "
-                f"incomplete then ({'; '.join(unscanned)})")
+        still = [u for u in unscanned if not u.endswith(NO_CONTAINER_REASON)]
+        row = (f"{project}: the last scan predates the last deploy or start (scanned "
+               f"{_utc(scanned_at)}, started {_utc(started_at)}; {NEXT_SCAN})")
+        return row + (f" and was incomplete then ({'; '.join(still)})" if still else "")
     if unscanned:
         return f"{project}: last scan incomplete ({'; '.join(unscanned)})"
     return None
