@@ -99,3 +99,66 @@ def test_malformed_registry_line_warns_and_the_rest_are_still_checked(tmp_path):
     assert result.status == "warn"
     assert f"{registry}:2" in result.detail
     assert "bbb: never scanned" in result.detail
+
+
+_NO_CONTAINER = ("service 'app': should be running but has no container, so the image it "
+                 "runs cannot be identified; redeploy the project so it can be scanned")
+
+
+def _started(paths, project, *, hours_ago):
+    from boxmunge.state import write_state
+    path = paths.project_deploy_state(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_state(path, {"current_ref": "v1",
+                       "last_started_at": (_NOW - timedelta(hours=hours_ago)).isoformat()})
+
+
+def test_incomplete_scan_from_before_the_last_start_is_not_repeated(tmp_path):
+    """The rehearsal: a scan of a project left 'installed' recorded "no
+    container"; the deploy that then started it must not keep that reason."""
+    paths = make_box(tmp_path, projects=("aaa",))
+    _scanned(paths, "aaa", hours_ago=3, unscanned=[_NO_CONTAINER])
+    _started(paths, "aaa", hours_ago=2)
+    result = check_cve_scan_freshness(paths, now=_NOW)
+    assert result.status == "warn"
+    assert "no container" not in result.detail
+    assert ("aaa: the last scan was incomplete and predates the last deploy or start "
+            "(scanned 2026-10-13 09:00Z, started 2026-10-13 10:00Z)") in result.detail
+    assert "`boxmunge security scan` now" in result.detail
+
+
+def test_incomplete_scan_after_the_last_start_still_names_its_reason(tmp_path):
+    """Not running since its last start: the scan's own reason stands."""
+    paths = make_box(tmp_path, projects=("aaa",))
+    _started(paths, "aaa", hours_ago=3)
+    _scanned(paths, "aaa", hours_ago=2, unscanned=[_NO_CONTAINER])
+    result = check_cve_scan_freshness(paths, now=_NOW)
+    assert result.status == "warn"
+    assert f"aaa: last scan incomplete ({_NO_CONTAINER})" in result.detail
+
+
+def test_complete_scan_from_before_the_last_start_stays_ok(tmp_path):
+    """The deploy guard scanned the release it started."""
+    paths = make_box(tmp_path, projects=("aaa",))
+    _scanned(paths, "aaa", hours_ago=3)
+    _started(paths, "aaa", hours_ago=1)
+    assert check_cve_scan_freshness(paths, now=_NOW).status == "ok"
+
+
+def test_never_scanned_says_what_records_a_scan(tmp_path):
+    paths = make_box(tmp_path, projects=("aaa",))
+    _started(paths, "aaa", hours_ago=1)
+    result = check_cve_scan_freshness(paths, now=_NOW)
+    assert result.status == "warn"
+    assert ("aaa: never scanned (the nightly scan records it, or `boxmunge security scan` "
+            "now)") in result.detail
+
+
+def test_unreadable_deploy_state_is_named(tmp_path):
+    paths = make_box(tmp_path, projects=("aaa",))
+    _scanned(paths, "aaa", hours_ago=1)
+    path = paths.project_deploy_state("aaa")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{truncated")
+    result = check_cve_scan_freshness(paths, now=_NOW)
+    assert result.status == "warn" and str(path) in result.detail

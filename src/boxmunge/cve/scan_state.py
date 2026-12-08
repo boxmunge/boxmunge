@@ -164,13 +164,29 @@ def last_scanned_at(path: Path) -> str | None:
     return when
 
 
-def scan_problem(path: Path, project: str, now: datetime) -> str | None:
+def _utc(when: datetime) -> str:
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%MZ")
+
+
+# Where a scan result comes from when the stored one is missing or no longer
+# describes what runs.
+NEXT_SCAN = "the nightly scan records it, or `boxmunge security scan` now"
+
+
+def scan_problem(path: Path, project: str, now: datetime,
+                 started_at: datetime | None = None) -> str | None:
     """Why the project has no current, complete scan result at ``path``, or
-    None when it has one: recorded within SCAN_MAX_AGE, nothing unscanned."""
+    None when it has one: recorded within SCAN_MAX_AGE, nothing unscanned.
+
+    ``started_at`` is the project's last start (deploy, resume, recover). An
+    incomplete scan made before it named containers that start replaced (a
+    service with no container yet, say), so its reasons are not repeated:
+    the row says the scan predates the start. A complete one stays current:
+    the deploy guard scanned the release that start ran."""
     try:
         raw = read_text_nofollow_or_none(path)
         if raw is None:
-            return f"{project}: never scanned"
+            return f"{project}: never scanned ({NEXT_SCAN})"
         state = json.loads(raw)
         scanned_at = datetime.fromisoformat(state["scanned_at"])
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -181,6 +197,10 @@ def scan_problem(path: Path, project: str, now: datetime) -> str | None:
     if age > SCAN_MAX_AGE:
         return f"{project}: last scanned {age.days}d {age.seconds // 3600}h ago"
     unscanned = state.get("unscanned") or []
+    if unscanned and started_at is not None and started_at > scanned_at:
+        return (f"{project}: the last scan was incomplete and predates the last deploy or "
+                f"start (scanned {_utc(scanned_at)}, started {_utc(started_at)}), "
+                f"so it does not describe what runs now; {NEXT_SCAN}")
     if unscanned:
         return f"{project}: last scan incomplete ({'; '.join(unscanned)})"
     return None
