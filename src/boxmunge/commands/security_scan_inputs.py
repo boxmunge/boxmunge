@@ -27,8 +27,8 @@ from boxmunge.cve.hardening import (
 from boxmunge.cve.policy import PolicyError, Posture, ProjectDecision, parse_posture
 from boxmunge.cve.security_policy import security_policy
 from boxmunge.cve.scan_state import (
-    BASIS_CONTAINERS, BASIS_STARTUP_IMAGES, decisions_from_scan_state, prior_judged_on,
-    read_scan_state,
+    BASIS_CONTAINERS, BASIS_STARTUP_IMAGES, NO_CONTAINER_REASON, decisions_from_scan_state,
+    prior_judged_on, read_scan_state,
 )
 from boxmunge.cve.suppressions import Suppression, SuppressionsError, load_suppressions
 from boxmunge.deployed_inventory import (
@@ -281,11 +281,7 @@ def identify_images(manifest: dict[str, Any], deployed: DeployedInventory) -> Im
             if deployed_svc is not None and not deployed_svc.expected:
                 inventory.not_started.append(service)
             else:
-                inventory.unidentified[service] = (
-                    "should be running but has no container, so the image it "
-                    "runs cannot be identified; redeploy the project so it can "
-                    "be scanned"
-                )
+                inventory.unidentified[service] = NO_CONTAINER_REASON
             continue
         refs = dict.fromkeys(c.image_ref for c in deployed_svc.containers)
         inventory.targets.extend(ScanTarget(service, ref) for ref in refs)
