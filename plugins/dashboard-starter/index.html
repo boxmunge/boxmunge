@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-theme="grove" data-mode="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Fieldnotes · boxmunge dashboard</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <aside class="rail">
+    <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true">b.</span> boxmunge<span class="brand-sub">FIELDNOTES / 01</span></a>
+    <nav aria-label="Dashboard"><a href="#overview" class="nav-link">Overview <span>01</span></a><a href="#projects" class="nav-link">Projects <span>02</span></a><a href="#activity" class="nav-link">Activity <span>03</span></a></nav>
+    <div class="rail-bottom"><span class="eyebrow">YOUR WORKSPACE</span><p>A little more clarity.<br>A little less tending.</p><span class="dev-tag">LOCAL FIXTURE</span></div>
+  </aside>
+  <main id="overview">
+    <header class="topbar"><span class="breadcrumb">Workspace <span>/</span> Overview</span><div class="appearance"><label>Palette <select id="theme"><option value="grove">Grove</option><option value="paper">Paper</option><option value="tide">Tide</option></select></label><button id="mode" type="button" aria-pressed="false">Dark mode</button></div></header>
+    <div class="intro"><div><p class="eyebrow">THE VIEW FROM HERE</p><h1>Your projects,<br>in good company.</h1><p class="lede">One quiet place to see what is running,<br>what has changed, and what needs you.</p></div><div class="refresh"><span class="live-dot" aria-hidden="true"></span><span id="updated">Connecting to fixture…</span><button id="refresh" type="button">Refresh ↗</button></div></div>
+    <p class="notice">Development preview · synthetic fixture data · read-only. Passkey approvals and app connections are planned.</p>
+    <div id="error" class="error" role="alert" hidden></div>
+    <section class="metrics" aria-label="Workspace summary"><div><span class="eyebrow">PROJECTS</span><strong id="total">—</strong><span>in this workspace</span></div><div><span class="eyebrow">RUNNING WELL</span><strong id="healthy">—</strong><span>reporting healthy</span></div><div><span class="eyebrow">NEEDS A LOOK</span><strong id="attention">—</strong><span>failed, held, or unknown</span></div><div><span class="eyebrow">HOST CHECKS</span><strong id="checks">—</strong><span id="check-label">waiting for fixture</span></div></section>
+    <section id="projects"><div class="section-heading"><div><p class="eyebrow">A PLACE FOR EVERY PROJECT</p><h2>The collection</h2></div><label class="search-label">Find a project <input id="search" type="search" placeholder="Filter by name…" autocomplete="off"></label></div><div id="project-list" class="project-grid" aria-live="polite"><p class="empty">Loading projects from the fixture…</p></div></section>
+    <section id="detail-section" class="detail-section" hidden aria-labelledby="detail-title"><div class="section-heading"><div><p class="eyebrow">PROJECT NOTES</p><h2 id="detail-title">Project</h2></div><button id="close-detail" type="button">Close ×</button></div><div id="detail" class="detail-body"></div></section>
+    <section id="activity"><div class="section-heading"><div><p class="eyebrow">THE RECENT PAST</p><h2>Work in motion</h2></div><span class="section-note">Live events · reconnects automatically</span></div><div id="jobs" class="job-list"><p class="empty">Loading activity…</p></div><div id="events-panel" class="events-panel" hidden><h3 id="events-title">Job notes</h3><ol id="events"></ol></div></section>
+    <footer><span>Made for the things you are building.</span><span>boxmunge / dashboard starter</span></footer>
+  </main>
+</body>
+</html>

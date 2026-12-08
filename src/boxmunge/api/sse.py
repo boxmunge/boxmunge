@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Bounded, authorized SSE streams over apid's existing Unix transport.
+
+Job streams replay durable events by sequence; fleet streams send current
+snapshots, not a historical change journal. All reads go through invoke on
+EVERY poll, so future grant/scope checks apply to active streams as well.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import threading
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+from urllib.parse import urlsplit
+
+from boxmunge.api import API_VERSION
+from boxmunge.api.jobs import JOB_ID_PATTERN, TERMINAL_STATES
+from boxmunge.api.result import ActionError, ErrorCode
+
+MAX_STREAMS = 4
+MAX_DURATION = 60.0
+POLL_INTERVAL = 1.0
+FLEET_POLL_INTERVAL = 5.0
+HEARTBEAT_INTERVAL = 10.0
+WRITE_TIMEOUT = 2.0
+RETRY_MS = 2000
+_JOB = re.compile(rf"/v1/jobs/({JOB_ID_PATTERN})/events")
+_CURSOR = re.compile(r"0|[1-9][0-9]{0,15}")
+Read = Callable[[str, dict[str, Any]], dict[str, Any]]
+
+
+def is_stream(target: str) -> bool:
+    path = urlsplit(target).path
+    return path == "/v1/events" or path.startswith("/v1/jobs/") and path.endswith("/events")
+
+
+def cursor(values: list[str] | None) -> int:
+    if not values:
+        return 0
+    if len(values) != 1 or not _CURSOR.fullmatch(values[0]) or int(values[0]) > 2**53 - 1:
+        raise ActionError(ErrorCode.INVALID_PARAMS,
+                          "Last-Event-ID must be one nonnegative sequence number; "
+                          "reopen the job stream without that header to start again.")
+    return int(values[0])
+
+
+def frame(event: str, data: dict[str, Any], identifier: int | str | None = None) -> bytes:
+    # event/id are server-derived constants, integers or a SHA256 hex digest.
+    payload = json.dumps({"api_version": API_VERSION, "ok": event != "api_error",
+                          "error" if event == "api_error" else "data": data},
+                         separators=(",", ":"), allow_nan=False)
+    header = f"id: {identifier}\n" if identifier is not None else ""
+    return f"{header}event: {event}\ndata: {payload}\n\n".encode()
+
+
+class EventStream:
+    def __init__(self, target: str, last_ids: list[str] | None, read: Read) -> None:
+        parsed = urlsplit(target)
+        if parsed.query or parsed.fragment:
+            raise ActionError(ErrorCode.INVALID_PARAMS,
+                              "Event streams take no query parameters; use Last-Event-ID for a job resume.")
+        match = _JOB.fullmatch(parsed.path)
+        if match is None and parsed.path != "/v1/events":
+            raise ActionError(ErrorCode.NOT_FOUND,
+                              "Unknown event stream. Use /v1/events or /v1/jobs/<id>/events.")
+        self.read, self.job_id = read, match[1] if match else None
+        self.after = cursor(last_ids) if self.job_id else 0
+        self.fingerprint: str | None = None
+        self.initial = self._poll(initial=True)  # authorize/read BEFORE sending HTTP 200
+
+    def _poll(self, *, initial: bool = False) -> list[bytes]:
+        if self.job_id is None:
+            data = {"status": self.read("status.get", {}), "health": self.read("health.get", {}),
+                    "jobs": self.read("jobs.list", {"limit": 12})}
+            identity = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"),
+                                                 allow_nan=False).encode()).hexdigest()
+            if self.fingerprint == identity:
+                return []
+            self.fingerprint = identity
+            return [frame("snapshot", data, identity)]
+        job = self.read("job.get", {"id": self.job_id})
+        events = self.read("job.events", {"id": self.job_id, "after": 0 if initial else self.after})["events"]
+        if initial and self.after > max((event["seq"] for event in events), default=0):
+            raise ActionError(ErrorCode.INVALID_PARAMS,
+                              "Last-Event-ID is ahead of this job's event log; reopen without it.")
+        result = []
+        expected = 0 if initial else self.after
+        for event in events:
+            if event["seq"] != expected + 1:
+                raise ActionError(ErrorCode.FAILED,
+                                  "The job event log has a sequence gap or duplicate. Inspect job show before reconnecting.")
+            expected = event["seq"]
+            if event["seq"] > self.after:
+                result.append(frame("job", {"id": self.job_id, "event": event}, event["seq"]))
+                self.after = event["seq"]
+        if job["state"] in TERMINAL_STATES:
+            # The terminal record is authoritative: a worker can die
+            # between finishing it and appending its final state event.
+            result.append(frame("complete", job))
+            self.done = True
+        return result
+
+    def frames(self, stopping: threading.Event) -> Iterator[bytes]:
+        yield f"retry: {RETRY_MS}\n: connected\n\n".encode()
+        yield from self.initial
+        start = heartbeat = time.monotonic()
+        interval = FLEET_POLL_INTERVAL if self.job_id is None else POLL_INTERVAL
+        while not getattr(self, "done", False) and not stopping.wait(interval):
+            now = time.monotonic()
+            if now - start >= MAX_DURATION:
+                yield frame("reconnect", {"reason": "rotation"})
+                return  # EventSource reconnects with its last delivered id
+            yield from self._poll()
+            if now - heartbeat >= HEARTBEAT_INTERVAL:
+                yield b": heartbeat\n\n"
+                heartbeat = now

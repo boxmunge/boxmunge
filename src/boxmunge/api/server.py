@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from boxmunge.api import API_VERSION
+from boxmunge.api import API_VERSION, sse
 from boxmunge.api.invoke import Invoker
 from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
@@ -86,6 +86,10 @@ class ApiApp:
                                 f"internal error: {type(e).__name__}: {e}. The operational "
                                 f"log has the traceback.")
             return error.http_status, error_body(error)
+
+    def event_stream(self, target: str, last_ids: list[str] | None) -> sse.EventStream:
+        return sse.EventStream(target, last_ids, lambda name, params:
+            self._invoker.invoke(name, params, self._principal).data)
 
     def _route(self, method: str, path: str,
                body: bytes | None) -> tuple[int, dict[str, Any]]:
@@ -194,7 +198,57 @@ class _RequestHandler(BaseHTTPRequestHandler):
             # be parsed as the next request.
             self._refuse(400, "A GET takes no request body; send none.")
             return
+        if sse.is_stream(self.path):
+            self._events()
+            return
         self._respond(*self.server.app.handle("GET", self.path, None))
+
+    def _events(self) -> None:
+        self.close_connection = True
+        if not self.server.stream_slots.acquire(blocking=False):
+            error = ActionError(ErrorCode.UNAVAILABLE,
+                                "Four event streams are already open; close an unused stream and retry.")
+            self._respond(error.http_status, error_body(error))
+            return
+        try:
+            try:
+                stream = self.server.app.event_stream(self.path, self.headers.get_all("Last-Event-ID"))
+            except ActionError as exc:
+                self._respond(exc.http_status, error_body(exc))
+                return
+            except Exception as exc:
+                log_error("apid", f"Cannot open event stream: {type(exc).__name__}: {exc}",
+                          self.server.app._invoker.paths)
+                error = ActionError(ErrorCode.FAILED,
+                                    "Cannot open event stream; inspect the operational log and reconnect.")
+                self._respond(error.http_status, error_body(error))
+                return
+            self.connection.settimeout(sse.WRITE_TIMEOUT)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                for chunk in stream.frames(self.server.stopping):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except ActionError as exc:
+                self.wfile.write(sse.frame("api_error", exc.to_dict()))
+                self.wfile.flush()
+            except OSError:
+                raise
+            except Exception as exc:
+                log_error("apid", f"Event stream failed: {type(exc).__name__}: {exc}",
+                          self.server.app._invoker.paths)
+                self.wfile.write(sse.frame("api_error", {"code": "failed", "message":
+                    "The event stream could not read box state. Inspect the operational log and reconnect."}))
+                self.wfile.flush()
+        except OSError:
+            pass  # disconnected or slow receiver; no operation is in progress
+        finally:
+            self.server.stream_slots.release()
 
     def _duplicate_length(self) -> bool:
         return len(self.headers.get_all("Content-Length") or []) > 1
@@ -278,6 +332,8 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
     def __init__(self, socket_path: Path, app: ApiApp, *, socket_mode: int,
                  access_log: bool = False) -> None:
         self.app = app
+        self.stream_slots = threading.BoundedSemaphore(sse.MAX_STREAMS)
+        self.stopping = threading.Event()
         self.access_log = access_log
         self._socket_mode = socket_mode
         self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
@@ -311,10 +367,15 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
             self._live.discard(request)
             self._live_changed.notify_all()
 
+    def server_close(self) -> None:
+        self.stopping.set()
+        super().server_close()
+
     def drain(self, timeout: float = DRAIN_TIMEOUT) -> None:
         """After serve_forever has returned: let running requests finish and
         drop idle keep-alive connections, so no handler thread is still alive
         (and possibly printing) when the process exits."""
+        self.stopping.set()
         with self._live_changed:
             for request in self._live:
                 try:

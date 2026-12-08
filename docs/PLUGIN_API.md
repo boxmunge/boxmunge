@@ -48,7 +48,7 @@ HTTP/1.1 with JSON bodies over a unix socket. On a box the socket is
 `/run/boxmunge/plugins/<plugin>/api.sock` (planned). In dev mode it is wherever you say.
 
 - Requests with a body must send `Content-Length`; chunked bodies are refused. The limit is 64 KiB.
-- Responses are always `application/json` and always carry `api_version`.
+- Responses use `application/json`, except SSE endpoints (`text/event-stream`). JSON envelopes and SSE data always carry `api_version`.
 - Keep-alive works; the server closes the connection after any malformed request.
 - The server serves at most 16 connections at once. One more gets `503 unavailable` and is
   closed.
@@ -88,11 +88,11 @@ Failure:
 | `GET /v1/actions` | yes | The catalog: every action your grant allows, with schemas |
 | `POST /v1/actions/<name>` | yes | Invoke. Body: `{"params": {...}}` |
 | `GET /v1/jobs/<id>` | yes | One job record (same as `job.get`) |
-| `GET /v1/jobs/<id>/events` | planned | Server-sent events for one job; `Last-Event-ID` resumes |
-| `GET /v1/events` | planned | Server-sent state changes for dashboards |
+| `GET /v1/jobs/<id>/events` | yes | Server-sent events for one job; `Last-Event-ID` resumes |
+| `GET /v1/events` | yes | Current status, health and recent-job snapshots for dashboards |
 | `POST /v1/approvals` | planned | Request an operator approval for one operate call |
 
-An endpoint that is not served yet answers `404 not_found`. Until the event streams arrive, poll
+An endpoint that is not served yet answers `404 not_found`. JSON clients can also poll
 `job.events` with `after` set to the last `seq` you saw.
 
 ### The catalog
@@ -420,3 +420,34 @@ gets credential write access. Challenges are single-use, and a verified credenti
 synced before an approval becomes approved. An app or plugin must not use these internal Python
 components as a substitute for the planned production gate, socket-derived principal and live
 grant checks. This build does not expose enrollment or approval HTTP routes or `ui` commands.
+## Reference dashboards
+
+The repository includes a [dashboard starter and minimal badge](../plugins/README.md), with a
+[guide for coding agents](plugins/BUILD_A_DASHBOARD.md). Both run as local, read-only previews
+against the fixture daemon. The starter has three palettes with light/dark modes, project health,
+release/CVE notes and live SSE snapshots/job progress. Production installation, app data/actions
+and passkey approvals remain planned; the previews do not enable them.
+
+### Live event streams
+
+`GET /v1/jobs/<id>/events` sends SSE `job` messages with numeric `id: <seq>` and
+`data: {"api_version":"1.0","ok":true,"data":{"id":"<job>","event":{...}}}`.
+Reconnect with one `Last-Event-ID` header to receive only later events. Invalid, duplicate or
+ahead-of-log cursors are refused before streaming. A `complete` message carries the terminal job
+record, including any error; close your EventSource on it. The record is authoritative even if a
+worker died before writing its last state event. Corrupt sequence gaps/duplicates fail explicitly.
+
+`GET /v1/events` sends `snapshot` messages containing `data.status` (`status.get`), `data.health`
+(`health.get`) and `data.jobs` (`jobs.list`, newest 12). Changed snapshots have a content-hash id.
+Snapshots are checked every five seconds. Every connection begins with a fresh snapshot; this stream is not a historical event journal,
+and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppressed.
+
+Both streams check authorization on every read, emit a heartbeat comment every 10 seconds,
+provide `retry: 2000` and a `reconnect` rotation message before closing after 60 seconds to bound connection lifetimes. EventSource
+reconnects automatically. At most four streams are open per daemon, within its 16-connection
+limit, leaving room for ordinary requests. Slow receivers are disconnected after two seconds
+blocked writing. Shutdown wakes streams immediately. Before HTTP 200, errors use the usual JSON
+status/envelope; after headers, `api_error` messages carry an error envelope and the stream closes.
+A browser should show disconnection/stale data and retry; it must not silently show old data as live.
+JSON `job.events` remains available. No change to API_VERSION is made in this parcel; the maintainer
+must assign the additive API minor when preparing the release.

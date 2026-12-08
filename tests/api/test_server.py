@@ -92,7 +92,7 @@ def test_job_route(served, fixture_paths) -> None:
     ("POST", "/v1/actions/nope.nope", {"params": {}}, 404, "not_found"),
     ("POST", "/v1/actions/project.get", {"params": {"project": "shop\n"}}, 422,
      "invalid_params"),
-    ("GET", "/v1/events", None, 404, "not_found"),
+    ("GET", "/v1/events/missing", None, 404, "not_found"),
     ("GET", "/v1/jobs/01JAAAAAAAAAAAAAAAAAAAAAA1/events", None, 404, "not_found"),
     ("POST", "/v1/approvals", {"action": "project.rollback"}, 404, "not_found"),
     ("DELETE", "/v1/actions/status.get", None, 404, "not_found"),
