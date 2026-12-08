@@ -29,7 +29,7 @@ boxmunge --help
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) before installing anything
 on the server, and refuses to continue if it cannot. You don't need to install cosign: if there is
 none on your PATH, the client downloads a prebuilt, hash-pinned copy (about 110 MB, usually under a
-minute, once) into your cache directory and says so first. If you already have cosign, it is used.
+minute, once) into your cache directory (`~/Library/Caches/boxmunge` on macOS, `~/.cache/boxmunge` on Linux, or under `$XDG_CACHE_HOME`) and says so first. If you already have cosign, it is used.
 
 ## Set up a server and ship a project
 
