@@ -83,7 +83,7 @@ from boxmunge.root_record import RecordError, read_json, write_json
 from boxmunge.version import parse_version_string
 
 __all__ = ["SIGNING_SINCE", "AdoptionReport", "RecordError", "adopt_at_upgrade", "pending",
-           "retry_pending"]
+           "queued", "retry_pending"]
 
 # The first release that signs its snapshots when it takes them.
 SIGNING_SINCE = "0.12.4"
@@ -187,7 +187,13 @@ def adopt_at_upgrade(paths: BoxPaths, replaced: str) -> list[tuple[str, bool]]:
 def pending(paths: BoxPaths) -> dict[str, int]:
     """{project: snapshots still to adopt} from root's record. Raises
     RecordError, or PermissionError run as deploy."""
-    return {p: len(e["files"]) for p, e in sorted(_entries(paths).items()) if e["files"]}
+    return {p: len(names) for p, names in queued(paths).items()}
+
+
+def queued(paths: BoxPaths) -> dict[str, frozenset[str]]:
+    """{project: names of the snapshots still to adopt} from root's record.
+    Raises RecordError, or PermissionError run as deploy."""
+    return {p: frozenset(e["files"]) for p, e in sorted(_entries(paths).items()) if e["files"]}
 
 
 def dropped(paths: BoxPaths) -> dict[str, int]:

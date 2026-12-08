@@ -144,6 +144,14 @@ def test_bad_argv_is_a_usage_error_with_no_side_effects(box, capsysbinary, argv)
     assert sorted(p.name for p in box.project_backups(P).iterdir()) == [TEMP]
 
 
+@pytest.mark.parametrize("argv", [["--help"], ["-h"], ["help"], ["sign", "--help"]])
+def test_help_gets_the_usage_line(box, capsysbinary, argv) -> None:
+    rc, out, err = _run(box, capsysbinary, argv)
+    assert (rc, out) == (SignerExit.USAGE, b"")
+    assert err == ("boxmunge-backup-sign: usage: boxmunge-backup-sign check | "
+                   "boxmunge-backup-sign sign <project> <temp-name> <final-name>\n"), err
+
+
 @pytest.mark.parametrize("project,temp,final,reason", [
     ("MyApp", TEMP, FINAL, "bad-project"),
     (P, "encrypt-0123456789ab.tmp", FINAL, "bad-temp-name"),

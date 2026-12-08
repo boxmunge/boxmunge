@@ -172,12 +172,23 @@ def check_aide_status() -> HealthCheck:
 
 
 def check_auditd() -> HealthCheck:
-    """Check if auditd is running."""
+    """Check if auditd is running; when not, say how to start it. On Debian
+    13 audit-rules.service loads the rules and auditd requires it, so a rule
+    that failed to load (a watched path missing when it was installed)
+    leaves both down until they are started again."""
     try:
         result = _run(["systemctl", "is-active", "auditd"], timeout=10)
         if result.returncode == 0:
             return HealthCheck("auditd", "ok", "Auditd active")
-        return HealthCheck("auditd", "warn", "Auditd not active")
+        rules = _run(["systemctl", "is-failed", "audit-rules"], timeout=10)
+        if rules.returncode == 0:
+            return HealthCheck("auditd", "warn", (
+                "Auditd not active: audit-rules.service failed to load the audit rules "
+                "(`journalctl -u audit-rules` says why); once they load, "
+                "`sudo systemctl restart audit-rules auditd` starts both"))
+        return HealthCheck("auditd", "warn", (
+            "Auditd not active: `systemctl status auditd` and `auditctl -s` say why "
+            "(a host whose kernel offers no audit subsystem cannot run it)"))
     except FileNotFoundError:
         return HealthCheck("auditd", "warn", "systemctl not available")
     except subprocess.TimeoutExpired:

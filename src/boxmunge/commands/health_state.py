@@ -44,7 +44,9 @@ def _parse_ts(value: str) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _last_started(project_name: str, paths: BoxPaths) -> datetime | None:
+def last_started(project_name: str, paths: BoxPaths) -> datetime | None:
+    """When the project was last started (deploy, resume, recover), from its
+    deploy state; None when no start is recorded. Raises StateError."""
     deploy_state = read_state(paths.project_deploy_state(project_name))
     return _parse_ts(deploy_state.get("last_started_at", ""))
 
@@ -56,7 +58,7 @@ def _within_deploy_grace(project_name: str, paths: BoxPaths, now_iso: str) -> bo
     and resume. Missing field (e.g. project not started since this code
     rolled out) returns False — fall through to normal failure handling.
     """
-    started_dt = _last_started(project_name, paths)
+    started_dt = last_started(project_name, paths)
     if started_dt is None:
         return False
     now_dt = _parse_ts(now_iso)
@@ -69,7 +71,7 @@ def _stop_stands(state: dict, project_name: str, paths: BoxPaths) -> bool:
     if state.get("status") != MONITOR_STOPPED:
         return False
     stopped = _parse_ts(state.get("stopped_at", ""))
-    started = _last_started(project_name, paths)
+    started = last_started(project_name, paths)
     # A stop recorded without stopped_at cannot be shown to have been
     # restarted, so it stands until `recover`.
     if stopped is None or started is None:
