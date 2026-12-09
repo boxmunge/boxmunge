@@ -35,7 +35,7 @@ def remap_box(paths, monkeypatch, s: int = S) -> int:
         "features": {"containerd-snapshotter": False}}))
     paths.config.mkdir(parents=True, exist_ok=True)
     base = (paths.config_file.read_text() if paths.config_file.exists()
-            else "hostname: box.example.com\nadmin_email: ops@example.com\n")
+            else "hostname: box.example.com\n")
     paths.config_file.write_text(base + f"userns:\n  name: {offset.REMAP_NAME}\n  offset: {s}\n")
     monkeypatch.setattr(offset, "docker_info", lambda: remapped_info(s))
     return s

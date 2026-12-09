@@ -373,7 +373,7 @@ class TestNotifyPersistentLocks:
     def _config(self, paths: BoxPaths, pushover: str) -> None:
         paths.config_file.parent.mkdir(parents=True, exist_ok=True)
         paths.config_file.write_text(
-            f"hostname: box.example\nadmin_email: t@t\n{pushover}")
+            f"hostname: box.example\n{pushover}")
 
     @patch("boxmunge.commands.backup_cmd.log_operation")
     @patch("boxmunge.notify.send_notification", return_value=True)

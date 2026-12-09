@@ -54,7 +54,9 @@ def test_the_install_caddyfile_gets_the_issuer_in_place_and_caddy_reloads(tmp_pa
 @pytest.mark.parametrize("text", [
     WITH_ISSUER,
     "{\n    email a@example.com\n    local_certs\n}\n\nimport /etc/caddy/sites/*.conf\n",
-], ids=["already", "self-signed"])
+    "{\n    cert_issuer acme\n}\n\nimport /etc/caddy/sites/*.conf\n",
+    "{\n    local_certs\n}\n\nimport /etc/caddy/sites/*.conf\n",
+], ids=["already", "self-signed", "fresh", "fresh-self-signed"])
 def test_a_caddyfile_naming_an_issuer_is_left_alone(tmp_path, text) -> None:
     caddyfile, env = _box(tmp_path, text, "exit 1\n")
     assert _run(env).returncode == 0 and caddyfile.read_text() == text
@@ -88,8 +90,10 @@ def test_install_and_bootstrap_write_the_issuer() -> None:
     install = (REPO / "install.sh").read_text()
     assert 'bootstrap/caddy-issuer.sh"' in install
     init_host = (REPO / "bootstrap" / "init-host.sh").read_text()
-    assert "    email ${ADMIN_EMAIL}\n    cert_issuer acme\n}" in init_host
-    assert "cert_issuer acme" in (REPO / "caddy" / "Caddyfile.template").read_text()
+    assert "\n{\n    cert_issuer acme\n}\n" in init_host
+    assert "\n{\n    local_certs\n}\n" in init_host
+    assert (REPO / "caddy" / "Caddyfile.template").read_text().startswith(
+        "{\n    cert_issuer acme\n}\n")
 
 
 def test_it_holds_the_caddy_config_lock(tmp_path) -> None:
@@ -136,6 +140,18 @@ def test_a_wedged_docker_call_is_cut_and_refused_loudly(tmp_path) -> None:
     assert result.returncode == 1
     assert "did not finish within 1s; Caddy may be wedged" in result.stderr
     assert caddyfile.read_text() == INSTALLED     # put back: nothing was validated
+
+
+def test_a_wedged_inspect_leaves_the_caddyfile_unwritten(tmp_path) -> None:
+    # The running check comes before the write: an inspect that never answers
+    # must not leave an unvalidated Caddyfile behind.
+    hang = 'case "$1" in inspect) exec sleep 30;; esac\nexit 0\n'
+    caddyfile, env = _box(tmp_path, INSTALLED, hang)
+    env["CADDY_ISSUER_DOCKER_TIMEOUT"] = "1"
+    result = _run(env)
+    assert result.returncode == 1
+    assert "did not finish within 1s" in result.stderr
+    assert caddyfile.read_text() == INSTALLED
 
 
 def test_the_wedged_verdict_survives_the_watcher_being_descheduled(tmp_path) -> None:

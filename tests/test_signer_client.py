@@ -26,7 +26,7 @@ ME = os.getuid()
 
 @pytest.fixture
 def box(paths):
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@example.com\n")
+    paths.config_file.write_text("hostname: box.example.com\n")
     ensure(paths)
     paths.project_backups(P).mkdir(parents=True)
     (paths.project_backups(P) / TEMP).write_bytes(b"ciphertext")

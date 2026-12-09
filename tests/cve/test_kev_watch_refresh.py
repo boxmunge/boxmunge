@@ -58,7 +58,7 @@ def test_a_persistent_disagreement_is_noticed_nightly_and_never_by_the_watch(
     paths = make_box(tmp_path)
     pushover = Pushover(monkeypatch, paths)
     paths.config_file.write_text(yaml.safe_dump({
-        "hostname": "box.example.com", "admin_email": "ops@example.com",
+        "hostname": "box.example.com",
         "pushover": {"user_key": "u", "app_token": "t"}, "kev": {"sources": list(SOURCES)}}))
     _cache_from_cisa(paths)
     _serve(monkeypatch, {OWN: _feed(_ids(), LAGGED_AT), CISA: _feed(_ids() + NEW, CACHED_AT)})

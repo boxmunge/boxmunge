@@ -8,7 +8,7 @@
 # Usage:
 #   ./scripts/build-installer.sh
 #   scp dist/boxmunge-install.sh root@box:
-#   ssh root@box "bash boxmunge-install.sh --hostname box.example.com --email admin@example.com --ssh-key 'ssh-ed25519 AAAA...'"
+#   ssh root@box "bash boxmunge-install.sh --hostname box.example.com --ssh-key 'ssh-ed25519 AAAA...'"
 #
 # For upgrades:
 #   scp dist/boxmunge-install.sh supervisor@box:
@@ -41,7 +41,7 @@ cat > "$INSTALLER" <<'HEADER'
 # Generated — do not edit. Rebuild with: ./scripts/build-installer.sh
 #
 # Fresh install:
-#   sudo bash boxmunge-install.sh --hostname HOST --email EMAIL --ssh-key KEY [--ssh-port PORT]
+#   sudo bash boxmunge-install.sh --hostname HOST --ssh-key KEY [--ssh-port PORT]
 #
 # Upgrade:
 #   sudo bash boxmunge-install.sh
@@ -74,7 +74,7 @@ echo "Built $INSTALLER (${INSTALLER_SIZE}, bundle was ${BUNDLE_SIZE})"
 echo ""
 echo "Deploy:"
 echo "  scp $INSTALLER root@box:"
-echo "  ssh root@box \"bash boxmunge-install.sh --hostname box.example.com --email admin@example.com --ssh-key 'ssh-ed25519 ...'\""
+echo "  ssh root@box \"bash boxmunge-install.sh --hostname box.example.com --ssh-key 'ssh-ed25519 ...'\""
 echo ""
 echo "Upgrade:"
 echo "  scp $INSTALLER supervisor@box:"

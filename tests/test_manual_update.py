@@ -15,7 +15,7 @@ from boxmunge.version import write_installed_version
 
 GH = "https://github.com/boxmunge/boxmunge/releases/tag/v"
 T0 = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
-BASE = "hostname: t\nadmin_email: a@b\n"
+BASE = "hostname: t\n"
 
 
 def _manual(version="0.12.0"):

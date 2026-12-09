@@ -170,7 +170,7 @@ def test_check_after_an_interrupted_switch_leaves_the_checks_to_the_resume(
     original = '{"log-driver": "json-file"}'
     (sw.uo.ETC / "docker").mkdir()
     daemon_json = sw.uo.ETC / "docker" / "daemon.json"
-    paths.config_file.write_text("hostname: h\nadmin_email: a@b.c\n")
+    paths.config_file.write_text("hostname: h\n")
     if window.startswith("merged"):
         daemon_json.write_bytes(merged_daemon_json(original.encode()))
     else:

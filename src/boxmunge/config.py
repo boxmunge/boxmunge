@@ -55,7 +55,7 @@ BOOLEAN_BLOCKS = {
     "swap": ("managed", "swap: {managed: true}"),
 }
 
-REQUIRED_FIELDS = ["hostname", "admin_email"]
+REQUIRED_FIELDS = ["hostname"]
 
 
 def yaml_position(error: yaml.YAMLError) -> str:

@@ -77,6 +77,6 @@ def test_fixture_refuses_a_directory_with_content(tmp_path) -> None:
 
 
 def test_a_real_box_layout_is_not_a_fixture(paths) -> None:
-    paths.config_file.write_text("hostname: real.example.test\nadmin_email: a@b.test\n")
+    paths.config_file.write_text("hostname: real.example.test\n")
     with pytest.raises(FixtureError, match=f"no {FIXTURE_MARKER} file"):
         require_fixture(paths.root)

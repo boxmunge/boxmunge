@@ -11,7 +11,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.state import read_state, write_state
 
 NAME = "myapp"
-CONFIG = "hostname: t\nadmin_email: a@b\npushover:\n  user_key: u\n  app_token: a\n"
+CONFIG = "hostname: t\npushover:\n  user_key: u\n  app_token: a\n"
 
 
 @pytest.fixture
@@ -137,7 +137,7 @@ class TestConfig:
 class TestNotify:
     def test_unconfigured_pushover_is_a_warning_and_false(self, paths):
         from boxmunge.notify import notify
-        paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+        paths.config_file.write_text("hostname: t\n")
         assert notify(paths, "t", "b", component="health") is False
         entries = _log_entries(paths)
         assert entries and entries[-1]["level"] == "warn"

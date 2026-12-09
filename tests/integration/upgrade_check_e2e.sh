@@ -180,7 +180,7 @@ if ! group="$(getent group "$gid")"; then groupadd -g "$gid" docker-host; group=
 usermod -aG "${group%%:*}" deploy
 mkdir -p "$R"/{upgrade-state,bin,config,logs,state/deploy,projects,caddy/sites,env-a/boxmunge-docs}
 install -d -m 0770 -g deploy "$R/stashes"
-printf 'hostname: box.example.com\nadmin_email: ops@example.com\n' > "$R/config/boxmunge.yml"
+printf 'hostname: box.example.com\n' > "$R/config/boxmunge.yml"
 echo "$INSTALLED+abc1234" > "$R/config/version"
 cp -R /mockvenv/bin "$R/env-a/"
 echo "$INSTALLED" > "$R/env-a/release"

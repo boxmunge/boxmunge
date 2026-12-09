@@ -8,7 +8,7 @@ import pytest
 from boxmunge.commands.auto_update_cmd import run_auto_update
 from boxmunge.paths import BoxPaths
 
-BASE = "hostname: t\nadmin_email: a@b\n"
+BASE = "hostname: t\n"
 URL = "https://github.com/boxmunge/boxmunge/releases/tag/v0.3.6"
 
 

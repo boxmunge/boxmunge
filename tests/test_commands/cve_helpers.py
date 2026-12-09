@@ -113,7 +113,7 @@ class Pushover:
     def __init__(self, monkeypatch, paths: BoxPaths) -> None:
         self.sent: list[tuple[str, str, int]] = []
         paths.config_file.write_text(yaml.safe_dump({
-            "hostname": "box.example.com", "admin_email": "ops@example.com",
+            "hostname": "box.example.com",
             "pushover": {"user_key": "u", "app_token": "t"},
         }))
         monkeypatch.setattr(

@@ -25,7 +25,7 @@ def paths(tmp_path) -> BoxPaths:
     p.state.mkdir(parents=True)
     p.upgrade_state.mkdir(parents=True)
     p.config.mkdir(parents=True)
-    p.config_file.write_text("hostname: t\nadmin_email: t@t\n")
+    p.config_file.write_text("hostname: t\n")
     return p
 
 

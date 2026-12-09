@@ -25,7 +25,7 @@ def _target(tmp_path: Path) -> Target:
 
 
 def _args(*extra: str):
-    return parse_args(["root@203.0.113.5", "--email", "admin@example.com",
+    return parse_args(["root@203.0.113.5",
                        "--hostname", "box.example.com", "--yes", *extra])
 
 

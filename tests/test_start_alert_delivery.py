@@ -26,7 +26,7 @@ def box(tmp_path: Path) -> BoxPaths:
     for d in (paths.config, paths.state, paths.logs):
         d.mkdir(parents=True)
     paths.config_file.write_text(yaml.safe_dump({
-        "hostname": "box.example.com", "admin_email": "ops@example.com",
+        "hostname": "box.example.com",
         "pushover": {"user_key": "u", "app_token": "t"},
     }))
     return paths

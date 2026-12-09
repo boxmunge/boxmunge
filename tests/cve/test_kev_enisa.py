@@ -20,7 +20,7 @@ from boxmunge.cve.exploited import ExploitedSource, load_exploited
 from boxmunge.paths import BoxPaths
 
 NOW = datetime(2026, 11, 15, 3, 0, tzinfo=timezone.utc)
-_BASE = {"hostname": "box.example.com", "admin_email": "ops@example.com"}
+_BASE = {"hostname": "box.example.com"}
 
 
 class _Resp:

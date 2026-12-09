@@ -41,7 +41,7 @@ def cscli_installed(monkeypatch):
 @pytest.fixture
 def box(paths):
     paths.config.mkdir(parents=True, exist_ok=True)
-    (paths.config / "boxmunge.yml").write_text("hostname: h.example.com\nadmin_email: a@example.com\n")
+    (paths.config / "boxmunge.yml").write_text("hostname: h.example.com\n")
     return paths
 
 

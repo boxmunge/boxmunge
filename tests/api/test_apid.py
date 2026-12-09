@@ -40,7 +40,7 @@ def test_make_fixture_refuses_a_used_directory(tmp_path, capsys) -> None:
 
 
 def test_dev_mode_refuses_a_real_box(paths, sock_path, capsys) -> None:
-    paths.config_file.write_text("hostname: real.example.test\nadmin_email: a@b.test\n")
+    paths.config_file.write_text("hostname: real.example.test\n")
     with pytest.raises(SystemExit) as excinfo:
         main(["--dev", "--root", str(paths.root), "--socket", str(sock_path)])
     assert excinfo.value.code == 1

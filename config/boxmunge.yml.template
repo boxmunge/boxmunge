@@ -11,9 +11,6 @@
 
 hostname: __HOSTNAME__
 ssh_port: 922
-# Required. Install also writes it into caddy/Caddyfile as the ACME contact;
-# changing it here does not change Caddy's.
-admin_email: __ADMIN_EMAIL__
 
 pushover:
   user_key: ""

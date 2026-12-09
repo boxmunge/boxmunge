@@ -19,7 +19,7 @@ from boxmunge.webhooks import webhook_safe
 from tests.api.fakes import make_invoker
 
 CONFIG = {
-    "hostname": "box.example.com", "admin_email": "ops@example.com",
+    "hostname": "box.example.com",
     "pushover": {"user_key": "u", "app_token": "t"},
 }
 SECRET = "s3cr3t-T0KEN"

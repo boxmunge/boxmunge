@@ -37,7 +37,7 @@ def test_install_command_round_trips_hostile_values(tmp_path: Path, fake_remote,
                                                     sudo: bool) -> None:
     fake_remote.respond("ssh", "mktemp -d", stdout=WORKDIR + "\n")
     target = Target("admin", "203.0.113.5", 22, tmp_path / "known_hosts")
-    args = parse_args(["admin@203.0.113.5", "--email", "admin@example.com",
+    args = parse_args(["admin@203.0.113.5",
                        "--hostname", "box.example.com", "--yes", "--no-aide"])
     installer = _installer(tmp_path)
 
@@ -45,7 +45,7 @@ def test_install_command_round_trips_hostile_values(tmp_path: Path, fake_remote,
 
     remote = fake_remote.calls("ssh")[-1][-1]
     expected = ["sh", "-c", _RUN_VERIFIED, "sh", WORKDIR, installer.sha256,
-                "--hostname", "box.example.com", "--email", "admin@example.com",
+                "--hostname", "box.example.com",
                 "--ssh-key", HOSTILE_KEY, "--ssh-port", "922", "--no-aide"]
     assert shlex.split(remote) == (["sudo", "-n", *expected] if sudo else expected)
     subprocess.run(["sh", "-n", "-c", remote], check=True)
@@ -106,12 +106,12 @@ def test_preflight_passes_the_user_as_an_argument(tmp_path: Path, fake_remote) -
 
 @pytest.mark.parametrize("argv", [
     ["root@box.example.com", "--email", "me@example.com; touch /tmp/pwned"],
-    ["root@box.example.com", "--email", "me@example.com", "--hostname", "a.com {\n respond hi }"],
-    ["root@box.example.com", "--email", "me@example.com", "--hostname", "Box.Example.com"],
-    ["ro'ot@box.example.com", "--email", "me@example.com"],
-    ["root@-oProxyCommand=id", "--email", "me@example.com"],
-    ["root@box.example.com;id", "--email", "me@example.com"],
-    ["root@203.0.113.5", "--email", "me@example.com", "--hostname", "single-label"],
+    ["root@box.example.com", "--hostname", "a.com {\n respond hi }"],
+    ["root@box.example.com", "--hostname", "Box.Example.com"],
+    ["ro'ot@box.example.com"],
+    ["root@-oProxyCommand=id"],
+    ["root@box.example.com;id"],
+    ["root@203.0.113.5", "--hostname", "single-label"],
 ])
 def test_hostile_values_are_rejected_up_front(argv: list[str], fake_remote) -> None:
     with pytest.raises(SystemExit) as exc:
@@ -121,6 +121,6 @@ def test_hostile_values_are_rejected_up_front(argv: list[str], fake_remote) -> N
 
 
 def test_single_label_hostname_is_allowed_for_self_signed_test_setups() -> None:
-    args = parse_args(["test@localhost", "--email", "test@example.com",
+    args = parse_args(["test@localhost",
                        "--hostname", "boxmunge-test", "--self-signed-tls"])
     assert args.hostname == "boxmunge-test"

@@ -63,7 +63,7 @@ def compose_up(paths: BoxPaths) -> None:
 
 def make_box(paths: BoxPaths) -> None:
     """The project deployed and seeded, on the running (prior) daemon."""
-    paths.config_file.write_text("hostname: dind.localhost\nadmin_email: ops@example.com\n"
+    paths.config_file.write_text("hostname: dind.localhost\n"
                                  "backup_remote: \"remote:box\"\n")
     project = paths.project_dir(PROJECT)
     (project / "data" / "uploads" / "media").mkdir(parents=True)

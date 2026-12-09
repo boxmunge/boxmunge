@@ -325,7 +325,7 @@ export PATH=/stubs:$PATH
 echo ext4 > /tmp/fstype
 rm -f /.dockerenv
 mkdir -p /opt/boxmunge/config
-printf 'hostname: h.example.com\\nadmin_email: a@example.com\\n' > /opt/boxmunge/config/boxmunge.yml
+printf 'hostname: h.example.com\\n' > /opt/boxmunge/config/boxmunge.yml
 """
 
 

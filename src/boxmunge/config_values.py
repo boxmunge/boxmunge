@@ -280,7 +280,6 @@ def crowdsec_problem(value: Any) -> str | None:
 
 TOP_LEVEL: dict[str, Check] = {
     "hostname": _text,
-    "admin_email": _text,
     "ssh_port": _whole_number(1, 65535),
     "backup_remote": _optional_text,
 }

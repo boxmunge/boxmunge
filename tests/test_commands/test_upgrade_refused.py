@@ -30,7 +30,7 @@ HOSTILE = "services:\n  web:\n    image: nginx:1.25\n    privileged: true\n"
 def paths(tmp_path: Path):
     paths = _setup(tmp_path)
     paths.config_file.write_text(
-        "hostname: test\nadmin_email: t@t\n"
+        "hostname: test\n"
         "pushover:\n  user_key: u\n  app_token: t\n"
     )
     _project(paths, "good")

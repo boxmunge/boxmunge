@@ -17,7 +17,7 @@ def _ok(cmd: list[str]) -> subprocess.CompletedProcess:
 @pytest.fixture
 def configured(paths: BoxPaths) -> BoxPaths:
     paths.config_file.write_text(
-        "hostname: box.example.com\nadmin_email: a@example.com\n"
+        "hostname: box.example.com\n"
         "backup_remote: offsite:bucket\n"
     )
     paths.project_backups("myapp").mkdir(parents=True)

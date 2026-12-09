@@ -9,7 +9,7 @@ from boxmunge.report_failure import report_failure
 @pytest.fixture(autouse=True)
 def box_config(paths, monkeypatch):
     """A box with version checks on, as BoxPaths() finds it on a real box."""
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     monkeypatch.setattr("boxmunge.report_failure.BoxPaths", lambda: paths)
 
 

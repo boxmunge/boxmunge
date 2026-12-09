@@ -34,7 +34,7 @@ DATA = b"age-encryption.org/v1\n" + b"x" * 5000
 
 @pytest.fixture
 def box(paths):
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@example.com\n")
+    paths.config_file.write_text("hostname: box.example.com\n")
     ensure(paths)
     backups = paths.project_backups(P)
     backups.mkdir(parents=True)

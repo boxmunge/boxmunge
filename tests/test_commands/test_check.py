@@ -231,7 +231,7 @@ class TestRunCheckSurfacesProfileOff:
         paths.project_deploy_state(name).write_text('{"current_ref": "main"}')
         # check-all reports an unusable host config (alerts depend on it).
         paths.config_file.write_text(
-            "hostname: box.example.com\nadmin_email: ops@example.com\n",
+            "hostname: box.example.com\n",
         )
 
     def test_off_project_emits_security_off_warning(
@@ -296,7 +296,7 @@ class TestCheckAllReadOnly:
         paths.project_deploy_state(name).write_text('{"current_ref": "main"}')
         # check-all reports an unusable host config (alerts depend on it).
         paths.config_file.write_text(
-            "hostname: box.example.com\nadmin_email: ops@example.com\n",
+            "hostname: box.example.com\n",
         )
 
     def _minimal_manifest(self) -> dict:
@@ -385,7 +385,7 @@ class TestCheckAllSkipsQuarantined:
         paths.project_deploy_state(name).write_text('{"current_ref": "main"}')
         # check-all reports an unusable host config (alerts depend on it).
         paths.config_file.write_text(
-            "hostname: box.example.com\nadmin_email: ops@example.com\n",
+            "hostname: box.example.com\n",
         )
 
     def test_quarantined_project_not_checked(
@@ -471,7 +471,7 @@ class TestCheckAllSkipsLockedProject:
         paths.project_deploy_state(name).write_text('{"current_ref": "main"}')
         # check-all reports an unusable host config (alerts depend on it).
         paths.config_file.write_text(
-            "hostname: box.example.com\nadmin_email: ops@example.com\n",
+            "hostname: box.example.com\n",
         )
 
     def test_locked_project_not_checked(self, paths: BoxPaths, monkeypatch) -> None:
@@ -547,7 +547,7 @@ class TestCheckJson:
         paths.project_deploy_state(name).write_text('{"current_ref": "main"}')
         # check-all reports an unusable host config (alerts depend on it).
         paths.config_file.write_text(
-            "hostname: box.example.com\nadmin_email: ops@example.com\n",
+            "hostname: box.example.com\n",
         )
 
     def test_json_output_parses(self, paths: BoxPaths, capsys, monkeypatch) -> None:

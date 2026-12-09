@@ -24,7 +24,7 @@ from boxmunge.webhooks import webhook_safe
 from tests.api.fakes import make_invoker
 
 SECRET = "s3cr3t-T0ken-9f8e7d"
-BASE = {"hostname": "box.example.com", "admin_email": "ops@example.com",
+BASE = {"hostname": "box.example.com",
         "pushover": {"user_key": "u", "app_token": "t"}}
 
 # name -> (the settings, the setting every surface must name)

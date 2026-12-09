@@ -50,7 +50,7 @@ def _expect(seen: DockerCalls, *, compose_config: int, docker_info: int, other: 
 @pytest.fixture
 def box(paths):
     """A registered project with two bundles in the inbox."""
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     add_project("myapp", paths)
     place_bundle(paths, timestamp=V1, files={"VERSION": "v1\n"})
     place_bundle(paths, timestamp=V2, files={"VERSION": "v2\n"})

@@ -30,7 +30,7 @@ That's the real promise — not just "easy hosting," but one less tool you have 
 
 ### 1. Set up your server
 
-You need a fresh Debian 13 VPS (x86_64 or arm64) with a public IP. Download the latest self-extracting installer, copy it to the server, and run it as root with your hostname, contact email, and SSH public key:
+You need a fresh Debian 13 VPS (x86_64 or arm64) with a public IP. Download the latest self-extracting installer, copy it to the server, and run it as root with your hostname and SSH public key:
 
 ```bash
 # Locally — fetch the installer and capture your SSH public key
@@ -41,14 +41,13 @@ SSH_KEY="$(cat ~/.ssh/id_ed25519.pub)"
 # On the server — run as root
 ssh root@your-server.example.com "bash boxmunge-install.sh \
     --hostname your-server.example.com \
-    --email you@example.com \
     --ssh-key '${SSH_KEY}'"
 ```
 
 That's it. The installer carries the entire boxmunge bundle inside it — installs Docker, hardens the OS, sets up Caddy as a reverse proxy in a container, creates the `deploy` and `supervisor` users, and lays down the boxmunge CLI on the server. Takes a few minutes.
 
 Or let the client do it from your machine: `pipx install boxmunge`, then
-`boxmunge server-setup root@your-server.example.com --email you@example.com`. It verifies the
+`boxmunge server-setup root@your-server.example.com`. It verifies the
 release's cosign signature and checksums locally and the server's SSH host key before installing
 anything. See [INSTALL.md](INSTALL.md).
 

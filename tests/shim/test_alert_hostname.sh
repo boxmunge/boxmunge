@@ -15,7 +15,7 @@ source "$(dirname "$0")/lib.sh"
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
 mkdir -p "$ROOT/config"
-printf 'hostname: box-one.example\nadmin_email: ops@example.com\npushover:\n  user_key: u\n  app_token: t\n' \
+printf 'hostname: box-one.example\npushover:\n  user_key: u\n  app_token: t\n' \
     > "$ROOT/config/boxmunge.yml"
 
 # A venv python that points BoxPaths() at the throwaway root (it defaults to
@@ -53,7 +53,7 @@ sent="$(notify_via "$PYBIN" "boxmunge upgrade applied" "Updated to 9.9.9" 1)" ||
     && pass "the message is sent as given" || fail "message changed: $sent"
 
 # No Pushover configured: nothing is sent, and that is exit 3, as before.
-printf 'hostname: box-one.example\nadmin_email: ops@example.com\n' > "$ROOT/config/boxmunge.yml"
+printf 'hostname: box-one.example\n' > "$ROOT/config/boxmunge.yml"
 rc=0
 sent="$(notify_via "$PYBIN" "boxmunge upgrade applied" "m")" || rc=$?
 [[ "$rc" -eq 3 && -z "$sent" ]] \

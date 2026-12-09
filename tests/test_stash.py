@@ -47,7 +47,7 @@ class TestCreateStash:
         paths = BoxPaths(root=tmp_path / "bm")
         for d in ["config", "projects", "state/deploy", "stashes", "logs"]:
             (paths.root / d).mkdir(parents=True)
-        (paths.config_file).write_text("hostname: test\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: test\n")
         write_installed_version(paths, "0.2.0", "abc1234")
         _setup_project(paths, "myapp")
 
@@ -68,7 +68,7 @@ class TestCreateStash:
             (paths.root / d).mkdir(parents=True)
         paths.stashes.mkdir(parents=True)
         os.chmod(paths.stashes, 0o770)
-        (paths.config_file).write_text("hostname: test\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: test\n")
         write_installed_version(paths, "0.2.0", "abc1234")
         _setup_project(paths, "myapp")
 
@@ -81,7 +81,7 @@ class TestCreateStash:
         paths = BoxPaths(root=tmp_path / "bm")
         for d in ["config", "projects", "state/deploy", "stashes", "logs"]:
             (paths.root / d).mkdir(parents=True)
-        (paths.config_file).write_text("hostname: test\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: test\n")
         write_installed_version(paths, "0.2.0", "abc1234")
         _setup_project(paths, "myapp")
 
@@ -96,7 +96,7 @@ class TestCreateStash:
         paths = BoxPaths(root=tmp_path / "bm")
         for d in ["config", "projects", "state/deploy", "stashes", "logs"]:
             (paths.root / d).mkdir(parents=True)
-        (paths.config_file).write_text("hostname: test\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: test\n")
         write_installed_version(paths, "0.2.0", "abc1234")
         _setup_project(paths, "myapp")
 
@@ -139,7 +139,7 @@ class TestRestoreStash:
         paths = BoxPaths(root=tmp_path / "bm")
         for d in ["config", "projects", "state/deploy", "stashes", "logs"]:
             (paths.root / d).mkdir(parents=True)
-        (paths.config_file).write_text("hostname: test\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: test\n")
         write_installed_version(paths, "0.2.0", "abc1234")
         _setup_project(paths, "myapp")
 
@@ -158,13 +158,13 @@ class TestRestoreStash:
         paths = BoxPaths(root=tmp_path / "bm")
         for d in ["config", "projects", "state/deploy", "stashes", "logs"]:
             (paths.root / d).mkdir(parents=True)
-        (paths.config_file).write_text("hostname: test\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: test\n")
         write_installed_version(paths, "0.2.0", "abc1234")
         _setup_project(paths, "myapp")
 
         with _at(datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)):
             create_stash(paths)  # older
-        paths.config_file.write_text("hostname: latest\nadmin_email: t@t\n")
+        paths.config_file.write_text("hostname: latest\n")
         with _at(datetime(2026, 6, 1, 12, 0, 1, tzinfo=timezone.utc)):
             create_stash(paths)  # newer
 
@@ -337,7 +337,7 @@ class TestStashAtomicWrites:
     def test_rename_failure_keeps_target_intact(self, tmp_path: Path) -> None:
         """When os.rename fails mid-restore, original target file untouched."""
         paths = _make_paths(tmp_path)
-        (paths.config_file).write_text("hostname: original\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: original\n")
         write_installed_version(paths, "0.2.0", "abc1234")
         _setup_project(paths, "myapp")
         archive = create_stash(paths).path
@@ -359,7 +359,7 @@ class TestStashAtomicWrites:
 class TestStashSchemaVersion:
     def test_create_writes_meta_file(self, tmp_path: Path) -> None:
         paths = _make_paths(tmp_path)
-        (paths.config_file).write_text("hostname: t\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: t\n")
         write_installed_version(paths, "0.5.3", "deadbee")
         _setup_project(paths, "myapp")
         archive = create_stash(paths).path
@@ -375,7 +375,7 @@ class TestStashSchemaVersion:
 
     def test_restore_with_current_version(self, tmp_path: Path) -> None:
         paths = _make_paths(tmp_path)
-        (paths.config_file).write_text("hostname: t\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: t\n")
         write_installed_version(paths, "0.5.3", "deadbee")
         _setup_project(paths, "myapp")
         archive = create_stash(paths).path
@@ -402,10 +402,10 @@ class TestStashSchemaVersion:
         """The meta file is written last: an archive without one is cut short
         (or older than 0.5.3), and nothing of it is restored."""
         paths = _make_paths(tmp_path)
-        paths.config_file.write_text("hostname: current\nadmin_email: t@t\n")
+        paths.config_file.write_text("hostname: current\n")
         archive = paths.stashes / "legacy.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
-            payload = b"hostname: legacy\nadmin_email: t@t\n"
+            payload = b"hostname: legacy\n"
             info = tarfile.TarInfo(name="config/boxmunge.yml")
             info.size = len(payload)
             tar.addfile(info, io.BytesIO(payload))
@@ -413,13 +413,13 @@ class TestStashSchemaVersion:
 
         with pytest.raises(StashError, match="legacy.tar.gz has no boxmunge-stash-meta.json"):
             restore_stash(paths, archive)
-        assert paths.config_file.read_text() == "hostname: current\nadmin_email: t@t\n"
+        assert paths.config_file.read_text() == "hostname: current\n"
 
 
 class TestStashLogging:
     def test_create_emits_log_operation(self, tmp_path: Path) -> None:
         paths = _make_paths(tmp_path)
-        (paths.config_file).write_text("hostname: t\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: t\n")
         write_installed_version(paths, "0.5.3", "deadbee")
         _setup_project(paths, "myapp")
         with patch("boxmunge.stash.log_operation") as mock_log:
@@ -433,7 +433,7 @@ class TestStashLogging:
 
     def test_restore_emits_log_operation(self, tmp_path: Path) -> None:
         paths = _make_paths(tmp_path)
-        (paths.config_file).write_text("hostname: t\nadmin_email: t@t\n")
+        (paths.config_file).write_text("hostname: t\n")
         write_installed_version(paths, "0.5.3", "deadbee")
         _setup_project(paths, "myapp")
         archive = create_stash(paths).path

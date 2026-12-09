@@ -22,7 +22,7 @@ from boxmunge.version_check_optout import version_checks_off
 
 NAME = "shop"
 CONFIG = {
-    "hostname": "box.example.com", "admin_email": "ops@example.com",
+    "hostname": "box.example.com",
     "pushover": {"user_key": "u", "app_token": "t"},
 }
 ODD = {**CONFIG, "ssh_port": "922", "reboot": {"auto_reboot": "yes"}}

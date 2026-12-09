@@ -25,7 +25,7 @@ def _paths(tmp_path: Path) -> BoxPaths:
         "services:\n  caddy:\n    image: caddy:2-alpine\n    container_name: boxmunge-caddy\n"
     )
     p.config_file.write_text(
-        "hostname: t\nadmin_email: t@t\n"
+        "hostname: t\n"
         "pushover:\n  user_key: u\n  app_token: a\n"
     )
     return p

@@ -32,7 +32,7 @@ def make_box(root: Path, installed: str = "0.11.12") -> BoxPaths:
     for d in ("config", "projects", "state/deploy", "stashes", "logs", "caddy/sites",
               "upgrade-state"):
         (paths.root / d).mkdir(parents=True)
-    paths.config_file.write_text("hostname: test\nadmin_email: t@t\n")
+    paths.config_file.write_text("hostname: test\n")
     write_installed_version(paths, installed, "abc1234")
     paths.log_file.write_text(json.dumps({  # today's: logging appends, not rotates
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "level": "info",

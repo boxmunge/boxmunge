@@ -24,7 +24,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError, read_state
 from tests.backup_alert_helpers import Alerts, backed_up_project
 
-CONFIG = "hostname: box.example.com\nadmin_email: ops@example.com\n"
+CONFIG = "hostname: box.example.com\n"
 NESTED = "[" * 100_000 + "]" * 100_000
 NOW = datetime(2026, 12, 1, 3, 0, tzinfo=timezone.utc)
 

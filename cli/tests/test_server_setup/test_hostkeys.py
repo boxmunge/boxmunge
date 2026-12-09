@@ -242,7 +242,7 @@ def test_full_setup_refuses_an_unverified_host_before_any_ssh(tmp_path, keys, fa
     _offer(fake_remote, keys["other"])
     monkeypatch.setattr(command, "fetch_verified_installer",
                         lambda tag, workdir: _installer(tmp_path))
-    args = parse_args([f"root@{HOST}", "--email", "admin@example.com", "--yes",
+    args = parse_args([f"root@{HOST}", "--yes",
                        "--ssh-key", keys_line(keys), "--host-key-fingerprint", keys["ed"][2]])
     rc = command.run_server_setup(args, known_hosts=tmp_path / "kh")
     assert rc == 1
@@ -254,7 +254,7 @@ def test_full_setup_with_a_verified_host(tmp_path, keys, fake_remote, monkeypatc
     _healthy_debian(fake_remote)
     monkeypatch.setattr(command, "fetch_verified_installer",
                         lambda tag, workdir: _installer(tmp_path))
-    args = parse_args([f"root@{HOST}", "--email", "admin@example.com", "--yes",
+    args = parse_args([f"root@{HOST}", "--yes",
                        "--ssh-key", keys_line(keys), "--host-key-fingerprint", keys["ed"][2]])
     known_hosts = tmp_path / "kh"
     assert command.run_server_setup(args, known_hosts=known_hosts) == 0

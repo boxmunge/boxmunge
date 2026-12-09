@@ -23,7 +23,7 @@ downloads a prebuilt, hash-pinned copy (about 110 MB, once) into your cache dire
 
 ```bash
 # 1. Turn a fresh Debian 13 VPS (x86_64 or arm64) into a boxmunge server
-boxmunge server-setup root@box.example.com --email you@example.com
+boxmunge server-setup root@box.example.com
 
 # 2. Scaffold a project (or run init in an existing one)
 mkdir myapp && cd myapp
@@ -67,7 +67,7 @@ server-setup --help` for every option.
 | `validate [--json]` | Validate the deployed project on the server |
 | `remote COMMAND [ARGS...]` | Any other server command, e.g. `remote inbox` |
 | `mcp-serve [--server HOST]` | MCP stdio proxy to the server |
-| `server-setup [user@]host --email EMAIL` | Set up a fresh VPS |
+| `server-setup [user@]host` | Set up a fresh VPS |
 
 Every command has `--help`. Errors go to stderr and start with `ERROR:`. Exit
 codes: 0 success, 1 failure, 2 usage error, 3 client and server incompatible,

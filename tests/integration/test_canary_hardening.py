@@ -19,7 +19,7 @@ def _container_id_for(name: str) -> str:
         ["docker", "ps", "-q", "-f", f"name={name}"], text=True
     ).strip()
     if not out:
-        pytest.skip(f"Container {name} not running — canary not deployed.")
+        pytest.skip(f"Container {name} not running — the vm-test canary-demo project is not deployed.")
     return out.split("\n")[0]
 
 

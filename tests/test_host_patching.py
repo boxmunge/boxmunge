@@ -19,7 +19,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "boxmunge"
 
 def _problems(**block) -> list:
     config = copy.deepcopy(DEFAULTS)
-    config.update(hostname="box", admin_email="ops@example.com")
+    config.update(hostname="box")
     config["host_patching"].update(block)
     return value_problems(config, "boxmunge.yml")
 
@@ -112,7 +112,7 @@ def test_a_window_holding_the_os_reboot_is_named(
 
 # --- the upgrade's carry-over of --no-auto-updates --------------------------------
 
-def _yml(paths, text: str = "hostname: box\nadmin_email: ops@example.com\n") -> None:
+def _yml(paths, text: str = "hostname: box\n") -> None:
     paths.config_file.write_text(text)
 
 
@@ -143,7 +143,7 @@ def test_a_box_with_automatic_updates_keeps_the_window(paths, tmp_path: Path) ->
 
 def test_an_operators_own_block_is_left_alone(paths, tmp_path: Path) -> None:
     from boxmunge.host_patching_carry import carry_over_no_auto_updates
-    _yml(paths, "hostname: box\nadmin_email: a@b.c\nhost_patching:\n  docker: window\n")
+    _yml(paths, "hostname: box\nhost_patching:\n  docker: window\n")
     assert carry_over_no_auto_updates(paths, tmp_path / "absent") is False
 
 

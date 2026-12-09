@@ -52,8 +52,7 @@ class Box:
 
 @pytest.fixture
 def box(paths: BoxPaths, monkeypatch) -> Box:
-    paths.config_file.write_text(yaml.safe_dump({"hostname": "box",
-                                                 "admin_email": "ops@example.com"}))
+    paths.config_file.write_text(yaml.safe_dump({"hostname": "box"}))
     state = Box()
     s = docker_patch.steps
     monkeypatch.setattr(s, "refresh_lists", lambda: None)
@@ -108,7 +107,7 @@ def test_outside_the_window_nothing_runs(paths: BoxPaths, box: Box) -> None:
 
 def test_manual_holds_the_packages_whatever_the_time(paths: BoxPaths, box: Box) -> None:
     paths.config_file.write_text(yaml.safe_dump({
-        "hostname": "box", "admin_email": "ops@example.com",
+        "hostname": "box",
         "host_patching": {"docker": "manual", "accept_unpatched_docker": True}}))
     assert _run(paths) == 0 and box.installs == []
 
@@ -116,7 +115,7 @@ def test_manual_holds_the_packages_whatever_the_time(paths: BoxPaths, box: Box) 
 def test_manual_mode_failure_from_now_promises_no_retry(paths: BoxPaths, box: Box,
                                                         monkeypatch) -> None:
     paths.config_file.write_text(yaml.safe_dump({
-        "hostname": "box", "admin_email": "ops@example.com",
+        "hostname": "box",
         "host_patching": {"docker": "manual", "accept_unpatched_docker": True}}))
     monkeypatch.setattr(docker_patch, "held", lambda paths, name: name == "shop")
     box.stopped = {"shop": ["shop-web-1"]}
@@ -136,7 +135,7 @@ def test_unusable_host_patching_alerts_without_promising_a_retry(
     monkeypatch.setattr(docker_patch, "held", lambda paths, name: name == "shop")
     box.stopped = {"shop": ["shop-web-1"]}
     paths.config_file.write_text(yaml.safe_dump({
-        "hostname": "box", "admin_email": "ops@example.com",
+        "hostname": "box",
         "host_patching": {"docker": "sometimes"}}))
     assert docker_patch.run_now(paths) == 1
     box.stopped = {}
@@ -171,7 +170,7 @@ def _commands_end_their_sentence(body: str) -> None:
 def test_every_command_in_an_alert_ends_its_sentence(
         paths: BoxPaths, box: Box, monkeypatch, config: dict) -> None:
     paths.config_file.write_text(yaml.safe_dump({
-        "hostname": "box", "admin_email": "ops@example.com", "host_patching": config}))
+        "hostname": "box", "host_patching": config}))
     monkeypatch.setattr(docker_patch, "held", lambda paths, name: name == "shop")
     box.stopped = {"shop": ["shop-web-1"]}
     assert docker_patch.run_now(paths) == 1        # untouched

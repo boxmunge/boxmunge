@@ -25,7 +25,7 @@ def quiet(monkeypatch, paths, tmp_path):
     monkeypatch.setattr(checks, "_run", lambda *a, **kw: pytest.fail(f"ran {a}"))
     monkeypatch.setattr(pf, "_undeclared_root", lambda paths, r: None)
     monkeypatch.setattr(pf, "_compose_users", lambda paths, inv, r: None)
-    paths.config_file.write_text("hostname: h\nadmin_email: a@b.c\nbackup_remote: \"remote:box\"\n")
+    paths.config_file.write_text("hostname: h\nbackup_remote: \"remote:box\"\n")
     return root
 
 
@@ -231,7 +231,7 @@ def test_data_no_container_mounts_is_reported(paths, quiet) -> None:
 
 
 def test_missing_backup_remote_is_refused(paths, quiet) -> None:
-    paths.config_file.write_text("hostname: h\nadmin_email: a@b.c\n")
+    paths.config_file.write_text("hostname: h\n")
     assert "backup_remote is not configured" in _run(paths, _inv(quiet)).text()
 
 

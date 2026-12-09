@@ -108,7 +108,7 @@ def make_fixture(root: Path, *, now: datetime | None = None) -> BoxPaths:
                       paths.jobs_queue):
         directory.mkdir(parents=True, exist_ok=True)
     paths.config_file.write_text(yaml.safe_dump(
-        {"hostname": FIXTURE_HOSTNAME, "admin_email": "ops@example.test"}))
+        {"hostname": FIXTURE_HOSTNAME}))
     (paths.state / "projects.txt").write_text(
         "".join(f"{p.name}\n" for p in sorted(PROJECTS, key=lambda p: p.name)))
     for project in PROJECTS:
