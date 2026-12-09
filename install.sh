@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # boxmunge install.sh
-# Installs boxmunge on a Debian or Ubuntu VPS.
+# Installs boxmunge on a Debian 13 VPS.
 #
 # Fresh install (runs full system bootstrap first):
 #   sudo bash install.sh --hostname HOST --email EMAIL --ssh-key KEY [--ssh-port PORT]
