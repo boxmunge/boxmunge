@@ -40,7 +40,7 @@ def _confirm(prompt: str) -> bool:
 
 def installer_args(setup_args: ServerSetupArgs, hostname: str, ssh_key: str) -> list[str]:
     """install.sh arguments, one argv element per value (never shell text)."""
-    args = ["--hostname", hostname, "--email", setup_args.email,
+    args = ["--hostname", hostname,
             "--ssh-key", ssh_key, "--ssh-port", str(setup_args.boxmunge_ssh_port)]
     for flag, enabled in (("--no-aide", setup_args.no_aide),
                           ("--no-crowdsec", setup_args.no_crowdsec),

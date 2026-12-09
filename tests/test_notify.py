@@ -9,7 +9,7 @@ from unittest.mock import patch
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 
-BASE = "hostname: box.example.com\nadmin_email: ops@example.com\n"
+BASE = "hostname: box.example.com\n"
 T0 = datetime(2026, 10, 16, 9, 0, tzinfo=timezone.utc)
 
 

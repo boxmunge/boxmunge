@@ -32,7 +32,7 @@ def _as_root(deploy_uid: int, deploy_gid: int):
 class TestModes:
     def test_modes_survive_a_round_trip(self, tmp_path: Path) -> None:
         paths = _make_paths(tmp_path)
-        paths.config_file.write_text("hostname: t\nadmin_email: t@t\n")
+        paths.config_file.write_text("hostname: t\n")
         paths.backup_key.write_text("AGE-SECRET-KEY-1X\n")
         paths.backup_key.chmod(0o640)
         _setup_project(paths, "myapp")

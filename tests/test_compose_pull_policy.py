@@ -61,8 +61,7 @@ def test_validate_reports_it_as_an_error(paths, capsys) -> None:
 def test_a_start_warns_and_goes_ahead_without_applying_it(paths, capsys) -> None:
     """The start's re-validation is lenient; the start itself pulls nothing."""
     paths.config.mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text(yaml.safe_dump({"hostname": "box.example.com",
-                                                 "admin_email": "ops@example.com"}))
+    paths.config_file.write_text(yaml.safe_dump({"hostname": "box.example.com"}))
     _setup_project(paths, "myapp", VALID_MANIFEST)
     (paths.project_dir("myapp") / "compose.yml").write_text(
         "services:\n  frontend:\n    image: nginx\n    pull_policy: always\n")

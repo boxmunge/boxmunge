@@ -118,7 +118,7 @@ def test_vulncheck_auth_failure_reported_not_raised_into_cisa(tmp_path, monkeypa
     paths = BoxPaths(root=tmp_path)
     paths.config_file.parent.mkdir(parents=True)
     paths.config_file.write_text(yaml.safe_dump({
-        "hostname": "box.example.com", "admin_email": "ops@example.com",
+        "hostname": "box.example.com",
         "kev": {"sources": [KEV_DEFAULT_SOURCES[0]], "vulncheck": {"token": TOKEN}}}))
     cisa = {"dateReleased": datetime.now(timezone.utc).isoformat(),
             "vulnerabilities": [{"cveID": f"CVE-2020-{i:05d}"} for i in range(1400)]}
@@ -147,7 +147,7 @@ def test_doctor_says_once_vulncheck_is_off(paths, docker_down, capsys):
     from boxmunge.commands.doctor import run_doctor
     paths.config_file.parent.mkdir(parents=True, exist_ok=True)
     paths.config_file.write_text(yaml.safe_dump(
-        {"hostname": "box.example.com", "admin_email": "ops@example.com"}))
+        {"hostname": "box.example.com"}))
     run_doctor(paths, as_json=True)
     rows = [r for r in json.loads(capsys.readouterr().out) if r["name"] == "VulnCheck KEV"]
     assert len(rows) == 1 and rows[0]["status"] == "INFO"

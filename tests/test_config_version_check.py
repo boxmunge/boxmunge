@@ -7,7 +7,7 @@ import pytest
 from boxmunge.config import ConfigError, load_config, version_check_enabled
 from boxmunge.paths import BoxPaths
 
-BASE = "hostname: box01.example.com\nadmin_email: admin@example.com\n"
+BASE = "hostname: box01.example.com\n"
 
 
 def _load(tmp_root: Path, extra: str = "") -> dict:

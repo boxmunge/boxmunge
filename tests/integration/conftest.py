@@ -90,7 +90,6 @@ def integration_root(tmp_path_factory) -> Iterator[Path]:
     # Write minimal config
     (root / "config" / "boxmunge.yml").write_text(
         "hostname: integration-test.localhost\n"
-        "admin_email: test@test.com\n"
     )
 
     yield root

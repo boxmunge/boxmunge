@@ -41,7 +41,7 @@ def box_paths(root: Path) -> BoxPaths:
                 "caddy/sites", "system", "upgrade-state"):
         (root / sub).mkdir(parents=True)
     (root / "config" / "boxmunge.yml").write_text(
-        "hostname: images.localhost\nadmin_email: ops@example.com\n")
+        "hostname: images.localhost\n")
     return BoxPaths(root=root)
 
 

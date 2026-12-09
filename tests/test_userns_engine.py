@@ -162,7 +162,7 @@ def _real_switch_box(paths, monkeypatch, tmp_path):
     (etc / "docker").mkdir(exist_ok=True)
     original = '{"log-driver": "json-file"}'
     (etc / "docker" / "daemon.json").write_text(original)
-    paths.config_file.write_text("hostname: h\nadmin_email: a@b.c\n")
+    paths.config_file.write_text("hostname: h\n")
     j = Journal(FORWARD, "quiesced", S, daemon_json=original)
     save_journal(paths, j)
     return etc, original, j

@@ -503,7 +503,6 @@ def phase_1_server_setup(hostname: str):
         "server-setup",
         f"test@localhost",
         "-p", str(PORTS["ssh_initial"]),
-        "--email", "test@example.com",
         "--self-signed-tls",
         "--yes",
         "--hostname", hostname,

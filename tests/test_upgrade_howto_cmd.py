@@ -21,7 +21,7 @@ SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
 def _box(tmp_path: Path, *, version: str = "0.11.8+abc", optout: bool = False) -> BoxPaths:
     paths = BoxPaths(root=tmp_path / "bm")
     paths.config.mkdir(parents=True)
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n"
+    paths.config_file.write_text("hostname: t\n"
                                  + ("version_check:\n  enabled: false\n" if optout else ""))
     paths.version_file.write_text(version + "\n")
     return paths

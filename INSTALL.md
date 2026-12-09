@@ -34,7 +34,7 @@ minute, once) into your cache directory (`~/Library/Caches/boxmunge` on macOS, `
 ## Set up a server and ship a project
 
 ```bash
-boxmunge server-setup root@box.example.com --email you@example.com
+boxmunge server-setup root@box.example.com
 cd myapp
 boxmunge init --server box.example.com --host myapp.example.com
 boxmunge remote project-add myapp   # once, registers the project on the server

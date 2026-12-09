@@ -438,7 +438,8 @@ untouched: no new issuance, no restart, no dropped connections. The action API r
 
 Let's Encrypt is Caddy's only certificate issuer (`cert_issuer acme` in `caddy/Caddyfile`). With
 a ZeroSSL fallback, an order ZeroSSL told to wait could hold a host's issue lock for hours, past
-the point where DNS was right and Let's Encrypt would have issued.
+the point where DNS was right and Let's Encrypt would have issued. Caddy's Let's Encrypt account
+has no contact address: boxmunge asks for no email address, and Let's Encrypt needs none.
 
 The health tick probes every production host the same way every 5 minutes. A host with no valid
 certificate (missing, expired, for another name, or no handshake) for more than 15 minutes is

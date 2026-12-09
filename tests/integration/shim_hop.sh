@@ -148,7 +148,7 @@ release "$NEW" /bundle/boxmunge/scripts/boxmunge-upgrade /tmp/install.sh
 useradd -m -s /bin/bash deploy
 mkdir -p "$R"/{upgrade-state,bin,state/deploy,config,projects,caddy/sites,env-a/boxmunge-docs}
 install -d -m 0770 "$R/stashes"
-printf 'hostname: box.example.com\nadmin_email: ops@example.com\n' > "$R/config/boxmunge.yml"
+printf 'hostname: box.example.com\n' > "$R/config/boxmunge.yml"
 cp -R /mockvenv/bin "$R/env-a/"
 echo "$WAS" > "$R/env-a/release"
 echo "$WAS+abc1234" > "$R/config/version"

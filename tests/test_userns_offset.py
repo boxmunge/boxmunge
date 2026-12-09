@@ -68,7 +68,7 @@ def test_daemon_remapped_without_any_record_is_inconsistent(paths, monkeypatch) 
     "userns:\n  name: boxmunge-remap\n  offset: true\n",
 ])
 def test_malformed_record_is_refused(paths, block) -> None:
-    paths.config_file.write_text("hostname: h\nadmin_email: a@b.c\n" + block)
+    paths.config_file.write_text("hostname: h\n" + block)
     with pytest.raises(RemapError, match="userns must be"):
         recorded_offset(paths)
 
@@ -104,7 +104,7 @@ def test_allocation_refuses_a_misshapen_existing_range(tmp_path) -> None:
 
 
 def test_record_is_appended_keeping_comments_mode_and_owner(paths) -> None:
-    paths.config_file.write_text("# keep me\nhostname: h\nadmin_email: a@b.c\n")
+    paths.config_file.write_text("# keep me\nhostname: h\n")
     paths.config_file.chmod(0o640)
     write_offset_record(paths, S)
     text = paths.config_file.read_text()
@@ -116,7 +116,7 @@ def test_record_is_appended_keeping_comments_mode_and_owner(paths) -> None:
         write_offset_record(paths, 2 * S)
     remove_offset_record(paths, S)
     assert recorded_offset(paths) is None
-    assert paths.config_file.read_text() == "# keep me\nhostname: h\nadmin_email: a@b.c\n"
+    assert paths.config_file.read_text() == "# keep me\nhostname: h\n"
 
 
 def test_docker_info_must_be_a_json_object(monkeypatch) -> None:

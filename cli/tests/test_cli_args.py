@@ -42,7 +42,7 @@ def test_help_runs_nothing(project: Path, fake_remote, command: str, flag: str,
 def test_unknown_flag_is_a_usage_error(project: Path, fake_remote, command: str,
                                        capsys) -> None:
     required = {"init": ["--server", "box.example.com"], "secrets": ["list"],
-                "server-setup": ["root@box.example.com", "--email", "a@example.com"]}
+                "server-setup": ["root@box.example.com"]}
     assert run_cli([command, *required.get(command, []), "--no-such-flag"]) == 2
     assert fake_remote.calls() == []
     assert "--no-such-flag" in capsys.readouterr().err
@@ -88,24 +88,34 @@ def test_bundle_defaults_to_the_current_directory(project: Path, tmp_path: Path)
 
 
 def test_server_setup_has_no_reboot_window(project: Path) -> None:
-    assert run_cli(["server-setup", "root@203.0.113.5", "--email", "a@example.com",
+    assert run_cli(["server-setup", "root@203.0.113.5",
                     "--reboot-window", "05:00"]) == 2
 
 
 def test_server_setup_without_yes_needs_a_terminal(project: Path, fake_remote,
                                                    monkeypatch, capsys) -> None:
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
-    rc = run_cli(["server-setup", "root@box.example.com", "--email", "a@example.com"])
+    rc = run_cli(["server-setup", "root@box.example.com"])
     assert rc == 2
     assert "--yes" in capsys.readouterr().err
     assert fake_remote.calls() == []
+
+
+def test_server_setup_warns_once_about_email_and_carries_on(project: Path, fake_remote,
+                                                            monkeypatch, capsys) -> None:
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    rc = run_cli(["server-setup", "root@box.example.com", "--email", "a@example.com"])
+    assert rc == 2  # refused later, for the missing --yes, not for --email
+    err = capsys.readouterr().err
+    assert err.count("--email is deprecated") == 1
+    assert "--yes" in err
 
 
 def test_server_setup_with_stdin_closed_needs_yes(project: Path, fake_remote,
                                                   monkeypatch, capsys) -> None:
     """`server-setup ... <&-`: no stdin at all is refused like a pipe, not a traceback."""
     monkeypatch.setattr("sys.stdin", None)
-    rc = run_cli(["server-setup", "root@box.example.com", "--email", "a@example.com"])
+    rc = run_cli(["server-setup", "root@box.example.com"])
     assert rc == 2
     assert "--yes" in capsys.readouterr().err
     assert fake_remote.calls() == []

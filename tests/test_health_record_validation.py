@@ -26,7 +26,7 @@ BAD = [
     ({"stopped_at": 7}, "stopped_at"),
     ({"status": ["ok"]}, "status"),
 ]
-CONFIG = "hostname: t\nadmin_email: a@b\npushover:\n  user_key: u\n  app_token: a\n"
+CONFIG = "hostname: t\npushover:\n  user_key: u\n  app_token: a\n"
 
 
 @pytest.fixture

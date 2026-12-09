@@ -3,7 +3,7 @@
 # Installs boxmunge on a Debian 13 VPS.
 #
 # Fresh install (runs full system bootstrap first):
-#   sudo bash install.sh --hostname HOST --email EMAIL --ssh-key KEY [--ssh-port PORT]
+#   sudo bash install.sh --hostname HOST --ssh-key KEY [--ssh-port PORT]
 #
 # Upgrade (SSH in as deploy user, elevate with sudo):
 #   sudo bash install.sh
@@ -166,7 +166,7 @@ install_trivy
 if [[ ! -f "${BOXMUNGE_ROOT}/config/boxmunge.yml" ]]; then
     if [[ $# -eq 0 ]]; then
         echo "ERROR: Fresh install detected — system bootstrap arguments required." >&2
-        echo "Usage: sudo bash install.sh --hostname HOST --email EMAIL --ssh-key KEY [--ssh-port PORT]" >&2
+        echo "Usage: sudo bash install.sh --hostname HOST --ssh-key KEY [--ssh-port PORT]" >&2
         exit 1
     fi
     bash "${SCRIPT_DIR}/bootstrap/init-host.sh" "$@"
@@ -357,6 +357,7 @@ refresh_caddy
 refresh_caddy_issuer() {
     local rc=0
     BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-issuer.sh" || rc=$?
+    CADDY_ISSUER_RC="${rc}"
     case "${rc}" in
         0) ;;
         3) note_incomplete "${BOXMUNGE_ROOT}/caddy/Caddyfile was not changed (see above): add" \
@@ -366,6 +367,30 @@ refresh_caddy_issuer() {
     esac
 }
 refresh_caddy_issuer
+
+# No email address in Caddy's settings or its stored Let's Encrypt accounts
+# (boxmunge no longer asks for one): see the script, which restarts Caddy once
+# when it changes anything. After the issuer step, and only when that step
+# left the Caddyfile as it means to (0, 3, 4): its rewrite finds install's
+# old Caddyfile by the email line, so a failed one still finds it next run.
+refresh_caddy_contact() {
+    local rc=0
+    if [[ ! "${CADDY_ISSUER_RC}" =~ ^[034]$ ]]; then
+        echo "  Caddy's email setting is left until the issuer step above succeeds"
+        return 0
+    fi
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-acme-contact.sh" || rc=$?
+    case "${rc}" in
+        0) ;;
+        3) note_incomplete "Caddy's stored Let's Encrypt accounts were not removed; the ERROR above" \
+               "names the command that does it, as supervisor (or run install.sh again)" ;;
+        4) note_incomplete "Caddy was not restarted, so it keeps using its old Let's Encrypt" \
+               "account. Restart it as supervisor: sudo docker restart boxmunge-caddy" ;;
+        *) note_incomplete "the email address was not removed from Caddy's settings (see above);" \
+               "fix the cause and run install.sh again" ;;
+    esac
+}
+refresh_caddy_contact
 
 # Caddy's trusted proxies and CrowdSec's allowlist follow boxmunge.yml's `cdn`
 # block (a CDN's ranges and visitor header; none unless set) and carry the

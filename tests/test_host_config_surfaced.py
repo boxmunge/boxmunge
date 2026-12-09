@@ -9,7 +9,7 @@ from boxmunge.commands import help as help_cmd
 from boxmunge.paths import BoxPaths
 from boxmunge.tui.data import load_host_info
 
-CONFIG = {"hostname": "box.example.com", "admin_email": "ops@example.com"}
+CONFIG = {"hostname": "box.example.com"}
 ODD = {**CONFIG, "ssh_port": "922"}
 
 

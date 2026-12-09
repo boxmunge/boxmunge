@@ -94,7 +94,7 @@ def test_a_snapshot_ahead_of_the_clock_stops_expiry(paths, backups, capsys) -> N
 
 
 def _config(paths, extra: str) -> None:
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@example.com\n"
+    paths.config_file.write_text("hostname: box.example.com\n"
                                  + extra)
 
 

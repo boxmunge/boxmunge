@@ -17,7 +17,7 @@ def _setup_paths(tmp_path: Path) -> BoxPaths:
     for d in ["config", "projects", "state/deploy", "stashes", "logs",
               "caddy/sites", "upgrade-state"]:
         (paths.root / d).mkdir(parents=True)
-    paths.config_file.write_text("hostname: test\nadmin_email: t@t\n")
+    paths.config_file.write_text("hostname: test\n")
     write_installed_version(paths, "0.11.12", "abc1234")
     return paths
 
@@ -173,7 +173,7 @@ class TestLockSkipPushoverNotification:
         # Configure pushover so the wrapper actually attempts to send
         paths = _setup_paths(tmp_path)
         paths.config_file.write_text(
-            "hostname: test\nadmin_email: t@t\n"
+            "hostname: test\n"
             "pushover:\n  user_key: u\n  app_token: t\n"
         )
         self._make_project(paths, "alpha")
@@ -208,7 +208,7 @@ class TestLockSkipPushoverNotification:
     ) -> None:
         paths = _setup_paths(tmp_path)
         paths.config_file.write_text(
-            "hostname: test\nadmin_email: t@t\n"
+            "hostname: test\n"
             "pushover:\n  user_key: u\n  app_token: t\n"
         )
         self._make_project(paths, "alpha")

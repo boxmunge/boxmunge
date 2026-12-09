@@ -385,7 +385,6 @@ def _write_config(paths: BoxPaths, *, user_key: str, app_token: str) -> None:
     import yaml
     cfg = {
         "hostname": "host.example.com",
-        "admin_email": "a@example.com",
         "pushover": {"user_key": user_key, "app_token": app_token},
     }
     paths.config_file.write_text(yaml.safe_dump(cfg))

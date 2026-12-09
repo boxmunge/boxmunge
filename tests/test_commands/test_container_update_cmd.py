@@ -17,7 +17,7 @@ def paths(tmp_path):
     (p.caddy / "compose.yml").write_text(
         "services:\n  caddy:\n    image: caddy:2-alpine\n    container_name: boxmunge-caddy\n"
     )
-    p.config_file.write_text("hostname: t\nadmin_email: t@t\n")
+    p.config_file.write_text("hostname: t\n")
     return p
 
 
@@ -49,7 +49,7 @@ class TestProbationGate:
 class TestDisabledMaster:
     def test_skips_when_box_disabled(self, paths):
         paths.config_file.write_text(
-            "hostname: t\nadmin_email: t@t\n"
+            "hostname: t\n"
             "container_updates:\n  enabled: false\n"
         )
         with patch("boxmunge.commands.container_update_cmd.update_target_locked") as mock_update:
@@ -540,7 +540,7 @@ def test_trust_notices_go_out_with_container_updates_disabled(paths) -> None:
     """R1-P2-1: the notice is what makes an agent's trust visible, so every
     real run sends it, container updates on or off; a dry run does not."""
     from boxmunge.supply_chain import trust_notices
-    paths.config_file.write_text("hostname: t\nadmin_email: t@t\n"
+    paths.config_file.write_text("hostname: t\n"
                                  "container_updates:\n  enabled: false\n")
     event = _pending_trust(paths)
     with patch("boxmunge.commands.container_update_cmd.send_alerts", return_value=1) as send:

@@ -1,0 +1,12 @@
+{
+ "id": "0.12.7-caddy-account-without-email",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "No email address is needed; Caddy's Let's Encrypt account has no contact address",
+ "change": "boxmunge no longer asks for an email address: the installer and server-setup take none, and --email is still accepted but ignored, with a warning. The upgrade removes the email setting from caddy/Caddyfile's global options and Caddy's stored Let's Encrypt accounts, then restarts Caddy once, for a few seconds. Caddy registers a fresh Let's Encrypt account with no contact address when it next needs one. One new account per box is well inside Let's Encrypt's limit of 10 new accounts per IP address per 3 hours, so upgrading many boxes at once is not a problem. Certificates already issued are kept and keep being served. The admin_email line in boxmunge.yml is no longer read or required; it stays in the file for now, because the release a rollback returns to still requires it.",
+ "verify": "caddy/Caddyfile has no email line, and as supervisor sudo docker exec boxmunge-caddy ls /data/caddy/acme/acme-v02.api.letsencrypt.org-directory/users lists only default, or nothing yet. caddy-status shows the same certificates as before the upgrade.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

@@ -32,7 +32,7 @@ def _box(tmp_path: Path, before_deploy=lambda paths: None) -> BoxPaths:
     for d in ["config", "projects", "state/deploy", "stashes", "logs",
               "caddy/sites", "upgrade-state"]:
         (paths.root / d).mkdir(parents=True)
-    paths.config_file.write_text("hostname: test\nadmin_email: t@t\n")
+    paths.config_file.write_text("hostname: test\n")
     write_installed_version(paths, "0.11.12", "abc1234")
     pdir = paths.project_dir("shop")
     pdir.mkdir(parents=True)

@@ -16,7 +16,7 @@ ALLOW = ["203.0.113.7", "198.51.100.0/24"]
 
 def _config(paths, **extra) -> None:
     paths.config_file.write_text(yaml.safe_dump(
-        {"hostname": "box.example.com", "admin_email": "ops@example.com", **extra}))
+        {"hostname": "box.example.com", **extra}))
 
 
 @pytest.fixture

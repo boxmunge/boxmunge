@@ -16,9 +16,6 @@ _LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 # _HOST_LABEL_RE) accepts it, and the looser RFC 1123 form for test setups.
 _DNS_NAME = re.compile(rf"({_LABEL}\.)+[a-z]{{2,}}")
 _RFC1123_NAME = re.compile(rf"{_LABEL}(\.{_LABEL})*")
-_EMAIL = re.compile(
-    r"[A-Za-z0-9._%+-]+@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}"
-)
 _LOGIN_USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 
 
@@ -29,12 +26,6 @@ def dns_hostname(value: str, public: bool = True) -> str:
         kind = "public DNS name" if public else "hostname"
         raise ValueError(f"invalid hostname {value!r}: expected a lowercase {kind} "
                          "such as box.example.com")
-    return value
-
-
-def email(value: str) -> str:
-    if not _EMAIL.fullmatch(value):
-        raise ValueError(f"invalid email {value!r}: expected name@example.com")
     return value
 
 

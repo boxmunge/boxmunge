@@ -21,7 +21,7 @@ def signing_box(paths: BoxPaths) -> BoxPaths:
     """This box's signing key and public record (and a boxmunge.yml if the
     test has none: the trusted keys are read from it)."""
     if not paths.config_file.exists():
-        paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@example.com\n")
+        paths.config_file.write_text("hostname: box.example.com\n")
     bk.ensure(paths)
     return paths
 

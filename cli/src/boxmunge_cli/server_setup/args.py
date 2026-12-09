@@ -28,13 +28,15 @@ terminal after its fingerprint is shown. The verified key is recorded for
 both the current port and the post-setup port.
 """
 
+EMAIL_DEPRECATED = ("WARNING: --email is deprecated and its value was ignored: "
+                    "boxmunge no longer needs an email address.")
+
 
 @dataclass
 class ServerSetupArgs:
     user: str
     host: str
     port: int
-    email: str
     ssh_key_arg: str | None = None
     hostname: str = ""
     boxmunge_ssh_port: int = 922
@@ -81,8 +83,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="Server to set up")
     p.add_argument("-p", "--port", type=_port, default=22,
                    help="Current SSH port of the server (default: 22)")
-    p.add_argument("--email", required=True, type=_checked(validate.email),
-                   help="Contact address for Let's Encrypt (never collected by boxmunge)")
+    # Deprecated: accepted so older scripts keep working, then ignored.
+    p.add_argument("--email", metavar="VALUE", help=argparse.SUPPRESS)
     p.add_argument("--ssh-key", dest="ssh_key_arg", metavar="KEY",
                    help="Public key (file or inline) for the deploy and supervisor "
                         "users (default: from ssh-agent or ~/.ssh/*.pub)")
@@ -123,8 +125,10 @@ def from_namespace(ns: argparse.Namespace) -> ServerSetupArgs:
                 "DNS name (used for its TLS certificate).")
         hostname = host
     validate.dns_hostname(hostname, public=not ns.self_signed_tls)
+    if ns.email is not None:
+        print(EMAIL_DEPRECATED, file=sys.stderr)
     return ServerSetupArgs(
-        user=user, host=host, port=ns.port, email=ns.email,
+        user=user, host=host, port=ns.port,
         ssh_key_arg=ns.ssh_key_arg, hostname=hostname,
         boxmunge_ssh_port=ns.boxmunge_ssh_port,
         no_aide=ns.no_aide, no_crowdsec=ns.no_crowdsec,

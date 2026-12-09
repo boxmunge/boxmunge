@@ -27,7 +27,7 @@ userns_identity "$S"
 userns_daemon_json
 export BOXMUNGE_ROOT=/tmp/bm
 install -d -m 750 /tmp/bm/config /tmp/bm/caddy
-printf 'hostname: h\\nadmin_email: a@b.c\\n' > /tmp/bm/config/boxmunge.yml
+printf 'hostname: h\\n' > /tmp/bm/config/boxmunge.yml
 userns_record "$S"; userns_journal_committed "$S"
 echo "again=$(userns_allocate)"
 echo "subuid=$(grep '^boxmunge-remap:' /etc/subuid | tr '\\n' ' ')"

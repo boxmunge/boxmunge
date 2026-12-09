@@ -273,10 +273,10 @@ def test_the_check_stops_at_its_deadline(paths, monkeypatch) -> None:
 
 def test_configured_resolvers_replace_the_public_ones(paths) -> None:
     from boxmunge.dns_preflight import resolvers
-    paths.config_file.write_text('hostname: b.example.com\nadmin_email: a@example.com\n'
+    paths.config_file.write_text('hostname: b.example.com\n'
                                  'dns:\n  resolvers: ["192.0.2.53"]\n')
     assert resolvers(paths) == (("192.0.2.53", ("192.0.2.53",)),)
-    paths.config_file.write_text('hostname: b.example.com\nadmin_email: a@example.com\n'
+    paths.config_file.write_text('hostname: b.example.com\n'
                                  'dns:\n  resolvers: [nope]\n')
     from boxmunge.config import ConfigError
     with pytest.raises(ConfigError, match="'dns' in .* must be"):
@@ -336,7 +336,7 @@ def test_a_timeout_is_one_headline_without_the_dns_advice(paths, monkeypatch, ca
 def test_loopback_resolvers_are_refused_and_private_ones_warned(paths, capsys) -> None:
     from boxmunge.config import ConfigError
     from boxmunge.dns_preflight import resolvers
-    base = 'hostname: b.example.com\nadmin_email: a@example.com\n'
+    base = 'hostname: b.example.com\n'
     paths.config_file.write_text(base + 'dns:\n  resolvers: ["127.0.0.53"]\n')
     with pytest.raises(ConfigError, match="loopback"):
         resolvers(paths)

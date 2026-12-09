@@ -7,7 +7,7 @@ from boxmunge_cli.server_setup.args import parse_args
 from boxmunge_cli.server_setup.command import installer_args, run_server_setup
 from boxmunge_cli.server_setup.version_check_notice import NOTICE
 
-BASE = ["root@203.0.113.5", "--email", "admin@example.com", "--hostname", "box.example.com"]
+BASE = ["root@203.0.113.5", "--hostname", "box.example.com"]
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl me@example.com"
 
 

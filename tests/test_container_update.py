@@ -20,7 +20,7 @@ def paths(tmp_path):
     (p.caddy / "compose.yml").write_text(
         "services:\n  caddy:\n    image: caddy:2-alpine\n    container_name: boxmunge-caddy\n"
     )
-    p.config_file.write_text("hostname: t\nadmin_email: t@t\n")
+    p.config_file.write_text("hostname: t\n")
     return p
 
 

@@ -198,7 +198,7 @@ def box(tmp_path_factory):
     paths = BoxPaths(root=root)
     with pytest.MonkeyPatch.context() as mp:
         stand_ins(mp)
-        paths.config_file.write_text("hostname: dind.localhost\nadmin_email: ops@example.com\n"
+        paths.config_file.write_text("hostname: dind.localhost\n"
                                      "backup_remote: \"remote:box\"\n")
         project = paths.project_dir(PROJECT)
         project.mkdir()

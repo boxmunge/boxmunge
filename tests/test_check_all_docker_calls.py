@@ -51,7 +51,7 @@ class Docker:
 
 @pytest.fixture
 def box(paths: BoxPaths, monkeypatch) -> Docker:
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: ops@example.com\n")
+    paths.config_file.write_text("hostname: box.example.com\n")
     for name in PROJECTS:
         paths.project_dir(name).mkdir(parents=True)
         paths.project_manifest(name).write_text(yaml.dump({

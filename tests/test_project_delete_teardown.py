@@ -42,7 +42,7 @@ def _state_files(paths: BoxPaths) -> list[Path]:
 
 @pytest.fixture
 def box(paths: BoxPaths) -> BoxPaths:
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     pdir = paths.project_dir(NAME)
     pdir.mkdir(parents=True)
     (pdir / "manifest.yml").write_text(yaml.dump({

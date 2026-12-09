@@ -28,7 +28,7 @@ def _project(paths: BoxPaths, name: str) -> None:
 @pytest.fixture
 def box(paths: BoxPaths) -> BoxPaths:
     paths.config_file.parent.mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@b.c\n")
+    paths.config_file.write_text("hostname: box.example.com\n")
     _project(paths, "aaa")
     _project(paths, LEGACY)
     return paths

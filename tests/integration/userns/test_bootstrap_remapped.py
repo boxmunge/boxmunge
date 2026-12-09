@@ -102,7 +102,7 @@ def test_fresh_install_is_remapped_and_caddy_works(daemon, tmp_path: Path) -> No
     root = tmp_path / "boxmunge"
     (root / "config").mkdir(parents=True)
     (root / "config" / "boxmunge.yml").write_text(
-        "hostname: dind.localhost\nadmin_email: ops@example.com\n")
+        "hostname: dind.localhost\n")
     _init_host_caddy(root)
     done = userns(f"userns_record {s} && userns_journal_committed {s}", root)
     assert done.returncode == 0, done.stderr

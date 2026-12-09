@@ -85,7 +85,7 @@ def test_host_value_over_72_refused() -> None:
 
 
 def value_problems_for(config: dict) -> list[Problem]:
-    config = {"hostname": "h", "admin_email": "a@example.com", **config}
+    config = {"hostname": "h", **config}
     for key, default in DEFAULTS.items():
         config.setdefault(key, default)
     return value_problems(config, "config.yml")

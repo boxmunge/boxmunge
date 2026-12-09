@@ -19,7 +19,7 @@ T0 = datetime(2026, 11, 29, 22, 23, tzinfo=timezone.utc)
 
 def _pushover(paths) -> None:
     paths.config_file.parent.mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@example.com\n"
+    paths.config_file.write_text("hostname: box.example.com\n"
                                  "pushover:\n  user_key: u\n  app_token: t\n")
 
 

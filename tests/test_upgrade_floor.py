@@ -25,7 +25,7 @@ def _box(tmp_path: Path, recorded: str | None) -> BoxPaths:
     paths = BoxPaths(root=tmp_path / "bm")
     for d in ["config", "projects", "state/deploy", "caddy/sites"]:
         (paths.root / d).mkdir(parents=True)
-    paths.config_file.write_text("hostname: test\nadmin_email: t@t\n")
+    paths.config_file.write_text("hostname: test\n")
     if recorded is not None:
         paths.version_file.write_text(recorded + "\n")
     return paths

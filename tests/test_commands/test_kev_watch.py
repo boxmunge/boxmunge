@@ -323,7 +323,7 @@ def test_the_fleet_scan_waits_for_a_held_lock_and_then_proceeds(env, monkeypatch
 def _box(tmp_path, monkeypatch, kev_block):
     paths = make_box(tmp_path)
     paths.config_file.write_text(yaml.safe_dump(
-        {"hostname": "box.example.com", "admin_email": "ops@example.com", "kev": kev_block}))
+        {"hostname": "box.example.com", "kev": kev_block}))
     timer = tmp_path / "kev-watch.timer"
     timer.write_text("")
     old = NOW.timestamp() - 3600 * 5

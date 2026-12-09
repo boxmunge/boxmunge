@@ -23,7 +23,7 @@ class TestDeployResumeGracePeriod:
         (paths.state / "health").mkdir(parents=True, exist_ok=True)
         (paths.root / "logs").mkdir(parents=True, exist_ok=True)
         (paths.root / "config").mkdir(parents=True, exist_ok=True)
-        paths.config_file.write_text("hostname: t\nadmin_email: t@t\n")
+        paths.config_file.write_text("hostname: t\n")
 
     def test_warning_within_grace_does_not_mark_failing(self, paths: BoxPaths):
         from datetime import datetime, timezone
@@ -133,7 +133,7 @@ class TestCriticalCleanup:
 
     def _write_pushover_config(self, paths: BoxPaths) -> None:
         paths.config_file.write_text(
-            "hostname: t\nadmin_email: t@t\n"
+            "hostname: t\n"
             "pushover:\n  user_key: u\n  app_token: a\n"
         )
 
@@ -167,7 +167,7 @@ class TestCriticalCleanup:
 
         self._setup(paths)
         # No pushover config: write a minimal config that omits keys.
-        paths.config_file.write_text("hostname: t\nadmin_email: t@t\n")
+        paths.config_file.write_text("hostname: t\n")
 
         with patch("boxmunge.notify.send_notification") as mock_send, \
              patch("boxmunge.commands.health_state.compose_down"), \

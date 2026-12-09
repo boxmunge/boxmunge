@@ -33,7 +33,7 @@ from tests.api.fakes import make_invoker
 from tests.test_commands.test_backup_sync import _ok
 
 CONFIG = {
-    "hostname": "box.example.com", "admin_email": "ops@example.com",
+    "hostname": "box.example.com",
     "pushover": {"user_key": "u", "app_token": "t"},
     "backup_remote": "offsite:bucket",
 }

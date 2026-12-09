@@ -49,7 +49,7 @@ name_format = NONE
 max_log_file_action = ROTATE
 space_left = 75
 """
-BASE_CONFIG = "hostname: box.example.test\nadmin_email: ops@example.test\n"
+BASE_CONFIG = "hostname: box.example.test\n"
 
 
 def ago(days: float) -> float:

@@ -234,7 +234,7 @@ def configured(paths, monkeypatch):
     write_mirror(paths)   # as retention-apply leaves it: nothing held
 
     def write(extra: str = "backup_remote_max_age: 35d\n"):
-        paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@example.com\n"
+        paths.config_file.write_text("hostname: box.example.com\n"
                                      "backup_remote: offsite:bucket\n" + extra)
         (paths.projects / "app").mkdir(parents=True, exist_ok=True)
         return paths

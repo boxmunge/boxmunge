@@ -307,7 +307,7 @@ def install_old_release(hostname: str, tarball: Path) -> None:
     preinstall_gnupg_for_old_release()
     trust_host_key()
     cmd = ["boxmunge", "server-setup", "test@localhost", "-p", str(vm.PORTS["ssh_initial"]),
-           "--email", "test@example.com", "--self-signed-tls", "--yes", "--hostname", hostname,
+           "--self-signed-tls", "--yes", "--hostname", hostname,
            "--boxmunge-ssh-port", "922", "--no-aide", "--no-crowdsec", "--no-auto-updates",
            "--local-bundle", str(tarball)]
     log = WORK / "server-setup.log"

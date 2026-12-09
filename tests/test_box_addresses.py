@@ -32,7 +32,7 @@ def _ip(stdout: str = IP_JSON, rc: int = 0):
 
 def _config(paths, extra: str = "") -> None:
     paths.config_file.parent.mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@example.com\n"
+    paths.config_file.write_text("hostname: box.example.com\n"
                                  + extra)
 
 

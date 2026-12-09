@@ -33,7 +33,7 @@ def healthy_os_updates(monkeypatch) -> None:
 def box(paths):
     for d in (paths.upgrade_state, paths.state, paths.root / "logs"):
         d.mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     write_installed_version(paths, "0.3.5", "abc1234")
     return paths
 

@@ -15,7 +15,7 @@ from boxmunge.config import ConfigError, load_config
 from boxmunge.paths import BoxPaths
 from boxmunge.state import read_state
 
-CONFIG = ("hostname: box.example.com\nadmin_email: ops@example.com\n"
+CONFIG = ("hostname: box.example.com\n"
           "pushover: {user_key: u, app_token: t}\n"
           "health:\n  alert_threshold: '3'\n")
 

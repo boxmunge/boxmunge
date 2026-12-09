@@ -9,7 +9,7 @@ from boxmunge.config import ConfigError, load_config
 from boxmunge.paths import BoxPaths
 from boxmunge.retention_config import RetentionSettings, parse_age, retention_settings
 
-BASE = "hostname: box.example.test\nadmin_email: ops@example.test\n"
+BASE = "hostname: box.example.test\n"
 
 
 @pytest.mark.parametrize("text,days", [("30d", 30), ("1d", 1), ("4w", 28), ("1w", 7),

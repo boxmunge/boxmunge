@@ -87,7 +87,7 @@ def test_auto_update_reports_a_planted_lock(paths, tmp_path, capsys, monkeypatch
     from boxmunge.os_updates import OsUpdateStatus
     monkeypatch.setattr("boxmunge.os_updates.inspect_os_updates",
                         lambda: OsUpdateStatus(stamp_age=timedelta(hours=1)))
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     fifo = _plant(paths.upgrade_lock, "fifo", tmp_path)
     assert _within(lambda: run_auto_update(paths), fifo) == 1
     err = capsys.readouterr().err
@@ -108,7 +108,7 @@ def test_discovery_reports_a_planted_blocklist_as_an_error_action(
     import json
     from unittest.mock import patch
     from boxmunge.commands.discover_update_cmd import cmd_discover_update
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     fifo = _plant(paths.blocklist, "fifo", tmp_path)
     candidate = {"version": "9.9.9", "class": "security", "url": "https://example.com/x"}
     with patch("boxmunge.commands.discover_update_cmd.BoxPaths", return_value=paths), \
