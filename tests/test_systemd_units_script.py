@@ -242,3 +242,48 @@ def test_the_units_started_are_those_the_apply_restarts() -> None:
     block = text[text.index("STARTED_UNITS=(\n"):]
     started = block[len("STARTED_UNITS=(\n"):block.index("\n)\n")].split()
     assert sorted(started) == sorted([*BOXMUNGE_TIMERS, JOBS_PATH_UNIT]) == ENABLED
+
+
+@pytest.mark.parametrize("record_path", [False, True], ids=["floor", "0.12"])
+def test_completes_an_older_shims_record_before_replacing_live_units(tmp_path, record_path) -> None:
+    dest = tmp_path / "etc-systemd"
+    dest.mkdir()
+    record = tmp_path / "env-a" / "boxmunge-systemd"
+    # Released shims atomically publish a link to a versioned directory.
+    generation = record.parent / ".boxmunge-systemd.OLD"
+    generation.mkdir(parents=True)
+    record.symlink_to(generation.name)
+    for name in ("boxmunge-health.timer", "boxmunge-health.service"):
+        (dest / name).write_text("old " + name)
+        (record / name).write_text("old " + name)
+    for name in ("boxmunge-legacy.socket", "boxmunge-legacy.path"):
+        (dest / name).write_text("old " + name)
+    if record_path:  # 0.12 records paths but still does not know sockets.
+        (record / "boxmunge-legacy.path").write_bytes((dest / "boxmunge-legacy.path").read_bytes())
+    before = {p.name: p.read_bytes() for p in dest.iterdir()}
+    bundle = _bundle(tmp_path)
+    _run(tmp_path, bundle, BOXMUNGE_SLOT_UNITS=str(record), FROM_UPGRADE_SHIM="1")
+    assert {p.name: p.read_bytes() for p in record.iterdir()} == before
+    # A repeated installer must not record the new release's files as old.
+    _run(tmp_path, bundle, BOXMUNGE_SLOT_UNITS=str(record), FROM_UPGRADE_SHIM="1")
+    assert {p.name: p.read_bytes() for p in record.iterdir()} == before
+
+
+def test_partial_install_does_not_pollute_a_legacy_record_on_retry(tmp_path) -> None:
+    dest = tmp_path / "etc-systemd"
+    dest.mkdir()
+    record = tmp_path / "env-a" / "boxmunge-systemd"
+    # Released shims atomically publish a link to a versioned directory.
+    generation = record.parent / ".boxmunge-systemd.OLD"
+    generation.mkdir(parents=True)
+    record.symlink_to(generation.name)
+    for name in ("boxmunge-health.timer", "boxmunge-health.service"):
+        (dest / name).write_text("old " + name)
+        (record / name).write_text("old " + name)
+    before = {p.name: p.read_bytes() for p in record.iterdir()}
+    bundle = _bundle(tmp_path)
+    _run(tmp_path, bundle, BOXMUNGE_SLOT_UNITS=str(record), FROM_UPGRADE_SHIM="1")
+    assert {p.name: p.read_bytes() for p in record.iterdir()} == before
+    # Legacy snapshot has no paths/sockets, but now the live files are new.
+    _run(tmp_path, bundle, BOXMUNGE_SLOT_UNITS=str(record), FROM_UPGRADE_SHIM="1")
+    assert {p.name: p.read_bytes() for p in record.iterdir()} == before

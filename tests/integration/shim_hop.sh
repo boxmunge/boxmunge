@@ -165,6 +165,14 @@ mkdir -p "$BOXMUNGE_SYSTEMD_DIR"
 cp /bundle/boxmunge/systemd/boxmunge-* "$BOXMUNGE_SYSTEMD_DIR/"
 rm "$BOXMUNGE_SYSTEMD_DIR"/boxmunge-{maintenance,kev-watch,audit-rotate,docker-patch,log-retention}.{timer,service} "$BOXMUNGE_SYSTEMD_DIR/boxmunge-autofix.service" \
     "$BOXMUNGE_SYSTEMD_DIR"/boxmunge-jobs.{path,service}
+# These belong to 0.13, not the old release the hop starts on.
+rm "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-apid* "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-app-admin.service \
+    "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-gate.service
+# A pre-existing socket must survive even though the floor shim's snapshot
+# knows only service/timer files. The installer must complete that snapshot.
+if [[ "${MODE}" == rollback ]]; then
+    printf '[Socket]\nListenStream=/run/boxmunge-legacy.sock\n' > "${BOXMUNGE_SYSTEMD_DIR}/boxmunge-legacy.socket"
+fi
 for t in cve-scan container-update; do
     printf '[Timer]\nOnCalendar=daily\nUnit=boxmunge-%s.service\n' "$t" > "$BOXMUNGE_SYSTEMD_DIR/boxmunge-$t.timer"
 done

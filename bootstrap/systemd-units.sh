@@ -61,6 +61,36 @@ record_units() {
     fi
 }
 
+# A released shim may already have seeded a service/timer-only record.
+# Complete it BEFORE replacing live units, including existing paths/sockets.
+# After a partial install the live services/timers differ from that record:
+# never snapshot those newer units as the rollback target on a retry.
+complete_legacy_record() {
+    local unit name kind recorded live missing=0
+    [[ -d "${SLOT_UNITS}" ]] || return 0
+    for kind in path socket; do
+        recorded=0 live=0
+        for unit in "${SLOT_UNITS}"/boxmunge-*."${kind}"; do
+            [[ ! -e "${unit}" ]] || recorded=1
+        done
+        for unit in "${DEST}"/boxmunge-*."${kind}"; do
+            [[ ! -e "${unit}" ]] || live=1
+        done
+        if [[ "${recorded}" == 0 && "${live}" == 1 ]]; then missing=1; fi
+    done
+    [[ "${missing}" == 1 ]] || return 0
+    for unit in "${DEST}"/boxmunge-*.service "${DEST}"/boxmunge-*.timer; do
+        [[ -e "${unit}" ]] || continue
+        name="${unit##*/}"
+        cmp -s "${unit}" "${SLOT_UNITS}/${name}" || return 0
+    done
+    for unit in "${SLOT_UNITS}"/boxmunge-*.service "${SLOT_UNITS}"/boxmunge-*.timer; do
+        [[ -e "${unit}" ]] || continue
+        cmp -s "${unit}" "${DEST}/${unit##*/}" || return 0
+    done
+    record_units "${DEST}" "${SLOT_UNITS}"
+}
+
 # standby_slot_dir: the slot env-active does not name, which holds this
 # release while the shim installs it.
 standby_slot_dir() {
@@ -81,6 +111,7 @@ if [[ -n "${SLOT_UNITS}" ]]; then
         if [[ ! -d "${SLOT_UNITS}" ]] && compgen -G "${DEST}/boxmunge-*.timer" >/dev/null; then
             record_units "${DEST}" "${SLOT_UNITS}"
         fi
+        complete_legacy_record
         standby="$(standby_slot_dir)"
         if [[ ! -d "${standby}" ]]; then
             echo "ERROR: ${standby}, the slot this release is installed into, is missing," \

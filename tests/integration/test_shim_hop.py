@@ -188,7 +188,11 @@ def test_below_the_floor_the_release_is_refused_and_the_bridge_release_still_ins
 FLOOR_SHIM = ("boxmunge-upgrade-v0.11.12", "0.11.12")
 # The units this release adds, and the timers it retires (shim_hop.sh's box
 # starts with the previous release's).
-ADDED = ("boxmunge-audit-rotate.service", "boxmunge-audit-rotate.timer",
+ADDED = ("boxmunge-apid-gate.service", "boxmunge-apid-gate.socket",
+         "boxmunge-apid-worker.service", "boxmunge-apid-worker.socket",
+         "boxmunge-apid@.service", "boxmunge-apid@.socket",
+         "boxmunge-app-admin.service", "boxmunge-gate.service",
+         "boxmunge-audit-rotate.service", "boxmunge-audit-rotate.timer",
          "boxmunge-autofix.service", "boxmunge-docker-patch.service",
          "boxmunge-docker-patch.timer", "boxmunge-jobs.path", "boxmunge-jobs.service",
          "boxmunge-kev-watch.service", "boxmunge-kev-watch.timer",
@@ -264,10 +268,11 @@ def test_a_failed_hop_from_the_floor_puts_the_previous_units_back(bundle: Path, 
     assert set(ADDED) <= set(after_install) and not set(RETIRED) & set(after_install), log
     # ...and the rollback put back the previous release's: the added timers
     # disabled and removed, the retired ones back and enabled. 0.11.12's
-    # restore knows only .service and .timer units, so it leaves the job
-    # runner's path unit behind...
-    assert facts["UNITS"].split(",") == sorted(
-        facts["UNITS_BEFORE"].split(",") + ["boxmunge-jobs.path"]), log
+    # restore knows only .service and .timer files, leaving new paths and
+    # sockets for the installed shim to heal below. Other additions are gone.
+    old_units = set(facts["UNITS_BEFORE"].split(","))
+    unknown_kinds = {u for u in ADDED if u.endswith((".path", ".socket"))}
+    assert set(facts["UNITS"].split(",")) == old_units | unknown_kinds, log
     assert set(facts["DISABLED"].split(",")) == {u for u in ADDED if u.endswith(".timer")}, log
     assert set(RETIRED) <= set(facts["ENABLED"].split(",")), log
     # ...which the new shim, on disk since before the swap, removes at its
@@ -277,3 +282,5 @@ def test_a_failed_hop_from_the_floor_puts_the_previous_units_back(bundle: Path, 
     assert "Removed boxmunge-jobs.path: the release on slot a does not ship it" in \
         facts["check-probation_out"], log
     assert facts["UNITS_AFTER_COMMANDS"] == facts["UNITS_BEFORE"], log
+    assert "boxmunge-legacy.socket" in old_units, log
+    assert not set(ADDED) & set(facts["UNITS_AFTER_COMMANDS"].split(",")), log
