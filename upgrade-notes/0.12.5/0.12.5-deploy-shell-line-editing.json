@@ -4,7 +4,7 @@
  "when": "after",
  "kind": "fact",
  "title": "The deploy user's restricted shell supports arrow keys, line editing and history",
- "change": "The restricted ssh shell now has arrow keys, line editing and ctrl-r history. History is kept per login in the deploy home, mode 0600. Lines that carry secret values (a secrets set with a value, a URL with credentials) are never kept. The command set, SFTP and non-interactive use are unchanged. If you installed this shell by hand on a box, the upgrade replaces it with the release files.",
+ "change": "The restricted ssh shell now has arrow keys, line editing and ctrl-r history. History is kept across logins in the deploy home (mode 0600). Lines that look like they carry a secret value (a secrets set with a value, a URL with credentials) are not kept. The command set, SFTP and non-interactive use are unchanged. If you installed this shell by hand on a box, the upgrade replaces it with the release files.",
  "verify": "Log in as the deploy user over ssh, run a command, press the up arrow to recall it, and press ctrl-r to search earlier lines.",
  "files": [],
  "superseded_by": null,
