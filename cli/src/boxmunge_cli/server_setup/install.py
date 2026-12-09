@@ -12,6 +12,7 @@ import threading
 import time
 from typing import TextIO
 
+from boxmunge_cli.server_setup.args import NO_EMAIL_SINCE
 from boxmunge_cli.server_setup.progress import format_elapsed, parse_marker, render_progress_bar
 from boxmunge_cli.server_setup.release import INSTALLER, VerifiedInstaller
 from boxmunge_cli.server_setup.remote import Target
@@ -176,6 +177,11 @@ def run_with_progress(argv: list[str], *, out: TextIO | None = None, tick: float
             print("\nERROR: this boxmunge release predates --no-version-check. Install a "
                   "release that has it (--release vX.Y.Z), or install without the flag "
                   "and set version_check.enabled: false in boxmunge.yml as root.",
+                  file=sys.stderr)
+        if any("--email is required" in line for line in log_buffer):
+            print(f"\nERROR: this boxmunge release predates {NO_EMAIL_SINCE} and needs an "
+                  f"email address. Pass --email you@example.com, or install "
+                  f"--release v{NO_EMAIL_SINCE} or later, which needs none.",
                   file=sys.stderr)
         return 1
     return 0

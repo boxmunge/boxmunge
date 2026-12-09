@@ -12,7 +12,7 @@ class TestParseArgs:
         assert args.user == "root"
         assert args.host == "myserver.example.com"
         assert args.port == 22
-        assert not hasattr(args, "email")
+        assert args.email is None
 
     def test_user_at_host(self) -> None:
         args = parse_args(["admin@myserver.example.com"])
@@ -42,12 +42,18 @@ class TestParseArgs:
         parse_args(["myserver.example.com"])
         assert "--email" not in capsys.readouterr().err
 
-    def test_email_is_accepted_ignored_and_warned_about_once(self, capsys) -> None:
-        args = parse_args(["myserver.example.com", "--email", "not even an address"])
+    def test_email_is_kept_for_older_releases_and_warned_about_once(self, capsys) -> None:
+        args = parse_args(["myserver.example.com", "--email", "a@b.com"])
         err = capsys.readouterr().err
         assert err.count("--email is deprecated") == 1
-        assert "ignored" in err and "no longer needs an email address" in err
-        assert "not even an address" not in repr(vars(args))
+        assert "only boxmunge releases before 0.12.7 need it" in err
+        assert args.email == "a@b.com"
+
+    def test_a_malformed_email_is_still_refused(self, capsys) -> None:
+        # Older installers write it into Caddy's config as it is.
+        with pytest.raises(SystemExit) as exc:
+            parse_args(["myserver.example.com", "--email", "a@b.com\n}"])
+        assert exc.value.code == 2 and "invalid email" in capsys.readouterr().err
 
     def test_email_is_hidden_from_help(self, capsys) -> None:
         with pytest.raises(SystemExit):
@@ -96,7 +102,20 @@ class TestParseArgs:
         assert args.yes is False
 
 
-def test_installer_is_never_given_an_email() -> None:
+def test_the_installer_gets_an_email_only_when_one_was_given() -> None:
     from boxmunge_cli.server_setup.command import installer_args
-    args = parse_args(["myserver.example.com", "--email", "a@b.com"])
-    assert "--email" not in installer_args(args, "myserver.example.com", "ssh-ed25519 AAAA")
+    given = installer_args(parse_args(["myserver.example.com", "--email", "a@b.com"]),
+                           "myserver.example.com", "ssh-ed25519 AAAA")
+    assert given[given.index("--email") + 1] == "a@b.com"
+    plain = installer_args(parse_args(["myserver.example.com"]),
+                           "myserver.example.com", "ssh-ed25519 AAAA")
+    assert "--email" not in plain
+
+
+def test_an_old_installer_wanting_an_email_gets_a_clear_message(capsys) -> None:
+    from boxmunge_cli.server_setup import install
+    script = "echo 'ERROR: --email is required.' >&2; exit 1"
+    assert install.run_with_progress(["bash", "-c", script]) == 1
+    err = capsys.readouterr().err
+    assert "predates 0.12.7 and needs an email address" in err
+    assert "Pass --email you@example.com" in err and "--release v0.12.7" in err

@@ -42,6 +42,8 @@ def installer_args(setup_args: ServerSetupArgs, hostname: str, ssh_key: str) -> 
     """install.sh arguments, one argv element per value (never shell text)."""
     args = ["--hostname", hostname,
             "--ssh-key", ssh_key, "--ssh-port", str(setup_args.boxmunge_ssh_port)]
+    if setup_args.email is not None:   # for a release that still needs it
+        args += ["--email", setup_args.email]
     for flag, enabled in (("--no-aide", setup_args.no_aide),
                           ("--no-crowdsec", setup_args.no_crowdsec),
                           ("--no-auto-updates", setup_args.no_auto_updates),

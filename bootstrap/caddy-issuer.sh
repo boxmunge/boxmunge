@@ -3,15 +3,17 @@
 # bootstrap/caddy-issuer.sh — Let's Encrypt as Caddy's only certificate issuer.
 # Run by install.sh on every install and upgrade; idempotent.
 #
-# With a global `email` and no issuer named, Caddy adds ZeroSSL behind Let's
-# Encrypt. A ZeroSSL order can sleep for as long as ZeroSSL's Retry-After says,
+# With a global `email` and no issuer named, as in the Caddyfile older installs
+# wrote, Caddy adds ZeroSSL behind Let's Encrypt. A ZeroSSL order can sleep for as long as ZeroSSL's Retry-After says,
 # holding the name's issue lock (mholt/acmez#60, unfixed in Caddy 2.11), so a
 # site whose DNS was switched just after a promote can wait for hours although
 # Let's Encrypt would now succeed. `cert_issuer acme` keeps Let's Encrypt alone.
 #
-# The Caddyfile install wrote (bootstrap/init-host.sh) gets the line after its
+# Install now writes `cert_issuer acme` itself (bootstrap/init-host.sh). The
+# Caddyfile older installs wrote, `{ email <address> }`, gets the line after its
 # `email`, written in place: the container bind-mounts the file itself, which a
-# rename would detach. If Caddy runs, the new file is validated (and put back
+# rename would detach (bootstrap/caddy-acme-contact.sh, run next, then removes
+# the email). If Caddy runs, the new file is validated (and put back
 # if Caddy refuses it) and loaded. Certificates Caddy holds stay served from
 # memory; a name holding a ZeroSSL certificate gets a Let's Encrypt one at the
 # next Caddy start.

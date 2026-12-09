@@ -18,10 +18,14 @@ UPGRADED = "{\n    email admin@example.com\n    cert_issuer acme\n}\n" + TAIL
 FRESH = "{\n    cert_issuer acme\n}\n" + TAIL
 LE = "/data/caddy/acme/acme-v02.api.letsencrypt.org-directory/users"
 ZS = "/data/caddy/acme/acme.zerossl.com-v2-dv90/users"
+GENERIC_FIX = ("sudo docker exec boxmunge-caddy sh -c 'for d in /data/caddy/acme/*/users/*; do "
+               """[ "${d##*/}" = default ] || rm -rf -- "$d"; done' && """
+               "sudo docker restart boxmunge-caddy")
 OLD_ACCOUNTS = [f"{LE}/admin@example.com", f"{LE}/default", f"{ZS}/admin@example.com"]
 
 # The fake: flags are files beside it (running, refuse-validate, refuse-rm,
-# refuse-restart, readd-on-restart); `accounts` lists the stored account dirs.
+# refuse-restart, readd-on-restart); `accounts` lists the stored account dirs,
+# `zerossl` the hosts holding a ZeroSSL certificate (none when it is missing).
 FAKE = r'''#!/bin/sh
 d="$(dirname "$0")"
 echo "$@" >> "$d/calls"
@@ -32,6 +36,7 @@ case "$1" in
            exit 0 ;;
   exec) case "$3" in
           sh) cat "$d/accounts" 2>/dev/null ;;
+          ls) cat "$d/zerossl" 2>/dev/null || exit 1 ;;
           rm) [ -f "$d/refuse-rm" ] && exit 1
               shift 5
               for p in "$@"; do
@@ -95,9 +100,9 @@ def test_an_upgraded_box_loses_the_email_and_its_old_accounts_and_restarts_once(
     calls = box.calls()
     assert any("caddy validate" in c for c in calls)
     assert _restarts(box) == 1
-    assert not any("certificates" in c for c in calls)
+    assert not any("certificates" in c for c in calls if not c.startswith("exec boxmunge-caddy ls "))
     assert "email address was removed" in result.stdout
-    assert "removed 2 stored Let's Encrypt account(s)" in result.stdout
+    assert "removed 2 stored ACME account(s)" in result.stdout
     assert "Caddy restarted" in result.stdout
     assert "admin@example.com" not in result.stdout
 
@@ -205,8 +210,8 @@ def test_accounts_that_cannot_be_removed_fail_loudly_naming_the_fix(tmp_path):
     result = box.run()
     assert result.returncode == 3
     assert "were not removed" in result.stderr
-    assert (f"sudo docker exec boxmunge-caddy rm -rf -- {LE}/admin@example.com "
-            f"{ZS}/admin@example.com && sudo docker restart boxmunge-caddy") in result.stderr
+    assert GENERIC_FIX in result.stderr
+    assert "admin@example.com" not in result.stderr   # the paths hold the old address
     assert _restarts(box) == 0
 
 
@@ -246,7 +251,54 @@ def test_an_account_written_again_before_the_restart_is_reported(tmp_path):
     result = box.run()
     assert result.returncode == 3
     assert "stored an account with the old address again" in result.stderr
-    assert f"rm -rf -- {LE}/admin@example.com &&" in result.stderr
+    assert GENERIC_FIX in result.stderr and "admin@example.com" not in result.stderr
+
+
+def test_the_generic_fix_keeps_default_and_certificates(tmp_path):
+    """The printed command, run by a POSIX sh over a copy of Caddy's storage."""
+    data = tmp_path / "data" / "caddy"
+    for d in ("acme/le/users/default", "acme/le/users/a@b.c", "acme/zs/users/a@b.c",
+              "certificates/le/example.com"):
+        (data / d).mkdir(parents=True)
+    script = GENERIC_FIX.split("sh -c '", 1)[1].split("' &&", 1)[0]
+    subprocess.run(["sh", "-c", script.replace("/data/caddy", str(data))], check=True)
+    left = sorted(str(p.relative_to(data)) for p in data.rglob("*") if not any(p.iterdir()))
+    assert left == ["acme/le/users/default", "acme/zs/users", "certificates/le/example.com"]
+
+
+@pytest.mark.parametrize("text", [UPGRADED, FRESH], ids=["with-email", "without"])
+@pytest.mark.parametrize("pending", [False, True], ids=["fresh", "pending"])
+def test_zerossl_certificates_hold_the_accounts_and_the_restart(tmp_path, text, pending):
+    box = Box(tmp_path, text, OLD_ACCOUNTS, running=True)
+    box.flag("zerossl", "example.com\n")
+    marker = tmp_path / "caddy" / ".contact-restart-pending"
+    if pending:
+        marker.write_text("")
+    result = box.run()
+    assert result.returncode == 0, result.stderr
+    assert box.caddyfile.read_text() == FRESH            # the email line may still go
+    if text == UPGRADED:
+        assert any("caddy validate" in c for c in box.calls())
+    assert box.accounts() == OLD_ACCOUNTS and _restarts(box) == 0
+    assert marker.exists() == pending                    # never made here, kept if owed
+    assert result.stderr.count("WARNING:") == 1
+    assert "ZeroSSL certificates" in result.stderr and "DNS and CAA" in result.stderr
+    assert "sudo docker restart boxmunge-caddy" in result.stderr
+
+    (box.bin / "zerossl").unlink()                       # the hosts are on Let's Encrypt
+    again = box.run()
+    assert again.returncode == 0, again.stderr
+    assert box.accounts() == [f"{LE}/default"] and _restarts(box) == 1
+    assert not marker.exists()
+
+
+def test_a_dangling_link_at_the_marker_is_a_clean_error(tmp_path):
+    box = Box(tmp_path, UPGRADED, OLD_ACCOUNTS, running=True)
+    (tmp_path / "caddy" / ".contact-restart-pending").symlink_to(tmp_path / "nowhere")
+    result = box.run()
+    assert result.returncode == 1
+    assert "ERROR: cannot create" in result.stderr and "Traceback" not in result.stderr
+    assert not (tmp_path / "nowhere").exists()
 
 
 @pytest.mark.parametrize("path", ["/data/caddy/certificates/x/users/y",
@@ -262,14 +314,16 @@ def test_an_unexpected_storage_path_removes_nothing(tmp_path, path):
 
 
 @pytest.mark.parametrize("hang,text,code", [
-    ("inspect", UPGRADED, 1),    # before any change
-    ("exec", UPGRADED, 1),       # the validate: the file is put back
-    ("exec", FRESH, 3),          # the account listing: nothing removed
-], ids=["inspect", "validate", "listing"])
+    ("inspect*", UPGRADED, 1),     # before any change
+    ('"exec ls"', UPGRADED, 1),      # the ZeroSSL check, before any change
+    ('"exec caddy"', UPGRADED, 1),   # the validate: the file is put back
+    ('"exec sh"', FRESH, 3),         # the account listing: nothing removed
+], ids=["inspect", "zerossl", "validate", "listing"])
 def test_a_wedged_docker_call_is_cut_and_refused_loudly(tmp_path, hang, text, code):
     box = Box(tmp_path, text, OLD_ACCOUNTS, running=True)
     (box.bin / "docker").write_text(
-        f'#!/bin/sh\ncase "$1" in {hang}) exec sleep 30;; inspect) echo true;; esac\nexit 0\n')
+        f'#!/bin/sh\ncase "$1 $3" in {hang}) exec sleep 30;; inspect*) echo true;; '
+        f'"exec ls") exit 1;; esac\nexit 0\n')
     box.env["CADDY_CONTACT_DOCKER_TIMEOUT"] = "3"   # not 1: a loaded machine is slow to fork
     result = box.run()
     assert result.returncode == code

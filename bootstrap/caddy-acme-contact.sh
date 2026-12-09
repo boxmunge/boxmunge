@@ -24,7 +24,10 @@
 # While the Caddyfile or a caddy/sites/*.conf still sets an ACME email
 # (`email`, `tls <address>`), Caddy would register that account again after
 # every removal: the accounts are left, Caddy is not restarted, and a warning
-# names the file. With Caddy stopped only the file changes; the next install
+# names the file. While Caddy holds a ZeroSSL certificate, the email line may
+# go but the accounts and the restart wait: a restart would replace those
+# certificates at once, before the operator checked DNS and CAA as
+# caddy-issuer.sh asks; a warning says so, and no restart is marked pending. With Caddy stopped only the file changes; the next install
 # run checks the stored accounts. Until the Caddyfile names a certificate
 # issuer, nothing is done: caddy-issuer.sh finds install's old Caddyfile by its
 # email line, so a run of it that failed still finds it next time.
@@ -148,18 +151,36 @@ email_set_elsewhere() {
 # plant it; made without following a link all the same.
 PENDING="${ROOT}/caddy/.contact-restart-pending"
 mark_pending() {
-    python3 -c 'import os, sys; os.close(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))' \
-        "${PENDING}"
+    python3 - "${PENDING}" <<'PY'
+import os, sys
+try:
+    os.close(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+except OSError as e:
+    sys.exit(f"ERROR: cannot create {sys.argv[1]}: {e.strerror}. Remove it as root "
+             "and run install.sh again")
+PY
+}
+
+# zerossl_held: whether Caddy holds any ZeroSSL certificate (the check
+# caddy-issuer.sh's list_zerossl makes, which also lists the hosts).
+zerossl_held() {
+    local hosts rc=0
+    hosts="$(capped docker exec "${CADDY_CONTAINER}" ls \
+        /data/caddy/certificates/acme.zerossl.com-v2-dv90 2>/dev/null)" || rc=$?
+    [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" ls
+    [[ -n "${hosts}" ]]
 }
 
 # accounts_failed <why>: the stored accounts are still there (exit 3).
 accounts_failed() {
     local fix="run install.sh again once the cause is fixed"
+    # Generic, so the old address the paths hold is not printed.
+    # shellcheck disable=SC2016  # for the container's shell
+    local remove='for d in /data/caddy/acme/*/users/*; do [ "${d##*/}" = default ] || rm -rf -- "$d"; done'
     if [[ "${#STALE[@]}" -gt 0 ]]; then
-        fix="as supervisor: sudo docker exec ${CADDY_CONTAINER} rm -rf --$(printf ' %q' "${STALE[@]}")"
-        fix="${fix} && ${RESTART}"
+        fix="as supervisor: sudo docker exec ${CADDY_CONTAINER} sh -c '${remove}' && ${RESTART}"
     fi
-    echo "ERROR: Caddy's stored Let's Encrypt accounts were not removed: $1. To finish," \
+    echo "ERROR: Caddy's stored ACME accounts were not removed: $1. To finish," \
          "${fix}" >&2
     exit 3
 }
@@ -218,6 +239,10 @@ pending=false
 if [[ -e "${PENDING}" || -L "${PENDING}" ]]; then
     pending=true
 fi
+zerossl=false
+if [[ "${running}" == true ]] && zerossl_held; then
+    zerossl=true
+fi
 
 if [[ "${running}" == false ]]; then
     if [[ "${changed}" == true ]]; then
@@ -226,11 +251,11 @@ if [[ "${running}" == false ]]; then
         echo "  Caddy is not running; it loads the new Caddyfile when it starts"
     fi
     rm -f "${PENDING}"   # no running Caddy remembers the old email
-    echo "  Caddy is not running, so its stored Let's Encrypt accounts are checked by the next install run"
+    echo "  Caddy is not running, so its stored ACME accounts are checked by the next install run"
     exit 0
 fi
 if [[ "${changed}" == true ]]; then
-    mark_pending
+    [[ "${zerossl}" == true ]] || mark_pending
     cat "${updated}" > "${CADDYFILE}"
     rc=0
     capped docker exec "${CADDY_CONTAINER}" caddy validate --config /etc/caddy/Caddyfile \
@@ -253,6 +278,14 @@ if where="$(email_set_elsewhere)"; then
          "was not restarted. Remove the address there and run install.sh again" >&2
     exit 0
 fi
+if [[ "${zerossl}" == true ]]; then
+    echo "WARNING: Caddy still holds ZeroSSL certificates (the issuer step lists their hosts)," \
+         "so its stored ACME accounts were left and Caddy was not restarted. Once those hosts" \
+         "are on Let's Encrypt, the next install run clears the accounts. As the issuer step" \
+         "says: check each host's DNS and CAA allow Let's Encrypt (promote <project> --dry-run)," \
+         "then restart Caddy as supervisor: ${RESTART}" >&2
+    exit 0
+fi
 find_stale
 if [[ "${#STALE[@]}" -gt 0 ]]; then
     mark_pending
@@ -260,8 +293,8 @@ if [[ "${#STALE[@]}" -gt 0 ]]; then
     capped docker exec "${CADDY_CONTAINER}" rm -rf -- "${STALE[@]}" || rc=$?
     [[ "${rc}" -ne "${TIMED_OUT}" ]] || accounts_failed "removing them did not finish within ${DOCKER_TIMEOUT}s"
     [[ "${rc}" -eq 0 ]] || accounts_failed "Caddy refused to remove them (see above)"
-    echo "  Caddy: removed ${#STALE[@]} stored Let's Encrypt account(s); it registers a new one," \
-         "with no contact address, when it next needs one. Certificates are kept"
+    echo "  Caddy: removed ${#STALE[@]} stored ACME account(s); it registers a new Let's Encrypt" \
+         "one, with no contact address, when it next needs one. Certificates are kept"
 elif [[ "${changed}" == false && "${pending}" == false ]]; then
     exit 0
 elif [[ "${changed}" == false ]]; then

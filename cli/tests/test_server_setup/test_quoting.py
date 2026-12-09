@@ -105,6 +105,7 @@ def test_preflight_passes_the_user_as_an_argument(tmp_path: Path, fake_remote) -
 
 
 @pytest.mark.parametrize("argv", [
+    ["root@box.example.com", "--email", "me@example.com; touch /tmp/pwned"],
     ["root@box.example.com", "--hostname", "a.com {\n respond hi }"],
     ["root@box.example.com", "--hostname", "Box.Example.com"],
     ["ro'ot@box.example.com"],

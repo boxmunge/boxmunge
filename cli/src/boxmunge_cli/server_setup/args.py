@@ -28,8 +28,11 @@ terminal after its fingerprint is shown. The verified key is recorded for
 both the current port and the post-setup port.
 """
 
-EMAIL_DEPRECATED = ("WARNING: --email is deprecated and its value was ignored: "
-                    "boxmunge no longer needs an email address.")
+# The first server release that needs no email address. --email is passed on
+# for older releases' installers, which refuse to run without it.
+NO_EMAIL_SINCE = "0.12.7"
+EMAIL_DEPRECATED = (f"WARNING: --email is deprecated: only boxmunge releases before "
+                    f"{NO_EMAIL_SINCE} need it; newer releases ignore it.")
 
 
 @dataclass
@@ -37,6 +40,7 @@ class ServerSetupArgs:
     user: str
     host: str
     port: int
+    email: str | None = None   # deprecated; only for releases before NO_EMAIL_SINCE
     ssh_key_arg: str | None = None
     hostname: str = ""
     boxmunge_ssh_port: int = 922
@@ -83,8 +87,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="Server to set up")
     p.add_argument("-p", "--port", type=_port, default=22,
                    help="Current SSH port of the server (default: 22)")
-    # Deprecated: accepted so older scripts keep working, then ignored.
-    p.add_argument("--email", metavar="VALUE", help=argparse.SUPPRESS)
+    # Deprecated: passed on only for installing a release that still needs it.
+    p.add_argument("--email", metavar="VALUE", type=_checked(validate.email),
+                   help=argparse.SUPPRESS)
     p.add_argument("--ssh-key", dest="ssh_key_arg", metavar="KEY",
                    help="Public key (file or inline) for the deploy and supervisor "
                         "users (default: from ssh-agent or ~/.ssh/*.pub)")
@@ -128,7 +133,7 @@ def from_namespace(ns: argparse.Namespace) -> ServerSetupArgs:
     if ns.email is not None:
         print(EMAIL_DEPRECATED, file=sys.stderr)
     return ServerSetupArgs(
-        user=user, host=host, port=ns.port,
+        user=user, host=host, port=ns.port, email=ns.email,
         ssh_key_arg=ns.ssh_key_arg, hostname=hostname,
         boxmunge_ssh_port=ns.boxmunge_ssh_port,
         no_aide=ns.no_aide, no_crowdsec=ns.no_crowdsec,
