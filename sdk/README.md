@@ -1,0 +1,69 @@
+# Verify private app requests
+
+Only apid signs requests. Apps receive a read-only file with their public key
+and project ID. Private keys stay outside app and plugin containers. The
+platform mounts a private socket directory only into the declared app service.
+Plugins call named endpoints through apid; they cannot reach this socket.
+
+Install `sdk/python` in your Python app, or copy `sdk/node/boxmunge-admin.mjs`
+into a Node app. Python needs `cryptography`. Node uses only built-in modules.
+The shared examples in `vectors.json` use synthetic keys and cover both helpers.
+
+Start an existing server with one line:
+
+```python
+from boxmunge_admin import listen_asgi, listen_wsgi
+listen_asgi(app)  # ASGI: uses your installed Uvicorn; proxy headers are disabled
+# Or: listen_wsgi(app)
+```
+
+```javascript
+import {listenAdmin} from './boxmunge-admin.mjs';
+await listenAdmin(server); // your existing node:http server
+```
+
+The helpers read `BOXMUNGE_ADMIN_SOCKET`, bind a Unix socket with mode 0600,
+refuse a live listener and remove a stale socket before restarting. Run this
+listener separately from any public app server. The admin directory is private;
+do not change its permissions or expose a TCP listener for it.
+
+Verify the raw request **before app code changes anything**:
+
+```python
+from boxmunge_admin import load_project_keys, verify_request, SQLiteReplay
+replay = SQLiteReplay('/data/admin-replay.sqlite')
+config = load_project_keys()  # reads BOXMUNGE_ADMIN_KEYS; reload for key rotation
+identity = verify_request(method, path, body_bytes, header_pairs,
+                          **config, claim_nonce=replay)
+```
+
+```javascript
+import {loadProjectKeys, verifyRequest} from './boxmunge-admin.mjs';
+const identity = await verifyRequest(req.method, req.url, bodyBuffer, req.rawHeaders,
+  {...loadProjectKeys(), claimNonce: async (keyId, nonce, expires) => {
+    // Use a shared durable database with UNIQUE(keyId, nonce).
+    // Atomically insert only while unexpired. Return true only if inserted.
+    return database.claimNonce(keyId, nonce, expires);
+  }});
+```
+
+The Node callback is required. An in-memory Set does not protect multiple workers
+or restarts. Keep claims through their expiry and fail closed if storage fails
+or fills. Python's supplied SQLite store does this with a bounded table and a
+transaction. All workers must use the same durable database path.
+
+Signatures bind the exact method, path and body bytes, the project UUID, plugin,
+job/approval ID, key ID, expiry and nonce. Requests expire within 60 seconds.
+Unknown keys, duplicate signature headers, changed bodies, wrong audiences,
+expired requests and reused nonces fail. Do not decode and re-encode the body
+before verification. See `app_envelope.message` for the precise newline format
+and `vectors.json` for its hex bytes.
+
+App actions accept a closed JSON object of at most 16 KiB. Use strings for
+large IDs and decimal fractions; integer arguments must fit JavaScript's exact
+range. Data and action responses are bounded JSON. An app timeout can leave an
+unknown outcome: inspect the job and app state before asking again. Make the
+business operation idempotent as well when possible.
+
+See [the example app](../sample-project/admin/README.md) and
+[the dashboard guide](../docs/plugins/BUILD_A_DASHBOARD.md).

@@ -45,7 +45,7 @@ key has the operator's authority, short of the supervisor-only actions.
 ## Transport
 
 HTTP/1.1 with JSON bodies over a unix socket. On a box the socket is
-`/run/boxmunge/plugins/<plugin>/api.sock` (planned). In dev mode it is wherever you say.
+`/run/boxmunge/api.sock` inside the plugin container. In dev mode it is wherever you say.
 
 - Requests with a body must send `Content-Length`; chunked bodies are refused. The limit is 64 KiB.
 - Responses use `application/json`, except SSE endpoints (`text/event-stream`). JSON envelopes and SSE data always carry `api_version`.
@@ -90,7 +90,7 @@ Failure:
 | `GET /v1/jobs/<id>` | yes | One job record (same as `job.get`) |
 | `GET /v1/jobs/<id>/events` | yes | Server-sent events for one job; `Last-Event-ID` resumes |
 | `GET /v1/events` | yes | Current status, health and recent-job snapshots for dashboards |
-| `POST /v1/approvals` | planned | Request an operator approval for one operate call |
+| `POST /v1/approvals` | yes, installed plugins | Request an operator approval for one operate call |
 
 An endpoint that is not served yet answers `404 not_found`. JSON clients can also poll
 `job.events` with `after` set to the last `seq` you saw.
@@ -107,7 +107,7 @@ An endpoint that is not served yet answers `404 not_found`. JSON clients can als
 ```
 
 `mode` is `dev` when the server is serving a fixture box. `job: true` marks an action that runs as
-a job (planned: every operate action is a job). Invoking one returns HTTP 202, and
+a job. Every operate action is a job. Invoking one returns HTTP 202, and
 `data` is the job record (`id`, `action`, `state` `"queued"`, timestamps; see "Jobs"). For such an action the
 catalog's `result` schema describes the job record's `result` field once the job succeeds.
 
@@ -118,8 +118,9 @@ POST /v1/actions/project.get
 {"params": {"project": "shop"}}
 ```
 
-`params` is required; send `{}` for an action that takes none. The only other field allowed is
-`approval` (planned, operate calls only).
+`params` is required; send `{}` for an action that takes none. The other allowed fields are
+`approval` for high-risk jobs, or `session_proof` for session-only jobs. The plugin
+server passes the proof received from the gate; it must never put it in a page or log.
 
 Invoking a job action does not run it. Once the call is admitted, the server checks that the
 project exists (`not_found`), writes the accepted audit record naming the new job's id, and queues
@@ -221,7 +222,7 @@ A job is the record of a long-running action. Its record has `id` (a ULID), `act
 `project`, `state` (`queued`, `running`, `succeeded`, `failed`), `params`, `worker`, `created_at`,
 `started_at`, `finished_at`, `error` (`{code, message}` or null) and `result` (the action's result
 once the job has succeeded, in the shape of that action's catalog `result` schema, as
-`x-result-of-action` declares; null until then, and always null in this release).
+`x-result-of-action` declares; null until then, and null when it fails).
 
 - `params` is the call's params as compact JSON text (keys sorted, no spaces), so
   `json.loads(job["params"])` gives the object back. It is a string because record schemas are
@@ -474,3 +475,39 @@ These admission components now support signed plugin jobs. Workers check the sig
 grant revision, project scope and active passkey or session. An approved action keeps the same
 job id on retry; a terminal job is never started again. Actions whose release or image plan is
 not yet complete still refuse plugin execution and name the SSH command to use.
+
+## Private app bridge
+
+`app.catalog` takes `project` and returns named data endpoints and actions. Each
+action has a description, trusted `risk` and `params_schema` as JSON text.
+`app.data` takes `project` and `name`. Its `json` result is a JSON string: parse
+it once to get the app's bounded data. These reads hold the project lock.
+
+`app.action` takes `project`, `name` and `arguments` as a JSON string. It is a
+plugin-only job. Arguments must match the manifest's closed object schema.
+The job result also has `json` as JSON text. Names select declared paths; no
+caller can supply a URL, HTTP header or signing identity. Convenience reads:
+`GET /v1/apps/PROJECT/catalog`, `GET /v1/apps/PROJECT/data/NAME`.
+
+Apid pins the live release, declaration, arguments, project UUID and key before
+approval. The worker holds the project lock and asks a separate private apid
+socket to recheck its PID, grant, admission and plan before signing. App private
+keys stay root-owned outside projects. Only public verification files and a
+private socket directory are mounted into the declared service. Staging gets
+no production admin socket. Root SSH commands provision, rotate and restore
+socket directories: `ui app-keys provision`, `ui app-keys rotate`, `ui app-keys heal`.
+
+Requests expire within 60 seconds. Apps must verify the Ed25519 signature and
+atomically claim its nonce in durable storage before acting. Both SDKs pass the
+same vectors. See [SDK instructions](../sdk/README.md) and the optional
+[sample endpoint](../sample-project/admin/README.md). Timeouts are 100–5000 ms,
+responses 1–262144 bytes, and arguments at most 16384 bytes. Defaults are 2000 ms
+and 65536 bytes. Redirects, compressed responses and non-JSON replies fail.
+
+A durable claim is written before an action is sent. The same job is never sent
+again, including after a timeout or crash. Inspect job and app state over SSH
+before asking for a new action after an unknown outcome.
+
+`--dev --dev-controls` explicitly enables synthetic app counters and software
+approvals in a marked fixture directory. It is not authentication. Ordinary
+`--dev` stays observe-only. Installed APIs never expose the fixture approval route.

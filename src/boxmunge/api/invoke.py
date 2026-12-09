@@ -73,14 +73,17 @@ MAX_AUDITED_NAME = 128
 class Invoker:
     def __init__(self, registry: Registry, paths: BoxPaths, host: HostProbe,
                  audit: AuditLog, *, served_tiers: frozenset[Tier] = ALL_TIERS,
-                 jobs: bool = False, authorization=None) -> None:
+                 jobs: bool = False, authorization=None, app_relay=None) -> None:
         self._registry = registry
         self._paths = paths
         self._host = host
+        from boxmunge.api.worker_identity import PROC
+        self._proc = getattr(host, "job_proc", PROC)
         self._audit = audit
         self._served = served_tiers
         self._jobs = jobs
         self._authorization = authorization
+        self._app_relay = app_relay
 
     @property
     def paths(self) -> BoxPaths:
@@ -89,7 +92,7 @@ class Invoker:
     def catalog(self, principal: Principal) -> list[dict[str, Any]]:
         """Catalog entries for every action *principal* may call here."""
         return [a.catalog_entry() for a in self._registry.available_to(principal)
-                if a.tier in self._served]
+                if a.tier in self._served and (not a.name.startswith("app.") or self._app_relay is not None)]
 
     def invoke(self, name: str, params: Any, principal: Principal,
                approval: dict[str, Any] | None = None, *,
@@ -100,7 +103,7 @@ class Invoker:
         authorized = None
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
             grant = self._authorization.grants.authorize(principal, params)
-            plugin_scope.check(grant, name, params, self._paths, self._result_schema_of)
+            plugin_scope.check(grant, name, params, self._paths, self._result_schema_of, proc=self._proc)
             if action.tier is Tier.OPERATE:
                 # A single publication lock serializes same-approval retries, including
                 # restart after a synced sidecar but before queue publication.
@@ -145,7 +148,7 @@ class Invoker:
             return None
         from boxmunge.api.jobs import JobStore
         from boxmunge.api.admission import canonical
-        record = JobStore(self._paths, result_schemas=self._result_schema_of).get(approval["approval_id"])
+        record = JobStore(self._paths, proc=self._proc, result_schemas=self._result_schema_of).get(approval["approval_id"])
         if record is None:
             return None
         if (record["action"] != action.name or record["principal"] != principal.id
@@ -158,6 +161,8 @@ class Invoker:
         """Steps 1-4 and the job check: everything that refuses before running."""
         try:
             action = self._registry.get(name)
+            if action.kinds is not None and principal.kind not in action.kinds:
+                raise ActionError(ErrorCode.FORBIDDEN, "This action is available only through an installed plugin. Use its dashboard.")
             why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or (
                 supervisor_refusal(principal, name, params, command)
                 if action.supervisor_only else None)
@@ -282,7 +287,7 @@ class Invoker:
     def _run(self, action: Action, params: dict[str, Any],
              principal: Principal) -> dict[str, Any]:
         ctx = ActionContext(principal=principal, paths=self._paths, host=self._host,
-                            result_schemas=self._result_schema_of)
+                            result_schemas=self._result_schema_of, app_relay=self._app_relay)
         with ExitStack() as stack:
             if "project" in action.locks:
                 project = params["project"]

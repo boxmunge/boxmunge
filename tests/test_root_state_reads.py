@@ -39,7 +39,7 @@ from boxmunge import (
     upgrade_state, user_drift,
 )
 from boxmunge import ui_config
-from boxmunge import plugin_host
+from boxmunge import plugin_host, app_keys
 from boxmunge.api import job_writer, ui_digest
 from boxmunge.api.job_events import EventLog
 from boxmunge.api.job_retention import JOB_RETAIN_COUNT, prune
@@ -262,6 +262,8 @@ _ADMISSION_JOB = {"id": "01J00000000000000000000000", "action": "project.backup"
 
 
 READERS = [
+    Reader("app public key metadata", lambda p: p.state / "app-public-keys" / P / "keys.json", {},
+           lambda p: app_keys.AppKeys(p, owner=os.getuid())._read(p.state / "app-public-keys" / P / "keys.json")),
     Reader("plugin Caddy network model", lambda p: p.caddy / "compose.yml",
            {"services": {"caddy": {"networks": ["boxmunge-proxy"]}}},
            lambda p: plugin_host._read_caddy(p.caddy / "compose.yml", owner=os.getuid())),

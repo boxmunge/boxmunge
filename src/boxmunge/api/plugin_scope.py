@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Project scope checks apply to ordinary reads and every SSE refresh."""
 from boxmunge.api.jobs import JobStore
+from boxmunge.api.worker_identity import PROC
 from boxmunge.api.plugin_grants import PluginGrant
 from boxmunge.api.result import ActionError, ErrorCode
 
 
-def check(grant: PluginGrant, name: str, params: dict, paths, result_schemas) -> None:
+def check(grant: PluginGrant, name: str, params: dict, paths, result_schemas, *, proc=PROC) -> None:
     if "project" in params and not grant.allows(params["project"]):
         _refuse()
     if name in {"job.get", "job.events"}:
-        record = JobStore(paths, result_schemas=result_schemas).get(params["id"])
+        record = JobStore(paths, proc=proc, result_schemas=result_schemas).get(params["id"])
         if record is None or not grant.allows(record["project"]):
             _refuse()
     if grant.projects != "all" and "project" not in params and name not in {

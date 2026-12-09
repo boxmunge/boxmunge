@@ -1,0 +1,101 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+import {createHash, createPublicKey, verify} from "node:crypto";
+import {chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, unlinkSync} from "node:fs";
+import {createConnection} from "node:net";
+
+const names = new Set(["key-id", "project", "principal", "approval", "timestamp", "expires", "nonce", "signature"]);
+const decimal = /^(0|[1-9][0-9]{0,15})$/;
+const ulid = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+const pathPattern = /^\/(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?\/)*[A-Za-z0-9_.-]*$/;
+const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+export class VerificationError extends Error {}
+function deny(message) { throw new VerificationError(message); }
+function decode(value, size) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) deny("Invalid base64url value.");
+  const raw = Buffer.from(value, "base64url");
+  if (raw.length !== size || raw.toString("base64url") !== value) deny("Invalid base64url length or encoding.");
+  return raw;
+}
+
+export async function verifyRequest({method, path, body, headers, audience, keys, claimNonce, now = Date.now() / 1000}) {
+  // Pass req.rawHeaders: the normalized Node header map can hide duplicates.
+  const pairs = Array.isArray(headers) && typeof headers[0] === "string" ?
+    Array.from({length: headers.length / 2}, (_, n) => [headers[n * 2], headers[n * 2 + 1]]) : headers;
+  const values = new Map();
+  for (const [rawName, value] of pairs) {
+    const name = rawName.toLowerCase();
+    if (!name.startsWith("boxmunge-")) continue;
+    const key = name.slice(9);
+    if (!names.has(key) || values.has(key) || typeof value !== "string" || !/^[!-~]{1,256}$/.test(value) || /\s/.test(value))
+      deny("Unknown, duplicate or malformed signed header.");
+    values.set(key, value);
+  }
+  if (values.size !== names.size) deny("Missing signed request headers.");
+  const v = Object.fromEntries(values);
+  if (!["GET", "POST"].includes(method) || /[^\x21-\x7e]/.test(path) || !pathPattern.test(path) || path.length > 256 || path.includes("//") ||
+      path.split("/").some((part) => [".", ".."].includes(part)) || !Buffer.isBuffer(body) || body.length > 16384 ||
+      (method === "GET" && body.length)) deny("Invalid admin method, path or body size.");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v.project) || v.project !== audience)
+    deny("Request belongs to another project.");
+  if (!/^plugin:[a-z0-9][a-z0-9-]{0,62}$/.test(v.principal)) deny("Invalid plugin principal.");
+  if ((method === "GET" && v.approval !== "-") || (method === "POST" && !ulid.test(v.approval))) deny("Invalid action approval id.");
+  if (!decimal.test(v.timestamp) || !decimal.test(v.expires)) deny("Invalid request time.");
+  const timestamp = Number(v.timestamp), expires = Number(v.expires);
+  if (!Number.isSafeInteger(timestamp) || !Number.isSafeInteger(expires) || expires - timestamp !== 60 || timestamp > now + 5 || now > expires)
+    deny("Request expired or its clock is wrong.");
+  decode(v.nonce, 32);
+  const key = keys instanceof Map ? keys.get(v["key-id"]) : keys[v["key-id"]];
+  if (!Buffer.isBuffer(key) || key.length !== 32 || hash(key) !== v["key-id"]) deny("Signing key is unknown. Reload the platform public key file.");
+  const message = Buffer.from(["boxmunge-app-v1", v["key-id"], method, path, hash(body), v.project, v.principal,
+    v.approval, v.timestamp, v.expires, v.nonce, ""].join("\n"));
+  const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), key]);
+  if (!verify(null, message, createPublicKey({key: spki, format: "der", type: "spki"}), decode(v.signature, 64)))
+    deny("Request signature is invalid.");
+  if (typeof claimNonce !== "function" || await claimNonce(v["key-id"], v.nonce, expires + 5) !== true)
+    deny("Request was replayed or replay storage is full.");
+  return {project: v.project, principal: v.principal, approval: v.approval === "-" ? null : v.approval, expires};
+}
+
+export function loadProjectKeys(path = process.env.BOXMUNGE_ADMIN_KEYS) {
+  if (!path) throw new Error("Set BOXMUNGE_ADMIN_KEYS to the platform public key file.");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let doc;
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > 16384 || st.nlink !== 1) throw new Error("Public key file is not a small regular file.");
+    doc = JSON.parse(readFileSync(fd, "utf8"));
+  } finally { closeSync(fd); }
+  if (!doc || Object.keys(doc).sort().join(",") !== "keys,project,version" || doc.version !== 1 || typeof doc.project !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(doc.project) || !Array.isArray(doc.keys) || doc.keys.length !== 1)
+    throw new Error("Platform public key file is invalid.");
+  const keys = new Map(doc.keys.map((k) => {
+    if (!k || Object.keys(k).sort().join(",") !== "id,public") throw new Error("Platform public key entry is invalid.");
+    const key = decode(k.public, 32);
+    if (hash(key) !== k.id) throw new Error("Public key id does not match its bytes.");
+    return [k.id, key];
+  }));
+  return {audience: doc.project, keys};
+}
+
+export async function listenAdmin(server, path = process.env.BOXMUNGE_ADMIN_SOCKET) {
+  if (!path) throw new Error("Set BOXMUNGE_ADMIN_SOCKET to the private admin socket path.");
+  let present = false;
+  try {
+    if (!lstatSync(path).isSocket()) throw new Error("Admin socket path is not a socket. Inspect it before restarting.");
+    present = true;
+  } catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (present) {
+    await new Promise((resolve, reject) => {
+      const probe = createConnection(path);
+      probe.setTimeout(1000, () => { probe.destroy(); reject(new Error("Existing admin socket did not answer. Stop its server before restarting.")); });
+      probe.once("connect", () => { probe.destroy(); reject(new Error("An admin server is already listening. Stop it first.")); });
+      probe.once("error", (error) => { probe.destroy(); error.code === "ECONNREFUSED" ? resolve() : reject(error); });
+    });
+    unlinkSync(path);
+  }
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(path, () => { chmodSync(path, 0o600); server.removeListener("error", reject); resolve(); });
+  });
+  return server;
+}

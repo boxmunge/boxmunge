@@ -336,6 +336,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/passkeys.py` | `_read` | apid credential store, under its stable lock; gate has no access | `state/passkeys.json` |
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
 | `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
+| `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |
 | `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
 | `api/ui_digest.py` | `read` | durable approved action plans for the normal nightly digest | `state/ui-digest.json` |
 | `api/sessions.py` | `_read` | browser sessions, single-use login codes and proof replay records | `state/ui-sessions.json` |
@@ -923,3 +924,5 @@ transaction holds a lock it waits for, then it gives up. Restore with `restore b
 which stops the project, runs the restore in the backup service alone and recreates the
 service on the restored data; never run `backup_db.py restore` against the service while it
 serves.
+
+The app transport uses `app_socket.connect` to open a socket with Linux `O_PATH | O_NOFOLLOW`. It checks the inode, link count, owner and mode, then connects through its pinned `/proc/self/fd` path and checks the kernel peer UID/GID. This is a socket connection, not a regular-file reader. The isolated Docker test in `test_admin_socket_transport.py` checks remapping, ownership, recreation and planted links.

@@ -32,6 +32,16 @@ class Gate:
             return 403, {}, b"Gate proxy or host is not trusted. Inspect the Caddy gate configuration."
         path, query = urlsplit(target).path, parse_qs(urlsplit(target).query, max_num_fields=8)
         if method == "GET" and path == "/forward-auth":
+            # Caddy supplies the original method. A sibling project's page
+            # cannot mint proofs through hidden requests carrying UI cookies.
+            original = headers.get("X-Forwarded-Method", "GET")
+            origin = headers.get("Origin")
+            site = headers.get("Sec-Fetch-Site")
+            mode = headers.get("Sec-Fetch-Mode")
+            if ((origin is not None and origin != "https://" + host)
+                    or (original not in ("GET", "HEAD") and origin != "https://" + host)
+                    or (site not in (None, "same-origin") and mode != "navigate")):
+                return 403, {}, b"Cross-origin UI request refused. Open the dashboard directly and try again."
             session = read_cookie(headers, SESSION_COOKIE)
             try:
                 result = self.apid("session.check", {"host": host, "session": session})

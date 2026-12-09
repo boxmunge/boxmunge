@@ -402,13 +402,18 @@ def render_compose_override(paths: BoxPaths, manifest: dict[str, Any],
     else:
         digests, bases = recorded_digests(paths, project_name)
     try:
-        return generate_compose_override(
+        actual_users = users if users is not None else recorded_users(paths, project_name)
+        rendered = generate_compose_override(
             manifest, env_files=production_env_files(paths, project_name) or None,
             user_compose=user_compose,
-            users=users if users is not None else recorded_users(paths, project_name),
+            users=actual_users,
             pins=() if installing else recorded_pins(paths, project_name),
             digests=digests, bases=bases,
         )
+        if "admin" in manifest:
+            from boxmunge.admin_overlay import add
+            return add(paths, manifest, rendered, actual_users)
+        return rendered
     except LedgerMismatch as e:
         if installing:
             raise

@@ -42,12 +42,17 @@ def run(args, paths):
     with exclusive_lock(paths.upgrade_lock):
         if sub == "install":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
-                options={"--version", "--host", "--publisher-issuer", "--publisher-subject", "--publisher-repository"},
+                options={"--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository"},
                 flags={"--confirm-all-projects"})
             source, version = parsed.positional[0], parsed.get("--version")
             issuer, subject = parsed.get("--publisher-issuer"), parsed.get("--publisher-subject")
             if not version or not issuer or not subject:
                 usage_error("plugin", "Install needs --version, --publisher-issuer and --publisher-subject. These explicitly pin the publisher you reviewed.")
+            if parsed.get("--auth-host"):
+                from boxmunge import ui_config
+                if os.path.lexists(paths.config / "ui.json"):
+                    raise ValueError("The auth host is already configured. Omit --auth-host; use ui auth-host set over SSH to change it.")
+                ui_config.setup(paths, parsed.get("--auth-host"))
             identity = Identity(issuer, subject, source, parsed.get("--publisher-repository"))
             manager = PluginManager(paths, DockerPluginBackend(paths))
             record = manager.install(source, version, identity, host=parsed.get("--host"),

@@ -87,6 +87,9 @@ class ApiApp:
                                 f"log has the traceback.")
             return error.http_status, error_body(error)
 
+    def handle_connection(self, method, target, body, connection):
+        return self.handle(method, target, body)
+
     def event_stream(self, target: str, last_ids: list[str] | None) -> sse.EventStream:
         return sse.EventStream(target, last_ids, lambda name, params:
             self._invoker.invoke(name, params, self._principal).data)
@@ -104,6 +107,19 @@ class ApiApp:
                                           self._principal, approval, session_proof=proof)
             # 202: a job action was queued, and data is its job record.
             return 202 if result.job else 200, ok_body(result.data, action=result.action)
+        if method == "GET" and path.startswith("/v1/apps/"):
+            parts = path.split("/")
+            if len(parts) == 5 and parts[4] == "catalog":
+                result = self._invoker.invoke("app.catalog", {"project": parts[3]}, self._principal)
+                return 200, ok_body(result.data, action=result.action)
+            if len(parts) == 6 and parts[4] == "data":
+                result = self._invoker.invoke("app.data", {"project": parts[3], "name": parts[5]}, self._principal)
+                return 200, ok_body(result.data, action=result.action)
+        if method == "GET" and path == "/v1/ui":
+            auth = self._invoker._authorization
+            if auth is None:
+                raise ActionError(ErrorCode.UNAVAILABLE, "This API has no gate. Use the explicit fixture controls demo on a laptop.")
+            return 200, ok_body({"auth_origin": "https://" + auth.ceremonies.rp_id, "mode": self._mode})
         if method == "POST" and path == "/v1/approvals":
             from boxmunge.api.admission import parse
             from boxmunge.api.principal import PrincipalKind
@@ -162,7 +178,7 @@ def parse_invoke_body(body: bytes | None) -> tuple[dict[str, Any], dict[str, Any
     if unknown:
         raise ActionError(ErrorCode.INVALID_PARAMS,
                           f"Unexpected request field(s): {', '.join(unknown)}. "
-                          f"Allowed: params, approval.")
+                          f"Allowed: params, approval, session_proof.")
     if "params" not in doc:
         raise ActionError(ErrorCode.INVALID_PARAMS,
                           'The request body needs "params"; send {} for none.')
@@ -219,7 +235,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         if sse.is_stream(self.path):
             self._events()
             return
-        self._respond(*self.server.app.handle("GET", self.path, None))
+        self._respond(*self.server.app.handle_connection("GET", self.path, None, self.connection))
 
     def _events(self) -> None:
         self.close_connection = True
@@ -287,12 +303,12 @@ class _RequestHandler(BaseHTTPRequestHandler):
             return
         finally:
             self._watchdog.cancel()
-        self._respond(*self.server.app.handle("POST", self.path, body))
+        self._respond(*self.server.app.handle_connection("POST", self.path, body, self.connection))
 
     def _not_served(self) -> None:
         self._watchdog.cancel()
         self.close_connection = True  # any body is left unread
-        self._respond(*self.server.app.handle(self.command, self.path, None))
+        self._respond(*self.server.app.handle_connection(self.command, self.path, None, self.connection))
 
     do_PUT = do_DELETE = do_PATCH = _not_served
 

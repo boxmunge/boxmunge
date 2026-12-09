@@ -38,8 +38,15 @@ def run(args, paths):
         parsed = parse_args("ui", args[2:], max_positional=1)
         if len(parsed.positional) != 1:
             usage_error("ui", "auth-host set needs one hostname")
-        ui_config.set_auth_host(paths, parsed.positional[0])
+        from boxmunge.fileutil import exclusive_lock
+        from boxmunge.plugin_store import heal_installed
+        with exclusive_lock(paths.upgrade_lock):
+            ui_config.set_auth_host(paths, parsed.positional[0])
+            heal_installed(paths)
         print("Auth host changed. Every passkey must be enrolled again with ui enroll.")
+    elif args[:1] == ["app-keys"]:
+        from boxmunge.commands.ui_app_keys import run_app_keys
+        run_app_keys(args[1:], paths)
     elif args[:2] == ["passkeys", "list"]:
         parsed = parse_args("ui", args[2:], flags={"--json"})
         keys = PasskeyStore(paths).listing(principal)

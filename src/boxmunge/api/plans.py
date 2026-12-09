@@ -17,12 +17,13 @@ from boxmunge.api.admission import canonical
 from boxmunge.commands.health_state import is_monitor_stopped
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.paths import BoxPaths
+from boxmunge.project_yaml import read_project_bytes
 from boxmunge.snapshot_trust import TrustOptions, preview
 
 # These have no mutable image/release selection. Restore pins a signed
 # snapshot explicitly. The remaining operate resolvers require execution
 # plumbing to the existing supply-chain Recorded path before activation.
-PLUGIN_READY = frozenset({"project.pause", "project.backup", "project.unstage", "project.restore"})
+PLUGIN_READY = frozenset({"project.pause", "project.backup", "project.unstage", "project.restore", "app.action"})
 
 
 def file_hash(path: Path) -> str | None:
@@ -55,7 +56,15 @@ def state_token(params: dict[str, Any], paths: BoxPaths) -> str:
         "image_pins": paths.project_image_pins(project),
         "staged_images": releases / "staged" / "image-digests.json",
     }
-    state = {key: file_hash(path) for key, path in files.items()}
+    state = {}
+    for key, path in files.items():
+        if key in {"manifest", "compose", "caddy"}:
+            try:
+                state[key] = hashlib.sha256(read_project_bytes(path, directory)).hexdigest()
+            except FileNotFoundError:
+                state[key] = None
+        else:
+            state[key] = file_hash(path)
     state["monitor_stopped"] = is_monitor_stopped(project, paths)
     return hashlib.sha256(canonical(state).encode()).hexdigest()
 

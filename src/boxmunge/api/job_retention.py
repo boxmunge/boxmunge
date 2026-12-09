@@ -26,7 +26,7 @@ TMP_SWEEP_AGE = timedelta(hours=1)
 _COMPONENT = "job-retention"
 _JOB_ID = "[0-9A-HJKMNP-TV-Z]{26}"
 _RECORD_RE = re.compile(rf"({_JOB_ID})\.json")
-_SIDE_FILE_RE = re.compile(rf"({_JOB_ID})\.(?:events\.jsonl|admission\.json|lock)")
+_SIDE_FILE_RE = re.compile(rf"({_JOB_ID})\.(?:events\.jsonl|admission\.json|app-request\.json|lock)")
 
 
 def prune(paths: BoxPaths, now: datetime) -> list[str]:
@@ -77,7 +77,7 @@ def _finished_at(path: Path, job_id: str) -> tuple[str, str, datetime]:
 
 
 def _delete_job(jobs: Path, job_id: str) -> None:
-    for name in (f"{job_id}.json", f"{job_id}.events.jsonl", f"{job_id}.admission.json", f"{job_id}.lock"):
+    for name in (f"{job_id}.json", f"{job_id}.events.jsonl", f"{job_id}.admission.json", f"{job_id}.app-request.json", f"{job_id}.lock"):
         try:
             unlink_nofollow(jobs / name)
         except FileNotFoundError:

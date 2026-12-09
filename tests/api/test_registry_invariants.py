@@ -55,21 +55,25 @@ def _subschemas(schema: dict, path: str = "$"):
 def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
         PHASE_A_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS
-        | GOVERN_HOST)
+        | GOVERN_HOST | {"app.catalog", "app.data", "app.action"})
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
-    assert {a.name for a in observe} == PHASE_A_ACTIONS
-    assert not any(a.job or a.locks for a in observe)
+    assert {a.name for a in observe} == PHASE_A_ACTIONS | {"app.catalog", "app.data"}
+    assert not any(a.job or a.locks for a in observe if not a.name.startswith("app."))
+    assert all(a.locks == ("project",) for a in observe if a.name.startswith("app."))
 
 
 def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     """The job worker takes the project lock for the handler, which never
     takes it; the action names the command the operator runs instead."""
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
-    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS
+    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | {"app.action"}
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
     assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST
     for action in operate + govern:
-        assert action.cli is not None, action.name
+        if action.name == "app.action":
+            assert action.kinds == frozenset({PrincipalKind.PLUGIN})
+        else:
+            assert action.cli is not None, action.name
         if action.name in GOVERN_HOST:
             assert (action.job, action.locks, action.supervisor_only, action.agent_allowed) \
                 == (False, (), True, False), action.name

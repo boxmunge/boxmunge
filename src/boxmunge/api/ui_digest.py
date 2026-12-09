@@ -39,10 +39,13 @@ def record(paths, approval):
 def send_nightly(paths):
     """One daily batch, never a per-action notification or phone approval."""
     from boxmunge.notify import notify
+    from boxmunge.api.audit import AuditLog, audit_record
     with exclusive_lock(paths.state / "ui-digest.lock"):
         records = read(paths)
     if not records:
         return
+    audit = AuditLog(paths.audit_log, create=False)
+    audit.append(audit_record("operator:supervisor", "ui.digest", "accepted", params={"approvals": list(records)}))
     from boxmunge.log import log_operation
     text = "\n\n".join(records.values())
     # The normal notification transport caps its message. Keep the complete
@@ -57,3 +60,4 @@ def send_nightly(paths):
         for identifier in records:
             current.pop(identifier, None)
         _write(paths, current)
+    audit.append(audit_record("operator:supervisor", "ui.digest", "succeeded", params={"approvals": list(records)}))

@@ -34,8 +34,11 @@ DEV_SOCKET_MODE = 0o600
 DEV_SERVED_TIERS = frozenset({Tier.OBSERVE})
 
 
-def build_dev_app(root: Path, plugin: str) -> ApiApp:
+def build_dev_app(root: Path, plugin: str, *, controls=False) -> ApiApp:
     """The app dev mode serves: the fixture at *root*, observe only."""
+    if controls:
+        from boxmunge.api.dev.controls import build
+        return build(root, plugin)
     require_fixture(root)
     paths = BoxPaths(root.resolve())
     invoker = Invoker(build_registry(), paths, FixtureHost(paths),
@@ -43,8 +46,8 @@ def build_dev_app(root: Path, plugin: str) -> ApiApp:
     return ApiApp(invoker, Principal.plugin(plugin, Tier.OBSERVE), mode="dev")
 
 
-def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bool = False) -> None:
-    app = build_dev_app(root, plugin)
+def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bool = False, controls=False) -> None:
+    app = build_dev_app(root, plugin, controls=controls)
     _serve(app, root, socket_path, plugin, exit_on_stdin_eof=exit_on_stdin_eof)
 
 
@@ -72,7 +75,7 @@ def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated
                                  daemon=True).start()
             if activated_fd is None:
                 print(f"boxmunge-apid DEV MODE: serving the fixture box {root} on {socket_path} "
-                      f"as plugin:{plugin}, observe actions only. Not a real box. Ctrl-C stops.",
+                      f"as plugin:{plugin}, {app._mode}: synthetic data only. Not a real box. Ctrl-C stops.",
                       file=sys.stderr)
             else:
                 print(f"boxmunge-apid: serving {app._mode} on its systemd socket.", file=sys.stderr)
@@ -173,9 +176,11 @@ def _parser() -> argparse.ArgumentParser:
                       help="serve a fixture box made by --make-fixture")
     mode.add_argument("--make-fixture", type=Path, metavar="DIR",
                       help="write a realistic fixture box into DIR (new or empty)")
+    mode.add_argument("--app-worker", action="store_true", help="serve the private worker signing socket")
     mode.add_argument("--gate", action="store_true", help="serve the platform gate on its systemd socket")
     mode.add_argument("--installed-uid", type=int, metavar="HOST_UID", help="serve the plugin whose registered mapped UID matches this systemd instance")
     mode.add_argument("--installed-plugin", metavar="NAME", help="serve a root-registered plugin on its systemd socket")
+    parser.add_argument("--dev-controls", action="store_true", help="with --dev: synthetic apps, login and software approvals; never real authentication")
     parser.add_argument("--root", type=Path, metavar="DIR", help="fixture box to serve")
     parser.add_argument("--socket", type=Path, metavar="PATH", help="unix socket to listen on")
     parser.add_argument("--exit-on-stdin-eof", action="store_true",
@@ -193,6 +198,8 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--make-fixture takes only its directory")
     if args.dev and (args.root is None or args.socket is None):
         parser.error("--dev needs --root DIR and --socket PATH")
+    if args.dev_controls and not args.dev:
+        parser.error("--dev-controls only applies to --dev fixture mode")
     if args.exit_on_stdin_eof and not args.dev:
         parser.error("--exit-on-stdin-eof only applies to --dev")
     try:
@@ -202,7 +209,7 @@ def main(argv: list[str] | None = None) -> None:
                   f"Serve it with: boxmunge-apid --dev --root {args.make_fixture} "
                   f"--socket ./api.sock")
             return
-        if args.gate or args.installed_plugin or args.installed_uid is not None:
+        if args.gate or args.app_worker or args.installed_plugin or args.installed_uid is not None:
             from boxmunge.api.ui_runtime import build
             if args.socket is not None or args.root is not None:
                 parser.error("Installed mode uses the host root and systemd socket, not --root or --socket")
@@ -218,11 +225,11 @@ def main(argv: list[str] | None = None) -> None:
                 if len(names) != 1:
                     parser.error("Socket UID has no active plugin registration; inspect plugin list over SSH")
                 args.installed_plugin = names[0]
-            app = build(paths, plugin=args.installed_plugin)
+            app = build(paths, plugin=args.installed_plugin, worker=args.app_worker)
             _serve(app, paths.root, Path("systemd"), args.installed_plugin, activated_fd=3)
             return
         run_dev(args.root, args.socket, args.plugin,
-                    exit_on_stdin_eof=args.exit_on_stdin_eof)
+                    exit_on_stdin_eof=args.exit_on_stdin_eof, controls=args.dev_controls)
     except (FixtureError, ServerError, ValueError, OSError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)

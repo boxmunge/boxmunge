@@ -15,7 +15,7 @@ from boxmunge.api.ui_keys import credential_active, key_bytes, private_key
 from boxmunge.ui_config import read
 
 
-def build(paths, *, plugin=None):
+def build(paths, *, plugin=None, worker=False):
     config = read(paths)
     registry = build_registry()
     grants = PluginGrants(paths)
@@ -23,8 +23,17 @@ def build(paths, *, plugin=None):
     sessions = Sessions(paths, key_bytes(paths.config / "ui-proof.key", private=True),
                          credential_active=lambda key: credential_active(paths, key))
     auth = PluginAuthorization(paths, grants, ceremonies, sessions, private_key(paths))
+    from boxmunge.app_bridge import AppRelay
+    relay = AppRelay(paths, None)
     invoker = Invoker(registry, paths, LiveHost(paths), AuditLog(paths.audit_log, create=False),
-                      served_tiers=frozenset({Tier.OBSERVE, Tier.OPERATE}), jobs=True, authorization=auth)
+                      served_tiers=frozenset({Tier.OBSERVE, Tier.OPERATE}), jobs=True, authorization=auth, app_relay=relay)
+    if worker:
+        from boxmunge.api.app_worker import AppWorkerApiApp, AppWorkerService
+        from boxmunge.fs_walk import deploy_ids
+        ids = deploy_ids()
+        if ids is None:
+            raise ValueError("Deploy account is missing. Run the installer as supervisor before enabling app signing.")
+        return AppWorkerApiApp(invoker, AppWorkerService(invoker, relay, ids[0]))
     if plugin is None:
         return GateApiApp(invoker, UiService(auth))
     return ApiApp(invoker, grants.get(plugin).principal, mode="installed")

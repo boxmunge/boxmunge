@@ -132,6 +132,8 @@ def validate_manifest(
         return errors, warnings
     from boxmunge.plugin_manifest import problems as plugin_problems
     errors.extend(plugin_problems(manifest))
+    from boxmunge.admin_manifest import problems as admin_problems
+    errors.extend(admin_problems(manifest))
     if USER_ENTRIES in manifest:
         errors.append(f"'{USER_ENTRIES}' is boxmunge's own name for the user-only service "
                       f"entries; write those under services:")

@@ -114,6 +114,7 @@ class DockerPluginBackend:
         token = gate_runtime(self.paths, self.auth_host, entries, self.offset)
         if not self._gate_ready:
             systemctl("enable", "--now", "boxmunge-apid-gate.socket")
+            systemctl("try-restart", "boxmunge-apid-gate.service")
             systemctl("enable", "--now", "boxmunge-gate.service")
             # Reload the trusted host map and new first-party source on install,
             # removal or upgrade. Reuse this one refresh during a fleet heal.

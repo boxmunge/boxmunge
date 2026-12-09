@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Named app data and actions. HTTP destinations always come from the manifest."""
+from boxmunge.admin_manifest import contract
+from boxmunge.api.actions._common import PROJECT_PARAM
+from boxmunge.api.principal import PrincipalKind, Tier
+from boxmunge.api.registry import Action
+from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.risk import Risk
+from boxmunge.api.schema import STRING, arr, enum, obj
+from boxmunge.app_bridge import endpoint, resolve
+
+NAME = {"type": "string", "pattern": "[a-z][a-z0-9_]{0,62}"}
+PARAMS = obj({"project": PROJECT_PARAM, "name": NAME})
+RESULT = obj({"json": STRING})
+
+
+def _relay(ctx):
+    if ctx.app_relay is None:
+        raise ActionError(ErrorCode.UNAVAILABLE, "This server has no app bridge. Use the installed API, or the explicit fixture controls demo.")
+    return ctx.app_relay
+
+
+def _catalog(params, ctx):
+    return _relay(ctx).catalog(params["project"])
+
+
+def _data(params, ctx):
+    return _relay(ctx).data(params, ctx.principal)
+
+
+def _action(params, ctx):
+    if ctx.job_id is None:
+        raise ActionError(ErrorCode.UNAVAILABLE, "App actions run as approved plugin jobs. Use the dashboard action button.")
+    if ctx.app_relay is not None:
+        return ctx.app_relay.action(params, ctx.principal, ctx.plan, ctx.job_id)
+    from boxmunge.api.app_worker import WorkerClient
+    return WorkerClient().relay(ctx.job_id)
+
+
+def _risk(params, paths):
+    _, declaration = endpoint(paths, params, "actions")
+    return Risk(declaration["risk"])
+
+
+def _plan(params, paths):
+    return resolve(params, paths)
+
+
+def declared_risk(manifest, name):
+    return contract(manifest)["actions"][name]["risk"]
+
+
+ACTIONS = (
+    Action(name="app.catalog", tier=Tier.OBSERVE, summary="The data and actions this project chooses to expose.",
+        params=obj({"project": PROJECT_PARAM}), result=obj({"project": STRING, "data": arr(obj({"name": STRING})),
+            "actions": arr(obj({"name": STRING, "description": STRING, "risk": enum("low", "high"), "params_schema": STRING}))}),
+        handler=_catalog, locks=("project",)),
+    Action(name="app.data", tier=Tier.OBSERVE, summary="Read one named app data endpoint through apid.",
+        params=PARAMS, result=RESULT, handler=_data, locks=("project",)),
+    Action(name="app.action", tier=Tier.OPERATE, summary="Run one declared app action under the project's lock.",
+        params=obj({"project": PROJECT_PARAM, "name": NAME, "arguments": {**STRING, "maxLength": 16384}}),
+        result=RESULT, handler=_action, locks=("project",), job=True, risk=_risk, resolve=_plan,
+        kinds=frozenset({PrincipalKind.PLUGIN})),
+)

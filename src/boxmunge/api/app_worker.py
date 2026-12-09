@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A worker delegates app signing to apid, without receiving a private key.
+
+Only the deploy worker can open this socket. Kernel peer PID/UID, the claimed
+job's boot/start identity, its signed admission and its held project lock are
+checked before an app request. The worker keeps that lock while waiting for
+apid, so apid re-resolves under the same lock without trying to acquire it.
+"""
+import fcntl
+import http.client
+import json
+import socket
+import struct
+from pathlib import Path
+
+from boxmunge.api.admission import parse, read
+from boxmunge.api.jobs import JobStore
+from boxmunge.api.plans import revalidate
+from boxmunge.api.principal import Principal
+from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.server import ApiApp, error_body, ok_body
+from boxmunge.api.ui_keys import worker_verifier
+from boxmunge.api.worker_identity import PROC, WorkerIdentity, is_alive
+from boxmunge.lock_file import LockFile
+from boxmunge.state import StateError
+
+SOCKET = Path("/run/boxmunge/app-worker/api.sock")
+
+
+class WorkerClient:
+    def __init__(self, path=SOCKET):
+        self.path = path
+
+    def relay(self, job_id):
+        connection = http.client.HTTPConnection("apid-worker", timeout=10)
+        peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            peer.settimeout(10)
+            peer.connect(str(self.path))
+            connection.sock = peer
+            connection.request("POST", "/v1/worker/app", body=json.dumps({"id": job_id}),
+                               headers={"Content-Type": "application/json"})
+            response = connection.getresponse()
+            raw = response.read(2 * 1024 * 1024 + 1)
+            if len(raw) > 2 * 1024 * 1024:
+                raise OSError("App worker response is too large")
+            doc = parse(raw.decode())
+            if response.status != 200 or not doc.get("ok"):
+                error = doc.get("error", {})
+                try:
+                    code = ErrorCode(error.get("code"))
+                except ValueError:
+                    code = ErrorCode.FAILED
+                raise ActionError(code, error.get("message", "App worker API refused the request. Inspect the job and app state over SSH."))
+            return doc["data"]
+        except (OSError, http.client.HTTPException) as exc:
+            raise ActionError(ErrorCode.FAILED, f"App worker API did not answer: {exc}. The app may already have acted. "
+                              f"Inspect job show {job_id} and the app's state before trying again.") from exc
+        finally:
+            connection.close()
+            peer.close()
+
+
+class AppWorkerService:
+    def __init__(self, invoker, relay, worker_uid, *, proc=PROC, verify=worker_verifier):
+        self.invoker, self.relay, self.worker_uid, self.proc, self.verify = invoker, relay, worker_uid, proc, verify
+
+    def run(self, job_id, peer):
+        pid, uid, _ = peer
+        if uid != self.worker_uid:
+            raise ActionError(ErrorCode.FORBIDDEN, "Only the host job worker may use app signing.")
+        store = JobStore(self.invoker.paths, proc=self.proc, result_schemas=self.invoker._result_schema_of)
+        record = store.get(job_id)
+        if (record is None or record["state"] != "running" or record["action"] != "app.action"
+                or not record["principal"].startswith("plugin:") or record["worker"] is None):
+            raise ActionError(ErrorCode.FORBIDDEN, "App signing needs a running, approved plugin app job. Inspect job show over SSH.")
+        identity = WorkerIdentity.from_record(record["worker"])
+        if identity.pid != pid or not is_alive(identity, self.proc):
+            raise ActionError(ErrorCode.FORBIDDEN, "App signing request is not from the process that claimed this job. Nothing was sent.")
+        params = parse(record["params"])
+        action = self.invoker._registry.get("app.action")
+        admission = read(self.invoker.paths, record)
+        principal, plan, evidence = self.verify(self.invoker.paths, record, admission["plan"], action)
+        with LockFile(self.invoker.paths.project_lock_file(params["project"])) as lock:
+            if lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
+                raise ActionError(ErrorCode.FORBIDDEN, "App worker is not holding its project lock. Nothing was sent; inspect the job worker code over SSH.")
+        revalidate(action.name, params, self.invoker.paths, plan, resolver=action.resolve)
+        return self.relay.action(params, principal, plan, job_id, session=evidence["session"])
+
+
+class AppWorkerApiApp(ApiApp):
+    def __init__(self, invoker, service):
+        super().__init__(invoker, Principal.gate(), mode="app-worker")
+        self.service = service
+
+    def handle(self, method, target, body):
+        return 403, error_body(ActionError(ErrorCode.FORBIDDEN, "Worker requests need kernel peer credentials."))
+
+    def handle_connection(self, method, target, body, connection):
+        try:
+            if method != "POST" or target != "/v1/worker/app" or not hasattr(socket, "SO_PEERCRED"):
+                raise ActionError(ErrorCode.FORBIDDEN, "Worker socket serves app signing on Linux only.")
+            doc = parse(body.decode()) if body else {}
+            if not isinstance(doc, dict) or set(doc) != {"id"}:
+                raise ActionError(ErrorCode.INVALID_PARAMS, "Send one job id to the worker endpoint.")
+            peer = struct.unpack("iII", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            return 200, ok_body(self.service.run(doc["id"], peer))
+        except ActionError as exc:
+            return exc.http_status, error_body(exc)
+        except (ValueError, UnicodeError, StateError, OSError) as exc:
+            error = ActionError(ErrorCode.FAILED, f"App request was refused: {exc}. Inspect the job and app state over SSH before retrying.")
+            return error.http_status, error_body(error)
+
+    def event_stream(self, target, last_ids):
+        raise ActionError(ErrorCode.FORBIDDEN, "Worker socket does not serve event streams.")

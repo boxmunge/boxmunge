@@ -241,9 +241,11 @@ def _wait_until_gone(pid: int) -> None:
         time.sleep(0.05)
 
 
-def test_phase_a_installs_no_apid_service() -> None:
+def test_apid_units_are_inert_until_explicit_ui_setup() -> None:
     assert "apid" not in (REPO / "install.sh").read_text()
-    assert [p.name for p in (REPO / "systemd").iterdir() if "apid" in p.name] == []
+    assert {p.name for p in (REPO / "systemd").iterdir() if "apid" in p.name} == {
+        "boxmunge-apid@.service", "boxmunge-apid@.socket", "boxmunge-apid-gate.service",
+        "boxmunge-apid-gate.socket", "boxmunge-apid-worker.service", "boxmunge-apid-worker.socket"}
 
 
 def test_pyproject_declares_the_entry_point() -> None:
@@ -266,6 +268,11 @@ def _imports_of_the_api(path: Path) -> list[str]:
 
 # Modules outside boxmunge.api that route through it, each added deliberately.
 API_FRONTENDS = frozenset({
+    "admin_manifest.py",  # closed app schemas and trusted declared risk
+    "app_bridge.py",  # audited signing relay and pinned plans
+    "app_keys.py",  # SSH-only private key provisioning and audit
+    "commands/ui_app_keys.py",  # supervisor-only key recovery
+
     "plugin_host.py",  # gate key copies for host provisioning; plugins receive no key files
     "plugin_store.py",  # root-owned registrations shared with admission/worker readers
     "plugin_lifecycle.py",  # operator-only lifecycle and grant changes are audited

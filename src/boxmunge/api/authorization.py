@@ -56,7 +56,8 @@ class PluginAuthorization:
         grant = self.grants.authorize(principal, params)
         require_plugin_plan(action.name)
         try:
-            if action.risk is Risk.HIGH:
+            risk = action.risk_level(params, self.paths)
+            if risk is Risk.HIGH:
                 if not isinstance(approval, dict) or set(approval) != {"approval_id"}:
                     raise ActionError(ErrorCode.APPROVAL_REQUIRED,
                                       f"{action.name} needs a fresh passkey. Confirm the action in the UI.")
@@ -65,7 +66,7 @@ class PluginAuthorization:
                     "risk": "high", "credential": record["credential"], "session": None}, record["id"])
             if approval is not None:
                 raise ActionError(ErrorCode.INVALID_PARAMS, "This action uses your login session. Omit approval.")
-            session = self.sessions.consume(proof, principal.name)
+            session = self.sessions.consume(proof, principal.name, host=grant.host)
             if action.resolve is None:
                 raise ActionError(ErrorCode.UNAVAILABLE, "This action has no execution plan. Run it over SSH.")
             with project_lock(params["project"], self.paths):
@@ -92,14 +93,15 @@ def verify_worker(paths: BoxPaths, record: dict, plan: dict, action: Action, *,
             raise ValueError(why or "plugin grant changed")
         grants.authorize(principal, json.loads(record["params"]))
         require_plugin_plan(action.name)
-        if evidence["risk"] != action.risk.value:
+        risk = action.risk_level(json.loads(record["params"]), paths)
+        if evidence["risk"] != risk.value:
             raise ValueError("action risk changed")
-        if action.risk is Risk.HIGH:
+        if risk is Risk.HIGH:
             with exclusive_lock(PasskeyStore(paths).lock):
                 if not any(key["credential_id"] == evidence["credential"] for key in PasskeyStore(paths)._read()):
                     raise ValueError("approval passkey was removed")
         else:
-            sessions.active_id(evidence["session"])
+            sessions.active_id(evidence["session"], host=grant.host)
         return principal, execution, evidence
     except (ValueError, KeyError, TypeError, InvalidSignature, ActionError) as exc:
         raise StateError(f"Plugin admission is invalid or revoked ({exc}). Nothing was run. "

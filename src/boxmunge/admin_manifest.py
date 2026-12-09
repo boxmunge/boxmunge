@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Projects explicitly name every app endpoint the platform may call."""
+import json
+import re
+
+from boxmunge.api.admission import parse
+from boxmunge.api.risk import app_risk
+from boxmunge.api.schema import check_schema, keyword_values, validate
+
+NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
+PATH = re.compile(r"/(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?/)*[A-Za-z0-9_.-]*")
+
+
+def _path(path):
+    if (not isinstance(path, str) or not PATH.fullmatch(path) or len(path) > 256 or "//" in path
+            or any(part in (".", "..") for part in path.split("/"))):
+        raise ValueError("Admin paths must be simple absolute paths without a query, escapes or parent-directory steps.")
+
+
+def contract(manifest):
+    raw = manifest.get("admin")
+    if raw is None:
+        raise ValueError("This project exposes no admin endpoints. Add an admin block to its manifest and redeploy over SSH.")
+    if (not isinstance(raw, dict) or not {"service"} <= set(raw)
+            or set(raw) - {"service", "socket", "data", "actions"}
+            or raw.get("socket", "admin.sock") != "admin.sock"
+            or not isinstance(raw.get("service"), str) or not isinstance(manifest.get("services"), dict)
+            or raw["service"] not in manifest["services"]):
+        raise ValueError("Admin needs a declared service and the fixed admin.sock socket; only data and actions may be added.")
+    result = {"service": raw["service"], "socket": "admin.sock", "data": {}, "actions": {}}
+    for kind in ("data", "actions"):
+        entries = raw.get(kind, {})
+        if not isinstance(entries, dict) or len(entries) > 32:
+            raise ValueError("Admin allows at most 32 named data endpoints and 32 actions.")
+        seen = set()
+        for name, entry in entries.items():
+            if not isinstance(name, str) or not NAME.fullmatch(name) or not isinstance(entry, dict):
+                raise ValueError("Admin endpoint names use lowercase letters, digits and underscores.")
+            allowed = {"path", "timeout_ms", "max_bytes", "response_schema"}
+            if kind == "actions":
+                allowed |= {"description", "params_schema", "risk"}
+            if "path" not in entry or set(entry) - allowed:
+                raise ValueError("Admin endpoint has missing or unknown fields. Check the app bridge example.")
+            _path(entry["path"])
+            if entry["path"] in seen:
+                raise ValueError("Each named admin endpoint needs a different path for its HTTP method.")
+            seen.add(entry["path"])
+            timeout, cap = entry.get("timeout_ms", 2000), entry.get("max_bytes", 65536)
+            if type(timeout) is not int or not 100 <= timeout <= 5000 or type(cap) is not int or not 1 <= cap <= 262144:
+                raise ValueError("Admin timeout_ms must be 100–5000 and max_bytes must be 1–262144.")
+            endpoint = {**entry, "timeout_ms": timeout, "max_bytes": cap}
+            if "response_schema" in entry:
+                check_schema(entry["response_schema"])
+            if kind == "actions":
+                description = entry.get("description")
+                if (not isinstance(description, str) or not 1 <= len(description) <= 200
+                        or not description.isprintable() or not description.strip()):
+                    raise ValueError("An admin action needs a short, printable one-line description.")
+                schema = entry.get("params_schema")
+                check_schema(schema)
+                if schema.get("type") != "object" or True in keyword_values(schema, "secret"):
+                    raise ValueError("App action arguments must be a closed object without secret fields. Configure credentials in the app instead.")
+                endpoint["risk"] = app_risk(entry).value
+            result[kind][name] = endpoint
+    return result
+
+
+def arguments(text, schema):
+    if not isinstance(text, str) or len(text.encode()) > 16384:
+        raise ValueError("App arguments must be a JSON object of at most 16 KiB.")
+    value = parse(text)
+    _argument_value(value, 0)
+    violations = validate(schema, value)
+    if violations:
+        raise ValueError("App arguments do not match the declared schema: " + "; ".join(violations[:10]))
+    body = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    if len(body) > 16384:
+        raise ValueError("App arguments exceed 16 KiB after encoding. Send fewer arguments.")
+    return body
+
+
+def _argument_value(value, depth):
+    if depth > 16:
+        raise ValueError("App arguments are nested more than 16 levels. Send a smaller object.")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not key or any(not 33 <= ord(c) <= 126 for c in key):
+                raise ValueError("App argument field names must use visible ASCII characters.")
+            _argument_value(item, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            _argument_value(item, depth + 1)
+    elif isinstance(value, str):
+        value.encode("utf-8")
+    elif type(value) is int:
+        if abs(value) > 2**53 - 1:
+            raise ValueError("App argument integers must fit JavaScript's exact integer range. Use a string for larger identifiers.")
+    elif value is not None and type(value) is not bool:
+        raise ValueError("App arguments use integers and strings, not floating-point numbers.")
+
+
+def problems(manifest):
+    if "admin" not in manifest:
+        return []
+    try:
+        contract(manifest)
+    except (ValueError, TypeError, KeyError) as exc:
+        return [str(exc)]
+    return []

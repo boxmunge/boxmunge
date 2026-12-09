@@ -227,11 +227,16 @@ class _Worker:
                 admission = read_admission(self._paths, self._record)
             if self._record["principal"].startswith("plugin:"):
                 from boxmunge.api.ui_keys import worker_verifier
-                principal, execution, _ = worker_verifier(self._paths, self._record, admission["plan"], action)
+                principal, execution, evidence = worker_verifier(self._paths, self._record, admission["plan"], action)
             else:
                 principal = _principal(self._record["principal"])
         except StateError as e:
             return _failed(ErrorCode.FAILED, f"{e} Nothing was run.")
+        if action.kinds is not None and principal.kind not in action.kinds:
+            return _failed(ErrorCode.FORBIDDEN, "This action requires an approved plugin job. Nothing was run.")
+        if principal.kind is PrincipalKind.PLUGIN:
+            self._audited_params = {**self._audited_params, "_ui_session": evidence["session"],
+                                    "_passkey": evidence["credential"]}
         why = refusal(principal, action.tier, agent_allowed=action.agent_allowed) or \
             param_tier_refusal(action, params, principal, frozenset(Tier))
         if why is not None:
@@ -252,7 +257,7 @@ class _Worker:
         ctx = ActionContext(principal=job.principal, paths=self._paths, host=self._host,
                             result_schemas=self._result_schema_of,
                             emit=lambda event: _emit(events, event),
-                            after_release=job.after.append, plan=job.plan)
+                            after_release=job.after.append, plan=job.plan, job_id=self._id)
         outcome: _Outcome | None = None
         captured: CaptureResult | None = None
         try:

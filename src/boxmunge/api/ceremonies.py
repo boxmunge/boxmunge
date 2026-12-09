@@ -80,6 +80,7 @@ class Ceremonies:
         atomic_write_text(self.file, text, mode=0o600, refuse_link=True)
 
     def _issue(self, purpose: str, payload: dict[str, Any], lifetime: int) -> dict[str, Any]:
+        payload = {**payload, "_rp_id": self.rp_id}
         with exclusive_lock(self.lock):
             now = int(self.clock())
             records = {key: record for key, record in self._read().items() if record["expires"] > now}
@@ -133,8 +134,6 @@ class Ceremonies:
         action = self.registry.get(name)
         if principal.kind is not PrincipalKind.PLUGIN or action.tier is not Tier.OPERATE:
             raise VerificationError("Only plugin operate calls may request an action approval.")
-        if action.risk is not Risk.HIGH:
-            raise VerificationError("This action uses your login session. Send it through the UI without an approval.")
         violations = validate(action.params, params)
         if violations:
             raise VerificationError("Invalid action parameters; read the action catalog schema.")
@@ -145,6 +144,8 @@ class Ceremonies:
         if problem:
             raise VerificationError(problem)
         self.authorize_resource(principal, params)
+        if action.risk_level(params, self.paths) is not Risk.HIGH:
+            raise VerificationError("This action uses your login session. Send it through the UI without an approval.")
         require_plugin_plan(name)
         if action.resolve is None:
             raise VerificationError("Action has no pinned resolver; use its command over SSH.")
@@ -162,7 +163,7 @@ class Ceremonies:
 
     def _require(self, records, identifier: str, purpose: str) -> dict[str, Any]:
         record = records.get(identifier)
-        if record is None or record["purpose"] != purpose or record["expires"] <= self.clock():
+        if record is None or record["purpose"] != purpose or record["expires"] <= self.clock() or record["payload"].get("_rp_id") != self.rp_id:
             raise VerificationError("Challenge is unknown, expired or for another purpose; start again.")
         return record
 

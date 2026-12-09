@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Per-project app signing keys; provisioning stays an SSH govern operation."""
+import os
+
+from boxmunge.admin_manifest import contract
+from boxmunge.api.audit import AuditLog, audit_record
+from boxmunge.api.passkey_audit import outcome
+from boxmunge.app_keys import AppKeys
+from boxmunge.commands.argv import parse_args, usage_error
+from boxmunge.fileutil import exclusive_lock, project_lock
+from boxmunge.manifest import load_manifest
+from boxmunge.paths import validate_project_name
+from boxmunge.plugin_host import systemctl
+from boxmunge.run_as import read_users
+from boxmunge.userns.offset import DAEMON_REMAP_VALUE, daemon_json_userns, recorded_offset, remap_offset, ETC
+
+
+def run_app_keys(args, paths):
+    if os.geteuid() != 0:
+        raise PermissionError("App key changes need sudo boxmunge-server ui app-keys.")
+    if args == ["heal"]:
+        # Docker is not running yet at boot. Both durable remap sources must
+        # agree; the relay checks the live daemon again before serving.
+        offset = recorded_offset(paths)
+        configured = daemon_json_userns(ETC)
+        if (offset is None) != (configured is None) or (configured is not None and configured != DAEMON_REMAP_VALUE):
+            raise ValueError("Docker remap configuration disagrees with its record. Run userns check over SSH before restoring app sockets.")
+        heal(paths, offset or 0)
+        return
+    if not args or args[0] not in ("provision", "rotate"):
+        usage_error("ui", "app-keys needs provision PROJECT, rotate PROJECT, or heal")
+    parsed = parse_args("ui", args[1:], options={"--uid", "--gid"}, min_positional=1, max_positional=1)
+    project = parsed.positional[0]
+    validate_project_name(project)
+    manifest = load_manifest(paths.project_manifest(project))
+    definition = contract(manifest)
+    given = [parsed.get("--uid"), parsed.get("--gid")]
+    if any(v is not None for v in given):
+        if any(v is None or not v.isascii() or not v.isdigit() for v in given):
+            usage_error("ui", "Supply both --uid and --gid as positive decimal numbers")
+        uid, gid = map(int, given)
+    else:
+        users = read_users(paths, project)
+        owner = users.get(definition["service"])
+        ids = owner.owner_ids() if owner else None
+        if ids is None:
+            raise ValueError("The admin service has no recorded numeric user. Supply --uid UID --gid GID matching its service user, then redeploy.")
+        uid, gid = ids
+    with exclusive_lock(paths.upgrade_lock):
+        AppKeys(paths).provision(project, uid, gid, remap_offset(paths), rotate=args[0] == "rotate")
+        systemctl("enable", "--now", "boxmunge-app-admin.service")
+        systemctl("enable", "--now", "boxmunge-apid-worker.socket")
+    print("App verification files and private socket directory are ready. Redeploy the project to mount them. Rotation revokes old requests and queued plans.")
+
+
+def heal(paths, offset):
+    directory = paths.config / "app-keys"
+    if not os.path.lexists(directory):
+        return
+    from boxmunge.fs_walk import open_dir_path
+    fd = open_dir_path(directory)
+    try:
+        names = os.listdir(fd)
+    finally:
+        os.close(fd)
+    keys = AppKeys(paths)
+    audit = AuditLog(paths.audit_log, create=False)
+    audit.append(audit_record("operator:supervisor", "ui.app_keys_heal", "accepted", params={}))
+    try:
+        for filename in names:
+            if not filename.endswith(".key"):
+                raise ValueError("Unknown file in config/app-keys. Inspect it over SSH before restoring app sockets.")
+            project = filename[:-4]
+            validate_project_name(project)
+            with project_lock(project, paths):
+                binding = keys.binding(project)
+                keys.signer(project)
+                keys._runtime(project, offset + binding["uid"], offset + binding["gid"])
+    except BaseException:
+        outcome(audit, paths, "operator:supervisor", "ui.app_keys_heal", "failed", {})
+        raise
+    outcome(audit, paths, "operator:supervisor", "ui.app_keys_heal", "succeeded", {})

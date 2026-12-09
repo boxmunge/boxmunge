@@ -27,7 +27,8 @@ def _jobs_list(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 
 def _store(ctx: ActionContext) -> JobStore:
-    return JobStore(ctx.paths, result_schemas=ctx.result_schemas)
+    from boxmunge.api.worker_identity import PROC
+    return JobStore(ctx.paths, result_schemas=ctx.result_schemas, proc=getattr(ctx.host, "job_proc", PROC))
 
 
 def _job_get(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:

@@ -131,11 +131,13 @@ class Sessions:
             doc["sessions"].pop(digest(session), None)
             self._write(doc)
 
-    def active_id(self, sid: str) -> None:
+    def active_id(self, sid: str, *, host=None) -> None:
         with exclusive_lock(self.lock):
-            self._active(self._read(), sid)
+            record = self._active(self._read(), sid)
+            if host is not None and record["host"] != host:
+                raise VerificationError("Session belongs to another UI host. Sign in here.")
 
-    def consume(self, proof: str, plugin: str) -> dict:
+    def consume(self, proof: str, plugin: str, *, host=None) -> dict:
         try:
             if not isinstance(proof, str) or len(proof) > 1024:
                 raise ValueError("missing proof")
@@ -152,7 +154,9 @@ class Sessions:
             with exclusive_lock(self.lock):
                 doc = self._read()
                 self._prune(doc)
-                self._active(doc, value["session"])
+                record = self._active(doc, value["session"])
+                if host is not None and record["host"] != host:
+                    raise ValueError("session belongs to another UI host")
                 nonce = digest(proof)
                 if nonce in doc["nonces"] or len(doc["nonces"]) >= MAX_PROOFS:
                     raise ValueError("proof already used or proof capacity reached")

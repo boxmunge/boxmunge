@@ -1,0 +1,25 @@
+[Unit]
+Description=boxmunge private app request signer
+Requires=boxmunge-apid-worker.socket
+After=docker.service boxmunge-apid-worker.socket
+
+[Service]
+Type=exec
+User=root
+ExecStart=/opt/boxmunge/bin/boxmunge-apid --app-worker
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs
+MemoryMax=256M
+TasksMax=64
+Restart=on-failure
+TimeoutStopSec=10
