@@ -579,3 +579,12 @@ def test_the_retry_bounds_each_hash(box, monkeypatch) -> None:
     retry_pending(box)
     limit = started + backup_adopt.RETRY_BUDGET + backup_adopt.RETRY_FILE_EXTRA + 1
     assert seen and all(until is not None and until <= limit for until in seen)
+
+
+def test_the_retry_takes_the_project_with_the_newest_snapshot_first(box) -> None:
+    _snap(box)   # myapp, 11-30: first alphabetically, older
+    _snap(box, f"{Q}-2026-12-01T030000-manual.tar.gz.age", project=Q)
+    with project_lock(P, box), project_lock(Q, box):
+        adopt_at_upgrade(box, OLD)   # both busy: recorded
+    report = retry_pending(box)
+    assert report is not None and [p for p, _n, _d in report.adopted] == [Q, P]
