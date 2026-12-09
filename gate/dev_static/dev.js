@@ -28,9 +28,10 @@ async function start() {
 $("approve").addEventListener("click", async () => {
   $("approve").disabled = true;
   try {
-    await json("/api/approve", {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": token},
+    const result = await json("/api/approve", {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": token},
       body: JSON.stringify({approval_id: identifier})});
     $("message").textContent = "Approved (test). The result arrives on your dashboard's existing event stream.";
+    if (result.return_to) location.replace(result.return_to);
   } catch (error) { $("message").textContent = error.message; }
 });
 start().catch((error) => { $("message").textContent = error.message; });

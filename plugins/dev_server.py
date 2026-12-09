@@ -225,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if parsed.path in {"/api/app-catalog", "/api/app-data", "/api/fixture-plan"}:
                 fields = ("project",) if parsed.path == "/api/app-catalog" else ("project", "name") if parsed.path == "/api/app-data" else ("approval_id",)
-                params = query(self.path, fields, optional=("cursor",) if parsed.path == "/api/app-data" else ())
+                params = query(self.path, fields, optional=("cursor", "arguments") if parsed.path == "/api/app-data" else ())
                 if parsed.path == "/api/fixture-plan":
                     if not fixture:
                         raise ValueError("Fixture approvals are disabled.")

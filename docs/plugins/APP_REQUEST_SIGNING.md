@@ -29,7 +29,13 @@ private signing key.
 Accept any key currently in this file. Reload for each request, or watch file
 changes and reload before retrying an unknown id. Rotation publishes the new
 verification key before issuing signatures with it. An overlap keeps the
-previous key available while its requests can still arrive. Removing a key
+previous key available for at least 65 seconds after the signer switches
+(60-second lifetime plus 5-second clock allowance). The Root provisioner fsyncs
+the expanded public set before atomically replacing the signer. It prunes expired
+retained keys on a later provision/rotation; at most eight keys can overlap, so
+rapid rotations can require waiting 65 seconds. Retirement does not reset replay
+claims. SDK key loaders retry an inode unlinked during atomic replacement, while
+still refusing symlinks, multiple hard links and invalid files. Removing a key
 revokes signatures made with it; a key id never changes the project UUID.
 
 ## Request fields

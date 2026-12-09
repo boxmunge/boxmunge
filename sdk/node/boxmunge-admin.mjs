@@ -76,13 +76,17 @@ export async function verifyRequest({method, path, body, headers, audience, keys
 
 export function loadProjectKeys(path = process.env.BOXMUNGE_ADMIN_KEYS) {
   if (!path) throw new Error("Set BOXMUNGE_ADMIN_KEYS to the platform public key file.");
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   let doc;
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.size > 16384 || st.nlink !== 1) throw new Error("Public key file is not a small regular file.");
-    doc = JSON.parse(readFileSync(fd, "utf8"));
-  } finally { closeSync(fd); }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const st = fstatSync(fd);
+      if (st.isFile() && st.nlink === 0 && attempt < 2) continue;
+      if (!st.isFile() || st.size > 16384 || st.nlink !== 1) throw new Error("Public key file is not a small regular file.");
+      doc = JSON.parse(readFileSync(fd, "utf8"));
+      break;
+    } finally { closeSync(fd); }
+  }
   if (!doc || Object.keys(doc).sort().join(",") !== "keys,project,version" || doc.version !== 1 || typeof doc.project !== "string" || doc.project.length !== 36 || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(doc.project) || !Array.isArray(doc.keys) || doc.keys.length < 1 || doc.keys.length > 8)
     throw new Error("Platform public key file is invalid.");
   const keys = new Map(doc.keys.map((k) => {

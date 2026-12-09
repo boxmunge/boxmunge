@@ -6,7 +6,7 @@ import os
 import threading
 from urllib.parse import urlencode
 
-from boxmunge.admin_manifest import arguments, contract
+from boxmunge.admin_manifest import arguments, contract, summary
 from boxmunge.api.admission import canonical, parse
 from boxmunge.api.audit import AuditError, AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
@@ -48,12 +48,15 @@ def resolve(params, paths, *, keys=None):
     binding = keys.binding(params["project"])
     try:
         body = arguments(params["arguments"], action["params_schema"])
+        rendered = ({"summary": summary(action["summary"], action["params_schema"], parse(body.decode()))}
+                    if "summary" in action else {})
     except (ValueError, TypeError, RecursionError) as exc:
         raise ActionError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
     return {"version": 1, "state": state_token(params, paths), "targets": {
         "environment": "production", "release": live_ref(paths, params["project"]), "project_id": binding["project"], "key_id": binding["key_id"],
         "uid": binding["uid"], "gid": binding["gid"], "service": declared["service"],
         "name": params["name"], "description": action["description"], "risk": action["risk"],
+        **rendered,
         "method": "POST", "path": action["path"], "body": body.decode(),
         "contract": hashlib.sha256(canonical(declared).encode()).hexdigest(),
         "timeout_ms": action["timeout_ms"], "max_bytes": action["max_bytes"]}}
@@ -124,7 +127,8 @@ class AppRelay:
     @relay_errors
     def catalog(self, project):
         declared = definition(self.paths, project)
-        result = {"project": project, "data": [{"name": name} for name in declared["data"]],
+        result = {"project": project, "data": [{"name": name, **({"params_schema": canonical(item["params_schema"])}
+                          if "params_schema" in item else {})} for name, item in declared["data"].items()],
             "actions": [{"name": name, "description": value["description"], "risk": value["risk"],
                          "params_schema": canonical(value["params_schema"])} for name, value in declared["actions"].items()]}
         if "events" in declared:
@@ -134,12 +138,24 @@ class AppRelay:
     @relay_errors
     def data(self, params, principal):
         declared, item = endpoint(self.paths, params, "data")
+        query = {}
+        if "params_schema" in item:
+            try:
+                query["arguments"] = arguments(params.get("arguments", "{}"), item["params_schema"]).decode()
+            except (ValueError, TypeError, RecursionError) as exc:
+                raise ActionError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
+        elif "arguments" in params:
+            raise ActionError(ErrorCode.INVALID_PARAMS, "This endpoint declares no parameters. Omit arguments.")
         if "cursor" in params:
             try:
-                cursor(params["cursor"])
+                query["cursor"] = cursor(params["cursor"])
             except (ValueError, UnicodeError) as exc:
                 raise ActionError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
-            item = {**item, "path": item["path"] + "?" + urlencode({"cursor": params["cursor"]})}
+        if query:
+            path = item["path"] + "?" + urlencode(query)
+            if len(path) > 8192:
+                raise ActionError(ErrorCode.INVALID_PARAMS, "Encoded data parameters exceed the 8192-byte signed target limit. Send fewer parameters.")
+            item = {**item, "path": path}
         binding = self.keys.binding(params["project"])
         target = {**item, **binding, "project_id": binding["project"], "method": "GET", "body": ""}
         return self._request(params, principal.id, target, item.get("response_schema"))
@@ -161,6 +177,16 @@ class AppRelay:
             key = self.keys.signer(project)
             body = target["body"].encode()
             headers = sign(key, target["method"], target["path"], body, target["project_id"], principal, job_id)
+            if target["method"] == "GET":
+                # A read can follow a concurrent rotation before sending anything.
+                # Actions retain the exact key pinned in their approval.
+                for _ in range(3):
+                    if headers["Boxmunge-Key-Id"] == target["key_id"]:
+                        break
+                    binding = self.keys.binding(project)
+                    target = {**target, **binding, "project_id": binding["project"]}
+                    headers = sign(self.keys.signer(project), "GET", target["path"], body,
+                                   target["project_id"], principal)
             if headers["Boxmunge-Key-Id"] != target["key_id"]:
                 raise ActionError(ErrorCode.STALE_APPROVAL, "App signing key changed. Nothing was sent. Request this action again after inspecting the key rotation.")
             if job_id:

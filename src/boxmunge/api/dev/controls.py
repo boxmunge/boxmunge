@@ -107,7 +107,8 @@ class ControlsApp(ApiApp):
                         "authenticatorData": encode(data), "signature": encode(self.device.sign(data + hashlib.sha256(client).digest()))}
                     self.auth.ceremonies.complete(record["id"], "approve", response)
                 payload = record["payload"]
-                return 200, ok_body({"approval_id": record["id"], "plan": describe(payload["action"], payload["params"], payload["plan"]), "fixture": True})
+                return 200, ok_body({"approval_id": record["id"], "plan": describe(payload["action"], payload["params"], payload["plan"]), "fixture": True,
+                    **({"return_to": payload["return_to"]} if "return_to" in payload else {})})
         if method == "POST" and (path == "/v1/approvals" or path.startswith("/v1/actions/")):
             doc = parse(body.decode()) if body else {}
             # Simulate the gate's current login, not a browser-supplied proof.

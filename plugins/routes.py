@@ -18,6 +18,10 @@ def query(target, fields, *, optional=()):
         raise ValueError("Send each required query field exactly once.")
     result = {k: v[0] for k, v in values.items()}
     for key, value in result.items():
+        if key == "arguments":
+            if len(value.encode("utf-8")) > 16384:
+                raise ValueError("App arguments are limited to 16 KiB.")
+            continue
         if key == "cursor":
             if len(value.encode("utf-8")) > 512:
                 raise ValueError("Pagination cursors are limited to 512 UTF-8 bytes.")
@@ -47,7 +51,7 @@ def post_route(path, body, *, fixture):
             raise ValueError("Fixture approval is unavailable or invalid.")
         return "/v1/dev/approval", body
     if path == "/api/approval":
-        if set(body) != {"action", "params"} or body["action"] not in PLATFORM | {"app.action"}:
+        if not {"action", "params"} <= set(body) or set(body) - {"action", "params", "return_to"} or body["action"] not in PLATFORM | {"app.action"}:
             raise ValueError("Choose one of this dashboard's declared actions.")
         return "/v1/approvals", body
     allowed = {"project", "name", "arguments", "approval_id"} if path == "/api/app-action" else {"project", "action", "approval_id"}

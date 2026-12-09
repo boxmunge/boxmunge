@@ -54,7 +54,7 @@ def keys(paths, monkeypatch):
     return keys
 
 
-def test_key_lifecycle_preserves_audience_and_revokes_old_requests(keys):
+def test_key_lifecycle_preserves_audience_during_rotation(keys):
     first = keys.public("myapp")
     assert keys.provision("myapp", 1000, 0, 0) == first
     assert keys.signer("myapp")

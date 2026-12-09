@@ -12,12 +12,16 @@ def load_project_keys(path=None):
     path = path or os.environ.get("BOXMUNGE_ADMIN_KEYS")
     if not path:
         raise ValueError("Set BOXMUNGE_ADMIN_KEYS to the platform public key file.")
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as stream:
-        entry = os.fstat(stream.fileno())
-        if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or entry.st_size > 16384:
-            raise ValueError("Public key file is not a small regular file.")
-        doc = json.loads(stream.read(16385))
+    for attempt in range(3):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            entry = os.fstat(stream.fileno())
+            if stat.S_ISREG(entry.st_mode) and entry.st_nlink == 0 and attempt < 2:
+                continue  # atomic publication retired the inode after open; reload its name
+            if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or entry.st_size > 16384:
+                raise ValueError("Public key file is not a small regular file.")
+            doc = json.loads(stream.read(16385))
+            break
     if not isinstance(doc, dict) or set(doc) != {"version", "project", "keys"} or type(doc["version"]) is not int or doc["version"] != 1 or not isinstance(doc["keys"], list) or not 1 <= len(doc["keys"]) <= 8 or not isinstance(doc["project"], str) or str(uuid.UUID(doc["project"])) != doc["project"]:
         raise ValueError("Platform public key file is invalid.")
     keys = {}

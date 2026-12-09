@@ -10,6 +10,8 @@ import (
 	"syscall"
 )
 
+var errReplaced = errors.New("storage inode replaced during publication")
+
 func openPlain(path string, flags int, mode os.FileMode) (*os.File, error) {
 	f, err := os.OpenFile(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, mode)
 	if err != nil {
@@ -21,6 +23,10 @@ func openPlain(path string, flags int, mode os.FileMode) (*os.File, error) {
 		return nil, err
 	}
 	native, ok := stat.Sys().(*syscall.Stat_t)
+	if stat.Mode().IsRegular() && ok && native.Nlink == 0 {
+		f.Close()
+		return nil, errReplaced
+	}
 	if !stat.Mode().IsRegular() || !ok || native.Nlink != 1 {
 		f.Close()
 		return nil, errors.New("storage must be a regular file with one link")

@@ -21,7 +21,14 @@ func LoadProjectKeys(path string) (Keys, error) {
 	if path == "" {
 		return Keys{}, errors.New("set BOXMUNGE_ADMIN_KEYS to the platform public key file")
 	}
-	raw, err := readPlain(path, 16384)
+	var raw []byte
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		raw, err = readPlain(path, 16384)
+		if !errors.Is(err, errReplaced) {
+			break
+		}
+	}
 	if err != nil {
 		return Keys{}, err
 	}

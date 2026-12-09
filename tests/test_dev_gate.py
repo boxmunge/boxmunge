@@ -79,3 +79,17 @@ def test_test_operator_and_approval_use_only_fixed_fixture_routes(gate):
 def test_origins_cannot_escape_literal_loopback(value):
     with pytest.raises(ValueError):
         dev.origin(value)
+
+
+def test_test_gate_returns_only_to_the_configured_dashboard(gate, monkeypatch):
+    from gate import dev
+    instance, _ = gate
+    def api(socket, method, target, **kwargs):
+        return {"ok": True, "data": {"return_to": "/panels?project=shop"}}
+    monkeypatch.setattr(dev, "request_api", api)
+    monkeypatch.setattr(instance, "_csrf", lambda headers: None)
+    instance.host, instance.origin = "127.0.0.1:47480", "http://127.0.0.1:47480"
+    status, _, raw = instance.handle("POST", "/api/approve", {"Host": instance.host},
+                                     json.dumps({"approval_id": ID}).encode())
+    assert status == 200
+    assert json.loads(raw)["return_to"] == instance.dashboard + "/panels?project=shop"

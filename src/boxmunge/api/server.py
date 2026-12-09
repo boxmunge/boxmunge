@@ -183,11 +183,11 @@ class ApiApp:
             target = urlsplit(path)
             parts = target.path.split("/")
             try:
-                query = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1, errors="strict")
+                query = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=2, errors="strict")
             except (ValueError, UnicodeError) as exc:
-                raise ActionError(ErrorCode.INVALID_PARAMS, "Send at most one valid UTF-8 cursor parameter.") from exc
-            if set(query) - {"cursor"} or any(len(values) != 1 for values in query.values()):
-                raise ActionError(ErrorCode.INVALID_PARAMS, "Send at most one cursor parameter.")
+                raise ActionError(ErrorCode.INVALID_PARAMS, "Send cursor and arguments at most once as valid UTF-8.") from exc
+            if set(query) - {"cursor", "arguments"} or any(len(values) != 1 for values in query.values()):
+                raise ActionError(ErrorCode.INVALID_PARAMS, "Send cursor and arguments at most once.")
             if len(parts) == 5 and parts[4] == "catalog" and not query:
                 result = self._invoker.invoke("app.catalog", {"project": parts[3]}, self._principal)
                 return 200, ok_body(result.data, action=result.action)
@@ -224,7 +224,8 @@ class ApiApp:
                 doc = parse(body.decode()) if body else {}
             except (ValueError, UnicodeError, RecursionError) as exc:
                 raise ActionError(ErrorCode.APPROVAL_INVALID, "Send a valid approval request as one JSON object.") from exc
-            if (not isinstance(doc, dict) or set(doc) != {"action", "params", "session_proof"}
+            if (not isinstance(doc, dict) or not {"action", "params", "session_proof"} <= set(doc)
+                    or set(doc) - {"action", "params", "session_proof", "return_to"}
                     or not isinstance(doc["action"], str) or len(doc["action"]) > 128
                     or not isinstance(doc["params"], dict) or not isinstance(doc["session_proof"], str)
                     or len(doc["session_proof"]) > 1024):
@@ -232,7 +233,7 @@ class ApiApp:
             auth = self._invoker._authorization
             grant = auth.grants.authorize(self._principal, doc["params"])
             try:
-                result = auth.ceremonies.request_approval(self._principal, doc["action"], doc["params"],
+                result = auth.ceremonies.request_approval(self._principal, doc["action"], doc["params"], return_to=doc.get("return_to"),
                     authorize=lambda: auth.sessions.consume(doc["session_proof"], self._principal.name, host=grant.host))
                 return 200, ok_body(result)
             except VerificationError as exc:

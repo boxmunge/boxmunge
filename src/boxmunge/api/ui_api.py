@@ -112,6 +112,12 @@ class UiService:
             text = plan_text(pending["payload"]["action"], pending["payload"]["params"], pending["payload"]["plan"])
             self.audit.append(audit_record(principal.id, "ui.high_risk_approved", "succeeded",
                                            params={"approval": p["id"], "plan": text}))
+            payload = pending["payload"]
+            if "return_to" in payload:
+                from boxmunge.api.ceremonies import return_path
+                grant = self.auth.grants.get(principal.name)
+                if grant.host == payload["return_host"]:
+                    result = {**result, "return_to": "https://" + grant.host + return_path(payload["return_to"])}
             return result
         raise AssertionError(name)
 

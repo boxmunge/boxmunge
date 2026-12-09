@@ -72,7 +72,7 @@
     if (!popup) { message("The approval window was blocked. Allow popups for this dashboard, then click the action again."); return; }
     try {
       const ui = await config;
-      const approval = await request("/api/approval", {action: call.action, params: call.params});
+      const approval = await request("/api/approval", {action: call.action, params: call.params, return_to: location.pathname + location.search + location.hash});
       if (!/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(approval.approval_id)) throw new Error("Invalid approval id from the API.");
       const url = new URL(approval.approve_url, location.origin);
       const testGate = ui.fixture && ui.test_gate === true;

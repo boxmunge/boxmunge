@@ -3,6 +3,8 @@
 import hashlib
 import os
 import uuid
+import time
+import re
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -56,13 +58,16 @@ class AppKeys:
         try:
             if (set(doc) != {"version", "project", "keys"} or type(doc["version"]) is not int
                     or doc["version"] != 1 or str(uuid.UUID(doc["project"])) != doc["project"]
-                    or not isinstance(doc["keys"], list) or len(doc["keys"]) != 1):
+                    or not isinstance(doc["keys"], list) or not 1 <= len(doc["keys"]) <= 8):
                 raise ValueError("invalid public key document")
             from boxmunge.api.webauthn import decode
-            key = doc["keys"][0]
-            raw = decode(key["public"], maximum=32)
-            if set(key) != {"id", "public"} or len(raw) != 32 or hashlib.sha256(raw).hexdigest() != key["id"]:
-                raise ValueError("key id does not match public bytes")
+            seen = set()
+            for key in doc["keys"]:
+                raw = decode(key["public"], maximum=32)
+                if (set(key) != {"id", "public"} or len(raw) != 32
+                        or hashlib.sha256(raw).hexdigest() != key["id"] or key["id"] in seen):
+                    raise ValueError("key id does not match distinct public bytes")
+                seen.add(key["id"])
             return doc
         except (ValueError, TypeError, KeyError) as exc:
             raise StateError("App public key file is invalid. Inspect it over SSH and run ui app-keys rotate PROJECT.") from exc
@@ -71,18 +76,22 @@ class AppKeys:
         public = self.public(project)
         doc = self._read(self.public_dir(project) / "binding.json")
         if (set(doc) != {"version", "project", "key_id", "uid", "gid"} or type(doc["version"]) is not int
-                or doc["version"] != 1 or doc["project"] != public["project"] or doc["key_id"] != public["keys"][0]["id"]
+                or doc["version"] != 1 or doc["project"] != public["project"]
+                or not isinstance(doc["key_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", doc["key_id"])
                 or type(doc["uid"]) is not int or not 1 <= doc["uid"] < 65536
                 or type(doc["gid"]) is not int or not 0 <= doc["gid"] < 65536):
             raise StateError("App key and socket identity files disagree. Run ui app-keys provision PROJECT with its numeric service UID/GID over SSH.")
-        return doc
+        key = self.signer(project)
+        active = hashlib.sha256(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
+        return {**doc, "key_id": active}
 
     def signer(self, project):
-        public = self.public(project)
+        # Read the signer before the published set. Provision fsyncs the new
+        # public file before replacing this private key, including across processes.
         raw = key_bytes(self.private_path(project), private=True, owner=self.owner)
         key = Ed25519PrivateKey.from_private_bytes(raw)
         actual = hashlib.sha256(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
-        if actual != public["keys"][0]["id"]:
+        if actual not in {entry["id"] for entry in self.public(project)["keys"]}:
             raise StateError("App key rotation is incomplete. Run ui app-keys rotate PROJECT over SSH before retrying; no request was sent.")
         return key
 
@@ -104,9 +113,12 @@ class AppKeys:
                 exists = os.path.lexists(self.private_path(project))
                 public_exists = os.path.lexists(self.public_dir(project) / "keys.json")
                 binding_exists = os.path.lexists(self.public_dir(project) / "binding.json")
+                active_id = None
                 if exists and public_exists:
                     identity = self.public(project)["project"]
-                    key = Ed25519PrivateKey.generate() if rotate else self.signer(project)
+                    current = self.signer(project)
+                    active_id = hashlib.sha256(current.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
+                    key = Ed25519PrivateKey.generate() if rotate else current
                 elif not exists and not public_exists and not binding_exists:
                     identity, key = str(uuid.uuid4()), Ed25519PrivateKey.generate()
                 elif rotate and (public_exists or binding_exists):
@@ -120,12 +132,39 @@ class AppKeys:
                 raw = key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
                 public_bytes = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
                 key_id = hashlib.sha256(public_bytes).hexdigest()
-                document = {"version": 1, "project": identity, "keys": [{"id": key_id, "public": encode(public_bytes)}]}
+                entry = {"id": key_id, "public": encode(public_bytes)}
+                document = {"version": 1, "project": identity, "keys": [entry]}
+                retained_path = self.private_path(project).with_suffix(".retained.json")
+                if public_exists:
+                    previous = self.public(project)["keys"]
+                    retained = self._read(retained_path) if os.path.lexists(retained_path) else {}
+                    now = int(time.time())
+                    if any(not re.fullmatch(r"[0-9a-f]{64}", k) or type(v) is not int or v < 0
+                           for k, v in retained.items()):
+                        raise StateError("App rotation retention record is invalid. Inspect it over SSH before rotating.")
+                    for old in previous:
+                        if old["id"] != key_id and (rotate or old["id"] not in retained):
+                            if old["id"] == active_id or active_id is None:
+                                retained[old["id"]] = now + 65
+                            else:
+                                retained.setdefault(old["id"], now + 65)
+                    retained = {k: v for k, v in retained.items() if v >= now and k != key_id}
+                    document["keys"] += [old for old in previous if old["id"] in retained]
+                    if len(document["keys"]) > 8:
+                        raise StateError("Eight app keys are still within their overlap window. Wait 65 seconds before rotating again.")
                 binding = {"version": 1, "project": identity, "key_id": key_id, "uid": uid, "gid": gid}
+                atomic_write_bytes(self.public_dir(project) / "keys.json", (canonical(document) + "\n").encode(),
+                                   mode=0o644, owner=(self.owner, os.getgid()), refuse_link=True)
                 atomic_write_bytes(self.private_path(project), raw, mode=0o600, owner=(self.owner, os.getgid()), refuse_link=True)
-                for filename, value in (("keys.json", document), ("binding.json", binding)):
-                    atomic_write_bytes(self.public_dir(project) / filename, (canonical(value) + "\n").encode(),
-                                       mode=0o644, owner=(self.owner, os.getgid()), refuse_link=True)
+                if public_exists:
+                    # The overlap starts after the last old signature could be
+                    # issued, rather than before potentially slow publication.
+                    if rotate and active_id is not None:
+                        retained[active_id] = int(time.time()) + 65
+                    atomic_write_bytes(retained_path, (canonical(retained) + "\n").encode(),
+                                       mode=0o600, owner=(self.owner, os.getgid()), refuse_link=True)
+                atomic_write_bytes(self.public_dir(project) / "binding.json", (canonical(binding) + "\n").encode(),
+                                   mode=0o644, owner=(self.owner, os.getgid()), refuse_link=True)
                 self._runtime(project, offset + uid, offset + gid)
             except BaseException:
                 outcome(audit, self.paths, "operator:supervisor", "ui.app_keys", "failed", params)
@@ -145,6 +184,10 @@ class AppKeys:
             try:
                 try:
                     durable_unlink(self.private_path(project))
+                except FileNotFoundError:
+                    pass
+                try:
+                    durable_unlink(self.private_path(project).with_suffix(".retained.json"))
                 except FileNotFoundError:
                     pass
                 for directory in (self.public_dir(project), self.socket_dir(project)):

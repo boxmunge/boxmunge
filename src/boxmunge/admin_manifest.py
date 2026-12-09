@@ -2,6 +2,7 @@
 """Projects explicitly name every app endpoint the platform may call."""
 import json
 import re
+from string import Formatter
 
 from boxmunge.api.admission import parse
 from boxmunge.api.risk import app_risk
@@ -36,9 +37,9 @@ def contract(manifest):
         for name, entry in entries.items():
             if not isinstance(name, str) or not NAME.fullmatch(name) or not isinstance(entry, dict):
                 raise ValueError("Admin endpoint names use lowercase letters, digits and underscores.")
-            allowed = {"path", "timeout_ms", "max_bytes", "response_schema"}
+            allowed = {"path", "timeout_ms", "max_bytes", "response_schema", "params_schema"}
             if kind == "actions":
-                allowed |= {"description", "params_schema", "risk"}
+                allowed |= {"description", "risk", "summary"}
             if "path" not in entry or set(entry) - allowed:
                 raise ValueError("Admin endpoint has missing or unknown fields. Check the app bridge example.")
             _path(entry["path"])
@@ -52,15 +53,17 @@ def contract(manifest):
             endpoint = {**entry, "timeout_ms": timeout, "max_bytes": cap}
             if "response_schema" in entry:
                 check_schema(entry["response_schema"])
+            if kind == "data" and "params_schema" in entry:
+                _params_schema(entry["params_schema"])
             if kind == "actions":
                 description = entry.get("description")
                 if (not isinstance(description, str) or not 1 <= len(description) <= 200
                         or not description.isprintable() or not description.strip()):
                     raise ValueError("An admin action needs a short, printable one-line description.")
                 schema = entry.get("params_schema")
-                check_schema(schema)
-                if schema.get("type") != "object" or True in keyword_values(schema, "secret"):
-                    raise ValueError("App action arguments must be a closed object without secret fields. Configure credentials in the app instead.")
+                _params_schema(schema)
+                if "summary" in entry:
+                    summary(entry["summary"], schema)
                 endpoint["risk"] = app_risk(entry).value
             result[kind][name] = endpoint
     if "events" in raw:
@@ -73,6 +76,30 @@ def contract(manifest):
             raise ValueError("Admin events max_event_bytes must be 1–16384 and max_rate must be 1–50 per second.")
         result["events"] = {**entry, "max_event_bytes": maximum, "max_rate": rate}
     return result
+
+
+def _params_schema(schema):
+    check_schema(schema)
+    if schema.get("type") != "object" or True in keyword_values(schema, "secret"):
+        raise ValueError("App arguments must be a closed object without secret fields. Configure credentials in the app instead.")
+
+
+def summary(template, schema, values=None):
+    if not isinstance(template, str) or not 1 <= len(template) <= 500 or not template.isprintable():
+        raise ValueError("An action summary must be a printable template of at most 500 characters.")
+    parts = []
+    for text, field, specification, conversion in Formatter().parse(template):
+        parts.append(text)
+        if field is not None:
+            if not NAME.fullmatch(field) or field not in schema.get("required", []) or specification or conversion:
+                raise ValueError("Summary placeholders must name required parameters without formatting or attribute access.")
+            if values is not None:
+                # JSON quoting makes control characters and embedded lines visible.
+                parts.append(json.dumps(values[field], ensure_ascii=False, separators=(",", ":")))
+    rendered = "".join(parts)
+    if len(rendered) > 4096:
+        raise ValueError("Filled action summary exceeds 4096 characters. Use shorter parameters.")
+    return rendered
 
 
 def arguments(text, schema):

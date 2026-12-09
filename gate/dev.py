@@ -104,7 +104,11 @@ class DevGate:
             result = request_api(self.api_socket, "POST", "/v1/dev/approval", document=params)
             if not result.get("ok"):
                 raise ValueError(result.get("error", {}).get("message", "Test approval was refused."))
-            return self._json({"approved": True, "test_mode": True})
+            destination = {}
+            if "return_to" in result["data"]:
+                from boxmunge.api.ceremonies import return_path
+                destination["return_to"] = self.dashboard + return_path(result["data"]["return_to"])
+            return self._json({"approved": True, "test_mode": True, **destination})
         return 404, {"Content-Type": "text/html; charset=utf-8"}, (ASSETS / "index.html").read_bytes()
 
 

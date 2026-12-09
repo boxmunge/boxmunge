@@ -11,7 +11,7 @@ from boxmunge.app_bridge import endpoint, resolve
 
 NAME = {"type": "string", "pattern": "[a-z][a-z0-9_]{0,62}"}
 CURSOR = {"type": "string", "maxLength": 512}
-PARAMS = obj({"project": PROJECT_PARAM, "name": NAME, "cursor": CURSOR}, optional=("cursor",))
+PARAMS = obj({"project": PROJECT_PARAM, "name": NAME, "cursor": CURSOR, "arguments": {**STRING, "maxLength": 16384}}, optional=("cursor", "arguments"))
 RESULT = obj({"json": STRING})
 DATA_RESULT = obj({"json": STRING, "next_cursor": CURSOR}, optional=("next_cursor",))
 
@@ -54,7 +54,7 @@ def declared_risk(manifest, name):
 
 ACTIONS = (
     Action(name="app.catalog", tier=Tier.OBSERVE, summary="The data and actions this project chooses to expose.",
-        params=obj({"project": PROJECT_PARAM}), result=obj({"project": STRING, "data": arr(obj({"name": STRING})),
+        params=obj({"project": PROJECT_PARAM}), result=obj({"project": STRING, "data": arr(obj({"name": STRING, "params_schema": STRING}, optional=("params_schema",))),
             "actions": arr(obj({"name": STRING, "description": STRING, "risk": enum("low", "high"), "params_schema": STRING})),
             "events": obj({"max_event_bytes": {"type": "integer", "minimum": 1, "maximum": 16384},
                            "max_rate": {"type": "integer", "minimum": 1, "maximum": 50}})}, optional=("events",)),

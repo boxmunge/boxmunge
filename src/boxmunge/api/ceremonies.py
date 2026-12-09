@@ -133,7 +133,7 @@ class Ceremonies:
     def login(self, host: str | None = None, *, nonce_hash: str, address: str = "unknown") -> dict[str, Any]:
         return self.logins.start(host, nonce_hash)
 
-    def request_approval(self, principal: Principal, name: str, params: dict[str, Any], *, authorize=None) -> dict[str, Any]:
+    def request_approval(self, principal: Principal, name: str, params: dict[str, Any], *, authorize=None, return_to=None) -> dict[str, Any]:
         action = self.registry.get(name)
         if principal.kind is not PrincipalKind.PLUGIN or action.tier is not Tier.OPERATE:
             raise VerificationError("Only plugin operate calls may request an action approval.")
@@ -151,14 +151,17 @@ class Ceremonies:
         problem = action.param_check(params) if action.param_check else None
         if problem:
             raise VerificationError(problem)
-        self.authorize_resource(principal, params)
+        grant = self.authorize_resource(principal, params)
+        destination = {}
+        if return_to is not None:
+            destination = {"return_to": return_path(return_to), "return_host": grant.host}
         if action.risk_level(params, self.paths) is not Risk.HIGH:
             raise VerificationError("This action uses your login session. Send it through the UI without an approval.")
         require_plugin_plan(name)
         if action.resolve is None:
             raise VerificationError("Action has no pinned resolver; use its command over SSH.")
         record = self._issue("approve", {"principal": principal.id, "action": name,
-            "params": params, "plan": None}, 120, before_issue=authorize)
+            "params": params, "plan": None, **destination}, 120, before_issue=authorize)
         try:
             with project_lock(params["project"], self.paths):
                 plan = action.resolve(params, self.paths)
@@ -260,3 +263,20 @@ class Ceremonies:
                     raise VerificationError("Approval's passkey was removed; request a new approval with an active key.")
             self.authorize_resource(principal, params)
             return record
+
+
+def return_path(value):
+    """The host comes from the Root registration, never from a browser URL."""
+    from urllib.parse import unquote, urlsplit
+    if not isinstance(value, str) or not 1 <= len(value) <= 2048:
+        raise VerificationError("return_to must be a path on this plugin's hostname.")
+    try:
+        decoded = unquote(value, errors="strict")
+        parts = urlsplit(value)
+    except (ValueError, UnicodeError) as exc:
+        raise VerificationError("return_to must be a valid local path.") from exc
+    if (not value.startswith("/") or value.startswith("//") or decoded.startswith("//")
+            or parts.scheme or parts.netloc or any(c == "\\" or ord(c) <= 32 or ord(c) >= 127
+                                                 for c in value + decoded)):
+        raise VerificationError("return_to must be a local path without a hostname, backslash or whitespace.")
+    return value

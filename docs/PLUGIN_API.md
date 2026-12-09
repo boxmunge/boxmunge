@@ -716,3 +716,26 @@ action automatically after an unknown outcome: inspect the job and app first.
 manifest declares a listener. A dead or incorrectly owned listener warns with
 the SDK startup and key-provisioning remedy. The probe only opens and closes a
 checked private connection; it sends no endpoint request or action.
+
+### Declared parameters, summaries and return paths
+
+Data endpoints may declare the same closed, non-secret `params_schema` as actions.
+Send `arguments` as a JSON object string to `app.data` (also accepted by its GET
+convenience route). apid validates it before opening the listener and sends its
+canonical JSON as the signed `arguments` query parameter, alongside any opaque
+`cursor`. The complete encoded target is limited to 8192 bytes; use short filters
+and pagination for larger reads. Omit arguments when no schema is declared.
+
+An action may declare `summary: "End session for {user} on {site}"`. Placeholders
+name required parameters; attributes, conversions and format specifications are
+refused. apid fills the pinned plan from validated values, using JSON quoting to
+make embedded newlines visible. The gate displays the summary beside description
+using `textContent`, so markup is escaped as text. The rendered summary is bounded
+to 4096 characters and the template to 500.
+
+`POST /v1/approvals` accepts optional `return_to`, a local path (optionally with
+query and fragment) beginning with one `/`. Hostnames, schemes, backslashes and
+whitespace are refused. apid binds the path to the requesting plugin's registered
+hostname in the approval record. After approval, the gate returns there only if
+that hostname is still current. Approval state still arrives on `/v1/events`;
+return navigation supplies no authorization. The starter sends its current path.
