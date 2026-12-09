@@ -10,9 +10,13 @@ from urllib.parse import urlsplit
 def remote_problem(value: str) -> str | None:
     try:
         url = urlsplit(value)
+        # hostname lowercases Unicode (for example the Kelvin sign becomes k).
+        # Reject the original host authority before that normalization.
+        if not url.netloc.rsplit("@", 1)[-1].isascii():
+            raise ValueError("non-ASCII host")
         host = (url.hostname or "").lower().rstrip(".")
         _ = url.port
-        if not host or url.scheme not in ("http", "https", "git") or "%" in host:
+        if not host or url.scheme not in ("http", "https", "git") or "%" in host or not host.isascii():
             raise ValueError("invalid URL")
         try:
             address = ipaddress.ip_address(host)
@@ -30,9 +34,35 @@ def remote_problem(value: str) -> str | None:
             "IP addresses are refused. Vendor the input into the project or use a public URL.")
 
 
+def _instructions(text: str):
+    """Fold Dockerfile continuations, respecting parser directives and comments."""
+    escape, pending, directives = "\\", "", True
+    for line in text.splitlines():
+        stripped = line.strip()
+        if directives:
+            match = re.fullmatch(r"#\s*escape\s*=\s*([\\`])", stripped, re.I)
+            if match:
+                escape = match[1]
+                continue
+            # Other parser directives may precede escape; ordinary comments end them.
+            if not re.fullmatch(r"#\s*(?:syntax|check)\s*=.*", stripped, re.I):
+                directives = False
+        if stripped.startswith("#"):
+            continue
+        if not stripped and pending:
+            continue
+        trimmed = line.rstrip(" \t")
+        if trimmed.endswith(escape):
+            pending += trimmed[:-1] + " "
+            continue
+        yield pending + line
+        pending = ""
+    if pending:
+        yield pending
+
+
 def add_problems(what: str, text: str) -> list[str]:
-    # Fold the Dockerfile's default continuation before parsing either ADD form.
-    lines = re.sub(r"\\\r?\n", " ", text).splitlines()
+    lines = _instructions(text)
     problems = []
     for line in lines:
         match = re.match(r"^\s*(?:ONBUILD\s+)?ADD\s+(.+)", line, re.I)

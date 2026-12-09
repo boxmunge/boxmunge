@@ -356,19 +356,34 @@ class TestComposeSecurityHardening:
         assert "security_opt" not in web
         assert "init" not in web
         assert "pids_limit" not in web
-        assert "cap_drop" not in web
+        assert web["cap_drop"] == ["NET_RAW"]
         # v0.8: off profile also omits read_only and tmpfs.
         assert "read_only" not in web
         assert "tmpfs" not in web
 
-    def test_service_cap_add_subtracts_from_drop(self) -> None:
-        override = generate_compose_override(
-            self._manifest(service_security={"cap_add": ["NET_RAW"]}), user_compose={}
-        )
-        parsed = yaml.safe_load(override)
+    def test_routed_cap_add_is_refused_on_deploy_and_alerted_on_installed_start(
+            self, paths, monkeypatch) -> None:
+        from unittest.mock import Mock
+        import pytest
+        from boxmunge import installed_config_alert
+        from boxmunge.compose_guard import ComposeRefused
+        from tests.test_proxy_names import _box, _start
+        manifest = self._manifest(service_security={"cap_add": ["NET_RAW"]})
+        manifest["project"] = "shop"
+        parsed = yaml.safe_load(generate_compose_override(manifest, user_compose={}))
         web = parsed["services"]["web"]
-        assert "NET_RAW" not in web["cap_drop"]
+        assert "NET_RAW" in web["cap_drop"]
         assert "NET_RAW" in web["cap_add"]
+        _box(paths)
+        model = {**parsed, "services": {"web": web, "side": {}}}
+        errors = Mock()
+        monkeypatch.setattr(installed_config_alert, "log_error", errors)
+        calls, sent = _start(paths, model)
+        assert calls == 1 and len(sent) == 1
+        assert "service web adds NET_RAW" in sent[0][1] and "Remove" in sent[0][1]
+        assert errors.call_count >= 1
+        with pytest.raises(ComposeRefused, match="service web adds NET_RAW"):
+            _start(paths, model, strict=True)
 
     def test_per_service_pids_override(self) -> None:
         override = generate_compose_override(

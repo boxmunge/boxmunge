@@ -83,7 +83,6 @@ _ROOT_CONF = ("a file in a directory only root writes (caddy/ is root:deploy 075
               "/etc/crowdsec is root's): no link on the way")
 
 ALLOWED: dict[str, tuple[int, str]] = {
-    "build_local_images.py:export": (2, _PRIVATE_TMP + "; rename hashed blob and unlink exported archive only"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
     "manual_update.py:record_manual": (1, _DIRECT_CHILD),
@@ -106,7 +105,10 @@ ALLOWED: dict[str, tuple[int, str]] = {
 }
 
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
-    "build_local_images.py:export": (2, _PRIVATE_TMP + "; new OCI layout and blob directories only"),
+    "build_local_images.py:contexts": (1, "mkdtemp makes unique 0700 disk scratch: root uses "
+        "the checked root-owned 0700 upgrade-root under root's box root, never deploy's "
+        "state; a deploy-run build uses its own checked state directory. Parent opens, "
+        "export writes and cleanup use no-follow helpers"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
                                              "a private directory this process made with tempfile (0700)"),

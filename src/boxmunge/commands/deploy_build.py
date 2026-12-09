@@ -9,11 +9,11 @@ exactly the base the ledger records and needs no --pull. Only a service
 with a base the overlay cannot pin (`unpinned`), and each build that
 builds on one through a `service:` context (built with it, together), is
 built with --pull in a pulling deploy: BuildKit then resolves that base's
-tag itself. A pull
-never creates or moves a tag in the box's local image store: BuildKit
-keeps what it pulled in its own cache. A build without --pull resolves an
-unpinned base from the local image store, and asks the registry only for
-a base that is not there.
+tag itself. The isolated worker pulls registry bases into its own cache;
+immutable references may also be pulled into the box's store without moving
+any existing tag. A build without --pull transfers local unpinned bases
+as private OCI contexts. Bases pinned to registry digests stay registry
+contexts; --no-pull does not turn those into local exports.
 
 A service whose compose files set `build: {pull: false}` builds from the
 local image store even in a pulling deploy: its FROM may name an image
@@ -140,7 +140,7 @@ def _compose_build(target: ReleaseTarget, builds: list[str], *, pull: bool) -> N
     from boxmunge.build_local_images import compose_contexts
     try:
         with session(target.project) as builder, \
-                compose_contexts(target, pull=pull, builder=builder) as command:
+                compose_contexts(target, pull=pull, builder=builder, services=builds) as command:
             _run([*command, "build", *(["--pull"] if pull else []), "--", *builds],
                  cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT, builder=builder)
     except DockerError as e:
@@ -150,10 +150,11 @@ def _compose_build(target: ReleaseTarget, builds: list[str], *, pull: bool) -> N
                 f"rate-limited, credentials refused, or no such image), so the build "
                 f"stopped before anything was started:\n{e}\n"
                 f"If the registry is only unreachable for now, run the command again "
-                f"with --no-pull: it builds from the base images in this box's local "
-                f"image store (`docker image ls`), which miss any fix published since "
-                f"they were pulled. A base that is not in that store (one an earlier "
-                f"pulling build fetched lands only in the builder's cache) still needs "
-                f"its registry. For a base image only this box has, set compose "
+                f"after restoring access or waiting out its rate limit. --no-pull can "
+                f"use local unpinned bases, but bases pinned to registry digests still "
+                f"need registry access or the project worker's cache. A previous "
+                f"pulling build may have populated only that worker's cache, not "
+                f"the box's image store (`docker image ls`). For a base image only "
+                f"this box has, set compose "
                 f"`build: {{pull: false}}` on that service.") from e
         raise

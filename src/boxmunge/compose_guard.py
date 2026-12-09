@@ -282,9 +282,11 @@ def check_start(
                 raise BindSourceError(problems.refused[0] + _REDEPLOY)
         model = compose_resolve.resolve_deployed_config(
             project_dir, compose_files, project_name, all_profiles=True)
-        # A name on the shared network has no harmless form: never tolerated.
+        # Shared-network names are never tolerated. Capability opt-ins on an
+        # installed release use the existing ERROR-and-alert grace path.
         refusals = proxy_names.merged_problems(
-            model, proxy_names.holder(project_name, manifest, staging=False))
+            model, proxy_names.holder(project_name, manifest, staging=False),
+            tolerated=tolerated)
         if refusals or (strict and tolerated):
             raise _Unstartable((refusals or tolerated)[0])
         read_files = [*walked, *compose_resolve.model_env_files(model, project_dir)]

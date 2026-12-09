@@ -1,0 +1,17 @@
+{
+ "id": "0.12.6-routed-network-capabilities",
+ "scope": "project",
+ "when": "before",
+ "kind": "required",
+ "title": "Remove packet-forging capabilities from routed services",
+ "change": "Check routed services and sidecars using network_mode: service: to share their network namespace. Remove explicit NET_RAW, NET_ADMIN or ALL from compose cap_add and manifest security.cap_add, and remove privileged: true. Use an internal service on its own network when those privileges are needed. Every routed namespace drops NET_RAW, including under profile: off; deploy output names each affected service. Existing installed releases with forbidden opt-ins keep starting with an ERROR and an alert, but their next deploy is refused until fixed.",
+ "verify": "Deploy shop and check the generated compose.boxmunge.yml: each routed service and its network-namespace sidecars drops NET_RAW. No explicit NET_RAW, NET_ADMIN, ALL or privileged opt-in remains on those services. Use unprivileged ping or HTTP health checks.",
+ "files": [
+  "manifest.yml",
+  "compose.yml"
+ ],
+ "superseded_by": null,
+ "refs": [
+  "#420"
+ ]
+}

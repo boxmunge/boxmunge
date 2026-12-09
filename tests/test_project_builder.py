@@ -98,30 +98,6 @@ def test_project_deletion_removes_its_builder(monkeypatch, paths):
     assert removed == ['shop']
 
 
-def test_pinned_missing_base_is_pulled_without_moving_tags(monkeypatch, tmp_path):
-    calls, present = [], set()
-    digest = 'alpine@sha256:' + 'a' * 64
-    model = {'services': {'web': {'build': {'dockerfile_inline': 'FROM base',
-        'additional_contexts': {'base': 'docker-image://' + digest}}}}}
-    def run(cmd, **kwargs):
-        calls.append(cmd)
-        if cmd[1] == 'pull':
-            present.add(cmd[2])
-            return done()
-        return done(json.dumps(model))
-    monkeypatch.setattr(local, 'run', run)
-    monkeypatch.setattr(local, 'local_image', lambda ref: object() if ref in present else None)
-    monkeypatch.setattr(local, 'export', lambda ref, root: 'oci-layout:///private-image')
-    target = SimpleNamespace(command=lambda: ['docker', 'compose'],
-        compose=SimpleNamespace(cwd=tmp_path, project_directory=None))
-    with local.compose_contexts(target, pull=True, builder='boxmunge-shop') as command:
-        assert command[-2] == '-f'
-        import yaml
-        override = yaml.safe_load(Path(command[-1]).read_text())
-        assert override['services']['web']['build']['additional_contexts']['base'] == 'oci-layout:///private-image'
-    assert [cmd for cmd in calls if cmd[1] == 'pull'] == [['docker', 'pull', digest]]
-
-
 def _blob(data: bytes) -> tuple[str, bytes]:
     return 'sha256:' + hashlib.sha256(data).hexdigest(), data
 

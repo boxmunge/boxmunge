@@ -99,7 +99,7 @@ The `user:` line is the deploy's decision for that service (PROJECT_CONVENTIONS.
 runs as"): the recorded `security.user`, a `data chown`, or the 10001:10001 default; nothing for a
 service that runs as its image's user.
 
-These caps are NOT in Docker's default deny list, but are dangerous and rarely needed by application code. `NET_RAW` is the only borderline drop — it powers `ping`, `traceroute`, and a few health-check scripts. If your app actually needs it, opt back in via `cap_add`.
+These caps are NOT in Docker's default deny list, but are dangerous and rarely needed by application code. Routed services and sidecars sharing their network namespace always drop `NET_RAW`, even on `profile: "off"`. Unprivileged ICMP ping works without it; use an HTTP health check if needed. Explicit `NET_RAW`, `NET_ADMIN` or `ALL` additions and privileged mode are refused on those services.
 
 ### v0.8 read-only rootfs default
 
@@ -171,7 +171,6 @@ Add to manifest:
 
 ```yaml
 security:
-  cap_add: [NET_RAW]      # re-add NET_RAW project-wide
   pids_limit: 2048        # raise the process ceiling
 ```
 
@@ -181,7 +180,6 @@ Per-service:
 services:
   worker:
     security:
-      cap_add: [NET_RAW]
       pids_limit: 4096
 ```
 
@@ -268,9 +266,15 @@ default profile: `ALL`, `SYS_ADMIN`, `DAC_READ_SEARCH`, `BPF`, `PERFMON`,
 `SYS_RESOURCE`, `SYS_MODULE`, `SYS_RAWIO`, `SYS_BOOT`, `MAC_ADMIN`,
 `MAC_OVERRIDE`. A service that truly needs one must use `profile: "off"` with a
 reason. Capabilities that are dropped by default but have real uses
-(`NET_RAW`, `NET_ADMIN`, `SYS_PTRACE`, and the rest of the default `cap_drop`
-list) can be added back. In the manifest, write capability names in canonical
-form: upper case, no `CAP_` prefix (`NET_RAW`, not `cap_net_raw`).
+(`NET_ADMIN`, `SYS_PTRACE`, and the rest of the default `cap_drop`
+list) can be added back on internal services. Routed services and any service
+sharing their network namespace cannot add `NET_RAW`, `NET_ADMIN` or `ALL`,
+or use privileged mode, under any profile. The overlay drops `NET_RAW` on
+each of them and prints one line per service, including under `profile: "off"`.
+An already installed release with an explicit forbidden capability or privileged
+mode keeps starting: each start logs an ERROR and one alert names the service
+and the fix. Its next deploy is refused until fixed. In the manifest, write
+capability names in canonical form: upper case, no `CAP_` prefix (`NET_RAW`, not `cap_net_raw`).
 
 Services on `profile: "off"` get a logged warning for each of these instead
 of a rejection, except bind sources outside the project or on a protected host path: every start of
@@ -374,15 +378,21 @@ to at most 5 GB, and the worker is stopped, so idle projects hold no memory for
 it. The cache volume is kept, and the next build starts the worker again within
 a few seconds. A failed prune or stop is logged as a warning and does not fail
 the build. Local base images are handed to the worker through private,
-temporary OCI image files; no registry is opened for this transfer. Missing
-pinned bases are pulled by digest without moving existing local tags. This needs
-temporary disk space for the exported base images.
+temporary OCI image files in a unique caller-owned 0700 directory (root builds
+use root-only `upgrade-root/`, deploy builds use `state/`), removed when the build
+ends, including on failure; no registry is opened for this transfer. Only local
+unpinned bases and this project's own platform images are exported, once per
+distinct image in a build. Registry digest bases stay registry contexts; missing
+pinned bases may be pulled by digest without moving existing local tags.
+This needs disk space for the exported images and their saved archives.
 `BUILDX_BUILDER` is reserved: a Compose file whose model changes when it is set
 is refused.
 
 Remote host checks cover the URL as declared. The platform does not control DNS
 answers or redirects, and cannot scan a remote Dockerfile or instructions in a
-base image. Literal `ADD` URL checks are part of the local text scan.
+base image. Literal `ADD` URL checks are part of the local text scan. Build
+steps are not network-restricted. URLs expanded from ARG or ENV, and URLs
+in `build.args`, are not checked.
 
 What is guaranteed: no build is tagged with any other name, and no
 `image:`, `type: image` mount or `docker-image://` additional context can

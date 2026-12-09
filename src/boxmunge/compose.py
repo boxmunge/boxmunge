@@ -20,7 +20,9 @@ from boxmunge.image_pins import ImagePin, read_pins
 from boxmunge.log import log_operation
 from boxmunge.overlay_stamp import stamp_line
 from boxmunge.paths import BoxPaths
-from boxmunge.proxy_names import PROXY_GW_PRIORITY, PROXY_NETWORK
+from boxmunge.proxy_names import (
+    PROXY_GW_PRIORITY, PROXY_NETWORK, proxy_namespace_services, routed_services,
+)
 from boxmunge.published_ports import overlay_ports
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.compose_hardening import apply_run_user, hardening_fragment
@@ -213,6 +215,14 @@ def _build_service_override(
     for svc_name, user_svc in user_services.items():
         if isinstance(user_svc, dict) and user_svc.get("build") is not None:
             services.setdefault(svc_name, {})["image"] = built_image_name(prefix, svc_name)
+
+    # This shared-network floor applies even when the hardening profile is off.
+    for svc_name in sorted(proxy_namespace_services(user_services, routed_services(manifest))):
+        fragment = services.setdefault(svc_name, {})
+        dropped = fragment.setdefault("cap_drop", [])
+        if "NET_RAW" not in dropped:
+            dropped.append("NET_RAW")
+        print(f"  service {svc_name}: boxmunge drops NET_RAW on the shared proxy network (all profiles).")
 
     return services
 

@@ -19,7 +19,12 @@ import yaml
 from boxmunge.docker_containers import local_image
 from boxmunge.docker_run import DockerError, run
 from boxmunge.fileutil import atomic_write_bytes
-from boxmunge.fs_nofollow import open_regular_nofollow
+from boxmunge.fs_nofollow import open_regular_nofollow, unlink_nofollow
+from boxmunge.fs_tree import (
+    mkdir_nofollow, open_dir_beneath_nofollow, rename_nofollow, rmtree_nofollow,
+)
+from boxmunge.fs_walk import open_dir_path, running_as_root
+from boxmunge.paths import BoxPaths
 
 _CONFIG = 'application/vnd.oci.image.config.v1+json'
 _LAYER = 'application/vnd.oci.image.layer.v1.tar'
@@ -55,9 +60,9 @@ def _copy(archive, name, blobs, expected=None):
             size += len(chunk)
     found = f'sha256:{digest.hexdigest()}'
     if expected is not None and found != expected:
-        staging.unlink()
+        unlink_nofollow(staging)
         raise DockerError(f'Docker image export member {name} does not match its digest. Inspect the base image and retry.')
-    os.rename(staging, blobs / digest.hexdigest())
+    rename_nofollow(staging, blobs / digest.hexdigest())
     return found, size
 
 
@@ -103,13 +108,14 @@ def export(ref: str, root: Path) -> str:
     image = local_image(ref)
     if image is None:
         raise DockerError(f'Local base {ref} disappeared. Pull or rebuild it over SSH and retry.')
-    root.mkdir(mode=0o700)
+    mkdir_nofollow(root, 0o700)
     blobs = root / 'blobs' / 'sha256'
-    blobs.mkdir(parents=True, mode=0o700)
+    mkdir_nofollow(root / 'blobs', 0o700)
+    mkdir_nofollow(blobs, 0o700)
     archive_path = root / 'export.tar'
     # Docker writes only in this process's new 0700 temporary directory.
-    run(['docker', 'image', 'save', '--output', str(archive_path), image.image_id], capture=True, timeout=300)
     try:
+        run(['docker', 'image', 'save', '--output', str(archive_path), image.image_id], capture=True, timeout=300)
         with os.fdopen(open_regular_nofollow(archive_path, os.O_RDONLY), 'rb') as stream, tarfile.open(fileobj=stream) as archive:
             with _member(archive, 'manifest.json') as manifest_file:
                 raw = manifest_file.read(1024 * 1024 + 1)
@@ -144,19 +150,57 @@ def export(ref: str, root: Path) -> str:
     except (OSError, KeyError, ValueError, TypeError, tarfile.TarError) as exc:
         raise DockerError(f"Cannot export local base {ref}: {exc}. Check free temporary disk space and docker image inspect, then retry.") from exc
     finally:
-        archive_path.unlink(missing_ok=True)
+        unlink_nofollow(archive_path, missing_ok=True)
+
+
+def _export_parent(paths: BoxPaths) -> Path:
+    """Root never places scratch in deploy's writable state tree."""
+    root_build = running_as_root()
+    parent = paths.upgrade_root if root_build else paths.state
+    root_fd = open_dir_path(paths.root)
+    try:
+        if root_build:
+            owner = os.fstat(root_fd)
+            if owner.st_uid != os.geteuid() or owner.st_mode & 0o022:
+                raise DockerError(f"Build state root {paths.root} must be owned and writable only by root.")
+        try:
+            os.mkdir(parent.name, 0o700 if root_build else 0o755, dir_fd=root_fd)
+        except FileExistsError:
+            pass
+        parent_fd = open_dir_beneath_nofollow(root_fd, parent.name, parent)
+        try:
+            owner = os.fstat(parent_fd)
+            if owner.st_uid != os.geteuid() or owner.st_mode & (0o077 if root_build else 0o022):
+                raise DockerError(f"Build state directory {parent} must be owned by its caller "
+                                  f"and {'mode 0700' if root_build else 'not writable by other users'}.")
+        finally:
+            os.close(parent_fd)
+    finally:
+        os.close(root_fd)
+    return parent
 
 
 @contextmanager
-def contexts(refs: dict[str, str]):
-    with tempfile.TemporaryDirectory(prefix='boxmunge-build-') as temporary:
-        root = Path(temporary)
-        result = {name: export(ref, root / str(i)) for i, (name, ref) in enumerate(refs.items())}
+def contexts(refs: dict[str, str], *, paths: BoxPaths | None = None):
+    """One disk-backed, caller-private export of each distinct local image."""
+    parent = _export_parent(paths or BoxPaths())
+    root = Path(tempfile.mkdtemp(prefix='build-exports-', dir=parent))
+    try:
+        exported, result = {}, {}
+        for name, ref in refs.items():
+            image = local_image(ref)
+            if image is None:
+                raise DockerError(f'Local base {ref} disappeared. Pull or rebuild it over SSH and retry.')
+            if image.image_id not in exported:
+                exported[image.image_id] = export(ref, root / str(len(exported)))
+            result[name] = exported[image.image_id]
         yield root, result
+    finally:
+        rmtree_nofollow(root)
 
 
 @contextmanager
-def compose_contexts(target, *, pull: bool, builder: str):
+def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | None = None):
     """Replace only exact image contexts already present in the resolved model."""
     model = json.loads(run([*target.command(), 'config', '--format', 'json'],
                            cwd=target.compose.cwd, capture=True).stdout)
@@ -165,20 +209,34 @@ def compose_contexts(target, *, pull: bool, builder: str):
     if model != selected:
         raise DockerError('The Compose model changes when BUILDX_BUILDER is set. Remove references to that reserved build variable and retry.')
     from boxmunge.supply_chain.build_bases import dockerfile_bases
-    from boxmunge.supply_chain.release_digests import _dockerfile_text
+    from boxmunge.supply_chain.release_digests import dockerfile_text
     from boxmunge.supply_chain.refs import context_name
     from boxmunge.compose_images import is_platform_image
+    from boxmunge.compose_build_specs import service_contexts
+    specs = model.get('services', {})
+    chosen = set(specs) if services is None else set(services)
+    while True:
+        dependencies = {dependency for name in chosen
+                        for dependency in service_contexts(specs.get(name, {}).get('build') or {})}
+        if dependencies <= chosen:
+            break
+        chosen.update(dependencies)
     refs, changes = {}, {}
-    for service, spec in model.get('services', {}).items():
+    for service, spec in specs.items():
+        if service not in chosen:
+            continue
         build = spec.get('build') or {}
         if not isinstance(build, dict):
             continue
-        text, _ = _dockerfile_text(service, build, target.compose.project_directory or target.compose.cwd)
+        local_build = not pull or build.get('pull') is False
+        text, _ = dockerfile_text(service, build, target.compose.project_directory or target.compose.cwd)
         if text is not None:
             for base in dockerfile_bases(text, build.get("args") or {},
                                          build.get("additional_contexts") or {}, include_platform=True):
                 if (base.ref and not base.frontend and base.context is None
-                        and (not pull or is_platform_image(base.ref)) and local_image(base.ref) is not None):
+                        and (is_platform_image(base.ref) or
+                             (local_build and '@sha256:' not in base.ref))
+                        and local_image(base.ref) is not None):
                     key = str(len(refs))
                     refs[key] = base.ref
                     changes.setdefault(service, {})[context_name(base.ref, allow_platform=True)] = key
@@ -186,17 +244,19 @@ def compose_contexts(target, *, pull: bool, builder: str):
         for name, ref in (build.get('additional_contexts') or {}).items():
             if isinstance(ref, str) and ref.startswith('docker-image://'):
                 image = ref.removeprefix('docker-image://')
-                if local_image(image) is None and '@sha256:' in image:
+                if (not is_platform_image(image) and local_image(image) is None
+                        and '@sha256:' in image):
                     # Pull an immutable reference, preserving every existing tag.
-                    run(['docker', 'pull', image], capture=True, timeout=300)
-                if local_image(image) is not None:
+                    run(['docker', 'pull', '--', image], capture=True, timeout=300)
+                if (is_platform_image(image) or (local_build and '@sha256:' not in image)) \
+                        and local_image(image) is not None:
                     key = str(len(refs))
                     refs[key] = image
                     changes.setdefault(service, {})[name] = key
+    if not changes:
+        yield target.command()
+        return
     with contexts(refs) as (root, exported):
-        if not changes:
-            yield target.command()
-            return
         override = root / 'local-images.yml'
         atomic_write_bytes(override, yaml.safe_dump({'services': {
             svc: {'build': {'additional_contexts': {name: exported[key] for name, key in names.items()}}}
