@@ -5,6 +5,7 @@ import stat
 import yaml
 
 from boxmunge import plugin_backend, plugin_host
+from boxmunge.platform_services import restart as restart_services
 
 
 def test_caddy_attachments_preserve_original_secrets_and_permissions(paths, monkeypatch):
@@ -47,3 +48,28 @@ def test_one_gate_recreation_per_heal_and_uid_mapped_socket_units(paths, monkeyp
     assert ("systemctl", "enable", "--now", "boxmunge-apid-worker.socket") in calls
     assert ("systemctl", "enable", "--now", "boxmunge-apid@227536.socket") in calls
     assert ("systemctl", "enable", "--now", "boxmunge-apid@227537.socket") in calls
+
+
+def test_upgrade_heal_defers_gate_build_until_platform_service_refresh(paths, monkeypatch):
+    from types import SimpleNamespace
+    from boxmunge import platform_services
+
+    backend = object.__new__(plugin_backend.DockerPluginBackend)
+    backend.paths, backend.auth_host, backend.offset, backend._gate_ready = paths, "auth.example.com", 165536, False
+    backend.defer_gate_restart = True
+    backend._runtime = lambda _: paths.config
+    calls = []
+    monkeypatch.setattr(plugin_backend, "gate_runtime", lambda *args: "a" * 64)
+    monkeypatch.setattr(plugin_backend, "systemctl", lambda *args: calls.append(("systemctl", *args)))
+    monkeypatch.setattr(plugin_backend, "docker", lambda *args: calls.append(("docker", *args)))
+    monkeypatch.setattr(plugin_backend, "ingress", lambda *args: None)
+    monkeypatch.setattr(platform_services, "_systemctl", lambda *a: SimpleNamespace(returncode=0, stdout=""))
+    monkeypatch.setattr(platform_services, "docker", lambda *args: calls.append(("docker", *args)))
+    entries = {"dashboard": {"phase": "active", "uid": 62000}, "badge": {"phase": "active", "uid": 62001}}
+    for name, entry in entries.items():
+        backend.activate(name, entry, entries)
+    assert not any("--build" in call for call in calls)
+    assert ("systemctl", "enable", "--now", "boxmunge-gate.service") not in calls
+    restart_services(paths)
+    builds = [call for call in calls if "--build" in call]
+    assert len(builds) == 1 and "--force-recreate" in builds[0]

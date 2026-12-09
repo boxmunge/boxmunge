@@ -64,7 +64,8 @@ def test_failed_install_removal_does_not_create_runtime_or_touch_project(backend
     sentinel = paths.project_dir("dashboard") / "manifest.yml"
     sentinel.write_text("ordinary project")
     monkeypatch.setattr(plugin_backend, "docker", lambda *a: pytest.fail("unowned project reached Docker"))
-    backend.remove("dashboard", entry(), {})
+    with pytest.raises(ValueError, match="container may still be running"):
+        backend.remove("dashboard", entry(), {})
     assert sentinel.read_text() == "ordinary project"
     assert not ownership.runtime(paths, "dashboard").exists()
     assert "dashboard" in load_registered_projects(paths)
@@ -131,10 +132,29 @@ def test_removal_revokes_plugin_wiring_without_taking_a_replacement_project(back
     sentinel = original / "manifest.yml"
     sentinel.write_text("ordinary project")
     monkeypatch.setattr(plugin_backend, "docker", lambda *a: pytest.fail("replacement reached Docker teardown"))
-    backend.remove("dashboard", entry(), {})
+    with pytest.raises(ValueError, match="container may still be running"):
+        backend.remove("dashboard", entry(), {})
     assert sentinel.read_text() == "ordinary project"
 
 
 def test_private_publication_area_is_never_a_project_entry(backend, paths):
     backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
     assert sorted(p.name for p in paths.project_entries()) == ["dashboard"]
+
+
+def test_check_provision_does_not_create_identities_or_directories(backend, paths):
+    backend._gate_user = lambda: pytest.fail("check created the gate identity")
+    backend.check_provision("dashboard", entry(), {})
+    assert not ownership.runtime(paths, "dashboard").exists()
+    assert not (paths.projects / ".boxmunge-plugin-provision").exists()
+    assert not paths.project_dir("dashboard").exists()
+
+
+def test_missing_runtime_compose_refuses_to_claim_container_stopped(backend, paths, monkeypatch):
+    backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    (ownership.runtime(paths, "dashboard") / "compose.yml").unlink()
+    monkeypatch.setattr(plugin_backend, "docker", lambda *a: pytest.fail("missing runtime reached Docker"))
+    with pytest.raises(ValueError, match="runtime Compose file is missing"):
+        backend.remove("dashboard", entry(), {})
+    assert ownership.marker(paths, "dashboard").exists()
+    assert "dashboard" in load_registered_projects(paths)

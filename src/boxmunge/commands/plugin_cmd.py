@@ -80,7 +80,8 @@ def run(args, paths):
             parse_args("plugin", args[1:])
             manager = PluginManager(paths, DockerPluginBackend(paths))
             problems = manager.heal()
-            print("Some plugins need attention; see the messages above." if problems else
-                  "Plugin units, mapped identities and private ingress are restored.")
+            if problems:
+                raise ValueError("Some plugins need attention; see the messages above. Fix them and retry plugin heal.")
+            print("Plugin units, mapped identities and private ingress are restored.")
         else:
             usage_error("plugin", "Choose install, list, grants, remove or heal.")

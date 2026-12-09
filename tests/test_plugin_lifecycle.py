@@ -233,3 +233,14 @@ def test_heal_reports_inactive_and_busy_plugins_and_continues(manager, paths, mo
     assert len(problems) == 2 and calls == ["other"]
     assert any("inactive is failed" in problem for problem in problems)
     assert any("dashboard" in problem for problem in problems)
+
+
+def test_refused_remove_keeps_revoked_registration_and_reports_failure(manager, paths, capsys):
+    install(manager)
+    manager.backend.fail = "remove"
+    with pytest.raises(OSError, match="injected remove"):
+        manager.remove("dashboard")
+    assert manager.store.entries()["dashboard"]["phase"] == "removing"
+    with pytest.raises(ActionError, match="not active"):
+        manager.store.get("dashboard")
+    assert "running container are gone" not in capsys.readouterr().out

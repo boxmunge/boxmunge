@@ -30,13 +30,14 @@ from boxmunge.userns.offset import remap_offset
 class DockerPluginBackend:
     artifact = staticmethod(inspect)
 
-    def __init__(self, paths):
+    def __init__(self, paths, *, defer_gate_restart=False):
         if os.geteuid() != 0:
             raise PermissionError("Plugin installation needs sudo boxmunge-server plugin.")
         self.paths = paths
         self.auth_host = read(paths)["auth_host"]
         self.offset = remap_offset(paths)
         self._gate_ready = False
+        self.defer_gate_restart = defer_gate_restart
 
     def default_host(self, block):
         return block["routes"]["host"] + "." + load_config(self.paths, reads=("hostname",))["hostname"]
@@ -80,23 +81,11 @@ class DockerPluginBackend:
             except KeyError:
                 continue
             raise ValueError("The allocated plugin host UID/GID belongs to an existing account. Inspect plugin list and host identities over SSH.")
-        self._gate_user()
-        self._runtime(name)
-        if not os.path.lexists(paths.project_dir(name)):
-            fd = open_dir_path(paths.projects, create=True)
-            os.close(fd)
-            private_directory(paths.projects / PLUGIN_PROJECT_STAGE, mode=0o711)
-            fd = open_dir_path(paths.projects / PLUGIN_PROJECT_STAGE)
-            try:
-                st = os.fstat(fd)
-                if st.st_uid != ownership.OWNER or st.st_mode & 0o022:
-                    raise ValueError("Plugin project staging needs a supervisor-owned directory without other writers.")
-            finally:
-                os.close(fd)
 
     def provision(self, name, entry, manifest):
         paths = self.paths
         self.check_provision(name, entry, manifest)
+        self._gate_user()
         runtime = self._runtime(name)
         host_uid = self.offset + entry["uid"]
         model = generate(name, entry["release"]["image"], entry["uid"], host_uid, host=entry["host"])
@@ -186,6 +175,10 @@ class DockerPluginBackend:
         if not self._gate_ready:
             systemctl("enable", "--now", "boxmunge-apid-gate.socket")
             systemctl("try-restart", "boxmunge-apid-gate.service")
+            if getattr(self, "defer_gate_restart", False):
+                systemctl("enable", "boxmunge-gate.service")
+                self._gate_ready = True
+                return token
             systemctl("enable", "--now", "boxmunge-gate.service")
             # Reload the trusted host map and new first-party source on install,
             # removal or upgrade. Reuse this one refresh during a fleet heal.
@@ -200,33 +193,38 @@ class DockerPluginBackend:
     def remove(self, name, entry, entries):
         runtime = ownership.runtime(self.paths, name)
         project = self.paths.project_dir(name)
-        managed = False
         try:
             if os.path.lexists(project):
                 ownership.require(self.paths, name)
             else:
                 ownership.record(self.paths, name)
-            managed = True
-        except (FileNotFoundError, ValueError):
-            pass
+            if not os.path.lexists(runtime / "compose.yml"):
+                raise ValueError("The plugin runtime Compose file is missing.")
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                f"Plugin {name} removal stopped: its ownership record is missing, unreadable or mismatched, or its runtime Compose file is missing. "
+                f"The container may still be running; project files at {project} and its registry entry remain. "
+                f"The plugin grant is revoked and plugin list keeps the removing entry. "
+                f"As supervisor, inspect {runtime}/compose.yml and the project directory, restore the original "
+                f"ownership record, runtime Compose file and directory, then retry sudo boxmunge-server plugin remove {name}. "
+                f"For an older development install without a record, stop its inspected container with "
+                f"sudo docker compose -p {name} -f {runtime}/compose.yml down, then move its project directory "
+                f"aside and unregister it before reinstalling. No project directory is adopted automatically."
+            ) from exc
         token = self._refresh_gate(entries)
         ingress(self.paths, self.auth_host, entries, token)
         unit = f"boxmunge-apid@{self.offset + entry['uid']}"
         systemctl("disable", "--now", unit + ".socket")
         systemctl("stop", unit + ".service")
-        if managed:
-            if os.path.lexists(runtime / "compose.yml"):
-                docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
-            if os.path.lexists(project):
-                ownership.require(self.paths, name)
-                try:
-                    durable_rename_dir(project, runtime / ("retired-project-" + entry["revision"]))
-                except OSError as exc:
-                    if exc.errno != errno.EXDEV:
-                        raise
-                    print(f"WARNING: {project} is on another filesystem and was left in place for inspection.")
-            if name in load_registered_projects(self.paths):
-                remove_project(name, self.paths)
-            durable_unlink(ownership.marker(self.paths, name))
-        else:
-            print(f"WARNING: no plugin ownership record for {name}; project files, containers and registry entry were left untouched.")
+        docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
+        if os.path.lexists(project):
+            ownership.require(self.paths, name)
+            try:
+                durable_rename_dir(project, runtime / ("retired-project-" + entry["revision"]))
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                print(f"WARNING: {project} is on another filesystem and was left in place for inspection.")
+        if name in load_registered_projects(self.paths):
+            remove_project(name, self.paths)
+        durable_unlink(ownership.marker(self.paths, name))

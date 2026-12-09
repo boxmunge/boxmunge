@@ -47,7 +47,7 @@ def heal_installed(paths):
     if installed(paths):
         from boxmunge.plugin_backend import DockerPluginBackend
         from boxmunge.plugin_lifecycle import PluginManager
-        PluginManager(paths, DockerPluginBackend(paths)).heal()
+        PluginManager(paths, DockerPluginBackend(paths, defer_gate_restart=True)).heal()
 
 
 def require_stable_platform(paths):
