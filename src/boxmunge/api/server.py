@@ -108,7 +108,7 @@ class ApiApp:
         path = "<unparsed target>"
         try:
             path = urlsplit(target).path
-            return self._route(method, target if path.startswith("/v1/apps/") else path, body)
+            return self._route(method, target if path.startswith(("/v1/apps/", "/v1/security/")) or path == "/v1/session" else path, body)
         except ActionError as e:
             return e.http_status, error_body(e)
         except Exception as e:
@@ -160,13 +160,18 @@ class ApiApp:
         if auth is None:
             return {"approvals": []}
         grant = auth.grants.authorize(self._principal, {})
-        states = auth.ceremonies.states(self._principal, allows=grant.allows)
+        states = auth.ceremonies.states(self._principal,
+            allows=lambda project: grant.allows(project) or project is None and grant.security_view)
         if auth.grants.authorize(self._principal, {}) != grant:
             raise ActionError(ErrorCode.FORBIDDEN, "Plugin grant changed; reconnect to its API socket.")
         return {"approvals": states}
 
     def _route(self, method: str, path: str,
                body: bytes | None) -> tuple[int, dict[str, Any]]:
+        from boxmunge.api.security_views import route
+        security = route(self, method, path, body)
+        if security is not None:
+            return security
         if method == "GET" and path == "/v1/actions":
             return 200, ok_body({"principal": self._principal.id, "mode": self._mode,
                                  "actions": self._invoker.catalog(self._principal)})

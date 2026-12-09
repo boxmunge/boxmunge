@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Ending a gate session needs a pinned, high-risk plugin job."""
+import hashlib
+
+from boxmunge.api.admission import canonical
+from boxmunge.api.principal import PrincipalKind, Tier
+from boxmunge.api.registry import Action
+from boxmunge.api.schema import obj
+
+
+def plan(params, paths):
+    return {"version": 1, "state": hashlib.sha256(canonical(params).encode()).hexdigest(),
+            "targets": {"session_id": params["id"]}}
+
+
+def end(params, ctx):
+    from boxmunge.api.app_worker import WorkerClient
+    return WorkerClient().run(ctx.job_id)
+
+
+ACTIONS = (Action(name="sessions.end", tier=Tier.OPERATE,
+    summary="End one gate session after a fresh passkey approval (security_view required).",
+    params=obj({"id": {"type": "string", "pattern": "[0-9a-f]{64}"}}), result=obj({}),
+    handler=end, job=True, resolve=plan, kinds=frozenset({PrincipalKind.PLUGIN})),)

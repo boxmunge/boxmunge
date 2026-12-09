@@ -25,6 +25,7 @@ class PluginGrant:
     release: dict | None = None
     phase: str = "active"
     data_limit_bytes: int | None = None
+    security_view: bool = False
 
     @property
     def principal(self) -> Principal:
@@ -57,7 +58,7 @@ class PluginGrants:
             for name, entry in doc["plugins"].items():
                 Principal.plugin(name, Tier.OBSERVE)
                 if (not isinstance(entry, dict) or not {"revision", "grant", "projects", "host", "uid"} <= set(entry)
-                        or set(entry) - {"revision", "grant", "projects", "host", "uid", "release", "phase", "data_limit_bytes"}):
+                        or set(entry) - {"revision", "grant", "projects", "host", "uid", "release", "phase", "data_limit_bytes", "security_view"}):
                     raise ValueError("invalid plugin registration")
                 tier = Tier(entry["grant"])
                 if tier not in (Tier.OBSERVE, Tier.OPERATE):
@@ -83,7 +84,9 @@ class PluginGrants:
                     limit(data_limit)
                     if not isinstance(release, dict) or not isinstance(release.get("publisher"), dict):
                         raise ValueError("plugin data requires a pinned publisher")
-                result[name] = PluginGrant(name, entry["revision"], tier, projects, entry["host"], entry["uid"], release, phase, data_limit)
+                if type(entry.get("security_view", False)) is not bool:
+                    raise ValueError("security_view must be boolean")
+                result[name] = PluginGrant(name, entry["revision"], tier, projects, entry["host"], entry["uid"], release, phase, data_limit, entry.get("security_view", False))
             if len({g.uid for g in result.values()}) != len(result) or len({g.host for g in result.values()}) != len(result):
                 raise ValueError("plugin UIDs and UI hosts must be unique")
             return result
@@ -106,3 +109,8 @@ class PluginGrants:
         if "project" in params and not grant.allows(params["project"]):
             raise ActionError(ErrorCode.FORBIDDEN, "This project is outside the plugin's grant. Ask the operator to review plugin grants.")
         return grant
+
+
+def require_security(grant):
+    if not grant.security_view:
+        raise ActionError(ErrorCode.FORBIDDEN, "This plugin needs security_view. The operator must explicitly grant it over SSH.")

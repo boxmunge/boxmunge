@@ -262,3 +262,18 @@ def test_remove_retains_data_by_default_and_only_passes_purge_explicitly(manager
     install(manager)
     manager.remove("dashboard", purge=True)
     assert observed == [{}, {"purge": True}]
+
+
+def test_security_view_is_explicit_kept_on_update_and_can_be_revoked(manager, monkeypatch, capsys):
+    from boxmunge.commands import plugin_cmd
+    install(manager)
+    assert not manager.store.get("dashboard").security_view
+    install(manager, security_view=True)
+    assert manager.store.get("dashboard").security_view
+    install(manager)
+    assert manager.store.get("dashboard").security_view
+    monkeypatch.setattr(plugin_cmd, "PluginStore", lambda paths: manager.store)
+    plugin_cmd.run(["list"], manager.paths)
+    assert "security_view" in capsys.readouterr().out
+    manager.grants("dashboard", "observe", ["myapp"], security_view=False)
+    assert not manager.store.get("dashboard").security_view

@@ -22,7 +22,7 @@ from boxmunge.snapshot_trust import TrustOptions, preview
 
 # Only actions with a resolver and a core that consumes its selected targets.
 PLUGIN_READY = frozenset({
-    "project.pause", "project.backup", "project.unstage", "project.restore", "project.resume",
+    "sessions.end", "project.pause", "project.backup", "project.unstage", "project.restore", "project.resume",
     "project.stage", "project.deploy", "project.promote", "project.rollback", "project.rescan", "app.action",
 })
 
@@ -133,3 +133,10 @@ def revalidate(name: str, params: dict[str, Any], paths: BoxPaths,
         raise ActionError(ErrorCode.STALE_APPROVAL,
                           "Project state or the approved target changed. Nothing was run. "
                           "Inspect the project and request a new approval.")
+
+
+def resolution_lock(params, paths):
+    """Project plans share the project lock; session changes lock their store."""
+    from contextlib import nullcontext
+    from boxmunge.fileutil import project_lock
+    return project_lock(params["project"], paths) if "project" in params else nullcontext()

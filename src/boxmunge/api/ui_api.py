@@ -107,7 +107,10 @@ class UiService:
             pending = c.pending(p["id"], "approve")
             # Live resource grants are checked before the assertion can be approved.
             principal = self.auth.grants.get(pending["payload"]["principal"].partition(":")[2]).principal
-            self.auth.grants.authorize(principal, pending["payload"]["params"])
+            grant = self.auth.grants.authorize(principal, pending["payload"]["params"])
+            if pending["payload"]["action"] == "sessions.end":
+                from boxmunge.api.plugin_grants import require_security
+                require_security(grant)
             result = c.complete(p["id"], "approve", p["response"])
             text = plan_text(pending["payload"]["action"], pending["payload"]["params"], pending["payload"]["plan"])
             self.audit.append(audit_record(principal.id, "ui.high_risk_approved", "succeeded",

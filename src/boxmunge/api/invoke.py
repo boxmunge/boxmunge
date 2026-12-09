@@ -48,6 +48,7 @@ from boxmunge.api import plugin_scope
 from boxmunge.api.authorization import Authorized, seal
 from boxmunge.api.audit import AuditError, AuditLog, audit_record, redact
 from boxmunge.api.actions._common import existing_project
+from boxmunge.api.plans import resolution_lock
 from boxmunge.api.context import ActionContext, HostProbe
 from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.job_gate import UPGRADE_REFUSAL, upgrade_holds_gate
@@ -95,8 +96,12 @@ class Invoker:
 
     def catalog(self, principal: Principal) -> list[dict[str, Any]]:
         """Catalog entries for every action *principal* may call here."""
+        security = False
+        if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
+            security = self._authorization.grants.authorize(principal, {}).security_view
         return [a.catalog_entry() for a in self._registry.available_to(principal)
-                if a.tier in self._served and (not a.name.startswith("app.") or self._app_relay is not None)]
+                if a.tier in self._served and (a.name != "sessions.end" or security)
+                and (not a.name.startswith("app.") or self._app_relay is not None)]
 
     def invoke(self, name: str, params: Any, principal: Principal,
                approval: dict[str, Any] | None = None, *,
@@ -121,7 +126,7 @@ class Invoker:
                         self._refusal(principal, name, exc)
                         raise
                     try:
-                        with project_lock(params["project"], self._paths):
+                        with resolution_lock(params, self._paths):
                             from boxmunge.api.plans import revalidate
                             revalidate(action.name, params, self._paths, authorized.execution, resolver=action.resolve)
                             return self._publish(action, params, redact(action.params, params), principal, authorized)
@@ -259,7 +264,7 @@ class Invoker:
                 if authorized:
                     plan = seal(record, authorized, self._authorization.key)
                 elif "project" in action.locks:
-                    with project_lock(params["project"], self._paths):
+                    with resolution_lock(params, self._paths):
                         plan = action.resolve(params, self._paths) if action.resolve else {}
                 else:
                     plan = action.resolve(params, self._paths) if action.resolve else {}

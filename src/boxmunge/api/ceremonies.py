@@ -18,13 +18,12 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.param_tiers import param_tier_refusal
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.passkeys import PasskeyStore, _label, _operator
-from boxmunge.api.plans import require_plugin_plan
+from boxmunge.api.plans import resolution_lock, require_plugin_plan
 from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal
 from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
 from boxmunge.api.schema import validate
 from boxmunge.api.webauthn import VerificationError, decode, encode, registration
-from boxmunge.fileutil import project_lock
 from boxmunge.api import root_state
 from boxmunge.api.root_state import lock as exclusive_lock
 from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
@@ -152,6 +151,9 @@ class Ceremonies:
         if problem:
             raise VerificationError(problem)
         grant = self.authorize_resource(principal, params)
+        if name == "sessions.end":
+            from boxmunge.api.plugin_grants import require_security
+            require_security(grant)
         destination = {}
         if return_to is not None:
             destination = {"return_to": return_path(return_to), "return_host": grant.host}
@@ -163,7 +165,7 @@ class Ceremonies:
         record = self._issue("approve", {"principal": principal.id, "action": name,
             "params": params, "plan": None, **destination}, 120, before_issue=authorize)
         try:
-            with project_lock(params["project"], self.paths):
+            with resolution_lock(params, self.paths):
                 plan = action.resolve(params, self.paths)
             with exclusive_lock(self.lock):
                 records = self._read()

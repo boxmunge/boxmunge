@@ -45,13 +45,21 @@ class WorkerClient:
         self.path = path
 
     def relay(self, job_id, *, project, endpoint):
+        try:
+            return self.run(job_id)
+        except ActionError as exc:
+            if isinstance(exc, AppError) or exc.code is not ErrorCode.FAILED:
+                raise
+            raise AppError(ErrorCode.APP_UNREACHABLE, project, endpoint, exc.message) from exc
+
+    def run(self, job_id):
         connection = http.client.HTTPConnection("apid-worker", timeout=10)
         peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             peer.settimeout(10)
             peer.connect(str(self.path))
             connection.sock = peer
-            connection.request("POST", "/v1/worker/app", body=json.dumps({"id": job_id}),
+            connection.request("POST", "/v1/worker/action", body=json.dumps({"id": job_id}),
                                headers={"Content-Type": "application/json"})
             response = connection.getresponse()
             raw = response.read(8 * 1024 * 1024 + 1)
@@ -63,7 +71,7 @@ class WorkerClient:
                 raise remote_error(error, "App worker API refused the request. Inspect the job and app state over SSH.")
             return doc["data"]
         except (OSError, http.client.HTTPException, ValueError) as exc:
-            raise AppError(ErrorCode.APP_UNREACHABLE, project, endpoint, f"App worker API did not answer: {exc}. The app may already have acted. "
+            raise ActionError(ErrorCode.FAILED, f"Host worker API did not answer: {exc}. The app may already have acted. "
                               f"Inspect job show {job_id} and the app's state before trying again.") from exc
         finally:
             connection.close()
@@ -80,16 +88,34 @@ class AppWorkerService:
             raise ActionError(ErrorCode.FORBIDDEN, "Only the host job worker may use app signing.")
         store = JobStore(self.invoker.paths, proc=self.proc, result_schemas=self.invoker._result_schema_of)
         record = store.get(job_id)
-        if (record is None or record["state"] != "running" or record["action"] != "app.action"
+        if (record is None or record["state"] != "running" or record["action"] not in {"app.action", "sessions.end"}
                 or not record["principal"].startswith("plugin:") or record["worker"] is None):
             raise ActionError(ErrorCode.FORBIDDEN, "App signing needs a running, approved plugin app job. Inspect job show over SSH.")
         identity = WorkerIdentity.from_record(record["worker"])
         if identity.pid != pid or not is_alive(identity, self.proc):
             raise ActionError(ErrorCode.FORBIDDEN, "App signing request is not from the process that claimed this job. Nothing was sent.")
         params = parse(record["params"])
-        action = self.invoker._registry.get("app.action")
+        action = self.invoker._registry.get(record["action"])
         admission = read(self.invoker.paths, record)
         principal, plan, evidence = self.verify(self.invoker.paths, record, admission["plan"], action)
+        if action.name == "sessions.end":
+            from boxmunge.api.plugin_grants import require_security
+            from boxmunge.api.audit import audit_record
+            from boxmunge.api.passkey_audit import outcome
+            auth = self.invoker._authorization
+            require_security(auth.grants.authorize(principal, params))
+            revalidate(action.name, params, self.invoker.paths, plan, resolver=action.resolve)
+            audit = self.invoker._audit
+            audit.append(audit_record(principal.id, action.name, "accepted", params=params, job=job_id))
+            try:
+                self.relay._claim(job_id, plan["targets"])
+                require_security(auth.grants.authorize(principal, params))
+                auth.sessions.end(params["id"])
+            except BaseException:
+                outcome(audit, self.invoker.paths, principal.id, action.name, "failed", params)
+                raise
+            outcome(audit, self.invoker.paths, principal.id, action.name, "succeeded", params)
+            return {}
         with LockFile(self.invoker.paths.project_lock_file(params["project"])) as lock:
             if lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
                 raise ActionError(ErrorCode.FORBIDDEN, "App worker is not holding its project lock. Nothing was sent; inspect the job worker code over SSH.")
@@ -178,7 +204,7 @@ class AppWorkerApiApp(ApiApp):
                 from boxmunge.api.root_requests import RootRequests
                 peer = _peer_credentials(connection)
                 return 200, ok_body(RootRequests(self.service).call(target.removeprefix("/v1/local/"), parse(body.decode()) if body else {}, peer))
-            if method != "POST" or target != "/v1/worker/app" or not hasattr(socket, "SO_PEERCRED"):
+            if method != "POST" or target not in {"/v1/worker/app", "/v1/worker/action"} or not hasattr(socket, "SO_PEERCRED"):
                 raise ActionError(ErrorCode.FORBIDDEN, "Worker socket serves app signing on Linux only.")
             doc = parse(body.decode()) if body else {}
             if not isinstance(doc, dict) or set(doc) != {"id"}:

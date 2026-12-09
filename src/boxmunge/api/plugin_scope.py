@@ -7,10 +7,20 @@ from boxmunge.api.result import ActionError, ErrorCode
 
 
 def check(grant: PluginGrant, name: str, params: dict, paths, result_schemas, *, proc=PROC) -> None:
+    if name == "sessions.end":
+        from boxmunge.api.plugin_grants import require_security
+        require_security(grant)
+        return
     if "project" in params and not grant.allows(params["project"]):
         _refuse()
     if name in {"job.get", "job.events"}:
         record = JobStore(paths, proc=proc, result_schemas=result_schemas).get(params["id"])
+        if record is not None and record["action"] == "sessions.end":
+            from boxmunge.api.plugin_grants import require_security
+            require_security(grant)
+            if record["principal"] != grant.principal.id:
+                _refuse()
+            return
         if record is None or not grant.allows(record["project"]):
             _refuse()
     if grant.projects != "all" and "project" not in params and name not in {
@@ -20,6 +30,10 @@ def check(grant: PluginGrant, name: str, params: dict, paths, result_schemas, *,
 
 
 def filter_result(grant: PluginGrant, name: str, data: dict) -> dict:
+    if name == "jobs.list":
+        return {**data, "jobs": [j for j in data["jobs"] if (
+            grant.security_view and j["principal"] == grant.principal.id if j["action"] == "sessions.end"
+            else grant.projects == "all" or grant.allows(j["project"]))]}
     if grant.projects == "all":
         return data
     if name == "status.get":

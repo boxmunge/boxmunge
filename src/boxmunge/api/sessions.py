@@ -173,6 +173,10 @@ class Sessions:
     def revoke_id(self, principal, identifier):
         from boxmunge.api.passkeys import _operator
         _operator(principal)
+        return self.end(identifier)
+
+    def end(self, identifier):
+        """Internal mutation after SSH or signed high-risk job authorization."""
         if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{64}", identifier):
             raise VerificationError("Use one session id from ui sessions list.")
         with exclusive_lock(self.lock):
@@ -216,3 +220,12 @@ class Sessions:
             return {"session": value["session"]}
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
             raise VerificationError("A fresh proof from the gate is required. Reload the UI and retry.") from exc
+
+
+    def info(self, sid, *, host):
+        with exclusive_lock(self.lock):
+            record = self._active(self._read(), sid)
+            if record["host"] != host:
+                raise VerificationError("Session belongs to another plugin hostname.")
+            return {"id": sid, "host": host, "created": record["created"], "last_used": record["seen"],
+                    "expires": min(record["created"] + ABSOLUTE, record["seen"] + IDLE)}

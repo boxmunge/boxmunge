@@ -739,3 +739,37 @@ whitespace are refused. apid binds the path to the requesting plugin's registere
 hostname in the approval record. After approval, the gate returns there only if
 that hostname is still current. Approval state still arrives on `/v1/events`;
 return navigation supplies no authorization. The starter sends its current path.
+
+### Opt-in security views
+
+`plugin install ... --security-view` or `plugin grants NAME --grant operate
+--projects all --security-view` explicitly grants the separate `security_view`
+permission. `plugin list` shows it. Omit it to keep security records private;
+`plugin grants ... --no-security-view` revokes it. Updates keep the operator's
+choice. This permission never permits passkey enrollment or removal: those stay
+SSH-only govern commands.
+
+| Endpoint | Result |
+| --- | --- |
+| `POST /v1/session` with `{session_proof}` | The requesting plugin's current operator session: `id`, `host`, `created`, `last_used`, `expires` (Unix seconds). No extra permission; fresh single-use gate proof required. |
+| `GET /v1/security/sessions` | Active sessions and expiry, never cookies or exchange codes. |
+| `GET /v1/security/passkeys` | Credential identifiers, labels, creation and last-use times; no public/private key material. |
+| `GET /v1/security/signins` | Completed sign-in attempts: timestamp, hostname and outcome. |
+| `GET /v1/security/audit` | The apid action log, already redacted at write time. |
+
+The four security endpoints require `security_view`. The two log views accept
+`limit` (1–200, default 50) and opaque `cursor`; they scan at most that many log
+records per page, so a filtered sign-in page can be empty. `next_cursor` is null
+at the current end; `cursor` always marks the last complete line for later
+catch-up. A rotated/truncated log refuses its old cursor: restart without one.
+Incomplete appends are retried on the next request. A line over 256 KiB asks the
+operator to inspect it over SSH. The preview adapters expose `/api/session` and
+`/api/security/{sessions,passkeys,signins,audit}` at the plugin's own host.
+
+`sessions.end` takes `{id}` from the session listing and is always a high-risk
+operate job requiring `security_view` and a fresh passkey approval. Use the normal
+approval/SSE flow, then invoke it with that approval id (`/api/session-end` in the
+browser adapter). Root verifies the worker identity, signed admission, current
+permission and credential before changing the private session store. No project
+lock applies to a gate session; the store has its own stable lock. Duplicate
+worker delivery is refused. Ending a session never removes its passkey.

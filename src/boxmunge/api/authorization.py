@@ -17,15 +17,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from boxmunge.api.admission import canonical
 from boxmunge.api.ceremonies import Ceremonies
 from boxmunge.api.passkeys import PasskeyStore
-from boxmunge.api.plans import require_plugin_plan
-from boxmunge.api.plugin_grants import PluginGrants
+from boxmunge.api.plans import resolution_lock, require_plugin_plan
+from boxmunge.api.plugin_grants import PluginGrants, require_security
 from boxmunge.api.principal import Principal, Tier, refusal
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk
 from boxmunge.api.sessions import Sessions
 from boxmunge.api.webauthn import VerificationError, decode, encode
-from boxmunge.fileutil import LockError, project_lock
+from boxmunge.fileutil import LockError
 from boxmunge.api.root_state import lock as exclusive_lock
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -60,6 +60,8 @@ class PluginAuthorization:
     def check(self, action: Action, params: dict, principal: Principal,
               approval: dict | None, proof: str | None) -> Authorized:
         grant = self.grants.authorize(principal, params)
+        if action.name == "sessions.end":
+            require_security(grant)
         require_plugin_plan(action.name)
         try:
             risk = action.risk_level(params, self.paths)
@@ -76,7 +78,7 @@ class PluginAuthorization:
             session = self.sessions.consume(proof, principal.name, host=grant.host)
             if action.resolve is None:
                 raise ActionError(ErrorCode.UNAVAILABLE, "This action has no execution plan. Run it over SSH.")
-            with project_lock(params["project"], self.paths):
+            with resolution_lock(params, self.paths):
                 plan = action.resolve(params, self.paths)
             return Authorized(plan, {"revision": grant.revision, "risk": "low",
                                      "session": session["session"], "credential": None,
@@ -125,6 +127,8 @@ def verify_worker(paths: BoxPaths, record: dict, plan: dict, action: Action, *,
         if why or action.tier is not Tier.OPERATE or evidence["revision"] != grant.revision:
             raise ValueError(why or "plugin grant changed")
         grants.authorize(principal, json.loads(record["params"]))
+        if action.name == "sessions.end":
+            require_security(grant)
         require_plugin_plan(action.name)
         risk = action.risk_level(json.loads(record["params"]), paths)
         if evidence["risk"] != risk.value:

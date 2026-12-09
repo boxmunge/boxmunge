@@ -69,7 +69,7 @@ def request_api(path: Path, method: str, target: str, params: dict | None = None
     connection = UnixConnection(path)
     try:
         value = document if document is not None else {"params": params} if params is not None else None
-        if proof and value is not None and (target == "/v1/approvals" or target.startswith("/v1/actions/")):
+        if proof and value is not None and (target in {"/v1/approvals", "/v1/session"} or target.startswith("/v1/actions/")):
             value = {**value, "session_proof": proof}
         body = json.dumps(value) if value is not None else None
         connection.request(method, target, body=body,
@@ -213,6 +213,13 @@ class Handler(BaseHTTPRequestHandler):
                 if parsed.query:
                     raise ValueError("Approval catch-up takes no query fields.")
                 self._json(200, request_api(self.server.api_socket, "GET", "/v1/approvals"))
+                return
+            if parsed.path == "/api/session" and not parsed.query:
+                self._json(200, request_api(self.server.api_socket, "POST", "/v1/session", document={},
+                    proof=self.headers.get("X-Boxmunge-Session-Proof")))
+                return
+            if parsed.path in {"/api/security/sessions", "/api/security/passkeys", "/api/security/signins", "/api/security/audit"}:
+                self._json(200, request_api(self.server.api_socket, "GET", "/v1" + self.path.removeprefix("/api")))
                 return
             if parsed.path == "/api/ui":
                 if not fixture and not getattr(self.server, "production", False):

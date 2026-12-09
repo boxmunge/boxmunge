@@ -192,6 +192,11 @@ The `deploy` user can put anything at a name under `state/`, `projects/<p>/`, `i
 those names from timers (health, scan, auto-update), so every such read goes through
 `fs_nofollow`, and every lock file keeps one identity for as long as anything might hold it.
 
+The optional security log view (`api/security_views.py:log_page`) uses
+`open_regular_nofollow`, pins the audit inode, caps each line at 256 KiB and each
+scan near 512 KiB, and checks cursor device/inode/offset before seeking. Its
+symlink/FIFO/rotation and paging checks live in `tests/api/test_security_views.py`.
+
 ### Readers
 
 `read_text_nofollow_or_none`, `read_text_nofollow` and `read_bytes_nofollow` open without following
@@ -339,6 +344,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
 | `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
 | `api/root_state.py` | `directory`, `read`, `version` | private state location and checked file descriptors; root owner and mode required | `config/ui-state/*` |
+| `api/security_views.py` | `log_page` | permission-gated bounded pages from one no-follow audit descriptor; tests refuse symlinks/FIFOs and changed cursors | `logs/audit.jsonl` |
 | `api/ui_keys.py` | `key_bytes` | root-owned admission public/private key and session proof secret, with owner/mode checks | `config/ui-*` |
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |
 | `commands/logs.py` | `_show_boxmunge_logs` | `boxmunge.log` and its archives | `logs/` |

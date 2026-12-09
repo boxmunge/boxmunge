@@ -19,7 +19,7 @@ class PluginManager:
         self.audit = AuditLog(paths.audit_log, create=False)
 
     def install(self, source, version, publisher, *, host=None, confirm_all=False,
-                accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None):
+                accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None):
         require_stable_platform(self.paths)
         metadata = {"source": source, "version": version, "host": host}
         with exclusive_lock(self.paths.config / "plugins.lock"):
@@ -39,6 +39,9 @@ class PluginManager:
                 from boxmunge.plugin_storage import DEFAULT_LIMIT, limit
                 data_limit_bytes = limit(data_limit_bytes if data_limit_bytes is not None else
                                          (previous or {}).get("data_limit_bytes", DEFAULT_LIMIT))
+                if security_view is not None and type(security_view) is not bool:
+                    raise ValueError("security_view must be explicitly enabled or disabled.")
+                security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
                 tier, scope = block["grant"], block["projects"]
                 if previous and not accept_requested_grant:
                     if block["role"] == "assistant" and previous["grant"] != "observe":
@@ -64,7 +67,7 @@ class PluginManager:
                 uid = previous["uid"] if previous else allocate_uid(entries)
                 with project_lock(name, self.paths):
                     entry = {"revision": generate_ulid(), "grant": tier, "projects": scope,
-                        "host": ui_host, "uid": uid, "phase": "installing", "data_limit_bytes": data_limit_bytes,
+                        "host": ui_host, "uid": uid, "security_view": security_view, "phase": "installing", "data_limit_bytes": data_limit_bytes,
                         "release": {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]}}
                     with locked_platform_projects(self.paths):
                         require_plugin_names(self.paths, name, installed_plugins=entries)
@@ -86,8 +89,10 @@ class PluginManager:
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}
 
-    def grants(self, name, tier, projects, *, confirm_all=False):
+    def grants(self, name, tier, projects, *, confirm_all=False, security_view=None):
         validate_project_name(name)
+        if security_view is not None and type(security_view) is not bool:
+            raise ValueError("security_view must be boolean.")
         # Reuse the exact manifest grant validation, including assistant rules.
         validate({"name": name, "api": ">=1.0,<2.0", "grant": tier, "projects": projects,
                   "role": "ui", "routes": {"host": "ui"}})
@@ -99,9 +104,11 @@ class PluginManager:
                 raise ValueError("Plugin is not active. Inspect plugin list and complete its install first.")
             if entries[name]["release"]["role"] == "assistant" and tier != "observe":
                 raise ValueError("Assistant plugins may receive observe only.")
-            metadata = {"plugin": name, "grant": tier, "projects": projects}
+            metadata = {"plugin": name, "grant": tier, "projects": projects, "security_view": security_view}
             self.audit.append(audit_record("operator:supervisor", "plugin.grants", "accepted", params=metadata))
             try:
+                if security_view is not None:
+                    entries[name]["security_view"] = security_view
                 entries[name].update(grant=tier, projects=projects, revision=generate_ulid())
                 self.store.write(entries)  # revokes old jobs before restarting a daemon
                 self.backend.refresh(name, entries[name])

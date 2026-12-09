@@ -9,7 +9,7 @@ PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
 PLATFORM = {"project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan",
             "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"}
-POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm"}
+POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end"}
 
 
 def query(target, fields, *, optional=()):
@@ -50,8 +50,12 @@ def post_route(path, body, *, fixture):
         if not fixture or set(body) != {"approval_id"} or not isinstance(body["approval_id"], str) or not JOB.fullmatch(body["approval_id"]):
             raise ValueError("Fixture approval is unavailable or invalid.")
         return "/v1/dev/approval", body
+    if path == "/api/session-end":
+        if not {"id", "approval_id"} == set(body) or not isinstance(body["id"], str) or not re.fullmatch(r"[0-9a-f]{64}", body["id"]) or not isinstance(body["approval_id"], str) or not JOB.fullmatch(body["approval_id"]):
+            raise ValueError("Send a session id and a fresh session-ending approval id.")
+        return "/v1/actions/sessions.end", {"params": {"id": body["id"]}, "approval": {"approval_id": body["approval_id"]}}
     if path == "/api/approval":
-        if not {"action", "params"} <= set(body) or set(body) - {"action", "params", "return_to"} or body["action"] not in PLATFORM | {"app.action"}:
+        if not {"action", "params"} <= set(body) or set(body) - {"action", "params", "return_to"} or body["action"] not in PLATFORM | {"app.action", "sessions.end"}:
             raise ValueError("Choose one of this dashboard's declared actions.")
         return "/v1/approvals", body
     allowed = {"project", "name", "arguments", "approval_id"} if path == "/api/app-action" else {"project", "action", "approval_id"}

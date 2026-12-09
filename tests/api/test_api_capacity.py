@@ -43,7 +43,7 @@ def test_approval_quota_precedes_project_lock_and_preserves_other_purposes(syste
     def forbidden(*args):
         pytest.fail("full plugin quota must be checked before project locking")
         yield
-    monkeypatch.setattr("boxmunge.api.ceremonies.project_lock", forbidden)
+    monkeypatch.setattr("boxmunge.api.ceremonies.resolution_lock", forbidden)
     with pytest.raises(VerificationError, match="Four approvals"):
         auth.ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "myapp"})
     auth.ceremonies.login("ui.example.com", nonce_hash="0" * 64)
@@ -56,7 +56,7 @@ def test_approval_reservation_is_removed_when_resolution_fails(system, monkeypat
     def unavailable(*args):
         raise RuntimeError("project unavailable")
         yield
-    monkeypatch.setattr("boxmunge.api.ceremonies.project_lock", unavailable)
+    monkeypatch.setattr("boxmunge.api.ceremonies.resolution_lock", unavailable)
     for _ in range(6):
         with pytest.raises(RuntimeError):
             auth.ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "myapp"})
