@@ -67,6 +67,7 @@ NOT_IMAGES = frozenset({
     "myapp-web:2",                     # built by the test
     "no-new-privileges:true", "no-new-privileges:true.",  # security_opt
     "ok:1048576", "ok:1114112", "ok:1245184",  # expected output
+    "plugin:dashboard",                # API principal name
     "service:db",                      # network_mode
 })
 
