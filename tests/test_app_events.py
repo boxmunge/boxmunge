@@ -331,3 +331,31 @@ def test_signed_app_socket_to_plugin_stream_latency(tmp_path, monkeypatch, capsy
         assert not worker.is_alive()
     with capsys.disabled():
         print(f"Signed Unix app → plugin API: n={len(delays)}, median={statistics.median(delays):.3f}ms, max={max(delays):.3f}ms")
+
+
+def test_idle_api_disconnect_releases_the_last_upstream_immediately(tmp_path, monkeypatch):
+    import tempfile
+    from pathlib import Path
+    from boxmunge.api.apid import build_dev_app
+    from boxmunge.api.dev.fixture import make_fixture
+    from tests.api.test_sse import next_message, open_stream
+    from tests.api.unix_http import serving
+    fixture = make_fixture(tmp_path / "fixture")
+    app = build_dev_app(fixture.root, "dashboard", controls=True)
+    relay = Relay(app._invoker.paths)
+    relay.specs = {"shop": SPEC}
+    # Reuse the real API's current grant callback, with an idle app source.
+    app._invoker._app_relay._event_hub = hub = AppEventHub(relay)
+    monkeypatch.setattr("boxmunge.api.sse.HEARTBEAT_INTERVAL", 60)
+    with tempfile.TemporaryDirectory(prefix="bm-idle-event-", dir="/tmp") as directory:
+        with serving(app, Path(directory) / "api.sock"):
+            connection, response = open_stream(Path(directory) / "api.sock", "/v1/events")
+            assert response.status == 200
+            assert next_message(response)["event"] == "snapshot"
+            wait_for(lambda: len(relay.calls) == 1)  # only shop is in both fixture and fake provider set
+            started = time.monotonic()
+            connection.close()
+            response.close()
+            wait_for(lambda: relay.sources["shop"][0].closed.is_set(), timeout=1)
+            assert time.monotonic() - started < 1
+    assert hub.closed

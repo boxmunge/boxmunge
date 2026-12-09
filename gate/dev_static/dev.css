@@ -1,0 +1,7 @@
+:root { color-scheme: light; font: 17px/1.6 system-ui,sans-serif; color: #25342d; background: #f4f6f0; }
+body { margin: 0; }
+#test-mode { position: sticky; top: 0; z-index: 1000; padding: .8rem 1rem; background: #ffdc6b; color: #30270c; font-weight: 800; text-align: center; }
+main { max-width: 48rem; padding: 2rem 1rem; margin: auto; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: white; border: 1px solid #cad4c9; }
+button { font: inherit; padding: .7rem 1rem; cursor: pointer; }
+[hidden] { display: none !important; }

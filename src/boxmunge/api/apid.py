@@ -1,15 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""boxmunge-apid: serve the action API over a unix socket.
+"""Unix action APIs for installed peers and explicit marked developer fixtures.
 
-This release has two modes, both for plugin authors working on a laptop:
-
-  boxmunge-apid --make-fixture DIR
-  boxmunge-apid --dev --root DIR --socket ./api.sock [--plugin NAME]
-
-Dev mode serves only a fixture box (a directory carrying .boxmunge-fixture),
-only observe actions, and only as plugin:NAME with an observe grant.
-Serving a real box to an installed plugin, through per-plugin systemd socket
-units, arrives with plugin installation.
+Installed services use their systemd sockets. --dev serves a marked fixture;
+--dev-controls enables its test operator, and --dev-app maps explicit local
+admin listeners to generated fixture signing keys. Neither dev flag applies
+to installed mode.
 """
 from __future__ import annotations
 
@@ -35,11 +30,11 @@ DEV_SOCKET_MODE = 0o600
 DEV_SERVED_TIERS = frozenset({Tier.OBSERVE})
 
 
-def build_dev_app(root: Path, plugin: str, *, controls=False) -> ApiApp:
-    """The app dev mode serves: the fixture at *root*, observe only."""
-    if controls:
+def build_dev_app(root: Path, plugin: str, *, controls=False, dev_apps=()) -> ApiApp:
+    """Build a marked fixture, with only explicitly selected test controls/apps."""
+    if controls or dev_apps:
         from boxmunge.api.dev.controls import build
-        return build(root, plugin)
+        return build(root, plugin, dev_apps=dev_apps)
     require_fixture(root)
     paths = BoxPaths(root.resolve())
     invoker = Invoker(build_registry(), paths, FixtureHost(paths),
@@ -47,8 +42,8 @@ def build_dev_app(root: Path, plugin: str, *, controls=False) -> ApiApp:
     return ApiApp(invoker, Principal.plugin(plugin, Tier.OBSERVE), mode="dev")
 
 
-def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bool = False, controls=False) -> None:
-    app = build_dev_app(root, plugin, controls=controls)
+def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bool = False, controls=False, dev_apps=()) -> None:
+    app = build_dev_app(root, plugin, controls=controls, dev_apps=dev_apps)
     _serve(app, root, socket_path, plugin, exit_on_stdin_eof=exit_on_stdin_eof)
 
 
@@ -76,7 +71,7 @@ def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated
                                  daemon=True).start()
             if activated_fd is None:
                 print(f"boxmunge-apid DEV MODE: serving the fixture box {root} on {socket_path} "
-                      f"as plugin:{plugin}, {app._mode}: synthetic data only. Not a real box. Ctrl-C stops.",
+                      f"as plugin:{plugin}, {app._mode}: fixture host; explicitly mapped local apps may receive signed requests. TEST MODE. Ctrl-C stops.",
                       file=sys.stderr)
             else:
                 print(f"boxmunge-apid: serving {app._mode} on its systemd socket.", file=sys.stderr)
@@ -170,8 +165,7 @@ def _stop_at_stdin_eof(stop: _ShutdownRequest, failure: list[OSError]) -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="boxmunge-apid",
-        description="Serve the boxmunge action API over a unix socket. This release "
-                    "serves fixture boxes for plugin development only.")
+        description="Serve installed peer APIs or an explicit marked developer fixture over a Unix socket.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dev", action="store_true",
                       help="serve a fixture box made by --make-fixture")
@@ -182,6 +176,8 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--installed-uid", type=int, metavar="HOST_UID", help="serve the plugin whose registered mapped UID matches this systemd instance")
     mode.add_argument("--installed-plugin", metavar="NAME", help="serve a root-registered plugin on its systemd socket")
     parser.add_argument("--dev-controls", action="store_true", help="with --dev: synthetic apps, login and software approvals; never real authentication")
+    parser.add_argument("--dev-app", action="append", default=[], metavar="PROJECT=SOCKET",
+                        help="with --dev: call this explicit local admin socket with generated fixture keys")
     parser.add_argument("--root", type=Path, metavar="DIR", help="fixture box to serve")
     parser.add_argument("--socket", type=Path, metavar="PATH", help="unix socket to listen on")
     parser.add_argument("--exit-on-stdin-eof", action="store_true",
@@ -199,6 +195,8 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--make-fixture takes only its directory")
     if args.dev and (args.root is None or args.socket is None):
         parser.error("--dev needs --root DIR and --socket PATH")
+    if args.dev_app and not args.dev:
+        parser.error("--dev-app only applies to --dev fixture mode")
     if args.dev_controls and not args.dev:
         parser.error("--dev-controls only applies to --dev fixture mode")
     if args.exit_on_stdin_eof and not args.dev:
@@ -229,7 +227,7 @@ def main(argv: list[str] | None = None) -> None:
             _serve(app, paths.root, Path("systemd"), args.installed_plugin, activated_fd=3)
             return
         run_dev(args.root, args.socket, args.plugin,
-                    exit_on_stdin_eof=args.exit_on_stdin_eof, controls=args.dev_controls)
+                    exit_on_stdin_eof=args.exit_on_stdin_eof, controls=args.dev_controls, dev_apps=args.dev_app)
     except (FixtureError, ServerError, ValueError, OSError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)

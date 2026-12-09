@@ -21,12 +21,12 @@ class EventConnection:
         self.loop, self.closed = asyncio.get_running_loop(), False
 
     @classmethod
-    async def connect(cls, path, uid, gid, target, headers, *, executor=None):
+    async def connect(cls, path, uid, gid, target, headers, *, executor=None, connector=None):
         peer, writer, opened = None, None, False
         try:
             async with asyncio.timeout(2):
                 loop = asyncio.get_running_loop()
-                pending = loop.run_in_executor(executor, lambda: connect(path, uid=uid, gid=gid, timeout=2))
+                pending = loop.run_in_executor(executor, lambda: (connector or connect)(path, uid=uid, gid=gid, timeout=2))
                 try:
                     peer = await asyncio.shield(pending)
                 except BaseException:

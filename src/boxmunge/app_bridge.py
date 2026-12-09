@@ -58,8 +58,8 @@ def resolve(params, paths, *, keys=None):
 
 
 class AppRelay:
-    def __init__(self, paths, offset, *, keys=None, transport=None):
-        self.paths, self._offset = paths, offset
+    def __init__(self, paths, offset, *, keys=None, transport=None, event_connector=None):
+        self.paths, self._offset, self.event_connector = paths, offset, event_connector
         self.keys, self.transport = keys or AppKeys(paths), transport or UnixTransport()
         self.audit = AuditLog(paths.audit_log, create=False)
         self._event_hub, self._event_lock = None, threading.Lock()
@@ -90,9 +90,12 @@ class AppRelay:
                        binding["project"], "project:" + project)
         if headers["Boxmunge-Key-Id"] != binding["key_id"]:
             raise TransportError("App event signing key changed; reconnect under the current key.")
-        return await EventConnection.connect(self.keys.socket_dir(project) / "admin.sock",
+        return await EventConnection.connect(self.socket_path(project),
                                self.offset + binding["uid"], self.offset + binding["gid"],
-                               specification["path"], headers, executor=self.event_hub.executor)
+                               specification["path"], headers, executor=self.event_hub.executor, connector=self.event_connector)
+
+    def socket_path(self, project):
+        return self.keys.socket_dir(project) / "admin.sock"
 
     @property
     def offset(self):
@@ -142,7 +145,7 @@ class AppRelay:
                 raise ActionError(ErrorCode.STALE_APPROVAL, "App signing key changed. Nothing was sent. Request this action again after inspecting the key rotation.")
             if job_id:
                 self._claim(job_id, target)
-            raw = self.transport.request(self.keys.socket_dir(project) / "admin.sock",
+            raw = self.transport.request(self.socket_path(project),
                 self.offset + target["uid"], self.offset + target["gid"], target["method"], target["path"], body,
                 headers, target["timeout_ms"], target["max_bytes"])
             value = parse(raw.decode("utf-8"))

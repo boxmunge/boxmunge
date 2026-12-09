@@ -162,3 +162,10 @@ its writable backpressure signal; Go flushes before returning. Always verify
 before starting the response, send an initial state on reconnect, and send
 heartbeat comments while idle. Full examples and relay limits are in
 [App events](../docs/plugins/APP_EVENTS.md).
+
+
+The Python WSGI listener serves at most 16 concurrent requests and advertises
+`wsgi.multithread`. One private SSE response leaves room for data/actions;
+additional requests receive HTTP 503 while all handlers are occupied. Keep app
+state thread-safe, use database transactions, and stop streaming when the
+client leaves. ASGI and Node/Go retain their stacks' normal concurrency models.

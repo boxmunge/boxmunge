@@ -524,3 +524,6 @@ dialog { color:var(--ink); background:var(--surface); border:1px solid var(--lin
 dialog::backdrop { background:#0008; }
 .detail-body > section { grid-column:1/-1; }
 .detail-body > section > div { margin:1rem 0; }
+
+#test-mode-banner { position:fixed; inset:0 0 auto; z-index:10000; padding:.4rem 1rem; text-align:center; font:700 14px/1.5 system-ui,sans-serif; color:#30270c; background:#ffdc6b; }
+body:has(#test-mode-banner) { padding-top:34px; }

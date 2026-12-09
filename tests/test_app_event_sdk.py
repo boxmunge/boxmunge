@@ -42,3 +42,49 @@ console.log(JSON.stringify({passed: 7}));
     result = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"passed": 7}
+
+
+def test_wsgi_event_stream_does_not_block_a_data_request():
+    import tempfile
+    import threading
+    from boxmunge_admin.listen import _Server, _Handler
+    from tests.api.unix_http import UnixHTTPConnection
+    release, finished = threading.Event(), threading.Event()
+    def provider(environ, start):
+        assert environ["wsgi.multithread"] is True
+        if environ["PATH_INFO"] == "/events":
+            start("200 OK", list(SSE_HEADERS))
+            try:
+                yield event_bytes("ready", {"ok": True})
+                assert release.wait(2)
+            finally:
+                finished.set()
+        else:
+            body = b'{"ok":true}'
+            start("200 OK", [("Content-Type", "application/json"), ("Content-Length", str(len(body)))])
+            yield body
+    with tempfile.TemporaryDirectory(prefix="bm-wsgi-sse-", dir="/tmp") as directory:
+        path = Path(directory) / "admin.sock"
+        server = _Server(str(path), _Handler)
+        server.set_app(provider)
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
+        worker.start()
+        stream, data, response = UnixHTTPConnection(path), UnixHTTPConnection(path, timeout=.5), None
+        try:
+            stream.request("GET", "/events")
+            response = stream.getresponse()
+            assert response.status == 200 and response.readline() == b"event: ready\n"
+            data.request("GET", "/data")
+            reply = data.getresponse()
+            assert reply.status == 200 and json.loads(reply.read()) == {"ok": True}
+        finally:
+            release.set()
+            data.close()
+            if response:
+                response.close()
+            stream.close()
+            assert finished.wait(1)
+            server.shutdown()
+            server.server_close()
+            worker.join(2)
+        assert not worker.is_alive()

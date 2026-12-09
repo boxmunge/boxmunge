@@ -4,7 +4,8 @@ import os
 import socket
 import socketserver
 import stat
-from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
+import threading
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, ServerHandler
 
 
 def socket_path(path=None):
@@ -28,8 +29,33 @@ def socket_path(path=None):
     return value
 
 
-class _Server(WSGIServer):
+class _Server(socketserver.ThreadingMixIn, WSGIServer):
     address_family = socket.AF_UNIX
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        self.slots = threading.BoundedSemaphore(16)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.settimeout(1)
+                request.sendall(b"HTTP/1.0 503 Busy\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
 
     def server_bind(self):
         previous = os.umask(0o177)
@@ -43,6 +69,17 @@ class _Server(WSGIServer):
 
 
 class _Handler(WSGIRequestHandler):
+    def handle(self):
+        self.raw_requestline = self.rfile.readline(65537)
+        if len(self.raw_requestline) <= 65536:
+            if self.parse_request():
+                handler = ServerHandler(self.rfile, self.wfile, self.get_stderr(), self.get_environ(), multithread=True)
+                handler.request_handler = self
+                handler.run(self.server.get_app())
+        else:
+            self.requestline = self.request_version = self.command = ""
+            self.send_error(414)
+
     def get_environ(self):
         environ = super().get_environ()
         environ["boxmunge.raw_target"] = self.path

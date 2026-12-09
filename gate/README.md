@@ -47,3 +47,6 @@ the resolved client IP, including on boxes that trust a CDN's forwarding header.
 Login codes require the initiating browser's HttpOnly nonce cookie. Gate pages send COOP and
 approval results appear only on the plugin's existing SSE stream, with a GET for reconnect
 catch-up. The operator can inspect or revoke browser sessions over SSH with `ui sessions`.
+
+
+For local browser automation, use the separate [loopback dev gate and signed local apps](../docs/plugins/DEV_TESTING.md). It is excluded from the production gate image and always displays TEST MODE.

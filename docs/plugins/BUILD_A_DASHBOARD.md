@@ -203,3 +203,6 @@ For slow app data, page it, or declare a longer `timeout_ms` on that data
 endpoint (2000 ms default, up to 15000 ms). The two-read limit per plugin still
 applies while a long read is running. Render a loading state and keep page
 sizes bounded; action deadlines remain at most 5000 ms.
+
+
+For local browser automation, use the separate [loopback dev gate and signed local apps](DEV_TESTING.md). It is excluded from the production gate image and always displays TEST MODE.

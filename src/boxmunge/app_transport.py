@@ -15,11 +15,14 @@ class TransportError(OSError):
 
 
 class UnixTransport:
+    def __init__(self, *, connector=None):
+        self.connector = connector
+
     def request(self, socket_path, uid, gid, method, path, body, headers, timeout_ms, max_bytes):
         connection = http.client.HTTPConnection("app", timeout=timeout_ms / 1000)
         sent = False
         try:
-            connection.sock = connect(socket_path, uid=uid, gid=gid, timeout=timeout_ms / 1000)
+            connection.sock = (self.connector or connect)(socket_path, uid=uid, gid=gid, timeout=timeout_ms / 1000)
         except OSError as exc:
             raise TransportError(str(exc)) from exc
         peer = connection.sock

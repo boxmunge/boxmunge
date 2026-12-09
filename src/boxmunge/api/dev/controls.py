@@ -155,11 +155,13 @@ class ControlsApp(ApiApp):
             self.worker_slots.release()
 
 
-def build(root, plugin):
+def build(root, plugin, *, dev_apps=()):
     require_fixture(root)
     from boxmunge.api import root_state
     root_state.OWNER, root_state.GROUP = os.getuid(), os.getgid()
     paths = BoxPaths(root.resolve())
+    from boxmunge.api.dev.local_apps import mappings
+    configured = mappings(paths, dev_apps)
     audit = AuditLog(paths.audit_log, create=True)
     audit.append(audit_record("plugin:" + plugin, "fixture.controls", "accepted", params={"fixture": True}))
     keys = AppKeys(paths, owner=os.getuid(), runtime=paths.root / "dev/run/apps")
@@ -169,10 +171,12 @@ def build(root, plugin):
         if not manifest_path.is_file():
             continue
         doc = yaml.safe_load(manifest_path.read_text())
-        doc["admin"] = {"service": next(iter(doc["services"])), "data": {"stats": {"path": "/admin/stats"}},
+        default_admin = {"service": next(iter(doc["services"])), "data": {"stats": {"path": "/admin/stats"}},
                         "events": {"path": "/admin/events"}, "actions": {
             "increment": {"path": "/admin/increment", "description": "Add to the fixture counter", "risk": "low", "params_schema": PARAMS},
             "reset": {"path": "/admin/reset", "description": "Reset the fixture counter", "params_schema": PARAMS}}}
+        if directory.name not in configured or "admin" not in doc:
+            doc["admin"] = default_admin
         atomic_write_text(manifest_path, yaml.safe_dump(doc), refuse_link=True)
         keys.provision(directory.name, os.getuid(), os.getgid(), 0)
         projects.append(directory.name)
@@ -198,6 +202,13 @@ def build(root, plugin):
     atomic_write_text(proc / "sys/kernel/random/boot_id", "fixture\n", refuse_link=True)
     atomic_write_text(proc / str(os.getpid()) / "stat", str(os.getpid()) + " (fixture) S " + "0 " * 18 + "1\n", refuse_link=True)
     host.job_proc = proc
+    apps = FakeApps(paths, keys)
+    if configured:
+        from boxmunge.api.dev.local_apps import relay
+        apps = relay(paths, keys, configured)
+        for project, socket_path in configured.items():
+            import sys
+            print(f"TEST MODE local app {project}: {socket_path}; BOXMUNGE_ADMIN_KEYS={keys.public_dir(project) / 'keys.json'}", file=sys.stderr)
     invoker = Invoker(registry, paths, host, audit, served_tiers=frozenset({Tier.OBSERVE, Tier.OPERATE}),
-        jobs=True, authorization=auth, app_relay=FakeApps(paths, keys))
+        jobs=True, authorization=auth, app_relay=apps)
     return ControlsApp(invoker, Principal.plugin(plugin, Tier.OPERATE), auth, device, session)

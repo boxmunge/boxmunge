@@ -3,3 +3,6 @@
 !gate/**
 gate/runtime/
 gate/__pycache__/
+
+gate/dev.py
+gate/dev_static/

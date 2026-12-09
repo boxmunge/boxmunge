@@ -15,10 +15,12 @@ class RemoteStream:
             raise ActionError(ErrorCode.INVALID_PARAMS, 'Send one valid event target and resume header.')
         self.connection = http.client.HTTPConnection('boxmunge-local', timeout=15)
         self.peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.response, self.closed, self.lock = None, False, threading.Lock()
+        self.response, self.closed, self.reading, self.lock = None, False, False, threading.Lock()
+        self.cancel = None
         try:
             self.peer.settimeout(15)
             self.peer.connect(str(path))
+            self.cancel = self.peer.dup()
             self.connection.sock = self.peer
             headers = {'Last-Event-ID': last_ids[0]} if last_ids else {}
             self.connection.request('GET', target, headers=headers)
@@ -39,6 +41,10 @@ class RemoteStream:
             raise
 
     def frames(self, stopping):
+        with self.lock:
+            if self.closed:
+                return
+            self.reading = True
         done = threading.Event()
         def interrupt():
             while not done.wait(0.2):
@@ -48,11 +54,11 @@ class RemoteStream:
         watcher = threading.Thread(target=interrupt, daemon=True)
         watcher.start()
         try:
-            while not stopping.is_set():
+            while not stopping.is_set() and not self.closed:
                 try:
                     data = self.response.read1(64 * 1024)
                 except (OSError, http.client.HTTPException) as exc:
-                    if stopping.is_set():
+                    if stopping.is_set() or self.closed:
                         return
                     raise StateError('The host event stream disconnected. Reconnect after checking UI services over SSH.') from exc
                 if not data:
@@ -60,22 +66,29 @@ class RemoteStream:
                 yield data
         finally:
             done.set()
+            with self.lock:
+                self.reading = False
             self.close()
             watcher.join(timeout=1)
 
     def close(self):
         with self.lock:
-            if self.closed:
-                return
-            self.closed = True
-            try:
-                self.peer.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            if self.response is not None:
-                self.response.close()
-            self.connection.close()
-            self.peer.close()
+            if not self.closed:
+                self.closed = True
+                if self.cancel is not None:
+                    try:
+                        self.cancel.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+            # Never mutate HTTPResponse.fp while read1 is unwinding. The
+            # reader's finally block performs disposal after cancellation.
+            if not self.reading:
+                if self.response is not None:
+                    self.response.close()
+                self.connection.close()
+                self.peer.close()
+                if self.cancel is not None:
+                    self.cancel.close()
 
 
 class LimitedStream:

@@ -76,7 +76,7 @@ def request_api(path: Path, method: str, target: str, params: dict | None = None
         response = connection.getresponse()
         data = response.read(MAX_RESPONSE + 1)
         if len(data) > MAX_RESPONSE:
-            raise UpstreamError("apid response exceeds 4 MiB; narrow the fixture data")
+            raise UpstreamError("apid response exceeds 8 MiB; narrow the fixture data")
         if response.getheader("Content-Type", "").split(";", 1)[0] != "application/json":
             raise UpstreamError("apid returned a non-JSON response; restart boxmunge-apid --dev")
         document = json.loads(data)
@@ -110,9 +110,10 @@ def route_api(target: str) -> tuple[str, dict]:
 
 
 class DevServer(ThreadingHTTPServer):
-    def __init__(self, port: int, assets: Path, api_socket: Path, *, controls=False) -> None:
+    def __init__(self, port: int, assets: Path, api_socket: Path, *, controls=False, dev_gate_origin=None) -> None:
         self.assets, self.api_socket = assets, api_socket
         self.fixture_controls, self.production = controls, False
+        self.dev_gate_origin = dev_gate_origin
         self.slots = threading.BoundedSemaphore(12)
         self.streams: set[UnixConnection] = set()
         self.stream_lock = threading.Lock()
@@ -167,6 +168,8 @@ class Handler(BaseHTTPRequestHandler):
                 ("same-origin", "none"))
 
     def _send(self, status: int, body: bytes, content_type: str) -> None:
+        if getattr(self.server, "fixture_controls", False) and content_type.startswith("text/html"):
+            body = body.replace(b"<body>", b'<body><aside id="test-mode-banner" role="status">TEST MODE \xc2\xb7 Test operator \xc2\xb7 Local app actions may change dev data</aside>', 1)
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -214,6 +217,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not fixture and not getattr(self.server, "production", False):
                     raise ValueError("This preview is observe-only. Enable --dev-controls on apid and --controls on the preview to try synthetic app actions.")
                 document = request_api(self.server.api_socket, "GET", "/v1/ui")
+                gate_origin = getattr(self.server, "dev_gate_origin", None)
+                if fixture and gate_origin and document.get("ok") and document["data"].get("fixture") is True:
+                    document["data"].update(auth_origin=gate_origin, test_gate=True)
                 self._json(200, document)
                 return
             if parsed.path in {"/api/app-catalog", "/api/app-data", "/api/fixture-plan"}:
@@ -334,7 +340,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Invalid login proof. Sign in again.")
             response = request_api(self.server.api_socket, "POST", target, document=document, proof=proofs[0] if proofs else None)
             if fixture and self.path == "/api/approval" and response.get("ok"):
-                response["data"]["approve_url"] = "/fixture-approve/" + response["data"]["approval_id"]
+                gate_origin = getattr(self.server, "dev_gate_origin", None)
+                response["data"]["approve_url"] = (gate_origin + "/approve/" if gate_origin else "/fixture-approve/") + response["data"]["approval_id"]
             self._json(200 if response["ok"] else 502, response)
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
             self._json(400, {"ok": False, "error": {"message": str(exc)}})
@@ -350,6 +357,7 @@ def main() -> None:
     from boxmunge.api.dev.fixture import FixtureError, require_fixture
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--controls", action="store_true", help="enable the explicit synthetic controls demo")
+    parser.add_argument("--dev-gate-origin", help="with --controls: explicit loopback test gate origin")
     parser.add_argument("--plugin", choices=("dashboard-starter", "badge"), required=True)
     parser.add_argument("--fixture-root", type=Path, required=True)
     parser.add_argument("--socket", type=Path, required=True)
@@ -358,6 +366,11 @@ def main() -> None:
     if not 47000 <= args.port <= 47999:
         parser.error("--port must be between 47000 and 47999 for this local preview")
     try:
+        if args.dev_gate_origin:
+            from gate.dev import origin
+            if not args.controls:
+                raise UpstreamError("--dev-gate-origin requires the explicit --controls fixture preview.")
+            origin(args.dev_gate_origin)
         require_fixture(args.fixture_root)
         catalog = request_api(args.socket, "GET", "/v1/actions")
         if not catalog["ok"] or catalog.get("data", {}).get("mode") not in ("dev", "dev-controls"):
@@ -365,12 +378,12 @@ def main() -> None:
         if args.controls and catalog["data"]["mode"] != "dev-controls":
             raise UpstreamError("Start apid with --dev --dev-controls before enabling fixture buttons.")
         assets = Path(__file__).resolve().parent / args.plugin
-        with DevServer(args.port, assets, args.socket, controls=args.controls) as server:
+        with DevServer(args.port, assets, args.socket, controls=args.controls, dev_gate_origin=args.dev_gate_origin) as server:
             print(f"FIXTURE ONLY — {server.origin} — Ctrl-C stops", file=sys.stderr)
             server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
         pass
-    except (FixtureError, UpstreamError, OSError) as exc:
+    except (FixtureError, UpstreamError, OSError, ValueError) as exc:
         parser.exit(1, f"ERROR: {exc}\n")
 
 

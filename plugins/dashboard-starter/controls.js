@@ -10,7 +10,7 @@
     if (!body.ok) throw new Error(body.error?.message || "Controls are unavailable.");
     const ui = body.data;
     if (!ui.fixture && !/^https:\/\/[a-z0-9.-]+$/.test(ui.auth_origin)) throw new Error("The API returned an invalid gate origin. Ask the operator to check ui setup.");
-    $("environment").textContent = ui.fixture ? "FIXTURE ONLY · synthetic apps, login and approvals. No real passkey is used." : "Signed in through the platform gate. App controls use your current session or a fresh passkey.";
+    $("environment").textContent = ui.fixture ? "TEST MODE · Test operator. Local app actions may change dev data; no real passkey is used." : "Signed in through the platform gate. App controls use your current session or a fresh passkey.";
     return ui;
   });
   config.catch(() => { $("environment").textContent = "Observe preview. Start apid with --dev-controls and the preview with --controls for the synthetic app demo."; });
@@ -75,8 +75,9 @@
       const approval = await request("/api/approval", {action: call.action, params: call.params});
       if (!/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(approval.approval_id)) throw new Error("Invalid approval id from the API.");
       const url = new URL(approval.approve_url, location.origin);
-      const origin = ui.fixture ? location.origin : ui.auth_origin;
-      const expectedPath = (ui.fixture ? "/fixture-approve/" : "/approve/") + approval.approval_id;
+      const testGate = ui.fixture && ui.test_gate === true;
+      const origin = ui.fixture && !testGate ? location.origin : ui.auth_origin;
+      const expectedPath = (ui.fixture && !testGate ? "/fixture-approve/" : "/approve/") + approval.approval_id;
       if (url.origin !== origin || url.pathname !== expectedPath || url.search || url.hash || url.username || url.password) throw new Error("Approval URL did not match the platform gate. Nothing was sent.");
       pending = {call, id: approval.approval_id};
       pending.timeout = setTimeout(() => { clearPending(); message("Approval expired. Inspect project state, then request a new action."); }, 120000);

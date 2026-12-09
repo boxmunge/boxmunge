@@ -47,6 +47,12 @@ for attempt in range(40):
         if attempt == 39: raise
         time.sleep(.05)
 assert os.getuid() == 65530
+import importlib.util
+assert importlib.util.find_spec("gate.dev") is None
+assert not os.path.exists("/app/gate/dev_static")
+import subprocess
+refused = subprocess.run(["python", "-m", "gate", "--dev", "--bind", "127.0.0.1"], capture_output=True, timeout=3)
+assert refused.returncode != 0 and b"unrecognized arguments" in refused.stderr
 assert 'frame-ancestors' in response.headers['Content-Security-Policy']
 assert '__Host-boxmunge-csrf=' in response.headers['Set-Cookie']
 assert b'gate.js' in response.read()
