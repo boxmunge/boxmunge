@@ -34,7 +34,7 @@ body:
     id: os
     attributes:
       label: Operating system
-      description: Server OS (e.g. Debian 13, Ubuntu 24.04)
+      description: Server OS (e.g. Debian 13)
       placeholder: "Debian 13"
     validations:
       required: true

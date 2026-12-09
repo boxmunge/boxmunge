@@ -21,6 +21,7 @@ so no line can land in an archive after it was rotated.
 from __future__ import annotations
 
 import fcntl
+import errno
 import grp
 import json
 import logging
@@ -28,6 +29,7 @@ import logging.handlers
 import os
 import re
 import shutil
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -146,21 +148,28 @@ def first_entry_day(active: Path) -> date | None:
         ) from e
 
 
-def _archive(active: Path, day: date, keep: int) -> None:
-    """Move the active file to its day's archive and prune old archives.
-
-    Caller holds the logs directory lock.
-    """
+def _move_aside(active: Path, day: date) -> None:
+    """Move the active file to its day's archive. Caller holds the lock."""
     target = archive_path(active, day)
     if os.path.lexists(target):
-        # Only an old-version process, still running across an upgrade, can
-        # have archived this day already. Merge rather than overwrite it.
+        # An old-version process still running across an upgrade, a crash
+        # between copy and unlink, or a late entry stamped for that day that
+        # started a fresh active file can all leave the archive in place.
+        # Merge rather than overwrite it. Checked first: the copy needs only
+        # file permission, the unlink needs the directory, and a copy whose
+        # unlink then failed would be repeated by every later write.
+        if not os.access(active.parent, os.W_OK | os.X_OK):
+            raise PermissionError(errno.EACCES, f"cannot merge {active} into {target}: "
+                                  f"no write access to {active.parent}")
         src = os.fdopen(open_regular_nofollow(active, os.O_RDONLY), "rb")
         with src, os.fdopen(open_regular_nofollow(target, os.O_WRONLY | os.O_APPEND), "ab") as dst:
             shutil.copyfileobj(src, dst)
         unlink_nofollow(active)
     else:
         rename_nofollow(active, target)
+
+
+def _prune(active: Path, keep: int) -> None:
     for _, old in _archives(active)[:-keep]:
         unlink_nofollow(old)
 
@@ -175,6 +184,7 @@ class SharedLogFileHandler(logging.handlers.WatchedFileHandler):
 
     def __init__(self, path: Path, keep: int = ARCHIVE_DAYS) -> None:
         self.keep = keep
+        self._warned_non_owner = False
         # Opened on first write, inside emit's error handling: a log file
         # that cannot be opened safely must be reported, not crash the command.
         super().__init__(path, encoding="utf-8", delay=True)
@@ -208,8 +218,25 @@ class SharedLogFileHandler(logging.handlers.WatchedFileHandler):
             day = first_entry_day(active)
         except FileNotFoundError:
             return
-        if day is not None and day < record_day:
-            _archive(active, day, self.keep)
+        if day is None or day >= record_day:
+            return
+        try:
+            _move_aside(active, day)
+        except PermissionError as e:
+            if e.errno not in (errno.EACCES, errno.EPERM):
+                raise
+            # Not the logs/ owner or root: rotation is skipped and the entry
+            # is still appended to the day-D file. The next owner-run
+            # rotation archives it under day D, so retention may judge it
+            # early (by the days this account wrote alone), never late, and
+            # a hold covers it. Said once per process.
+            if not self._warned_non_owner:
+                self._warned_non_owner = True
+                print(f"boxmunge: could not rotate {active} (permission denied); "
+                      "entries are still being written; run as deploy or root "
+                      "to rotate", file=sys.stderr)
+            return
+        _prune(active, self.keep)
 
     def emit(self, record: logging.LogRecord) -> None:
         active = Path(self.baseFilename)

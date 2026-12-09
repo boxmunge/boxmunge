@@ -105,7 +105,13 @@ ALLOWED: dict[str, tuple[int, str]] = {
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "api/ui_api.py:UiService._call": (1, "Sessions.touch refreshes a login session, not Path.touch; "
                                        "Sessions._write uses atomic_write_text with refuse_link=True"),
+    "build_local_images.py:contexts": (1, "mkdtemp makes unique 0700 disk scratch in the "
+        "caller's ~/.cache/boxmunge-build (home from the user database, so root's is under /root, "
+        "never deploy's tree), each component checked to be the caller's and writable by no one "
+        "else. Parent opens, export writes and cleanup use no-follow helpers"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
+    "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
+                                             "a private directory this process made with tempfile (0700)"),
     "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),
@@ -126,6 +132,9 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "reception.py:receive_bundle": (2, "run by the deploy shell (shell.py), as deploy, "
                                        "never as root"),
     "shell.py:handle_scp_upload": (2, _SHELL),
+    "shell_history.py:ShellHistory._save": (1, "the deploy shell runs as deploy, never root; the "
+                                               "history file is in deploy's own home, opened "
+                                               "O_NOFOLLOW, mode 0600"),
     "userns/images.py:_root_only_dir": (1, _USERNS),
     "userns/journal.py:_checked_dir": (1, "upgrade-root/, root's alone, under upgrade.lock"),
     "root_record.py:dir_ok": (1, "upgrade-root/, root's alone, made 0700 if missing"),

@@ -33,7 +33,7 @@ def test_caddy_reaches_gate_and_plugins_only_by_network_qualified_names() -> Non
 
 
 @pytest.mark.parametrize("name", ["boxmunge", "boxmunge-gate", "boxmunge-ui",
-                                  "boxmunge-plugin", "boxmunge-plugin-x", "boxmunge-canary"])
+                                  "boxmunge-plugin", "boxmunge-plugin-x", "boxmunge-selftest"])
 def test_the_boxmunge_name_space_is_reserved_for_projects(name: str) -> None:
     with pytest.raises(InvalidProjectName, match="reserved for boxmunge"):
         validate_project_name(name)
@@ -100,10 +100,10 @@ def test_internal_services_keep_network_capabilities() -> None:
 
 
 def test_internal_canary_storage_is_addressable_without_project_admission(paths):
-    assert paths.project_backups("boxmunge-canary") == paths.projects / "boxmunge-canary" / "backups"
+    assert paths.project_backups("boxmunge-selftest") == paths.projects / "boxmunge-selftest" / "backups"
     with pytest.raises(InvalidProjectName):
-        validate_project_name("boxmunge-canary")
-    (paths.projects / "boxmunge-canary").mkdir()
+        validate_project_name("boxmunge-selftest")
+    (paths.projects / "boxmunge-selftest").mkdir()
     (paths.projects / "myapp").mkdir()
     assert [entry.name for entry in paths.project_entries()] == ["myapp"]
 
@@ -113,5 +113,5 @@ def test_plugin_calls_cannot_admit_the_internal_canary(paths):
     from boxmunge.api.result import ActionError, ErrorCode
     from tests.api.fakes import make_invoker
     with pytest.raises(ActionError) as exc:
-        make_invoker(paths).invoke("project.get", {"project": "boxmunge-canary"}, Principal.plugin("dashboard"))
+        make_invoker(paths).invoke("project.get", {"project": "boxmunge-selftest"}, Principal.plugin("dashboard"))
     assert exc.value.code is ErrorCode.INVALID_PARAMS

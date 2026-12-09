@@ -17,7 +17,7 @@ pipx install boxmunge      # or: pip install boxmunge
 
 Python 3.10+. `server-setup` verifies the release it installs with
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/). If you don't have it, the client
-downloads a prebuilt, hash-pinned copy (about 110 MB, once) into your cache directory, and tells you first.
+downloads a prebuilt, hash-pinned copy (about 110 MB, once) into your cache directory (`~/Library/Caches/boxmunge` on macOS, `~/.cache/boxmunge` on Linux, or under `$XDG_CACHE_HOME`), and tells you first.
 
 ## Quickstart
 

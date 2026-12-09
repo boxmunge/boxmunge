@@ -380,9 +380,10 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `holds/offsite_mirror.py` | `read_mirror` (`config/offsite-holds.json`, root's mirror of the offsite holds that deploy's off-site expiry reads: refused unless `config/` and the file are root's and not group- or other-writable, the file regular with one link; 64 KiB; any refusal stops all off-site deletion) |
 | `bind_sources.py` | `_hash_file`, `_open_in_project` |
 | `caddy.py` | `read_override` |
+| `build_local_images.py` | `export` | Docker export in a new private temporary directory; no-follow regular input, required members never extracted by name. |
 | `compose_images.py` | `read_dockerfile` |
 | `fileutil.py` | `durable_rename`, `_sync_entry` |
-| `log_rotation.py` | `first_entry_day`, `_archive` |
+| `log_rotation.py` | `first_entry_day`, `_move_aside` |
 | `log_bounds/files.py` | `read_head`, `hold`, `match_owner_mode` |
 | `log_bounds/docker_json.py` | `_open` (a container's json-file log segment, `<DockerRootDir>/containers/<id>/<id>-json.log*`, beneath that directory's descriptor reached without following a link; regular, one link, root's; read line by line up to its size when opened, each line at most 1 MiB, a `.gz` segment to 2 GiB decompressed; `retention-apply`. The scrub reopens it read-write in `log_bounds/scrub.py`, the same way) |
 | `bundle.py` | `_open_archive` |

@@ -1,0 +1,14 @@
+{
+ "id": "0.12.5-crowdsec-collection-time-limit",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "CrowdSec collection install has a longer time limit",
+ "change": "During the online step, installing a CrowdSec collection may now take up to 900 seconds (it was 300), so a loaded host does not fail it. Other cscli calls keep their 300 second limit.",
+ "verify": "sudo boxmunge-server health shows crowdsec-online: ok, or a warning naming the pending steps and when they are retried.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#417"
+ ]
+}

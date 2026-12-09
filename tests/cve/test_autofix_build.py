@@ -45,7 +45,7 @@ class FakeDocker:
         self.dockerfile: str | None = None
         self.fail_rm: set[str] = set()
 
-    def __call__(self, cmd, cwd=None, capture=False, check=True, timeout=120, input=None):
+    def __call__(self, cmd, cwd=None, capture=False, check=True, timeout=120, input=None, **kwargs):
         self.calls.append(cmd)
         assert cmd[0] == "docker"
         verb = cmd[1:3]
@@ -54,7 +54,7 @@ class FakeDocker:
             if doc is None:
                 return self._fail(cmd, check, f"Error: No such image: {cmd[3]}")
             return _done(cmd, out=json.dumps([doc]))
-        if cmd[1] == "build":
+        if cmd[1:3] == ["buildx", "build"]:
             assert cmd[-1] == "-" and capture and input is not None
             self.dockerfile = input
             return self._build(cmd)
@@ -154,7 +154,7 @@ def test_refuses_a_patched_base(fake) -> None:
     f = fake(tags=[pin_ref("shop", "web", _BASE_ID)])
     with pytest.raises(PatchBuildError, match="already a patched image"):
         build_patched("shop", "web", _BASE_ID, {"curl": "8"}, _APT)
-    assert not [c for c in f.calls if c[1] == "build"]
+    assert not [c for c in f.calls if c[1:3] == ["buildx", "build"]]
 
 
 @pytest.mark.parametrize("ref", ["registry.example.test/shop/web:1.2", "sha256:abc"])
@@ -206,8 +206,10 @@ def test_builds_tags_by_image_id_and_cleans_up(fake, tmp_path, monkeypatch) -> N
     assert patched.versions == {"curl": "9.9-1"}
     ImagePin("web", patched.ref, patched.image_id, "autofix")  # a valid pin
     assert [ref for ref in f.images if ref.startswith("boxmunge.invalid/")] == [patched.ref]
-    build = next(c for c in f.calls if c[1] == "build")
-    assert build == ["docker", "build", "--no-cache", "-t", build[4], "-"]
+    build = next(c for c in f.calls if c[1:3] == ["buildx", "build"])
+    assert build[:5] == ["docker", "buildx", "build", "--load", "--no-cache"]
+    assert build[5:7] == ["--build-context", _PULLED + "=oci-layout:///private-test-image"]
+    assert build[-1] == "-"
     assert list(tmp_path.iterdir()) == []   # nothing is written anywhere
     assert f"LABEL {ab.BASE_LABEL}=\"{_PULLED}\"" in (f.dockerfile or "")
 
@@ -321,7 +323,7 @@ def test_build_patched_refuses_base_with_build_triggers(fake) -> None:
     f = fake(on_build=["RUN make"])
     with pytest.raises(PatchBuildError, match="ONBUILD"):
         build_patched("shop", "web", _PULLED, {"curl": "8"}, _APT)
-    assert not any(c[1] == "build" for c in f.calls)
+    assert not any(c[1:3] == ["buildx", "build"] for c in f.calls)
 
 
 def test_probe_docker_failure_is_noisy(fake) -> None:

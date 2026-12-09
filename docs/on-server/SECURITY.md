@@ -99,7 +99,7 @@ The `user:` line is the deploy's decision for that service (PROJECT_CONVENTIONS.
 runs as"): the recorded `security.user`, a `data chown`, or the 10001:10001 default; nothing for a
 service that runs as its image's user.
 
-These caps are NOT in Docker's default deny list, but are dangerous and rarely needed by application code. `NET_RAW` is the only borderline drop — it powers `ping`, `traceroute`, and a few health-check scripts. If your app actually needs it, opt back in via `cap_add`.
+These caps are NOT in Docker's default deny list, but are dangerous and rarely needed by application code. Routed services and sidecars sharing their network namespace always drop `NET_RAW`, even on `profile: "off"`. Unprivileged ICMP ping works without it; use an HTTP health check if needed. Explicit `NET_RAW`, `NET_ADMIN` or `ALL` additions and privileged mode are refused on those services.
 
 ### v0.8 read-only rootfs default
 
@@ -171,7 +171,6 @@ Add to manifest:
 
 ```yaml
 security:
-  cap_add: [NET_RAW]      # re-add NET_RAW project-wide
   pids_limit: 2048        # raise the process ceiling
 ```
 
@@ -181,7 +180,6 @@ Per-service:
 services:
   worker:
     security:
-      cap_add: [NET_RAW]
       pids_limit: 4096
 ```
 
@@ -268,9 +266,15 @@ default profile: `ALL`, `SYS_ADMIN`, `DAC_READ_SEARCH`, `BPF`, `PERFMON`,
 `SYS_RESOURCE`, `SYS_MODULE`, `SYS_RAWIO`, `SYS_BOOT`, `MAC_ADMIN`,
 `MAC_OVERRIDE`. A service that truly needs one must use `profile: "off"` with a
 reason. Capabilities that are dropped by default but have real uses
-(`NET_RAW`, `NET_ADMIN`, `SYS_PTRACE`, and the rest of the default `cap_drop`
-list) can be added back. In the manifest, write capability names in canonical
-form: upper case, no `CAP_` prefix (`NET_RAW`, not `cap_net_raw`).
+(`NET_ADMIN`, `SYS_PTRACE`, and the rest of the default `cap_drop`
+list) can be added back on internal services. Routed services and any service
+sharing their network namespace cannot add `NET_RAW`, `NET_ADMIN` or `ALL`,
+or use privileged mode, under any profile. The overlay drops `NET_RAW` on
+each of them and prints one line per service, including under `profile: "off"`.
+An already installed release with an explicit forbidden capability or privileged
+mode keeps starting: each start logs an ERROR and one alert names the service
+and the fix. Its next deploy is refused until fixed. In the manifest, write
+capability names in canonical form: upper case, no `CAP_` prefix (`NET_RAW`, not `cap_net_raw`).
 
 Services on `profile: "off"` get a logged warning for each of these instead
 of a rejection, except bind sources outside the project or on a protected host path: every start of
@@ -302,8 +306,9 @@ or the files boxmunge itself reads from the project directory. They apply to eve
 | `container_name`, with any value | Remove it. Compose names every container `<project>-<service>-<n>` itself, inside the project; a fixed name could be another project's while that one is absent, or boxmunge's own (`boxmunge-caddy`, which the host's CrowdSec follows by name). Reach a service by its service name. |
 | `external_links`, or `volumes_from: [container:<name>]` | Reach services in the same file by service name; name a service in `volumes_from`. |
 | A `secrets`/`configs` `file:` outside the project directory, or a `secrets`/`configs` entry sourced from `environment:` | Keep the file inside the project; an `environment:` entry would read the platform's own process environment. Secret values belong in `secrets set`. |
-| A build input outside the project: the `build` context, any `build.additional_contexts` path, or the `build.dockerfile` (resolved against the context, symlinks followed) | Keep every build input inside the project. `https://` (or `git://`) git contexts, and `docker-image://<image>` or `service:<name>` additional contexts, are fine. |
+| A build input outside the project: the `build` context, any `build.additional_contexts` path, or the `build.dockerfile` (resolved against the context, symlinks followed) | Keep every build input inside the project. `https://` (or `git://`) git contexts must use public, qualified hosts. `docker-image://<image>` and `service:<name>` additional contexts are allowed. |
 | Any other build context form (`oci-layout://`, `file://`, ...), an SSH git context (`git@...`, `ssh://...`), `build.ssh`, a `build.cache_from`/`cache_to` entry that is not a registry or inline cache with only that backend's options (entries are parsed as buildx does: CSV, keys in any case), a `build.network` naming a Docker network, or a build key boxmunge does not know | These read host files or credentials (an SSH context or `build.ssh` hands the build the deploying user's SSH agent), or reach another project's network. Use an `https://` git URL or vendor private dependencies into the project, use `type=registry` or `type=inline` caches, and leave `build.network` unset or `none`. |
+| A remote context, additional context or literal Dockerfile `ADD` URL using a short hostname, localhost, or a non-public IP address | Put the source inside the project or use a public host. |
 | A namespace join outside the file: `network_mode` other than `none`, `host` (a hardening rule above) or `service:<name>`; `pid` other than `host` or `service:<name>`; `ipc` other than `none`, `private`, `shareable`, `host` or `service:<name>`; `uts` other than `host`; `cgroup` other than `private` or `host` | `container:<name>`, or a network named directly (`bridge` included), joins a namespace or network that may be another project's. Use the project's own networks, or `service:<name>` for a service in the same file. |
 | `user:` with a signed id (`+70000`, `-1`) | Docker reads a signed id as a number. Write the id without a sign. |
 | `userns_mode`, with any value | Remove it. Every project runs in the daemon's user namespace; `host` would make the service's root real host root on a remapped box. |
@@ -349,6 +354,64 @@ Autofix's patched images live under the same prefix, tagged
 inherit the same guarantees: no other project can name one, nothing pulls one, and a
 project's start refuses a pinned tag that no longer names the image autofix built
 (see CVE_POLICY.md, "Patched images").
+
+Each project uses its own BuildKit worker and cache: a container named
+`boxmunge-build-<project>` with a volume of the same name, which buildx reaches
+as the builder `boxmunge-<project>`. It is created on the first build and
+removed, cache included, by `project-delete`. Staging and autofix use the same
+project's worker. A missing or failed worker, or one made from another BuildKit
+image or configuration (after an upgrade), is recreated with a message; its
+cache is kept.
+
+The worker runs BuildKit rootless. It is an ordinary container, not privileged,
+in the daemon's user namespace (on a remapped box, the project containers'
+range). A build step's root is the worker's user, container uid 1000, and its
+other ids are subordinate ids: on a remapped box, every container id but 0 and
+1000, all inside the box's remapped range; otherwise 100000-165535, which no
+host account uses. On a box that does not remap, container uid 1000 is host
+uid 1000, often the first login account, so build steps share that account's
+per-user kernel limits (its process count, for example), though not its files.
+Rootless BuildKit gives each build step a user namespace of its own, which
+Docker's default seccomp profile, AppArmor profile and masked `/proc` paths
+forbid, so the worker runs without those three: build steps reach a wider
+kernel interface than project containers do, as an unprivileged user. They
+cannot do what needs real root: create device nodes (`mknod`), mount most
+filesystems or change kernel settings. File capabilities set with `setcap`
+were kept in the built image on Docker 29 without remapping; that a remapped
+box keeps them too is still to be confirmed. `build.network: host` and `RUN --network=host`
+reach the worker's own network namespace, not the box's. The worker needs the
+kernel to allow unprivileged user namespaces, as Debian 13 does by default; a
+worker that cannot start says so with its own output.
+
+A worker runs only while it builds. When the build finishes its cache is pruned
+to at most 5 GB, and the worker is stopped, so idle projects hold no memory for
+it. The cache volume is kept, and the next build starts the worker again within
+a few seconds. A failed prune or stop is logged as a warning and does not fail
+the build. A stopped worker shows `Exited (1)` in `docker ps -a`: the rootless
+daemon exits 1 on a normal stop, so that is expected. Local base images are handed to the worker through private,
+temporary OCI image files in a unique 0700 directory under the building account's
+`~/.cache/boxmunge-build` (root's for autofix, deploy's for deploys; on disk, never
+`/tmp`), removed when the build ends, including on failure; no registry is opened for this transfer. Only the bases
+of the services being built are handed over, once per distinct image: digest-pinned
+bases (pulled by digest first if the box lacks them, which moves no existing local
+tag), this project's own platform images, and, for a build that does not pull, the
+bases the box has. Every registry fetch for a base so goes through the Docker
+daemon and its registry settings; only a tag that a pulling build names is
+resolved by the worker itself.
+This needs disk space for the exported images and their saved archives.
+`BUILDX_BUILDER` is reserved: a Compose file whose model changes when it is set
+is refused. Compose's bake keeps refusing local paths outside the project's
+working directory; each build grants it read access to that build's own export
+directory alone, through a build context named `boxmunge-exports` that the
+build never reads: a compose file may not name a context so, and a Dockerfile
+that mentions the name at all (a stage, `FROM` or `COPY --from=` it) is
+refused.
+
+Remote host checks cover the URL as declared. The platform does not control DNS
+answers or redirects, and cannot scan a remote Dockerfile or instructions in a
+base image. Literal `ADD` URL checks are part of the local text scan. Build
+steps are not network-restricted. URLs expanded from ARG or ENV, and URLs
+in `build.args`, are not checked.
 
 What is guaranteed: no build is tagged with any other name, and no
 `image:`, `type: image` mount or `docker-image://` additional context can

@@ -545,3 +545,27 @@ def ui_state_test_owner(monkeypatch):
     from boxmunge.api import root_state
     monkeypatch.setattr(root_state, "OWNER", os.getuid())
     monkeypatch.setattr(root_state, "GROUP", os.getgid())
+
+
+@pytest.fixture(autouse=True)
+def _project_builds_without_daemon(request, monkeypatch):
+    """Existing unit suites stub Docker builds; builder transport has its own tests."""
+    if "integration" in request.node.path.parts or request.node.path.stem.startswith("test_project_builder"):
+        return
+    from contextlib import contextmanager
+    from boxmunge import build_local_images, project_builder
+    @contextmanager
+    def compose(target, **kwargs):
+        yield target.command()
+    @contextmanager
+    def contexts(refs):
+        yield None, {ref: "oci-layout:///private-test-image" for ref in refs}
+    @contextmanager
+    def session(project):
+        yield f"boxmunge-{project}"
+    monkeypatch.setattr(project_builder, "ensure", lambda project: f"boxmunge-{project}")
+    monkeypatch.setattr(project_builder, "session", session)
+    monkeypatch.setattr(project_builder, "remove", lambda project: None)
+    monkeypatch.setattr(project_builder, "remove_all_workers", lambda: [])
+    monkeypatch.setattr(build_local_images, "compose_contexts", compose)
+    monkeypatch.setattr(build_local_images, "contexts", contexts)

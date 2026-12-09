@@ -56,7 +56,12 @@ if (( ${#missing[@]} )); then
 fi
 
 # Debian 13 loads the rules in audit-rules.service, which auditd requires;
-# earlier releases load them from auditd.service itself.
+# earlier releases load them from auditd.service itself. audit-rules is
+# Debian's oneshot without RemainAfterExit, so `systemctl status audit-rules`
+# reads "inactive (dead)" after a successful load; that is normal (only
+# "failed" is a problem, and the auditd health check keys on that). We leave
+# the distro unit alone: RemainAfterExit would stop auditd's Requires= from
+# re-running the rules when it restarts.
 audit_units=(auditd)
 if systemctl cat audit-rules.service >/dev/null 2>&1; then
     audit_units=(audit-rules auditd)

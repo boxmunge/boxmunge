@@ -120,3 +120,35 @@ class TestCanaryRuntimeState:
         assert deploy == []
         out = json.loads(capsys.readouterr().out)
         assert out["steps"][0]["name"] == "reset" and "in progress" in out["steps"][0]["detail"]
+
+
+class TestSelfTestNeverDeletesAUserProject:
+    def test_a_foreign_directory_under_the_canary_name_is_refused_untouched(
+            self, paths, monkeypatch, capsys) -> None:
+        from boxmunge.commands import self_test_cmd as st
+        d = paths.project_dir(st.CANARY_PROJECT)
+        d.mkdir(parents=True)
+        (d / "data.txt").write_text("precious")
+        ran = []
+        monkeypatch.setattr(st, "_step_deploy", lambda *_a: ran.append(1) or True)
+        assert st.run_self_test(paths) == 1
+        assert ran == []
+        assert (d / "data.txt").read_text() == "precious"
+        assert "not created by the self-test" in capsys.readouterr().err
+
+    def test_a_user_project_with_the_old_canary_name_is_left_alone(
+            self, paths, monkeypatch) -> None:
+        from boxmunge.commands import self_test_cmd as st
+        old = paths.project_dir("boxmunge-canary")
+        old.mkdir(parents=True)
+        (old / "data.txt").write_text("precious")
+        monkeypatch.setattr(st, "_step_deploy", lambda *_a: False)
+        monkeypatch.setattr(st, "_teardown_canary", lambda _dir: None)
+        st.run_self_test(paths)
+        assert (old / "data.txt").read_text() == "precious"
+
+    def test_project_creation_refuses_the_canary_name(self) -> None:
+        import pytest
+        from boxmunge.paths import InvalidProjectName, SELF_TEST_PROJECT, validate_project_name
+        with pytest.raises(InvalidProjectName, match="reserved"):
+            validate_project_name(SELF_TEST_PROJECT)

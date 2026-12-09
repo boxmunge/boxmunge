@@ -356,7 +356,7 @@ def build_patched(project: str, service: str, base_ref_at_digest: str,
             from_ref = base_tag = f"{name}:autofix-base-{token}"
             tag_image(base_ref_at_digest, base_tag)
         build_image(render_dockerfile(from_ref, patchability, packages,
-                                      base=base_ref_at_digest), temp_tag)
+                                      base=base_ref_at_digest), temp_tag, project=project, base=from_ref)
         image_id = _check_built(temp_tag, (doc.get("RootFS") or {}).get("Layers") or [],
                                 base_ref_at_digest)
         versions = check_versions(image_id, patchability, packages)

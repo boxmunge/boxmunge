@@ -116,7 +116,7 @@ def test_unexpected_approval_errors_use_the_fixed_api_message(system, monkeypatc
 def test_approval_admission_refuses_internal_project_names(system):
     from boxmunge.api.webauthn import VerificationError
     with pytest.raises(VerificationError, match="reserved"):
-        system[1].ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "boxmunge-canary"})
+        system[1].ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "boxmunge-selftest"})
 
 
 @pytest.mark.parametrize("refusal", ["action", "params", "capacity"])

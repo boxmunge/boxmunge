@@ -5,8 +5,8 @@ boxmunge.docker builds the commands. This module runs them, so every
 DockerError for a failed or timed-out command says why it failed: the tail
 of the command's stderr, which is where Compose writes its errors.
 
-Every docker command runs in DOCKER_ENV, never the caller's environment
-(see docker_env).
+Every docker command starts from DOCKER_ENV, never the caller's environment.
+Builds explicitly select their project builder (see docker_env).
 """
 from __future__ import annotations
 
@@ -42,9 +42,15 @@ DOCKER_ENV: Mapping[str, str] = MappingProxyType({
 })
 
 
-def docker_env() -> dict[str, str]:
-    """The environment for every docker and compose subprocess (a fresh copy)."""
-    return dict(DOCKER_ENV)
+def docker_env(*, builder: str | None = None) -> dict[str, str]:
+    """Fixed base environment, optionally selecting a trusted project builder.
+
+    The build path checks that this selection leaves the Compose model unchanged.
+    """
+    env = dict(DOCKER_ENV)
+    if builder is not None:
+        env["BUILDX_BUILDER"] = builder
+    return env
 
 
 class DockerError(Exception):
@@ -78,7 +84,7 @@ def _command_error(cmd: list[str], what: str, stderr: str | bytes | None) -> Doc
 
 
 def _run_streaming(
-    cmd: list[str], cwd: Path | None, timeout: int,
+    cmd: list[str], cwd: Path | None, timeout: int, builder: str | None = None,
 ) -> subprocess.CompletedProcess:
     """Run with stdout inherited and stderr both shown live and kept.
 
@@ -87,7 +93,7 @@ def _run_streaming(
     """
     kept: deque[str] = deque(maxlen=_STDERR_TAIL_LINES * 5)
     proc = subprocess.Popen(cmd, cwd=cwd, stderr=subprocess.PIPE, text=True,
-                            errors="replace", env=docker_env())
+                            errors="replace", env=docker_env(builder=builder))
     assert proc.stderr is not None
 
     def pump() -> None:
@@ -118,6 +124,7 @@ def run(
     input: str | None = None,
     *,
     text: bool = True,
+    builder: str | None = None,
 ) -> subprocess.CompletedProcess:
     """Run a command, optionally capturing stdout. Raises DockerError on failure.
     `text=False` (captured only) keeps stdout and stderr as the bytes the
@@ -134,9 +141,9 @@ def run(
     try:
         if capture:
             result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=text, input=input,
-                                    check=False, timeout=timeout, env=docker_env())
+                                    check=False, timeout=timeout, env=docker_env(builder=builder))
         else:
-            result = _run_streaming(cmd, cwd, timeout)
+            result = _run_streaming(cmd, cwd, timeout, builder)
     except subprocess.TimeoutExpired as e:
         raise _command_error(cmd, f"timed out after {timeout}s", e.stderr) from e
     if check and result.returncode != 0:

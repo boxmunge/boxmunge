@@ -170,6 +170,11 @@ def _teardown(project_name: str, paths: BoxPaths) -> list[str]:
             remove_built_images(compose_project)
         except DockerError as e:
             failures.append(f"built images of {compose_project}: {e}")
+    from boxmunge.project_builder import remove
+    try:
+        remove(project_name)
+    except DockerError as e:
+        failures.append(f"project builder: {e}")
     return failures
 
 

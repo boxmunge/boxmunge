@@ -47,6 +47,9 @@ CAPI_FILE = "online_api_credentials.yaml"
 CAPI_DEFERRED = ("# boxmunge: CrowdSec's central API registration is deferred to "
                  "install.sh's hub step (crowdsec_online_run)\n")
 CSCLI_TIMEOUT = 300
+# A collection install fetches ~45 hub items one by one (each its own request),
+# which 300 s does not cover on a loaded or slow box; its bound scales to that.
+COLLECTION_TIMEOUT = 900
 _PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 Cscli = Callable[[list[str]], tuple[int, str]]
@@ -92,12 +95,13 @@ def _argv(step: str) -> list[str]:
 def cscli(args: list[str]) -> tuple[int, str]:
     """Run cscli once; (exit status, what it printed). A timeout or a missing
     cscli is a failure like any other, never retried here."""
+    limit = COLLECTION_TIMEOUT if args[:2] == ["collections", "install"] else CSCLI_TIMEOUT
     try:
         done = subprocess.run(["cscli", *args], capture_output=True, text=True, check=False,
-                              timeout=CSCLI_TIMEOUT, stdin=subprocess.DEVNULL,
+                              timeout=limit, stdin=subprocess.DEVNULL,
                               env={"PATH": _PATH, "LC_ALL": "C"})
     except subprocess.TimeoutExpired:
-        return 124, f"`cscli {' '.join(args)}` timed out after {CSCLI_TIMEOUT}s"
+        return 124, f"`cscli {' '.join(args)}` timed out after {limit}s"
     except OSError as e:
         return 127, f"`cscli {' '.join(args)}` could not run: {e}"
     return done.returncode, (done.stdout + done.stderr).strip()

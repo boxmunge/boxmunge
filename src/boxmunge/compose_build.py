@@ -5,7 +5,7 @@ A build runs on the host's builder, as whoever runs the deploy, so every
 input it reads from the host must stay inside the project: the context,
 each named additional context, the Dockerfile (resolved against the
 context, the way the builder resolves it), and any cache directory. The
-non-path forms that read nothing from this host stay allowed: HTTP(S)
+remote forms with public qualified hosts stay allowed: HTTP(S)
 and `git://` contexts, `docker-image://` and `service:` additional
 contexts, registry and inline caches. SSH git contexts (`git@`, `ssh://`)
 are refused: Compose forwards the deploying user's SSH agent to fetch
@@ -23,11 +23,14 @@ import posixpath
 from pathlib import Path
 from typing import Any
 
+from boxmunge.build_urls import remote_problem
 from boxmunge.compose_mounts import host_path_forms, outside_roots
 
 _REMOTE_PREFIXES = ("https://", "http://", "git://")
 _SSH_PREFIXES = ("ssh://", "git@")
 _ADDITIONAL_PREFIXES = _REMOTE_PREFIXES + ("docker-image://", "service:")
+# build_local_images.EXPORTS_CONTEXT, which boxmunge adds to every build it hands bases to.
+_RESERVED_CONTEXT = "boxmunge-exports"
 # Cache backends that read and write only a registry, with the keys each
 # accepts (buildx parses entries as CSV with case-insensitive keys).
 _SAFE_CACHE_KEYS: dict[str, frozenset[str]] = {
@@ -127,6 +130,8 @@ class _BuildCheck:
             self.problems.append(f"{self.prefix} build context {context!r} {_SSH_ADVICE}")
             return None
         if _is_remote(context):
+            if problem := remote_problem(context):
+                self.problems.append(f"{self.prefix} build context {context!r} {problem}")
             return None
         if _has_scheme(context):
             self.problems.append(
@@ -160,10 +165,17 @@ class _BuildCheck:
             return
         for name, ref in contexts.items():
             label = f"build.additional_contexts.{name} {ref!r}"
-            if not isinstance(ref, str) or not ref:
+            if str(name).lower() == _RESERVED_CONTEXT:
+                self.problems.append(f"{self.prefix} build.additional_contexts.{name}: the name is "
+                                     f"reserved for the base images boxmunge hands to the build; "
+                                     f"rename the context")
+            elif not isinstance(ref, str) or not ref:
                 self.problems.append(f"{self.prefix} {label} must be a path")
             elif _is_ssh(ref):
                 self.problems.append(f"{self.prefix} {label} {_SSH_ADVICE}")
+            elif _is_remote(ref):
+                if problem := remote_problem(ref):
+                    self.problems.append(f"{self.prefix} {label} {problem}")
             elif ref.startswith(_ADDITIONAL_PREFIXES):
                 continue
             elif _has_scheme(ref):

@@ -22,6 +22,12 @@ anything is sent.
   line every 30 seconds instead. "Starting the installer on the server" now
   shows with a running timer from the first second, before the first step
   reports. Works with any server release.
+- Reading a new server's host key is more robust. `server-setup` asks for
+  one key type at a time (ed25519 first), asks again once if a connection
+  was reset, keeps the keys it did get, and no longer dies silently when a
+  connection is reset. When it cannot read a key it shows what each type
+  said, instead of "(nothing)". The fingerprint check is unchanged: the key
+  must match `--host-key-fingerprint`, or be confirmed by you at a terminal.
 
 ## 0.4.0
 

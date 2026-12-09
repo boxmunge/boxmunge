@@ -31,7 +31,12 @@ Set it in the manifest under `security.posture` (see "Configuring posture").
   each night between 02:30 and 03:00 system time (the maintenance run, see
   "Scan cadence"), and on demand with `security scan`. The platform's own
   Caddy image is not scanned (it is not a project); container-update keeps
-  it current.
+  it current. Nor is the BuildKit image that runs project builds: it is
+  pinned by digest in each release. In the source, `buildkit/Dockerfile`
+  carries the pin, and Dependabot proposes each newer rootless release as a
+  pull request of its own; the maintainer scans that image with Trivy
+  before merging it (no CI job scans it). A release that changes the pin
+  updates every project's worker at its next build.
 - **Known-exploited lists.** CISA's KEV catalog and ENISA's EU KEV list
   (on by default) are "full KEV". VulnCheck's KEV list is opt-in and
   weaker: "VulnCheck only" alerts urgently but takes a site down only under

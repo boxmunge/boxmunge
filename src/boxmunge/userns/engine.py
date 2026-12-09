@@ -30,6 +30,7 @@ from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.cve.autofix_record import remap_patch_records
 from boxmunge.image_pins import remap_image_pins
+from boxmunge import project_builder
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.userns import offset as uo
 from boxmunge.userns.bringup import bring_up, left_down, quiesce, startable
@@ -108,6 +109,14 @@ def shift_journalled(j: Journal, tree: Path, direction: Direction, save: Save,
 def _phase0(paths: BoxPaths, j: Journal | None, timers: TimerControl,
             images_dir: Path) -> Journal:
     s = j.offset if j is not None else uo.allocate_offset(uo.ETC, host_ids())
+    if j is None:
+        # Build caches are not carried: a non-remapped worker's ids would not
+        # fit the remapped range, and the next build makes a new worker.
+        removed = project_builder.remove_all_workers()
+        if removed:
+            print(f"  Removed {len(removed)} project build "
+                  f"{'worker' if len(removed) == 1 else 'workers'} and their caches; "
+                  f"each project's next build makes a new one.")
     inv = take_inventory(paths)
     if j is not None and j.inventory:
         inv = inv.with_running_from(Inventory.from_json(j.inventory))

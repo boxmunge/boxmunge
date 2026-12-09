@@ -7,7 +7,11 @@ All paths are relative to a configurable root so tests can use a temp directory.
 import re
 from pathlib import Path
 
-INTERNAL_CANARY_PROJECT = "boxmunge-canary"
+# The self-test's canary project. No user project may have this name (the
+# self-test deletes whatever it finds under it): validate_project_name refuses
+# it even if a registry line names it, while BoxPaths (storage-level checks,
+# used by the self-test itself) accepts it.
+SELF_TEST_PROJECT = "boxmunge-selftest"
 
 PLUGIN_PROJECT_STAGE = ".boxmunge-plugin-provision"
 
@@ -56,7 +60,7 @@ def validate_project_name(name: str, *, paths=None) -> None:
     """
     validate_storage_project_name(name)
     if is_platform_name(name):
-        if paths is not None and name != INTERNAL_CANARY_PROJECT:
+        if paths is not None and name != SELF_TEST_PROJECT:
             from boxmunge.project_registry import is_registered
             if is_registered(name, paths):
                 return
@@ -288,7 +292,7 @@ class BoxPaths:
 
     def project_entries(self):
         """Candidate entries, excluding the platform's private publication area."""
-        return (entry for entry in self.projects.iterdir() if entry.name not in (PLUGIN_PROJECT_STAGE, INTERNAL_CANARY_PROJECT))
+        return (entry for entry in self.projects.iterdir() if entry.name not in (PLUGIN_PROJECT_STAGE, SELF_TEST_PROJECT))
 
     def project_dir(self, name: str) -> Path:
         name = _checked(name)

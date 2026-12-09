@@ -442,3 +442,20 @@ def test_a_long_detail_is_cut_at_its_end_so_the_step_name_stays_whole() -> None:
     rec = online.failed(None, T0, online.ERROR, f"{step}: " + "x" * 1000, (online.HUB_INDEX,))
     assert rec.detail.startswith(f"{step}: x")
     assert rec.detail.endswith("\u2026") and len(rec.detail) == online.DETAIL_LIMIT
+
+
+@pytest.mark.parametrize("args,limit", [
+    (["hub", "update"], runner.CSCLI_TIMEOUT),
+    (["collections", "install", "crowdsecurity/caddy", "--force"], runner.COLLECTION_TIMEOUT),
+])
+def test_cscli_bounds_each_call_and_a_collection_install_gets_longer(monkeypatch, args, limit) -> None:
+    import subprocess
+    seen = {}
+
+    def fake(argv, **kw):
+        seen["timeout"] = kw["timeout"]
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+    monkeypatch.setattr(subprocess, "run", fake)
+    status, out = runner.cscli(args)
+    assert seen["timeout"] == limit and status == 124 and f"timed out after {limit}s" in out
+    assert runner.COLLECTION_TIMEOUT > runner.CSCLI_TIMEOUT

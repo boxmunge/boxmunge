@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from boxmunge.offsite_deleted import forget_deleted
 from boxmunge.fileutil import registry_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
-from boxmunge.paths import INTERNAL_CANARY_PROJECT, InvalidProjectName, validate_project_name, validate_storage_project_name
+from boxmunge.paths import SELF_TEST_PROJECT, InvalidProjectName, validate_project_name, validate_storage_project_name
 from boxmunge.project_inventory import known_deployed
 from boxmunge.state import StateError
 
@@ -76,7 +76,7 @@ def _read_text(registry: Path) -> str | None:
 def _validate_registered_name(name: str) -> None:
     """Read old registrations without admitting new platform-prefixed names."""
     validate_storage_project_name(name)
-    if name == INTERNAL_CANARY_PROJECT:
+    if name == SELF_TEST_PROJECT:
         validate_project_name(name)  # the shipped canary is not a public project
 
 

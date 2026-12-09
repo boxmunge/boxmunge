@@ -27,6 +27,10 @@ GUARD = "compose_guard.py"
 # The primitives themselves, and the self-test canary: boxmunge's own fixed
 # compose file under canary/, outside every project.
 RAW_ALLOWED = {"docker.py", "commands/self_test_cmd.py"}
+# Functions that create or start a project's build worker: a platform
+# container from the pinned BuildKit image with arguments boxmunge fixes,
+# never a project service.
+RAW_ALLOWED_FUNCTIONS = {("project_builder.py", "_create_worker"), ("project_builder.py", "_start")}
 _PRIMITIVES = {"compose_up", "start_containers"}
 _START_VERBS = {"up", "start", "restart", "create"}
 
@@ -62,8 +66,9 @@ def _builds_docker_command(func: ast.AST) -> bool:
 
 
 # `docker volume create` and `docker network create` start no container:
-# exactly those argv prefixes, not a "volume" or "network" value elsewhere.
-_NOT_CONTAINER_OBJECTS = {"volume", "network"}
+# `buildx create` registers builder metadata; it starts no project service.
+# Exactly those argv prefixes, never a value elsewhere.
+_NOT_CONTAINER_OBJECTS = {"volume", "network", "buildx"}
 
 
 def _literal(node: ast.AST) -> object:
@@ -80,13 +85,15 @@ def _start_verbs(func: ast.AST) -> list[int]:
         exempt = (len(elts) > 2 and _literal(elts[0]) == "docker"
                   and _literal(elts[1]) in _NOT_CONTAINER_OBJECTS)
         lines += [elt.lineno for i, elt in enumerate(elts)
-                  if _literal(elt) in _START_VERBS and not (exempt and i == 2)]
+                  if _literal(elt) in _START_VERBS and not (exempt and i == 2 and _literal(elt) == "create")]
     return lines
 
 
 @pytest.mark.parametrize("argv, flagged", [
     ('["docker", "volume", "create", x]', False),
     ('["docker", "network", "create", x]', False),
+    ('["docker", "buildx", "create", "--name", x]', False),
+    ('["docker", "compose", "--profile", "buildx", "create"]', True),
     ('["docker", "create", x]', True),
     ('["docker", "container", "create", x]', True),
     ('["docker", "compose", "-p", p, "up", "-d"]', True),
@@ -114,6 +121,7 @@ def test_no_module_builds_its_own_compose_start_command() -> None:
             continue
         for func in ast.walk(tree):
             if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and (rel, func.name) not in RAW_ALLOWED_FUNCTIONS \
                     and _builds_docker_command(func):
                 offenders += [f"{rel}:{line}" for line in _start_verbs(func)]
     assert not offenders, f"hand-built docker start commands: {offenders}"

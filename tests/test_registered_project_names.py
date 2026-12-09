@@ -70,9 +70,9 @@ def test_unknown_namespace_cannot_create_secrets_or_receive_a_bundle(paths, tmp_
 
 def test_unknown_namespace_and_internal_canary_remain_refused_by_api(system, paths):
     invoker, auth, _, session, doc = system
-    for name in ('boxmunge-new', 'boxmunge-canary'):
+    for name in ('boxmunge-new', 'boxmunge-selftest'):
         # Even a hand-added internal canary registration cannot admit public calls.
-        if name == 'boxmunge-canary':
+        if name == 'boxmunge-selftest':
             register(paths, name)
         grant(paths, doc, name)
         with pytest.raises(ActionError) as exc:
@@ -204,12 +204,12 @@ def test_mcp_backup_uses_the_same_registry_as_its_command_core(paths, monkeypatc
     assert calls == [(LEGACY, paths)]
 
 
-@pytest.mark.parametrize('name', ['boxmunge-new', LEGACY, 'boxmunge-canary'])
+@pytest.mark.parametrize('name', ['boxmunge-new', LEGACY, 'boxmunge-selftest'])
 def test_mcp_refuses_unregistered_namespace_and_internal_canary_before_dispatch(paths, monkeypatch, name):
     from boxmunge import mcp_server, mcp_tools
     # A leftover directory must not turn a public request into storage admission.
     paths.project_dir(name).mkdir()
-    if name == 'boxmunge-canary':
+    if name == 'boxmunge-selftest':
         register(paths, name)
     monkeypatch.setattr(mcp_tools, '_paths', paths)
     monkeypatch.setattr(mcp_server, '_handler', lambda _: pytest.fail('refused name reached the command core'))

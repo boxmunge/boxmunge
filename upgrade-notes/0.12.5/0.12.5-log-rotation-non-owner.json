@@ -1,0 +1,14 @@
+{
+ "id": "0.12.5-log-rotation-non-owner",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Running boxmunge as a non-owner of the log directory no longer prints a traceback",
+ "change": "When boxmunge runs as an account that does not own the log directory (for example the supervisor account) and makes the first write after midnight, it no longer prints a logging traceback or loses the entry. It prints one line saying rotation was skipped (run as deploy or root to rotate) and still records the entry. Rotation happens at the next write by deploy or root.",
+ "verify": "As the supervisor account, the first boxmunge-server command after midnight prints at most one line about skipped rotation, and its entry is in the log.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#416"
+ ]
+}

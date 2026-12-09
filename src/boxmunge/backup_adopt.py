@@ -43,7 +43,8 @@ newest first (the likeliest restore and rollback targets):
     queued (counted as `dropped` in the project's entry, which the
     backup-signing health check names until the retry is done), and need
     --allow-unsigned to restore. Root's check-all retries exactly those
-    (retry_pending, starting files for at most RETRY_BUDGET per run, each
+    (retry_pending, the project holding the newest snapshot first,
+    starting files for at most RETRY_BUDGET per run, each
     hash at most RETRY_FILE_EXTRA past it; a file that times out MAX_TRIES
     times is dropped as not adoptable); the signer compares the descriptor
     it hashes with the recorded identity, so a file replaced or rewritten
@@ -267,7 +268,7 @@ def _adopt_box(paths: BoxPaths, report: AdoptionReport,
     now = utc_now()
     try:
         st = os.fstat(projects_fd)
-        names = sorted(record) if record is not None else _project_names(projects_fd)
+        names = _newest_first(record) if record is not None else _project_names(projects_fd)
         for project in names:
             if record is not None and not record[project]["files"]:
                 carried[project] = record[project]   # only its dropped count is left
@@ -340,6 +341,17 @@ def _shares(demand: dict[str, int], cap: int) -> dict[str, int]:
         shares[project] = min(demand[project], room // (len(order) - i))
         room -= shares[project]
     return shares
+
+
+def _newest_first(record: dict[str, dict[str, Any]]) -> list[str]:
+    """The recorded projects, the one holding the newest snapshot first (name
+    breaks a tie), so a small project's snapshots are not left to the last
+    of the run's time."""
+    def newest(project: str) -> datetime:
+        times = [snapshot_time(Path(n), project) for n in record[project]["files"]]
+        return max((t for t in times if t is not None), default=datetime.min.replace(
+            tzinfo=timezone.utc))
+    return sorted(record, key=lambda p: (-newest(p).timestamp(), p))
 
 
 def _project_names(projects_fd: int) -> list[str]:

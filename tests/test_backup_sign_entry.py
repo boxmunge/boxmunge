@@ -316,7 +316,7 @@ def test_a_key_whose_secret_is_not_its_public_key_signs_nothing(box, capsysbinar
 
 def test_signs_the_shipped_canary_scope_without_admitting_a_project_name(box, capsysbinary):
     from boxmunge.paths import InvalidProjectName, validate_project_name
-    project = "boxmunge-canary"
+    project = "boxmunge-selftest"
     with pytest.raises(InvalidProjectName):
         validate_project_name(project)
     backups = box.project_backups(project)

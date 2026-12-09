@@ -251,10 +251,13 @@ def hostname_problems(services: Any, routed: Iterable[str]) -> list[str]:
             and svc.get("hostname") not in (None, name)]
 
 
-def merged_problems(model: dict[str, Any], mine: Holder) -> list[str]:
+def merged_problems(model: dict[str, Any], mine: Holder, *,
+                    tolerated: list[str] | None = None) -> list[str]:
     """What the merged model Compose runs places on boxmunge-proxy beyond
     the overlay's aliases for `mine`'s routed services, or on any other
-    external network."""
+    external network. Capability opt-ins are appended to `tolerated` for an
+    installed start; deploys omit it and refuse them. Network names and
+    aliases are never tolerated."""
     problems: list[str] = []
     networks = model.get("networks")
     proxy_keys: set[str] = set()
@@ -288,8 +291,11 @@ def merged_problems(model: dict[str, Any], mine: Holder) -> list[str]:
                     f"{mine.alias(name)} alone. Remove the other aliases from compose.yml.")
             else:
                 problems += _priority_problems(name, cfg, joined, proxy_keys)
-    return (problems + hostname_problems(services, mine.services)
-            + raw_network_problems(services, mine.services))
+    raw = raw_network_problems(services, mine.services)
+    if tolerated is not None:
+        tolerated.extend(raw)
+        raw = []
+    return problems + hostname_problems(services, mine.services) + raw
 
 
 # A service on the shared boxmunge-proxy bridge with these could forge
@@ -298,14 +304,32 @@ def merged_problems(model: dict[str, Any], mine: Holder) -> list[str]:
 _SPOOFING_CAPS = frozenset({"NET_RAW", "NET_ADMIN", "ALL"})
 
 
+def proxy_namespace_services(services: Any, routed: Iterable[str]) -> set[str]:
+    """Routed services and the transitive closure of their namespace sharers."""
+    services = services if isinstance(services, dict) else {}
+    joined = set(routed)
+    while True:
+        more = {name for name, svc in services.items() if isinstance(svc, dict)
+                and isinstance(mode := svc.get("network_mode"), str)
+                and mode.startswith("service:") and mode.removeprefix("service:") in joined}
+        if more <= joined:
+            return joined
+        joined.update(more)
+
+
 def raw_network_problems(services: Any, routed: Iterable[str]) -> list[str]:
     """Routed services may not hold NET_RAW or NET_ADMIN: they share
     boxmunge-proxy with every other project's routed services. Internal
-    services keep them; they sit on the project's own networks only."""
+    services outside that namespace keep them on their own networks."""
     services = services if isinstance(services, dict) else {}
     problems = []
-    for name in sorted(set(routed)):
+    for name in sorted(proxy_namespace_services(services, routed)):
         svc = services.get(name)
+        if isinstance(svc, dict) and svc.get("privileged"):
+            problems.append(
+                f"service {name}: privileged mode grants NET_RAW and NET_ADMIN on "
+                f"{PROXY_NETWORK}, which it shares with other projects. Remove privileged: "
+                f"true from compose.yml; use an internal service on its own network if needed.")
         caps = svc.get("cap_add") if isinstance(svc, dict) else None
         held = sorted({normalise_cap(c) for c in caps or () if isinstance(c, str)}
                       & _SPOOFING_CAPS) if isinstance(caps, list) else []

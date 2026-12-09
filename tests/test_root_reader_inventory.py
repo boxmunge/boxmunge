@@ -148,6 +148,7 @@ RAW_READS: dict[str, int] = {
     "lock_holder.py": 2,  # /proc/locks and /proc/<pid>/cmdline are kernel files, not deploy-writable
     "health_checks/sshd.py": 2, "health_checks/userns.py": 1,
     "health_checks/host_defences.py": 1,  # /proc/swaps is kernel-owned: deploy cannot write it
+    "health_checks/build_worker.py": 1,  # /proc/sys is kernel-owned: deploy cannot write it
     "system_container.py": 1,
     "supply_chain/publishers.py": 1,  # shipped package data: deploy cannot write the install
     # The release bundle's floor and root:deploy caddy/compose.yml in root:deploy 0750 caddy/
@@ -163,6 +164,10 @@ RAW_READS: dict[str, int] = {
     "version.py": 1,
     "version_check_optout.py": 1,  # boxmunge.yml is root-owned: deploy cannot swap it
     "webhooks.py": 1,  # an HTTP opener, not a file read
+    # A docker save archive read from a descriptor open_regular_nofollow returned
+    "build_local_images.py": 1,
+    # Writes the build worker's id files into its own new mkdtemp (0700) directory
+    "project_builder.py": 1,
 }
 
 
