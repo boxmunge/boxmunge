@@ -57,27 +57,39 @@ def setup_model(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('pull', [False, True])
 @pytest.mark.parametrize('present_locally', [False, True])
-def test_registry_digest_contexts_are_not_exported(setup_model, tmp_path, pull, present_locally):
+def test_pinned_contexts_come_from_the_host_pulled_by_digest_if_missing(setup_model, tmp_path, pull, present_locally):
+    """Every registry fetch goes through the daemon (its mirrors, proxies and
+    credentials), never the worker's own network; a pull moves no tag."""
     services, present, calls, exports = setup_model
     services['web'] = {'build': {'dockerfile_inline': 'FROM base',
                                 'additional_contexts': {'base': 'docker-image://' + DIGEST}}}
     if present_locally:
         present.add(DIGEST)
     with local.compose_contexts(_target(tmp_path), pull=pull, builder='boxmunge-shop') as command:
-        assert command == ['docker', 'compose']
-    assert exports == []
+        overlay = yaml.safe_load(Path(command[-1]).read_text())
+        assert overlay['services']['web']['build']['additional_contexts']['base'].startswith('oci-layout://')
+    assert exports == [DIGEST]
     assert [cmd for cmd in calls if cmd[1] == 'pull'] == (
         [] if present_locally else [['docker', 'pull', '--', DIGEST]])
 
 
 @pytest.mark.parametrize('pull', [False, True])
-def test_digest_from_is_not_exported_even_when_the_host_has_it(setup_model, tmp_path, pull):
+def test_a_digest_from_comes_from_the_host(setup_model, tmp_path, pull):
     services, present, _, exports = setup_model
     services['web'] = {'build': {'dockerfile_inline': f'FROM {DIGEST}'}}
     present.add(DIGEST)
     with local.compose_contexts(_target(tmp_path), pull=pull, builder='boxmunge-shop'):
         pass
-    assert exports == []
+    assert exports == [DIGEST]
+
+
+def test_a_pull_that_leaves_no_image_fails_noisily(setup_model, tmp_path, monkeypatch):
+    services, _, _, _ = setup_model
+    services['web'] = {'build': {'dockerfile_inline': f'FROM {DIGEST}'}}
+    monkeypatch.setattr(local, 'local_image', lambda ref: None)
+    with pytest.raises(DockerError, match='not in the local image store'):
+        with local.compose_contexts(_target(tmp_path), pull=True, builder='boxmunge-shop'):
+            pass
 
 
 @pytest.mark.parametrize('pull', [False, True])

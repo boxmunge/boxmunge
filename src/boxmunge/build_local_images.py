@@ -208,6 +208,27 @@ def contexts(refs: dict[str, str]):
         rmtree_nofollow(root)
 
 
+def _hand_over(ref: str, local_build: bool) -> bool:
+    """Whether the build gets `ref` from this box's image store rather than
+    resolving it in the worker. A digest-pinned base comes from the host, pulled
+    by digest first if missing, so every registry fetch goes through the
+    daemon's own registry settings (mirrors, proxies, credentials); a pull
+    moves no existing tag. This project's platform images and, for a build
+    that does not pull, any base the box has, are local by nature. A tag a
+    pulling build names is resolved by the worker against its registry."""
+    from boxmunge.compose_images import is_platform_image
+    if is_platform_image(ref) or (local_build and '@sha256:' not in ref):
+        return local_image(ref) is not None
+    if '@sha256:' not in ref:
+        return False
+    if local_image(ref) is None:
+        run(['docker', 'pull', '--', ref], capture=True, timeout=300)
+        if local_image(ref) is None:
+            raise DockerError(f"Pulled base {ref} is not in the local image store. "
+                              f"Check docker image ls and retry.")
+    return True
+
+
 @contextmanager
 def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | None = None):
     """Replace only exact image contexts already present in the resolved model."""
@@ -220,7 +241,6 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
     from boxmunge.supply_chain.build_bases import dockerfile_bases
     from boxmunge.supply_chain.release_digests import dockerfile_text
     from boxmunge.supply_chain.refs import context_name
-    from boxmunge.compose_images import is_platform_image
     from boxmunge.compose_build_specs import service_contexts
     specs = model.get('services', {})
     chosen = set(specs) if services is None else set(services)
@@ -243,9 +263,7 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
             for base in dockerfile_bases(text, build.get("args") or {},
                                          build.get("additional_contexts") or {}, include_platform=True):
                 if (base.ref and not base.frontend and base.context is None
-                        and (is_platform_image(base.ref) or
-                             (local_build and '@sha256:' not in base.ref))
-                        and local_image(base.ref) is not None):
+                        and _hand_over(base.ref, local_build)):
                     key = str(len(refs))
                     refs[key] = base.ref
                     changes.setdefault(service, {})[context_name(base.ref, allow_platform=True)] = key
@@ -253,12 +271,7 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
         for name, ref in (build.get('additional_contexts') or {}).items():
             if isinstance(ref, str) and ref.startswith('docker-image://'):
                 image = ref.removeprefix('docker-image://')
-                if (not is_platform_image(image) and local_image(image) is None
-                        and '@sha256:' in image):
-                    # Pull an immutable reference, preserving every existing tag.
-                    run(['docker', 'pull', '--', image], capture=True, timeout=300)
-                if (is_platform_image(image) or (local_build and '@sha256:' not in image)) \
-                        and local_image(image) is not None:
+                if _hand_over(image, local_build):
                     key = str(len(refs))
                     refs[key] = image
                     changes.setdefault(service, {})[name] = key

@@ -380,10 +380,13 @@ a few seconds. A failed prune or stop is logged as a warning and does not fail
 the build. Local base images are handed to the worker through private,
 temporary OCI image files in a unique 0700 directory under the building account's
 `~/.cache/boxmunge-build` (root's for autofix, deploy's for deploys; on disk, never
-`/tmp`), removed when the build ends, including on failure; no registry is opened for this transfer. Only local
-unpinned bases and this project's own platform images are exported, once per
-distinct image in a build. Registry digest bases stay registry contexts; missing
-pinned bases may be pulled by digest without moving existing local tags.
+`/tmp`), removed when the build ends, including on failure; no registry is opened for this transfer. Only the bases
+of the services being built are handed over, once per distinct image: digest-pinned
+bases (pulled by digest first if the box lacks them, which moves no existing local
+tag), this project's own platform images, and, for a build that does not pull, the
+bases the box has. Every registry fetch for a base so goes through the Docker
+daemon and its registry settings; only a tag that a pulling build names is
+resolved by the worker itself.
 This needs disk space for the exported images and their saved archives.
 `BUILDX_BUILDER` is reserved: a Compose file whose model changes when it is set
 is refused.
