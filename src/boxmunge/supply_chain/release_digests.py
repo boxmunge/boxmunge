@@ -359,7 +359,7 @@ def _keep_approved(service: str, image: str, name: ImageName, entry: Entry | Non
                  f"image, {tagged.image_id[:19]}, which the release does not run)", kept=True)
 
 
-def _dockerfile_text(service: str, build: Any, release: Path) -> tuple[str | None, str]:
+def dockerfile_text(service: str, build: Any, release: Path) -> tuple[str | None, str]:
     """(the Dockerfile's text, "") or (None, why its bases are not tracked)."""
     build = {"context": build} if isinstance(build, str) else build
     if not isinstance(build, dict):
@@ -380,7 +380,7 @@ def _dockerfile_text(service: str, build: Any, release: Path) -> tuple[str | Non
 
 def _bases(service: str, build: Any, release: Path, *, pulling: bool,
            found: _Bases) -> dict[str, tuple[str, str]]:
-    text, why = _dockerfile_text(service, build, release)
+    text, why = dockerfile_text(service, build, release)
     if text is None:
         found.unattended(service, "(all)", why)
         found.not_tracked(service, "(all)", why)
