@@ -28,7 +28,7 @@ from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.compose_hardening import apply_run_user, hardening_fragment
 from boxmunge.run_as import RunAsError, read_users
 from boxmunge.security_warn import (
-    warn_off_services, warn_published_ports, warn_writable_state,
+    warn_off_services, warn_published_ports, warn_routed_net_raw, warn_writable_state,
 )
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import overlay_bases, overlay_images, read_ledger
@@ -222,7 +222,6 @@ def _build_service_override(
         dropped = fragment.setdefault("cap_drop", [])
         if "NET_RAW" not in dropped:
             dropped.append("NET_RAW")
-        print(f"  service {svc_name}: boxmunge drops NET_RAW on the shared proxy network (all profiles).")
 
     return services
 
@@ -482,6 +481,7 @@ def prepare_compose_override(
     # Deploy-time warning for any service resolving to profile: off.
     # Repeated by design — see spec §"Deploy-time warning".
     warn_off_services(paths, manifest, component=component)
+    warn_routed_net_raw(paths, manifest, user_compose, component=component)
     # v0.9: deploy-time visibility for writable surface choices —
     # [WARNING] for read_only:false in user compose, [INFO] for
     # writable.external in manifest. Both repeated every deploy.

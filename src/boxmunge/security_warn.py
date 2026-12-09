@@ -183,3 +183,32 @@ def warn_published_ports(paths: Any, manifest: dict[str, Any], component: str) -
             detail={"event": "published_port", "port": describe(entry),
                     "widened": is_widened(entry), "reason": entry["reason"]},
         )
+
+
+def warn_routed_net_raw(paths: Any, manifest: dict[str, Any], user_compose: Any,
+                        component: str) -> None:
+    """Say, once per deploy or stage, which routed services lose Docker's
+    default NET_RAW to the overlay's shared-network floor (compose.py): those
+    whose profile and compose file do not drop it already."""
+    from boxmunge.compose_hardening import hardening_fragment
+    from boxmunge.proxy_names import proxy_namespace_services, routed_services
+    user_services = (user_compose or {}).get("services") or {} if isinstance(user_compose, dict) else {}
+    manifest_services = manifest.get("services") or {}
+    changed = []
+    for name in sorted(proxy_namespace_services(user_services, routed_services(manifest))):
+        user_svc = user_services.get(name)
+        svc = manifest_services.get(name)
+        fragment = hardening_fragment(manifest.get("security"),
+                                      svc.get("security") if isinstance(svc, dict) else None, user_svc)
+        own = user_svc.get("cap_drop") if isinstance(user_svc, dict) else None
+        dropped = {str(c).upper() for c in [*(fragment.get("cap_drop") or []), *(own or [])]}
+        if not dropped & {"ALL", "NET_RAW", "CAP_NET_RAW"}:
+            changed.append(name)
+    if not changed:
+        return
+    project = manifest["project"]
+    message = (f"{project}: NET_RAW is dropped from {', '.join(changed)}, as from every service on "
+               f"the shared proxy network (raw packets there could reach other projects).")
+    print(f"  {message}")
+    log_operation(component, message, paths, project=project,
+                  detail={"event": "routed_net_raw_dropped", "services": changed})

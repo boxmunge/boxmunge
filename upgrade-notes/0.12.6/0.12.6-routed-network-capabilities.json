@@ -3,9 +3,9 @@
  "scope": "project",
  "when": "before",
  "kind": "required",
- "title": "Remove packet-forging capabilities from routed services",
- "change": "Check routed services and sidecars using network_mode: service: to share their network namespace. Remove explicit NET_RAW, NET_ADMIN or ALL from compose cap_add and manifest security.cap_add, and remove privileged: true. Use an internal service on its own network when those privileges are needed. Every routed namespace drops NET_RAW, including under profile: off; deploy output names each affected service. Existing installed releases with forbidden opt-ins keep starting with an ERROR and an alert, but their next deploy is refused until fixed.",
- "verify": "Deploy shop and check the generated compose.boxmunge.yml: each routed service and its network-namespace sidecars drops NET_RAW. No explicit NET_RAW, NET_ADMIN, ALL or privileged opt-in remains on those services. Use unprivileged ping or HTTP health checks.",
+ "title": "Remove raw-network and privileged opt-ins from services on the proxy network",
+ "change": "Check services the proxy routes to, and services that share their network namespace through network_mode: service:. Remove NET_RAW, NET_ADMIN or ALL from their compose cap_add and manifest security.cap_add, and remove privileged: true. A service that needs those privileges must run as an internal service on its own network. These services now always drop NET_RAW, under profile: off too; the deploy output names the ones whose profile did not drop it already. A project already deployed with one of these opt-ins keeps starting, with an error in the log and an alert, but its next deploy is refused until the opt-in is removed.",
+ "verify": "Run a deploy of the project. It is not refused for a capability or privileged setting, and in the generated compose.boxmunge.yml every routed service and every service sharing its network namespace has NET_RAW in cap_drop. Health checks that used ping use HTTP or an unprivileged check instead.",
  "files": [
   "manifest.yml",
   "compose.yml"

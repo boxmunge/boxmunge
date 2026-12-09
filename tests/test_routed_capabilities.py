@@ -69,10 +69,33 @@ def test_overlay_drops_default_net_raw_for_every_routed_namespace(security, stag
         assert 'NET_RAW' in services[name]['cap_drop']
     if security.get('profile') == 'off':
         assert 'internal' not in services
-    output = capsys.readouterr().out.splitlines()
-    assert len(output) == 3
-    assert all(sum(f'service {name}:' in line for line in output) == 1
-               for name in ('web', 'side', 'nested'))
+    assert capsys.readouterr().out == ''  # a render prints nothing; the deploy says it
+
+
+@pytest.mark.parametrize('security, own, named', [
+    ({'profile': 'off', 'reason': 'custom runtime'}, None, ['nested', 'side', 'web']),
+    ({'cap_drop': []}, None, ['nested', 'side', 'web']),
+    ({}, None, []),  # the default profile drops NET_RAW already: nothing to say
+    ({'cap_drop': []}, ['ALL'], ['nested', 'side']),
+    ({'profile': 'off', 'reason': 'custom runtime'}, ['net_raw'], ['nested', 'side'])])
+def test_a_deploy_says_once_which_routed_services_lose_net_raw(paths, monkeypatch, capsys,
+                                                               security, own, named):
+    from boxmunge import security_warn
+    logged = []
+    monkeypatch.setattr(security_warn, 'log_operation',
+                        lambda component, message, paths, project=None, detail=None: logged.append(detail))
+    manifest = {'project': 'shop', 'security': security, 'services': {
+        'web': {'port': 8080, 'routes': [{'path': '/'}]}}}
+    web = {'image': 'nginx', **({'cap_drop': own} if own else {})}
+    model = {'services': {'web': web, 'side': {'network_mode': 'service:web'},
+                          'nested': {'network_mode': 'service:side'}, 'internal': {'image': 'redis'}}}
+    security_warn.warn_routed_net_raw(paths, manifest, model, component='deploy')
+    out = capsys.readouterr().out.splitlines()
+    if not named:
+        assert out == [] and logged == []
+        return
+    assert len(out) == 1 and ', '.join(named) in out[0] and 'internal' not in out[0]
+    assert logged == [{'event': 'routed_net_raw_dropped', 'services': named}]
 
 
 @pytest.mark.parametrize('change', [{'cap_add': ['NET_RAW']}, {'cap_add': ['NET_ADMIN']},
