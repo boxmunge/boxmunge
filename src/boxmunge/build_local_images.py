@@ -8,6 +8,7 @@ fresh content-addressed file. No registry or listening port is needed.
 import hashlib
 import json
 import os
+import re
 import tarfile
 import tempfile
 from contextlib import contextmanager
@@ -23,6 +24,12 @@ from boxmunge.fs_nofollow import open_regular_nofollow
 _CONFIG = 'application/vnd.oci.image.config.v1+json'
 _LAYER = 'application/vnd.oci.image.layer.v1.tar'
 _MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
+_MANIFESTS = {_MANIFEST, 'application/vnd.docker.distribution.manifest.v2+json'}
+_INDEXES = {'application/vnd.oci.image.index.v1+json',
+            'application/vnd.docker.distribution.manifest.list.v2+json'}
+_HEX = re.compile(r'[0-9a-f]{64}')
+_JSON_LIMIT = 4 * 1024 * 1024
+_REFERENCE_TYPE = 'vnd.docker.reference.type'
 
 
 def _json(path, value):
@@ -34,6 +41,61 @@ def _member(archive, name):
     if not member.isfile():
         raise DockerError('Docker image export contains a non-regular required member. Inspect the base image and retry.')
     return archive.extractfile(member)
+
+
+def _copy(archive, name, blobs, expected=None):
+    """Copy one archive member to blobs/sha256/<its own digest>; (digest, size)."""
+    digest, size = hashlib.sha256(), 0
+    staging = blobs / 'copy'
+    with _member(archive, name) as source, os.fdopen(open_regular_nofollow(
+            staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL), 'wb') as target:
+        while chunk := source.read(1024 * 1024):
+            target.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+    found = f'sha256:{digest.hexdigest()}'
+    if expected is not None and found != expected:
+        staging.unlink()
+        raise DockerError(f'Docker image export member {name} does not match its digest. Inspect the base image and retry.')
+    os.rename(staging, blobs / digest.hexdigest())
+    return found, size
+
+
+def _blob_name(digest):
+    hexdigest = digest.removeprefix('sha256:') if isinstance(digest, str) else ''
+    if not digest.startswith('sha256:') or not _HEX.fullmatch(hexdigest):
+        raise DockerError(f'Docker image export names an invalid digest {digest!r}. Inspect the base image and retry.')
+    return f'blobs/sha256/{hexdigest}'
+
+
+def _json_blob(archive, digest, blobs):
+    _, size = _copy(archive, _blob_name(digest), blobs, digest)
+    if size > _JSON_LIMIT:
+        raise DockerError('Docker image export has an oversized index or manifest. Inspect the base image and retry.')
+    return json.loads((blobs / digest.removeprefix('sha256:')).read_bytes()), size
+
+
+def _manifests_for(archive, blobs, digest, config, depth=0):
+    """Descriptors of manifests reachable from `digest` whose config is `config`.
+
+    The containerd image store names an image by its index (or manifest), not
+    its config. Walking from that ID, with every blob checked against its
+    digest, binds the export to exactly the inspected image. Index entries the
+    export does not carry (other platforms) are skipped."""
+    if depth > 4:
+        raise DockerError('Docker image export nests indexes too deeply. Inspect the base image and retry.')
+    doc, size = _json_blob(archive, digest, blobs)
+    media = doc.get('mediaType')
+    if media in _MANIFESTS or (media is None and 'config' in doc):
+        if doc['config']['digest'] != config:
+            return []
+        return [{'mediaType': media or _MANIFEST, 'digest': digest, 'size': size, 'doc': doc}]
+    if media in _INDEXES or (media is None and 'manifests' in doc):
+        names = set(archive.getnames())
+        return [found for child in doc['manifests'] if _blob_name(child['digest']) in names
+                and (child.get('annotations') or {}).get(_REFERENCE_TYPE) != 'attestation-manifest'
+                for found in _manifests_for(archive, blobs, child['digest'], config, depth + 1)]
+    return []
 
 
 def export(ref: str, root: Path) -> str:
@@ -55,29 +117,30 @@ def export(ref: str, root: Path) -> str:
             if len(raw) > 1024 * 1024 or len(entries) != 1:
                 raise DockerError('Docker image export has an unexpected manifest. Inspect the base image and retry.')
             entry = entries[0]
-            descriptors = []
-            for name, media in [(entry['Config'], _CONFIG), *[(name, _LAYER) for name in entry['Layers']]]:
-                digest, size = hashlib.sha256(), 0
-                staging = blobs / 'copy'
-                with _member(archive, name) as source, os.fdopen(open_regular_nofollow(
-                        staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL), 'wb') as target:
-                    while chunk := source.read(1024 * 1024):
-                        target.write(chunk)
-                        digest.update(chunk)
-                        size += len(chunk)
-                if media == _CONFIG and f'sha256:{digest.hexdigest()}' != image.image_id:
+            config, config_size = _copy(archive, entry['Config'], blobs)
+            if config == image.image_id:
+                # Classic image store: the image ID is its config digest.
+                layers = [_copy(archive, name, blobs) for name in entry['Layers']]
+                manifest = {'schemaVersion': 2, 'mediaType': _MANIFEST,
+                            'config': {'mediaType': _CONFIG, 'digest': config, 'size': config_size},
+                            'layers': [{'mediaType': _LAYER, 'digest': d, 'size': n} for d, n in layers]}
+                body = json.dumps(manifest, separators=(',', ':')).encode()
+                descriptor = {'mediaType': _MANIFEST, 'digest': 'sha256:' + hashlib.sha256(body).hexdigest(),
+                              'size': len(body)}
+                atomic_write_bytes(blobs / descriptor['digest'].removeprefix('sha256:'), body, mode=0o600)
+            else:
+                if _blob_name(image.image_id) not in archive.getnames():
                     raise DockerError(f'Exported config differs from local base {ref}. Retry after inspecting the image.')
-                os.rename(staging, blobs / digest.hexdigest())
-                descriptors.append({'mediaType': media, 'digest': 'sha256:' + digest.hexdigest(), 'size': size})
-        manifest = {'schemaVersion': 2, 'mediaType': _MANIFEST,
-                    'config': descriptors[0], 'layers': descriptors[1:]}
-        body = json.dumps(manifest, separators=(',', ':')).encode()
-        digest = hashlib.sha256(body).hexdigest()
-        atomic_write_bytes(blobs / digest, body, mode=0o600)
+                found = {m['digest']: m for m in _manifests_for(archive, blobs, image.image_id, config)}
+                if len(found) != 1:
+                    raise DockerError(f'Exported config differs from local base {ref}. Retry after inspecting the image.')
+                (match,) = found.values()
+                for layer in match['doc']['layers']:
+                    _copy(archive, _blob_name(layer['digest']), blobs, layer['digest'])
+                descriptor = {key: match[key] for key in ('mediaType', 'digest', 'size')}
         _json(root / 'oci-layout', {'imageLayoutVersion': '1.0.0'})
-        _json(root / 'index.json', {'schemaVersion': 2, 'manifests': [
-            {'mediaType': _MANIFEST, 'digest': 'sha256:' + digest, 'size': len(body)}]})
-        return f'oci-layout://{root}@sha256:{digest}'
+        _json(root / 'index.json', {'schemaVersion': 2, 'manifests': [descriptor]})
+        return f"oci-layout://{root}@{descriptor['digest']}"
     except (OSError, KeyError, ValueError, TypeError, tarfile.TarError) as exc:
         raise DockerError(f"Cannot export local base {ref}: {exc}. Check free temporary disk space and docker image inspect, then retry.") from exc
     finally:

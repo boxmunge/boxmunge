@@ -193,3 +193,60 @@ def test_a_failed_stop_is_reported_without_failing_the_build(monkeypatch, capsys
         pass
     out = capsys.readouterr().out
     assert 'still running' in out and 'docker buildx stop boxmunge-shop' in out
+
+
+def _blob(data: bytes) -> tuple[str, bytes]:
+    return 'sha256:' + hashlib.sha256(data).hexdigest(), data
+
+
+def _store_archive(monkeypatch, *, tamper=None, other_config=False):
+    """A containerd-store export: the image ID names an index, not the config."""
+    config = _blob(b'{"rootfs":{"type":"layers","diff_ids":[]}}')
+    layer = _blob(b'layer-bytes')
+    attest_config = _blob(b'{"attestation":true}')
+    manifest = _blob(json.dumps({'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+        'config': {'digest': config[0]}, 'layers': [{'mediaType': 'application/vnd.oci.image.layer.v1.tar+gzip',
+                                                   'digest': layer[0], 'size': len(layer[1])}]}).encode())
+    attest = _blob(json.dumps({'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+                               'config': {'digest': attest_config[0]}, 'layers': []}).encode())
+    absent = 'sha256:' + 'e' * 64  # another platform, not exported
+    index = _blob(json.dumps({'mediaType': 'application/vnd.oci.image.index.v1+json', 'manifests': [
+        {'mediaType': 'application/vnd.oci.image.manifest.v1+json', 'digest': d,
+         **({'annotations': {'vnd.docker.reference.type': 'attestation-manifest'}} if d == attest[0] else {})}
+        for d in (manifest[0], attest[0], absent)]}).encode())
+    monkeypatch.setattr(local, 'local_image', lambda _: SimpleNamespace(image_id=index[0]))
+    exported_config = attest_config if other_config else config
+    members = {f'blobs/sha256/{d.split(":")[1]}': data for d, data in (config, layer, attest_config, manifest, attest, index)}
+    if tamper:
+        members[f'blobs/sha256/{tamper(locals()).split(":")[1]}'] = b'tampered'
+    members['manifest.json'] = json.dumps([{'Config': f'blobs/sha256/{exported_config[0].split(":")[1]}',
+                                            'Layers': [f'blobs/sha256/{layer[0].split(":")[1]}']}]).encode()
+    def run(cmd, **kwargs):
+        with tarfile.open(Path(cmd[cmd.index('--output') + 1]), 'w') as tar:
+            for name, data in members.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                tar.addfile(member, io.BytesIO(data))
+        return done()
+    monkeypatch.setattr(local, 'run', run)
+    return manifest[0]
+
+
+def test_containerd_store_export_follows_the_image_id_to_its_manifest(monkeypatch, tmp_path):
+    manifest = _store_archive(monkeypatch)
+    root = tmp_path / 'image'
+    assert local.export('local/base', root) == f'oci-layout://{root}@{manifest}'
+    (entry,) = json.loads((root / 'index.json').read_bytes())['manifests']
+    assert entry['digest'] == manifest
+    for path in (root / 'blobs/sha256').iterdir():
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == path.name
+
+
+@pytest.mark.parametrize('case', ['manifest', 'layer', 'index', 'other_config'])
+def test_containerd_store_export_refuses_anything_off_the_image_chain(monkeypatch, tmp_path, case):
+    if case == 'other_config':
+        _store_archive(monkeypatch, other_config=True)
+    else:
+        _store_archive(monkeypatch, tamper=lambda v: v[case][0])
+    with pytest.raises(DockerError):
+        local.export('local/base', tmp_path / 'image')
