@@ -3,7 +3,7 @@
 # Installs boxmunge on a Debian 13 VPS.
 #
 # Fresh install (runs full system bootstrap first):
-#   sudo bash install.sh --hostname HOST --email EMAIL --ssh-key KEY [--ssh-port PORT]
+#   sudo bash install.sh --hostname HOST --ssh-key KEY [--ssh-port PORT]
 #
 # Upgrade (SSH in as deploy user, elevate with sudo):
 #   sudo bash install.sh
@@ -166,7 +166,7 @@ install_trivy
 if [[ ! -f "${BOXMUNGE_ROOT}/config/boxmunge.yml" ]]; then
     if [[ $# -eq 0 ]]; then
         echo "ERROR: Fresh install detected — system bootstrap arguments required." >&2
-        echo "Usage: sudo bash install.sh --hostname HOST --email EMAIL --ssh-key KEY [--ssh-port PORT]" >&2
+        echo "Usage: sudo bash install.sh --hostname HOST --ssh-key KEY [--ssh-port PORT]" >&2
         exit 1
     fi
     bash "${SCRIPT_DIR}/bootstrap/init-host.sh" "$@"
@@ -366,6 +366,7 @@ refresh_caddy_issuer() {
     esac
 }
 refresh_caddy_issuer
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-acme-contact.sh" || note_incomplete "Caddy's email setting (see the ERROR above)"
 
 # Caddy's trusted proxies and CrowdSec's allowlist follow boxmunge.yml's `cdn`
 # block (a CDN's ranges and visitor header; none unless set) and carry the

@@ -26,7 +26,7 @@ def dind_paths(tmp_path: Path) -> BoxPaths:
                 "caddy/sites", "system", "upgrade-state"):
         (root / sub).mkdir(parents=True)
     (root / "config" / "boxmunge.yml").write_text(
-        "hostname: dind.localhost\nadmin_email: ops@example.com\n")
+        "hostname: dind.localhost\n")
     return BoxPaths(root=root)
 
 

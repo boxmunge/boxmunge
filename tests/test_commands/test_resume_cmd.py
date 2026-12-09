@@ -28,7 +28,7 @@ def _setup_paused(tmp_path: Path, *, with_image_service: bool = True,
     for d in ["config", "projects/myapp", "state/deploy",
               "state/health", "caddy/sites", "logs"]:
         (paths.root / d).mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     services: dict = {"web": {"port": 8080, "routes": [{"path": "/"}]}}
     (paths.project_dir("myapp") / "manifest.yml").write_text(yaml.dump({
         "schema_version": 1, "id": "01TEST", "project": "myapp",
@@ -264,7 +264,7 @@ class TestSkipSecurityChecks:
         from boxmunge.commands.resume_cmd import run_resume
         paths, name = _setup_paused(tmp_path)
         paths.config_file.write_text(
-            "hostname: t\nadmin_email: a@b\n"
+            "hostname: t\n"
             "pushover:\n  user_key: u\n  app_token: a\n"
         )
         mock_smoke.return_value = (False, "smoke went wrong")
@@ -372,7 +372,7 @@ class TestCvePolicyValidatorWiring:
         for d in ["config", "projects/myapp", "state/deploy",
                   "state/health", "caddy/sites", "logs"]:
             (paths.root / d).mkdir(parents=True, exist_ok=True)
-        paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+        paths.config_file.write_text("hostname: t\n")
         (paths.project_dir("myapp") / "manifest.yml").write_text(yaml.dump({
             "schema_version": 2, "id": "01TEST", "project": "myapp",
             "source": "bundle", "hosts": ["myapp.test"],

@@ -29,7 +29,7 @@ def _setup(tmp_path: Path) -> BoxPaths:
     for d in ["config", f"projects/{NAME}", "state/deploy", "state/health",
               "caddy/sites", "logs"]:
         (paths.root / d).mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     (paths.project_dir(NAME) / "manifest.yml").write_text(yaml.dump({
         "schema_version": 1, "id": "01TEST", "project": NAME,
         "source": "bundle", "hosts": [f"{NAME}.test"],

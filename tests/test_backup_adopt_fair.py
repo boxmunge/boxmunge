@@ -25,7 +25,7 @@ BASE = datetime(2026, 1, 1)
 
 @pytest.fixture
 def box(paths, monkeypatch):
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@example.com\n")
+    paths.config_file.write_text("hostname: box.example.com\n")
     ensure(paths)
     monkeypatch.setattr(backup_adopt, "running_as_root", lambda: True)
     monkeypatch.setattr(backup_sign_entry, "running_as_root", lambda: True)

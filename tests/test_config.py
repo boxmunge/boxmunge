@@ -18,7 +18,6 @@ class TestLoadConfig:
         _write_config(tmp_root, """
 hostname: box01.example.com
 ssh_port: 922
-admin_email: admin@example.com
 pushover:
   user_key: "utest"
   app_token: "atest"
@@ -47,15 +46,29 @@ logging:
 
     def test_mixed_type_keys_in_a_boolean_block_raise_config_error(self, tmp_root: Path) -> None:
         from boxmunge.paths import BoxPaths
-        _write_config(tmp_root, "hostname: h\nadmin_email: a@b.c\nswap: {1: a, x: b, managed: true}\n")
+        _write_config(tmp_root, "hostname: h\nswap: {1: a, x: b, managed: true}\n")
         with pytest.raises(ConfigError, match="Unknown key"):
             load_config(BoxPaths(root=tmp_root))
 
     def test_deeply_nested_yaml_raises_config_error(self, tmp_root: Path) -> None:
         from boxmunge.paths import BoxPaths
-        _write_config(tmp_root, "hostname: h\nadmin_email: a@b.c\nx: " + "[" * 100000 + "\n")
+        _write_config(tmp_root, "hostname: h\nx: " + "[" * 100000 + "\n")
         with pytest.raises(ConfigError, match="too deeply"):
             load_config(BoxPaths(root=tmp_root))
+
+    def test_loads_without_an_email(self, tmp_root: Path) -> None:
+        """No email address is required any more (fresh installs write none)."""
+        _write_config(tmp_root, "hostname: box01.example.com\n")
+        from boxmunge.paths import BoxPaths
+        assert load_config(BoxPaths(root=tmp_root), strict=True)["hostname"] == "box01.example.com"
+
+    @pytest.mark.parametrize("value", ["admin@example.com", "", "[not, text]"])
+    def test_an_installed_admin_email_still_loads(self, tmp_root: Path, value: str) -> None:
+        """Boxes installed before keep an admin_email key; nothing reads it, and
+        whatever it holds is neither required nor checked."""
+        _write_config(tmp_root, f"hostname: box01.example.com\nadmin_email: {value}\n")
+        from boxmunge.paths import BoxPaths
+        assert load_config(BoxPaths(root=tmp_root), strict=True)["hostname"] == "box01.example.com"
 
     def test_missing_required_field_raises(self, tmp_root: Path) -> None:
         _write_config(tmp_root, "ssh_port: 922\n")
@@ -87,7 +100,6 @@ logging:
     def test_defaults_applied(self, tmp_root: Path) -> None:
         _write_config(tmp_root, """
 hostname: box01.example.com
-admin_email: admin@example.com
 """)
         from boxmunge.paths import BoxPaths
         cfg = load_config(BoxPaths(root=tmp_root))
@@ -102,7 +114,7 @@ class TestContainerUpdatesDefaults:
         from boxmunge.config import load_config
         paths = BoxPaths(root=tmp_path / "bm")
         paths.config.mkdir(parents=True)
-        paths.config_file.write_text("hostname: t\nadmin_email: t@t\n")
+        paths.config_file.write_text("hostname: t\n")
         cfg = load_config(paths)
         assert cfg["container_updates"]["enabled"] is True
         assert cfg["container_updates"]["strategy"] == "leave_broken"
@@ -113,7 +125,7 @@ class TestContainerUpdatesDefaults:
         paths = BoxPaths(root=tmp_path / "bm")
         paths.config.mkdir(parents=True)
         paths.config_file.write_text(
-            "hostname: t\nadmin_email: t@t\n"
+            "hostname: t\n"
             "container_updates:\n"
             "  strategy: rollback_to_previous\n"
         )

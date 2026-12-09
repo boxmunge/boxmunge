@@ -12,7 +12,7 @@ from boxmunge.report_failure import report_failure
 from boxmunge.upgrade_discovery import discover_update
 from boxmunge.version import write_installed_version
 
-BASE = "hostname: t\nadmin_email: a@b\n"
+BASE = "hostname: t\n"
 OFF = BASE + "version_check:\n  enabled: false\n"
 
 

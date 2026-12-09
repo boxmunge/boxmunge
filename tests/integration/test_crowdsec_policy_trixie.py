@@ -54,7 +54,6 @@ labels:
   type: boxmunge-caddy
 """
 _CONFIG = f"""hostname: bmtest.example.com
-admin_email: ops@example.com
 crowdsec:
   allowlist: ["{OPERATOR}"]
 """

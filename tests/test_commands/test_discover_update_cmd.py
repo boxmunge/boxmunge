@@ -20,7 +20,7 @@ def _run(args, tmp_root, config=None):
     return exc.value.code, m
 
 
-BASE = "hostname: t\nadmin_email: a@b\n"
+BASE = "hostname: t\n"
 
 
 class TestCmdDiscoverUpdate:

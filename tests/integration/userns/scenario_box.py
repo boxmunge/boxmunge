@@ -53,7 +53,7 @@ def make_box(root: Path) -> BoxPaths:
     for sub in ("config/rclone", "projects", "state/deploy", "state/health", "logs",
                 "caddy/sites", "caddy/maintenance", "system", "inbox", "upgrade-state"):
         (root / sub).mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: dind.localhost\nadmin_email: ops@example.com\n"
+    paths.config_file.write_text("hostname: dind.localhost\n"
                                  f"backup_remote: \"{REMOTE}\"\n")
     (paths.rclone_config_dir / "rclone.conf").write_text("[local]\ntype = local\n")
     sh("age-keygen", "-o", str(paths.backup_key))

@@ -22,7 +22,7 @@ from boxmunge.commands.validate import run_validate
 from boxmunge.paths import BoxPaths
 from boxmunge.tui.data import load_all_project_status
 
-CONFIG = "hostname: box.example.com\nadmin_email: ops@example.com\n"
+CONFIG = "hostname: box.example.com\n"
 
 
 def _manifest(name: str) -> dict:

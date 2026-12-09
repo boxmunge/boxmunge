@@ -31,7 +31,7 @@ def paths(tmp_path: Path, fake_containers) -> BoxPaths:
     for d in ["config", f"projects/{NAME}", "state/deploy", "state/health",
               "caddy/sites", "logs"]:
         (p.root / d).mkdir(parents=True, exist_ok=True)
-    p.config_file.write_text("hostname: t\nadmin_email: a@b\n"
+    p.config_file.write_text("hostname: t\n"
                              "pushover:\n  user_key: u\n  app_token: a\n")
     (p.project_dir(NAME) / "manifest.yml").write_text(yaml.dump({
         "schema_version": 1, "id": "01TEST", "project": NAME,

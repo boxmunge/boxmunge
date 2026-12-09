@@ -6,7 +6,6 @@
 # Usage:
 #   sudo bash init-host.sh \
 #     --hostname box01.example.com \
-#     --email admin@example.com \
 #     --ssh-key "ssh-ed25519 AAAA..."
 #
 # Optional flags:
@@ -23,8 +22,8 @@ DEPLOY_USER="deploy"
 REBOOT_WINDOW="${REBOOT_WINDOW:-04:00}"
 
 HOSTNAME_ARG=""
-ADMIN_EMAIL=""
 SSH_KEY=""
+EMAIL_WARNED=false
 
 INSTALL_AIDE=true
 INSTALL_CROWDSEC=true
@@ -39,7 +38,13 @@ MANAGE_SWAP=true
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --hostname)  HOSTNAME_ARG="$2"; shift 2 ;;
-        --email)     ADMIN_EMAIL="$2";  shift 2 ;;
+        # Deprecated: older CLIs and one-liners still pass it; the value is ignored.
+        --email)
+            if [[ "${EMAIL_WARNED}" == false ]]; then
+                echo "WARNING: --email is deprecated and its value was ignored: boxmunge no longer needs an email address." >&2
+                EMAIL_WARNED=true
+            fi
+            shift 2 ;;
         --ssh-key)   SSH_KEY="$2";      shift 2 ;;
         --ssh-port)  SSH_PORT="$2";     shift 2 ;;
         --no-aide)        INSTALL_AIDE=false;        shift ;;
@@ -50,7 +55,7 @@ while [[ $# -gt 0 ]]; do
         --self-signed-tls)    SELF_SIGNED_TLS=true;           shift ;;
         *)
             echo "Unknown argument: $1" >&2
-            echo "Usage: sudo bash init-host.sh --hostname HOST --email EMAIL --ssh-key KEY [--ssh-port PORT]" >&2
+            echo "Usage: sudo bash init-host.sh --hostname HOST --ssh-key KEY [--ssh-port PORT]" >&2
             exit 1
             ;;
     esac
@@ -90,11 +95,6 @@ fi
 
 if [[ -z "${HOSTNAME_ARG}" ]]; then
     echo "ERROR: --hostname is required." >&2
-    exit 1
-fi
-
-if [[ -z "${ADMIN_EMAIL}" ]]; then
-    echo "ERROR: --email is required." >&2
     exit 1
 fi
 
@@ -407,7 +407,6 @@ cat > "${BOXMUNGE_ROOT}/config/boxmunge.yml" <<EOF
 
 hostname: ${HOSTNAME_ARG}
 ssh_port: ${SSH_PORT}
-admin_email: ${ADMIN_EMAIL}
 
 pushover:
   user_key: ""
@@ -487,7 +486,6 @@ banner "Step 13/14: Deploying Caddy reverse proxy"
 if [ "$SELF_SIGNED_TLS" = "true" ]; then
 cat > "${BOXMUNGE_ROOT}/caddy/Caddyfile" <<EOF
 {
-    email ${ADMIN_EMAIL}
     local_certs
 }
 
@@ -496,7 +494,6 @@ EOF
 else
 cat > "${BOXMUNGE_ROOT}/caddy/Caddyfile" <<EOF
 {
-    email ${ADMIN_EMAIL}
     cert_issuer acme
 }
 

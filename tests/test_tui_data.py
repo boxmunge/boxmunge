@@ -75,7 +75,7 @@ class TestLoadHostInfo:
     def test_loads_hostname_from_config(self, paths: BoxPaths) -> None:
         config_file = paths.config_file
         config_file.parent.mkdir(parents=True, exist_ok=True)
-        config_file.write_text("hostname: testbox\nadmin_email: a@b.com\n")
+        config_file.write_text("hostname: testbox\n")
         info = load_host_info(paths)
         assert info.hostname == "testbox"
         assert info.disk_free_gb > 0

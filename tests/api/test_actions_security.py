@@ -38,7 +38,7 @@ def test_summary_over_the_fixture(fixture_paths) -> None:
 
 def _config(paths) -> None:
     """The box config every real box has (the summary counts Caddy's tier with it)."""
-    paths.config_file.write_text("hostname: box.example.test\nadmin_email: ops@example.test\n")
+    paths.config_file.write_text("hostname: box.example.test\n")
 
 
 def test_summary_on_an_empty_box_keeps_its_shape(paths) -> None:

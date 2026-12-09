@@ -16,7 +16,7 @@ CDN = {"trusted_proxies": ["198.51.100.0/24", "2001:db8::/32"], "client_ip_heade
 
 def _config(paths, **extra) -> None:
     paths.config_file.write_text(yaml.safe_dump(
-        {"hostname": "box.example.com", "admin_email": "ops@example.com", **extra}))
+        {"hostname": "box.example.com", **extra}))
 
 
 @pytest.fixture

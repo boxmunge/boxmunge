@@ -64,7 +64,7 @@ def _manifest(name: str) -> dict:
 @pytest.fixture
 def broken_box(paths: BoxPaths) -> BoxPaths:
     paths.config_file.parent.mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@b.c\n")
+    paths.config_file.write_text("hostname: box.example.com\n")
     _project(paths, "aaa", _manifest("aaa"))
     _project(paths, LEGACY, _manifest(LEGACY))                  # #122
     _project(paths, "tornq", _manifest("tornq"))

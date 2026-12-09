@@ -8,7 +8,7 @@ import pytest
 
 from boxmunge.health_checks.alerts import check_alerts
 
-BASE = "hostname: box.example.com\nadmin_email: ops@example.com\n"
+BASE = "hostname: box.example.com\n"
 
 
 @pytest.mark.parametrize("pushover", [

@@ -163,7 +163,7 @@ def test_a_source_that_trickles_is_cut_off_at_the_deadline(tmp_path, monkeypatch
 
 # ---------- configuration ----------
 
-_BASE = {"hostname": "box.example.com", "admin_email": "ops@example.com"}
+_BASE = {"hostname": "box.example.com"}
 
 
 def _config(paths: BoxPaths, **extra) -> None:

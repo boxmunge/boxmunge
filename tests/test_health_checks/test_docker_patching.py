@@ -26,7 +26,7 @@ def box(paths: BoxPaths, monkeypatch) -> BoxPaths:
 
 
 def _config(paths: BoxPaths, **block) -> None:
-    config = {"hostname": "box", "admin_email": "ops@example.com"}
+    config = {"hostname": "box"}
     if block:
         config["host_patching"] = block
     paths.config_file.write_text(yaml.safe_dump(config))

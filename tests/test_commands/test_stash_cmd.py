@@ -69,7 +69,7 @@ def _box(tmp_path, monkeypatch):
     paths = BoxPaths(root=tmp_path / "bm")
     for d in ["config", "projects", "state/deploy", "stashes", "logs"]:
         (paths.root / d).mkdir(parents=True)
-    paths.config_file.write_text("hostname: test\nadmin_email: t@t\n")
+    paths.config_file.write_text("hostname: test\n")
     write_installed_version(paths, "0.2.0", "abc1234")
     monkeypatch.setattr("boxmunge.commands.stash_cmd.BoxPaths", lambda: paths)
     return paths

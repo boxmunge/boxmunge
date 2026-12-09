@@ -126,7 +126,7 @@ def test_corrupt_state_is_reported_and_replaced(paths):
 def test_auto_update_run_checks_os_updates_before_discovery(paths, monkeypatch):
     """`health` is not scheduled; the auto-update timer is the alerting path."""
     from boxmunge.commands.auto_update_cmd import run_auto_update
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     monkeypatch.setattr("boxmunge.os_updates.inspect_os_updates", lambda: _broken(STALE))
     notify = _Notify()
     with patch("boxmunge.os_update_alert.notify", notify), \

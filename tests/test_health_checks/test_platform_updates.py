@@ -26,7 +26,7 @@ def _blocked(version="0.11.2", cls="security", reason=None):
 @pytest.fixture
 def box(paths):
     write_installed_version(paths, "0.10.3", "abc1234")
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     return paths
 
 

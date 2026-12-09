@@ -27,7 +27,7 @@ backup:
   retention: 3
 env_files: []
 """
-CONFIG = "hostname: box.example.com\nadmin_email: a@example.com\n"
+CONFIG = "hostname: box.example.com\n"
 REMOTE = "backup_remote: offsite:bucket\n"
 
 

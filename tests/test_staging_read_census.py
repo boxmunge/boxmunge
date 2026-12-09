@@ -149,7 +149,7 @@ def _recover(box, seen):
 
 def _container_update(box, seen):
     from boxmunge.commands.container_update_cmd import run_container_update
-    box.paths.config_file.write_text("hostname: box.example.com\nadmin_email: ops@example.com\n")
+    box.paths.config_file.write_text("hostname: box.example.com\n")
     with staging_docker_off():
         run_container_update(box.paths, only="myapp", dry_run=True)
     # It resolved production's model (a dry run probes, and pulls nothing).

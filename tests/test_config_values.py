@@ -18,7 +18,7 @@ import yaml
 from boxmunge.config import DEFAULTS, ConfigError, load_config
 from boxmunge.paths import BoxPaths
 
-BASE = {"hostname": "box.example.com", "admin_email": "ops@example.com"}
+BASE = {"hostname": "box.example.com"}
 
 
 def _load(paths: BoxPaths, extra: dict, *, strict: bool = True, **kwargs) -> dict:
@@ -34,7 +34,6 @@ def _kept_as_written(config: dict, extra: dict) -> None:
 
 REFUSED = [
     ("hostname", {"hostname": 123}),
-    ("admin_email", {"admin_email": ["ops@example.com"]}),
     ("ssh_port", {"ssh_port": "922"}),
     ("ssh_port", {"ssh_port": True}),
     ("ssh_port", {"ssh_port": 0}),
@@ -136,9 +135,23 @@ def test_the_defaults_pass_their_own_checks(paths: BoxPaths) -> None:
 def test_the_reference_template_loads(paths: BoxPaths) -> None:
     template = Path(__file__).parent.parent / "config" / "boxmunge.yml.template"
     paths.config_file.write_text(template.read_text()
-                                 .replace("__HOSTNAME__", "box.example.com")
-                                 .replace("__ADMIN_EMAIL__", "ops@example.com"))
+                                 .replace("__HOSTNAME__", "box.example.com"))
     assert load_config(paths)["ssh_port"] == 922
+
+
+@pytest.mark.parametrize("extra", [
+    {"admin_email": "ops@example.com"},          # every box installed earlier
+    {"admin_email": ["not", "text"]},
+    {"some_future_setting": {"nested": True}},
+], ids=["admin_email", "admin_email-odd", "unknown"])
+def test_a_key_nothing_reads_is_tolerated(paths: BoxPaths, extra) -> None:
+    """Keys the checks do not know are neither refused nor reported, so a
+    box keeps its old admin_email line without any warning."""
+    from boxmunge.config import read_config
+    paths.config_file.write_text(yaml.safe_dump({**BASE, **extra}))
+    config, problems = read_config(paths)
+    assert problems == []
+    assert load_config(paths, strict=True)["hostname"] == BASE["hostname"]
 
 
 class TestABareLoad:
@@ -155,6 +168,6 @@ class TestABareLoad:
             _load(paths, {"auto_update": {"breakfix": "yes"}}, strict=False)
         with pytest.raises(ConfigError, match="version_check"):
             _load(paths, {"version_check": "off"}, strict=False)
-        paths.config_file.write_text("admin_email: ops@example.com\n")
+        paths.config_file.write_text("ssh_port: 922\n")
         with pytest.raises(ConfigError, match="hostname"):
             load_config(paths)

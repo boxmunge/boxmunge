@@ -18,7 +18,7 @@ def _mirror(paths: BoxPaths, monkeypatch) -> None:
     paths.config.chmod(0o750)
     offsite_mirror.write_mirror(paths)
 
-BASE = "hostname: box.example.test\nadmin_email: ops@example.test\n"
+BASE = "hostname: box.example.test\n"
 REMOTE = "backup_remote: offsite:bucket/boxmunge\n"
 
 

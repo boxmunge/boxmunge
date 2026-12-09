@@ -42,7 +42,7 @@ def _paths(tmp_path: Path) -> BoxPaths:
     for d in (paths.config, paths.projects, paths.deploy_state, paths.logs, paths.caddy_sites):
         d.mkdir(parents=True, exist_ok=True)
     paths.config_file.write_text(
-        "hostname: guard.example.com\nadmin_email: ops@example.com\n"
+        "hostname: guard.example.com\n"
         "pushover:\n  user_key: u\n  app_token: t\n")
     return paths
 

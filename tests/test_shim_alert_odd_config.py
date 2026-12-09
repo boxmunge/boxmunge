@@ -26,7 +26,7 @@ SHIMS = [REPO / "scripts" / "boxmunge-upgrade.d" / "slots.sh",
          *(shim for shim in OLD_SHIMS if "notify_via() {" in shim.read_text())]
 
 CONFIG = {
-    "hostname": "box.example.com", "admin_email": "ops@example.com",
+    "hostname": "box.example.com",
     "pushover": {"user_key": "u", "app_token": "t"},
 }
 ODD = {**CONFIG, "logging": {"docker_max_file": "5"}, "reboot": {"auto_reboot": "yes"},

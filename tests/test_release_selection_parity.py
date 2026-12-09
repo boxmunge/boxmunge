@@ -110,7 +110,7 @@ def _box(tmp_path, version):
     paths = BoxPaths(root=tmp_path / "bm")
     for d in ["config", "upgrade-state", "logs"]:
         (paths.root / d).mkdir(parents=True, exist_ok=True)
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     write_installed_version(paths, version, "abc1234")
     paths.blocklist.write_text("{}")
     return paths

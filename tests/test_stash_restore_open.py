@@ -31,12 +31,12 @@ def box(tmp_path: Path) -> tuple[BoxPaths, Path]:
         (paths.root / d).mkdir(parents=True)
     write_installed_version(paths, "0.2.0", "abc1234")
     # An archive "deploy" made, carrying its own config.
-    paths.config_file.write_text("hostname: planted\nadmin_email: t@t\n")
+    paths.config_file.write_text("hostname: planted\n")
     elsewhere = tmp_path / "deploy-owned.tar.gz"
     shutil.move(create_stash(paths).path, elsewhere)
-    paths.config_file.write_text("hostname: real\nadmin_email: t@t\n")
+    paths.config_file.write_text("hostname: real\n")
     create_stash(paths)
-    paths.config_file.write_text("hostname: current\nadmin_email: t@t\n")
+    paths.config_file.write_text("hostname: current\n")
     return paths, elsewhere
 
 

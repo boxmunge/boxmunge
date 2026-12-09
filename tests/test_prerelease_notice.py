@@ -17,7 +17,7 @@ NOTIFY = "boxmunge.prerelease_notice.notify"
 
 @pytest.fixture
 def box(paths):
-    paths.config_file.write_text("hostname: t\nadmin_email: a@b\n")
+    paths.config_file.write_text("hostname: t\n")
     return paths
 
 

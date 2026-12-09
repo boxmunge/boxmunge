@@ -33,6 +33,8 @@ def dns_hostname(value: str, public: bool = True) -> str:
 
 
 def email(value: str) -> str:
+    """--email, passed on to installers of releases that still need it, which
+    write it into Caddy's config verbatim."""
     if not _EMAIL.fullmatch(value):
         raise ValueError(f"invalid email {value!r}: expected name@example.com")
     return value

@@ -336,7 +336,8 @@ def install_old_release(hostname: str, tarball: Path) -> None:
     fingerprint = vm.ssh_run("test", vm.PORTS["ssh_initial"],
                              "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub").stdout.split()[1]
     cmd = ["boxmunge", "server-setup", "test@localhost", "-p", str(vm.PORTS["ssh_initial"]),
-           "--email", "test@example.com", "--self-signed-tls", "--yes", "--hostname", hostname,
+           "--email", "test@example.com",  # 0.10.1's installer requires it
+           "--self-signed-tls", "--yes", "--hostname", hostname,
            "--boxmunge-ssh-port", "922", "--no-aide", "--no-crowdsec", "--no-auto-updates",
            "--local-bundle", str(tarball), "--host-key-fingerprint", fingerprint]
     log = WORK / "server-setup.log"

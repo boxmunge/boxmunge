@@ -16,7 +16,7 @@ KEY = "bmsig-ed25519:" + "A" * 43
 
 @pytest.fixture
 def box(paths, monkeypatch):
-    paths.config_file.write_text("hostname: box.example.com\nadmin_email: a@example.com\n")
+    paths.config_file.write_text("hostname: box.example.com\n")
     monkeypatch.setattr(cmd, "BoxPaths", lambda: paths)
     return paths
 
