@@ -142,6 +142,18 @@ def test_a_wedged_docker_call_is_cut_and_refused_loudly(tmp_path) -> None:
     assert caddyfile.read_text() == INSTALLED     # put back: nothing was validated
 
 
+def test_a_wedged_inspect_leaves_the_caddyfile_unwritten(tmp_path) -> None:
+    # The running check comes before the write: an inspect that never answers
+    # must not leave an unvalidated Caddyfile behind.
+    hang = 'case "$1" in inspect) exec sleep 30;; esac\nexit 0\n'
+    caddyfile, env = _box(tmp_path, INSTALLED, hang)
+    env["CADDY_ISSUER_DOCKER_TIMEOUT"] = "1"
+    result = _run(env)
+    assert result.returncode == 1
+    assert "did not finish within 1s" in result.stderr
+    assert caddyfile.read_text() == INSTALLED
+
+
 def test_the_wedged_verdict_survives_the_watcher_being_descheduled(tmp_path) -> None:
     # The cut is a watcher that sends TERM and then records the timeout. On a loaded
     # machine it can be descheduled between the two; the verdict must not depend on

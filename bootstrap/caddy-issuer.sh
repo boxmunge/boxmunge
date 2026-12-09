@@ -144,10 +144,16 @@ if ! [[ "${current}" =~ ${shape} ]]; then
 fi
 updated="$(printf '%s\n' "${current}" | awk -v line="${LINE}" \
     '{ print } /^[[:space:]]+email[[:space:]]/ { print line }')"
+# Asked before the write: a wedged inspect exits here and must not leave an
+# unvalidated Caddyfile behind.
+running=false
+if caddy_running; then
+    running=true
+fi
 printf '%s\n' "${updated}" > "${CADDYFILE}"
 echo "  Caddyfile: Let's Encrypt is now the only certificate issuer (cert_issuer acme)"
 
-if ! caddy_running; then
+if [[ "${running}" != true ]]; then
     echo "  Caddy is not running; it loads the new Caddyfile when it starts"
     exit 0
 fi
