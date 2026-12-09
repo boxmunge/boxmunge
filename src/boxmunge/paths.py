@@ -7,6 +7,8 @@ All paths are relative to a configurable root so tests can use a temp directory.
 import re
 from pathlib import Path
 
+INTERNAL_CANARY_PROJECT = "boxmunge-canary"
+
 PLUGIN_PROJECT_STAGE = ".boxmunge-plugin-provision"
 
 _VALID_PROJECT_NAME = re.compile(r'[a-z0-9][a-z0-9\-]{0,62}')
@@ -79,6 +81,12 @@ def validate_project_name(name: str) -> None:
             f"Choose a name without the suffix."
         )
 
+def validate_storage_project_name(name: str) -> None:
+    """Trusted filesystem and snapshot code can address the shipped canary."""
+    if name != INTERNAL_CANARY_PROJECT:
+        validate_project_name(name)
+
+
 def _checked(name: str) -> str:
     """Return *name* unchanged after validating it as a project name.
 
@@ -86,7 +94,9 @@ def _checked(name: str) -> str:
     so no caller (CLI, MCP, TUI, timers) can resolve a path outside its
     project by passing "", ".", ".." or a name containing "/".
     """
-    validate_project_name(name)
+    # The shipped canary uses these storage helpers directly. Public project
+    # admission still calls validate_project_name, which reserves its name.
+    validate_storage_project_name(name)
     return name
 
 
@@ -273,7 +283,7 @@ class BoxPaths:
 
     def project_entries(self):
         """Candidate entries, excluding the platform's private publication area."""
-        return (entry for entry in self.projects.iterdir() if entry.name != PLUGIN_PROJECT_STAGE)
+        return (entry for entry in self.projects.iterdir() if entry.name not in (PLUGIN_PROJECT_STAGE, INTERNAL_CANARY_PROJECT))
 
     def project_dir(self, name: str) -> Path:
         name = _checked(name)

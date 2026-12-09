@@ -312,3 +312,17 @@ def test_a_key_whose_secret_is_not_its_public_key_signs_nothing(box, capsysbinar
         box.backup_signing_record.read_text().replace(mine.text, other.text))
     rc, out, err = _sign(box, capsysbinary)
     assert (rc, out) == (SignerExit.KEY, b"") and "does not verify" in err
+
+
+def test_signs_the_shipped_canary_scope_without_admitting_a_project_name(box, capsysbinary):
+    from boxmunge.paths import InvalidProjectName, validate_project_name
+    project = "boxmunge-canary"
+    with pytest.raises(InvalidProjectName):
+        validate_project_name(project)
+    backups = box.project_backups(project)
+    backups.mkdir(parents=True)
+    (backups / TEMP).write_bytes(DATA)
+    final = FINAL.replace(P, project)
+    rc, out, err = _sign(box, capsysbinary, project=project, final=final)
+    assert (rc, err) == (SignerExit.OK, "")
+    assert verify(parse_sidecar(out), trusted_keys(box, [])).scope == "project:" + project

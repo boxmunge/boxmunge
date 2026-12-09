@@ -62,7 +62,7 @@ from boxmunge.fileutil import LockError, exclusive_lock, project_lock
 from boxmunge.fleet import PROJECT_INPUT_ERRORS
 from boxmunge.log import log_error
 from boxmunge.notify import notify
-from boxmunge.paths import BoxPaths
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
 from boxmunge.state import StateError
 from boxmunge.ulid import generate_ulid
 
@@ -194,6 +194,11 @@ class Invoker:
                 raise ActionError(ErrorCode.INVALID_PARAMS,
                                   f"Parameters for {name} do not match its schema.",
                                   {"violations": violations})
+            if isinstance(params.get("project"), str):
+                try:
+                    validate_project_name(params["project"])
+                except InvalidProjectName as exc:
+                    raise ActionError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
             why = param_tier_refusal(action, params, principal, self._served)
             if why is not None:
                 raise ActionError(ErrorCode.FORBIDDEN, why)

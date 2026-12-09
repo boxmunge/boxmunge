@@ -68,7 +68,7 @@ from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.fs_tree import lstat_beneath
 from boxmunge.fs_walk import descend, open_dir_path, running_as_root
 from boxmunge.log import log_file_only, log_operation, log_warning
-from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_storage_project_name
 
 PROG = "boxmunge-backup-sign"
 COMPONENT = "backup-sign"
@@ -207,7 +207,7 @@ def _sign(paths: BoxPaths, names: list[str], projects_fd: int, max_size: int,
           who: Caller) -> bytes:
     project, temp, final = names
     try:
-        validate_project_name(project)
+        validate_storage_project_name(project)
     except InvalidProjectName:
         raise Refused(SignerExit.REFUSED_INPUT, "bad-project",
                       "the project name is not a valid project name") from None

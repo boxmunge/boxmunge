@@ -26,14 +26,14 @@ def test_caddy_reaches_gate_and_plugins_only_by_network_qualified_names() -> Non
     config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN)
     upstreams = re.findall(r"(?:reverse_proxy|forward_auth) (\S+)", config)
     assert upstreams and set(upstreams) == {
-        GATE_UPSTREAM, plugin_upstream("dashboard")}
+        GATE_UPSTREAM, GATE_UPSTREAM.replace(":8000", ":8001"), plugin_upstream("dashboard")}
     assert GATE_UPSTREAM == "boxmunge-gate.boxmunge-gate-ingress:8000"
     assert plugin_upstream("dashboard") == (
         "boxmunge-plugin-dashboard.boxmunge-plugin-dashboard-ingress:8000")
 
 
 @pytest.mark.parametrize("name", ["boxmunge", "boxmunge-gate", "boxmunge-ui",
-                                  "boxmunge-plugin", "boxmunge-plugin-x"])
+                                  "boxmunge-plugin", "boxmunge-plugin-x", "boxmunge-canary"])
 def test_the_boxmunge_name_space_is_reserved_for_projects(name: str) -> None:
     with pytest.raises(InvalidProjectName, match="reserved for boxmunge"):
         validate_project_name(name)
@@ -97,3 +97,21 @@ def test_routed_services_cannot_hold_spoofing_capabilities(cap: str) -> None:
 def test_internal_services_keep_network_capabilities() -> None:
     db = {"cap_add": ["NET_ADMIN"]}
     assert merged_problems(_model(web=_routed("CHOWN"), db=db), _shop()) == []
+
+
+def test_internal_canary_storage_is_addressable_without_project_admission(paths):
+    assert paths.project_backups("boxmunge-canary") == paths.projects / "boxmunge-canary" / "backups"
+    with pytest.raises(InvalidProjectName):
+        validate_project_name("boxmunge-canary")
+    (paths.projects / "boxmunge-canary").mkdir()
+    (paths.projects / "myapp").mkdir()
+    assert [entry.name for entry in paths.project_entries()] == ["myapp"]
+
+
+def test_plugin_calls_cannot_admit_the_internal_canary(paths):
+    from boxmunge.api.principal import Principal, Tier
+    from boxmunge.api.result import ActionError, ErrorCode
+    from tests.api.fakes import make_invoker
+    with pytest.raises(ActionError) as exc:
+        make_invoker(paths).invoke("project.get", {"project": "boxmunge-canary"}, Principal.plugin("dashboard", Tier.OBSERVE))
+    assert exc.value.code is ErrorCode.INVALID_PARAMS
