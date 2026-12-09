@@ -143,7 +143,7 @@ finally:
     while read -r name state rest; do
         [[ "$name" == boxmunge-apid* || "$name" == boxmunge-gate.service || "$name" == boxmunge-app-admin.service ]] || continue
         case "$state" in
-            enabled|enabled-runtime|linked|linked-runtime) units+="$name $state" ;;
+            enabled|enabled-runtime|linked|linked-runtime) units+=$'\n'"$name $state" ;;
         esac
     done <<< "$unit_files"
     if [[ -n "$reason" || "$units" == *boxmunge-* ]]; then

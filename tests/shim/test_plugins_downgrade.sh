@@ -87,4 +87,23 @@ PATH="$BOXMUNGE_ROOT/unit-bin:$FAILVISUDO:$PATH" run_shim force-target 0.12.5
 expect 1 'failed visudo' 'empty UI match is safe with real unit-file exit semantics'
 drop_root
 
+# Keep active and enabled unit inventory records separated, including when
+# list-units output has had its final newline stripped by substitution.
+capture_plugin_units() {
+    systemctl() {
+        case "$1" in
+            list-units) printf 'boxmunge-apid-worker.service loaded active running\n' ;;
+            list-unit-files) printf 'boxmunge-gate.service enabled\nboxmunge-apid-gate.socket enabled\n' ;;
+        esac
+    }
+    die() { printf '%s\n' "$units"; return 1; }
+    plugins_guard_target 0.12.5
+}
+new_root a
+RC=0
+OUT="$(with_shim_functions capture_plugin_units)" || RC=$?
+[[ "$RC" -eq 1 && "$OUT" == $'boxmunge-apid-worker.service loaded active running\nboxmunge-gate.service enabled\nboxmunge-apid-gate.socket enabled' ]] \
+    && pass 'active and enabled UI unit records are joined with newlines' || fail "UI unit records were concatenated: $OUT"
+drop_root
+
 finish
