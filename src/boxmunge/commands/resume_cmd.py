@@ -167,7 +167,7 @@ def run_resume(
 
 
 def resume_locked(
-    project_name: str, paths: BoxPaths, skip_security_checks: bool,
+    project_name: str, paths: BoxPaths, skip_security_checks: bool, *, expected_images=None,
 ) -> tuple[int, str | None]:
     """Bring the project back online. Caller holds the project lock.
 
@@ -229,6 +229,14 @@ def resume_locked(
         log_warning("resume", f"Recreating containers made before the mount rules: {stale}",
                     paths, project=project_name)
 
+    if expected_images is not None:
+        from boxmunge.resume_plan import images
+        try:
+            if images(project_name, paths) != expected_images:
+                raise ValueError("Approved resume images changed. Nothing was started; request a new action.")
+        except (ValueError, DockerError, StateError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1, None
     # Pull the approved digests (unless overridden), never a tag.
     if not _pull_approved(project_name, paths, skip_security_checks):
         return 1, None

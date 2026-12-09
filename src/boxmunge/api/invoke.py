@@ -116,7 +116,15 @@ class Invoker:
                     except ActionError as exc:
                         self._refusal(principal, name, exc)
                         raise
-                    return self._publish(action, params, redact(action.params, params), principal, authorized)
+                    try:
+                        with project_lock(params["project"], self._paths):
+                            from boxmunge.api.plans import revalidate
+                            revalidate(action.name, params, self._paths, authorized.execution, resolver=action.resolve)
+                            return self._publish(action, params, redact(action.params, params), principal, authorized)
+                    except LockError as exc:
+                        error = ActionError(ErrorCode.BUSY, "This project is busy. Nothing was queued. Retry the identical approval while it is still valid.")
+                        self._refusal(principal, name, error)
+                        raise error from exc
         safe_params = redact(action.params, params)
         if action.job and not action.supervisor_only:
             return self._publish(action, params, safe_params, principal)

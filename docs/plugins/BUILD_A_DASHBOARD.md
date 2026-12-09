@@ -44,6 +44,10 @@ it when a supervising process closes its input.
 | `dev_server.py` | Bounded socket requests, same-origin checks and SSE forwarding |
 | `server.py` | Installed container listener, behind Caddy and the gate |
 
+Installed dashboards also offer platform buttons from the action catalog. Their
+risk comes from the registry. The fixture deliberately runs only synthetic app
+actions; it cannot deploy, pause or scan a real project.
+
 The three themes and their light/dark modes are placeholders. Replace tokens
 and component rules in the stylesheet when a design system is ready. Do not
 load plugin assets on the gate's origin.
@@ -58,6 +62,8 @@ load plugin assets on the gate's origin.
 | GET `/api/security?project=…` | `security.project` | CVE findings as plain text |
 | GET `/api/app-catalog?project=…` | `app.catalog` | Named app data and actions, schemas and trusted risk |
 | GET `/api/app-data?project=…&name=…` | `app.data` | A bounded JSON result in a `json` string |
+| GET `/api/catalog` | GET `/v1/actions` | Current action definitions and trusted risk |
+| POST `/api/platform-action` | Fixed platform action | Project and action; optional approval_id |
 | POST `/api/app-action` | `app.action` | Project, name, JSON argument string, optional approval_id |
 | POST `/api/approval` | POST `/v1/approvals` | Prepare a high-risk action's pinned plan |
 | GET `/api/ui` | GET `/v1/ui` | The trusted gate origin or explicit fixture mode |

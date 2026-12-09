@@ -262,6 +262,7 @@ its CLI command does, without a dry run. These are defined:
 | `project.deploy` | `project`, `ref`?, `no_snapshot`?, `no_pull`?, `redeploy`?, `dns_pending`?, `accept_stale_kev`?, `allow_security_regression`? | nothing | `prod-deploy` |
 | `project.rollback` | `project`, `allow_security_regression`? | nothing | `rollback` |
 | `project.pause` | `project`, `reason`?, `no_snapshot`? | nothing | `pause` |
+| `project.rescan` | `project` | `project`, `complete`, `findings` count, `warnings` | `security scan` |
 | `project.resume` | `project`, `skip_security_checks`?, `no_start`? | nothing | `resume` |
 | `project.backup` | `project` | `snapshot`, the name of the snapshot it took | `backup` |
 | `project.restore` | `project`, `snapshot`? (the newest when omitted), `no_safety_snapshot`? | nothing | `restore` |
@@ -347,11 +348,22 @@ An approval is good for one call, for two minutes, and only for exactly the para
 operator saw. If the project changes before the job runs, the job fails with `stale_approval`. A
 deploy that would change the project's policy is `governed_change`.
 
-Plugin execution is currently enabled for pause, backup, unstage, signed restore
-and app actions. Deploy, stage, promote, rollback, resume, certificate and supply-chain
-changes still refuse plugins until their complete release/image execution plans are
-wired to the existing CLI core. Use their SSH commands. Risk tiers do not bypass
-this refusal. Registry schemas remain available to other authorized frontends.
+Plugin execution supports pause, resume, backup, unstage, signed restore,
+re-scan, app actions and pinned deploy/stage/promote/rollback plans. Re-scan
+uses the normal project security checks and may enforce their quarantine policy.
+It refuses while another fleet scan holds the security lock.
+
+Release plans compare the full manifest, all raw Compose documents, the resolved
+model and Caddy settings. Unknown policy fields stay governed. Workers check the
+code, source hash/full Git SHA, policy fingerprint and image records under the
+project lock. The existing release core consumes the selected recorded digests.
+Admission does not pull or build images: a registry image absent from the local
+store needs an SSH pull or stage first. Unpinned build inputs, host pre_deploy
+hooks, explicit redeploy, open-install recovery and Git rollback without an
+isolated candidate tree stay on SSH. Existing SSH hook behavior is unchanged.
+Certificate and supply-chain changes also stay on SSH until their target plans
+are connected. Risk tiers never bypass these checks.
+
 
 ## Dev mode: build without a server
 
@@ -487,7 +499,7 @@ and removing their passkey revokes them. Audit records name the session used for
 These admission components now support signed plugin jobs. Workers check the signature, current
 grant revision, project scope and active passkey or session. An approved action keeps the same
 job id on retry; a terminal job is never started again. Actions whose release or image plan is
-not yet complete still refuse plugin execution and name the SSH command to use.
+incomplete for a given target refuse plugin execution and name the SSH command to use.
 
 ## Private app bridge
 

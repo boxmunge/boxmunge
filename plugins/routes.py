@@ -7,7 +7,8 @@ from urllib.parse import parse_qs, urlsplit
 NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
-PLATFORM = {"project.pause", "project.backup", "project.unstage"}
+PLATFORM = {"project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan",
+            "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"}
 POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm"}
 
 

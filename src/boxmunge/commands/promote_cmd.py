@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from boxmunge.commands.deploy import deploy_eligible
@@ -81,7 +81,7 @@ def run_promote(project: str, paths: BoxPaths, dry_run: bool = False,
 
 
 def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
-                   pull: bool = True) -> int:
+                   pull: bool = True, *, expected=None) -> int:
     """The promote core. Caller holds the project lock; never takes it.
     `pull`: False (--no-pull) builds without --pull even if the stage
     pulled. The bases the stage pinned are its own either way (the slot's
@@ -103,6 +103,13 @@ def promote_locked(project: str, paths: BoxPaths, dry_run: bool = False,
     if isinstance(verified, int):
         return verified
     manifest, staged = verified
+    if expected is not None:
+        from boxmunge.supply_chain.release_record import digests_doc, parse_digests
+        if (found.resuming or found.meta.id != expected["slot"] or found.meta.ref != expected["ref"]
+                or digests_doc(staged.digests) != expected["digests"]):
+            print("ERROR: Approved staged release changed. Nothing was deployed; request a new approval.", file=sys.stderr)
+            return 1
+        staged = replace(staged, digests=parse_digests(expected["digests"]))
     if not found.resuming and not release_ready(paths, project, manifest,
                                                 command="promote"):
         return 1

@@ -83,12 +83,31 @@
     } catch (error) { popup.close(); clearPending(); message(error.message); }
   });
 
+  const platform = new Set(["project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"]);
+  async function platformButtons(project, block) {
+    const ui = await config;
+    if (ui.fixture) return; // fixture workers only change synthetic app counters
+    const response = await fetch("/api/catalog", {cache: "no-store"});
+    const result = await response.json();
+    if (!result.ok) throw new Error(result.error?.message || "Platform actions are unavailable.");
+    const section = node("div"); section.append(node("h4", "Platform actions"));
+    for (const action of result.data.actions.filter((a) => platform.has(a.name))) {
+      const button = node("button", action.name.slice("project.".length)); button.type = "button";
+      button.title = action.summary;
+      button.addEventListener("click", () => start({action: action.name, params: {project}, risk: action.risk, description: action.summary}));
+      section.append(button);
+    }
+    block.append(section);
+  }
+
   window.appPanels = async (project, parent, isCurrent) => {
     const block = node("section");
     block.append(node("h3", "App data and actions"), node("p", "Reading the project's declared admin endpoints…"));
     parent.append(block);
+    const platformBlock = node("section"); parent.prepend(platformBlock);
     try {
       await config;
+      platformButtons(project, platformBlock).catch((error) => { platformBlock.append(node("p", error.message)); });
       const response = await fetch(`/api/app-catalog?project=${encodeURIComponent(project)}`, {cache: "no-store"});
       const result = await response.json();
       if (!result.ok) throw new Error(result.error?.message || "App admin endpoints are unavailable.");

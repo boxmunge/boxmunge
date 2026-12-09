@@ -34,7 +34,7 @@ RELEASE_ACTIONS = {
     "project.stage", "project.promote", "project.unstage", "project.deploy", "project.rollback",
 }
 RUNTIME_ACTIONS = {"project.pause", "project.resume", "project.backup", "project.restore",
-                   "project.certs_retry"}
+                   "project.certs_retry", "project.rescan"}
 DECISION_ACTIONS = {"supply_chain.pin", "supply_chain.unpin", "supply_chain.approve",
                     "supply_chain.untrust"}
 GOVERN_DECISIONS = {"supply_chain.skip_cooldown", "supply_chain.accept_drift",

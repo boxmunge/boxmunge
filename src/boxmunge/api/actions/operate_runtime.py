@@ -75,8 +75,9 @@ def _resume(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     if after_release is None:
         raise RuntimeError("project.resume ran outside the job worker, which alone "
                            "sets after_release for the smoke alert")
+    kwargs = {"expected_images": ctx.plan["targets"]["images"]} if ctx.plan and "images" in ctx.plan["targets"] else {}
     rc, smoke_failure = resume_locked(project, ctx.paths,
-                                      params.get("skip_security_checks", False))
+                                      params.get("skip_security_checks", False), **kwargs)
     if smoke_failure is not None:
         # Pushover is a network call: it waits until the project lock is released.
         after_release(lambda: alert_smoke_failed(project, ctx.paths, smoke_failure))

@@ -1,7 +1,7 @@
 # Reference plugins
 
 `dashboard-starter/` shows project health, releases, CVE findings, app data and
-actions, and jobs with live SSE progress. `badge/` is the smallest example: one
+actions, and jobs with live server-sent events (SSE) for progress. `badge/` is the smallest example: one
 status read and a badge. Both use vanilla JavaScript, CSS and a Python standard
 library adapter. There is no frontend build step. The three themes and their
 light/dark modes are placeholders for a later design pass.

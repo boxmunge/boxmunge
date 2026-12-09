@@ -23,7 +23,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk
 from boxmunge.api.sessions import Sessions
 from boxmunge.api.webauthn import VerificationError, decode, encode
-from boxmunge.fileutil import exclusive_lock, project_lock
+from boxmunge.fileutil import LockError, exclusive_lock, project_lock
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 
@@ -73,6 +73,8 @@ class PluginAuthorization:
                 plan = action.resolve(params, self.paths)
             return Authorized(plan, {"revision": grant.revision, "risk": "low",
                                      "session": session["session"], "credential": None})
+        except LockError as exc:
+            raise ActionError(ErrorCode.BUSY, "This project is busy. Nothing was queued. Retry through the UI when the current operation finishes.") from exc
         except VerificationError as exc:
             raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
 

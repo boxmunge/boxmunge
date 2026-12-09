@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from boxmunge.commands import deploy_checks
@@ -62,6 +64,19 @@ class Recorded:
     digests: ReleaseDigests
     where: str    # the record, as a refusal names it
     instead: str  # what to do when it does not fit the release
+
+
+_ADMITTED: ContextVar[tuple[str, ReleaseDigests] | None] = ContextVar("admitted_release", default=None)
+
+
+@contextmanager
+def admitted_release(project, digests):
+    """For one verified job: use the existing recorded-digest execution path."""
+    token = _ADMITTED.set((project, digests))
+    try:
+        yield
+    finally:
+        _ADMITTED.reset(token)
 
 
 @dataclass(frozen=True)
@@ -281,6 +296,8 @@ def _recorded(paths: BoxPaths, target: ReleaseTarget, component: str,
     if digests is None:
         return None
     p = target.project
+    if _ADMITTED.get() is not None:
+        return Recorded(digests, "the verified job admission plan", "inspect the project and request a new action")
     if component == "promote":
         return Recorded(digests, f"the staged slot's {SLOT_DIGESTS}",
                         f"stage the release again (`stage {p}`), then promote")
@@ -313,6 +330,11 @@ def prepare_release_users(paths: BoxPaths, target: ReleaseTarget, manifest: dict
     back). `recorded`: the digests the release recorded, which it runs
     and nothing resolves (build_and_pull). Raises DeployRefused,
     DockerError or RunAsError (the record cannot be read)."""
+    admitted = _ADMITTED.get()
+    if admitted is not None:
+        if admitted[0] != target.project or recorded is not None and recorded != admitted[1]:
+            raise DeployRefused(["Approved release images do not match this project or recorded release. Nothing was started; request a new action."])
+        recorded = admitted[1]
     carried = read_users(paths, target.project, staging=target.staging) if rollback else None
     try:
         ledger = read_ledger(paths, target.project)

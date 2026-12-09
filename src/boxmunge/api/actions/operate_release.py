@@ -9,6 +9,7 @@ A rollback works out its target under the lock, as `rollback --yes` does.
 from __future__ import annotations
 
 from typing import Any
+from contextlib import contextmanager
 
 from boxmunge.api.actions._operate import (
     ALLOW_REGRESSION, NO_PULL, REF, operate_job, regression_allowed, run_core,
@@ -51,11 +52,22 @@ ACCEPT_STALE_KEV = {
 }
 
 
+@contextmanager
+def _images(ctx):
+    if ctx.plan and "digests" in ctx.plan["targets"]:
+        from boxmunge.commands.deploy_images import admitted_release
+        from boxmunge.supply_chain.release_record import parse_digests
+        with admitted_release(ctx.plan["targets"]["project"], parse_digests(ctx.plan["targets"]["digests"])):
+            yield
+    else:
+        yield
+
+
 def _stage(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     project = params["project"]
-    with dns_pending(params.get("dns_pending", False)), regression_allowed(ctx.paths, params):
+    with _images(ctx), dns_pending(params.get("dns_pending", False)), regression_allowed(ctx.paths, params):
         run_core("stage", lambda: stage_locked(
-            project, ctx.paths, ref=params.get("ref"), dry_run=False,
+            project, ctx.paths, ref=ctx.plan["targets"]["ref"] if ctx.plan and "digests" in ctx.plan["targets"] else params.get("ref"), dry_run=False,
             pull=not params.get("no_pull", False),
             public_staging=params.get("public_staging", False)))
     slot = load_slot(ctx.paths, project)
@@ -68,7 +80,8 @@ def _promote(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     with dns_pending(params.get("dns_pending", False)), regression_allowed(ctx.paths, params):
         run_core("promote", lambda: promote_locked(
             params["project"], ctx.paths, dry_run=False,
-            pull=not params.get("no_pull", False)))
+            pull=not params.get("no_pull", False),
+            **({"expected": ctx.plan["targets"]} if ctx.plan and "slot" in ctx.plan["targets"] else {})))
     return {}
 
 
@@ -79,11 +92,11 @@ def _unstage(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 def _deploy(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     project = params["project"]
-    with (dns_pending(params.get("dns_pending", False)),
+    with (_images(ctx), dns_pending(params.get("dns_pending", False)),
           prod_deploy_acceptance(ctx.paths, project, params.get("accept_stale_kev", False)),
           regression_allowed(ctx.paths, params)):
         run_core("prod-deploy", lambda: deploy_locked(
-            project, ctx.paths, ref=params.get("ref"),
+            project, ctx.paths, ref=ctx.plan["targets"]["ref"] if ctx.plan and "digests" in ctx.plan["targets"] else params.get("ref"),
             no_snapshot=params.get("no_snapshot", False), dry_run=False,
             pull=not params.get("no_pull", False), redeploy=params.get("redeploy", False)))
     return {}
@@ -91,7 +104,14 @@ def _deploy(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
 
 def _rollback(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     with regression_allowed(ctx.paths, params):
-        run_core("rollback", lambda: rollback_locked(params["project"], ctx.paths))
+        expected = {}
+        if ctx.plan and "digests" in ctx.plan["targets"]:
+            from boxmunge.commands.rollback import RollbackTarget
+            from boxmunge.supply_chain.release_record import parse_digests
+            from pathlib import Path
+            target = ctx.plan["targets"]
+            expected["expected"] = RollbackTarget(target["ref"], target["snapshot"], Path(target["tree"]), parse_digests(target["digests"]))
+        run_core("rollback", lambda: rollback_locked(params["project"], ctx.paths, **expected))
     return {}
 
 

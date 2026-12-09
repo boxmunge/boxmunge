@@ -198,6 +198,11 @@ class Handler(BaseHTTPRequestHandler):
                 query("/?approval_id=" + parsed.path.removeprefix("/fixture-approve/"), ("approval_id",))
                 self._send(200, (self.server.assets / "fixture-approve.html").read_bytes(), "text/html; charset=utf-8")
                 return
+            if parsed.path == "/api/catalog":
+                if parsed.query:
+                    raise ValueError("The action catalog takes no query fields.")
+                self._json(200, request_api(self.server.api_socket, "GET", "/v1/actions"))
+                return
             if parsed.path == "/api/ui":
                 if not fixture and not getattr(self.server, "production", False):
                     raise ValueError("This preview is observe-only. Enable --dev-controls on apid and --controls on the preview to try synthetic app actions.")

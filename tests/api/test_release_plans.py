@@ -1,0 +1,270 @@
+# SPDX-License-Identifier: Apache-2.0
+import fcntl
+from dataclasses import replace
+
+import pytest
+import yaml
+
+from boxmunge.api.admission import read
+from boxmunge.api.plans import revalidate, resolve
+from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.webauthn import decode
+from boxmunge.commands.deploy import run_deploy
+from boxmunge.commands.stage_cmd import run_stage
+from boxmunge.docker_containers import LocalImage
+from boxmunge.lock_file import LockFile
+from boxmunge.resume_plan import images
+from boxmunge.staged_release import release_dir, slot_dir
+from boxmunge.supply_chain.release_digests import ReleaseDigests
+from tests.api import test_plugin_authorization as shared
+from tests.stage_helpers import V1, V2, staging_docker_off
+from tests.test_promote_digests import _bundles, registry
+
+system = shared.system
+registry = registry
+
+
+@pytest.fixture
+def staged(system, paths, registry):
+    _bundles(paths)
+    with staging_docker_off():
+        assert run_deploy("myapp", paths, ref=V1) == 0
+        assert run_stage("myapp", paths, ref=V2) == 0
+    return system
+
+
+def test_promote_admission_pins_recorded_images_and_core_consumes_them(staged, paths, registry, monkeypatch, tmp_path):
+    invoker, auth, device, _, _ = staged
+    params = {"project": "myapp"}
+    request = auth.ceremonies.request_approval(shared.PLUGIN, "project.promote", params)
+    pending = auth.ceremonies.pending(request["approval_id"], "approve")
+    auth.ceremonies.complete(pending["id"], "approve", device.response(decode(pending["challenge"]), counter=2))
+    # Busy publication keeps this same approval usable; no job or sidecar yet.
+    with LockFile(paths.project_lock_file("myapp")) as lock:
+        assert lock.acquire(fcntl.LOCK_EX)
+        with pytest.raises(ActionError) as exc:
+            invoker.invoke("project.promote", params, shared.PLUGIN, {"approval_id": pending["id"]})
+        assert exc.value.code is ErrorCode.BUSY
+        assert not (paths.jobs_dir / (pending["id"] + ".admission.json")).exists()
+    job = invoker.invoke("project.promote", params, shared.PLUGIN, {"approval_id": pending["id"]}).data
+    plan = read(paths, job)["plan"]["execution"]
+    assert plan["targets"]["slot"] and plan["targets"]["digests"]["images"]["web"]["digest"] == registry.tag
+    registry.tag = "sha256:" + "9" * 64
+    # Changing a mutable registry tag has no effect on this recorded plan.
+    revalidate("project.promote", params, paths, plan)
+    import os
+    from boxmunge.api.job_worker import run_job
+    from boxmunge.api.jobs import JobStore
+    from boxmunge.api.authorization import verify_worker
+    from tests.api.test_job_worker import _stat
+    def verify(p, record, approved, action):
+        return verify_worker(p, record, approved, action, grants=auth.grants, public_key=auth.key.public_key(), sessions=auth.sessions)
+    monkeypatch.setattr("boxmunge.api.ui_keys.worker_verifier", verify)
+    proc = tmp_path / "proc"
+    (proc / "sys/kernel/random").mkdir(parents=True)
+    (proc / "sys/kernel/random/boot_id").write_text("boot-1\n")
+    (proc / str(os.getpid())).mkdir()
+    (proc / str(os.getpid()) / "stat").write_text(_stat(777))
+    with staging_docker_off():
+        assert run_job(paths, job["id"], invoker._registry, invoker._host, proc=proc) == 0
+    result = JobStore(paths, result_schemas=invoker._result_schema_of).get(job["id"])
+    assert result["state"] == "succeeded", result
+    assert registry.calls[-1][1] is not None
+
+
+@pytest.mark.parametrize("change", [
+    {"services": {"web": {"security": {"profile": "off"}}}},
+    {"future_policy": True}, {"admin": {"service": "web", "actions": {}}},
+])
+def test_manifest_policy_changes_refused_at_actual_approval_boundary(staged, paths, change):
+    _, auth, _, _, _ = staged
+    path = release_dir(slot_dir(paths, "myapp")) / "manifest.yml"
+    manifest = yaml.safe_load(path.read_text())
+    if "services" in change:
+        manifest["services"]["web"].update(change["services"]["web"])
+    else:
+        manifest.update(change)
+    path.write_text(yaml.safe_dump(manifest))
+    with pytest.raises(ActionError) as exc:
+        auth.ceremonies.request_approval(shared.PLUGIN, "project.promote", {"project": "myapp"})
+    assert exc.value.code is ErrorCode.GOVERNED_CHANGE
+    assert not list(paths.jobs_queue.glob("*.json"))
+
+
+@pytest.mark.parametrize("field,value", [("privileged", True), ("network_mode", "host"), ("cap_add", ["SYS_ADMIN"]),
+    ("security_opt", ["seccomp:unconfined"]), ("read_only", False), ("build", {"context": ".", "network": "host"})])
+def test_compose_policy_weakenings_refused_at_approval(staged, paths, field, value):
+    _, auth, _, _, _ = staged
+    path = release_dir(slot_dir(paths, "myapp")) / "compose.yml"
+    doc = yaml.safe_load(path.read_text())
+    doc["services"]["web"][field] = value
+    path.write_text(yaml.safe_dump(doc))
+    with pytest.raises(ActionError) as exc:
+        auth.ceremonies.request_approval(shared.PLUGIN, "project.promote", {"project": "myapp"})
+    assert exc.value.code is ErrorCode.GOVERNED_CHANGE
+
+
+def test_code_and_caddy_drift_invalidate_plan(staged, paths):
+    params = {"project": "myapp"}
+    plan = resolve("project.promote", params, paths)
+    tree = release_dir(slot_dir(paths, "myapp"))
+    (tree / "VERSION").write_text("tampered")
+    with pytest.raises(ActionError) as exc:
+        revalidate("project.promote", params, paths, plan)
+    assert exc.value.code is ErrorCode.STALE_APPROVAL
+
+
+def test_host_hook_and_unpinned_records_stay_on_ssh(staged, paths, monkeypatch):
+    path = release_dir(slot_dir(paths, "myapp")) / "manifest.yml"
+    doc = yaml.safe_load(path.read_text())
+    doc["deploy"] = {"pre_deploy": "boxmunge-scripts/change.sh"}
+    path.write_text(yaml.safe_dump(doc))
+    with pytest.raises(ActionError, match="host pre_deploy"):
+        resolve("project.promote", {"project": "myapp"}, paths)
+    from boxmunge.api.release_plans import _recorded
+    with pytest.raises(ActionError, match="unpinned"):
+        _recorded(replace(ReleaseDigests({}, {}), local=frozenset({("web", "base")})))
+
+
+def test_resume_records_approved_registry_and_local_image_ids(paths, monkeypatch):
+    from boxmunge.deployed_inventory import DeployedInventory, DeployedService
+    inventory = DeployedInventory("myapp", {"web": DeployedService("web", "web:local", True, True, ())})
+    monkeypatch.setattr("boxmunge.commands.resume_cmd._services_to_pull", lambda *a: ({"db": "db@sha256:" + "1" * 64}, ()))
+    monkeypatch.setattr("boxmunge.resume_plan.load_deployed_inventory", lambda *a: inventory)
+    monkeypatch.setattr("boxmunge.resume_plan.docker_containers.local_image", lambda *a: LocalImage("sha256:" + "2" * 64, ()))
+    pinned = images("myapp", paths)
+    assert pinned["registry"]["db"].startswith("db@sha256:")
+    assert pinned["local"]["web"]["image_id"] == "sha256:" + "2" * 64
+    monkeypatch.setattr("boxmunge.commands.resume_cmd._services_to_pull", lambda *a: ({}, ("unknown",)))
+    with pytest.raises(ValueError, match="unidentified"):
+        images("myapp", paths)
+
+
+@pytest.mark.parametrize("name", ["project.stage", "project.deploy"])
+def test_candidate_bundle_is_pinned_and_handler_uses_that_ref(staged, paths, monkeypatch, name):
+    from boxmunge.api.actions import operate_release
+    from boxmunge.api.context import ActionContext
+    from boxmunge.commands.deploy_images import _ADMITTED
+    from boxmunge.supply_chain.release_record import digests_doc
+    from tests.bundle_helpers import place_bundle
+    from tests.stage_helpers import V3
+    from tests.test_promote_digests import _rd
+    place_bundle(paths, timestamp=V3, files={"VERSION": "v3\n"})
+    monkeypatch.setattr("boxmunge.api.release_plans._candidate_images", lambda *a: digests_doc(_rd(3)))
+    plan = resolve(name, {"project": "myapp"}, paths)
+    assert plan["targets"]["ref"] == "myapp-" + V3
+    assert len(plan["targets"]["bundle_sha256"]) == 64
+    invoker, auth, device, session, _ = staged
+    if name == "project.stage":
+        from boxmunge.api.sessions import make_proof
+        job = invoker.invoke(name, {"project": "myapp"}, shared.PLUGIN,
+            session_proof=make_proof(shared.KEY, session, "dashboard")).data
+    else:
+        request = auth.ceremonies.request_approval(shared.PLUGIN, name, {"project": "myapp"})
+        pending = auth.ceremonies.pending(request["approval_id"], "approve")
+        auth.ceremonies.complete(pending["id"], "approve", device.response(decode(pending["challenge"]), counter=2))
+        job = invoker.invoke(name, {"project": "myapp"}, shared.PLUGIN, {"approval_id": pending["id"]}).data
+    assert read(paths, job)["plan"]["execution"] == plan
+    seen = []
+    def core(*args, **kwargs):
+        seen.append((kwargs["ref"], _ADMITTED.get()))
+        return 0
+    ctx = ActionContext(shared.PLUGIN, paths, invoker._host, invoker._result_schema_of, plan=plan)
+    monkeypatch.setattr(operate_release, "stage_locked" if name.endswith("stage") else "deploy_locked", core)
+    handler = operate_release._stage if name.endswith("stage") else operate_release._deploy
+    handler({"project": "myapp"}, ctx)
+    assert seen == [("myapp-" + V3, ("myapp", _rd(3)))]
+    assert _ADMITTED.get() is None
+    # A newer uploaded bundle makes a no-ref approval stale, never selects it silently.
+    place_bundle(paths, timestamp="2026-10-16T120000000000", files={"VERSION": "v4\n"})
+    with pytest.raises(ActionError) as exc:
+        revalidate(name, {"project": "myapp"}, paths, plan)
+    assert exc.value.code is ErrorCode.STALE_APPROVAL
+
+
+@pytest.mark.decides_users
+def test_existing_image_preparation_receives_only_the_admitted_digests(paths, monkeypatch):
+    from boxmunge.commands import deploy_images
+    from boxmunge.release_target import production_target
+    from tests.test_promote_digests import _rd
+    class Stop(Exception):
+        pass
+    monkeypatch.setattr(deploy_images, "resolved_services", lambda *a: ({}, {"web": {"image": "nginx"}}))
+    seen = []
+    def build(*a, **kw):
+        seen.append(kw["recorded"].digests)
+        raise Stop
+    monkeypatch.setattr(deploy_images, "build_and_pull", build)
+    with deploy_images.admitted_release("myapp", _rd(3)):
+        with pytest.raises(Stop):
+            deploy_images.prepare_release_users(paths, production_target(paths, "myapp"), {}, component="deploy", pull=True, render=lambda *a: None)
+    assert seen == [_rd(3)]
+    assert deploy_images._ADMITTED.get() is None
+
+
+def test_git_plan_uses_full_sha_and_never_moves_production_head(paths, tmp_path, monkeypatch):
+    from tests.git_project_helpers import git_project
+    from tests.git_helpers import commit, git
+    from tests.test_promote_digests import _rd
+    from boxmunge.supply_chain.release_record import digests_doc
+    directory, work = git_project(paths, tmp_path)
+    original = git("rev-parse", "HEAD", cwd=directory / "repo")
+    chosen = commit(work, {"VERSION": "planned\n"}, "planned release")
+    monkeypatch.setattr("boxmunge.api.release_plans._candidate_images", lambda *a: digests_doc(_rd(2)))
+    params = {"project": "myapp"}
+    plan = resolve("project.stage", params, paths)
+    assert plan["targets"]["ref"] == chosen and len(chosen) == 40
+    revalidate("project.stage", params, paths, plan)
+    assert git("rev-parse", "HEAD", cwd=directory / "repo") == original
+    commit(work, {"VERSION": "later\n"}, "later release")
+    with pytest.raises(ActionError) as exc:
+        revalidate("project.stage", params, paths, plan)
+    assert exc.value.code is ErrorCode.STALE_APPROVAL
+    assert git("rev-parse", "HEAD", cwd=directory / "repo") == original
+
+
+def test_bundle_rollback_uses_existing_exact_target(staged, paths, registry):
+    from boxmunge.api.actions.operate_release import _rollback
+    from boxmunge.api.context import ActionContext
+    from boxmunge.commands.promote_cmd import run_promote
+    with staging_docker_off():
+        assert run_promote("myapp", paths) == 0
+    plan = resolve("project.rollback", {"project": "myapp"}, paths)
+    invoker = staged[0]
+    assert plan["targets"]["ref"] == "myapp-" + V1
+    assert plan["targets"]["digests"]["images"]["web"]["digest"] == registry.tag
+    registry.tag = "sha256:" + "8" * 64
+    ctx = ActionContext(shared.PLUGIN, paths, invoker._host, invoker._result_schema_of, plan=plan)
+    with staging_docker_off():
+        assert _rollback({"project": "myapp"}, ctx) == {}
+    assert registry.calls[-1][1] is not None
+
+
+def test_rescan_uses_session_proof_and_existing_scan_core(system, paths, monkeypatch):
+    from boxmunge.api.actions.rescan import _rescan
+    from boxmunge.api.context import ActionContext
+    from boxmunge.api.risk import Risk
+    from boxmunge.api.sessions import make_proof
+    from types import SimpleNamespace
+    invoker, auth, _, session, _ = system
+    action = invoker._registry.get("project.rescan")
+    assert action.risk is Risk.LOW
+    invoker._registry._actions[action.name] = replace(action, resolve=lambda p, paths: {"version": 1, "state": "fixture", "targets": {}})
+    with pytest.raises(ActionError):
+        invoker.invoke(action.name, {"project": "myapp"}, shared.PLUGIN)
+    job = invoker.invoke(action.name, {"project": "myapp"}, shared.PLUGIN,
+        session_proof=make_proof(shared.KEY, session, "dashboard")).data
+    assert read(paths, job)["plan"]["authorization"]["risk"] == "low"
+    calls = []
+    scan = SimpleNamespace(failed_images=(), skipped_images=(), unidentified=(), record_error=None, decisions=(), warnings=())
+    monkeypatch.setattr("boxmunge.commands.security_scan_core.scan_one_project_locked", lambda *a, **kw: calls.append((a, kw)) or scan)
+    after = []
+    ctx = ActionContext(shared.PLUGIN, paths, invoker._host, invoker._result_schema_of, after_release=after.append)
+    assert _rescan({"project": "myapp"}, ctx)["complete"]
+    assert calls[0][0] == (paths, "myapp") and calls[0][1]["alerts"] == []
+    from boxmunge.cve.fleet_lock import fleet_lock
+    with fleet_lock(paths):
+        with pytest.raises(ActionError) as exc:
+            _rescan({"project": "myapp"}, ctx)
+        assert exc.value.code is ErrorCode.BUSY
+    assert len(calls) == 1
