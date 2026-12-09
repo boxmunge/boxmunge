@@ -45,12 +45,14 @@ def test_proxy_token_and_host_are_required(gate):
 
 
 def test_forward_auth_redirects_without_session_and_attaches_proof(gate):
-    status, result, _ = gate.handle("GET", "/forward-auth", headers("ui.example.com"), b"")
+    navigation = {**headers("ui.example.com"), "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+    status, result, _ = gate.handle("GET", "/forward-auth", navigation, b"")
     assert status == 303
     assert result["Location"].startswith("https://auth.example.com/login?host=ui.example.com&nonce_hash=")
     nonce = result["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
     assert parse_qs(urlsplit(result["Location"]).query)["nonce_hash"] == [hashlib.sha256(nonce.encode()).hexdigest()]
     assert "HttpOnly" in result["Set-Cookie"] and result["Set-Cookie"].startswith(LOGIN_COOKIE + "=")
+    assert "Max-Age=300" in result["Set-Cookie"]
     h = {**headers("ui.example.com"), "Cookie": "__Host-boxmunge-session=sssssssssssssssssssssssssssssssssssssssssss"}
     status, result, _ = gate.handle("GET", "/forward-auth", h, b"")
     assert status == 200 and result["X-Boxmunge-Session-Proof"].count(".") == 1
@@ -127,7 +129,8 @@ def test_image_has_no_dependencies_and_compose_is_confined():
 
 def test_missing_or_short_cookies_do_not_reach_apid(gate):
     for value in ("", "short", "x" * 44):
-        h = {**headers("ui.example.com"), "Cookie": "__Host-boxmunge-session=" + value}
+        h = {**headers("ui.example.com"), "Cookie": "__Host-boxmunge-session=" + value,
+             "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
         assert gate.handle("GET", "/forward-auth", h, b"")[0] == 303
     assert not gate.calls
 
@@ -148,8 +151,10 @@ def test_unknown_operation_does_not_spend_login_budget(gate):
 
 
 def test_missing_login_cookie_never_exchanges_a_code(gate):
-    with pytest.raises(ValueError, match="browser binding"):
-        gate.handle("GET", "/__boxmunge/session?code=abc", headers("ui.example.com"), b"")
+    status, response, body = gate.handle("GET", "/__boxmunge/session?code=abc", headers("ui.example.com"), b"")
+    assert status == 400 and response["Content-Type"] == "text/html; charset=utf-8"
+    assert b'<a href="/">Sign in again</a>' in body
+    assert b"browser" in body and "Set-Cookie" not in response
     assert not gate.calls
 
 
@@ -158,3 +163,42 @@ def test_plugin_response_headers_and_service_workers_are_confined():
     assert "header Service-Worker script" in config
     assert 'respond @service_worker "Service workers are unavailable on this dashboard." 403' in config
     assert "header_down -Set-Cookie" in config and "header_down -Service-Worker-Allowed" in config
+
+
+@pytest.mark.parametrize("mode,destination", [
+    (None, None), ("cors", "empty"), ("same-origin", "empty"),
+    ("navigate", "iframe"), ("navigate", None), (None, "document"),
+])
+@pytest.mark.parametrize("session", [None, "e" * 43])
+def test_only_top_level_navigation_can_replace_login_nonce(gate, mode, destination, session):
+    request = {**headers("ui.example.com"), "Cookie": LOGIN_COOKIE + "=" + "n" * 43}
+    if mode is not None:
+        request["Sec-Fetch-Mode"] = mode
+    if destination is not None:
+        request["Sec-Fetch-Dest"] = destination
+    if session is not None:
+        request["Cookie"] += "; __Host-boxmunge-session=" + session
+    status, response, _ = gate.handle("GET", "/forward-auth", request, b"")
+    assert status == 401
+    assert "Set-Cookie" not in response and "Location" not in response
+    assert gate.calls == ([] if session is None else [
+        ("session.check", {"host": "ui.example.com", "session": session})])
+
+
+@pytest.mark.parametrize("ip,key", [
+    ("192.0.2.1", "192.0.2.1"), ("2001:db8::1234", "2001:db8::/64"),
+    ("::ffff:192.0.2.1", "192.0.2.1"),
+])
+def test_login_start_address_comes_from_the_proxy_not_the_body(gate, ip, key):
+    request = {**headers(csrf=True), "X-Real-IP": ip}
+    gate.handle("POST", "/api/login.start", request,
+                b'{"host":"ui.example.com","nonce_hash":"binding","address":"forged"}')
+    assert gate.calls == [("login.start", {"host": "ui.example.com", "nonce_hash": "binding", "address": key})]
+
+
+def test_top_level_navigation_with_expired_session_starts_a_fresh_login(gate):
+    request = {**headers("ui.example.com"), "Sec-Fetch-Mode": "navigate",
+               "Sec-Fetch-Dest": "document", "Cookie": "__Host-boxmunge-session=" + "e" * 43}
+    status, response, _ = gate.handle("GET", "/forward-auth", request, b"")
+    assert status == 303 and "nonce_hash=" in response["Location"]
+    assert response["Set-Cookie"].startswith(LOGIN_COOKIE + "=")

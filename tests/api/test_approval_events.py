@@ -105,7 +105,7 @@ def test_unexpected_approval_errors_use_the_fixed_api_message(system, monkeypatc
     import json
     from boxmunge.api.sessions import make_proof
     invoker, auth, _, session, _ = system
-    def failed(*args):
+    def failed(*args, **kwargs):
         raise KeyError("private operational detail")
     monkeypatch.setattr(auth.ceremonies, "request_approval", failed)
     doc = {"action": "project.pause", "params": {"project": "myapp"},
@@ -119,3 +119,35 @@ def test_approval_admission_refuses_internal_project_names(system):
     from boxmunge.api.webauthn import VerificationError
     with pytest.raises(VerificationError, match="reserved"):
         system[1].ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "boxmunge-canary"})
+
+
+@pytest.mark.parametrize("refusal", ["action", "params", "capacity"])
+def test_refused_approval_keeps_its_session_proof(system, refusal):
+    import json
+    from boxmunge.api.sessions import make_proof
+    invoker, auth, _, session, _ = system
+    proof = make_proof(auth.sessions.key, session, shared.PLUGIN.name)
+    doc = {"action": "project.pause", "params": {"project": "myapp"}, "session_proof": proof}
+    if refusal == "capacity":
+        for _ in range(4):
+            auth.ceremonies.request_approval(shared.PLUGIN, doc["action"], doc["params"])
+    elif refusal == "params":
+        doc["params"]["unexpected"] = True
+    else:
+        doc["action"] = "missing.action"
+    status, _ = ApiApp(invoker, shared.PLUGIN, mode="installed").handle(
+        "POST", "/v1/approvals", json.dumps(doc).encode())
+    assert status >= 400
+    # Refusal before reservation must leave the same proof usable.
+    assert auth.sessions.consume(proof, shared.PLUGIN.name, host="ui.example.com")
+
+
+def test_approval_with_invalid_proof_creates_no_ceremony(system):
+    import json
+    invoker, auth, _, _, _ = system
+    before = auth.ceremonies._read()
+    doc = {"action": "project.pause", "params": {"project": "myapp"}, "session_proof": "invalid"}
+    status, _ = ApiApp(invoker, shared.PLUGIN, mode="installed").handle(
+        "POST", "/v1/approvals", json.dumps(doc).encode())
+    assert status == 401
+    assert auth.ceremonies._read() == before

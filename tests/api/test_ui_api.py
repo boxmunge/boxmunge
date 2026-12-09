@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from boxmunge.api.result import ActionError
 from boxmunge.api.ui_api import GateApiApp, UiService
 from boxmunge.api.webauthn import VerificationError, decode
 from tests.api.test_plugin_authorization import RP
@@ -15,7 +16,7 @@ system = shared.system
 def test_gate_login_exchange_cookie_host_and_revocation(system):
     _, auth, device, _, _ = system
     service = UiService(auth)
-    options = service.call("login.start", {"host": "ui.example.com", "nonce_hash": "0" * 64})
+    options = service.call("login.start", {"host": "ui.example.com", "nonce_hash": "0" * 64, "address": "192.0.2.1"})
     response = device.response(decode(options["publicKey"]["challenge"]), rp=RP, counter=2)
     result = service.call("login.complete", {"id": options["id"], "host": "ui.example.com", "nonce_hash": "0" * 64, "response": response, "address": "192.0.2.1"})
     session = service.call("session.exchange", {"host": "ui.example.com", "nonce_hash": "0" * 64, "code": result["code"]})["session"]
@@ -53,7 +54,7 @@ def test_unknown_destination_or_fields_cannot_start_login(system):
     _, auth, _, _, _ = system
     service = UiService(auth)
     with pytest.raises(VerificationError):
-        service.call("login.start", {"host": "evil.example.com", "nonce_hash": "0" * 64})
+        service.call("login.start", {"host": "evil.example.com", "nonce_hash": "0" * 64, "address": "192.0.2.1"})
     with pytest.raises(Exception):
         service.call("login.start", {"host": "ui.example.com", "redirect": "https://evil.example.com"})
 
@@ -62,7 +63,7 @@ def test_login_binding_survives_start_completion_and_exchange(system):
     _, auth, device, _, _ = system
     service = UiService(auth)
     binding = "a" * 64
-    options = service.call("login.start", {"host": "ui.example.com", "nonce_hash": binding})
+    options = service.call("login.start", {"host": "ui.example.com", "nonce_hash": binding, "address": "192.0.2.1"})
     response = device.response(decode(options["publicKey"]["challenge"]), rp=RP, counter=2)
     params = {"host": "ui.example.com", "nonce_hash": "b" * 64, "id": options["id"], "response": response, "address": "192.0.2.1"}
     with pytest.raises(VerificationError):
@@ -71,3 +72,13 @@ def test_login_binding_survives_start_completion_and_exchange(system):
     with pytest.raises(VerificationError):
         service.call("session.exchange", {"host": "ui.example.com", "code": code, "nonce_hash": "b" * 64})
     assert service.call("session.exchange", {"host": "ui.example.com", "code": code, "nonce_hash": binding})["session"]
+
+
+def test_gate_login_address_is_required_and_retained(system):
+    _, auth, _, _, _ = system
+    service = UiService(auth)
+    params = {"host": "ui.example.com", "nonce_hash": "0" * 64}
+    with pytest.raises(ActionError, match="fields"):
+        service.call("login.start", params)
+    options = service.call("login.start", {**params, "address": "2001:db8::/64"})
+    assert auth.ceremonies.pending(options["id"], "login")["payload"]["address"] == "2001:db8::/64"

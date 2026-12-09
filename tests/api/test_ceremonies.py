@@ -165,3 +165,30 @@ def test_audit_failure_does_not_redeem_a_challenge(setup, monkeypatch):
             service.complete(options["id"], "login", response)
     assert not service.pending(options["id"], "login")["used"]
     service.complete(options["id"], "login", response)
+
+
+def test_a_few_addresses_cannot_fill_the_shared_login_pool(setup):
+    service, _, _ = setup
+    for number in range(8):
+        identifiers = [service.login("ui.example.com", nonce_hash="0" * 64,
+                       address=f"192.0.2.{number + 1}")["id"] for _ in range(12)]
+        for identifier in identifiers[:-2]:
+            with pytest.raises(VerificationError, match="unknown"):
+                service.pending(identifier, "login")
+        for identifier in identifiers[-2:]:
+            assert service.pending(identifier, "login")
+    operator = service.login("ui.example.com", nonce_hash="0" * 64, address="198.51.100.1")
+    assert service.pending(operator["id"], "login")
+    assert sum(r["purpose"] == "login" for r in service._read().values()) == 17
+    service.enrollment(Principal.operator(), "spare")
+    service.request_approval(PLUGIN, "project.pause", {"project": "myapp"})
+
+
+def test_simultaneous_login_starts_keep_the_per_address_bound(setup):
+    service, _, _ = setup
+    def start(_):
+        return service.login("ui.example.com", nonce_hash="0" * 64, address="2001:db8::/64")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        issued = list(pool.map(start, range(12)))
+    records = service._read()
+    assert len([entry for entry in issued if entry["id"] in records]) == 2

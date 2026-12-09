@@ -172,8 +172,8 @@ class ApiApp:
             auth = self._invoker._authorization
             grant = auth.grants.authorize(self._principal, doc["params"])
             try:
-                auth.sessions.consume(doc["session_proof"], self._principal.name, host=grant.host)
-                result = auth.ceremonies.request_approval(self._principal, doc["action"], doc["params"])
+                result = auth.ceremonies.request_approval(self._principal, doc["action"], doc["params"],
+                    authorize=lambda: auth.sessions.consume(doc["session_proof"], self._principal.name, host=grant.host))
                 return 200, ok_body(result)
             except VerificationError as exc:
                 raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc

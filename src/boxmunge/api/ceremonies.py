@@ -81,17 +81,27 @@ class Ceremonies:
             raise VerificationError("Pending ceremony storage is full; wait two minutes and retry.")
         root_state.write(self.file, text)
 
-    def _issue(self, purpose: str, payload: dict[str, Any], lifetime: int) -> dict[str, Any]:
+    def _issue(self, purpose: str, payload: dict[str, Any], lifetime: int, *, before_issue=None) -> dict[str, Any]:
         payload = {**payload, "_rp_id": self.rp_id}
         with exclusive_lock(self.lock):
             now = int(self.clock())
             records = {key: record for key, record in self._read().items() if record["expires"] > now}
+            if purpose == "login":
+                # A trusted gate supplies the IPv4 address or IPv6 /64. Replace
+                # this address's oldest login before checking global capacity,
+                # so two abandoned tabs cannot prevent the next login attempt.
+                own = [key for key, record in records.items() if record["purpose"] == "login"
+                       and record["payload"].get("address", "unknown") == payload["address"]]
+                for key in own[:-1]:
+                    del records[key]
             quotas = {"approve": 128, "login": 96, "enroll": 32}
             if sum(r["purpose"] == purpose for r in records.values()) >= quotas[purpose]:
                 raise VerificationError("This ceremony capacity is busy; wait two minutes and retry.")
             if purpose == "approve" and sum(r["purpose"] == "approve" and
                     r["payload"].get("principal") == payload["principal"] for r in records.values()) >= 4:
                 raise VerificationError("Four approvals are pending for this plugin; finish one or wait two minutes.")
+            if before_issue is not None:
+                before_issue()
             identifier = generate_ulid()
             record = {"id": identifier, "purpose": purpose, "payload": payload,
                       "binding": binding(payload), "challenge": encode(secrets.token_bytes(32)),
@@ -126,19 +136,19 @@ class Ceremonies:
             "authenticatorSelection": {"userVerification": "required", "residentKey": "preferred"},
             "attestation": "none", "timeout": 120000}
 
-    def login(self, host: str | None = None, *, nonce_hash: str) -> dict[str, Any]:
+    def login(self, host: str | None = None, *, nonce_hash: str, address: str = "unknown") -> dict[str, Any]:
         from boxmunge.api.sessions import nonce_binding
         nonce_binding(nonce_hash)
         with exclusive_lock(self.keys.lock):
             ids = [entry["credential_id"] for entry in self.keys._read()]
         if not ids:
             raise VerificationError("No passkey enrolled; the operator runs ui enroll over SSH.")
-        record = self._issue("login", {"host": host, "nonce_hash": nonce_hash}, 120)
+        record = self._issue("login", {"host": host, "nonce_hash": nonce_hash, "address": address}, 120)
         return {"id": record["id"], "publicKey": {"challenge": record["challenge"],
             "rpId": self.rp_id, "allowCredentials": [{"type": "public-key", "id": key} for key in ids],
             "userVerification": "required", "timeout": 120000}}
 
-    def request_approval(self, principal: Principal, name: str, params: dict[str, Any]) -> dict[str, Any]:
+    def request_approval(self, principal: Principal, name: str, params: dict[str, Any], *, authorize=None) -> dict[str, Any]:
         action = self.registry.get(name)
         if principal.kind is not PrincipalKind.PLUGIN or action.tier is not Tier.OPERATE:
             raise VerificationError("Only plugin operate calls may request an action approval.")
@@ -163,7 +173,7 @@ class Ceremonies:
         if action.resolve is None:
             raise VerificationError("Action has no pinned resolver; use its command over SSH.")
         record = self._issue("approve", {"principal": principal.id, "action": name,
-            "params": params, "plan": None}, 120)
+            "params": params, "plan": None}, 120, before_issue=authorize)
         try:
             with project_lock(params["project"], self.paths):
                 plan = action.resolve(params, self.paths)

@@ -26,8 +26,9 @@ Those mounts must be readable by the host UID that maps to container UID 65530. 
 never join a project network or receive Docker, project files, private keys or passkey files.
 
 Access logs use Caddy's JSON shape for CrowdSec. They omit query strings, cookies, assertions,
-proofs and proxy secrets. Login attempts have per-address and global limits. Five failures in a
-five-minute window trigger one alert. Pages have a strict Content-Security-Policy, and POSTs
+proofs and proxy secrets. Login attempts have per-address and global limits. Each address (or
+IPv6 /64) may hold only two login challenges; a further start replaces its oldest challenge.
+Five failures in a five-minute window trigger one alert. Pages have a strict Content-Security-Policy, and POSTs
 require an exact Origin and a token tied to an HttpOnly cookie.
 
 Run the small checks with `pytest tests/test_gate.py tests/api/test_ui_api.py`. The targeted
@@ -36,6 +37,9 @@ and a read-only root filesystem, and asks Caddy to validate generated routing ru
 not prove the separate app socket mapping required before enabling the app relay.
 
 Forward-auth has its own listener on port 8001; static pages and body requests use port 8000.
+Each traffic class may use eight of the shared apid socket's sixteen slots. Only top-level
+page navigation redirects to login and sets the five-minute nonce cookie; signed-out fetches,
+streams and frames receive 401 without changing cookies.
 Login codes require the initiating browser's HttpOnly nonce cookie. Gate pages send COOP and
 approval results appear only on the plugin's existing SSE stream, with a GET for reconnect
 catch-up. The operator can inspect or revoke browser sessions over SSH with `ui sessions`.

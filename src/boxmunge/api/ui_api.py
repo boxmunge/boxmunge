@@ -28,7 +28,7 @@ class UiService:
 
     def call(self, name: str, params: dict) -> dict:
         fields = {
-            "login.start": {"host", "nonce_hash"}, "login.complete": {"host", "id", "response", "address", "nonce_hash"},
+            "login.start": {"host", "nonce_hash", "address"}, "login.complete": {"host", "id", "response", "address", "nonce_hash"},
             "session.exchange": {"host", "code", "nonce_hash"}, "session.check": {"host", "session"},
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
             "enroll.complete": {"id", "token", "response"}, "approval.options": {"id"},
@@ -65,7 +65,7 @@ class UiService:
     def _call(self, name, p):
         c = self.ceremonies
         if name == "login.start":
-            return c.login(p["host"], nonce_hash=p["nonce_hash"])
+            return c.login(p["host"], nonce_hash=p["nonce_hash"], address=p["address"])
         if name == "login.complete":
             pending = c.pending(p["id"], "login")
             from boxmunge.api.sessions import nonce_binding

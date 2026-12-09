@@ -20,17 +20,40 @@ from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, LOGIN_COOKIE, Limit
 ASSETS = Path(__file__).parent / "static"
 
 
+class UpstreamBusy(ValueError):
+    """One class of gate traffic has filled its apid allowance."""
+
+
 class Gate:
     def __init__(self, config, apid, proof_key, proxy_token):
         self.auth_host, self.hosts = config["auth_host"], config["hosts"]
         self.apid, self.proof_key, self.proxy_token = apid, proof_key, proxy_token
         self.limits = Limits()
+        # Both listeners share the 16-slot apid-gate socket. Bound each class
+        # before opening a connection, preserving capacity in both directions.
+        self.auth_slots = threading.BoundedSemaphore(8)
+        self.ceremony_slots = threading.BoundedSemaphore(8)
+
+    def _apid(self, operation, params):
+        slots = self.auth_slots if operation == "session.check" else self.ceremony_slots
+        if not slots.acquire(blocking=False):
+            raise UpstreamBusy("Gate request capacity is busy. Retry shortly.")
+        try:
+            return self.apid(operation, params)
+        finally:
+            slots.release()
 
     def login_redirect(self, host):
         nonce = secrets.token_urlsafe(32)
         binding = hashlib.sha256(nonce.encode()).hexdigest()
         return 303, {"Location": f"https://{self.auth_host}/login?" + urlencode({"host": host, "nonce_hash": binding}),
-                     "Set-Cookie": cookie(LOGIN_COOKIE, nonce, same_site="Lax")}, b""
+                     "Set-Cookie": cookie(LOGIN_COOKIE, nonce, same_site="Lax", max_age=300)}, b""
+
+    def signed_out(self, host, headers):
+        if (headers.get("Sec-Fetch-Mode") == "navigate"
+                and headers.get("Sec-Fetch-Dest") == "document"):
+            return self.login_redirect(host)
+        return 401, {}, b"Signed out. Open the dashboard to sign in again."
 
     def handle(self, method, target, headers, body):
         host = headers.get("Host", "")
@@ -51,15 +74,17 @@ class Gate:
                 return 403, {}, b"Cross-origin UI request refused. Open the dashboard directly and try again."
             session = read_cookie(headers, SESSION_COOKIE)
             if len(session) != 43:
-                return self.login_redirect(host)
+                return self.signed_out(host, headers)
             try:
-                result = self.apid("session.check", {"host": host, "session": session})
+                result = self._apid("session.check", {"host": host, "session": session})
                 if result["plugin"] != self.hosts.get(host):
                     raise ValueError("Plugin host changed. Sign in again.")
             except OSError:
                 return 503, {}, b"The gate cannot reach apid. Inspect systemctl status boxmunge-apid-gate.service over SSH."
+            except UpstreamBusy:
+                raise
             except ValueError:
-                return self.login_redirect(host)
+                return self.signed_out(host, headers)
             return 200, {"X-Boxmunge-Session-Proof": proof(self.proof_key, session, result["plugin"])}, b""
         if method == "GET" and path == "/__boxmunge/session" and host in self.hosts:
             values = query.get("code", [])
@@ -68,18 +93,23 @@ class Gate:
             self.limits.attempt(headers.get("X-Real-IP", "unknown"), "exchange")
             nonce = read_cookie(headers, LOGIN_COOKIE)
             if len(nonce) != 43:
-                raise ValueError("Login browser binding is missing. Open the dashboard and sign in again.")
-            result = self.apid("session.exchange", {"host": host, "code": values[0],
+                return 400, {"Content-Type": "text/html; charset=utf-8"}, (
+                    b'<!doctype html><html lang="en"><meta charset="utf-8">'
+                    b'<title>Sign in again</title><h1>Sign in again</h1>'
+                    b'<p>This login link belongs to the browser that opened the dashboard. '
+                    b'Open this dashboard here to start a new login.</p>'
+                    b'<p><a href="/">Sign in again</a></p></html>')
+            result = self._apid("session.exchange", {"host": host, "code": values[0],
                                                   "nonce_hash": hashlib.sha256(nonce.encode()).hexdigest()})
             return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": [cookie(SESSION_COOKIE, result["session"]), cookie(LOGIN_COOKIE, "", clear=True, same_site="Lax")]}, (ASSETS / "session.html").read_bytes()
         if method == "GET" and path == "/__boxmunge/session.js" and host in self.hosts:
             return 200, {"Content-Type": "text/javascript"}, (ASSETS / "session.js").read_bytes()
         if method == "POST" and path == "/__boxmunge/logout" and host in self.hosts:
             check_csrf(headers, host)
-            self.apid("session.logout", {"session": read_cookie(headers, SESSION_COOKIE)})
+            self._apid("session.logout", {"session": read_cookie(headers, SESSION_COOKIE)})
             return 200, {"Set-Cookie": cookie(SESSION_COOKIE, "", clear=True)}, b"{}"
         if method == "GET" and path == "/__boxmunge/csrf" and host in self.hosts:
-            self.apid("session.check", {"host": host, "session": read_cookie(headers, SESSION_COOKIE)})
+            self._apid("session.check", {"host": host, "session": read_cookie(headers, SESSION_COOKIE)})
             token = secrets.token_urlsafe(32)
             return 200, {"Set-Cookie": cookie(CSRF_COOKIE, token)}, json.dumps({"csrf": token}).encode()
         if host != self.auth_host:
@@ -105,10 +135,10 @@ class Gate:
             if "host" in params and params["host"] not in self.hosts:
                 raise ValueError("Unknown UI host. Choose an installed plugin.")
             self.limits.attempt(ip, "approval" if operation.startswith("approval.") else "login")
-            if operation in ("login.complete", "approval.complete"):
+            if operation in ("login.start", "login.complete", "approval.complete"):
                 from gate.security import address_key
                 params["address"] = address_key(ip)
-            result = self.apid(operation, params)
+            result = self._apid(operation, params)
             return 200, {}, json.dumps(result).encode()
         return 404, {}, b"No gate page here. Open /login."
 
@@ -200,6 +230,8 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw) != length:
                 raise ValueError("Gate request was incomplete. Reload the page.")
             status, headers, payload = self.server.gate.handle(self.command, self.path, self.headers, raw)
+        except UpstreamBusy as exc:
+            status, headers, payload = 503, {}, json.dumps({"error": str(exc)}).encode()
         except (ValueError, TypeError, KeyError) as exc:
             status, headers, payload = 400, {}, json.dumps({"error": str(exc)}).encode()
         except OSError:

@@ -53,7 +53,8 @@ assert b'gate.js' in response.read()
 assert response.headers['Cross-Origin-Opener-Policy'] == 'same-origin'
 import http.client
 c = http.client.HTTPConnection('127.0.0.1', 8001, timeout=1)
-c.request('GET', '/forward-auth', headers={'Host': 'ui.example.com', 'X-Gate-Proxy': 'a' * 64})
+c.request('GET', '/forward-auth', headers={'Host': 'ui.example.com', 'X-Gate-Proxy': 'a' * 64,
+    'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'})
 r = c.getresponse()
 assert r.status == 303
 assert '__Host-boxmunge-login-nonce=' in r.headers['Set-Cookie']

@@ -16,8 +16,8 @@ CSRF_COOKIE = "__Host-boxmunge-csrf"
 CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
 
 
-def cookie(name, value, *, clear=False, same_site="Strict"):
-    return f"{name}={value}; Path=/; Secure; HttpOnly; SameSite={same_site}; Max-Age={0 if clear else 604800}"
+def cookie(name, value, *, clear=False, same_site="Strict", max_age=604800):
+    return f"{name}={value}; Path=/; Secure; HttpOnly; SameSite={same_site}; Max-Age={0 if clear else max_age}"
 
 
 def read_cookie(headers, name):
