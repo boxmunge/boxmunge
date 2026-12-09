@@ -23,25 +23,22 @@ def check(grant: PluginGrant, name: str, params: dict, paths, result_schemas, *,
             return
         if record is None or not grant.allows(record["project"]):
             _refuse()
-    if grant.projects != "all" and "project" not in params and name not in {
-            "status.get", "projects.list", "health.get", "jobs.list", "job.get", "job.events", "platform.info"}:
+    if grant.all_tier is None and "project" not in params and name not in {"job.get", "job.events"}:
         raise ActionError(ErrorCode.FORBIDDEN,
-                          "This read needs an explicit project. Choose a project in the plugin's grant.")
+                          "This box-wide read needs all-project coverage. Choose an explicit project in the plugin's grant.")
 
 
 def filter_result(grant: PluginGrant, name: str, data: dict) -> dict:
     if name == "jobs.list":
-        return {**data, "jobs": [j for j in data["jobs"] if (
+        return {**(data if grant.all_tier is not None else {}), "jobs": [j for j in data["jobs"] if (
             grant.security_view and j["principal"] == grant.principal.id if j["action"] == "sessions.end"
-            else grant.projects == "all" or grant.allows(j["project"]))]}
-    if grant.projects == "all":
+            else grant.all_tier is not None or grant.allows(j["project"]))]}
+    if grant.all_tier is not None:
         return data
     if name == "status.get":
         return {"projects": [p for p in data["projects"] if grant.allows(p["project"])]}
     if name == "projects.list":
         return {"projects": [p for p in data["projects"] if grant.allows(p)]}
-    if name == "jobs.list":
-        return {"jobs": [j for j in data["jobs"] if grant.allows(j["project"])]}
     if name == "health.get":
         return {"healthy": False, "exit_code": 1, "checks": [{"name": "scope", "status": "skip",
             "detail": "Box-wide health needs a grant for all projects. Use project.health for each project."}]}

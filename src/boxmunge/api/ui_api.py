@@ -108,6 +108,8 @@ class UiService:
             # Live resource grants are checked before the assertion can be approved.
             principal = self.auth.grants.get(pending["payload"]["principal"].partition(":")[2]).principal
             grant = self.auth.grants.authorize(principal, pending["payload"]["params"])
+            action = self.ceremonies.registry.get(pending["payload"]["action"])
+            grant.require(action.tier, pending["payload"]["params"].get("project"))
             if pending["payload"]["action"] == "sessions.end":
                 from boxmunge.api.plugin_grants import require_security
                 require_security(grant)

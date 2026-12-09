@@ -16,7 +16,7 @@ from boxmunge.api.invoke import Invoker
 from boxmunge.api.job_writer import new_record
 from boxmunge.api.jobs import JobStore
 from boxmunge.api.plugin_grants import PluginGrants
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.risk import Risk, app_risk
 from boxmunge.api.sessions import Sessions, make_proof
@@ -26,7 +26,7 @@ from tests.api.fakes import StubHost
 from tests.api.software_authenticator import Authenticator
 
 RP = "auth.box.example.com"
-PLUGIN = Principal.plugin("dashboard", Tier.OPERATE)
+PLUGIN = Principal.plugin("dashboard")
 KEY = b"s" * 32
 
 
@@ -35,8 +35,7 @@ def system(paths, monkeypatch):
     paths.audit_log.touch()
     paths.project_dir("myapp").mkdir(parents=True)
     paths.jobs_queue.mkdir(parents=True)
-    doc = {"version": 1, "plugins": {"dashboard": {"revision": "r1", "grant": "operate",
-        "projects": ["myapp"], "host": "ui.example.com", "uid": 62000}}}
+    doc = {"version": 1, "plugins": {"dashboard": {'revision': 'r1', 'host': 'ui.example.com', 'uid': 62000, 'grant': {'myapp': 'operate'}}}}
     path = paths.config / "plugins.yml"
     path.write_text(yaml.safe_dump(doc))
     path.chmod(0o600)
@@ -177,9 +176,9 @@ def test_real_worker_rebuilds_plugin_and_runs_once(system, paths, monkeypatch, t
 @pytest.mark.parametrize("tier", ["govern", "platform"])
 def test_no_registration_can_grant_privileged_tiers(system, paths, tier):
     _, auth, _, _, doc = system
-    doc["plugins"]["dashboard"]["grant"] = tier
+    doc["plugins"]["dashboard"]["grant"] = {"myapp": tier}
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
-    with pytest.raises(StateError, match="only observe or operate"):
+    with pytest.raises(StateError, match="observe or operate"):
         auth.grants.get("dashboard")
 
 

@@ -10,16 +10,17 @@ import yaml
 from boxmunge.api.principal import Principal, Tier
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.fs_nofollow import open_regular_nofollow
-from boxmunge.paths import BoxPaths, validate_storage_project_name
+from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
+from boxmunge.plugin_grant_map import registration
 
 
 @dataclass(frozen=True)
 class PluginGrant:
     name: str
     revision: str
-    tier: Tier
-    projects: tuple[str, ...] | str
+    project_tiers: dict[str, Tier]
+    all_tier: Tier | None
     host: str
     uid: int
     release: dict | None = None
@@ -29,10 +30,24 @@ class PluginGrant:
 
     @property
     def principal(self) -> Principal:
-        return Principal.plugin(self.name, self.tier)
+        return Principal.plugin(self.name)
 
     def allows(self, project: str | None) -> bool:
-        return project is not None and (self.projects == "all" or project in self.projects)
+        return project is not None and self.tier_for(project) is not None
+
+    def tier_for(self, project):
+        if project is None:
+            return min([*self.project_tiers.values(), *([self.all_tier] if self.all_tier else [])], key=lambda t: t.rank)
+        return self.project_tiers.get(project, self.all_tier)
+
+    def require(self, tier, project=None):
+        actual = self.tier_for(project)
+        if actual is None or actual.rank < tier.rank:
+            raise ActionError(ErrorCode.FORBIDDEN, f"This plugin has no {tier.value} grant for {project or 'this box-wide action'}. Ask the operator to review plugin grants.")
+
+    def registration(self):
+        return {"grant": {name: tier.value for name, tier in self.project_tiers.items()},
+                **({"all": self.all_tier.value} if self.all_tier else {})}
 
 
 class PluginGrants:
@@ -56,21 +71,15 @@ class PluginGrants:
                 raise ValueError("invalid registration document")
             result = {}
             for name, entry in doc["plugins"].items():
-                Principal.plugin(name, Tier.OBSERVE)
-                if (not isinstance(entry, dict) or not {"revision", "grant", "projects", "host", "uid"} <= set(entry)
-                        or set(entry) - {"revision", "grant", "projects", "host", "uid", "release", "phase", "data_limit_bytes", "security_view"}):
+                Principal.plugin(name)
+                if (not isinstance(entry, dict) or not {"revision", "grant", "host", "uid"} <= set(entry)
+                        or set(entry) - {"revision", "grant", "all", "host", "uid", "release", "phase", "data_limit_bytes", "security_view"}):
                     raise ValueError("invalid plugin registration")
-                tier = Tier(entry["grant"])
-                if tier not in (Tier.OBSERVE, Tier.OPERATE):
-                    raise ValueError("plugins may receive only observe or operate")
-                projects = entry["projects"]
-                if projects != "all":
-                    if (not isinstance(projects, list) or not projects or len(projects) > 256
-                            or len(projects) != len(set(projects))):
-                        raise ValueError("projects must be a nonempty unique list or all")
-                    for project in projects:
-                        validate_storage_project_name(project)
-                    projects = tuple(projects)
+                if entry.get("release") is not None and not isinstance(entry["release"], dict):
+                    raise ValueError("invalid release")
+                registration(entry["grant"], entry.get("all"), role=(entry.get("release") or {}).get("role", "ui"))
+                tiers = {project: Tier(tier) for project, tier in entry["grant"].items()}
+                default = Tier(entry["all"]) if "all" in entry else None
                 if (not isinstance(entry["revision"], str) or not entry["revision"]
                         or len(entry["revision"]) > 64 or not isinstance(entry["host"], str)
                         or type(entry["uid"]) is not int or not 62000 <= entry["uid"] < 62128):
@@ -86,7 +95,7 @@ class PluginGrants:
                         raise ValueError("plugin data requires a pinned publisher")
                 if type(entry.get("security_view", False)) is not bool:
                     raise ValueError("security_view must be boolean")
-                result[name] = PluginGrant(name, entry["revision"], tier, projects, entry["host"], entry["uid"], release, phase, data_limit, entry.get("security_view", False))
+                result[name] = PluginGrant(name, entry["revision"], tiers, default, entry["host"], entry["uid"], release, phase, data_limit, entry.get("security_view", False))
             if len({g.uid for g in result.values()}) != len(result) or len({g.host for g in result.values()}) != len(result):
                 raise ValueError("plugin UIDs and UI hosts must be unique")
             return result

@@ -43,7 +43,7 @@ def build_dev_app(root: Path, plugin: str, *, controls=False, dev_apps=()) -> Ap
     paths = BoxPaths(root.resolve())
     invoker = Invoker(build_registry(), paths, FixtureHost(paths),
                       AuditLog(paths.audit_log, create=True), served_tiers=DEV_SERVED_TIERS)
-    return ApiApp(invoker, Principal.plugin(plugin, Tier.OBSERVE), mode="dev")
+    return ApiApp(invoker, Principal.plugin(plugin), mode="dev")
 
 
 def run_dev(root: Path, socket_path: Path, plugin: str, *, exit_on_stdin_eof: bool = False, controls=False, dev_apps=()) -> None:

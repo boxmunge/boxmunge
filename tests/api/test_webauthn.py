@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from boxmunge.api import passkeys, webauthn as wa
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from tests.api.software_authenticator import Authenticator, cbor
 
 RP = "auth.box.example.com"
@@ -97,7 +97,7 @@ def test_store_counter_is_synced_before_success_and_never_regresses(paths, devic
     with pytest.raises(wa.VerificationError, match="counter"):
         store.verify(response, CHALLENGE, RP)
     assert store.listing(Principal.operator())[0]["label"] == "phone"
-    for principal in (Principal.agent("test"), Principal.plugin("test", Tier.OPERATE), Principal.gate()):
+    for principal in (Principal.agent("test"), Principal.plugin("test"), Principal.gate()):
         with pytest.raises(wa.VerificationError, match="operator"):
             store.remove(principal, wa.encode(device.id))
 

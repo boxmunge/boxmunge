@@ -109,9 +109,9 @@ def test_internal_canary_storage_is_addressable_without_project_admission(paths)
 
 
 def test_plugin_calls_cannot_admit_the_internal_canary(paths):
-    from boxmunge.api.principal import Principal, Tier
+    from boxmunge.api.principal import Principal
     from boxmunge.api.result import ActionError, ErrorCode
     from tests.api.fakes import make_invoker
     with pytest.raises(ActionError) as exc:
-        make_invoker(paths).invoke("project.get", {"project": "boxmunge-canary"}, Principal.plugin("dashboard", Tier.OBSERVE))
+        make_invoker(paths).invoke("project.get", {"project": "boxmunge-canary"}, Principal.plugin("dashboard"))
     assert exc.value.code is ErrorCode.INVALID_PARAMS

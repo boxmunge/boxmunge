@@ -31,7 +31,7 @@ class RootRequests:
             action = self.invoker._registry.get(record["action"])
             principal, execution, evidence = self.service.verify(
                 self.invoker.paths, record, read(self.invoker.paths, record)["plan"], action)
-            return {"principal": principal.id, "tier": principal.grant.value,
+            return {"principal": principal.id,
                     "execution": execution, "evidence": evidence}
         return self.operator(doc)
 

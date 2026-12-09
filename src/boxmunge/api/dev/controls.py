@@ -181,7 +181,7 @@ def build(root, plugin, *, dev_apps=()):
         atomic_write_text(manifest_path, yaml.safe_dump(doc), refuse_link=True)
         keys.provision(directory.name, os.getuid(), os.getgid(), 0)
         projects.append(directory.name)
-    registration = {"version": 1, "plugins": {plugin: {"revision": "fixture", "grant": "operate", "projects": projects,
+    registration = {"version": 1, "plugins": {plugin: {"revision": "fixture", "grant": {"shop": "operate"}, "all": "observe",
         "host": "ui.fixture.example.test", "uid": 62000}}}
     atomic_write_text(paths.config / "plugins.yml", yaml.safe_dump(registration), mode=0o600, refuse_link=True)
     grants = PluginGrants(paths, owner=os.getuid())
@@ -209,4 +209,4 @@ def build(root, plugin, *, dev_apps=()):
         apps = relay(paths, keys, configured)
     invoker = Invoker(registry, paths, host, audit, served_tiers=frozenset({Tier.OBSERVE, Tier.OPERATE}),
         jobs=True, authorization=auth, app_relay=apps)
-    return ControlsApp(invoker, Principal.plugin(plugin, Tier.OPERATE), auth, device, session)
+    return ControlsApp(invoker, Principal.plugin(plugin), auth, device, session)

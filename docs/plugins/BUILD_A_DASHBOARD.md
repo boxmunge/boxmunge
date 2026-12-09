@@ -165,8 +165,35 @@ downgrade to a version that does not support them.
 
 The operator runs `plugin install` over SSH with the image, version, publisher
 issuer and subject. On first installation, `--auth-host` creates the gate's
-host identity. `--confirm-all-projects` explicitly accepts the starter's fleet
-scope. Prefer an explicit project list for a narrower custom dashboard.
+host identity. The starter requests `operate: [shop]` and `observe: all`: change
+`shop` to the project whose actions your UI actually runs. Take operate only
+where an action is needed. For example:
+
+```yaml
+plugin:
+  name: dashboard
+  api: ">=1.0,<2.0"
+  role: ui
+  routes: {host: ui}
+  grant:
+    operate: [shop]
+    observe: all
+```
+
+Use `plugin install ... --operate shop --observe all` to override the request,
+or `plugin grants dashboard --operate shop --observe all` to change it later.
+Any operate install prints the full grant and prompts (`--yes` for unattended
+confirmation). `operate: all` also needs `--confirm-all-projects`; an observe
+fleet default does not. Updates keep the lower tier per project and drop projects
+outside either side; widening needs `--accept-requested-grant`. Only one tier may
+be all; named lists cannot overlap. Assistant plugins can request observe only.
+The separate `projects` field and scalar grant are refused.
+
+`GET /v1/actions` reports effective per-project tiers. The starter keeps data
+panels readable and disables action buttons for observe projects. A named-only
+scope receives per-project SSE snapshots; box-wide reads require all coverage.
+Do not infer authorization from a visible button: apid checks the live grant
+again for approvals, queued jobs, app actions, backups and event batches.
 `plugin grants`, `plugin remove` and `plugin heal` are SSH-only operations.
 
 Enroll a real passkey with `ui enroll` over SSH and open the printed enrollment

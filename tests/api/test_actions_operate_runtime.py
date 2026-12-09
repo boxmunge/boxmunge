@@ -361,7 +361,7 @@ def test_backup_kind_is_derived_from_the_principal(paths, monkeypatch, plugin):
     from types import SimpleNamespace
     from dataclasses import replace
     from boxmunge.backup import BackupKind
-    principal = Principal.plugin("dashboard", Tier.OPERATE) if plugin else Principal.operator()
+    principal = Principal.plugin("dashboard") if plugin else Principal.operator()
     context = replace(_ctx(paths), principal=principal)
     kinds = []
     def snapshot(project, paths, *, kind=BackupKind.MANUAL):

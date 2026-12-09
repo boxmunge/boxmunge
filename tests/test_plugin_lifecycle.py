@@ -14,8 +14,7 @@ from boxmunge.plugin_store import PluginStore
 from boxmunge.supply_chain.verify import Identity
 
 IDENTITY = Identity("https://issuer.example.com", "^publisher$", "registry.example.com/plugins/dashboard")
-BLOCK = {"name": "dashboard", "api": ">=1.0,<2.0", "grant": "operate", "role": "ui",
-         "routes": {"host": "ui"}, "projects": ["myapp"]}
+BLOCK = {'name': 'dashboard', 'api': '>=1.0,<2.0', 'role': 'ui', 'routes': {'host': 'ui'}, 'grant': {'operate': ['myapp']}}
 IMAGE = "registry.example.com/plugins/dashboard@sha256:" + "a" * 64
 
 
@@ -70,9 +69,9 @@ def install(manager, **kwargs):
 def test_install_grant_change_remove_and_heal(manager):
     result = install(manager)
     assert result["uid"] == 62000 and result["phase"] == "active"
-    assert manager.store.get("dashboard").tier.value == "operate"
+    assert manager.store.get("dashboard").tier_for("myapp").value == "operate"
     manager.heal()
-    manager.grants("dashboard", "observe", ["myapp"])
+    manager.grants("dashboard", observe=["myapp"])
     assert manager.store.get("dashboard").revision != result["revision"]
     manager.remove("dashboard")
     assert not manager.store.entries()
@@ -116,11 +115,11 @@ def test_failed_remove_revokes_first_and_can_be_retried(manager):
 
 
 def test_all_projects_requires_explicit_operator_confirmation(manager):
-    manager.backend.block["projects"] = "all"
+    manager.backend.block["grant"] = {"operate": "all"}
     with pytest.raises(ValueError, match="confirm-all-projects"):
         install(manager)
     assert not manager.store.entries()
-    assert install(manager, confirm_all=True)["projects"] == "all"
+    assert install(manager, confirm_all=True)["all"] == "operate"
 
 
 def test_upgrade_cannot_change_the_publisher_pin(manager):
@@ -139,10 +138,10 @@ def test_no_plugin_grant_value_can_reach_privileged_actions(grant):
 
 
 def test_assistant_cannot_be_upgraded_to_operate(manager):
-    manager.backend.block.update(role="assistant", grant="observe")
+    manager.backend.block.update(role="assistant", grant={"observe": ["myapp"]})
     install(manager)
     with pytest.raises(ValueError, match="observe only"):
-        manager.grants("dashboard", "operate", ["myapp"])
+        manager.grants("dashboard", operate=["myapp"])
 
 
 def test_generated_model_has_one_socket_mount_and_no_project_network():
@@ -176,38 +175,37 @@ def test_unreadable_probation_does_not_allow_plugin_activation(manager, paths, t
 
 def test_update_keeps_the_operator_tier_and_intersects_scope(manager):
     install(manager)
-    manager.grants("dashboard", "observe", ["myapp"])
-    manager.backend.block.update(grant="operate", projects=["myapp", "other"])
+    manager.grants("dashboard", observe=["myapp"])
+    manager.backend.block.update(grant={"operate": ["myapp", "other"]})
     record = install(manager)
-    assert (record["grant"], record["projects"]) == ("observe", ["myapp"])
+    assert record["grant"] == {"myapp": "observe"}
     record = install(manager, accept_requested_grant=True)
-    assert (record["grant"], record["projects"]) == ("operate", ["myapp", "other"])
-    manager.backend.block.update(grant="observe", projects=["other"])
+    assert record["grant"] == {"myapp": "operate", "other": "operate"}
+    manager.backend.block.update(grant={"observe": ["other"]})
     record = install(manager)
-    assert (record["grant"], record["projects"]) == ("observe", ["other"])
+    assert record["grant"] == {"other": "observe"}
 
 
-def test_update_does_not_reconfirm_a_kept_all_scope(manager):
-    manager.backend.block["projects"] = "all"
+def test_operate_all_is_confirmed_and_a_named_update_narrows_it(manager):
+    manager.backend.block["grant"] = {"operate": "all"}
     install(manager, confirm_all=True)
-    assert install(manager)["projects"] == "all"
-    manager.backend.block["projects"] = ["myapp"]
-    assert install(manager)["projects"] == ["myapp"]
-
-
-def test_role_change_requires_a_valid_kept_grant(manager):
-    install(manager)
-    manager.backend.block.update(role="assistant", grant="observe")
-    with pytest.raises(ValueError, match="cannot keep"):
+    with pytest.raises(ValueError, match="confirm-all-projects"):
         install(manager)
-    manager.grants("dashboard", "observe", ["myapp"])
-    assert install(manager)["grant"] == "observe"
+    assert install(manager, confirm_all=True)["all"] == "operate"
+    manager.backend.block["grant"] = {"operate": ["myapp"]}
+    assert install(manager)["grant"] == {"myapp": "operate"}
+
+
+def test_assistant_role_change_narrows_the_kept_grant(manager):
+    install(manager)
+    manager.backend.block.update(role="assistant", grant={"observe": ["myapp"]})
+    assert install(manager)["grant"] == {"myapp": "observe"}
 
 
 def test_first_operate_install_prints_grant_and_requires_confirmation(manager, capsys):
     with pytest.raises(ValueError, match="not confirmed"):
         install(manager, confirm_operate=False)
-    assert "operate; projects: myapp" in capsys.readouterr().out
+    assert "myapp: operate" in capsys.readouterr().out
     assert not manager.store.entries()
     assert "provision" not in manager.backend.calls
 
@@ -275,5 +273,5 @@ def test_security_view_is_explicit_kept_on_update_and_can_be_revoked(manager, mo
     monkeypatch.setattr(plugin_cmd, "PluginStore", lambda paths: manager.store)
     plugin_cmd.run(["list"], manager.paths)
     assert "security_view" in capsys.readouterr().out
-    manager.grants("dashboard", "observe", ["myapp"], security_view=False)
+    manager.grants("dashboard", observe=["myapp"], security_view=False)
     assert not manager.store.get("dashboard").security_view

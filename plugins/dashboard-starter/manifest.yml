@@ -2,10 +2,14 @@ schema_version: 3
 project: dashboard
 plugin:
   name: dashboard
-  api: ">=1.0,<2.0"
+  api: '>=1.0,<2.0'
   role: ui
-  grant: operate
-  projects: all
-  routes: {host: ui}
+  grant:
+    operate: [shop]
+    observe: all
+  routes:
+    host: ui
 services:
-  ui: {port: 8000, internal: true}
+  ui:
+    port: 8000
+    internal: true

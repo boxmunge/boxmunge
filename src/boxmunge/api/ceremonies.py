@@ -151,6 +151,7 @@ class Ceremonies:
         if problem:
             raise VerificationError(problem)
         grant = self.authorize_resource(principal, params)
+        grant.require(action.tier, params.get("project"))
         if name == "sessions.end":
             from boxmunge.api.plugin_grants import require_security
             require_security(grant)

@@ -2,10 +2,13 @@ schema_version: 3
 project: badge
 plugin:
   name: badge
-  api: ">=1.0,<2.0"
+  api: '>=1.0,<2.0'
   role: ui
-  grant: observe
-  projects: all
-  routes: {host: badge}
+  grant:
+    observe: all
+  routes:
+    host: badge
 services:
-  ui: {port: 8000, internal: true}
+  ui:
+    port: 8000
+    internal: true

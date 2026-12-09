@@ -39,8 +39,9 @@ connects through. Nothing you send can change it. An MCP session is `agent:mcp(<
 over the deploy shell, the deploy key is the operator (`operator:ssh`), so an agent using that
 key has the operator's authority, short of the supervisor-only actions.
 
-**Grant.** The highest tier your plugin may use, set when the operator installs it: `observe` or
-`operate`. The catalog lists only what your grant allows.
+**Grant.** The operator sets `observe` or `operate` for each project, with an optional
+all-project default. The catalog reports each effective project tier. Take operate
+only where the plugin actually runs actions.
 
 ## Plugins display; projects do work
 
@@ -235,7 +236,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | Action | Parameters | Returns |
 |---|---|---|
 | `platform.info` | none | `api_version`, `server_version`, `build`, `min_client_version`, `schema_version`, `hostname` |
-| `status.get` | none | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
+| `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
 | `project.get` | `project` | `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
@@ -490,14 +491,55 @@ are durable before an approval becomes usable. Only high-risk approvals enter
 that normal nightly digest; there is no per-action push or phone approval step.
 
 `plugin install` verifies a signed OCI image against the explicitly chosen
-publisher. Its closed manifest asks for observe/operate and a project list or
-all projects. All-project access requires explicit confirmation. A first operate install
-prints its effective grant and prompts; `--yes` explicitly confirms it for unattended use.
-Updates keep or narrow the operator's tier and scope, intersecting them with the new release's
-request. Adopting a wider request requires `--accept-requested-grant` (and
-`--confirm-all-projects` when applicable). An incompatible role requires the operator to narrow
-the grant explicitly first. Assistant
-plugins can request observe only. Root-owned registration determines the live
+publisher. Its closed manifest asks for project-specific observe/operate tiers:
+
+```yaml
+plugin:
+  name: dashboard
+  api: ">=1.0,<2.0"
+  role: ui
+  routes: {host: ui}
+  grant:
+    operate: [shop]
+    observe: all
+```
+
+Either tier may be omitted; at least one is required. Lists are nonempty and
+unique. A named project under both tiers is an error; only one tier may be `all`.
+That default covers every other project, including projects added later. Assistant
+plugins can request only observe. The scalar grant and separate projects field
+are no longer accepted.
+
+Take operate only where the plugin actually runs actions. The operator can
+replace a request with `plugin install ... --operate shop --observe all`, or set
+it later with `plugin grants dashboard --operate shop --observe all`.
+Any operate install prints the complete grant and asks for confirmation; `--yes`
+confirms unattended use. `operate: all` also requires `--confirm-all-projects`.
+An observe default alone needs no operate confirmation.
+
+Updates take the pointwise lower tier on the intersection of the operator's
+kept grant and the new request. Named entries resolve against the other side's
+`all` default. A project present on only one side is dropped; an assistant update
+narrows operate entries to observe. Widening requires `--accept-requested-grant`
+and the normal operate/all confirmations. Explicit install overrides also obey
+that update rule. `plugin grants` is the operator's explicit grant change.
+
+Root registrations contain `grant: {shop: operate}` plus optional `all: observe`;
+the default is a separate field so a project literally named `all` remains
+unambiguous. A plugin principal has no fixed tier. Every authorization, approval,
+worker execution and backup request checks the current tier for its project.
+Requests with no project use the lowest tier held anywhere. Box-wide reads also
+need an `all` default; `status.get` and `jobs.list` can instead name one project.
+Job reads derive their project from the stored record. Named-scope SSE snapshots
+assemble authorized per-project reads and mark box health unavailable. App events
+need observe on their provider; narrowing access is checked before each batch.
+The action catalog reports `project_tiers`, `all_tier` when present, and the
+no-project `effective_tier`. Read access never implies permission to use an
+app action shown by `app.catalog`; the starter disables its button on observe
+projects. Security views remain a separate explicit permission; ending sessions
+also needs the plugin's no-project operate tier.
+
+ Root-owned registration determines the live
 grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
 and `plugin heal` are SSH-only. The gate and plugins use private ingress
 networks, mapped numeric UIDs, systemd sockets and read-only root filesystems.
@@ -742,8 +784,8 @@ return navigation supplies no authorization. The starter sends its current path.
 
 ### Opt-in security views
 
-`plugin install ... --security-view` or `plugin grants NAME --grant operate
---projects all --security-view` explicitly grants the separate `security_view`
+`plugin install ... --security-view` or `plugin grants NAME --operate all
+--confirm-all-projects --security-view` explicitly grants the separate `security_view`
 permission. `plugin list` shows it. Omit it to keep security records private;
 `plugin grants ... --no-security-view` revokes it. Updates keep the operator's
 choice. This permission never permits passkey enrollment or removal: those stay

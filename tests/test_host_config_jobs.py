@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 from boxmunge import host_config_alert
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError
 from boxmunge.commands import check_all, test_alert
 from boxmunge.commands.backup_sync_cmd import run_backup_sync
@@ -173,7 +173,7 @@ class TestACommandRunByHandRefuses:
         _write(paths, {**CONFIG, "hostname": ["box.example.com"]})
         with pytest.raises(ActionError) as refused:
             make_invoker(paths).invoke("platform.info", {},
-                                       Principal.plugin("webui", Tier.OBSERVE))
+                                       Principal.plugin("webui"))
         assert "'hostname'" in refused.value.message
 
     def test_a_strict_load_names_every_wrong_setting(self, box) -> None:

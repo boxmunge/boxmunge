@@ -114,7 +114,7 @@ def test_no_plugin_or_assistant_reaches_govern_or_platform(kind, grant) -> None:
 
 
 def test_catalog_is_json(paths) -> None:
-    catalog = make_invoker(paths).catalog(Principal.plugin("webui", Tier.OBSERVE))
+    catalog = make_invoker(paths).catalog(Principal.plugin("webui"))
     assert {entry["name"] for entry in json.loads(json.dumps(catalog))} == PHASE_A_ACTIONS
 
 
@@ -161,7 +161,7 @@ def test_every_action_runs_silently_against_the_fixture(fixture_paths, capfd) ->
     calls = _sweep_calls(fixture_paths)
     assert {name for name, _ in calls} == PHASE_A_ACTIONS
     for name, params in calls:
-        invoker.invoke(name, params, Principal.plugin("webui", Tier.OBSERVE))
+        invoker.invoke(name, params, Principal.plugin("webui"))
     assert capfd.readouterr() == ("", "")
 
 
@@ -185,7 +185,7 @@ def test_every_timestamp_any_action_returns_is_utc_with_a_z(fixture_paths) -> No
     invoker = make_invoker(fixture_paths, host=FixtureHost(fixture_paths))
     bad = []
     for name, params in _sweep_calls(fixture_paths):
-        data = invoker.invoke(name, params, Principal.plugin("webui", Tier.OBSERVE)).data
+        data = invoker.invoke(name, params, Principal.plugin("webui")).data
         if name == "project.logs":
             continue  # container log lines are text, timestamps inside them are not fields
         bad += [(name, s) for s in _strings(data)

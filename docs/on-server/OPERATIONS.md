@@ -4672,7 +4672,8 @@ The new host needs valid DNS and HTTPS before browser enrollment can work.
 
 ## Plugin installation
 
-`plugin list --json` shows each plugin's grant, projects and install state. Changes need the
+`plugin list --json` shows each project's tier, the optional all-project default,
+security_view permission and install state. Changes need the
 supervisor account. First run `ui setup` as described above and enroll a passkey.
 Use `sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z` with
 `--publisher-issuer URL --publisher-subject '^EXPECTED$'`. These flags pin the publisher
@@ -4684,11 +4685,15 @@ The portable local Docker driver has no hard write quota: health warns at 80%, a
 and starts refuse at the limit. An already running plugin can still write files; keep host disk headroom.
 Project backups include `/data` through the platform helper, encrypted and signed as usual.
 The UI and auth hosts must have DNS records pointing to this box. `--host` sets the UI host.
-A declaration for all projects needs `--confirm-all-projects`.
+An operate default for all projects needs `--confirm-all-projects`. Any operate
+install prints the complete grant and prompts; `--yes` confirms unattended use.
 
-`sudo boxmunge-server plugin grants NAME --grant observe|operate --projects myapp,other`
-changes scope and revokes earlier queued authority. Use `all --confirm-all-projects` only after
-reviewing that wider access. Plugins can never receive govern or platform authority.
+`sudo boxmunge-server plugin grants NAME --operate myapp --observe all`
+grants operate on myapp and observe elsewhere, and revokes earlier queued authority.
+Take operate only where the plugin runs actions. Use `--operate all --confirm-all-projects`
+only after reviewing that wider access. `--security-view` explicitly opts into session,
+passkey-label, sign-in and paged apid-log views; `--no-security-view` revokes that permission.
+Updates take the lower tier per project and cannot widen without `--accept-requested-grant`. Plugins can never receive govern or platform authority.
 `sudo boxmunge-server plugin remove NAME` revokes access before removing routes, sockets and
 containers. It retains `/data`; add `--purge` to delete that volume explicitly.
 Project files and backups remain for inspection in either case. Retained data is bound to its

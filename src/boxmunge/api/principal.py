@@ -49,7 +49,7 @@ SUPERVISOR_VIA = "supervisor"
 AUTO_UPDATE_TIMER = "boxmunge-auto-update"
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 _CLIENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-_GRANTED_KINDS = frozenset({PrincipalKind.TIMER, PrincipalKind.PLUGIN,
+_GRANTED_KINDS = frozenset({PrincipalKind.TIMER,
                             PrincipalKind.ASSISTANT})
 
 
@@ -109,8 +109,8 @@ class Principal:
         return cls(PrincipalKind.TIMER, unit, grant)
 
     @classmethod
-    def plugin(cls, name: str, grant: Tier) -> Principal:
-        return cls(PrincipalKind.PLUGIN, name, grant)
+    def plugin(cls, name: str) -> Principal:
+        return cls(PrincipalKind.PLUGIN, name)
 
     @classmethod
     def assistant(cls, name: str) -> Principal:
@@ -148,6 +148,8 @@ def refusal(principal: Principal, tier: Tier, *, agent_allowed: bool = False) ->
         return f"{tier.value} actions are never available to {kind.value}s."
     if kind is PrincipalKind.ASSISTANT and tier is Tier.OPERATE:
         return "Assistants propose operate actions; the operator applies the proposal."
+    if kind is PrincipalKind.PLUGIN:
+        return None  # Root registration supplies the tier for each request project.
     return _within_grant(principal, tier)
 
 

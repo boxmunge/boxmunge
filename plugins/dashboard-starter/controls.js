@@ -86,6 +86,18 @@
     } catch (error) { popup.close(); clearPending(); message(error.message); }
   });
 
+  function projectTier(entry, project) {
+    return entry?.project_tiers?.[project] ?? entry?.all_tier ?? entry?.effective_tier;
+  }
+  function example(schema) {
+    const value = {};
+    for (const key of schema.required || []) {
+      const field = schema.properties[key];
+      value[key] = field.enum?.[0] ?? field.const ?? (field.type === "integer" ? field.minimum ?? 1 : field.type === "boolean" ? false : field.type === "object" ? {} : field.type === "array" ? [] : "");
+    }
+    return value;
+  }
+
   const platform = new Set(["project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan", "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"]);
   async function platformButtons(project, block) {
     const ui = await config;
@@ -94,7 +106,7 @@
     const result = await response.json();
     if (!result.ok) throw new Error(result.error?.message || "Platform actions are unavailable.");
     const section = node("div"); section.append(node("h4", "Platform actions"));
-    for (const action of result.data.actions.filter((a) => platform.has(a.name))) {
+    for (const action of result.data.actions.filter((a) => platform.has(a.name) && projectTier(a, project) === "operate")) {
       const button = node("button", action.name.slice("project.".length)); button.type = "button";
       button.title = action.summary;
       button.addEventListener("click", () => start({action: action.name, params: {project}, risk: action.risk, description: action.summary}));
@@ -115,17 +127,29 @@
       const result = await response.json();
       if (!result.ok) throw new Error(result.error?.message || "App admin endpoints are unavailable.");
       if (!isCurrent()) return;
+      const permissionResponse = await fetch("/api/catalog", {cache: "no-store"});
+      const permission = await permissionResponse.json();
+      if (!permission.ok) throw new Error(permission.error?.message || "Plugin grant is unavailable.");
+      const canOperate = projectTier(permission.data.actions.find((a) => a.name === "app.action"), project) === "operate";
       block.replaceChildren(node("h3", "App data and actions"));
       for (const item of result.data.data) {
         const panel = node("div"); panel.append(node("h4", item.name));
         const output = node("pre", "Loading…"); panel.append(output); block.append(panel);
         const more = node("button", "Load more"); more.type = "button"; more.hidden = true; panel.append(more);
-        let cursor;
+        let cursor, argumentsInput;
+        if (item.params_schema) {
+          const label = node("label", "Read parameters");
+          argumentsInput = node("textarea"); argumentsInput.value = JSON.stringify(example(JSON.parse(item.params_schema)), null, 2);
+          argumentsInput.setAttribute("aria-label", `Parameters for ${item.name}`); label.append(argumentsInput); panel.prepend(label);
+          const read = node("button", "Read data"); read.type = "button";
+          read.addEventListener("click", () => { cursor = undefined; more.hidden = true; load(); }); panel.append(read);
+        }
         const load = async () => {
           more.disabled = true;
           try {
             const params = {project, name: item.name};
             if (cursor !== undefined) params.cursor = cursor;
+            if (argumentsInput) params.arguments = JSON.stringify(JSON.parse(argumentsInput.value));
             const response = await fetch(`/api/app-data?${new URLSearchParams(params)}`, {cache: "no-store"});
             const body = await response.json();
             if (!body.ok) throw new Error(body.error?.message || "App data is unavailable.");
@@ -143,13 +167,11 @@
         const form = node("div");
         const label = node("label", `${action.description} · ${action.risk === "low" ? "login session" : "fresh passkey"}`);
         const input = node("textarea"); input.rows = 3; input.setAttribute("aria-label", `JSON arguments for ${action.name}`);
-        const schema = JSON.parse(action.params_schema), example = {};
-        for (const key of schema.required || []) {
-          const field = schema.properties[key];
-          example[key] = field.enum?.[0] ?? field.const ?? (field.type === "integer" ? field.minimum ?? 1 : field.type === "boolean" ? false : field.type === "object" ? {} : field.type === "array" ? [] : "");
-        }
-        input.value = JSON.stringify(example, null, 2); label.append(input);
+        const schema = JSON.parse(action.params_schema);
+        input.value = JSON.stringify(example(schema), null, 2); label.append(input);
         const button = node("button", action.description); button.type = "button";
+        button.disabled = !canOperate;
+        if (!canOperate) button.title = "This plugin has observe access to this project.";
         button.addEventListener("click", () => {
           try {
             const args = JSON.parse(input.value);

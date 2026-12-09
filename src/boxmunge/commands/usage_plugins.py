@@ -6,9 +6,11 @@ PLUGIN_USAGE = {
            --publisher-issuer URL --publisher-subject '^EXPECTED$'
            [--publisher-repository owner/repository] [--host ui.example.com]
            [--auth-host auth.example.com]  # first UI setup only
-           [--confirm-all-projects] [--data-limit-mib N]
-       sudo boxmunge-server plugin grants NAME --grant observe|operate
-           --projects myapp,other|all [--confirm-all-projects]
+           [--operate myapp,other|all] [--observe myapp,other|all]
+           [--confirm-all-projects] [--security-view] [--data-limit-mib N]
+       sudo boxmunge-server plugin grants NAME [--operate myapp,other|all]
+           [--observe myapp,other|all] [--confirm-all-projects]
+           [--security-view|--no-security-view]
        sudo boxmunge-server plugin remove NAME [--purge]
        sudo boxmunge-server plugin heal
 

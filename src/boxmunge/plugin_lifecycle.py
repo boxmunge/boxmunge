@@ -6,7 +6,8 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.fileutil import exclusive_lock, project_lock
 from boxmunge.paths import validate_project_name
-from boxmunge.plugin_manifest import validate, release_manifest
+from boxmunge.plugin_manifest import release_manifest
+from boxmunge.plugin_grant_map import request, registration, intersection, declaration, describe
 from boxmunge.plugin_store import PluginStore, allocate_uid, require_stable_platform
 from boxmunge.ui_config import validate_host
 from boxmunge.ulid import generate_ulid
@@ -19,7 +20,7 @@ class PluginManager:
         self.audit = AuditLog(paths.audit_log, create=False)
 
     def install(self, source, version, publisher, *, host=None, confirm_all=False,
-                accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None):
+                accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None, operate=None, observe=None):
         require_stable_platform(self.paths)
         metadata = {"source": source, "version": version, "host": host}
         with exclusive_lock(self.paths.config / "plugins.lock"):
@@ -42,21 +43,16 @@ class PluginManager:
                 if security_view is not None and type(security_view) is not bool:
                     raise ValueError("security_view must be explicitly enabled or disabled.")
                 security_view = security_view if security_view is not None else (previous or {}).get("security_view", False)
-                tier, scope = block["grant"], block["projects"]
+                override = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
+                granted = request(override or block["grant"], role=block["role"])
                 if previous and not accept_requested_grant:
-                    if block["role"] == "assistant" and previous["grant"] != "observe":
-                        raise ValueError("The new assistant role cannot keep the operator's operate grant. Narrow it explicitly with plugin grants before updating.")
-                    tier = "observe" if "observe" in (previous["grant"], tier) else "operate"
-                    if scope == "all":
-                        scope = previous["projects"]
-                    elif previous["projects"] != "all":
-                        scope = [project for project in previous["projects"] if project in scope]
-                    if not scope:
-                        raise ValueError("The kept grant and this release have no projects in common. Review plugin grants or explicitly --accept-requested-grant.")
-                print(f"Plugin {name}: {tier}; projects: {', '.join(scope) if scope != 'all' else 'all'}")
-                if scope == "all" and not confirm_all and (not previous or accept_requested_grant):
-                    raise ValueError("Plugin requests all projects. Inspect its publisher and rerun with --confirm-all-projects if intended.")
-                if not previous and tier == "operate" and not confirm_operate and (confirm is None or not confirm("plugin install")):
+                    granted = intersection(previous, granted)
+                registration(granted["grant"], granted.get("all"), role=block["role"])
+                print(f"Plugin {name}: {describe(granted)}" + ("; security_view" if security_view else ""))
+                if granted.get("all") == "operate" and not confirm_all:
+                    raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
+                has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
+                if has_operate and not confirm_operate and (confirm is None or not confirm("plugin install")):
                     raise ValueError("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
                 if any(record["host"] == ui_host for other, record in entries.items() if other != name):
@@ -66,7 +62,7 @@ class PluginManager:
                 self.backend.preflight(ui_host)
                 uid = previous["uid"] if previous else allocate_uid(entries)
                 with project_lock(name, self.paths):
-                    entry = {"revision": generate_ulid(), "grant": tier, "projects": scope,
+                    entry = {"revision": generate_ulid(), **granted,
                         "host": ui_host, "uid": uid, "security_view": security_view, "phase": "installing", "data_limit_bytes": data_limit_bytes,
                         "release": {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]}}
                     with locked_platform_projects(self.paths):
@@ -89,28 +85,30 @@ class PluginManager:
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}
 
-    def grants(self, name, tier, projects, *, confirm_all=False, security_view=None):
+    def grants(self, name, *, operate=None, observe=None, confirm_all=False, security_view=None):
         validate_project_name(name)
         if security_view is not None and type(security_view) is not bool:
             raise ValueError("security_view must be boolean.")
-        # Reuse the exact manifest grant validation, including assistant rules.
-        validate({"name": name, "api": ">=1.0,<2.0", "grant": tier, "projects": projects,
-                  "role": "ui", "routes": {"host": "ui"}})
-        if projects == "all" and not confirm_all:
-            raise ValueError("Grant for all projects needs --confirm-all-projects.")
         with exclusive_lock(self.paths.config / "plugins.lock"):
             entries = self.store.entries()
             if name not in entries or entries[name]["phase"] != "active":
                 raise ValueError("Plugin is not active. Inspect plugin list and complete its install first.")
-            if entries[name]["release"]["role"] == "assistant" and tier != "observe":
-                raise ValueError("Assistant plugins may receive observe only.")
-            metadata = {"plugin": name, "grant": tier, "projects": projects, "security_view": security_view}
+            role = entries[name]["release"]["role"]
+            raw = {tier: value for tier, value in (("operate", operate), ("observe", observe)) if value is not None}
+            granted = request(raw, role=role) if raw else registration(entries[name]["grant"], entries[name].get("all"), role=role)
+            if not raw and security_view is None:
+                raise ValueError("Choose --operate, --observe or an explicit security-view change.")
+            if granted.get("all") == "operate" and not confirm_all:
+                raise ValueError("Operate on all projects needs --confirm-all-projects.")
+            print(f"Plugin {name}: {describe(granted)}")
+            metadata = {"plugin": name, **granted, "security_view": security_view}
             self.audit.append(audit_record("operator:supervisor", "plugin.grants", "accepted", params=metadata))
             try:
                 if security_view is not None:
                     entries[name]["security_view"] = security_view
-                entries[name].update(grant=tier, projects=projects, revision=generate_ulid())
-                self.store.write(entries)  # revokes old jobs before restarting a daemon
+                entries[name].pop("all", None)
+                entries[name].update(**granted, revision=generate_ulid())
+                self.store.write(entries)
                 self.backend.refresh(name, entries[name])
             except BaseException:
                 outcome(self.audit, self.paths, "operator:supervisor", "plugin.grants", "failed", metadata)
@@ -154,7 +152,7 @@ class PluginManager:
                             entry["data_limit_bytes"] = DEFAULT_LIMIT
                             self.store.write(entries)
                         self.backend.provision(name, entry, {"plugin": {"name": name, "api": ">=1.0,<2.0",
-                            "role": entry["release"]["role"], "grant": entry["grant"], "projects": entry["projects"],
+                            "role": entry["release"]["role"], "grant": declaration(entry),
                             "routes": {"host": "ui"}}})
                         self.backend.activate(name, entry, active)
                     outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "succeeded", metadata)

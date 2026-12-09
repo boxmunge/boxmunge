@@ -113,7 +113,7 @@ def test_login_code_requires_its_browser_binding(service):
 
 
 def test_operator_can_list_and_revoke_a_session_by_public_id(service):
-    from boxmunge.api.principal import Principal, Tier
+    from boxmunge.api.principal import Principal
     store, _, _, session = service
     operator = Principal.operator()
     records = store.listing(operator)
@@ -122,7 +122,7 @@ def test_operator_can_list_and_revoke_a_session_by_public_id(service):
     with pytest.raises(VerificationError):
         store.touch(session, "ui.example.com")
     with pytest.raises(VerificationError):
-        store.listing(Principal.plugin("dashboard", Tier.OBSERVE))
+        store.listing(Principal.plugin("dashboard"))
 
 
 def test_unbound_older_codes_are_retired_without_losing_live_sessions(service):

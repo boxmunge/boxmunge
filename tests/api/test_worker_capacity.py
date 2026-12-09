@@ -21,7 +21,7 @@ def worker_server(sock_path, paths, monkeypatch, plugin_count):
     # Named Unix peers stand in for kernel identities on non-Linux test hosts.
     monkeypatch.setattr(app_worker, '_peer_credentials', lambda connection:
         (123, int(Path(connection.getpeername()).name.split('-')[0]), 0))
-    entries = {f'plugin-{number}': {'revision': 'r1', 'grant': 'observe', 'projects': 'all',
+    entries = {f'plugin-{number}': {'revision': 'r1', 'grant': {}, 'all': 'observe',
                'host': f'plugin-{number}.example.com', 'uid': 62000 + number}
                for number in range(plugin_count)}
     (paths.config / 'plugins.yml').write_text(json.dumps({'version': 1, 'plugins': entries}))

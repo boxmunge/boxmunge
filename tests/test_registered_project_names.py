@@ -29,7 +29,7 @@ def register(paths, name=LEGACY):
 
 
 def grant(paths, doc, project):
-    doc['plugins']['dashboard']['projects'] = [project]
+    doc['plugins']['dashboard']['grant'] = {project: 'operate'}
     (paths.config / 'plugins.yml').write_text(yaml.safe_dump(doc))
 
 
@@ -88,9 +88,9 @@ def test_grants_refer_to_legacy_projects_without_relaxing_plugin_names(system, p
     register(paths)
     grant(paths, doc, LEGACY)
     assert auth.grants.read()['dashboard'].allows(LEGACY)
-    block = {'name': 'dashboard', 'api': '>=1.0,<2.0', 'grant': 'observe',
-             'role': 'ui', 'routes': {'host': 'ui'}, 'projects': [LEGACY]}
-    assert plugin_manifest(block)['projects'] == [LEGACY]
+    block = {'name': 'dashboard', 'api': '>=1.0,<2.0', 'grant': {'observe': [LEGACY]},
+             'role': 'ui', 'routes': {'host': 'ui'}}
+    assert plugin_manifest(block)['grant'] == {'observe': [LEGACY]}
     with pytest.raises(InvalidProjectName):
         plugin_manifest({**block, 'name': LEGACY})
     with pytest.raises(InvalidProjectName):

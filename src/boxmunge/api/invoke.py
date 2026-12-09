@@ -54,7 +54,7 @@ from boxmunge.api.job_capture import CoreFailed
 from boxmunge.api.job_gate import UPGRADE_REFUSAL, upgrade_holds_gate
 from boxmunge.api.job_retention import prune
 from boxmunge.api.job_writer import new_record, publish
-from boxmunge.api.param_tiers import param_tier_refusal
+from boxmunge.api.param_tiers import param_tier_refusal, effective_tier
 from boxmunge.api.principal import Principal, PrincipalKind, Tier, refusal, supervisor_refusal
 from boxmunge.api.registry import Action, Registry
 from boxmunge.api.result import ActionError, ActionResult, ErrorCode
@@ -96,12 +96,36 @@ class Invoker:
 
     def catalog(self, principal: Principal) -> list[dict[str, Any]]:
         """Catalog entries for every action *principal* may call here."""
-        security = False
+        grant, projects = None, {}
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
-            security = self._authorization.grants.authorize(principal, {}).security_view
-        return [a.catalog_entry() for a in self._registry.available_to(principal)
-                if a.tier in self._served and (a.name != "sessions.end" or security)
-                and (not a.name.startswith("app.") or self._app_relay is not None)]
+            grant = self._authorization.grants.authorize(principal, {})
+            names = set(grant.project_tiers)
+            if grant.all_tier is not None:
+                from boxmunge.project_registry import load_registered_projects
+                names |= load_registered_projects(self._paths)
+            projects = {name: grant.tier_for(name).value for name in sorted(names)}
+        result = []
+        for action in self._registry.available_to(principal):
+            if action.tier not in self._served or action.name.startswith("app.") and self._app_relay is None:
+                continue
+            if action.name == "sessions.end" and (grant is None or not grant.security_view):
+                continue
+            if grant is None and principal.kind is PrincipalKind.PLUGIN and action.tier is Tier.OPERATE:
+                continue  # an observe-only dev API has no plugin approval verifier
+            entry = action.catalog_entry()
+            if grant is not None:
+                project_action = "project" in action.params["properties"]
+                tiers = [*grant.project_tiers.values(), *([grant.all_tier] if grant.all_tier else [])]
+                actual = max(tiers, key=lambda t: t.rank) if project_action else grant.tier_for(None)
+                if actual.rank < action.tier.rank:
+                    continue
+                if not project_action and action.name not in {"job.get", "job.events", "sessions.end"} and grant.all_tier is None:
+                    continue
+                entry.update(project_tiers=projects, effective_tier=grant.tier_for(None).value)
+                if grant.all_tier is not None:
+                    entry["all_tier"] = grant.all_tier.value
+            result.append(entry)
+        return result
 
     def invoke(self, name: str, params: Any, principal: Principal,
                approval: dict[str, Any] | None = None, *,
@@ -210,6 +234,9 @@ class Invoker:
             problem = action.param_check(params) if action.param_check else None
             if problem is not None:
                 raise ActionError(ErrorCode.INVALID_PARAMS, problem)
+            if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
+                grant = self._authorization.grants.authorize(principal, params)
+                grant.require(effective_tier(action, params)[0], params.get("project"))
             if self._authorization is None or principal.kind is not PrincipalKind.PLUGIN:
                 _check_approval(action, principal, approval)
             if action.supervisor_only and "project" in params:

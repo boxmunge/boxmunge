@@ -5,8 +5,7 @@ import pytest
 import yaml
 
 from boxmunge.api.frontend import Frontend
-from boxmunge.api.principal import Principal, Tier
-from boxmunge.api.result import ActionError
+from boxmunge.api.principal import Principal
 from boxmunge.api.server import ApiApp
 from boxmunge.api.webauthn import decode
 from tests.api import test_plugin_authorization as shared
@@ -48,16 +47,15 @@ def test_approval_reads_are_own_principal_and_current_scope_only(system, paths):
     identifier = auth.ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "myapp"})["approval_id"]
     doc["plugins"]["other"] = {**doc["plugins"]["dashboard"], "host": "other.example.com", "uid": 62001}
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
-    other = ApiApp(invoker, Principal.plugin("other", Tier.OPERATE), mode="installed")
+    other = ApiApp(invoker, Principal.plugin("other"), mode="installed")
     assert other.handle("GET", "/v1/approvals", None)[1]["data"] == {"approvals": []}
     assert other.handle("GET", "/v1/approvals/" + identifier, None)[0] == 404
     app = ApiApp(invoker, shared.PLUGIN, mode="installed")
     stream = app.event_stream("/v1/events", None)
-    doc["plugins"]["dashboard"]["grant"] = "observe"
+    doc["plugins"]["dashboard"]["grant"] = {"myapp": "observe"}
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
-    with pytest.raises(ActionError):
-        stream._poll()
-    assert app.handle("GET", "/v1/approvals", None)[0] == 403
+    stream._poll()
+    assert app.handle("GET", "/v1/approvals", None)[1]["data"] == {"approvals": []}
 
 
 def test_failed_and_expired_approval_states_are_visible(system):

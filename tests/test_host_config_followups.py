@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from boxmunge import host_config_alert
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.commands.backup_sync_cmd import run_backup_sync
 from boxmunge.config import read_config
 from boxmunge.health_checks.host_config import check_host_config
@@ -102,7 +102,7 @@ class TestOneEventNameOnItsOwn:
 def test_platform_info_reads_only_the_hostname(paths) -> None:
     _write(paths, logging={"docker_max_file": "5"})
     info = make_invoker(paths).invoke("platform.info", {},
-                                      Principal.plugin("webui", Tier.OBSERVE))
+                                      Principal.plugin("webui"))
     assert info.data["hostname"] == "box.example.com"
 
 

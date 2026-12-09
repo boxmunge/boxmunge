@@ -15,6 +15,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from boxmunge.api.admission import canonical
+from boxmunge.api.param_tiers import effective_tier
 from boxmunge.api.ceremonies import Ceremonies
 from boxmunge.api.passkeys import PasskeyStore
 from boxmunge.api.plans import resolution_lock, require_plugin_plan
@@ -60,6 +61,7 @@ class PluginAuthorization:
     def check(self, action: Action, params: dict, principal: Principal,
               approval: dict | None, proof: str | None) -> Authorized:
         grant = self.grants.authorize(principal, params)
+        grant.require(effective_tier(action, params)[0], params.get("project"))
         if action.name == "sessions.end":
             require_security(grant)
         require_plugin_plan(action.name)
@@ -126,7 +128,8 @@ def verify_worker(paths: BoxPaths, record: dict, plan: dict, action: Action, *,
         why = refusal(principal, action.tier)
         if why or action.tier is not Tier.OPERATE or evidence["revision"] != grant.revision:
             raise ValueError(why or "plugin grant changed")
-        grants.authorize(principal, json.loads(record["params"]))
+        params = json.loads(record["params"])
+        grants.authorize(principal, params).require(effective_tier(action, params)[0], params.get("project"))
         if action.name == "sessions.end":
             require_security(grant)
         require_plugin_plan(action.name)

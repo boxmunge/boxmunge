@@ -33,8 +33,7 @@ paths.config.chmod(0o750)
 paths.audit_log.touch()
 uid = 162000
 (paths.config / "plugins.yml").write_text(yaml.safe_dump({"version": 1, "plugins": {
-    "dashboard": {"revision": "one", "grant": "operate", "projects": ["myapp"],
-                  "host": "ui.example.com", "uid": 62000}}}))
+    "dashboard": {'revision': 'one', 'host': 'ui.example.com', 'uid': 62000, 'grant': {'myapp': 'operate', 'other': 'observe'}}}}))
 (paths.config / "plugins.yml").chmod(0o600)
 root_requests.remap_offset = lambda _: 100000
 registry = build_registry()
@@ -71,6 +70,13 @@ else:
     private_denied = False
 front = Frontend(Client(sys.argv[2]))
 status, response = front.handle("GET", "/v1/actions", None)
+blocked = []
+for action, params in (("app.action", {"project":"other","name":"reset","arguments":"{}"}),
+                       ("app.action", {"project":"unlisted","name":"reset","arguments":"{}"}),
+                       ("health.get", {})):
+    blocked.append(front.handle("POST", "/v1/actions/"+action, json.dumps({"params":params}).encode())[0])
+approval_status = front.handle("POST", "/v1/approvals", json.dumps({"action":"project.pause",
+    "params":{"project":"other"}, "session_proof":"unused"}).encode())[0]
 from boxmunge.api.result import ActionError
 try:
     stream = front.event_stream('/v1/events', None)
@@ -79,7 +85,7 @@ except ActionError as error:
 else:
     stream_status = 200
     stream.close()
-print(json.dumps({"uid": os.geteuid(), "status": status, "response": response, "private_denied": private_denied, "stream_status": stream_status}))
+print(json.dumps({"uid": os.geteuid(), "status": status, "response": response, "private_denied": private_denied, "stream_status": stream_status, "blocked":blocked, "approval_status":approval_status}))
 '''
 try:
     results = []
@@ -90,6 +96,9 @@ try:
     assert results[0]["status"] == 200, results
     assert results[0]["response"]["data"]["principal"] == "plugin:dashboard", results
     assert results[1]["status"] == 403, results
+    assert results[0]["blocked"] == [403, 403, 403] and results[0]["approval_status"] == 403, results
+    actions = {entry["name"]:entry for entry in results[0]["response"]["data"]["actions"]}
+    assert actions["project.pause"]["project_tiers"] == {"myapp":"operate", "other":"observe"}, results
     assert [result["stream_status"] for result in results] == [200, 403], results
     assert all(result["private_denied"] for result in results), results
     approval = ceremonies._issue("approve", {"principal": "plugin:dashboard", "action": "project.pause",
@@ -139,7 +148,7 @@ with exclusive_lock(store.lock):
     finally:
         child.kill() if child.poll() is None else None
         child.wait(timeout=5)
-    print(json.dumps({"peer_mapping": True, "private_state": True, "frontend_uid": uid, "approval_push": True}))
+    print(json.dumps({"peer_mapping": True, "private_state": True, "frontend_uid": uid, "approval_push": True, "mixed_tiers": True}))
 finally:
     server.shutdown()
     server.server_close()

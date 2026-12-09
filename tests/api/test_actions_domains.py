@@ -8,14 +8,14 @@ import sys
 import pytest
 
 from boxmunge import cli
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.docker import DockerError
 from boxmunge.paths import BoxPaths
 from tests.api.fakes import StubHost, make_invoker
 from tests.test_domain_index import deploy, stage
 
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
+WEBUI = Principal.plugin("webui")
 
 
 def _call(paths, name, params, host=None):

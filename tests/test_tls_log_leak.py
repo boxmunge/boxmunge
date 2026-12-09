@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from boxmunge import caddy_runtime_log, cli, mcp_tools
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.paths import BoxPaths
 from boxmunge.tls_log import EMAIL_WITHHELD, URL_WITHHELD, WITHHELD
 from tests.api.fakes import StubHost, make_invoker
@@ -54,7 +54,7 @@ def box(paths: BoxPaths) -> BoxPaths:
 
 def _action(paths: BoxPaths, params: dict) -> dict:
     invoker = make_invoker(paths, host=StubHost(caddy_log=LOG))
-    return invoker.invoke("project.tls_log", params, Principal.plugin("webui", Tier.OBSERVE)).data
+    return invoker.invoke("project.tls_log", params, Principal.plugin("webui")).data
 
 
 def _cli(paths: BoxPaths, argv: list[str], monkeypatch, capsys) -> tuple[int, str]:

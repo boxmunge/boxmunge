@@ -24,7 +24,7 @@ from boxmunge.api.server import ApiApp, ServerError, UnixHTTPServer, prepare_soc
 from tests.api.fakes import make_invoker, registry_results
 from tests.api.unix_http import call, raw_exchange, serving
 
-WEBUI = Principal.plugin("webui", Tier.OBSERVE)
+WEBUI = Principal.plugin("webui")
 OBSERVE_ONLY = frozenset({Tier.OBSERVE})
 
 

@@ -6,12 +6,12 @@ import pytest
 from boxmunge.api.ceremonies import Ceremonies
 from boxmunge.api.actions import build_registry
 from boxmunge.api.result import ActionError
-from boxmunge.api.principal import Principal, Tier
+from boxmunge.api.principal import Principal
 from boxmunge.api.webauthn import VerificationError, decode
 from tests.api.software_authenticator import Authenticator
 
 RP = "auth.box.example.com"
-PLUGIN = Principal.plugin("dashboard", Tier.OPERATE)
+PLUGIN = Principal.plugin("dashboard")
 
 
 @pytest.fixture
@@ -24,6 +24,9 @@ def setup(paths, monkeypatch):
     def authorize(principal, params):
         if params.get("project") != "myapp":
             raise VerificationError("Project is outside the installed grant.")
+        from boxmunge.api.plugin_grants import PluginGrant
+        from boxmunge.api.principal import Tier
+        return PluginGrant("dashboard", "r1", {"myapp": Tier.OPERATE}, None, "ui.example.com", 62000)
     service = Ceremonies(paths, RP, build_registry(), authorize_resource=authorize,
                         clock=lambda: now[0])
     device = Authenticator(-7)
@@ -46,7 +49,7 @@ def test_approval_bound_to_plugin_action_params_and_plan(setup):
     identifier = approve(service, device)
     assert service.approved(identifier, PLUGIN, "project.pause", {"project": "myapp"})["payload"]["plan"]["state"]
     for principal, name, params in (
-        (Principal.plugin("other", Tier.OPERATE), "project.pause", {"project": "myapp"}),
+        (Principal.plugin("other"), "project.pause", {"project": "myapp"}),
         (PLUGIN, "project.backup", {"project": "myapp"}),
         (PLUGIN, "project.pause", {"project": "other"}),
     ):

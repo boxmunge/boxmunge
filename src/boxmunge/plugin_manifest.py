@@ -1,31 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Plugin declarations describe a grant request; only the operator grants it."""
-from boxmunge.paths import validate_project_name, validate_storage_project_name
+from boxmunge.paths import validate_project_name
+from boxmunge.plugin_grant_map import request
 
 
 def validate(block):
-    if not isinstance(block, dict) or set(block) != {"name", "api", "grant", "role", "routes", "projects"}:
-        raise ValueError("plugin needs name, api, grant, role, routes and projects, with no extra fields.")
+    if not isinstance(block, dict) or set(block) != {"name", "api", "grant", "role", "routes"}:
+        raise ValueError("plugin needs name, api, grant, role and routes, with no extra fields.")
     validate_project_name(block["name"])
     if block["api"] != ">=1.0,<2.0":
         raise ValueError('plugin.api must be ">=1.0,<2.0" for this server API.')
-    if block["grant"] not in ("observe", "operate"):
-        raise ValueError("Plugins may request observe or operate only. Govern and platform are never grantable.")
     if block["role"] not in ("ui", "assistant", "service"):
         raise ValueError("plugin.role must be ui, assistant or service.")
-    if block["role"] == "assistant" and block["grant"] != "observe":
-        raise ValueError("Assistant plugins may request observe only.")
+    request(block["grant"], role=block["role"])
     routes = block["routes"]
     if not isinstance(routes, dict) or set(routes) != {"host"}:
         raise ValueError("plugin.routes needs one host label, such as ui.")
     validate_project_name(routes["host"])
-    projects = block["projects"]
-    if projects != "all":
-        if (not isinstance(projects, list) or not projects or len(projects) > 256
-                or any(not isinstance(p, str) for p in projects) or len(set(projects)) != len(projects)):
-            raise ValueError("plugin.projects must be a nonempty unique project list or all.")
-        for project in projects:
-            validate_storage_project_name(project)
     return block
 
 

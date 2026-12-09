@@ -10,6 +10,7 @@ from boxmunge.paths import BoxPaths
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_store import PluginStore
+from boxmunge.plugin_grant_map import describe
 from boxmunge.state import StateError
 from boxmunge.supply_chain.verify import Identity, VerifyError
 
@@ -30,7 +31,7 @@ def run(args, paths):
         parsed = parse_args("plugin", args[1:], flags={"--json"})
         records = PluginStore(paths).entries()
         print(json.dumps(records, indent=2) if parsed.has("--json") else
-              "\n".join(f"{name}  {entry['phase']}  {entry['grant']}  {entry['host']}{'  security_view' if entry.get('security_view') else ''}" for name, entry in records.items())
+              "\n".join(f"{name}  {entry['phase']}  {describe(entry)}  {entry['host']}{'  security_view' if entry.get('security_view') else ''}" for name, entry in records.items())
               or "No plugins installed.")
         return
     if sub not in {"install", "grants", "remove", "heal"}:
@@ -42,7 +43,7 @@ def run(args, paths):
     with exclusive_lock(paths.upgrade_lock):
         if sub == "install":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
-                options={"--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository", "--data-limit-mib"},
+                options={"--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository", "--data-limit-mib", "--operate", "--observe"},
                 flags={"--confirm-all-projects", "--accept-requested-grant", "--yes", "--security-view"})
             source, version = parsed.positional[0], parsed.get("--version")
             issuer, subject = parsed.get("--publisher-issuer"), parsed.get("--publisher-subject")
@@ -61,18 +62,16 @@ def run(args, paths):
                                      accept_requested_grant=parsed.has("--accept-requested-grant"),
                                      confirm_operate=parsed.has("--yes"), confirm=confirm,
                                      security_view=True if parsed.has("--security-view") else None,
+                                     operate=scope(parsed.get("--operate")), observe=scope(parsed.get("--observe")),
                                      data_limit_bytes=int(parsed.get("--data-limit-mib")) * 1024**2 if parsed.get("--data-limit-mib") is not None else None)
             print(f"Plugin {record['name']} installed at https://{record['host']}. Sign in with your passkey.")
         elif sub == "grants":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
-                                options={"--grant", "--projects"}, flags={"--confirm-all-projects", "--security-view", "--no-security-view"})
-            if not parsed.get("--grant") or not parsed.get("--projects"):
-                usage_error("plugin", "grants needs NAME --grant observe|operate --projects myapp,other (or all)")
+                                options={"--operate", "--observe"}, flags={"--confirm-all-projects", "--security-view", "--no-security-view"})
             if parsed.has("--security-view") and parsed.has("--no-security-view"):
                 usage_error("plugin", "Choose --security-view or --no-security-view, not both.")
-            projects = parsed.get("--projects")
             manager = PluginManager(paths, DockerPluginBackend(paths))
-            manager.grants(parsed.positional[0], parsed.get("--grant"), "all" if projects == "all" else projects.split(","),
+            manager.grants(parsed.positional[0], operate=scope(parsed.get("--operate")), observe=scope(parsed.get("--observe")),
                            confirm_all=parsed.has("--confirm-all-projects"),
                            security_view=True if parsed.has("--security-view") else False if parsed.has("--no-security-view") else None)
             print("Plugin grant updated. Queued jobs and sessions still obey the current project scope.")
@@ -94,3 +93,7 @@ def run(args, paths):
             print("Plugin units, mapped identities and private ingress are restored.")
         else:
             usage_error("plugin", "Choose install, list, grants, remove or heal.")
+
+
+def scope(value):
+    return None if value is None else "all" if value == "all" else value.split(",")

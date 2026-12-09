@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 
 from boxmunge.api import API_VERSION, sse
 from boxmunge.api.invoke import Invoker
-from boxmunge.api.principal import Principal
+from boxmunge.api.principal import Principal, Tier
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.log import log_error
 
@@ -136,8 +136,7 @@ class ApiApp:
                     grant = auth.grants.authorize(self._principal, {})
                     return {name for name in load_registered_projects(self._invoker.paths) if grant.allows(name)}
                 app_events = relay.event_hub.subscribe(allowed, last_ids)
-            return sse.EventStream(target, last_ids, lambda name, params:
-                self._invoker.invoke(name, params, self._principal).data,
+            return sse.EventStream(target, last_ids, self._event_read,
                 approvals=self.approval_snapshot, approval_watch=watch, app_events=app_events)
         except BaseException:
             if watch is not None:
@@ -145,6 +144,30 @@ class ApiApp:
             if app_events is not None:
                 app_events.close()
             raise
+
+    def _event_read(self, name, params):
+        """Named scopes assemble project reads; they never run box-wide actions."""
+        auth = self._invoker._authorization
+        from boxmunge.api.principal import PrincipalKind
+        if auth is not None and self._principal.kind is PrincipalKind.PLUGIN:
+            grant = auth.grants.authorize(self._principal, params)
+            if grant.all_tier is None and name in {"status.get", "health.get", "jobs.list"} and "project" not in params:
+                from boxmunge.project_registry import load_registered_projects
+                names = sorted(set(grant.project_tiers) & load_registered_projects(self._invoker.paths))
+                if name == "health.get":
+                    result = {"healthy": False, "exit_code": 1, "checks": [{"name": "scope", "status": "skip",
+                        "detail": "Box-wide health needs all-project coverage. Read project.health for an allowed project."}]}
+                elif name == "status.get":
+                    result = {"projects": [row for project in names for row in self._invoker.invoke(
+                        name, {"project": project}, self._principal).data["projects"]]}
+                else:
+                    jobs = [job for project in names for job in self._invoker.invoke(
+                        name, {**params, "project": project}, self._principal).data["jobs"]]
+                    result = {"jobs": sorted(jobs, key=lambda job: job["id"], reverse=True)[:params.get("limit", 12)]}
+                if auth.grants.authorize(self._principal, params) != grant:
+                    raise ActionError(ErrorCode.FORBIDDEN, "Plugin grant changed during the snapshot. Reconnect.")
+                return result
+        return self._invoker.invoke(name, params, self._principal).data
 
     def close(self):
         relay = getattr(self._invoker, "_app_relay", None)
@@ -161,7 +184,7 @@ class ApiApp:
             return {"approvals": []}
         grant = auth.grants.authorize(self._principal, {})
         states = auth.ceremonies.states(self._principal,
-            allows=lambda project: grant.allows(project) or project is None and grant.security_view)
+            allows=lambda project: grant.tier_for(project) is Tier.OPERATE and (project is not None or grant.security_view))
         if auth.grants.authorize(self._principal, {}) != grant:
             raise ActionError(ErrorCode.FORBIDDEN, "Plugin grant changed; reconnect to its API socket.")
         return {"approvals": states}
@@ -219,32 +242,8 @@ class ApiApp:
                     return 200, ok_body(state)
             raise ActionError(ErrorCode.NOT_FOUND, "This approval is absent or no longer available to this plugin.")
         if method == "POST" and path == "/v1/approvals":
-            from boxmunge.api.admission import parse
-            from boxmunge.api.principal import PrincipalKind
-            if self._principal.kind is not PrincipalKind.PLUGIN or self._invoker._authorization is None:
-                raise ActionError(ErrorCode.UNAVAILABLE, "Approvals need an installed plugin and the gate. Ask the operator to run ui setup.")
-            from boxmunge.api.webauthn import VerificationError
-            from boxmunge.fileutil import LockError
-            try:
-                doc = parse(body.decode()) if body else {}
-            except (ValueError, UnicodeError, RecursionError) as exc:
-                raise ActionError(ErrorCode.APPROVAL_INVALID, "Send a valid approval request as one JSON object.") from exc
-            if (not isinstance(doc, dict) or not {"action", "params", "session_proof"} <= set(doc)
-                    or set(doc) - {"action", "params", "session_proof", "return_to"}
-                    or not isinstance(doc["action"], str) or len(doc["action"]) > 128
-                    or not isinstance(doc["params"], dict) or not isinstance(doc["session_proof"], str)
-                    or len(doc["session_proof"]) > 1024):
-                raise ActionError(ErrorCode.APPROVAL_INVALID, "Send action, params and a live session_proof only.")
-            auth = self._invoker._authorization
-            grant = auth.grants.authorize(self._principal, doc["params"])
-            try:
-                result = auth.ceremonies.request_approval(self._principal, doc["action"], doc["params"], return_to=doc.get("return_to"),
-                    authorize=lambda: auth.sessions.consume(doc["session_proof"], self._principal.name, host=grant.host))
-                return 200, ok_body(result)
-            except VerificationError as exc:
-                raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
-            except LockError as exc:
-                raise ActionError(ErrorCode.BUSY, "This project is busy. Wait for the current operation, then retry with a fresh session proof.") from exc
+            from boxmunge.api.approval_requests import create
+            return create(self, body)
         if method == "GET" and path.startswith(_JOBS_PREFIX) and path.count("/") == 3:
             result = self._invoker.invoke("job.get", {"id": path[len(_JOBS_PREFIX):]},
                                           self._principal)
