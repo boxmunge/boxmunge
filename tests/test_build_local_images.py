@@ -241,3 +241,34 @@ def test_services_and_stages_sharing_an_image_use_one_export(setup_model, monkey
         assert len(contexts) == 2 and contexts[0] == contexts[1]
     assert exported == ['local/base']
     assert all(not root.exists() for root in scratch)
+
+
+def test_exports_a_killed_build_left_are_swept_but_fresh_ones_kept(monkeypatch, home):
+    import os
+    import time
+    monkeypatch.setattr(local, 'local_image', lambda ref: None)
+    parent = home / '.cache' / 'boxmunge-build'
+    parent.mkdir(parents=True, mode=0o700)
+    stale, fresh = parent / 'build-exports-old', parent / 'build-exports-new'
+    for d in (stale, fresh):
+        (d / '0').mkdir(parents=True)
+    old = time.time() - local.STALE_SECONDS - 60
+    os.utime(stale, (old, old))
+    with local.contexts({}):
+        pass
+    assert not stale.exists() and fresh.exists()
+
+
+def test_a_failed_host_pull_explains_itself(setup_model, tmp_path, monkeypatch):
+    services, _, _, _ = setup_model
+    services['web'] = {'build': {'dockerfile_inline': f'FROM {DIGEST}'}}
+    def run(cmd, **kwargs):
+        if cmd[1] == 'pull':
+            assert kwargs['timeout'] == local.PULL_TIMEOUT
+            raise DockerError('manifest unknown')
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({'services': services}), '')
+    monkeypatch.setattr(local, 'run', run)
+    with pytest.raises(DockerError, match='pinned by digest and not on this box') as raised:
+        with local.compose_contexts(_target(tmp_path), pull=True, builder='boxmunge-shop'):
+            pass
+    assert 'manifest unknown' in str(raised.value) and f'docker pull {DIGEST}' in str(raised.value)

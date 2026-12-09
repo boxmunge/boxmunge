@@ -8,12 +8,12 @@ the overlay pins each as a BuildKit named context, so the build runs on
 exactly the base the ledger records and needs no --pull. Only a service
 with a base the overlay cannot pin (`unpinned`), and each build that
 builds on one through a `service:` context (built with it, together), is
-built with --pull in a pulling deploy: BuildKit then resolves that base's
-tag itself. The isolated worker pulls registry bases into its own cache;
-immutable references may also be pulled into the box's store without moving
-any existing tag. A build without --pull transfers local unpinned bases
-as private OCI contexts. Bases pinned to registry digests stay registry
-contexts; --no-pull does not turn those into local exports.
+built with --pull in a pulling deploy: the project's build worker then
+resolves that base's tag itself. Every other base reaches the worker from
+this box's image store (build_local_images): a base pinned to a registry
+digest is pulled on the host by digest when the box lacks it (through the
+daemon's registry settings, moving no existing tag), and a build without
+--pull hands over the local bases it names.
 
 A service whose compose files set `build: {pull: false}` builds from the
 local image store even in a pulling deploy: its FROM may name an image
@@ -150,11 +150,8 @@ def _compose_build(target: ReleaseTarget, builds: list[str], *, pull: bool) -> N
                 f"rate-limited, credentials refused, or no such image), so the build "
                 f"stopped before anything was started:\n{e}\n"
                 f"If the registry is only unreachable for now, run the command again "
-                f"after restoring access or waiting out its rate limit. --no-pull can "
-                f"use local unpinned bases, but bases pinned to registry digests still "
-                f"need registry access or the project worker's cache. A previous "
-                f"pulling build may have populated only that worker's cache, not "
-                f"the box's image store (`docker image ls`). For a base image only "
-                f"this box has, set compose "
+                f"after restoring access or waiting out its rate limit, or run it with "
+                f"--no-pull to build on the base images this box already has "
+                f"(`docker image ls`). For a base image only this box has, set compose "
                 f"`build: {{pull: false}}` on that service.") from e
         raise

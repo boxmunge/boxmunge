@@ -21,7 +21,7 @@ def test_builder_environment_is_explicit_and_does_not_inherit(monkeypatch):
     monkeypatch.setenv('BUILDX_BUILDER', 'unrelated')
     assert 'BUILDX_BUILDER' not in docker_run.docker_env()
     assert docker_run.docker_env(builder='boxmunge-shop') == {
-        **docker_run.DOCKER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
+        **docker_run.DOCKER_ENV, **docker_run.BUILDER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
 
 
 def _archive(monkeypatch, *, config_link=False, wrong_config=False):
@@ -85,7 +85,7 @@ def test_build_subprocess_receives_the_selected_builder(monkeypatch, capture):
             return MagicMock(returncode=0, stderr=iter(()))
         monkeypatch.setattr(docker_run.subprocess, 'Popen', spawn)
     docker_run.run(['docker', 'buildx', 'build'], capture=capture, builder='boxmunge-shop')
-    assert calls[0]['env'] == {**docker_run.DOCKER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
+    assert calls[0]['env'] == {**docker_run.DOCKER_ENV, **docker_run.BUILDER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
 
 
 def test_project_deletion_removes_its_builder(monkeypatch, paths):

@@ -12,6 +12,7 @@ import pwd
 import re
 import tarfile
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -153,6 +154,12 @@ def export(ref: str, root: Path) -> str:
         unlink_nofollow(archive_path, missing_ok=True)
 
 
+# As long as a build may take: the pull used to happen inside it.
+PULL_TIMEOUT = 1800
+# An export directory older than this belongs to no running build.
+STALE_SECONDS = 6 * 3600
+
+
 def _home() -> Path:
     """The caller's home from the user database, never $HOME (sudo may keep deploy's)."""
     return Path(pwd.getpwuid(os.geteuid()).pw_dir)
@@ -181,6 +188,17 @@ def _export_parent() -> Path:
     return path
 
 
+def _sweep_stale(parent: Path) -> None:
+    """Remove exports a killed build left behind. Builds of other projects may
+    run at the same time as this account, so only exports far older than any
+    build (STALE_SECONDS) go."""
+    cutoff = time.time() - STALE_SECONDS
+    for entry in os.scandir(parent):
+        if (entry.name.startswith('build-exports-') and entry.is_dir(follow_symlinks=False)
+                and entry.stat(follow_symlinks=False).st_mtime < cutoff):
+            rmtree_nofollow(Path(entry.path))
+
+
 def _check_private(fd: int, path: Path, *, strict: bool) -> None:
     st = os.fstat(fd)
     if st.st_uid != os.geteuid() or st.st_mode & (0o077 if strict else 0o022):
@@ -193,6 +211,7 @@ def _check_private(fd: int, path: Path, *, strict: bool) -> None:
 def contexts(refs: dict[str, str]):
     """One disk-backed, caller-private export of each distinct local image."""
     parent = _export_parent()
+    _sweep_stale(parent)
     root = Path(tempfile.mkdtemp(prefix='build-exports-', dir=parent))
     try:
         exported, result = {}, {}
@@ -222,7 +241,14 @@ def _hand_over(ref: str, local_build: bool) -> bool:
     if '@sha256:' not in ref:
         return False
     if local_image(ref) is None:
-        run(['docker', 'pull', '--', ref], capture=True, timeout=300)
+        try:
+            run(['docker', 'pull', '--', ref], capture=True, timeout=PULL_TIMEOUT)
+        except DockerError as e:
+            raise DockerError(
+                f"Base {ref} is pinned by digest and not on this box, and pulling it from its "
+                f"registry failed (unreachable, rate-limited, credentials refused, or no such "
+                f"image):\n{e}\nRestore access or wait out the rate limit and run the command "
+                f"again, or pull it by hand (docker pull {ref}) and retry.") from e
         if local_image(ref) is None:
             raise DockerError(f"Pulled base {ref} is not in the local image store. "
                               f"Check docker image ls and retry.")
@@ -237,7 +263,7 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
     selected = json.loads(run([*target.command(), 'config', '--format', 'json'],
                               cwd=target.compose.cwd, capture=True, builder=builder).stdout)
     if model != selected:
-        raise DockerError('The Compose model changes when BUILDX_BUILDER is set. Remove references to that reserved build variable and retry.')
+        raise DockerError('The Compose model changes when the build variables boxmunge sets (BUILDX_BUILDER, BUILDX_BAKE_ENTITLEMENTS_FS) are set. Remove references to those reserved variables and retry.')
     from boxmunge.supply_chain.build_bases import dockerfile_bases
     from boxmunge.supply_chain.release_digests import dockerfile_text
     from boxmunge.supply_chain.refs import context_name

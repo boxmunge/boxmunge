@@ -165,9 +165,11 @@ def test_a_worker_that_cannot_start_is_recreated_once(monkeypatch):
 def test_a_new_worker_that_cannot_start_fails_the_build(monkeypatch):
     fake = FakeDocker(bootstrap_fails=1)
     monkeypatch.setattr(builders, 'run', fake)
-    with pytest.raises(DockerError, match='worker unavailable'):
+    with pytest.raises(DockerError, match='worker unavailable') as raised:
         builders.ensure('shop')
     assert fake.verbs().count('create') == 1
+    assert 'did not start' in str(raised.value) and 'user namespaces' in str(raised.value)
+    assert ['docker', 'logs', '--tail', '20', WORKER] in fake.calls
 
 
 @pytest.mark.parametrize('fails', [False, True])
@@ -224,3 +226,31 @@ def test_remove_reports_a_real_failure(monkeypatch):
 def _nothing():
     from contextlib import nullcontext
     return nullcontext()
+
+
+def test_a_failed_id_copy_leaves_no_worker_behind(monkeypatch):
+    fake = FakeDocker()
+    def run(cmd, **kwargs):
+        if cmd[1] == 'cp':
+            raise DockerError('no space left on device')
+        return fake(cmd, **kwargs)
+    monkeypatch.setattr(builders, 'run', run)
+    with pytest.raises(DockerError, match='no space'):
+        builders.ensure('shop')
+    assert fake.workers == {}
+
+
+def test_remove_all_workers_removes_each_worker_and_its_cache(monkeypatch):
+    calls = []
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[1] == 'ps':
+            assert f'label={builders.WORKER_LABEL}' in cmd
+            return done('boxmunge-build-shop\nboxmunge-build-blog\n')
+        if cmd[1:3] == ['volume', 'rm'] and cmd[-1] == 'boxmunge-build-blog':
+            return done(rc=1, err='Error: No such volume: boxmunge-build-blog')
+        return done()
+    monkeypatch.setattr(builders, 'run', run)
+    assert builders.remove_all_workers() == ['boxmunge-build-shop', 'boxmunge-build-blog']
+    assert ['docker', 'rm', '--force', '--', 'boxmunge-build-blog'] in calls
+    assert ['docker', 'volume', 'rm', '--', 'boxmunge-build-shop'] in calls

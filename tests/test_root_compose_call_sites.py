@@ -24,11 +24,13 @@ from tests.deploy_helpers import mark_deployed
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "boxmunge"
 GUARD = "compose_guard.py"
-# The primitives themselves; the self-test canary, boxmunge's own fixed
-# compose file under canary/, outside every project; and each project's build
-# worker, a platform container from the pinned BuildKit image with arguments
-# boxmunge fixes, never a project service.
-RAW_ALLOWED = {"docker.py", "commands/self_test_cmd.py", "project_builder.py"}
+# The primitives themselves, and the self-test canary: boxmunge's own fixed
+# compose file under canary/, outside every project.
+RAW_ALLOWED = {"docker.py", "commands/self_test_cmd.py"}
+# Functions that create or start a project's build worker: a platform
+# container from the pinned BuildKit image with arguments boxmunge fixes,
+# never a project service.
+RAW_ALLOWED_FUNCTIONS = {("project_builder.py", "_create_worker"), ("project_builder.py", "_start")}
 _PRIMITIVES = {"compose_up", "start_containers"}
 _START_VERBS = {"up", "start", "restart", "create"}
 
@@ -119,6 +121,7 @@ def test_no_module_builds_its_own_compose_start_command() -> None:
             continue
         for func in ast.walk(tree):
             if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and (rel, func.name) not in RAW_ALLOWED_FUNCTIONS \
                     and _builds_docker_command(func):
                 offenders += [f"{rel}:{line}" for line in _start_verbs(func)]
     assert not offenders, f"hand-built docker start commands: {offenders}"

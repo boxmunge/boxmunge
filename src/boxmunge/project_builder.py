@@ -44,8 +44,11 @@ _BUILDKITD_FLAGS = (
     "--oci-worker-gc", f"--oci-worker-gc-keepstorage={CACHE_RESERVED_MB},0,{CACHE_MAX_MB}",
 )
 _SECURITY = ("seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined")
-_SPEC_LABEL = "boxmunge.build-spec"
+WORKER_LABEL = "boxmunge.build-spec"
 _STOP_SECONDS = 10
+_USERNS_HINT = ("Rootless BuildKit needs unprivileged user namespaces. A host that restricts them "
+                "(sysctl kernel.apparmor_restrict_unprivileged_userns=1 or "
+                "kernel.unprivileged_userns_clone=0) refuses them; Debian 13 allows them by default.")
 _NOT_FOUND = ('no builder', 'not found', 'does not exist', 'no such')
 _COMPONENT = "build"
 
@@ -79,7 +82,7 @@ def _missing(stderr: str | None) -> bool:
 def _worker_spec(worker: str) -> str | None:
     """The worker's recorded spec ('' if it has none), or None if it does not exist."""
     state = run(['docker', 'container', 'inspect', '--format',
-                 f'{{{{index .Config.Labels "{_SPEC_LABEL}"}}}}', worker], capture=True, check=False)
+                 f'{{{{index .Config.Labels "{WORKER_LABEL}"}}}}', worker], capture=True, check=False)
     if state.returncode:
         if _missing(state.stderr):
             return None
@@ -89,19 +92,24 @@ def _worker_spec(worker: str) -> str | None:
 
 
 def _create_worker(worker: str, remapped: bool) -> None:
-    run(['docker', 'create', '--name', worker, '--label', f'{_SPEC_LABEL}={_spec(remapped)}',
+    run(['docker', 'create', '--name', worker, '--label', f'{WORKER_LABEL}={_spec(remapped)}',
          '--restart', 'no', *(arg for opt in _SECURITY for arg in ('--security-opt', opt)),
          '--mount', f'type=volume,src={worker},dst={_STATE_DIR}',
          '--', BUILDKIT_IMAGE, *_BUILDKITD_FLAGS], capture=True)
     if not remapped:
         return
-    with tempfile.TemporaryDirectory(prefix='boxmunge-subids-') as tmp:
-        for name in ('subuid', 'subgid'):
-            path = os.path.join(tmp, name)
-            with open(path, 'w', encoding='ascii') as f:
-                f.write(_REMAPPED_IDS)
-            os.chmod(path, 0o644)
-            run(['docker', 'cp', path, f'{worker}:/etc/{name}'], capture=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix='boxmunge-subids-') as tmp:
+            for name in ('subuid', 'subgid'):
+                path = os.path.join(tmp, name)
+                with open(path, 'w', encoding='ascii') as f:
+                    f.write(_REMAPPED_IDS)
+                os.chmod(path, 0o644)
+                run(['docker', 'cp', path, f'{worker}:/etc/{name}'], capture=True)
+    except (DockerError, OSError):
+        # Never leave a worker that carries the current spec without its ids.
+        run(['docker', 'rm', '--force', '--', worker], capture=True, check=False)
+        raise
 
 
 def _ensure_worker(worker: str, remapped: bool) -> bool:
@@ -138,7 +146,12 @@ def _register(name: str, worker: str) -> None:
 
 def _start(name: str, worker: str) -> None:
     run(['docker', 'start', worker], capture=True)
-    run(['docker', 'buildx', 'inspect', '--bootstrap', name], capture=True)
+    try:
+        run(['docker', 'buildx', 'inspect', '--bootstrap', name], capture=True)
+    except DockerError as e:
+        logs = run(['docker', 'logs', '--tail', '20', worker], capture=True, check=False)
+        raise DockerError(f"{e}\nBuild worker {worker} did not start. Its last output:\n"
+                          f"{(logs.stdout or '') + (logs.stderr or '')}{_USERNS_HINT}") from e
 
 
 def ensure(project: str) -> str:
@@ -197,6 +210,21 @@ def session(project: str) -> Iterator[str]:
         yield name
     finally:
         _stop(project, name)
+
+
+def remove_all_workers() -> list[str]:
+    """Remove every project's build worker and its cache volume, by label; the
+    buildx entries stay and reach a new worker at the next build. For the
+    user-namespace migration, whose caller holds every project lock."""
+    workers = run(['docker', 'ps', '-a', '--filter', f'label={WORKER_LABEL}', '--format', '{{.Names}}'],
+                  capture=True).stdout.split()
+    for worker in workers:
+        run(['docker', 'rm', '--force', '--', worker], capture=True)
+        result = run(['docker', 'volume', 'rm', '--', worker], capture=True, check=False)
+        if result.returncode and not _missing(result.stderr):
+            raise DockerError(f"Cannot remove build cache volume {worker}: {result.stderr}. "
+                              f"Remove it with docker volume rm and retry.")
+    return workers
 
 
 def remove(project: str) -> None:
