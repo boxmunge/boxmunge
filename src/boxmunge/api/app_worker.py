@@ -24,7 +24,18 @@ from boxmunge.api.ui_keys import worker_verifier
 from boxmunge.api.worker_identity import PROC, WorkerIdentity, is_alive
 from boxmunge.lock_file import LockFile
 
+PLUGIN_CONNECTIONS = 16
+PEER_CONNECTIONS = 4
+HOST_CONNECTIONS = 8
+MAX_STREAMS = 128 * 4
+# Main loop, shutdown, shared state notifications and transient timer teardown.
+TASK_HEADROOM = 32
+
 SOCKET = Path("/run/boxmunge/app-worker/api.sock")
+
+
+def _peer_credentials(connection):
+    return struct.unpack("iII", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
 
 
 class WorkerClient:
@@ -90,13 +101,54 @@ class AppWorkerService:
 
 class AppWorkerApiApp(ApiApp):
     max_body_bytes = 96 * 1024
-    max_streams = 128 * 4
+    max_streams = MAX_STREAMS
     separate_stream_capacity = True
 
     def __init__(self, invoker, service):
         super().__init__(invoker, Principal.gate(), mode="app-worker")
         self.service = service
         self._stream_peers, self._stream_lock = {}, threading.Lock()
+        self._short_peers, self._short_lock = {}, threading.Lock()
+        self._plugin_connections = self._host_connections = 0
+
+    def acquire_connection(self, connection):
+        """Reserve before starting a thread, using only kernel peer credentials.
+
+        Host workers and SSH operators never compete with plugins. A plugin
+        holds at most four short connections, including incomplete HTTP bodies.
+        Stream authorization exchanges this lease for its own bounded slots.
+        """
+        if not hasattr(socket, "SO_PEERCRED"):
+            return None
+        try:
+            _, uid, _ = _peer_credentials(connection)
+        except OSError:
+            return None
+        host = uid in {0, self.service.worker_uid}
+        with self._short_lock:
+            if host:
+                if self._host_connections >= HOST_CONNECTIONS:
+                    return None
+                self._host_connections += 1
+            else:
+                count = self._short_peers.get(uid, 0)
+                if count >= PEER_CONNECTIONS or self._plugin_connections >= PLUGIN_CONNECTIONS:
+                    return None
+                self._short_peers[uid] = count + 1
+                self._plugin_connections += 1
+
+        def release():
+            with self._short_lock:
+                if host:
+                    self._host_connections -= 1
+                else:
+                    self._plugin_connections -= 1
+                    remaining = self._short_peers[uid] - 1
+                    if remaining:
+                        self._short_peers[uid] = remaining
+                    else:
+                        del self._short_peers[uid]
+        return release
 
     def handle(self, method, target, body):
         return 403, error_body(ActionError(ErrorCode.FORBIDDEN, "Worker requests need kernel peer credentials."))
@@ -105,14 +157,14 @@ class AppWorkerApiApp(ApiApp):
         try:
             if method == "POST" and target.startswith("/v1/local/") and hasattr(socket, "SO_PEERCRED"):
                 from boxmunge.api.root_requests import RootRequests
-                peer = struct.unpack("iII", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                peer = _peer_credentials(connection)
                 return 200, ok_body(RootRequests(self.service).call(target.removeprefix("/v1/local/"), parse(body.decode()) if body else {}, peer))
             if method != "POST" or target != "/v1/worker/app" or not hasattr(socket, "SO_PEERCRED"):
                 raise ActionError(ErrorCode.FORBIDDEN, "Worker socket serves app signing on Linux only.")
             doc = parse(body.decode()) if body else {}
             if not isinstance(doc, dict) or set(doc) != {"id"}:
                 raise ActionError(ErrorCode.INVALID_PARAMS, "Send one job id to the worker endpoint.")
-            peer = struct.unpack("iII", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            peer = _peer_credentials(connection)
             return 200, ok_body(self.service.run(doc["id"], peer))
         except ActionError as exc:
             return exc.http_status, error_body(exc)
@@ -131,7 +183,7 @@ class AppWorkerApiApp(ApiApp):
         from boxmunge.api.sse import MAX_STREAMS
         if not hasattr(socket, "SO_PEERCRED"):
             raise ActionError(ErrorCode.FORBIDDEN, "Local event streams need Linux peer credentials.")
-        peer = struct.unpack("iII", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        peer = _peer_credentials(connection)
         app = RootRequests(self.service).app(peer)
         with self._stream_lock:
             limit = self._stream_peers.setdefault(peer[1], threading.BoundedSemaphore(MAX_STREAMS))

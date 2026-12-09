@@ -180,3 +180,28 @@ def test_private_state_version_refuses_linked_or_nonregular_entries(paths, kind)
         os.mkfifo(path)
     with pytest.raises(OSError):
         root_state.version(path)
+
+
+def test_stream_subscribers_share_one_kernel_watch_without_consuming_each_others_events(paths, monkeypatch):
+    from boxmunge.api import state_events
+    opened, original = [], state_events._KernelEvents
+    def kernel(*args):
+        watch = original(*args)
+        opened.append(watch)
+        return watch
+    monkeypatch.setattr(state_events, '_KernelEvents', kernel)
+    watches = [StateEvents(paths) for _ in range(12)]
+    shared = watches[0].shared
+    try:
+        assert len(opened) == 1
+        root_state.write(root_state.path(paths, 'ui-ceremonies.json'), '{}')
+        assert all(watch.changed(1) for watch in watches)
+        watches[0].close()
+        assert shared.thread.is_alive()
+        root_state.write(root_state.path(paths, 'ui-ceremonies.json'), '{"next":true}')
+        assert all(watch.changed(1) for watch in watches[1:])
+    finally:
+        for watch in watches:
+            watch.close()
+    assert not shared.thread.is_alive()
+    assert opened[0].fd is None

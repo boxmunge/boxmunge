@@ -50,8 +50,10 @@ HTTP/1.1 with JSON bodies over a unix socket. On a box the socket is
 - Requests with a body must send `Content-Length`; chunked bodies are refused. The limit is 64 KiB.
 - Responses use `application/json`, except SSE endpoints (`text/event-stream`). JSON envelopes and SSE data always carry `api_version`.
 - Keep-alive works; the server closes the connection after any malformed request.
-- The server serves at most 16 connections at once. One more gets `503 unavailable` and is
-  closed.
+- Each plugin transport serves at most 16 connections at once. One more gets `503 unavailable` and is
+  closed. The shared host service separately allows four ordinary requests per plugin UID,
+  sixteen plugin requests in total, and eight reserved root/deploy requests for job verification,
+  app signing and SSH UI commands. Plugin traffic cannot take those reserved slots.
 - A request (headers and body) must arrive whole within 30 seconds of the server starting to
   read it, or the connection is closed. A kept-alive connection that sits idle for that long is
   closed too, so a pooled socket can be gone when you next use it.
@@ -503,7 +505,8 @@ and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppr
 Both streams check authorization on every read, emit a heartbeat comment every 10 seconds,
 provide `retry: 2000` and a `reconnect` rotation message before closing after 60 seconds to bound connection lifetimes. EventSource
 reconnects automatically. At most four streams are open per daemon, within its 16-connection
-limit, leaving room for ordinary requests. Slow receivers are disconnected after two seconds
+transport limit. The host service admits up to 512 streams separately from ordinary requests,
+and shares one state notification watcher among subscribers. Slow receivers are disconnected after two seconds
 blocked writing. Shutdown wakes streams immediately. Before HTTP 200, errors use the usual JSON
 status/envelope; after headers, `api_error` messages carry an error envelope and the stream closes.
 A browser should show disconnection/stale data and retry; it must not silently show old data as live.

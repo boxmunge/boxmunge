@@ -450,6 +450,7 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
         self._live: set[Any] = set()  # connections with a request thread running
         self._live_changed = threading.Condition()
         self._stream_connections = set()
+        self._connection_releases = {}
         super().__init__(str(socket_path), _RequestHandler, bind_and_activate=activated_fd is None)
         if activated_fd is not None:
             self.socket.close()
@@ -461,15 +462,21 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
             self.server_address = self.socket.getsockname()
 
     def process_request(self, request: Any, client_address: Any) -> None:
-        if not self._slots.acquire(blocking=False):
+        if hasattr(self.app, "acquire_connection"):
+            release = self.app.acquire_connection(request)
+        else:
+            release = self._slots.release if self._slots.acquire(blocking=False) else None
+        if release is None:
             self._refuse_busy(request)
             return
         with self._live_changed:
+            self._connection_releases[request] = release
             self._live.add(request)
+            self._live_changed.notify_all()
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self._slots.release()
+            self._release_connection(request)
             self._request_done(request)
             raise
 
@@ -481,7 +488,7 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
                 if request in self._stream_connections:
                     self._stream_connections.remove(request)
                 else:
-                    self._slots.release()
+                    self._release_connection(request)
             self._request_done(request)
 
     def release_stream_connection(self, request):
@@ -490,7 +497,12 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
         with self._live_changed:
             if request not in self._stream_connections:
                 self._stream_connections.add(request)
-                self._slots.release()
+                self._release_connection(request)
+
+    def _release_connection(self, request):
+        release = self._connection_releases.pop(request, None)
+        if release is not None:
+            release()
 
     def _request_done(self, request: Any) -> None:
         with self._live_changed:

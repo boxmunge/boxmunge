@@ -7,13 +7,14 @@ import select
 import struct
 import sys
 import time
+import threading
 
 from boxmunge.api import root_state
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.state import StateError
 
 
-class StateEvents:
+class _KernelEvents:
     def __init__(self, paths, name='ui-ceremonies.json'):
         self.directory = None
         self.fd, self.queue = None, None
@@ -86,6 +87,87 @@ class StateEvents:
         if self.directory is not None:
             os.close(self.directory)
             self.directory = None
+
+    def __del__(self):
+        self.close()
+
+
+_WATCHERS = {}
+_WATCHERS_LOCK = threading.Lock()
+
+
+class _SharedEvents:
+    def __init__(self, paths, name):
+        self.watch = _KernelEvents(paths, name)
+        self.condition = threading.Condition()
+        self.generation, self.subscribers, self.error = 0, 0, None
+        self.stopping = threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True, name="ui-state-events")
+        self.thread.start()
+
+    def run(self):
+        try:
+            while not self.stopping.is_set():
+                if self.watch.changed(0.2):
+                    with self.condition:
+                        self.generation += 1
+                        self.condition.notify_all()
+        except Exception as exc:
+            with self.condition:
+                self.error = exc
+                self.condition.notify_all()
+        finally:
+            self.watch.close()
+
+    def close(self):
+        self.stopping.set()
+        self.thread.join()
+
+
+class StateEvents:
+    """One kernel watcher per state directory, with independent subscribers.
+
+    Each subscriber remembers its generation so one stream cannot consume a
+    notification intended for another. The last subscriber closes the watcher.
+    """
+    def __init__(self, paths, name='ui-ceremonies.json'):
+        self.shared = None
+        # Validate on every subscription, including when the watcher is reused.
+        directory = root_state.directory(paths)
+        self.key = (str(directory.absolute()), name, root_state.OWNER)
+        with _WATCHERS_LOCK:
+            shared = _WATCHERS.get(self.key)
+            if shared is None:
+                shared = _SharedEvents(paths, name)
+                _WATCHERS[self.key] = shared
+            with shared.condition:
+                shared.subscribers += 1
+                self.generation = shared.generation
+            self.shared = shared
+
+    def changed(self, timeout):
+        shared = self.shared
+        if shared is None:
+            raise OSError(errno.EBADF, 'UI change notifications are closed')
+        with shared.condition:
+            shared.condition.wait_for(lambda: shared.error is not None or
+                shared.generation != self.generation, max(0, timeout))
+            if shared.error is not None:
+                raise shared.error
+            changed = shared.generation != self.generation
+            self.generation = shared.generation
+            return changed
+
+    def close(self):
+        with _WATCHERS_LOCK:
+            shared, self.shared = self.shared, None
+            if shared is None:
+                return
+            shared.subscribers -= 1
+            if shared.subscribers:
+                return
+            del _WATCHERS[self.key]
+        shared.close()
 
     def __del__(self):
         self.close()
