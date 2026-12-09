@@ -160,3 +160,12 @@ def test_later_runs_keep_listing_zerossl_hosts(tmp_path) -> None:
     result = _run(env)
     assert result.returncode == 0 and "already set" in result.stdout
     assert "ZeroSSL certificate" in result.stdout and "    example.com" in result.stdout
+
+
+def test_a_running_state_timeout_leaves_the_file_unchanged(tmp_path) -> None:
+    caddyfile, env = _box(tmp_path, INSTALLED, 'exec sleep 30\n')
+    env["CADDY_ISSUER_DOCKER_TIMEOUT"] = "1"
+    result = _run(env)
+    assert result.returncode == 1
+    assert "did not finish within 1s" in result.stderr
+    assert caddyfile.read_text() == INSTALLED

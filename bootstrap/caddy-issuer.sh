@@ -142,12 +142,14 @@ if ! [[ "${current}" =~ ${shape} ]]; then
          "reload Caddy: docker exec ${CADDY_CONTAINER} caddy reload --config /etc/caddy/Caddyfile" >&2
     exit 3
 fi
+running=0
+if caddy_running; then running=1; fi
 updated="$(printf '%s\n' "${current}" | awk -v line="${LINE}" \
     '{ print } /^[[:space:]]+email[[:space:]]/ { print line }')"
 printf '%s\n' "${updated}" > "${CADDYFILE}"
 echo "  Caddyfile: Let's Encrypt is now the only certificate issuer (cert_issuer acme)"
 
-if ! caddy_running; then
+if [[ "${running}" -eq 0 ]]; then
     echo "  Caddy is not running; it loads the new Caddyfile when it starts"
     exit 0
 fi
