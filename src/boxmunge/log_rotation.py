@@ -21,6 +21,7 @@ so no line can land in an archive after it was rotated.
 from __future__ import annotations
 
 import fcntl
+import errno
 import grp
 import json
 import logging
@@ -28,6 +29,7 @@ import logging.handlers
 import os
 import re
 import shutil
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -175,6 +177,7 @@ class SharedLogFileHandler(logging.handlers.WatchedFileHandler):
 
     def __init__(self, path: Path, keep: int = ARCHIVE_DAYS) -> None:
         self.keep = keep
+        self._warned_non_owner = False
         # Opened on first write, inside emit's error handling: a log file
         # that cannot be opened safely must be reported, not crash the command.
         super().__init__(path, encoding="utf-8", delay=True)
@@ -208,8 +211,22 @@ class SharedLogFileHandler(logging.handlers.WatchedFileHandler):
             day = first_entry_day(active)
         except FileNotFoundError:
             return
-        if day is not None and day < record_day:
+        if day is None or day >= record_day:
+            return
+        try:
             _archive(active, day, self.keep)
+        except PermissionError as e:
+            if e.errno not in (errno.EACCES, errno.EPERM):
+                raise
+            # Not the logs/ owner or root: only they may rename here. The
+            # entry is still appended to the day-D file; the next owner-run
+            # rotation archives it under day D, so retention may judge this
+            # line up to a day early, never late. Said once per process.
+            if not self._warned_non_owner:
+                self._warned_non_owner = True
+                print(f"boxmunge: the log is due its daily rotation but "
+                      f"{active.parent} is not writable by this account, so it "
+                      "was skipped; run as deploy or root", file=sys.stderr)
 
     def emit(self, record: logging.LogRecord) -> None:
         active = Path(self.baseFilename)
