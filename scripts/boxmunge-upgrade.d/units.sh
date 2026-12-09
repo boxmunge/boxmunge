@@ -180,6 +180,21 @@ retire_unshipped_units() {
     [[ "$ok" -eq 1 ]]
 }
 
+# Gate source records omit runtime/, whose mapped keys belong to the box.
+# Restore before re-apply as well as before restarting a restored gate unit.
+restore_slot_gate() {
+    local src="$BOXMUNGE_ROOT/env-$1/boxmunge-gate" dest="$BOXMUNGE_ROOT/gate"
+    [[ -f "$(slot_units "$1")/boxmunge-gate.service" ]] || return 0
+    if [[ ! -f "$src/compose.yml" || ! -f "$src/Dockerfile" ]]; then
+        log "ERROR: slot $1 has no gate source record; refusing to rebuild the gate from another release. Reinstall the restored release's gate sources before restarting it."
+        return 1
+    fi
+    mkdir -p "$dest/static" || return 1
+    rm -f "$dest/"*.py "$dest/static/"* || return 1
+    cp "$src/"*.py "$src/Dockerfile" "$src/Dockerfile.dockerignore" "$src/compose.yml" "$dest/" || return 1
+    cp "$src/static/"* "$dest/static/" || return 1
+}
+
 # restore_slot_units <slot>: best effort, since a units failure must not undo
 # the rollback; each failure is logged loudly. The installer fingerprint
 # named the newer release's units, so it is dropped: the next upgrade runs
@@ -199,6 +214,7 @@ restore_slot_units() {
         bm_log error upgrade "systemd units record refused" "{\"slot\": \"$1\"}"
         return 1
     fi
+    restore_slot_gate "$1" || return 1
     retire_unshipped_units "$src" "the release on slot $1" || ok=0
     # Timers and path units are enabled; a running one keeps the schedule or
     # watch it loaded, so each whose file changes is restarted.

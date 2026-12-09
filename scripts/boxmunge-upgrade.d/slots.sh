@@ -374,6 +374,11 @@ complete_rollback() {
         "stash restore" "$rc" "$output"
     log "$output"
 
+    # The restored release can rebuild the gate during --apply. Put its
+    # sources back first, retaining the box's runtime credentials.
+    restore_slot_gate "$prev_slot" || rollback_partial "$new_version" "$from_version" "$stage" \
+        "$prev_slot" "gate source restore" 1 "The restored slot lacks a usable gate source record."
+
     # 2. Re-apply with the previous release's code. The stash holds inputs
     #    (manifests, compose, secrets), not generated output: the overlays and
     #    Caddy sites on disk, and the running containers, are still the new

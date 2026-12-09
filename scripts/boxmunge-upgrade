@@ -274,6 +274,15 @@ upgrade_to() {
                 "Could not record the bundle's systemd units for slot $standby"
     fi
 
+    # Record gate sources even if the installer fingerprint is unchanged.
+    # The installer repeats this before replacing live files for older shims.
+    if [[ -f "$bundle/bootstrap/gate-sources.sh" ]]; then
+        BOXMUNGE_ROOT="$BOXMUNGE_ROOT" FROM_UPGRADE_SHIM=1 \
+            bash "$bundle/bootstrap/gate-sources.sh" "$bundle" --record-only \
+            || preflight_fail "$version" "$from_version" "preflight_failed: bundle_gate" \
+                "Could not record gate sources for the active and standby slots"
+    fi
+
     # 2. PRE-FLIGHT
     log "Running pre-flight checks..."
 

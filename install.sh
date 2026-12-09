@@ -516,10 +516,8 @@ fi
 # The gate is inert until plugin installation provisions keys and enables its units.
 # Copy source files only; runtime secrets retain their remapped gate ownership.
 if [[ -d "${SCRIPT_DIR}/gate" ]]; then
-    install -d -o root -g root -m 755 "${BOXMUNGE_ROOT}/gate" "${BOXMUNGE_ROOT}/gate/static"
-    install -o root -g root -m 644 "${SCRIPT_DIR}/gate/"*.py "${SCRIPT_DIR}/gate/Dockerfile" \
-        "${SCRIPT_DIR}/gate/Dockerfile.dockerignore" "${SCRIPT_DIR}/gate/compose.yml" "${BOXMUNGE_ROOT}/gate/"
-    install -o root -g root -m 644 "${SCRIPT_DIR}/gate/static/"* "${BOXMUNGE_ROOT}/gate/static/"
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" \
+        bash "${SCRIPT_DIR}/bootstrap/gate-sources.sh" "${SCRIPT_DIR}"
 fi
 
 # ---------------------------------------------------------------------------
