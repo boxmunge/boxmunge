@@ -29,14 +29,21 @@ def test_teardown_stops_instances_and_clears_keys_and_sessions(paths, monkeypatc
     (state / "ui-sessions.json").write_text("synthetic")
     for name in ("ui.json", "ui-proof.key", "ui-admission.key", "ui-admission.pub", "ui-proxy.key"):
         (paths.config / name).write_text("synthetic")
+    staging = paths.projects / ".boxmunge-plugin-provision"
+    staging.mkdir()
+    (staging / ".project-interrupted").mkdir()
     calls = []
     def systemctl(*args):
         calls.append(args)
+        if args[0] == "list-unit-files":
+            assert not any("*" in arg for arg in args)
+            return SimpleNamespace(returncode=0, stdout="dbus.service static\nboxmunge-apid@227536.socket enabled\n")
         return SimpleNamespace(returncode=0, stdout="boxmunge-apid@227536.socket enabled\n")
     monkeypatch.setattr(ui_teardown, "_systemctl", systemctl)
     ui_teardown.teardown(paths)
     assert any(call[0] == "disable" and "boxmunge-apid@227536.socket" in call for call in calls)
     assert any(call[0] == "stop" and "boxmunge-apid@227536.service" in call for call in calls)
+    assert not staging.exists()
     assert not state.exists() and not (paths.config / "ui-proof.key").exists()
 
 

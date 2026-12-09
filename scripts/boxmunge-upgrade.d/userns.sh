@@ -96,8 +96,9 @@ cmd_userns_commit() { [[ $# -eq 0 ]] || die "Usage: boxmunge-upgrade userns-comm
 
 # A release without the UI must never inherit active UI identities or units.
 plugins_guard_target() {
-    semver_lt "$1" 0.13.0 || return 0
-    local reason units
+    # The whole 0.13 line, including release candidates, understands the UI.
+    semver_lt "${1%%[-+]*}" 0.13.0 || return 0
+    local reason units unit_files name state rest
     reason="$(BM_ROOT="$BOXMUNGE_ROOT" python3 -I -c '
 import os, re, stat
 root = os.environ["BM_ROOT"]
@@ -135,8 +136,16 @@ finally:
 ' 2>&1)" || die "Cannot check UI state before downgrading: $reason. Inspect it as supervisor; no downgrade was started."
     units="$(systemctl list-units --all --no-legend --no-pager --state=active,activating,reloading 'boxmunge-apid*' 'boxmunge-gate.service' 'boxmunge-app-admin.service')" \
         || die "Cannot check active UI units; inspect systemctl before downgrading."
-    units+="$(systemctl list-unit-files --no-legend --no-pager --state=enabled,enabled-runtime,linked,linked-runtime 'boxmunge-apid*' 'boxmunge-gate.service' 'boxmunge-app-admin.service')" \
+    # An unmatched list-unit-files pattern returns 1 on Debian 13. Query
+    # the complete installed inventory, then filter names and enabled state.
+    unit_files="$(systemctl list-unit-files --no-legend --no-pager)" \
         || die "Cannot check enabled UI units; inspect systemctl before downgrading."
+    while read -r name state rest; do
+        [[ "$name" == boxmunge-apid* || "$name" == boxmunge-gate.service || "$name" == boxmunge-app-admin.service ]] || continue
+        case "$state" in
+            enabled|enabled-runtime|linked|linked-runtime) units+="$name $state" ;;
+        esac
+    done <<< "$unit_files"
     if [[ -n "$reason" || "$units" == *boxmunge-* ]]; then
         die "Refusing $1 while UI features remain (${reason:-active or enabled UI units}). First run: sudo boxmunge-server plugin remove NAME for each plugin; sudo boxmunge-server ui app-keys remove PROJECT for each app key; remove admin from those manifests and redeploy; then sudo boxmunge-server ui teardown --yes. Retry force-target only after those commands succeed."
     fi

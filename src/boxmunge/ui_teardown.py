@@ -10,6 +10,7 @@ from boxmunge.fs_tree import rmtree_nofollow
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.plugin_artifact import docker
 from boxmunge.plugin_store import installed
+from boxmunge.paths import PLUGIN_PROJECT_STAGE
 from boxmunge.userns.daemon_ctl import ControlError, _systemctl
 
 
@@ -33,7 +34,11 @@ def teardown(paths):
     try:
         sockets = set()
         for verb in ("list-units", "list-unit-files"):
-            result = _systemctl(verb, "--no-legend", "--no-pager", "boxmunge-apid@*.socket")
+            # systemd 257 returns 1 for an unmatched list-unit-files pattern.
+            # List the installed inventory and filter it ourselves, preserving
+            # real command failures instead of treating exit 1 as success.
+            patterns = () if verb == "list-unit-files" else ("boxmunge-apid@*.socket",)
+            result = _systemctl(verb, "--no-legend", "--no-pager", *patterns)
             if result.returncode:
                 raise ControlError("Cannot list plugin socket units. Inspect systemctl before teardown.")
             sockets.update(line.split()[0] for line in result.stdout.splitlines()
@@ -57,7 +62,8 @@ def teardown(paths):
             from boxmunge.docker import caddy_reload
             durable_unlink(route)
             caddy_reload(paths.caddy, force=True)
-        for directory in (paths.config / "ui-state", paths.root / "gate" / "runtime"):
+        for directory in (paths.config / "ui-state", paths.root / "gate" / "runtime",
+                          paths.projects / PLUGIN_PROJECT_STAGE):
             if os.path.lexists(directory):
                 rmtree_nofollow(directory)
         for name in ("ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key", "plugins.yml"):

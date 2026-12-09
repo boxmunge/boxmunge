@@ -55,4 +55,36 @@ EOF
     drop_root
 done
 
+# Release candidates in the UI-aware line retain their plugin state.
+for version in 0.13.0-rc.1 0.13.0-rc.10 0.13.0 0.14.0-rc.1; do
+    new_root a
+    mkdir -p "$BOXMUNGE_ROOT/config"
+    printf 'plugins:\n  dashboard: {}\nversion: 1\n' > "$BOXMUNGE_ROOT/config/plugins.yml"
+    PATH="$FAILVISUDO:$PATH" run_shim force-target "$version"
+    expect 1 "failed visudo" "$version reaches normal upgrade checks with UI state"
+    drop_root
+done
+
+# Real Debian 13 exits 1 for an unmatched list-unit-files pattern. Complete
+# enumeration avoids mistaking no matching UI units for a systemctl failure.
+new_root a
+mkdir -p "$BOXMUNGE_ROOT/unit-bin"
+export BM_REAL_SYSTEMCTL="$SYSTEMD_RUN_STUB/systemctl"
+cat > "$BOXMUNGE_ROOT/unit-bin/systemctl" <<'EOF_STUB'
+#!/usr/bin/env bash
+if [[ "$1" == list-unit-files ]]; then
+    for arg in "$@"; do
+        [[ "$arg" != *boxmunge-* && "$arg" != --state=* ]] || exit 1
+    done
+    echo 'dbus.service enabled'
+    echo 'boxmunge-gate.service disabled'
+    exit 0
+fi
+exec "$BM_REAL_SYSTEMCTL" "$@"
+EOF_STUB
+chmod +x "$BOXMUNGE_ROOT/unit-bin/systemctl"
+PATH="$BOXMUNGE_ROOT/unit-bin:$FAILVISUDO:$PATH" run_shim force-target 0.12.5
+expect 1 'failed visudo' 'empty UI match is safe with real unit-file exit semantics'
+drop_root
+
 finish
