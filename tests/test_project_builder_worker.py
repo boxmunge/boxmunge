@@ -297,3 +297,40 @@ def test_a_worker_that_cannot_be_created_says_why(monkeypatch, image_present):
     message = str(raised.value)
     assert 'context deadline exceeded' in message  # Docker's own error stays visible
     assert ('first build pulls it' in message) is (not image_present)
+
+
+LEGACY = 'boxmunge-web'
+
+
+def test_a_registered_platform_prefixed_project_builds_and_is_removed(monkeypatch):
+    """Projects registered before the boxmunge prefix was reserved keep
+    their worker; admission already happened before the build."""
+    fake = FakeDocker(spec=None)
+    monkeypatch.setattr(builders, 'run', fake)
+    assert builders.ensure(LEGACY) == f'boxmunge-{LEGACY}'
+    assert f'boxmunge-build-{LEGACY}' in fake.workers
+    builders.remove(LEGACY)
+    assert fake.workers == {} and fake.volumes == set() and fake.builders == {}
+
+
+@pytest.mark.parametrize('bad', ['../x', 'caddy', 'shop-staging', ''])
+def test_worker_names_still_refuse_unsafe_names(bad):
+    from boxmunge.paths import InvalidProjectName
+    with pytest.raises(InvalidProjectName):
+        builders.worker_name(bad)
+    with pytest.raises(InvalidProjectName):
+        builders.builder_name(bad)
+
+
+def test_deleting_a_registered_platform_prefixed_project_removes_its_worker(monkeypatch, tmp_path):
+    """project-delete's teardown reaches the real builder removal (this file
+    is exempt from the suite-wide build stub) and reports no failure."""
+    from boxmunge.commands import project_delete_cmd as delete
+    from boxmunge.paths import BoxPaths
+    fake = FakeDocker(spec=None)
+    monkeypatch.setattr(builders, 'run', fake)
+    builders.ensure(LEGACY)
+    monkeypatch.setattr(delete, '_staging_down', lambda name, paths: None)
+    monkeypatch.setattr(delete, 'remove_built_images', lambda compose_project: None)
+    assert delete._teardown(LEGACY, BoxPaths(root=tmp_path)) == []
+    assert fake.workers == {} and fake.volumes == set() and fake.builders == {}
