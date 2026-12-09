@@ -45,6 +45,10 @@ class Client:
             connection.close()
             peer.close()
 
+    def stream(self, target, last_ids):
+        from boxmunge.api.local_stream import RemoteStream
+        return RemoteStream(self.path, target, last_ids)
+
     def request(self, method, target, body):
         result = self.call("plugin", {"method": method, "target": target,
                                      "body": base64.b64encode(body or b"").decode("ascii")})

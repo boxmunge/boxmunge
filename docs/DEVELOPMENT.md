@@ -338,7 +338,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `plugin_ownership.py` | `record` | Root-owned plugin project identity; tested in test_plugin_ownership.py |
 | `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
 | `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
-| `api/root_state.py` | `directory`, `read` | private state location and checked file descriptors; root owner and mode required | `config/ui-state/*` |
+| `api/root_state.py` | `directory`, `read`, `version` | private state location and checked file descriptors; root owner and mode required | `config/ui-state/*` |
 | `api/ui_keys.py` | `key_bytes` | root-owned admission public/private key and session proof secret, with owner/mode checks | `config/ui-*` |
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |
 | `commands/logs.py` | `_show_boxmunge_logs` | `boxmunge.log` and its archives | `logs/` |

@@ -76,6 +76,25 @@ def read(file, *, limit, owner=None):
         os.close(parent)
 
 
+def version(file):
+    """Checked file identity for a cache of private state; no content is trusted by path."""
+    parent = open_dir_path(file.parent)
+    try:
+        _check(parent, OWNER, directory=True)
+        try:
+            fd = open_regular_nofollow(file.name, os.O_RDONLY, dir_fd=parent)
+        except FileNotFoundError:
+            return None
+        try:
+            _check(fd, OWNER)
+            st = os.fstat(fd)
+            return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+
+
 def write(file, text, *, owner=None):
     owner = OWNER if owner is None else owner
     parent = open_dir_path(file.parent)

@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: Apache-2.0
+import os
+import threading
+import time
+
+import pytest
+
+from boxmunge.api import root_state, sse
+from boxmunge.api.frontend import Frontend
+from boxmunge.api.local_rpc import Client
+from boxmunge.api.server import ApiApp
+from boxmunge.api.state_events import StateEvents
+from boxmunge.api.webauthn import decode
+from boxmunge.state import StateError
+from tests.api import test_plugin_authorization as shared
+from tests.api.test_sse import next_message, open_stream
+from tests.api.unix_http import serving
+
+system = shared.system
+
+
+def test_private_state_changes_wake_the_kernel_watch(paths):
+    watch = StateEvents(paths)
+    try:
+        assert not watch.changed(0)
+        root_state.write(root_state.path(paths, 'ui-ceremonies.json'), '{}')
+        assert watch.changed(1)
+        assert not watch.changed(0)
+    finally:
+        watch.close()
+
+
+def test_watch_requires_the_private_state_owner(paths, monkeypatch):
+    root_state.directory(paths)
+    monkeypatch.setattr(root_state, 'OWNER', os.getuid() + 1)
+    with pytest.raises(StateError):
+        StateEvents(paths)
+
+
+def test_fleet_refresh_never_reads_approval_results(system, monkeypatch):
+    invoker, auth, _, _, _ = system
+    calls = []
+    original = auth.ceremonies.states
+    def states(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(auth.ceremonies, 'states', states)
+    stream = ApiApp(invoker, shared.PLUGIN, mode='installed').event_stream('/v1/events', None)
+    try:
+        assert len(calls) == 1
+        for _ in range(3):
+            stream._poll()
+        assert len(calls) == 1
+    finally:
+        stream.close()
+
+
+def test_approval_push_crosses_the_frontend_without_a_refresh_timer(system, sock_path, monkeypatch):
+    invoker, auth, device, _, _ = system
+    monkeypatch.setattr(sse, 'FLEET_POLL_INTERVAL', 3600)
+    monkeypatch.setattr(sse, 'HEARTBEAT_INTERVAL', 3600)
+    identifier = auth.ceremonies.request_approval(shared.PLUGIN, 'project.pause', {'project': 'myapp'})['approval_id']
+    root = ApiApp(invoker, shared.PLUGIN, mode='installed')
+    front_path = sock_path.with_name('frontend.sock')
+    with serving(root, sock_path):
+        with serving(Frontend(Client(sock_path)), front_path):
+            connection, response = open_stream(front_path, '/v1/events')
+            try:
+                assert next_message(response)['event'] == 'snapshot'
+                assert next_message(response)['data']['data']['status'] == 'pending'
+                pending = auth.ceremonies.pending(identifier, 'approve')
+                auth.ceremonies.complete(identifier, 'approve', device.response(decode(pending['challenge']), counter=2))
+                started = time.monotonic()
+                change = next_message(response)
+                assert change['event'] == 'approval'
+                assert change['data']['data']['status'] == 'approved'
+                assert time.monotonic() - started < 1
+            finally:
+                response.close()
+                connection.close()
+
+
+def test_remote_stream_shutdown_interrupts_an_idle_host(system, sock_path):
+    root = ApiApp(system[0], shared.PLUGIN, mode='installed')
+    with serving(root, sock_path):
+        stream = Client(sock_path).stream('/v1/events', None)
+        stopping = threading.Event()
+        thread = threading.Thread(target=lambda: list(stream.frames(stopping)))
+        thread.start()
+        stopping.set()
+        thread.join(2)
+        assert not thread.is_alive()
+        assert stream.closed
+
+
+def test_host_stream_capacity_is_per_plugin(system, monkeypatch, paths):
+    import socket
+    import struct
+    from types import SimpleNamespace
+    import yaml
+    from boxmunge.api.app_worker import AppWorkerApiApp
+    invoker, _, _, _, doc = system
+    doc['plugins']['other'] = {**doc['plugins']['dashboard'], 'uid': 62001, 'host': 'other.example.com'}
+    (paths.config / 'plugins.yml').write_text(yaml.safe_dump(doc))
+    monkeypatch.setattr(socket, 'SO_PEERCRED', 17, raising=False)
+    monkeypatch.setattr('boxmunge.api.root_requests.remap_offset', lambda _: 100000)
+    app = AppWorkerApiApp(invoker, SimpleNamespace(invoker=invoker))
+    def peer(uid):
+        return SimpleNamespace(getsockopt=lambda *args: struct.pack('iII', 1, uid, uid))
+    opened = []
+    try:
+        for _ in range(sse.MAX_STREAMS):
+            opened.append(app.event_stream_connection('/v1/events', None, peer(162000)))
+        from boxmunge.api.result import ActionError, ErrorCode
+        with pytest.raises(ActionError) as exc:
+            app.event_stream_connection('/v1/events', None, peer(162000))
+        assert exc.value.code is ErrorCode.UNAVAILABLE
+        opened.append(app.event_stream_connection('/v1/events', None, peer(162001)))
+        with pytest.raises(ActionError) as exc:
+            app.event_stream_connection('/v1/events', None, peer(162002))
+        assert exc.value.code is ErrorCode.FORBIDDEN
+    finally:
+        for stream in opened:
+            stream.close()
+
+
+def test_host_streams_leave_short_request_slots_free(system, sock_path, monkeypatch):
+    from boxmunge.api import server
+    from tests.api.unix_http import call
+    monkeypatch.setattr(server, 'MAX_CONNECTIONS', 2)
+    app = ApiApp(system[0], shared.PLUGIN, mode='installed')
+    app.max_streams, app.separate_stream_capacity = 8, True
+    connections = []
+    with serving(app, sock_path) as host:
+        try:
+            for _ in range(3):
+                connection, response = open_stream(sock_path, '/v1/events')
+                assert response.status == 200
+                connections.append((connection, response))
+            assert len(host._stream_connections) == 3
+            assert call(sock_path, 'GET', '/v1/actions')[0] == 200
+        finally:
+            for connection, response in connections:
+                response.close()
+                connection.close()
+
+
+def test_subscribers_share_one_validated_approval_projection(system, monkeypatch):
+    _, auth, _, _, _ = system
+    ceremonies = auth.ceremonies
+    identifier = ceremonies.request_approval(shared.PLUGIN, 'project.pause', {'project': 'myapp'})['approval_id']
+    calls, original = [], ceremonies._read
+    def read():
+        calls.append(True)
+        return original()
+    monkeypatch.setattr(ceremonies, '_read', read)
+    for _ in range(4):
+        assert ceremonies.states(shared.PLUGIN)[0]['status'] == 'pending'
+    assert len(calls) == 1
+    records = original()
+    records[identifier]['used'] = True
+    ceremonies._write(records)
+    assert ceremonies.states(shared.PLUGIN)[0]['status'] == 'failed'
+    assert len(calls) == 2
+    ceremonies.file.chmod(0o644)
+    with pytest.raises(StateError):
+        ceremonies.states(shared.PLUGIN)
+
+
+@pytest.mark.parametrize('kind', ['symlink', 'hardlink', 'fifo'])
+def test_private_state_version_refuses_linked_or_nonregular_entries(paths, kind):
+    path = root_state.path(paths, 'ui-ceremonies.json')
+    target = path.with_name('other.json')
+    root_state.write(target, '{}')
+    if kind == 'symlink':
+        path.symlink_to(target)
+    elif kind == 'hardlink':
+        os.link(target, path)
+    else:
+        os.mkfifo(path)
+    with pytest.raises(OSError):
+        root_state.version(path)

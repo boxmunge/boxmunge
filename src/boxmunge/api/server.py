@@ -92,8 +92,13 @@ class ApiApp:
         return self.handle(method, target, body)
 
     def event_stream(self, target: str, last_ids: list[str] | None) -> sse.EventStream:
+        from boxmunge.api.state_events import StateEvents
+        watch = None
+        if target == "/v1/events" and self._invoker._authorization is not None:
+            watch = StateEvents(self._invoker.paths)
         return sse.EventStream(target, last_ids, lambda name, params:
-            self._invoker.invoke(name, params, self._principal).data, approvals=self.approval_snapshot)
+            self._invoker.invoke(name, params, self._principal).data,
+            approvals=self.approval_snapshot, approval_watch=watch)
 
     def approval_snapshot(self):
         from boxmunge.api.principal import PrincipalKind
@@ -289,12 +294,16 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         if not self.server.stream_slots.acquire(blocking=False):
             error = ActionError(ErrorCode.UNAVAILABLE,
-                                "Four event streams are already open; close an unused stream and retry.")
+                                f"{getattr(self.server.app, 'max_streams', sse.MAX_STREAMS)} event streams are already open; close an unused stream and retry.")
             self._respond(error.http_status, error_body(error))
             return
+        stream = None
         try:
             try:
-                stream = self.server.app.event_stream(self.path, self.headers.get_all("Last-Event-ID"))
+                if hasattr(self.server.app, "event_stream_connection"):
+                    stream = self.server.app.event_stream_connection(self.path, self.headers.get_all("Last-Event-ID"), self.connection)
+                else:
+                    stream = self.server.app.event_stream(self.path, self.headers.get_all("Last-Event-ID"))
             except ActionError as exc:
                 self._respond(exc.http_status, error_body(exc))
                 return
@@ -304,6 +313,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
                                     "Cannot open event stream; inspect the operational log and reconnect.")
                 self._respond(error.http_status, error_body(error))
                 return
+            if getattr(self.server.app, "separate_stream_capacity", False):
+                self.server.release_stream_connection(self.connection)
             self.connection.settimeout(sse.WRITE_TIMEOUT)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -328,7 +339,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
         except OSError:
             pass  # disconnected or slow receiver; no operation is in progress
         finally:
-            self.server.stream_slots.release()
+            try:
+                if stream is not None and hasattr(stream, "close"):
+                    stream.close()
+            finally:
+                self.server.stream_slots.release()
 
     def _duplicate_length(self) -> bool:
         return len(self.headers.get_all("Content-Length") or []) > 1
@@ -426,7 +441,7 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
     def __init__(self, socket_path: Path, app: ApiApp, *, socket_mode: int,
                  access_log: bool = False, activated_fd: int | None = None) -> None:
         self.app = app
-        self.stream_slots = threading.BoundedSemaphore(sse.MAX_STREAMS)
+        self.stream_slots = threading.BoundedSemaphore(getattr(app, "max_streams", sse.MAX_STREAMS))
         self.stopping = threading.Event()
         self.access_log = access_log
         self._socket_mode = socket_mode
@@ -434,6 +449,7 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
         self._max_connections = MAX_CONNECTIONS
         self._live: set[Any] = set()  # connections with a request thread running
         self._live_changed = threading.Condition()
+        self._stream_connections = set()
         super().__init__(str(socket_path), _RequestHandler, bind_and_activate=activated_fd is None)
         if activated_fd is not None:
             self.socket.close()
@@ -461,8 +477,20 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._slots.release()
+            with self._live_changed:
+                if request in self._stream_connections:
+                    self._stream_connections.remove(request)
+                else:
+                    self._slots.release()
             self._request_done(request)
+
+    def release_stream_connection(self, request):
+        # Authorized streams have their own bounded per-peer capacity. They
+        # must leave short-request slots available to the gate and workers.
+        with self._live_changed:
+            if request not in self._stream_connections:
+                self._stream_connections.add(request)
+                self._slots.release()
 
     def _request_done(self, request: Any) -> None:
         with self._live_changed:

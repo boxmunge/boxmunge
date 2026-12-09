@@ -35,13 +35,19 @@ class RootRequests:
                     "execution": execution, "evidence": evidence}
         return self.operator(doc)
 
-    def plugin(self, doc, peer):
+    def app(self, peer):
         auth = self.invoker._authorization
+        if auth is None:
+            raise ActionError(ErrorCode.FORBIDDEN, "The peer has no active plugin registration.")
         offset = remap_offset(self.invoker.paths)
         grants = [grant for grant in auth.grants.read().values()
                   if offset + grant.uid == peer[1] and grant.phase == "active"]
         if len(grants) != 1:
             raise ActionError(ErrorCode.FORBIDDEN, "The peer has no active plugin registration.")
+        return ApiApp(self.invoker, grants[0].principal, mode="installed")
+
+    def plugin(self, doc, peer):
+        app = self.app(peer)
         if (set(doc) != {"method", "target", "body"} or doc["method"] not in {"GET", "POST"}
                 or not isinstance(doc["target"], str) or len(doc["target"]) > 2048
                 or not doc["target"].startswith("/v1/") or not isinstance(doc["body"], str)
@@ -53,7 +59,7 @@ class RootRequests:
                 raise ValueError("body too large")
         except ValueError as exc:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid plugin request body.") from exc
-        status, response = ApiApp(self.invoker, grants[0].principal, mode="installed").handle(
+        status, response = app.handle(
             doc["method"], doc["target"], body)
         return {"status": status, "response": response}
 

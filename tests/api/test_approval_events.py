@@ -27,10 +27,10 @@ def test_current_plugin_get_and_live_sse_share_approval_changes(system, sock_pat
     assert initial[-1]["data"]["data"]["status"] == "pending"
     pending = auth.ceremonies.pending(identifier, "approve")
     auth.ceremonies.complete(identifier, "approve", device.response(decode(pending["challenge"]), counter=2))
-    change = messages(b"".join(stream._poll()))
+    change = messages(b"".join(stream._approval_events()))
     assert [event["event"] for event in change] == ["approval"]
     assert change[0]["data"]["data"] == {"approval_id": identifier, "status": "approved", "expires": pending["expires"]}
-    assert messages(b"".join(stream._poll())) == []
+    assert messages(b"".join(stream._approval_events())) == []
     status, body = app.handle("GET", "/v1/approvals", None)
     assert status == 200 and body["data"]["approvals"] == [change[0]["data"]["data"]]
     assert app.handle("GET", "/v1/approvals/" + identifier, None)[1]["data"] == body["data"]["approvals"][0]
@@ -67,20 +67,22 @@ def test_failed_and_expired_approval_states_are_visible(system):
     stream = app.event_stream("/v1/events", None)
     with pytest.raises(ValueError):
         auth.ceremonies.complete(identifier, "approve", {})
-    assert messages(b"".join(stream._poll()))[-1]["data"]["data"]["status"] == "failed"
+    assert messages(b"".join(stream._approval_events()))[-1]["data"]["data"]["status"] == "failed"
     auth.ceremonies.clock = lambda: 10**12
-    assert messages(b"".join(stream._poll()))[-1]["data"]["data"]["status"] == "expired"
+    assert messages(b"".join(stream._approval_events()))[-1]["data"]["data"]["status"] == "expired"
 
 
 def test_unprivileged_transport_delivers_the_same_scoped_approval_event(system):
     invoker, auth, _, _, _ = system
     root = ApiApp(invoker, shared.PLUGIN, mode="installed")
     class Client:
-        def request(self, method, target, body):
-            return root.handle(method, target, body)
+        def stream(self, target, last_ids):
+            return root.event_stream(target, last_ids)
+        def request(self, *args):
+            pytest.fail("an event subscription must not poll approval GETs")
     stream = Frontend(Client()).event_stream("/v1/events", None)
     identifier = auth.ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "myapp"})["approval_id"]
-    event = messages(b"".join(stream._poll()))[-1]
+    event = messages(b"".join(stream._approval_events()))[-1]
     assert event["event"] == "approval" and event["data"]["data"]["approval_id"] == identifier
 
 

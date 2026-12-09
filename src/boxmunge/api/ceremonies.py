@@ -47,6 +47,7 @@ class Ceremonies:
         self.authorize_resource, self.clock = authorize_resource, clock
         self.file, self.lock = root_state.path(paths, "ui-ceremonies.json"), root_state.path(paths, "ui-ceremonies.lock")
         self.keys = PasskeyStore(paths)
+        self._states_version, self._states_cache = object(), ()
 
     def _read(self) -> dict[str, dict[str, Any]]:
         try:
@@ -231,14 +232,21 @@ class Ceremonies:
 
     def states(self, principal, *, allows=lambda project: True):
         with exclusive_lock(self.lock):
+            version = root_state.version(self.file)
+            if version != self._states_version:
+                # Share only the small state projection across subscribers. The
+                # full ceremony store is validated once for each file generation.
+                self._states_cache = tuple((record["payload"].get("principal"),
+                    record["payload"]["params"].get("project"), record["id"], record["expires"],
+                    record["status"], record["used"]) for record in self._read().values()
+                    if record["purpose"] == "approve")
+                self._states_version = version
             now = self.clock()
-            return [{"approval_id": record["id"], "expires": record["expires"],
-                     "status": "expired" if record["expires"] <= now else
-                         "approved" if record["status"] == "approved" else
-                         "failed" if record["used"] else "pending"}
-                    for record in self._read().values()
-                    if record["purpose"] == "approve" and record["payload"].get("principal") == principal.id
-                    and allows(record["payload"]["params"].get("project"))]
+            return [{"approval_id": identifier, "expires": expires,
+                     "status": "expired" if expires <= now else
+                         "approved" if status == "approved" else "failed" if used else "pending"}
+                    for owner, project, identifier, expires, status, used in self._states_cache
+                    if owner == principal.id and allows(project)]
 
     def approved(self, identifier: str, principal: Principal, name: str, params: dict[str, Any]) -> dict:
         with exclusive_lock(self.lock):

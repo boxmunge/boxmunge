@@ -11,6 +11,7 @@ import http.client
 import json
 import socket
 import struct
+import threading
 from pathlib import Path
 
 from boxmunge.api.admission import parse, read
@@ -89,10 +90,13 @@ class AppWorkerService:
 
 class AppWorkerApiApp(ApiApp):
     max_body_bytes = 96 * 1024
+    max_streams = 128 * 4
+    separate_stream_capacity = True
 
     def __init__(self, invoker, service):
         super().__init__(invoker, Principal.gate(), mode="app-worker")
         self.service = service
+        self._stream_peers, self._stream_lock = {}, threading.Lock()
 
     def handle(self, method, target, body):
         return 403, error_body(ActionError(ErrorCode.FORBIDDEN, "Worker requests need kernel peer credentials."))
@@ -120,3 +124,21 @@ class AppWorkerApiApp(ApiApp):
 
     def event_stream(self, target, last_ids):
         raise ActionError(ErrorCode.FORBIDDEN, "Worker socket does not serve event streams.")
+
+    def event_stream_connection(self, target, last_ids, connection):
+        from boxmunge.api.root_requests import RootRequests
+        from boxmunge.api.local_stream import LimitedStream
+        from boxmunge.api.sse import MAX_STREAMS
+        if not hasattr(socket, "SO_PEERCRED"):
+            raise ActionError(ErrorCode.FORBIDDEN, "Local event streams need Linux peer credentials.")
+        peer = struct.unpack("iII", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        app = RootRequests(self.service).app(peer)
+        with self._stream_lock:
+            limit = self._stream_peers.setdefault(peer[1], threading.BoundedSemaphore(MAX_STREAMS))
+        if not limit.acquire(blocking=False):
+            raise ActionError(ErrorCode.UNAVAILABLE, "This plugin already has four event streams. Close an unused stream and retry.")
+        try:
+            return LimitedStream(app.event_stream(target, last_ids), limit)
+        except BaseException:
+            limit.release()
+            raise

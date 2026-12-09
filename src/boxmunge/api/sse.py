@@ -2,8 +2,8 @@
 """Bounded, authorized SSE streams over apid's existing Unix transport.
 
 Job streams replay durable events by sequence; fleet streams send current
-snapshots, not a historical change journal. All reads go through invoke on
-EVERY poll, so future grant/scope checks apply to active streams as well.
+snapshots, not a historical change journal. Fleet and job reads go through invoke on every refresh. Approval changes
+use kernel notifications; they never depend on snapshot refresh timers.
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def frame(event: str, data: dict[str, Any], identifier: int | str | None = None)
 
 
 class EventStream:
-    def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None) -> None:
+    def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None, approval_watch=None) -> None:
         parsed = urlsplit(target)
         if parsed.query or parsed.fragment:
             raise ActionError(ErrorCode.INVALID_PARAMS,
@@ -69,9 +69,14 @@ class EventStream:
         self.read, self.job_id = read, match[1] if match else None
         self.after = cursor(last_ids) if self.job_id else 0
         self.approvals = approvals
+        self.approval_watch = approval_watch
         self.approval_states = {}
         self.fingerprint: str | None = None
-        self.initial = self._poll(initial=True)  # authorize/read BEFORE sending HTTP 200
+        try:
+            self.initial = self._poll(initial=True) + self._approval_events()
+        except BaseException:
+            self.close()
+            raise
 
     def _poll(self, *, initial: bool = False) -> list[bytes]:
         if self.job_id is None:
@@ -83,14 +88,6 @@ class EventStream:
             if self.fingerprint != identity:
                 self.fingerprint = identity
                 result.append(frame("snapshot", data, identity))
-            if self.approvals is not None:
-                states = {state["approval_id"]: state for state in self.approvals()["approvals"]}
-                for identifier, state in states.items():
-                    if self.approval_states.get(identifier) != state:
-                        result.append(frame("approval", state))
-                for identifier in self.approval_states.keys() - states.keys():
-                    result.append(frame("approval", {**self.approval_states[identifier], "status": "unavailable"}))
-                self.approval_states = states
             return result
         job = self.read("job.get", {"id": self.job_id})
         events = self.read("job.events", {"id": self.job_id, "after": 0 if initial else self.after})["events"]
@@ -114,17 +111,53 @@ class EventStream:
             self.done = True
         return result
 
+    def _approval_events(self):
+        if self.job_id is not None or self.approvals is None:
+            return []
+        states = {state["approval_id"]: state for state in self.approvals()["approvals"]}
+        result = [frame("approval", state) for identifier, state in states.items()
+                  if self.approval_states.get(identifier) != state]
+        for identifier in self.approval_states.keys() - states.keys():
+            result.append(frame("approval", {**self.approval_states[identifier], "status": "unavailable"}))
+        self.approval_states = states
+        return result
+
+    def close(self):
+        if self.approval_watch is not None:
+            self.approval_watch.close()
+            self.approval_watch = None
+
     def frames(self, stopping: threading.Event) -> Iterator[bytes]:
-        yield f"retry: {RETRY_MS}\n: connected\n\n".encode()
-        yield from self.initial
-        start = heartbeat = time.monotonic()
-        interval = FLEET_POLL_INTERVAL if self.job_id is None else POLL_INTERVAL
-        while not getattr(self, "done", False) and not stopping.wait(interval):
-            now = time.monotonic()
-            if now - start >= MAX_DURATION:
-                yield frame("reconnect", {"reason": "rotation"})
-                return  # EventSource reconnects with its last delivered id
-            yield from self._poll()
-            if now - heartbeat >= HEARTBEAT_INTERVAL:
-                yield b": heartbeat\n\n"
-                heartbeat = now
+        try:
+            yield f"retry: {RETRY_MS}\n: connected\n\n".encode()
+            yield from self.initial
+            start = heartbeat = time.monotonic()
+            interval = FLEET_POLL_INTERVAL if self.job_id is None else POLL_INTERVAL
+            refresh = start + interval
+            while not getattr(self, "done", False) and not stopping.is_set():
+                now = time.monotonic()
+                pending = [state["expires"] for state in self.approval_states.values()
+                           if state["status"] in {"pending", "approved", "failed"}]
+                expiry = now + max(0, min(pending) - time.time()) if pending else start + MAX_DURATION
+                wait = max(0, min(refresh, heartbeat + HEARTBEAT_INTERVAL, start + MAX_DURATION, expiry) - now)
+                if self.approval_watch is None:
+                    if stopping.wait(wait):
+                        return
+                    changed = False
+                else:
+                    # Bound shutdown latency without reading ceremony state on this timer.
+                    changed = self.approval_watch.changed(min(wait, 0.2))
+                now = time.monotonic()
+                if now - start >= MAX_DURATION:
+                    yield frame("reconnect", {"reason": "rotation"})
+                    return
+                if changed or now >= expiry:
+                    yield from self._approval_events()
+                if now >= refresh:
+                    yield from self._poll()
+                    refresh = now + interval
+                if now - heartbeat >= HEARTBEAT_INTERVAL:
+                    yield b": heartbeat\n\n"
+                    heartbeat = now
+        finally:
+            self.close()

@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import yaml
@@ -32,7 +33,7 @@ paths.config.chmod(0o750)
 paths.audit_log.touch()
 uid = 162000
 (paths.config / "plugins.yml").write_text(yaml.safe_dump({"version": 1, "plugins": {
-    "dashboard": {"revision": "one", "grant": "observe", "projects": ["myapp"],
+    "dashboard": {"revision": "one", "grant": "operate", "projects": ["myapp"],
                   "host": "ui.example.com", "uid": 62000}}}))
 (paths.config / "plugins.yml").chmod(0o600)
 root_requests.remap_offset = lambda _: 100000
@@ -43,12 +44,18 @@ sessions = Sessions(paths, bytes(32), credential_active=lambda _: True)
 auth = PluginAuthorization(paths, grants, ceremonies, sessions, Ed25519PrivateKey.generate())
 private = PasskeyStore(paths)
 private._write([])
-invoker = Invoker(registry, paths, LiveHost(paths), AuditLog(paths.audit_log, create=False), jobs=True, authorization=auth)
+host = LiveHost(paths)
+host.health_report = lambda: {"healthy": True, "exit_code": 0, "checks": []}
+paths.jobs_queue.mkdir(parents=True)
+invoker = Invoker(registry, paths, host, AuditLog(paths.audit_log, create=False), jobs=True, authorization=auth)
 app = AppWorkerApiApp(invoker, AppWorkerService(invoker, None, 1000))
 backend_path = root / "backend.sock"
 server = UnixHTTPServer(backend_path, app, socket_mode=0o666)
 thread = threading.Thread(target=server.serve_forever)
 thread.start()
+from boxmunge.api import sse
+sse.FLEET_POLL_INTERVAL = 3600
+sse.HEARTBEAT_INTERVAL = 3600
 code = '''import json, os, sys
 from boxmunge.api.frontend import Frontend
 from boxmunge.api.local_rpc import Client
@@ -62,8 +69,17 @@ except PermissionError:
     private_denied = True
 else:
     private_denied = False
-status, response = Frontend(Client(sys.argv[2])).handle("GET", "/v1/actions", None)
-print(json.dumps({"uid": os.geteuid(), "status": status, "response": response, "private_denied": private_denied}))
+front = Frontend(Client(sys.argv[2]))
+status, response = front.handle("GET", "/v1/actions", None)
+from boxmunge.api.result import ActionError
+try:
+    stream = front.event_stream('/v1/events', None)
+except ActionError as error:
+    stream_status = error.http_status
+else:
+    stream_status = 200
+    stream.close()
+print(json.dumps({"uid": os.geteuid(), "status": status, "response": response, "private_denied": private_denied, "stream_status": stream_status}))
 '''
 try:
     results = []
@@ -74,8 +90,56 @@ try:
     assert results[0]["status"] == 200, results
     assert results[0]["response"]["data"]["principal"] == "plugin:dashboard", results
     assert results[1]["status"] == 403, results
+    assert [result["stream_status"] for result in results] == [200, 403], results
     assert all(result["private_denied"] for result in results), results
-    print(json.dumps({"peer_mapping": True, "private_state": True, "frontend_uid": uid}))
+    approval = ceremonies._issue("approve", {"principal": "plugin:dashboard", "action": "project.pause",
+        "params": {"project": "myapp"}, "plan": {"state": {}}}, 120)
+    stream_code = """import json, os, sys, threading
+from boxmunge.api.frontend import Frontend
+from boxmunge.api.local_rpc import Client
+os.setgroups([])
+os.setgid(162000)
+os.setuid(162000)
+stream = Frontend(Client(sys.argv[1])).event_stream('/v1/events', None)
+raw = b''
+try:
+    for chunk in stream.frames(threading.Event()):
+        raw += chunk
+        if b'"status":"pending"' in raw:
+            print('ready', flush=True)
+            raw = b''
+        if b'"status":"approved"' in raw:
+            print('approved', flush=True)
+            break
+finally:
+    stream.close()
+"""
+    child = subprocess.Popen([sys.executable, "-c", stream_code, str(backend_path)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        started = time.monotonic()
+        writer = """import sys
+from boxmunge.api.ceremonies import Ceremonies
+from boxmunge.api.actions import build_registry
+from boxmunge.paths import BoxPaths
+from pathlib import Path
+store = Ceremonies(BoxPaths(Path(sys.argv[1])), 'auth.example.com', build_registry(), authorize_resource=lambda *a: None)
+from boxmunge.api.ceremonies import exclusive_lock
+with exclusive_lock(store.lock):
+    records = store._read()
+    records[sys.argv[2]]['status'] = 'approved'
+    records[sys.argv[2]]['used'] = True
+    store._write(records)
+"""
+        subprocess.run([sys.executable, "-c", writer, str(root), approval["id"]], check=True, timeout=5)
+        out, err = child.communicate(timeout=5)
+        assert child.returncode == 0 and "approved" in out, out + err
+        assert time.monotonic() - started < 5
+    finally:
+        child.kill() if child.poll() is None else None
+        child.wait(timeout=5)
+    print(json.dumps({"peer_mapping": True, "private_state": True, "frontend_uid": uid, "approval_push": True}))
 finally:
     server.shutdown()
     server.server_close()

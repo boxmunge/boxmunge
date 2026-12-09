@@ -346,6 +346,7 @@ High-risk calls need the operator's fresh approval:
 3. Wait for the matching `approval` event on the existing `/v1/events` SSE stream.
    Only this plugin's approvals are included. Each event has `approval_id`, `status` and `expires`;
    status is `pending`, `approved`, `failed`, `expired` or `unavailable`.
+   Host change notifications deliver these updates; waiting needs no result polling.
    After reconnect, a single `GET /v1/approvals` provides current states. Events may overlap
    catch-up results, so handle them idempotently. Gate pages use COOP and send no popup messages.
 4. Once approved, `POST /v1/actions/project.pause` with `{"params": {...}, "approval": {"approval_id": "..."}}`.
