@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The per-project rootless BuildKit worker's lifecycle, against a fake docker."""
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from boxmunge import project_builder as builders
+from boxmunge.docker_run import DockerError
+
+WORKER, BUILDER = 'boxmunge-build-shop', 'boxmunge-shop'
+
+
+def done(out='', rc=0, err=''):
+    return subprocess.CompletedProcess([], rc, out, err)
+
+
+class FakeDocker:
+    def __init__(self, *, spec=None, builder=None, bootstrap_fails=0, fail=None, remapped=True):
+        self.remapped = remapped
+        self.workers = {} if spec is None else {WORKER: spec}
+        self.volumes = set(self.workers)
+        self.builders = {} if builder is None else {BUILDER: builder}
+        self.running, self.copied, self.calls = set(), {}, []
+        self.bootstrap_fails, self.fail = bootstrap_fails, fail or {}
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append(cmd)
+        key = ' '.join(cmd[1:3])
+        if key in self.fail:
+            failure = self.fail[key]
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        args = [a for a in cmd[1:] if a != '--']
+        match args:
+            case ['info', '--format', _]:
+                return done('["name=seccomp,profile=builtin"' + (',"name=userns"' if self.remapped else '') + ']\n')
+            case ['container', 'inspect', '--format', _, name]:
+                if name in self.workers:
+                    return done(self.workers[name] + '\n')
+                return done(rc=1, err=f'Error: No such container: {name}')
+            case ['create', '--name', name, '--label', label, *_]:
+                self.workers[name] = label.split('=', 1)[1]
+                self.volumes.add(name)
+            case ['cp', src, dst]:
+                self.copied[dst] = Path(src).read_text()
+            case ['rm', '--force', name]:
+                self.workers.pop(name, None)
+                self.running.discard(name)
+            case ['start', name]:
+                self.running.add(name)
+            case ['stop', '--time', _, name]:
+                self.running.discard(name)
+            case ['volume', 'rm', name]:
+                if name not in self.volumes:
+                    return done(rc=1, err=f'Error: No such volume: {name}')
+                self.volumes.discard(name)
+            case ['buildx', 'inspect', '--bootstrap', _]:
+                if self.bootstrap_fails:
+                    self.bootstrap_fails -= 1
+                    raise DockerError('worker unavailable')
+            case ['buildx', 'inspect', name]:
+                if name not in self.builders:
+                    return done(rc=1, err=f'ERROR: no builder "{name}" found')
+                driver, endpoint = self.builders[name]
+                return done(f'Name: {name}\nDriver: {driver}\n\nNodes:\nName: {name}0\n'
+                            f'Endpoint: {endpoint}\nStatus: running\n')
+            case ['buildx', 'create', '--name', name, '--driver', driver, *_, endpoint]:
+                self.builders[name] = (driver, endpoint)
+            case ['buildx', 'rm', '--force', name]:
+                if self.builders.pop(name, None) is None:
+                    return done(rc=1, err=f'ERROR: no builder "{name}" found')
+        return done()
+
+    def verbs(self):
+        return [' '.join(c[1:3]) if c[1] in ('buildx', 'container', 'volume') else c[1] for c in self.calls]
+
+
+REGISTERED = ('remote', f'docker-container://{WORKER}')
+CURRENT = builders._spec(True)
+
+
+@pytest.fixture
+def warnings(monkeypatch):
+    logged = []
+    from boxmunge import log
+    monkeypatch.setattr(log, 'log_warning', lambda component, message, paths, project=None: logged.append(message))
+    return logged
+
+
+@pytest.mark.parametrize('remapped', [True, False])
+def test_a_missing_worker_is_created_rootless_and_registered(monkeypatch, capsys, remapped):
+    fake = FakeDocker(remapped=remapped)
+    monkeypatch.setattr(builders, 'run', fake)
+    assert builders.ensure('shop') == BUILDER
+    create = next(c for c in fake.calls if c[1] == 'create')
+    assert '--privileged' not in create and not any('userns' in a for a in create)
+    assert create[create.index('--restart') + 1] == 'no'
+    assert create[create.index('--') + 1] == builders.BUILDKIT_IMAGE
+    assert f'type=volume,src={WORKER},dst=/home/user/.local/share/buildkit' in create
+    assert '--allow-insecure-entitlement=network.host' in create
+    ids = 'user:1:999\nuser:1001:64535\n'
+    # Remapped: every container id but 0 and the worker's own; otherwise the
+    # image's 100000-165535, which no host account uses.
+    assert fake.copied == ({f'{WORKER}:/etc/subuid': ids, f'{WORKER}:/etc/subgid': ids} if remapped else {})
+    assert fake.workers == {WORKER: builders._spec(remapped)}
+    assert fake.builders == {BUILDER: REGISTERED}
+    assert fake.running == {WORKER}
+    assert fake.verbs()[-1] == 'buildx inspect' and '--bootstrap' in fake.calls[-1]
+    assert all('other' not in part for c in fake.calls for part in c)
+    assert 'Creating missing build worker' in capsys.readouterr().out
+
+
+def test_a_current_worker_is_only_started(monkeypatch):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+    monkeypatch.setattr(builders, 'run', fake)
+    builders.ensure('shop')
+    assert fake.verbs() == ['info', 'container inspect', 'buildx inspect', 'start', 'buildx inspect']
+
+
+def test_a_daemon_that_starts_remapping_gets_a_new_worker(monkeypatch):
+    fake = FakeDocker(spec=builders._spec(False), builder=REGISTERED, remapped=True)
+    monkeypatch.setattr(builders, 'run', fake)
+    builders.ensure('shop')
+    assert fake.workers == {WORKER: CURRENT} and f'{WORKER}:/etc/subuid' in fake.copied
+
+
+@pytest.mark.parametrize('spec', ['0123456789abcdef', ''])
+def test_a_worker_from_another_image_or_setup_is_recreated_keeping_its_cache(monkeypatch, capsys, spec):
+    fake = FakeDocker(spec=spec, builder=REGISTERED)
+    monkeypatch.setattr(builders, 'run', fake)
+    builders.ensure('shop')
+    assert fake.workers == {WORKER: CURRENT}
+    assert ['docker', 'rm', '--force', '--', WORKER] in fake.calls
+    assert not any(c[1:3] == ['volume', 'rm'] for c in fake.calls)
+    assert 'cache is kept' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('registered', [('docker-container', ''), ('remote', 'docker-container://elsewhere')])
+def test_a_builder_entry_pointing_elsewhere_is_reregistered(monkeypatch, registered):
+    fake = FakeDocker(spec=CURRENT, builder=registered)
+    monkeypatch.setattr(builders, 'run', fake)
+    builders.ensure('shop')
+    assert fake.builders == {BUILDER: REGISTERED}
+    assert ['docker', 'buildx', 'rm', '--force', BUILDER] in fake.calls
+
+
+@pytest.mark.parametrize('key', ['container inspect', 'buildx inspect'])
+def test_an_inspection_failure_is_not_treated_as_missing(monkeypatch, key):
+    fake = FakeDocker(spec=CURRENT, fail={key: done(rc=1, err='permission denied')})
+    monkeypatch.setattr(builders, 'run', fake)
+    with pytest.raises(DockerError, match='Cannot inspect'):
+        builders.ensure('shop')
+    assert 'create' not in fake.verbs()
+
+
+def test_a_worker_that_cannot_start_is_recreated_once(monkeypatch):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED, bootstrap_fails=1)
+    monkeypatch.setattr(builders, 'run', fake)
+    assert builders.ensure('shop') == BUILDER
+    assert fake.verbs().count('create') == 1 and WORKER in fake.volumes
+
+
+def test_a_new_worker_that_cannot_start_fails_the_build(monkeypatch):
+    fake = FakeDocker(bootstrap_fails=1)
+    monkeypatch.setattr(builders, 'run', fake)
+    with pytest.raises(DockerError, match='worker unavailable'):
+        builders.ensure('shop')
+    assert fake.verbs().count('create') == 1
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_a_build_session_prunes_and_stops_its_worker_afterwards(monkeypatch, warnings, fails):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+    monkeypatch.setattr(builders, 'run', fake)
+    with pytest.raises(DockerError) if fails else _nothing():
+        with builders.session('shop') as name:
+            assert name == BUILDER and fake.running == {WORKER}
+            if fails:
+                raise DockerError('build failed')
+    prune, stop = fake.calls[-2:]
+    assert prune[:4] == ['docker', 'buildx', 'prune', '--builder'] and BUILDER in prune
+    assert f'{builders.CACHE_MAX_MB}mb' in prune
+    assert stop[1] == 'stop' and fake.running == set() and warnings == []
+
+
+@pytest.mark.parametrize('failing', ['buildx prune', 'stop --time'])
+def test_a_failed_prune_or_stop_is_logged_without_failing_the_build(monkeypatch, capsys, warnings, failing):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED,
+                      fail={failing: DockerError('timed out after 60s')})
+    monkeypatch.setattr(builders, 'run', fake)
+    with builders.session('shop'):
+        pass
+    assert len(warnings) == 1 and 'timed out' in warnings[0]
+    assert 'Warning:' in capsys.readouterr().out
+    if failing == 'buildx prune':
+        assert fake.calls[-1][1] == 'stop'
+
+
+def test_remove_deletes_the_worker_its_cache_and_the_entry(monkeypatch):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+    monkeypatch.setattr(builders, 'run', fake)
+    builders.remove('shop')
+    assert fake.workers == {} and fake.volumes == set() and fake.builders == {}
+
+
+def test_remove_finishes_when_only_the_worker_exists(monkeypatch):
+    """Another user's buildx store registered the worker: the container and
+    its cache volume still go, by name."""
+    fake = FakeDocker(spec=CURRENT)
+    monkeypatch.setattr(builders, 'run', fake)
+    builders.remove('shop')
+    assert fake.workers == {} and fake.volumes == set()
+
+
+def test_remove_reports_a_real_failure(monkeypatch):
+    fake = FakeDocker(spec=CURRENT, fail={'volume rm': done(rc=1, err='volume is in use')})
+    monkeypatch.setattr(builders, 'run', fake)
+    with pytest.raises(DockerError, match='build cache volume'):
+        builders.remove('shop')
+
+
+def _nothing():
+    from contextlib import nullcontext
+    return nullcontext()

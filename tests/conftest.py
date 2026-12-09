@@ -541,7 +541,7 @@ def fake_timers(monkeypatch) -> FakeTimers:
 @pytest.fixture(autouse=True)
 def _project_builds_without_daemon(request, monkeypatch):
     """Existing unit suites stub Docker builds; builder transport has its own tests."""
-    if "integration" in request.node.path.parts or request.node.path.stem == "test_project_builder":
+    if "integration" in request.node.path.parts or request.node.path.stem.startswith("test_project_builder"):
         return
     from contextlib import contextmanager
     from boxmunge import build_local_images, project_builder

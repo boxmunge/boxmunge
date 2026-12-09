@@ -8,7 +8,7 @@ import pytest
 
 from boxmunge.build_local_images import contexts
 from boxmunge.docker_run import run
-from boxmunge.project_builder import ensure, remove
+from boxmunge.project_builder import ensure, remove, session, worker_name
 from tests.integration.conftest import skip_no_docker
 
 pytestmark = [pytest.mark.integration, skip_no_docker]
@@ -37,7 +37,7 @@ def test_project_builders_have_separate_persistent_caches_and_local_images(tmp_p
                         capture=True, input=content, timeout=120, builder=builder)
                     assert docker('run', '--rm', '--network', 'none', tag, 'cat', '/seen') == (
                         'empty' if attempt == 0 else project)
-            container = f'buildx_buildkit_boxmunge-{projects[0]}0'
+            container = worker_name(projects[0])
             stats = json.loads(docker('stats', '--no-stream', '--format', '{{json .}}', container))
             disk = docker('buildx', 'du', '--builder', 'boxmunge-' + projects[0])
             print('BUILDER_IDLE_MEMORY=' + stats['MemUsage'])
@@ -45,7 +45,7 @@ def test_project_builders_have_separate_persistent_caches_and_local_images(tmp_p
             remove(projects[0])
             assert ensure(projects[0]) == 'boxmunge-' + projects[0]
             captured = capsys.readouterr().out
-            assert 'Creating missing project builder' in captured
+            assert 'Creating missing build worker' in captured
             print(captured)
     finally:
         for project in projects:
@@ -77,3 +77,25 @@ def test_compose_and_autofix_build_from_exact_local_images(tmp_path):
     finally:
         remove(project)
         subprocess.run(['docker', 'image', 'rm', '-f', base, output, patched], capture_output=True)
+
+
+def test_build_steps_run_unprivileged_in_a_rootless_worker():
+    """The worker is an ordinary container in the daemon's user namespace,
+    and a build step's root is the worker's unprivileged user, not uid 0."""
+    project = 'bmbuild' + uuid.uuid4().hex[:10]
+    tag = f'boxmunge.invalid/{project}/web:rootless'
+    try:
+        with contexts({'base': _BASE}) as (_, exported), session(project) as builder:
+            host = json.loads(docker('container', 'inspect', worker_name(project)))[0]['HostConfig']
+            assert host['Privileged'] is False and host['UsernsMode'] == ''
+            assert host['RestartPolicy']['Name'] == 'no'
+            run(['docker', 'buildx', 'build', '--load', '--build-context', 'base=' + exported['base'],
+                 '-t', tag, '-'], capture=True, timeout=120, builder=builder,
+                input='FROM base\nRUN head -n1 /proc/self/uid_map > /map\n')
+        inside, outside, _ = docker('run', '--rm', '--network', 'none', tag, 'cat', '/map').split()
+        assert inside == '0' and outside != '0'
+        assert docker('container', 'inspect', '--format', '{{.State.Running}}', worker_name(project)) == 'false'
+    finally:
+        remove(project)
+        subprocess.run(['docker', 'image', 'rm', '-f', tag], capture_output=True)
+    assert subprocess.run(['docker', 'volume', 'inspect', worker_name(project)], capture_output=True).returncode

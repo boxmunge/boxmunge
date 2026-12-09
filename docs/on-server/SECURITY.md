@@ -351,15 +351,32 @@ inherit the same guarantees: no other project can name one, nothing pulls one, a
 project's start refuses a pinned tag that no longer names the image autofix built
 (see CVE_POLICY.md, "Patched images").
 
-Each project uses its own BuildKit worker and cache, named `boxmunge-<project>`.
-It is created on the first build and removed by `project-delete`. Staging and
-autofix use the same project's worker. Missing or failed workers are recreated
-with a message. A worker runs only while it builds: it is stopped when the
-build finishes, so idle projects hold no memory for it. Its cache is kept, and
-the next build starts it again within a few seconds. Local base images are handed to the worker through private,
+Each project uses its own BuildKit worker and cache: a container named
+`boxmunge-build-<project>` with a volume of the same name, which buildx reaches
+as the builder `boxmunge-<project>`. It is created on the first build and
+removed, cache included, by `project-delete`. Staging and autofix use the same
+project's worker. A missing or failed worker, or one made from another BuildKit
+image or configuration (after an upgrade), is recreated with a message; its
+cache is kept.
+
+The worker runs BuildKit rootless. It is an ordinary container, not privileged,
+in the daemon's user namespace (on a remapped box, the project containers'
+range). A build step's root is the worker's unprivileged user, and its other
+ids are subordinate ids: on a remapped box, every container id but 0 and the
+worker's own; otherwise 100000-165535, which no host account uses. Rootless
+BuildKit gives each build step a user namespace of its own, which Docker's
+default seccomp profile, AppArmor profile and masked `/proc` paths forbid, so
+the worker runs without those three. `build.network: host` and
+`RUN --network=host` reach the worker's own network namespace, not the box's.
+
+A worker runs only while it builds. When the build finishes its cache is pruned
+to at most 5 GB, and the worker is stopped, so idle projects hold no memory for
+it. The cache volume is kept, and the next build starts the worker again within
+a few seconds. A failed prune or stop is logged as a warning and does not fail
+the build. Local base images are handed to the worker through private,
 temporary OCI image files; no registry is opened for this transfer. Missing
 pinned bases are pulled by digest without moving existing local tags. This needs
-temporary disk space for the exported base images. Build caches grow with use.
+temporary disk space for the exported base images.
 `BUILDX_BUILDER` is reserved: a Compose file whose model changes when it is set
 is refused.
 

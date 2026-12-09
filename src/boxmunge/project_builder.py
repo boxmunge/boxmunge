@@ -1,13 +1,53 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A separate BuildKit cache and worker for each project's builds."""
+"""A separate BuildKit cache and worker for each project's builds.
+
+Each project's worker is a container boxmunge creates itself,
+`boxmunge-build-<project>`, running BuildKit rootless: not privileged, in
+the daemon's user namespace (on a remapped box, the project containers'
+range), with build steps as the worker's own unprivileged user. Rootless
+BuildKit makes a user namespace of its own for build steps, so the worker
+runs without Docker's seccomp, AppArmor and masked-/proc defaults, which
+forbid that. A build step's root is the worker's user (container uid 1000)
+and its other ids are subordinate ids: on a remapped daemon every other
+container id but 0, so steps keep ids up to 65534 (nobody) inside the
+box's remapped range; otherwise the image's own 100000-165535, which no
+host account uses. buildx reaches it as a `remote` builder named `boxmunge-<project>`, so
+the container, its cache volume and their removal belong to boxmunge, not
+to whichever buildx store (deploy's or root's) registered it first.
+
+A worker runs only for a build: `session` starts it and stops it after
+pruning its cache to the limit. A worker made from another image or
+configuration is recreated, keeping its cache volume."""
+import hashlib
+import json
+import os
 import re
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 from boxmunge.docker_run import DockerError, run
-from boxmunge.paths import validate_project_name
+from boxmunge.paths import BoxPaths, validate_project_name
 
-BUILDKIT_IMAGE = "moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea"
+# moby/buildkit:v0.35.1-rootless (2026-11-19).
+BUILDKIT_IMAGE = "moby/buildkit@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be"
+CACHE_RESERVED_MB = 1000
+CACHE_MAX_MB = 5000
+_STATE_DIR = "/home/user/.local/share/buildkit"
+# The worker's user is container uid 1000. A remapped container has ids
+# 0-65535 only, so its build steps get all of them but 0 and 1000.
+_REMAPPED_IDS = "user:1:999\nuser:1001:64535\n"
+_BUILDKITD_FLAGS = (
+    # What `build.network: host` and RUN --network=host reach: the worker's
+    # own network namespace, as with buildx's own workers.
+    "--allow-insecure-entitlement=network.host",
+    "--oci-worker-gc", f"--oci-worker-gc-keepstorage={CACHE_RESERVED_MB},0,{CACHE_MAX_MB}",
+)
+_SECURITY = ("seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined")
+_SPEC_LABEL = "boxmunge.build-spec"
+_STOP_SECONDS = 10
+_NOT_FOUND = ('no builder', 'not found', 'does not exist', 'no such')
+_COMPONENT = "build"
 
 
 def builder_name(project: str) -> str:
@@ -15,38 +55,133 @@ def builder_name(project: str) -> str:
     return f"boxmunge-{project}"
 
 
-def ensure(project: str) -> str:
-    name = builder_name(project)
-    state = run(['docker', 'buildx', 'inspect', name],
-                capture=True, check=False)
-    missing = state.returncode != 0
-    if missing and not any(word in (state.stderr or '').lower()
-                           for word in ('no builder', 'not found', 'does not exist')):
-        raise DockerError(f"Cannot inspect project builder {name}: {state.stderr}. Check docker buildx ls and retry.")
-    broken = False
-    if not missing:
+def worker_name(project: str) -> str:
+    """The worker container's name, which is also its cache volume's."""
+    validate_project_name(project)
+    return f"boxmunge-build-{project}"
+
+
+def _remapped() -> bool:
+    options = run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], capture=True).stdout
+    return any(opt.startswith('name=userns') for opt in json.loads(options) or [])
+
+
+def _spec(remapped: bool) -> str:
+    """What a worker is made from; a worker made otherwise is recreated."""
+    return hashlib.sha256(json.dumps([BUILDKIT_IMAGE, _BUILDKITD_FLAGS, _SECURITY, _STATE_DIR,
+                                      _REMAPPED_IDS if remapped else None]).encode()).hexdigest()[:16]
+
+
+def _missing(stderr: str | None) -> bool:
+    return any(word in (stderr or '').lower() for word in _NOT_FOUND)
+
+
+def _worker_spec(worker: str) -> str | None:
+    """The worker's recorded spec ('' if it has none), or None if it does not exist."""
+    state = run(['docker', 'container', 'inspect', '--format',
+                 f'{{{{index .Config.Labels "{_SPEC_LABEL}"}}}}', worker], capture=True, check=False)
+    if state.returncode:
+        if _missing(state.stderr):
+            return None
+        raise DockerError(f"Cannot inspect build worker {worker}: {state.stderr}. "
+                          f"Check docker ps -a and retry.")
+    return state.stdout.strip()
+
+
+def _create_worker(worker: str, remapped: bool) -> None:
+    run(['docker', 'create', '--name', worker, '--label', f'{_SPEC_LABEL}={_spec(remapped)}',
+         '--restart', 'no', *(arg for opt in _SECURITY for arg in ('--security-opt', opt)),
+         '--mount', f'type=volume,src={worker},dst={_STATE_DIR}',
+         '--', BUILDKIT_IMAGE, *_BUILDKITD_FLAGS], capture=True)
+    if not remapped:
+        return
+    with tempfile.TemporaryDirectory(prefix='boxmunge-subids-') as tmp:
+        for name in ('subuid', 'subgid'):
+            path = os.path.join(tmp, name)
+            with open(path, 'w', encoding='ascii') as f:
+                f.write(_REMAPPED_IDS)
+            os.chmod(path, 0o644)
+            run(['docker', 'cp', path, f'{worker}:/etc/{name}'], capture=True)
+
+
+def _ensure_worker(worker: str, remapped: bool) -> bool:
+    """Create the worker, or recreate it if it differs; True if it was (re)created."""
+    spec = _worker_spec(worker)
+    if spec == _spec(remapped):
+        return False
+    if spec is None:
+        print(f"  Creating missing build worker {worker}.")
+    else:
+        print(f"  Recreating build worker {worker} on this release's BuildKit image and settings "
+              f"(its cache is kept).")
+        run(['docker', 'rm', '--force', '--', worker], capture=True)
+    _create_worker(worker, remapped)
+    return True
+
+
+def _register(name: str, worker: str) -> None:
+    """Point this user's buildx store at the worker."""
+    state = run(['docker', 'buildx', 'inspect', name], capture=True, check=False)
+    if state.returncode and not _missing(state.stderr):
+        raise DockerError(f"Cannot inspect project builder {name}: {state.stderr}. "
+                          f"Check docker buildx ls and retry.")
+    if not state.returncode:
         drivers = re.findall(r'^Driver:\s+(\S+)', state.stdout, re.M)
-        statuses = re.findall(r'^Status:\s+(\S+)', state.stdout, re.M)
-        if not drivers or not statuses:
-            raise DockerError(f"Project builder {name} returned unreadable metadata. Inspect docker buildx inspect {name} and retry.")
-        broken = drivers != ['docker-container'] or len(statuses) != 1 or statuses[0] not in ('running', 'inactive', 'stopped')
-    if missing or broken:
-        print(f"  {'Recreating broken' if broken else 'Creating missing'} project builder {name}.")
-        if broken:
-            run(['docker', 'buildx', 'rm', '--force', name], capture=True)
-        run(['docker', 'buildx', 'create', '--name', name, '--driver', 'docker-container',
-             '--driver-opt', 'default-load=true', '--driver-opt', f'image={BUILDKIT_IMAGE}'], capture=True)
-    try:
-        run(['docker', 'buildx', 'inspect', '--bootstrap', name], capture=True)
-    except DockerError:
-        if missing or broken:
-            raise
-        print(f"  Recreating project builder {name}: its worker could not start.")
+        endpoints = re.findall(r'^Endpoint:\s+(\S+)', state.stdout, re.M)
+        if drivers == ['remote'] and endpoints == [f'docker-container://{worker}']:
+            return
+        print(f"  Re-registering project builder {name} for build worker {worker}.")
         run(['docker', 'buildx', 'rm', '--force', name], capture=True)
-        run(['docker', 'buildx', 'create', '--name', name, '--driver', 'docker-container',
-             '--driver-opt', 'default-load=true', '--driver-opt', f'image={BUILDKIT_IMAGE}'], capture=True)
-        run(['docker', 'buildx', 'inspect', '--bootstrap', name], capture=True)
+    run(['docker', 'buildx', 'create', '--name', name, '--driver', 'remote',
+         '--driver-opt', 'default-load=true', f'docker-container://{worker}'], capture=True)
+
+
+def _start(name: str, worker: str) -> None:
+    run(['docker', 'start', worker], capture=True)
+    run(['docker', 'buildx', 'inspect', '--bootstrap', name], capture=True)
+
+
+def ensure(project: str) -> str:
+    """Start the project's worker, creating or updating it as needed; returns the builder name."""
+    name, worker = builder_name(project), worker_name(project)
+    remapped = _remapped()
+    created = _ensure_worker(worker, remapped)
+    _register(name, worker)
+    try:
+        _start(name, worker)
+    except DockerError:
+        if created:
+            raise
+        print(f"  Recreating build worker {worker}: it could not start (its cache is kept).")
+        run(['docker', 'rm', '--force', '--', worker], capture=True)
+        _create_worker(worker, remapped)
+        _start(name, worker)
     return name
+
+
+def _warn(project: str, message: str) -> None:
+    from boxmunge.log import log_warning
+    print(f"  Warning: {message}")
+    log_warning(_COMPONENT, message, BoxPaths(), project=project)
+
+
+def _stop(project: str, name: str) -> None:
+    """Prune the cache to its limit and stop the worker. Never raises: a
+    worker left running costs memory, not the build."""
+    worker = worker_name(project)
+    try:
+        run(['docker', 'buildx', 'prune', '--builder', name, '--force',
+             '--reserved-space', f'{CACHE_RESERVED_MB}mb', '--max-used-space', f'{CACHE_MAX_MB}mb'],
+            capture=True, timeout=120)
+    except DockerError as e:
+        _warn(project, f"the build cache of {worker} was not pruned ({e}); "
+                       f"it is pruned again after the next build.")
+    try:
+        run(['docker', 'stop', '--time', str(_STOP_SECONDS), '--', worker],
+            capture=True, timeout=_STOP_SECONDS + 50)
+    except DockerError as e:
+        _warn(project, f"build worker {worker} is still running and holding memory ({e}). "
+                       f"Run docker stop {worker} to free it.")
 
 
 @contextmanager
@@ -54,26 +189,24 @@ def session(project: str) -> Iterator[str]:
     """Start the project's builder for one build and stop it afterwards.
 
     A stopped worker holds no memory; its cache volume survives the stop, so
-    the next build starts warm a few seconds later. Callers hold the project
-    lock for the whole build, so no other build of this project shares the
-    worker while it stops. A failed stop leaves a running worker, not a
-    broken build, so it is reported rather than raised."""
+    the next build starts warm within seconds. Callers hold the project lock
+    for the whole build, so no other build of this project shares the worker
+    while it stops."""
     name = ensure(project)
     try:
         yield name
     finally:
-        stopped = run(['docker', 'buildx', 'stop', name], capture=True, check=False)
-        if stopped.returncode:
-            print(f"  Warning: project builder {name} is still running and holding memory: "
-                  f"{(stopped.stderr or '').strip()}. Run docker buildx stop {name} to free it.")
+        _stop(project, name)
 
 
 def remove(project: str) -> None:
-    name = builder_name(project)
-    result = run(['docker', 'buildx', 'inspect', name], capture=True, check=False)
-    if result.returncode:
-        if any(word in (result.stderr or '').lower()
-               for word in ('no builder', 'not found', 'does not exist')):
-            return
-        raise DockerError(f"Cannot inspect project builder {name}: {result.stderr}. Check docker buildx ls and retry project-delete.")
-    run(['docker', 'buildx', 'rm', '--force', name], capture=True)
+    """Remove the project's worker, its cache volume and this user's builder entry."""
+    name, worker = builder_name(project), worker_name(project)
+    for cmd, what in (
+            (['docker', 'buildx', 'rm', '--force', name], f"project builder {name}"),
+            (['docker', 'rm', '--force', '--', worker], f"build worker {worker}"),
+            (['docker', 'volume', 'rm', '--', worker], f"build cache volume {worker}")):
+        result = run(cmd, capture=True, check=False)
+        if result.returncode and not _missing(result.stderr):
+            raise DockerError(f"Cannot remove {what}: {result.stderr}. Remove it by hand and "
+                              f"retry project-delete.")

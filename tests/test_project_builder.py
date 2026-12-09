@@ -4,7 +4,6 @@ import io
 import json
 import subprocess
 import tarfile
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,56 +15,6 @@ from boxmunge.docker_run import DockerError
 
 def done(out='', rc=0, err=''):
     return subprocess.CompletedProcess([], rc, out, err)
-
-
-@pytest.mark.parametrize('state', ['missing', 'stopped', 'running', 'error', 'wrong-driver'])
-def test_builder_lifecycle_uses_only_its_project(monkeypatch, capsys, state):
-    calls = []
-    def run(cmd, **kwargs):
-        calls.append(cmd)
-        if len(calls) == 1:
-            if state == 'missing':
-                return done(rc=1, err='ERROR: no builder found')
-            driver = 'docker' if state == 'wrong-driver' else 'docker-container'
-            return done(f'Driver: {driver}\nStatus: {state}\n')
-        return done()
-    monkeypatch.setattr(builders, 'run', run)
-    assert builders.ensure('shop') == 'boxmunge-shop'
-    assert all('other' not in part for cmd in calls for part in cmd)
-    create = [cmd for cmd in calls if cmd[2] == 'create']
-    assert bool(create) == (state in ('missing', 'error', 'wrong-driver'))
-    if create:
-        assert 'docker-container' in create[0]
-        assert f'image={builders.BUILDKIT_IMAGE}' in create[0]
-        assert 'project builder' in capsys.readouterr().out
-    assert '--bootstrap' in calls[-1]
-
-
-def test_inspection_failure_is_not_treated_as_missing(monkeypatch):
-    monkeypatch.setattr(builders, 'run', lambda *a, **k: done(rc=1, err='permission denied'))
-    with pytest.raises(DockerError, match='Cannot inspect'):
-        builders.ensure('shop')
-
-
-def test_bootstrap_failure_recreates_once(monkeypatch):
-    calls = []
-    def run(cmd, **kwargs):
-        calls.append(cmd)
-        if len(calls) == 1:
-            return done('Driver: docker-container\nStatus: running\n')
-        if len(calls) == 2:
-            raise DockerError('worker unavailable')
-        return done()
-    monkeypatch.setattr(builders, 'run', run)
-    assert builders.ensure('shop') == 'boxmunge-shop'
-    assert [cmd[2] for cmd in calls] == ['inspect', 'inspect', 'rm', 'create', 'inspect']
-
-
-def test_remove_only_the_named_builder(monkeypatch):
-    calls = []
-    monkeypatch.setattr(builders, 'run', lambda cmd, **k: calls.append(cmd) or done())
-    builders.remove('shop')
-    assert calls[-1] == ['docker', 'buildx', 'rm', '--force', 'boxmunge-shop']
 
 
 def test_builder_environment_is_explicit_and_does_not_inherit(monkeypatch):
@@ -171,28 +120,6 @@ def test_pinned_missing_base_is_pulled_without_moving_tags(monkeypatch, tmp_path
         override = yaml.safe_load(Path(command[-1]).read_text())
         assert override['services']['web']['build']['additional_contexts']['base'] == 'oci-layout:///private-image'
     assert [cmd for cmd in calls if cmd[1] == 'pull'] == [['docker', 'pull', digest]]
-
-
-@pytest.mark.parametrize('fails', [False, True])
-def test_a_build_session_stops_its_builder_afterwards(monkeypatch, fails):
-    calls = []
-    monkeypatch.setattr(builders, 'ensure', lambda project: f'boxmunge-{project}')
-    monkeypatch.setattr(builders, 'run', lambda cmd, **k: calls.append(cmd) or done())
-    with pytest.raises(DockerError) if fails else nullcontext():
-        with builders.session('shop') as name:
-            assert name == 'boxmunge-shop' and calls == []
-            if fails:
-                raise DockerError('build failed')
-    assert calls == [['docker', 'buildx', 'stop', 'boxmunge-shop']]
-
-
-def test_a_failed_stop_is_reported_without_failing_the_build(monkeypatch, capsys):
-    monkeypatch.setattr(builders, 'ensure', lambda project: f'boxmunge-{project}')
-    monkeypatch.setattr(builders, 'run', lambda cmd, **k: done(rc=1, err='daemon busy'))
-    with builders.session('shop'):
-        pass
-    out = capsys.readouterr().out
-    assert 'still running' in out and 'docker buildx stop boxmunge-shop' in out
 
 
 def _blob(data: bytes) -> tuple[str, bytes]:

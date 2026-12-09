@@ -108,6 +108,8 @@ ALLOWED: dict[str, tuple[int, str]] = {
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "build_local_images.py:export": (2, _PRIVATE_TMP + "; new OCI layout and blob directories only"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
+    "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
+                                             "a private directory this process made with tempfile (0700)"),
     "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),
     "upgrade_state.py:upgrade_lock": (1, _ROOT_PARENT),

@@ -31,7 +31,9 @@ Set it in the manifest under `security.posture` (see "Configuring posture").
   each night between 02:30 and 03:00 system time (the maintenance run, see
   "Scan cadence"), and on demand with `security scan`. The platform's own
   Caddy image is not scanned (it is not a project); container-update keeps
-  it current.
+  it current. Nor is the BuildKit image that runs project builds: it is
+  pinned by digest in each release, and a release that changes it updates
+  every project's worker at its next build.
 - **Known-exploited lists.** CISA's KEV catalog and ENISA's EU KEV list
   (on by default) are "full KEV". VulnCheck's KEV list is opt-in and
   weaker: "VulnCheck only" alerts urgently but takes a site down only under
