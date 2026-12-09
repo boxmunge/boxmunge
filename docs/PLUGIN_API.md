@@ -681,3 +681,7 @@ empty strings; omit `next_cursor` to mark the final page. Apid signs the exact
 encoded query. The dashboard kit appends pages through **Load more**. Each page
 must fit the endpoint's `max_bytes` (64 KiB default, 1 MiB maximum). See the
 [sample history endpoint](../sample-project/admin/README.md).
+
+
+App notifications can be pushed through the existing plugin SSE stream. See
+[app event declarations, SDK writers, resume and measured delivery guarantees](plugins/APP_EVENTS.md).

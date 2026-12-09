@@ -255,7 +255,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Choose a job from Recent jobs to open its event stream.")
             target = f"/v1/jobs/{query['id'][0]}/events"
         last = self.headers.get_all("Last-Event-ID")
-        if last and (len(last) != 1 or not re.fullmatch(r"0|[1-9][0-9]{0,15}", last[0])):
+        pattern = r"0|[1-9][0-9]{0,15}" if parsed.path == "/api/job-stream" else r"app1\.[0-9a-f]{16}\.(?:0|[1-9][0-9]{0,15})|[0-9a-f]{64}"
+        if last and (len(last) != 1 or not re.fullmatch(pattern, last[0])):
             raise ValueError("Invalid Last-Event-ID; reopen the job stream.")
         connection = UnixConnection(self.server.api_socket)
         with self.server.stream_lock:

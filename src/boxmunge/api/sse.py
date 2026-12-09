@@ -47,17 +47,17 @@ def cursor(values: list[str] | None) -> int:
     return int(values[0])
 
 
-def frame(event: str, data: dict[str, Any], identifier: int | str | None = None) -> bytes:
+def frame(event: str, data: Any, identifier: int | str | None = None) -> bytes:
     # event/id are server-derived constants, integers or a SHA256 hex digest.
     payload = json.dumps({"api_version": API_VERSION, "ok": event != "api_error",
                           "error" if event == "api_error" else "data": data},
-                         separators=(",", ":"), allow_nan=False)
+                         separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     header = f"id: {identifier}\n" if identifier is not None else ""
     return f"{header}event: {event}\ndata: {payload}\n\n".encode()
 
 
 class EventStream:
-    def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None, approval_watch=None) -> None:
+    def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None, approval_watch=None, app_events=None) -> None:
         parsed = urlsplit(target)
         if parsed.query or parsed.fragment:
             raise ActionError(ErrorCode.INVALID_PARAMS,
@@ -68,18 +68,23 @@ class EventStream:
                               "Unknown event stream. Use /v1/events or /v1/jobs/<id>/events.")
         self.read, self.job_id = read, match[1] if match else None
         self.after = cursor(last_ids) if self.job_id else 0
+        self.app_events = app_events
         self.approvals = approvals
         self.approval_watch = approval_watch
         self.approval_states = {}
         self.fingerprint: str | None = None
         try:
             self.initial = self._poll(initial=True) + self._approval_events()
+            if self.app_events is not None:
+                self.initial += self.app_events.poll()
         except BaseException:
             self.close()
             raise
 
     def _poll(self, *, initial: bool = False) -> list[bytes]:
         if self.job_id is None:
+            if self.app_events is not None and not initial:
+                self.app_events.refresh()
             data = {"status": self.read("status.get", {}), "health": self.read("health.get", {}),
                     "jobs": self.read("jobs.list", {"limit": 12})}
             identity = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"),
@@ -87,7 +92,7 @@ class EventStream:
             result = []
             if self.fingerprint != identity:
                 self.fingerprint = identity
-                result.append(frame("snapshot", data, identity))
+                result.append(frame("snapshot", data, identity if self.app_events is None else None))
             return result
         job = self.read("job.get", {"id": self.job_id})
         events = self.read("job.events", {"id": self.job_id, "after": 0 if initial else self.after})["events"]
@@ -123,6 +128,9 @@ class EventStream:
         return result
 
     def close(self):
+        if getattr(self, "app_events", None) is not None:
+            self.app_events.close()
+            self.app_events = None
         if self.approval_watch is not None:
             self.approval_watch.close()
             self.approval_watch = None
@@ -141,16 +149,20 @@ class EventStream:
                 expiry = now + max(0, min(pending) - time.time()) if pending else start + MAX_DURATION
                 wait = max(0, min(refresh, heartbeat + HEARTBEAT_INTERVAL, start + MAX_DURATION, expiry) - now)
                 if self.approval_watch is None:
-                    if stopping.wait(wait):
+                    if self.app_events is not None:
+                        self.app_events.ready.wait(min(wait, 0.02))
+                    elif stopping.wait(wait):
                         return
                     changed = False
                 else:
                     # Bound shutdown latency without reading ceremony state on this timer.
-                    changed = self.approval_watch.changed(min(wait, 0.2))
+                    changed = self.approval_watch.changed(min(wait, 0.02 if self.app_events is not None else 0.2))
                 now = time.monotonic()
                 if now - start >= MAX_DURATION:
                     yield frame("reconnect", {"reason": "rotation"})
                     return
+                if self.app_events is not None:
+                    yield from self.app_events.poll()
                 if changed or now >= expiry:
                     yield from self._approval_events()
                 if now >= refresh:

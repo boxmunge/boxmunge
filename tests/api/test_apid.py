@@ -272,6 +272,8 @@ def _imports_of_the_api(path: Path) -> list[str]:
 API_FRONTENDS = frozenset({
     "admin_manifest.py",  # closed app schemas and trusted declared risk
     "app_bridge.py",  # audited signing relay and pinned plans
+    "app_event_hub.py",  # root-managed read-only fanout; never invokes app actions
+    "app_event_parser.py",  # shared bounded API JSON parser for untrusted SSE bodies
     "app_keys.py",  # SSH-only private key provisioning and audit
     "commands/ui_app_keys.py",  # supervisor-only key recovery
 

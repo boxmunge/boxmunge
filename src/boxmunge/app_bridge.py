@@ -2,6 +2,7 @@
 """Apid owns app signing and relay. Callers hold the project's lock."""
 import hashlib
 import os
+import threading
 from urllib.parse import urlencode
 
 from boxmunge.admin_manifest import arguments, contract
@@ -61,6 +62,37 @@ class AppRelay:
         self.paths, self._offset = paths, offset
         self.keys, self.transport = keys or AppKeys(paths), transport or UnixTransport()
         self.audit = AuditLog(paths.audit_log, create=False)
+        self._event_hub, self._event_lock = None, threading.Lock()
+
+    @property
+    def event_hub(self):
+        with self._event_lock:
+            if self._event_hub is None:
+                from boxmunge.app_event_hub import AppEventHub
+                self._event_hub = AppEventHub(self)
+            return self._event_hub
+
+    def event_specs(self, projects):
+        result = {}
+        for project in projects:
+            try:
+                declared = definition(self.paths, project)
+            except ActionError:
+                continue
+            if "events" in declared:
+                result[project] = declared["events"]
+        return result
+
+    async def open_events(self, project, specification):
+        from boxmunge.app_event_transport import EventConnection
+        binding = self.keys.binding(project)
+        headers = sign(self.keys.signer(project), "GET", specification["path"], b"",
+                       binding["project"], "project:" + project)
+        if headers["Boxmunge-Key-Id"] != binding["key_id"]:
+            raise TransportError("App event signing key changed; reconnect under the current key.")
+        return await EventConnection.connect(self.keys.socket_dir(project) / "admin.sock",
+                               self.offset + binding["uid"], self.offset + binding["gid"],
+                               specification["path"], headers, executor=self.event_hub.executor)
 
     @property
     def offset(self):
@@ -71,9 +103,12 @@ class AppRelay:
 
     def catalog(self, project):
         declared = definition(self.paths, project)
-        return {"project": project, "data": [{"name": name} for name in declared["data"]],
+        result = {"project": project, "data": [{"name": name} for name in declared["data"]],
             "actions": [{"name": name, "description": value["description"], "risk": value["risk"],
                          "params_schema": canonical(value["params_schema"])} for name, value in declared["actions"].items()]}
+        if "events" in declared:
+            result["events"] = {key: declared["events"][key] for key in ("max_event_bytes", "max_rate")}
+        return result
 
     def data(self, params, principal):
         declared, item = endpoint(self.paths, params, "data")

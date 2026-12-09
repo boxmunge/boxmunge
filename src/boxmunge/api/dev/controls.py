@@ -55,6 +55,24 @@ class FakeApps(AppRelay):
         self.catalog(params["project"])  # use the real declared catalog
         return {"json": canonical({"count": self.counts.get(params["project"], 12), "fixture": True})}
 
+    async def open_events(self, project, specification):
+        import asyncio
+        owner = self
+        class SampleEvents:
+            closed = False
+
+            async def chunks(self):
+                while not self.closed:
+                    import time
+                    payload = canonical({"project": project, "count": owner.counts.get(project, 12),
+                                         "emitted_monotonic": time.monotonic(), "fixture": True})
+                    yield ("event: changed\ndata: " + payload + "\n\n").encode()
+                    await asyncio.sleep(0.5)
+
+            def close(self):
+                self.closed = True
+        return SampleEvents()
+
     def action(self, params, principal, plan, job_id, **kwargs):
         self._claim(job_id, plan["targets"])
         value = parse(plan["targets"]["body"])["amount"]
@@ -151,7 +169,8 @@ def build(root, plugin):
         if not manifest_path.is_file():
             continue
         doc = yaml.safe_load(manifest_path.read_text())
-        doc["admin"] = {"service": next(iter(doc["services"])), "data": {"stats": {"path": "/admin/stats"}}, "actions": {
+        doc["admin"] = {"service": next(iter(doc["services"])), "data": {"stats": {"path": "/admin/stats"}},
+                        "events": {"path": "/admin/events"}, "actions": {
             "increment": {"path": "/admin/increment", "description": "Add to the fixture counter", "risk": "low", "params_schema": PARAMS},
             "reset": {"path": "/admin/reset", "description": "Reset the fixture counter", "params_schema": PARAMS}}}
         atomic_write_text(manifest_path, yaml.safe_dump(doc), refuse_link=True)

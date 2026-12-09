@@ -193,3 +193,7 @@ synthetic approval flow do not replace a real passkey/browser check on HTTPS.
 | App timed out | Inspect the app's state and job log before asking again |
 | Stream disconnected | Keep a stale notice visible and let EventSource reconnect |
 | Another project's data appears | Fix apid's scope check; hiding a panel is not authorization |
+
+
+App notifications can be pushed through the existing plugin SSE stream. See
+[app event declarations, SDK writers, resume and measured delivery guarantees](APP_EVENTS.md).

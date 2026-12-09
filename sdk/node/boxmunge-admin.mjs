@@ -146,3 +146,21 @@ export async function sqliteReplay(path, {capacity = 8192, clock = () => Date.no
   claim.close = () => database.close();
   return claim;
 }
+
+// Return write()'s backpressure signal; await 'drain' when it is false.
+export function writeEvent(response, name, value) {
+  const match = typeof name === "string" && name.match(/^[a-z][a-z0-9_]{0,62}$/);
+  if (!match || match[0] !== name) throw new TypeError("Invalid app event name.");
+  const body = JSON.stringify(value, (_key, item) => {
+    if (typeof item === "number" && !Number.isFinite(item)) throw new TypeError("Events need finite JSON numbers.");
+    if (Buffer.from(_key, "utf8").toString("utf8") !== _key || typeof item === "string" && Buffer.from(item, "utf8").toString("utf8") !== item) throw new TypeError("Events need valid UTF-8 strings.");
+    return item;
+  });
+  if (typeof body !== "string" || Buffer.byteLength(body, "utf8") > 16384) throw new TypeError("Event JSON exceeds 16 KiB or is unavailable.");
+  if (!response.headersSent) {
+    response.setHeader("Content-Type", "text/event-stream");
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("X-Accel-Buffering", "no");
+  }
+  return response.write(`event: ${name}\ndata: ${body}\n\n`);
+}

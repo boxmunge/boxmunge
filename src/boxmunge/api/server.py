@@ -96,9 +96,31 @@ class ApiApp:
         watch = None
         if target == "/v1/events" and self._invoker._authorization is not None:
             watch = StateEvents(self._invoker.paths)
-        return sse.EventStream(target, last_ids, lambda name, params:
-            self._invoker.invoke(name, params, self._principal).data,
-            approvals=self.approval_snapshot, approval_watch=watch)
+        app_events = None
+        try:
+            relay, auth = getattr(self._invoker, "_app_relay", None), self._invoker._authorization
+            from boxmunge.api.principal import PrincipalKind
+            if target == "/v1/events" and relay is not None and auth is not None and self._principal.kind is PrincipalKind.PLUGIN:
+                def allowed():
+                    from boxmunge.project_registry import load_registered_projects
+                    grant = auth.grants.authorize(self._principal, {})
+                    return {name for name in load_registered_projects(self._invoker.paths) if grant.allows(name)}
+                app_events = relay.event_hub.subscribe(allowed, last_ids)
+            return sse.EventStream(target, last_ids, lambda name, params:
+                self._invoker.invoke(name, params, self._principal).data,
+                approvals=self.approval_snapshot, approval_watch=watch, app_events=app_events)
+        except BaseException:
+            if watch is not None:
+                watch.close()
+            if app_events is not None:
+                app_events.close()
+            raise
+
+    def close(self):
+        relay = getattr(self._invoker, "_app_relay", None)
+        hub = getattr(relay, "_event_hub", None)
+        if hub is not None:
+            hub.close()
 
     def approval_snapshot(self):
         from boxmunge.api.principal import PrincipalKind
@@ -519,6 +541,9 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
 
     def server_close(self) -> None:
         self.stopping.set()
+        close = getattr(self.app, "close", None)
+        if close is not None:
+            close()
         super().server_close()
 
     def drain(self, timeout: float = DRAIN_TIMEOUT) -> None:

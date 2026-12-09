@@ -153,3 +153,12 @@ one-call listener supplies `environ["boxmunge.raw_target"]` and
 `VerifyHTTP` preserves `RequestURI`. For a working two-row page example, see
 [`sample-project/admin`](../sample-project/admin/README.md). Keep each page
 under the declared `max_bytes` (64 KiB default, 1 MiB maximum).
+
+
+For a verified admin event request, Python `event_bytes(name, value)` plus
+`SSE_HEADERS`, Node `writeEvent(response, name, value)` and Go
+`admin.WriteEvent(w, name, value)` encode a complete JSON SSE frame. Node returns
+its writable backpressure signal; Go flushes before returning. Always verify
+before starting the response, send an initial state on reconnect, and send
+heartbeat comments while idle. Full examples and relay limits are in
+[App events](../docs/plugins/APP_EVENTS.md).

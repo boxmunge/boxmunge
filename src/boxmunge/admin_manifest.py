@@ -22,11 +22,11 @@ def contract(manifest):
     if raw is None:
         raise ValueError("This project exposes no admin endpoints. Add an admin block to its manifest and redeploy over SSH.")
     if (not isinstance(raw, dict) or not {"service"} <= set(raw)
-            or set(raw) - {"service", "socket", "data", "actions"}
+            or set(raw) - {"service", "socket", "data", "actions", "events"}
             or raw.get("socket", "admin.sock") != "admin.sock"
             or not isinstance(raw.get("service"), str) or not isinstance(manifest.get("services"), dict)
             or raw["service"] not in manifest["services"]):
-        raise ValueError("Admin needs a declared service and the fixed admin.sock socket; only data and actions may be added.")
+        raise ValueError("Admin needs a declared service and the fixed admin.sock socket; only data, actions and events may be added.")
     result = {"service": raw["service"], "socket": "admin.sock", "data": {}, "actions": {}}
     for kind in ("data", "actions"):
         entries = raw.get(kind, {})
@@ -62,6 +62,15 @@ def contract(manifest):
                     raise ValueError("App action arguments must be a closed object without secret fields. Configure credentials in the app instead.")
                 endpoint["risk"] = app_risk(entry).value
             result[kind][name] = endpoint
+    if "events" in raw:
+        entry = raw["events"]
+        if not isinstance(entry, dict) or "path" not in entry or set(entry) - {"path", "max_event_bytes", "max_rate"}:
+            raise ValueError("Admin events needs path and optional max_event_bytes and max_rate only.")
+        _path(entry["path"])
+        maximum, rate = entry.get("max_event_bytes", 4096), entry.get("max_rate", 10)
+        if type(maximum) is not int or not 1 <= maximum <= 16384 or type(rate) is not int or not 1 <= rate <= 50:
+            raise ValueError("Admin events max_event_bytes must be 1–16384 and max_rate must be 1–50 per second.")
+        result["events"] = {**entry, "max_event_bytes": maximum, "max_rate": rate}
     return result
 
 

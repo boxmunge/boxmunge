@@ -55,7 +55,9 @@ def declared_risk(manifest, name):
 ACTIONS = (
     Action(name="app.catalog", tier=Tier.OBSERVE, summary="The data and actions this project chooses to expose.",
         params=obj({"project": PROJECT_PARAM}), result=obj({"project": STRING, "data": arr(obj({"name": STRING})),
-            "actions": arr(obj({"name": STRING, "description": STRING, "risk": enum("low", "high"), "params_schema": STRING}))}),
+            "actions": arr(obj({"name": STRING, "description": STRING, "risk": enum("low", "high"), "params_schema": STRING})),
+            "events": obj({"max_event_bytes": {"type": "integer", "minimum": 1, "maximum": 16384},
+                           "max_rate": {"type": "integer", "minimum": 1, "maximum": 50}})}, optional=("events",)),
         handler=_catalog),
     Action(name="app.data", tier=Tier.OBSERVE, summary="Read one named app data endpoint through apid.",
         params=PARAMS, result=DATA_RESULT, handler=_data),
