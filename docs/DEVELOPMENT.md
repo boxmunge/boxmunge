@@ -102,7 +102,7 @@ MCP still keep their own tables, so adding a command means touching several plac
    `docs/on-server/OPERATIONS.md`. Tests fail until every registered command has a usage entry
    and a line in `help`.
 6. If it only reads state, give it `--json`.
-7. Validate every project name with `boxmunge.paths.validate_project_name` before use.
+7. Validate every project name with `boxmunge.paths.validate_project_name` before use. Pass `paths=paths` when addressing an existing project, so registered historical names in the `boxmunge-` namespace remain usable; omit it for a new name. Storage-only code uses `validate_storage_project_name` and never creates a registration.
    `BoxPaths` also validates names when it builds a project path, so an invalid name raises rather
    than resolving outside the project.
 
@@ -830,6 +830,16 @@ works on the production host only, not on `staging.<host>`. One passkey can be r
 use ES256 or EdDSA, and the authenticator must verify the user.
 
 ### First-time setup
+
+The commands below use the existing registered project `boxmunge-web`. Its historical
+name is grandfathered: secrets, stage/promote, backup and restore keep working on 0.13.
+New registrations cannot use `boxmunge` or the `boxmunge-` prefix. For a new installation,
+choose an ordinary name such as `version-check`, change the source manifest's `project`
+field to match before building its bundle, and use that name in every command below. An existing installation does
+not need renaming. Health and readiness recommend planning a move; readiness only blocks
+when a routed production or staging alias exactly equals a platform container's real name.
+See PROJECT_CONVENTIONS.md, "Manifest Validation Rules", for safe migration steps; old
+signed snapshots remain bound to the old project name.
 
 1. Set the registration code (it is `STATS_SECRET`, at least 32 characters), from the deploy
    shell: `secrets set boxmunge-web STATS_SECRET=<value>`, generating the value with

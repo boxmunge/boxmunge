@@ -378,7 +378,7 @@ def cmd_data(args: list[str]) -> None:
         _usage_error()
     flags = frozenset({"--no-snapshot", "--staging"}) if args[0] == "chown" else frozenset()
     parsed = parse_args("data", args[1:], flags=flags, min_positional=3, max_positional=3)
-    project = require_project_name("data", parsed.positional[0])
+    project = require_project_name("data", parsed.positional[0], paths=BoxPaths())
     if args[0] == "chown":
         if parsed.has("--no-snapshot") and parsed.has("--staging"):
             _usage_error("--staging takes no snapshot (production is not changed); ")

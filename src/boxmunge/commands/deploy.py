@@ -515,7 +515,7 @@ def cmd_deploy(args: list[str]) -> None:
               guard.OVERRIDE_FLAG, DNS_PENDING}
     parsed = parse_args("prod-deploy", args, flags=others | {"--abandon"},
                         options={"--ref", guard.REASON_OPTION}, min_positional=1, max_positional=1)
-    project = require_project_name("prod-deploy", parsed.positional[0])
+    project = require_project_name("prod-deploy", parsed.positional[0], paths=BoxPaths())
     if parsed.has("--abandon"):
         if parsed.options or any(parsed.has(f) for f in others):
             usage_error("prod-deploy", "--abandon takes no other options")

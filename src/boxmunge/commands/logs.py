@@ -49,10 +49,10 @@ def cmd_logs(args: list[str]) -> None:
     # dir has that name: it gets the rename hint from the name check below.
     # The disk is consulted only for a valid <p>, never a path.
     base = name[:-len(STAGING_SUFFIX)] if name.endswith(STAGING_SUFFIX) else None
-    if base is not None and _valid_name(base) and not (paths.projects / name).is_dir():
+    if base is not None and _valid_name(base, paths) and not (paths.projects / name).is_dir():
         usage_error("logs", f"staging runs as '{name}'; read its logs with: "
                             f"logs {base} --staging")
-    project = require_project_name("logs", name)
+    project = require_project_name("logs", name, paths=paths)
     service = parsed.positional[1] if len(parsed.positional) > 1 else None
     follow = parsed.has("--follow")
     tail = 100
@@ -92,9 +92,9 @@ def cmd_logs(args: list[str]) -> None:
         sys.exit(1)
 
 
-def _valid_name(name: str) -> bool:
+def _valid_name(name: str, paths: BoxPaths) -> bool:
     try:
-        validate_project_name(name)
+        validate_project_name(name, paths=paths)
     except InvalidProjectName:
         return False
     return True

@@ -514,7 +514,7 @@ def cmd_restore(args: list[str]) -> None:
         "restore", args, flags={"--yes", "--no-safety-snapshot", "--allow-unsigned"},
         options={"--trust-key"}, min_positional=1, max_positional=2,
     )
-    project = require_project_name("restore", parsed.positional[0])
+    project = require_project_name("restore", parsed.positional[0], paths=BoxPaths())
     snapshot = parsed.positional[1] if len(parsed.positional) > 1 else None
     trust = trust_options("restore", parsed)
 

@@ -16,7 +16,7 @@ from boxmunge.app_envelope import encode
 from boxmunge.fileutil import atomic_write_bytes, durable_unlink, project_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import open_dir_path
-from boxmunge.paths import validate_project_name
+from boxmunge.paths import validate_project_name, validate_storage_project_name
 from boxmunge.plugin_host import private_directory
 from boxmunge.state import StateError
 
@@ -26,15 +26,15 @@ class AppKeys:
         self.paths, self.owner, self.runtime = paths, owner, runtime
 
     def public_dir(self, project):
-        validate_project_name(project)
+        validate_storage_project_name(project)
         return self.paths.state / "app-public-keys" / project
 
     def private_path(self, project):
-        validate_project_name(project)
+        validate_storage_project_name(project)
         return self.paths.config / "app-keys" / (project + ".key")
 
     def socket_dir(self, project):
-        validate_project_name(project)
+        validate_storage_project_name(project)
         return self.runtime / project
 
     def _read(self, path):
@@ -87,7 +87,7 @@ class AppKeys:
         return key
 
     def provision(self, project, uid, gid, offset, *, rotate=False):
-        validate_project_name(project)
+        validate_project_name(project, paths=self.paths)
         if (os.geteuid() != self.owner or type(uid) is not int or not 1 <= uid < 65536
                 or type(gid) is not int or not 0 <= gid < 65536):
             raise ValueError("App keys need the supervisor account, a non-root numeric UID, and a numeric GID below 65536.")
@@ -134,7 +134,7 @@ class AppKeys:
             return document
 
     def remove(self, project):
-        validate_project_name(project)
+        validate_storage_project_name(project)
         if os.geteuid() != self.owner:
             raise PermissionError("App key removal needs the supervisor account.")
         from boxmunge.fs_tree import rmtree_nofollow

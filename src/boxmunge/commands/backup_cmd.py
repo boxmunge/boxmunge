@@ -506,7 +506,7 @@ def _backup_all(paths: BoxPaths) -> int:
 def cmd_backup(args: list[str]) -> None:
     from boxmunge.commands.argv import parse_args, require_project_name
     parsed = parse_args("backup", args, min_positional=1, max_positional=1)
-    project = require_project_name("backup", parsed.positional[0])
+    project = require_project_name("backup", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     # An operator's backup ends upgrade probation (the operator is looking at
     # the box). run_backup itself does not: the nightly backup-all timer,

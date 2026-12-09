@@ -351,7 +351,7 @@ def cmd_check(args: list[str]) -> None:
     parsed = parse_args(
         "check", args, flags={"--json"}, min_positional=1, max_positional=1,
     )
-    project = require_project_name("check", parsed.positional[0])
+    project = require_project_name("check", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     if parsed.has("--json"):
         sys.exit(_run_check_json(project, paths))

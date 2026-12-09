@@ -41,8 +41,12 @@ from boxmunge.engine_version import engine_version_problem, upgrade_advice
 from boxmunge.fs_walk import linked_tree_names
 from boxmunge.log import no_log_file
 from boxmunge.manifest import ManifestError, load_manifest_as_written
-from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
+from boxmunge.paths import BoxPaths, InvalidProjectName, is_platform_name, validate_project_name
+from boxmunge.platform_names import (
+    alias_collisions, platform_names, registered_platform_projects, rename_recommendation,
+)
 from boxmunge.readiness_contract import Finding, ProjectReadiness, Readiness
+from boxmunge.project_registry import read_only_registry
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.state import read_state
 from boxmunge.upgrade_floor import (
@@ -62,6 +66,8 @@ COMPOSE = "project.compose"
 LEFT_AS_IS = "project.left_as_is"
 UNREADABLE = "project.unreadable"
 IMAGE_MISSING = "project.image_missing"
+PLATFORM_ALIAS = "project.platform_alias"
+PLATFORM_NAMESPACE = "project.platform_namespace"
 
 # The files a project's rules open by name (Compose reads .env to interpolate).
 _CONTROL_FILES = ("manifest.yml", "compose.yml", "compose.boxmunge.yml", ".env")
@@ -182,7 +188,7 @@ def _unenterable(paths: BoxPaths) -> dict[str, Finding]:
     found = {}
     for entry in sorted(paths.project_entries()) if paths.projects.is_dir() else ():
         try:
-            validate_project_name(entry.name)
+            validate_project_name(entry.name, paths=paths)
         except InvalidProjectName:
             continue  # unmanageable at all; the upgrade reports it and goes on
         if entry.is_dir() and not os.access(entry, os.R_OK | os.X_OK):
@@ -278,9 +284,26 @@ def _validate_errors(paths: BoxPaths, name: str, dry_run_refused: bool) -> list[
     return [e for e in validation.errors if e != validation.compose_rejection]
 
 
+def _platform_aliases(paths: BoxPaths, name: str) -> list[Finding]:
+    if not is_platform_name(name):
+        return []
+    manifest = load_manifest_as_written(require_manifest(paths.project_dir(name)))
+    return [_block(PLATFORM_ALIAS,
+                   f"Project {name} service {service} has {'staging' if staging else 'production'} "
+                   f"proxy alias {alias}, which equals the platform name {alias}",
+                   f"take and verify `backup {name}` and retain its snapshots; rename service "
+                   f"{service} in both source manifest.yml and compose.yml, update service "
+                   f"references while retaining its persistent volume declarations; publish "
+                   f"the corrected git ref or upload its bundle, then `stage {name}`; verify its routes and data before `promote {name}`, "
+                   f"{_RECHECK}. Alternatively, plan a new project name: "
+                   + rename_recommendation(name))
+            for service, alias, staging in alias_collisions(name, manifest, platform_names(paths))]
+
+
 def _project(paths: BoxPaths, name: str, refused: list[DryRunLine],
              docker: _Docker) -> ProjectReadiness:
-    findings = [_todo(COMPOSE, _unnamed(name, line.text), str(line.remedy)) for line in refused]
+    findings = _platform_aliases(paths, name)
+    findings += [_todo(COMPOSE, _unnamed(name, line.text), str(line.remedy)) for line in refused]
     findings += [_todo(VALIDATE, error,
                        f"fix it in the project's source and deploy the fixed release: "
                        f"`prod-deploy {name}` after uploading it, or once the fix is on a "
@@ -335,6 +358,12 @@ def _evaluate(paths: BoxPaths) -> Readiness:
            + _box_rule(LINKED_TREE, lambda: _linked_trees(paths)))
     docker = _Docker()
     try:
+        legacy_names = registered_platform_projects(paths)
+    except Exception as e:  # noqa: BLE001 — an unreadable registry cannot hide a project
+        box += [_block(PLATFORM_NAMESPACE, _crash("the project registry", e),
+                       f"fix what the message names, {_RECHECK}")]
+        legacy_names = ()
+    try:
         unenterable = _unenterable(paths)
         names = sorted({d.name for d in _project_dirs(paths)} | set(unenterable))
     except Exception as e:  # noqa: BLE001 — as the dry run, which lists them first
@@ -349,6 +378,15 @@ def _evaluate(paths: BoxPaths) -> Readiness:
         settled[name] or _project_rule(paths, name, lambda name=name: _project(
             paths, name, refused.get(name, []), docker))
         for name in names)
+    by_name = {project.name: project for project in projects}
+    for name in legacy_names:
+        project = by_name.get(name, ProjectReadiness(name, ()))
+        advice = _todo(PLATFORM_NAMESPACE,
+                       f"Project {name} is an existing registration in the platform namespace "
+                       "and keeps working; moving it to an ordinary name is a recommendation",
+                       rename_recommendation(name))
+        by_name[name] = ProjectReadiness(name, (*project.findings, advice))
+    projects = tuple(by_name[name] for name in sorted(by_name))
     return Readiness(release=parse_version_string(get_build_version())[0],
                      installed=installed or FALLBACK_VERSION,
                      box=tuple(box + failed + docker.finding()), projects=projects)
@@ -358,5 +396,5 @@ def evaluate(paths: BoxPaths) -> Readiness:
     """The box and every project with a manifest (a pre-registered one has
     none), against this release's rules. `installed` is 0.0.0 when
     config/version records no release, and box.upgrade_floor then blocks."""
-    with no_log_file(paths):
+    with no_log_file(paths), read_only_registry():
         return _evaluate(paths)

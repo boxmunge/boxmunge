@@ -10,7 +10,7 @@ import yaml
 from boxmunge.api.principal import Principal, Tier
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.fs_nofollow import open_regular_nofollow
-from boxmunge.paths import BoxPaths, validate_project_name
+from boxmunge.paths import BoxPaths, validate_storage_project_name
 from boxmunge.state import StateError
 
 
@@ -67,7 +67,7 @@ class PluginGrants:
                             or len(projects) != len(set(projects))):
                         raise ValueError("projects must be a nonempty unique list or all")
                     for project in projects:
-                        validate_project_name(project)
+                        validate_storage_project_name(project)
                     projects = tuple(projects)
                 if (not isinstance(entry["revision"], str) or not entry["revision"]
                         or len(entry["revision"]) > 64 or not isinstance(entry["host"], str)

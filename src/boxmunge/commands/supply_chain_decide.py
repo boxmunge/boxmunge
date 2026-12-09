@@ -83,9 +83,10 @@ def verb_of(args: list[str]) -> str | None:
 def _service_params(verb: str, args: list[str], *, service_required: bool,
                     options: frozenset[str] = frozenset(),
                     reason: bool = False) -> dict[str, Any]:
+    from boxmunge.paths import BoxPaths
     parsed = parse_args(COMMAND, args, options=options,
                         min_positional=2 if service_required else 1, max_positional=2)
-    params: dict[str, Any] = {"project": require_project_name(COMMAND, parsed.positional[0])}
+    params: dict[str, Any] = {"project": require_project_name(COMMAND, parsed.positional[0], paths=BoxPaths())}
     if len(parsed.positional) > 1:
         params["service"] = parsed.positional[1]
     if reason:

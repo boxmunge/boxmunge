@@ -433,7 +433,7 @@ def cmd_promote(args: list[str]) -> None:
     parsed = parse_args("promote", args,
                         flags={"--dry-run", "--no-pull", OVERRIDE_FLAG, DNS_PENDING},
                         options={REASON_OPTION}, min_positional=1, max_positional=1)
-    project = require_project_name("promote", parsed.positional[0])
+    project = require_project_name("promote", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     with (dns_pending(parsed.has(DNS_PENDING)),
           regression_override(paths, project, override_reason("promote", parsed))):

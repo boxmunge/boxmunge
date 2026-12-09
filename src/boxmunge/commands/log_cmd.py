@@ -220,7 +220,7 @@ def cmd_log(args: list[str]) -> None:
     )
     project = parsed.get("--project")
     if project is not None:
-        require_project_name("log", project)
+        require_project_name("log", project, paths=BoxPaths())
     if parsed.has("--containers") and project is None:
         usage_error("log", "--containers needs --project <name>: it reads that "
                            "project's container logs")

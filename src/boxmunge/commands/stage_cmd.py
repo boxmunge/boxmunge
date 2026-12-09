@@ -357,7 +357,7 @@ def cmd_stage(args: list[str]) -> None:
         "stage", args, flags={"--dry-run", "--no-pull", OVERRIDE_FLAG, DNS_PENDING, PUBLIC_STAGING},
         options={"--ref", REASON_OPTION}, min_positional=1, max_positional=1,
     )
-    project = require_project_name("stage", parsed.positional[0])
+    project = require_project_name("stage", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     with (dns_pending(parsed.has(DNS_PENDING)),
           regression_override(paths, project, override_reason("stage", parsed))):

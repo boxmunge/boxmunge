@@ -11,6 +11,8 @@ as a project name, never trusted.
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,7 +20,7 @@ from typing import TYPE_CHECKING
 from boxmunge.offsite_deleted import forget_deleted
 from boxmunge.fileutil import registry_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
-from boxmunge.paths import InvalidProjectName, validate_project_name
+from boxmunge.paths import INTERNAL_CANARY_PROJECT, InvalidProjectName, validate_project_name, validate_storage_project_name
 from boxmunge.project_inventory import known_deployed
 from boxmunge.state import StateError
 
@@ -28,6 +30,26 @@ if TYPE_CHECKING:
 
 # A name is at most 63 bytes, so this holds over sixteen thousand projects.
 REGISTRY_LIMIT_BYTES = 1024 * 1024
+# Only the current readiness invocation sees this snapshot. Ordinary reads
+# retain the historical on-disk migration, and other threads are unaffected.
+_READ_ONLY_REGISTRY: ContextVar[dict | None] = ContextVar("read_only_registry", default=None)
+
+
+@contextmanager
+def read_only_registry():
+    """Reconstruct a missing registry in memory for this whole operation.
+
+    Nested users share the same snapshot, including name validation inside
+    the upgrade dry run. No registry or migration warning is written.
+    """
+    if _READ_ONLY_REGISTRY.get() is not None:
+        yield
+        return
+    token = _READ_ONLY_REGISTRY.set({})
+    try:
+        yield
+    finally:
+        _READ_ONLY_REGISTRY.reset(token)
 
 
 def _registry_path(paths: BoxPaths) -> Path:
@@ -51,23 +73,50 @@ def _read_text(registry: Path) -> str | None:
         ) from e
 
 
-def _auto_migrate(paths: BoxPaths, registry: Path) -> None:
-    """One-time migration: write the registry from existing project dirs.
-    A dir whose name is not a valid project name (a legacy `-staging` one)
-    becomes a line of its own, which every read then reports."""
+def _validate_registered_name(name: str) -> None:
+    """Read old registrations without admitting new platform-prefixed names."""
+    validate_storage_project_name(name)
+    if name == INTERNAL_CANARY_PROJECT:
+        validate_project_name(name)  # the shipped canary is not a public project
+
+
+def _migration_entries(paths: BoxPaths) -> tuple[set[str], tuple[str, ...]]:
+    """The legacy directory scan, shared by persisted and read-only migration."""
     names: set[str] = set()
     invalid: list[str] = []
     if paths.projects.exists():
         for d in sorted(paths.project_entries()):
-            if d.is_dir() and (d / "manifest.yml").exists():
+            try:
+                if _READ_ONLY_REGISTRY.get() is not None and d.is_dir():
+                    try:
+                        (d / "manifest.yml").stat()
+                    except FileNotFoundError:
+                        has_manifest = False
+                    else:
+                        has_manifest = True
+                else:
+                    has_manifest = d.is_dir() and (d / "manifest.yml").exists()
+            except OSError:
+                if _READ_ONLY_REGISTRY.get() is None:
+                    raise
+                # Keep this candidate in the read-only snapshot so readiness
+                # can block on its unreadable controls instead of hiding it.
+                has_manifest = True
+            if has_manifest:
                 try:
-                    validate_project_name(d.name)
+                    _validate_registered_name(d.name)
                 except InvalidProjectName:
                     invalid.append(d.name)
                     continue
                 names.add(d.name)
+    return names, tuple(invalid)
+
+
+def _auto_migrate(paths: BoxPaths, registry: Path) -> None:
+    """One-time migration, retaining invalid old directory names as lines."""
+    names, invalid = _migration_entries(paths)
     if names or invalid:
-        _save(registry, names, tuple(invalid))
+        _save(registry, names, invalid)
         # Already on disk, so registered anyway; add_project refuses new ones.
         pairs = overlapping_pairs(names)
         if pairs:
@@ -80,12 +129,15 @@ def _auto_migrate(paths: BoxPaths, registry: Path) -> None:
             )
 
 
+def _registry_text(names: set[str], unparsed: tuple[str, ...]) -> str:
+    return "".join(f"{n}\n" for n in [*sorted(names), *unparsed])
+
+
 def _save(registry: Path, names: set[str], unparsed: tuple[str, ...]) -> None:
     """Write the valid names, then every line that is not one, verbatim:
     rewriting the registry must never silently drop a line."""
     from boxmunge.fileutil import atomic_write_text
-    content = "".join(f"{n}\n" for n in [*sorted(names), *unparsed])
-    atomic_write_text(registry, content)
+    atomic_write_text(registry, _registry_text(names, unparsed))
 
 
 class ProjectRegistryError(StateError):
@@ -113,10 +165,16 @@ def read_registry(paths: BoxPaths) -> RegistryRead:
     Raises ProjectRegistryError when the file itself cannot be read.
     """
     registry = _registry_path(paths)
+    snapshots = _READ_ONLY_REGISTRY.get()
+    if snapshots is not None and registry in snapshots:
+        return snapshots[registry]
     text = _read_text(registry)
     if text is None:
-        _auto_migrate(paths, registry)
-        text = _read_text(registry) or ""
+        if snapshots is None:
+            _auto_migrate(paths, registry)
+            text = _read_text(registry) or ""
+        else:
+            text = _registry_text(*_migration_entries(paths))
     names: set[str] = set()
     unparsed: list[str] = []
     problems: list[str] = []
@@ -125,13 +183,16 @@ def read_registry(paths: BoxPaths) -> RegistryRead:
         if not name:
             continue
         try:
-            validate_project_name(name)
+            _validate_registered_name(name)
         except InvalidProjectName as e:
             unparsed.append(line)
             problems.append(f"{registry}:{lineno}: {e}")
             continue
         names.add(name)
-    return RegistryRead(frozenset(names), tuple(unparsed), tuple(problems))
+    result = RegistryRead(frozenset(names), tuple(unparsed), tuple(problems))
+    if snapshots is not None:
+        snapshots[registry] = result
+    return result
 
 
 def registry_problem_message(problems: tuple[str, ...]) -> str:
@@ -209,6 +270,7 @@ def overlapping_pairs(names: set[str]) -> list[tuple[str, str]]:
 def check_new_name(name: str, paths: BoxPaths, *, plugin: bool = False) -> None:
     """Raise ValueError if a new project `name` collides with a registered
     one (name_collisions)."""
+    validate_project_name(name)
     if not plugin:
         require_ordinary_project(name, paths)
     clashes = name_collisions(name, set(read_registry(paths).names))
@@ -231,7 +293,7 @@ def add_project(name: str, paths: BoxPaths, *, plugin: bool = False) -> None:
     The load -> mutate -> save sequence is wrapped in a registry-wide flock
     so concurrent add/remove calls cannot lose each other's writes.
     """
-    validate_project_name(name)
+    validate_storage_project_name(name)
     if not plugin:
         require_ordinary_project(name, paths)
     with registry_lock(paths):

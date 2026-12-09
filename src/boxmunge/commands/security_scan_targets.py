@@ -89,7 +89,7 @@ def parse_scan_targets(
         registry = read_registry(paths)
         return (deployed_among(registry.names, paths), registry.problems,
                 missing_among(registry.names, paths))
-    project = require_project_name("security", parsed.positional[0])
+    project = require_project_name("security", parsed.positional[0], paths=paths)
     if not is_registered(project, paths):
         print(f"ERROR: project '{project}' is not registered.", file=sys.stderr)
         return 1

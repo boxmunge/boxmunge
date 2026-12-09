@@ -1014,6 +1014,15 @@ commands only ask whether their own name is registered, and `project-add`, `proj
 `projects.list`) fail naming the line rather than list the registry with it left out. Correct or
 delete the line as root.
 
+Names `boxmunge` and `boxmunge-*` already in the registry remain manageable. New
+registrations in that namespace are refused. Health leaves its status unchanged and adds
+an optional migration recommendation for each existing registration. Upgrade readiness
+also recommends a planned move; it blocks only an exact collision between a routed
+production or staging alias and an actual platform container name, naming the project,
+service and conflicting name. Follow the service-rename steps it prints, or the planned
+project migration in PROJECT_CONVENTIONS.md. Keep the old signed snapshots: they remain
+bound to the old project name. Nothing renames an existing project automatically.
+
 An alert counts as sent only when Pushover accepts it. If it is not delivered, the health check logs why (an `error` entry when the config cannot be read or the Pushover request fails, a `warn` entry when Pushover is not configured) and tries again on the next 5-minute tick until it gets through. Without Pushover keys the `warn` entry is written at most once a day, because the retry would otherwise repeat it every tick; `health` reports the missing keys as the `alerts` warning for as long as they are missing. The same applies to the critical alert for a stopped project and to the RECOVERED notice. Find these entries with `log --component health`.
 
 ### Protection tiers

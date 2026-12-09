@@ -424,7 +424,7 @@ def cmd_resume(args: list[str]) -> None:
         "resume", args, flags={"--yes", "--skip-security-checks", "--no-start"},
         min_positional=1, max_positional=1,
     )
-    project = require_project_name("resume", parsed.positional[0])
+    project = require_project_name("resume", parsed.positional[0], paths=BoxPaths())
     yes = parsed.has("--yes")
     skip_security_checks = parsed.has("--skip-security-checks")
 

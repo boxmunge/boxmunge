@@ -605,7 +605,7 @@ def cmd_rollback(args: list[str]) -> None:
         "rollback", args, flags={"--yes", OVERRIDE_FLAG}, options={REASON_OPTION},
         min_positional=1, max_positional=1,
     )
-    project = require_project_name("rollback", parsed.positional[0])
+    project = require_project_name("rollback", parsed.positional[0], paths=BoxPaths())
     yes = parsed.has("--yes")
 
     paths = BoxPaths()

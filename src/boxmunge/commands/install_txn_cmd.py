@@ -71,7 +71,7 @@ def cmd_install_txn(args: list[str]) -> None:
     from boxmunge.paths import BoxPaths
     parsed = parse_args("install-txn", args, flags={"--drop"},
                         min_positional=1, max_positional=1)
-    project = require_project_name("install-txn", parsed.positional[0])
+    project = require_project_name("install-txn", parsed.positional[0], paths=BoxPaths())
     if not parsed.has("--drop"):
         usage_error("install-txn", "--drop is required")
     from boxmunge.commands import install_txn_cmd

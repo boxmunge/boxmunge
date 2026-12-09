@@ -77,7 +77,7 @@ from boxmunge.fileutil import LockError, project_lock
 from boxmunge.fs_tree import lstat_beneath
 from boxmunge.fs_walk import descend, open_dir_path, running_as_root
 from boxmunge.log import log_error, log_operation, log_warning
-from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_storage_project_name
 from boxmunge.release_version import ReleaseVersionError, semver_precedence
 from boxmunge.root_record import RecordError, read_json, write_json
 from boxmunge.version import parse_version_string
@@ -346,7 +346,7 @@ def _project_names(projects_fd: int) -> list[str]:
     names = []
     for name in sorted(os.listdir(projects_fd)):
         try:
-            validate_project_name(name)
+            validate_storage_project_name(name)
         except InvalidProjectName:
             continue
         st = lstat_beneath(projects_fd, name)

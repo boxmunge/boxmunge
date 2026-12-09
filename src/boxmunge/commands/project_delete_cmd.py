@@ -341,7 +341,7 @@ def cmd_project_delete(args: list[str]) -> None:
         "project-delete", args, flags={"--yes", "--force"},
         min_positional=1, max_positional=1,
     )
-    project = require_project_name("project-delete", parsed.positional[0])
+    project = require_project_name("project-delete", parsed.positional[0], paths=BoxPaths())
     paths = BoxPaths()
     sys.exit(run_project_delete(
         project, paths, yes=parsed.has("--yes"), force=parsed.has("--force"),

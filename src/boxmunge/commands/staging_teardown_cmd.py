@@ -48,7 +48,7 @@ def _addressable(name: str, reason: str, paths: BoxPaths) -> bool:
     """False, after reporting it, for a directory whose name is not a valid
     project name: no path of it can be addressed."""
     try:
-        validate_project_name(name)
+        validate_project_name(name, paths=paths)
     except InvalidProjectName as e:
         report_project_failure(reason, name, e, paths)
         return False

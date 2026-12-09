@@ -37,7 +37,7 @@ def run_app_keys(args, paths):
         usage_error("ui", "app-keys needs provision PROJECT, rotate PROJECT, remove PROJECT, or heal")
     parsed = parse_args("ui", args[1:], options={"--uid", "--gid"}, min_positional=1, max_positional=1)
     project = parsed.positional[0]
-    validate_project_name(project)
+    validate_project_name(project, paths=paths)
     manifest = load_manifest(paths.project_manifest(project))
     definition = contract(manifest)
     given = [parsed.get("--uid"), parsed.get("--gid")]
@@ -77,7 +77,7 @@ def heal(paths, offset):
             if not filename.endswith(".key"):
                 raise ValueError("Unknown file in config/app-keys. Inspect it over SSH before restoring app sockets.")
             project = filename[:-4]
-            validate_project_name(project)
+            validate_project_name(project, paths=paths)
             with project_lock(project, paths):
                 binding = keys.binding(project)
                 keys.signer(project)

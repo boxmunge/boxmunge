@@ -196,7 +196,7 @@ class Invoker:
                                   {"violations": violations})
             if isinstance(params.get("project"), str):
                 try:
-                    validate_project_name(params["project"])
+                    validate_project_name(params["project"], paths=self._paths)
                 except InvalidProjectName as exc:
                     raise ActionError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
             why = param_tier_refusal(action, params, principal, self._served)

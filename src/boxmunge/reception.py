@@ -74,7 +74,7 @@ def receive_bundle(source_path: Path, paths: BoxPaths) -> Path:
 
     from boxmunge.paths import validate_project_name
     try:
-        validate_project_name(project_name)
+        validate_project_name(project_name, paths=paths)
     except ValueError as e:
         raise ValueError(f"Bundle has invalid project name: {e}") from e
 

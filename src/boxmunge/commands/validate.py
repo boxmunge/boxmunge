@@ -214,13 +214,13 @@ def cmd_validate(args: list[str]) -> None:
         sys.exit(2)
 
     from boxmunge.paths import validate_project_name
+    paths = BoxPaths()
     try:
-        validate_project_name(positional[0])
+        validate_project_name(positional[0], paths=paths)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(2)
 
-    paths = BoxPaths()
     if as_json:
         sys.exit(_run_validate_json(positional[0], paths))
     sys.exit(run_validate(positional[0], paths))

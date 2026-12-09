@@ -28,7 +28,8 @@ RESERVED_PROJECT_NAMES: frozenset[str] = frozenset({"caddy", "system"})
 # site files `boxmunge` or `boxmunge-<x>` (the gate, plugin UIs, the UI site
 # file). A project's routed services join boxmunge-proxy as
 # `<project>-<service>`, so a project in this name space could answer there
-# under a platform name. The whole name space is reserved.
+# under a platform name. New registrations reserve the whole namespace;
+# already registered projects retain their names, checked for exact collisions.
 PLATFORM_NAME = "boxmunge"
 
 
@@ -47,15 +48,30 @@ class InvalidProjectName(ValueError):
     """
 
 
-def validate_project_name(name: str) -> None:
-    """Validate a project name. Raises InvalidProjectName if invalid.
+def validate_project_name(name: str, *, paths=None) -> None:
+    """Validate public admission, allowing registered legacy platform names.
 
-    Project names must be lowercase alphanumeric with hyphens, 1-63 chars,
-    starting with a letter or digit. This prevents path traversal attacks.
-    fullmatch, not match: a `$` anchor would accept a trailing newline.
-    Names ending in STAGING_SUFFIX are reserved for staging environments,
-    RESERVED_PROJECT_NAMES for the platform's own compose stacks, and the
-    `boxmunge` name space (is_platform_name) for the platform's containers.
+    Omitting paths validates a new name. A box's registry can grandfather
+    the platform prefix, but never traversal, reserved stacks or staging.
+    """
+    validate_storage_project_name(name)
+    if is_platform_name(name):
+        if paths is not None and name != INTERNAL_CANARY_PROJECT:
+            from boxmunge.project_registry import is_registered
+            if is_registered(name, paths):
+                return
+        raise InvalidProjectName(
+            f"Invalid project name: {name!r}. Names starting with "
+            f"'{PLATFORM_NAME}' are reserved for boxmunge's own containers and "
+            f"networks. Choose another name, for example {name[len(PLATFORM_NAME):].lstrip('-') or 'app'!r}."
+        )
+
+
+def validate_storage_project_name(name: str) -> None:
+    """Check path/snapshot syntax, including historical namespace names.
+
+    Storage references do not create registrations. Public admission uses
+    validate_project_name; new registrations always refuse platform names.
     """
     if not isinstance(name, str) or not _VALID_PROJECT_NAME.fullmatch(name):
         raise InvalidProjectName(
@@ -67,12 +83,6 @@ def validate_project_name(name: str) -> None:
             f"Invalid project name: {name!r}. It is reserved for a boxmunge "
             f"platform service. Choose another name."
         )
-    if is_platform_name(name):
-        raise InvalidProjectName(
-            f"Invalid project name: {name!r}. Names starting with "
-            f"'{PLATFORM_NAME}' are reserved for boxmunge's own containers and "
-            f"networks. Choose another name, for example {name[len(PLATFORM_NAME):].lstrip('-') or 'app'!r}."
-        )
     if name.endswith(STAGING_SUFFIX):
         raise InvalidProjectName(
             f"Invalid project name: {name!r}. Names ending in "
@@ -80,11 +90,6 @@ def validate_project_name(name: str) -> None:
             f"of project '{name[:-len(STAGING_SUFFIX)]}' under that name. "
             f"Choose a name without the suffix."
         )
-
-def validate_storage_project_name(name: str) -> None:
-    """Trusted filesystem and snapshot code can address the shipped canary."""
-    if name != INTERNAL_CANARY_PROJECT:
-        validate_project_name(name)
 
 
 def _checked(name: str) -> str:
@@ -94,8 +99,8 @@ def _checked(name: str) -> str:
     so no caller (CLI, MCP, TUI, timers) can resolve a path outside its
     project by passing "", ".", ".." or a name containing "/".
     """
-    # The shipped canary uses these storage helpers directly. Public project
-    # admission still calls validate_project_name, which reserves its name.
+    # Historical projects and the shipped canary use storage helpers directly.
+    # Public admission separately checks registration for platform names.
     validate_storage_project_name(name)
     return name
 

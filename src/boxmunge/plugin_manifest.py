@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Plugin declarations describe a grant request; only the operator grants it."""
-from boxmunge.paths import validate_project_name
+from boxmunge.paths import validate_project_name, validate_storage_project_name
 
 
 def validate(block):
@@ -25,7 +25,7 @@ def validate(block):
                 or any(not isinstance(p, str) for p in projects) or len(set(projects)) != len(projects)):
             raise ValueError("plugin.projects must be a nonempty unique project list or all.")
         for project in projects:
-            validate_project_name(project)
+            validate_storage_project_name(project)
     return block
 
 

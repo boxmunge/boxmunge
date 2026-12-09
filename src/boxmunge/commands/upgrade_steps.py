@@ -120,7 +120,7 @@ def _addressable(project_dir: Path, paths: BoxPaths) -> bool:
     on with every other project.
     """
     try:
-        validate_project_name(project_dir.name)
+        validate_project_name(project_dir.name, paths=paths)
     except InvalidProjectName as e:
         report_project_failure("upgrade", project_dir.name, e, paths)
         return False

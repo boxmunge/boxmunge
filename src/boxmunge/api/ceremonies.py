@@ -157,7 +157,7 @@ class Ceremonies:
             raise VerificationError("Invalid action parameters; read the action catalog schema.")
         if isinstance(params.get("project"), str):
             try:
-                validate_project_name(params["project"])
+                validate_project_name(params["project"], paths=self.paths)
             except InvalidProjectName as exc:
                 raise VerificationError(str(exc)) from exc
         why = refusal(principal, action.tier) or param_tier_refusal(action, params, principal, frozenset(Tier))
