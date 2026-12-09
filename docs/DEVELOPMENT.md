@@ -365,6 +365,7 @@ These open a no-follow, non-blocking descriptor themselves (`open_regular_nofoll
 | `holds/offsite_mirror.py` | `read_mirror` (`config/offsite-holds.json`, root's mirror of the offsite holds that deploy's off-site expiry reads: refused unless `config/` and the file are root's and not group- or other-writable, the file regular with one link; 64 KiB; any refusal stops all off-site deletion) |
 | `bind_sources.py` | `_hash_file`, `_open_in_project` |
 | `caddy.py` | `read_override` |
+| `build_local_images.py` | `export` | Docker export in a new private temporary directory; no-follow regular input, required members never extracted by name. |
 | `compose_images.py` | `read_dockerfile` |
 | `fileutil.py` | `durable_rename`, `_sync_entry` |
 | `log_rotation.py` | `first_entry_day`, `_move_aside` |

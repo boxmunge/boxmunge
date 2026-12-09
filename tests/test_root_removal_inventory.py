@@ -83,6 +83,7 @@ _ROOT_CONF = ("a file in a directory only root writes (caddy/ is root:deploy 075
               "/etc/crowdsec is root's): no link on the way")
 
 ALLOWED: dict[str, tuple[int, str]] = {
+    "build_local_images.py:export": (2, _PRIVATE_TMP + "; rename hashed blob and unlink exported archive only"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "certs_retry.py:retry_locked": (1, _DIRECT_CHILD),
     "manual_update.py:record_manual": (1, _DIRECT_CHILD),
@@ -105,6 +106,7 @@ ALLOWED: dict[str, tuple[int, str]] = {
 }
 
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
+    "build_local_images.py:export": (2, _PRIVATE_TMP + "; new OCI layout and blob directories only"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),

@@ -64,7 +64,7 @@ def _sh(image: str, script: str) -> str:
                   "/bin/sh", image, "-c", script)
 
 
-def test_patched_image_keeps_config(made) -> None:
+def test_patched_image_keeps_config(made, project) -> None:
     base = _build(f"""FROM {_ALPINE}
 RUN adduser -D -u 1234 app
 ENV APP_MODE=production GREETING="hello world"
@@ -79,7 +79,7 @@ USER app
 """, made)
     patchability = probe(base)
     assert patchability == Patchable(manager="apk", user="app")
-    patched = build_patched("shop", "web", base, {"busybox": "1.36.1-r16"},
+    patched = build_patched(project, "web", base, {"busybox": "1.36.1-r16"},
                             patchability)
     made.append(patched.ref)
     before, after = _config(base), _config(patched.ref)
@@ -102,12 +102,12 @@ def test_distroless_not_patchable_with_reason(made, tmp_path) -> None:
     (_ALPINE, "apk", "busybox", "1.36.1-r16"),
     (_DEBIAN, "apt", "tzdata", "2024a-0+deb12u1"),
 ])
-def test_alpine_and_debian_patch_builds(made, image, manager, package,
+def test_alpine_and_debian_patch_builds(made, project, image, manager, package,
                                         fixed) -> None:
     base = _repo_digest(image)
     patchability = probe(base)
     assert patchability == Patchable(manager=manager, user="")
-    patched = build_patched("shop", "web", base, {package: fixed}, patchability)
+    patched = build_patched(project, "web", base, {package: fixed}, patchability)
     made.append(patched.ref)
     compare = ("apk version -t" if manager == "apk" else
                "dpkg --compare-versions {} gt {} && echo '>'")
@@ -121,9 +121,17 @@ def test_alpine_and_debian_patch_builds(made, image, manager, package,
     assert _config(patched.ref)["Labels"][BASE_LABEL] == base
 
 
-def test_a_version_still_below_the_fix_fails_naming_it(made) -> None:
+def test_a_version_still_below_the_fix_fails_naming_it(made, project) -> None:
     base = _repo_digest(_ALPINE)
     before = set(docker("image", "ls", "-q", "--no-trunc").split())
     with pytest.raises(PatchBuildError, match="busybox .* is below the fixed 99"):
-        build_patched("shop", "web", base, {"busybox": "99"}, probe(base))
+        build_patched(project, "web", base, {"busybox": "99"}, probe(base))
     assert set(docker("image", "ls", "-q", "--no-trunc").split()) <= before
+
+
+@pytest.fixture
+def project():
+    from boxmunge.project_builder import remove
+    name = "bmautofix" + uuid.uuid4().hex[:10]
+    yield name
+    remove(name)

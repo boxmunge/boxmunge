@@ -62,8 +62,9 @@ def _builds_docker_command(func: ast.AST) -> bool:
 
 
 # `docker volume create` and `docker network create` start no container:
-# exactly those argv prefixes, not a "volume" or "network" value elsewhere.
-_NOT_CONTAINER_OBJECTS = {"volume", "network"}
+# `buildx create` registers builder metadata; it starts no project service.
+# Exactly those argv prefixes, never a value elsewhere.
+_NOT_CONTAINER_OBJECTS = {"volume", "network", "buildx"}
 
 
 def _literal(node: ast.AST) -> object:
@@ -80,13 +81,15 @@ def _start_verbs(func: ast.AST) -> list[int]:
         exempt = (len(elts) > 2 and _literal(elts[0]) == "docker"
                   and _literal(elts[1]) in _NOT_CONTAINER_OBJECTS)
         lines += [elt.lineno for i, elt in enumerate(elts)
-                  if _literal(elt) in _START_VERBS and not (exempt and i == 2)]
+                  if _literal(elt) in _START_VERBS and not (exempt and i == 2 and _literal(elt) == "create")]
     return lines
 
 
 @pytest.mark.parametrize("argv, flagged", [
     ('["docker", "volume", "create", x]', False),
     ('["docker", "network", "create", x]', False),
+    ('["docker", "buildx", "create", "--name", x]', False),
+    ('["docker", "compose", "--profile", "buildx", "create"]', True),
     ('["docker", "create", x]', True),
     ('["docker", "container", "create", x]', True),
     ('["docker", "compose", "-p", p, "up", "-d"]', True),

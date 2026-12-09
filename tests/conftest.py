@@ -536,3 +536,22 @@ def fake_timers(monkeypatch) -> FakeTimers:
     fake = FakeTimers([])
     monkeypatch.setattr("boxmunge.commands.upgrade_cmd.SystemdTimers", fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def _project_builds_without_daemon(request, monkeypatch):
+    """Existing unit suites stub Docker builds; builder transport has its own tests."""
+    if "integration" in request.node.path.parts or request.node.path.stem == "test_project_builder":
+        return
+    from contextlib import contextmanager
+    from boxmunge import build_local_images, project_builder
+    @contextmanager
+    def compose(target, **kwargs):
+        yield target.command()
+    @contextmanager
+    def contexts(refs):
+        yield None, {ref: "oci-layout:///private-test-image" for ref in refs}
+    monkeypatch.setattr(project_builder, "ensure", lambda project: f"boxmunge-{project}")
+    monkeypatch.setattr(project_builder, "remove", lambda project: None)
+    monkeypatch.setattr(build_local_images, "compose_contexts", compose)
+    monkeypatch.setattr(build_local_images, "contexts", contexts)

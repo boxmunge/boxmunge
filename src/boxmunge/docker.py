@@ -399,16 +399,22 @@ def compose_pull(
     _run(cmd, cwd=project_dir, timeout=_COMPOSE_UP_TIMEOUT)
 
 
-def build_image(dockerfile: str, tag: str) -> None:
-    """Run `docker build --no-cache -t <tag> -` with `dockerfile` on stdin:
+def build_image(dockerfile: str, tag: str, *, project: str, base: str) -> None:
+    """Build and load on the project's worker, with `dockerfile` on stdin:
     an image built outside Compose (autofix's patch layer), with no build
     context, so the Dockerfile can copy nothing in and there is no file on
     disk to swap. The caller must have refused a base that declares ONBUILD
     triggers, which the builder would run after FROM. No layer cache, so
     every RUN fetches from its mirrors afresh; output is kept for the
     error."""
-    _run(["docker", "build", "--no-cache", "-t", tag, "-"], capture=True,
-         input=dockerfile, timeout=_IMAGE_BUILD_TIMEOUT)
+    from boxmunge.project_builder import ensure
+    from boxmunge.build_local_images import contexts
+    from boxmunge.supply_chain.refs import context_name
+    builder = ensure(project)
+    with contexts({base: base}) as (_, exported):
+        _run(["docker", "buildx", "build", "--load", "--no-cache",
+              "--build-context", f"{context_name(base, allow_platform=True)}={exported[base]}", "-t", tag, "-"], capture=True,
+             input=dockerfile, timeout=_IMAGE_BUILD_TIMEOUT, builder=builder)
 
 
 def tag_image(source: str, target: str) -> None:

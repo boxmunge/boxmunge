@@ -112,7 +112,7 @@ def _split_registry(name: str, ref: str) -> tuple[str, str]:
     return registry, path
 
 
-def context_name(ref: str) -> str:
+def context_name(ref: str, *, allow_platform: bool = False) -> str:
     """The BuildKit named-context name that replaces `FROM ref`.
 
     BuildKit looks a `FROM` up among the named contexts by the reference's
@@ -129,7 +129,8 @@ def context_name(ref: str) -> str:
     if "$" in ref:
         raise ValueError(f"FROM {ref!r} names an unexpanded build ARG: a base is pinned "
                          f"by the ref it resolves to, so write that ref in the Dockerfile")
-    parse_image_ref(ref)  # the grammar; the familiar form is the literal's
+    if not (allow_platform and is_platform_image(ref)):
+        parse_image_ref(ref)  # the grammar; the familiar form is the literal's
     name, at, digest = ref.partition("@")
     tag = ""
     if ":" in name.rsplit("/", 1)[-1]:

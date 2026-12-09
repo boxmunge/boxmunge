@@ -302,8 +302,9 @@ or the files boxmunge itself reads from the project directory. They apply to eve
 | `container_name`, with any value | Remove it. Compose names every container `<project>-<service>-<n>` itself, inside the project; a fixed name could be another project's while that one is absent, or boxmunge's own (`boxmunge-caddy`, which the host's CrowdSec follows by name). Reach a service by its service name. |
 | `external_links`, or `volumes_from: [container:<name>]` | Reach services in the same file by service name; name a service in `volumes_from`. |
 | A `secrets`/`configs` `file:` outside the project directory, or a `secrets`/`configs` entry sourced from `environment:` | Keep the file inside the project; an `environment:` entry would read the platform's own process environment. Secret values belong in `secrets set`. |
-| A build input outside the project: the `build` context, any `build.additional_contexts` path, or the `build.dockerfile` (resolved against the context, symlinks followed) | Keep every build input inside the project. `https://` (or `git://`) git contexts, and `docker-image://<image>` or `service:<name>` additional contexts, are fine. |
+| A build input outside the project: the `build` context, any `build.additional_contexts` path, or the `build.dockerfile` (resolved against the context, symlinks followed) | Keep every build input inside the project. `https://` (or `git://`) git contexts must use public, qualified hosts. `docker-image://<image>` and `service:<name>` additional contexts are allowed. |
 | Any other build context form (`oci-layout://`, `file://`, ...), an SSH git context (`git@...`, `ssh://...`), `build.ssh`, a `build.cache_from`/`cache_to` entry that is not a registry or inline cache with only that backend's options (entries are parsed as buildx does: CSV, keys in any case), a `build.network` naming a Docker network, or a build key boxmunge does not know | These read host files or credentials (an SSH context or `build.ssh` hands the build the deploying user's SSH agent), or reach another project's network. Use an `https://` git URL or vendor private dependencies into the project, use `type=registry` or `type=inline` caches, and leave `build.network` unset or `none`. |
+| A remote context, additional context or literal Dockerfile `ADD` URL using a short hostname, localhost, or a non-public IP address | Put the source inside the project or use a public host. |
 | A namespace join outside the file: `network_mode` other than `none`, `host` (a hardening rule above) or `service:<name>`; `pid` other than `host` or `service:<name>`; `ipc` other than `none`, `private`, `shareable`, `host` or `service:<name>`; `uts` other than `host`; `cgroup` other than `private` or `host` | `container:<name>`, or a network named directly (`bridge` included), joins a namespace or network that may be another project's. Use the project's own networks, or `service:<name>` for a service in the same file. |
 | `user:` with a signed id (`+70000`, `-1`) | Docker reads a signed id as a number. Write the id without a sign. |
 | `userns_mode`, with any value | Remove it. Every project runs in the daemon's user namespace; `host` would make the service's root real host root on a remapped box. |
@@ -349,6 +350,20 @@ Autofix's patched images live under the same prefix, tagged
 inherit the same guarantees: no other project can name one, nothing pulls one, and a
 project's start refuses a pinned tag that no longer names the image autofix built
 (see CVE_POLICY.md, "Patched images").
+
+Each project uses its own BuildKit worker and cache, named `boxmunge-<project>`.
+It is created on the first build and removed by `project-delete`. Staging and
+autofix use the same project's worker. Missing or failed workers are recreated
+with a message. Local base images are handed to the worker through private,
+temporary OCI image files; no registry is opened for this transfer. Missing
+pinned bases are pulled by digest without moving existing local tags. This needs
+temporary disk space for the exported base images. Build caches grow with use.
+`BUILDX_BUILDER` is reserved: a Compose file whose model changes when it is set
+is refused.
+
+Remote host checks cover the URL as declared. The platform does not control DNS
+answers or redirects, and cannot scan a remote Dockerfile or instructions in a
+base image. Literal `ADD` URL checks are part of the local text scan.
 
 What is guaranteed: no build is tagged with any other name, and no
 `image:`, `type: image` mount or `docker-image://` additional context can

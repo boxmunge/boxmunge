@@ -136,9 +136,13 @@ def _with_dependents(target: ReleaseTarget, unpinned: frozenset[str]) -> frozens
 
 
 def _compose_build(target: ReleaseTarget, builds: list[str], *, pull: bool) -> None:
+    from boxmunge.project_builder import ensure
+    from boxmunge.build_local_images import compose_contexts
+    builder = ensure(target.project)
     try:
-        _run([*target.command(), "build", *(["--pull"] if pull else []), "--", *builds],
-             cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT)
+        with compose_contexts(target, pull=pull, builder=builder) as command:
+            _run([*command, "build", *(["--pull"] if pull else []), "--", *builds],
+                 cwd=target.compose.cwd, timeout=_BUILD_TIMEOUT, builder=builder)
     except DockerError as e:
         if pull and _BASE_UNREADABLE in str(e):
             raise DockerError(

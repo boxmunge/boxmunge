@@ -241,6 +241,7 @@ class _Reader:
     args: Mapping[str, str | None]
     named: Mapping[str, str]
     stages: set[str]                       # every stage of the file
+    include_platform: bool = False
     known: dict[str, str | None] = field(default_factory=dict)    # global ARGs
     earlier: set[str] = field(default_factory=set)                # stages so far
     bases: list[FromLine] = field(default_factory=list)
@@ -272,7 +273,7 @@ class _Reader:
             self.add(FromLine(raw, None, str(e)))
         else:
             if not (ref.lower() in self.earlier or ref.lower() == "scratch"
-                    or is_platform_image(ref)):
+                    or (is_platform_image(ref) and not self.include_platform)):
                 self.add(FromLine(raw, ref, context=_named(ref, self.named)))
         if stage:
             self.earlier.add(stage.lower())
@@ -285,13 +286,13 @@ class _Reader:
                                            f"does not expand there", via=via))
             return
         if value.lower() in self.stages or value.lower() == "scratch" \
-                or is_platform_image(value) or (via != "RUN --mount from" and value.isdigit()):
+                or (is_platform_image(value) and not self.include_platform) or (via != "RUN --mount from" and value.isdigit()):
             return
         self.add(FromLine(value, value, context=_named(value, self.named), via=via))
 
 
 def dockerfile_bases(text: str, args: Mapping[str, str | None],
-                     contexts: Mapping[str, str]) -> list[FromLine]:
+                     contexts: Mapping[str, str], *, include_platform: bool = False) -> list[FromLine]:
     """The bases of a Dockerfile `text`, in order and each once, built with
     the build `args` (compose's `build.args`; None: no value) and its
     `contexts` (compose's `build.additional_contexts`, name -> value): its
@@ -300,7 +301,7 @@ def dockerfile_bases(text: str, args: Mapping[str, str | None],
     instructions = _instructions(text)
     stages = {stage.lower() for word, rest in instructions if word == "FROM"
               for stage in [_from_parts(rest)[1]] if stage}
-    reader = _Reader(args, _context_names(contexts), stages)
+    reader = _Reader(args, _context_names(contexts), stages, include_platform=include_platform)
     frontend = _frontend(text, args)
     if frontend is not None:
         reader.add(frontend)
