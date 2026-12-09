@@ -1,11 +1,33 @@
 {
-  "version": 1,
-  "public_key": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
-  "key_id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+  "version": 2,
+  "keys": [
+    {
+      "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+      "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+    },
+    {
+      "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+      "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+    }
+  ],
   "canonical_message_hex": "626f786d756e67652d6170702d76310a353634373561613735343633343734633032383564663564626632626361623733646136353133353838333965396237373438316232656162313037373038630a504f53540a2f61646d696e2f72656275696c640a323431313266623533376663303966353434643661386438336235653165636632316663306133376463303332346534626630653233373964643965653030300a31323334353637382d313233342d343233342d383233342d3132333435363738396162630a706c7567696e3a64617368626f6172640a30314a41414141414141414141414141414141414141414141410a313030300a313036300a41414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380a",
+  "rules": {
+    "headers": "Exactly one of every known signed header; visible ASCII values, at most 256 bytes.",
+    "method_body": "GET or POST, empty GET body and at most 16 KiB.",
+    "target": "Simple path and bounded literal URI query; no normalization.",
+    "audience": "Canonical project UUID equal to the configured audience.",
+    "principal": "A valid plugin or read-only project identity.",
+    "approval": "GET uses a dash; POST uses a valid ULID.",
+    "time": "Canonical safe integers, exact 60-second lifetime and clock window.",
+    "nonce": "Exactly 32 canonical base64url bytes.",
+    "key": "A published 32-byte Ed25519 key with its matching SHA-256 id.",
+    "signature": "A canonical 64-byte Ed25519 signature over the exact message.",
+    "replay": "Durable nonce and key-independent approval claims both succeed."
+  },
   "cases": [
     {
       "name": "valid_post",
+      "rule": "signature",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -44,16 +66,293 @@
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         true
       ]
     },
     {
-      "name": "tampered_body",
+      "name": "valid_get",
+      "rule": "method_body",
+      "method": "GET",
+      "path": "/admin/rebuild",
+      "body_base64": "",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "-"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "K8xog9xD6yIYs41_dURsWzUiHA4WYAepc3UQfJbOXtULqxXBDj_QfipS0pZssv3IIGKxSgIDdvFsXQSPo4zgBQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        true
+      ]
+    },
+    {
+      "name": "valid_lowercase_headers",
+      "rule": "headers",
       "method": "POST",
       "path": "/admin/rebuild",
-      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9IA==",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "boxmunge-key-id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "boxmunge-project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "boxmunge-principal",
+          "plugin:dashboard"
+        ],
+        [
+          "boxmunge-approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "boxmunge-timestamp",
+          "1000"
+        ],
+        [
+          "boxmunge-expires",
+          "1060"
+        ],
+        [
+          "boxmunge-nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "boxmunge-signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        true
+      ]
+    },
+    {
+      "name": "valid_second_key",
+      "rule": "key",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "SOt7rZw8qB2ZVVqzzI0G9SnXrQfSaYjswNwxWfQ6NrSsWTBviwG4fr1KQPohZthuBuVC5_GBACzDWJlMiiZyCg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        true
+      ]
+    },
+    {
+      "name": "valid_query",
+      "rule": "target",
+      "method": "GET",
+      "path": "/admin/checks?cursor=a%2Fb%2B%3D&limit=20",
+      "body_base64": "",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "-"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "COvdJmXQW9Nc_SpKAutUygPNJgHj1JutLfOemvi236WyiP2RqjSGHrlLPPn_ThoFEyFBH7VwcnVNQnOxxOigBw"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        true
+      ]
+    },
+    {
+      "name": "valid_project_reader",
+      "rule": "principal",
+      "method": "GET",
+      "path": "/admin/rebuild",
+      "body_base64": "",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "project:collector"
+        ],
+        [
+          "Boxmunge-Approval",
+          "-"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "Q7NBll3Sqfx9K_6Ls2oNGd0Vf8Q0phUzgOKOaJKwmQtmCfcESuVQWjox-izZGF7kH6QjWI0OQ94YFUnReSZDCA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        true
+      ]
+    },
+    {
+      "name": "valid_clock_skew_boundary",
+      "rule": "time",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1005"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1065"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "yd2nsX4R4Wtil6I4UheZcVh3QcHVR9m0xn5jlyV5LTb-mDaReiazB3Xe6lFe7FDtmXjL4F02sSXZ7DhgSNAwCQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        true
+      ]
+    },
+    {
+      "name": "valid_expiry_boundary",
+      "rule": "time",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
       "headers": [
         [
           "Boxmunge-Key-Id",
@@ -89,13 +388,1792 @@
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1060,
+      "expected": [
+        true
+      ]
+    },
+    {
+      "name": "missing_key-id",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "missing_project",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "missing_principal",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "missing_approval",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "missing_timestamp",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "missing_expires",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "missing_nonce",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "missing_signature",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "duplicate_header",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ],
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "duplicate_header_mixed_case",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ],
+        [
+          "boxmunge-key-id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "unicode_signed_header_name",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_header_name",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ],
+        [
+          "X Invalid",
+          "value"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "unknown_header",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ],
+        [
+          "Boxmunge-Extra",
+          "value"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "empty_header",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          ""
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "lJETxGfWaiaUBbLtdVd6R1gqTzS3CxdabZQsUkI16mEYiuLUCEv8xodIdleVqbH_Tk4siKcXOglyPYZOYlrGBA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "space_header",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "hello world"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "aXveA22jHzJca9A6SuzO7bUk3NxywbSApMq0Hqw6HDg-lk5ZmDy60u9MmXEJ7vWUrVhUyahaULhZLGTy4eCuBQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "newline_header",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "hello\nworld"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "ImAGeUQhl9VO2HIYLusC1pWtFDiCLhhX2v-L7U0zc9DwizASWZYD8LxC0MOpgKzyjfFLjq2fU6oRXaf7TMStCQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "non_ascii_header",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "café"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "WeagyrleLxgUO5q143XkzZA2Zd5rGz-dXjeiTJ2aowcw1g30aaFoGVP6gw8MJVn2zSOrfJsqiVNgTIbAWLi9AA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "long_header",
+      "rule": "headers",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "t1RnO7fEDgSyEh6U-H8WLqNFNshZnWKloCn_QtKGtZX3quQuadTzUGpH5tOmmluoj6dIPNElm13l9gj9TEsNCA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_method_PUT",
+      "rule": "method_body",
+      "method": "PUT",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "bXI7ACYmvfmpwRzwWQv7-TqdEPKqg_VX-bsh9CoJM7BwHQiEw3m0JkVwXD26p_YpJaz77pnf8_KO-tHSgnMtAQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_method_get",
+      "rule": "method_body",
+      "method": "get",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "QIBdAot499ydUDFVl6IaDm9GLL_kcRaavDDYilssry_KrDYcEYtWnUEbMgJVOzZyaGq6LZ1FWKBl8r_aoi-PBQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "get_body",
+      "rule": "method_body",
+      "method": "GET",
+      "path": "/admin/rebuild",
+      "body_base64": "e30=",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "-"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "T1f4totADbIr0OXqABN7UL9KbiRPr5Aw4-zM9EXChCQUhtSdQJrcK1T5QIsUV44d1DGS2ABZ_K7gbEsXW26jBQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "large_body",
+      "rule": "method_body",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "H4Cg9_IzroSBmtwz1p8tP_snGllstguAVX1h9WfGXJOmD-6eSKwwHDSiCBAnhy1xlOCMZDnkDLNcFNFzg9eVDg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_relative",
+      "rule": "target",
+      "method": "POST",
+      "path": "admin",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "lG22LHrxAsusEHAOLFzr-pq3aWqx9_6bPK_BsOJq72d0DVK4WE2V8ZuEffyNymo3iZX_JtlHRj8RvWe4jUg8BA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_absolute_url",
+      "rule": "target",
+      "method": "POST",
+      "path": "https://example.com/admin",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "FC3Zy1gauUU0pJ0SyOynaZ36p6ldk9pMHRTLsHcvb0ZnokiVPEqbAz8hHGo6o_V2lBFfzHwe0dxqq-s92p7uCA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_parent",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/../checks",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "G55qJ9woQ8OoXdyQSg2hOaL8eILXkIwqCsCiTp1qFex_k6LBGKB8r_Gcw-yB7GrsFW4kPmJbz-tnuN85zMwMDQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_dot",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/./checks",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "4BXosWz72b_e_Bk9mkgcBew8EUIVbv26pjkVh75zYy9iZtcUYYsJL2zofQXpEXPlNMSuA_lT0Os2C3iy0QiWCQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_double_slash",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin//checks",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "nNif2q7WQkk3QuQhhbw09S_qom-6YJ7scfO3I5NhdqTtoUCPtQMBPkvP2bBobCuZDGfcCAIRIJXOB7McbL21BQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_escaped_path",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/%2e%2e/checks",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "9h3YG69wlNVygh3QTrqsq0YFve_exl_O5I_OpWo7BRiKNfwhqCATMK_tOAw8Upr-FQTzNJT_UG8XABR9bxfFBg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_backslash",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin\\checks",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "eMoLYt_OmX7w-GUXjUFNCh32csnPinu-O_dgpVqWAZpBdTX-L8D0GbL84uTZSf9UFxZWR0FFAqvGNxCJKvJcDg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_fragment",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/checks#other",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "PQewubyRxldw3LHzi_n9b2U15TqjSff_dN80-KiSb6RkqEqFskflvX5eiowG33DVw68KRlZdOqqd6nEJh7HyDw"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_empty_query",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/checks?",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "0CzvTblSgIdTRFYhTpZKS1RCqP_A164wMzB5jHfMdjkKgm2LJrW1cSaCJmhPt0Q6-ES_kdefgLXWVxJhcCriCQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_bad_escape",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/checks?cursor=%xz",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "pS7jxDiRjO8MAqjV83HhcVgt4X16n8K6hrOy-RfaKpcrX_xEkLV4An7_wHaoJEsB_ugcxKPNccVjWUV8zIZqBQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_short_escape",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/checks?cursor=%2",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "ObEeSAtcgTkUtRHw7N5UHajbJvv9dpyk2eNdi1hQ6p1ESwIApcpr9dv6NdvDnLXFjr-4EUu0mhEM_6Xm9Kj5Aw"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_query_space",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/checks?cursor=a b",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "NBahjdxbrgc1y4vaDIH3VlYVXCN-DyQTI8Cuf14X7_ZoX1vc8oFDv4x5tlMEt74FkBUnkU1Rl9iEQEA45QHiBw"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_query_newline",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/checks?cursor=a\n",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "oXXZKzMqPDh-qirEXZmAITfkAw-3ccU_wR9ZYgyjr0SZn-D0cSSIQp6AjHO1yZO8wZgBAtF16hpZyyB7DgSvDw"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_path_newline",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/checks\n",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "RMG22Hxtlu5UOwpZcN6R4t2TM5OeQyNYWJPlO8O0VKI4oQUHpSU-J5RYMTp9ws2q3bVsSsgK4_NXXkl9gn6PCQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_non_ascii",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/café",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "lpMb43weggxm06vECVjpKCTFdKXtyowGjT08JRXFu82lKEImPoFc2wyQWtQOHMHVpRfbcJTt5SH9WnUSlE7JCQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_path_limit",
+      "rule": "target",
+      "method": "POST",
+      "path": "/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "BLAsvltlrf_orMCJB7Ofe75sqrMAA6Mb4aTdiA2_t7D7YlC4kgYVu_1rhZ9w0mkiLcj0wpD1iCvRhFyCZFa3DQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "invalid_target_target_limit",
+      "rule": "target",
+      "method": "POST",
+      "path": "/admin/checks?cursor=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "dUplc6bU7VlDKrn98A936CRtEQW8d5Sfc2efsqpnC6XqZtZnKKDk2KnBa_L8Gas83u1i1T39-khyJ_WrzQAHAg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
       "name": "wrong_audience",
+      "rule": "audience",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -134,13 +2212,106 @@
         ]
       ],
       "audience": "22345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "expired",
+      "name": "project_uppercase",
+      "rule": "audience",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789ABC"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "ynwpG3vH_lTwq-Jt5J4GDLt3a7KT3G3wYq24sTtn7r0IANPkgrXonRZpv5CW9_UdtytAOcoxXpRgWN2OzYz1BQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789ABC",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "project_invalid",
+      "rule": "audience",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "not-a-uuid"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "K3iBRegadNZ3Xik9KmCDhtMrYx_mmdTW1Aj6kPFxzHQutRkH-yMk3TYflVW5kZ_li9jmd1EBST8HYRTz5IuHAQ"
+        ]
+      ],
+      "audience": "not-a-uuid",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "principal_operator_ssh",
+      "rule": "principal",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -155,7 +2326,7 @@
         ],
         [
           "Boxmunge-Principal",
-          "plugin:dashboard"
+          "operator:ssh"
         ],
         [
           "Boxmunge-Approval",
@@ -175,17 +2346,18 @@
         ],
         [
           "Boxmunge-Signature",
-          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+          "Rw91ZQvLTiB69st386F9YlKIc0BTb1_W0EoOnxWqT3uGcuRHEbjnxOt5jvQVANcNcGiMOdv4fpytcTgoXbHgAA"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1061,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "future_clock",
+      "name": "principal_plugin_",
+      "rule": "principal",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -200,7 +2372,7 @@
         ],
         [
           "Boxmunge-Principal",
-          "plugin:dashboard"
+          "plugin:"
         ],
         [
           "Boxmunge-Approval",
@@ -220,19 +2392,20 @@
         ],
         [
           "Boxmunge-Signature",
-          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+          "2it3DtU27b4gHkECcA6wegINEd8YAP19KIAPOdHkz7CxodpXL9308A1xuS3PUBtrejKWdNuaLo99v_hwND36CA"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 994,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "wrong_path",
+      "name": "principal_plugin_Dashboard",
+      "rule": "principal",
       "method": "POST",
-      "path": "/admin/other",
+      "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
       "headers": [
         [
@@ -245,7 +2418,7 @@
         ],
         [
           "Boxmunge-Principal",
-          "plugin:dashboard"
+          "plugin:Dashboard"
         ],
         [
           "Boxmunge-Approval",
@@ -265,20 +2438,113 @@
         ],
         [
           "Boxmunge-Signature",
-          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+          "W8tkY4BJAaLzhHf-CErgNb6QKLOr8b_0FbbmLejD-BxoVg0di3TJHe0qhcA-nCgnrA6q7Zh1nC6JQ9yI-F-9Cw"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "wrong_method",
+      "name": "principal_plugin_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "rule": "principal",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "m1Ik1onaRgO4WPsMeeLZdPWchOjTX9tdqhBaROr4vbUg_kzuUpyme4cziJUHoO-fCqFlMLDTytTb-gwaWSnsCQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "principal_project_collector",
+      "rule": "principal",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "project:collector"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "n5h8hKHFsX--0LPU3IFYNmfiOCudu-FHiYC_uzCLYsyCOs4CQKFEfvQFNRyaIpshC_XLdn0u2TLF97FfGTAhCA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "get_approval",
+      "rule": "approval",
       "method": "GET",
       "path": "/admin/rebuild",
-      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "body_base64": "",
       "headers": [
         [
           "Boxmunge-Key-Id",
@@ -310,17 +2576,18 @@
         ],
         [
           "Boxmunge-Signature",
-          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+          "YNMg9wW1LrImxHi_HfxdLmf5WZ_oZLqrDxj-w5fTJ-Hl05UOZODY1Ahr6Tye6CLVsx-53FZ4nv27qm4BymZIBg"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "duplicate_header",
+      "name": "post_approval_-",
+      "rule": "approval",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -339,7 +2606,7 @@
         ],
         [
           "Boxmunge-Approval",
-          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+          "-"
         ],
         [
           "Boxmunge-Timestamp",
@@ -355,21 +2622,18 @@
         ],
         [
           "Boxmunge-Signature",
-          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
-        ],
-        [
-          "Boxmunge-Nonce",
-          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+          "2XWMLvPtFMBtwMI84FuIe_pU1_gSiMiSJUDZ1-P-d5jmu2wlD3PvHoilD9U1Pp0l4YJ02jTEu8d1QG3GabVpCg"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "unknown_header",
+      "name": "post_approval_81JAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule": "approval",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -388,7 +2652,7 @@
         ],
         [
           "Boxmunge-Approval",
-          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+          "81JAAAAAAAAAAAAAAAAAAAAAAA"
         ],
         [
           "Boxmunge-Timestamp",
@@ -404,21 +2668,18 @@
         ],
         [
           "Boxmunge-Signature",
-          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
-        ],
-        [
-          "Boxmunge-Risk",
-          "low"
+          "gDwHKgkYxcgqBu03J1U4MwkD49p-9SdrHxfcbYj_sb2w7YhxLNsFHS6a4yDcqFRuxqWIZzJLJlAi6C-bcY6OBw"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "bad_expiry",
+      "name": "post_approval_01JIIIIIIIIIIIIIIIIIIIIIII",
+      "rule": "approval",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -437,7 +2698,7 @@
         ],
         [
           "Boxmunge-Approval",
-          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+          "01JIIIIIIIIIIIIIIIIIIIIIII"
         ],
         [
           "Boxmunge-Timestamp",
@@ -445,7 +2706,7 @@
         ],
         [
           "Boxmunge-Expires",
-          "1061"
+          "1060"
         ],
         [
           "Boxmunge-Nonce",
@@ -453,17 +2714,18 @@
         ],
         [
           "Boxmunge-Signature",
-          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+          "zye-T-VGaJEsF83w7MvqCQFFvprBptrczTWEdjBzreklJan92iI4hYS7thEcEdH-Apc9NrlrKOXtHOV_CS8zBA"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "leading_zero_time",
+      "name": "time_leading_zero",
+      "rule": "time",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -498,17 +2760,156 @@
         ],
         [
           "Boxmunge-Signature",
-          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+          "E9WaPBHLGDWpze7BG5Ueu5Mwbu4DzmYZWLcZAXY2Ob0wphmaD6wBkGbkVqEwpoctTLjwr-cZqybJJ4Akk8M9Bw"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "bad_nonce",
+      "name": "time_fraction",
+      "rule": "time",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000.0"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "Y0LxzSyu3IV58KtpQ28PA9BnGdVnlGwgRoswc6eb8Jzp5rIyZwWVoBmL_9MOEDqlkQl55t6kJ2HmYu7rTQybDg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "time_exponent",
+      "rule": "time",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1e3"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "e10PQT_OsfpD7iZn45Utsq9O3B_yKU_1ttFqvG4kkRyYHcCNU68aZu4uq_uQngHUvrrlqB6wXf3OuNSByT88AQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "time_negative",
+      "rule": "time",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "-1"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "K5CBi7pF7X8DdkH-qC3NcaVFrU37XGNpzt3zxKJsU1a_dGCCuEpfVyIz2TA7pMHBnhKGt7Ei-wrmlNxjW23jBg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "time_range",
+      "rule": "time",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -535,32 +2936,125 @@
         ],
         [
           "Boxmunge-Expires",
-          "1060"
+          "9007199254740992"
         ],
         [
           "Boxmunge-Nonce",
-          "a"
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
         ],
         [
           "Boxmunge-Signature",
-          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+          "FIB42MlVwte4yGq4azUzl5GvYoJm1yaamPBPCp63P230LtPa52CsCu2DkUQCSPjgn2KxeyY4aHgO0B7y98XgCA"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "wrong_key",
+      "name": "time_lifetime",
+      "rule": "time",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
       "headers": [
         [
           "Boxmunge-Key-Id",
-          "0000000000000000000000000000000000000000000000000000000000000000"
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1061"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "wZ4zvVXHv-JTd1iEHFwYLYT1I0A0KRlTaaWeYEGRBnK6gmArO7m9idtGcvWgL3XABGopknF2pipuK2HCMnaPAg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "future_clock",
+      "rule": "time",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1006"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1066"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "kwBtZxvGRBLvberFbwSFDaWz8Pipanh2lNxp6nnm_-eeXfK34bF0-D5Iu-FP3-4AypPtIOrrLC7THhH5-I73Dg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "expired",
+      "rule": "time",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
         ],
         [
           "Boxmunge-Project",
@@ -592,13 +3086,533 @@
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1060.01,
       "expected": [
         false
       ]
     },
     {
-      "name": "bad_signature",
+      "name": "nonce_padding",
+      "rule": "nonce",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        ],
+        [
+          "Boxmunge-Signature",
+          "e-qryLjIhCCXsnAJN3zw9wivS4S_2pz1tWdO8elszZ8NbQkZSmBiUbzgbI7y3ZwuynYZOyrJftXrSPJbCBFVAQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "nonce_alphabet",
+      "rule": "nonce",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "*******************************************"
+        ],
+        [
+          "Boxmunge-Signature",
+          "AFRQkGgJq7XU1JeTwPWJkRJLTEKO3dOtbAidVSOO4-w4CId1t2SmFyq7Ko5gNo1OoO5dShEqNNnROEt30EBYBQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "nonce_length",
+      "rule": "nonce",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Signature",
+          "LG_-mRK5tZ6TSFM-SRo98pOy66zPYIi8cw0mLdbYfnCHyaLPfH19IRmYRyHsdmoD-ywYsahTL5di5cUI-55HDA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "nonce_unused_bits",
+      "rule": "nonce",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"
+        ],
+        [
+          "Boxmunge-Signature",
+          "E4UlosZU81SxGQ1Fqsgtq0u7P_YfhPPayJ3BtAiGhIiVorW3TQDHDkTm6zYNnId0dbdbiStU8m6wwMihtWEYAA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "unknown_key",
+      "rule": "key",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "BcJL0K3rui479V3dTUTLFpYmBaFnPpFpZQWsAcqZuMtRtt1o0JABRRD1uPr8On34XTel48aJymyDMbX0ZZ_YCQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "wrong_key_bytes",
+      "rule": "key",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ],
+      "keys": [
+        {
+          "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+          "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+        }
+      ]
+    },
+    {
+      "name": "missing_keys",
+      "rule": "key",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ],
+      "keys": []
+    },
+    {
+      "name": "short_public_key",
+      "rule": "key",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "fd08be957bda07dc529ad8100df732f9ce12ae3e42bcda6acabe12c02dfd6989"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7H8nfBicBd8DghuAAwS5Rcv-P6Q_Prco2EYL49dylmjc4OTf6kcFC-2wBLsT_kcjZYYPZLk6e7NQVIUaZU9DAQ"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ],
+      "keys": [
+        {
+          "id": "fd08be957bda07dc529ad8100df732f9ce12ae3e42bcda6acabe12c02dfd6989",
+          "public": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ]
+    },
+    {
+      "name": "signature_length",
+      "rule": "signature",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "signature_padding",
+      "rule": "signature",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "signature_unused_bits",
+      "rule": "signature",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ]
+    },
+    {
+      "name": "signature_invalid",
+      "rule": "signature",
       "method": "POST",
       "path": "/admin/rebuild",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
@@ -637,16 +3651,17 @@
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "newline_header",
+      "name": "tampered_body",
+      "rule": "signature",
       "method": "POST",
       "path": "/admin/rebuild",
-      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "body_base64": "eyJjb3VudCI6NH0=",
       "headers": [
         [
           "Boxmunge-Key-Id",
@@ -658,7 +3673,7 @@
         ],
         [
           "Boxmunge-Principal",
-          "plugin:dashboard\n"
+          "plugin:dashboard"
         ],
         [
           "Boxmunge-Approval",
@@ -682,15 +3697,16 @@
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
         false
       ]
     },
     {
-      "name": "replay",
+      "name": "tampered_target",
+      "rule": "signature",
       "method": "POST",
-      "path": "/admin/rebuild",
+      "path": "/admin/another",
       "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
       "headers": [
         [
@@ -727,16 +3743,16 @@
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
-        true,
         false
       ]
     },
     {
-      "name": "valid_get",
+      "name": "tampered_query",
+      "rule": "signature",
       "method": "GET",
-      "path": "/admin/stats",
+      "path": "/admin/checks?cursor=two",
       "body_base64": "",
       "headers": [
         [
@@ -765,18 +3781,755 @@
         ],
         [
           "Boxmunge-Nonce",
-          "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
         ],
         [
           "Boxmunge-Signature",
-          "ogaCJ4GsMIGV4vw7gndtFRJiKRCDUp8IhuZLZzMQPq-b9QZE3DlhwkhChXcSY2UgNqlv6d_GBEBqKAk-D8I3Dg"
+          "u7TIA4seURQVAoKtYp7bOgUsBeu0OuDAXBDCmsZKkG4R-YTrdcZoDf5u10RAzFLdtmiMbdFs85gObZGRkVm0Dw"
         ]
       ],
       "audience": "12345678-1234-4234-8234-123456789abc",
-      "now": 1010,
+      "now": 1000,
       "expected": [
-        true
+        false
       ]
+    },
+    {
+      "name": "nonce_replay",
+      "rule": "replay",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        true,
+        false
+      ]
+    },
+    {
+      "name": "approval_replay_new_nonce",
+      "rule": "replay",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        true,
+        false
+      ],
+      "attempts": [
+        {},
+        {
+          "headers": [
+            [
+              "Boxmunge-Key-Id",
+              "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+            ],
+            [
+              "Boxmunge-Project",
+              "12345678-1234-4234-8234-123456789abc"
+            ],
+            [
+              "Boxmunge-Principal",
+              "plugin:dashboard"
+            ],
+            [
+              "Boxmunge-Approval",
+              "01JAAAAAAAAAAAAAAAAAAAAAAA"
+            ],
+            [
+              "Boxmunge-Timestamp",
+              "1000"
+            ],
+            [
+              "Boxmunge-Expires",
+              "1060"
+            ],
+            [
+              "Boxmunge-Nonce",
+              "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"
+            ],
+            [
+              "Boxmunge-Signature",
+              "-9diALzXpcQDU6QJj_H5JumNnUOwqqjJ0yEiEGrdUq9D2IoKVHwgBlpji0J9nIiVLXaKzJjOkLLlFefwwnVMBA"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "approval_replay_new_key",
+      "rule": "replay",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        true,
+        false
+      ],
+      "attempts": [
+        {},
+        {
+          "headers": [
+            [
+              "Boxmunge-Key-Id",
+              "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba"
+            ],
+            [
+              "Boxmunge-Project",
+              "12345678-1234-4234-8234-123456789abc"
+            ],
+            [
+              "Boxmunge-Principal",
+              "plugin:dashboard"
+            ],
+            [
+              "Boxmunge-Approval",
+              "01JAAAAAAAAAAAAAAAAAAAAAAA"
+            ],
+            [
+              "Boxmunge-Timestamp",
+              "1000"
+            ],
+            [
+              "Boxmunge-Expires",
+              "1060"
+            ],
+            [
+              "Boxmunge-Nonce",
+              "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+            ],
+            [
+              "Boxmunge-Signature",
+              "SOt7rZw8qB2ZVVqzzI0G9SnXrQfSaYjswNwxWfQ6NrSsWTBviwG4fr1KQPohZthuBuVC5_GBACzDWJlMiiZyCg"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "replay_store_false",
+      "rule": "replay",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ],
+      "claim": "false"
+    },
+    {
+      "name": "replay_store_error",
+      "rule": "replay",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ],
+      "claim": "error"
+    },
+    {
+      "name": "replay_store_truthy",
+      "rule": "replay",
+      "method": "POST",
+      "path": "/admin/rebuild",
+      "body_base64": "eyJjb3VudCI6MywibGFiZWwiOiJjYWbDqSJ9",
+      "headers": [
+        [
+          "Boxmunge-Key-Id",
+          "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c"
+        ],
+        [
+          "Boxmunge-Project",
+          "12345678-1234-4234-8234-123456789abc"
+        ],
+        [
+          "Boxmunge-Principal",
+          "plugin:dashboard"
+        ],
+        [
+          "Boxmunge-Approval",
+          "01JAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        [
+          "Boxmunge-Timestamp",
+          "1000"
+        ],
+        [
+          "Boxmunge-Expires",
+          "1060"
+        ],
+        [
+          "Boxmunge-Nonce",
+          "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ],
+        [
+          "Boxmunge-Signature",
+          "7s-QhrRosyT8EHvhXnlJmmqEwvVQzSXjJ7mZ8cxBfHOHv724wLD1z9maGI80YWRgshfdQHxtvqO8N50qNm1ECg"
+        ]
+      ],
+      "audience": "12345678-1234-4234-8234-123456789abc",
+      "now": 1000,
+      "expected": [
+        false
+      ],
+      "claim": "truthy"
+    }
+  ],
+  "key_files": [
+    {
+      "name": "valid_multiple_keys",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "valid_single_key",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "missing_version",
+      "document": {
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "missing_project",
+      "document": {
+        "version": 1,
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "missing_keys",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc"
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "unknown_field",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ],
+        "extra": true
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "wrong_version",
+      "document": {
+        "version": 2,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "boolean_version",
+      "document": {
+        "version": true,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "uppercase_project",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789ABC",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "newline_project",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc\n",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "empty_keys",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": []
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "many_keys",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          },
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          },
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          },
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          },
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "duplicate_ids",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "wrong_id",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "bad_public_encoding",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg="
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "unknown_entry_field",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+            "extra": true
+          }
+        ]
+      },
+      "kind": "file",
+      "expected": false
+    },
+    {
+      "name": "symlink",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "symlink",
+      "expected": false
+    },
+    {
+      "name": "hardlink",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "hardlink",
+      "expected": false
+    },
+    {
+      "name": "fifo",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "fifo",
+      "expected": false
+    },
+    {
+      "name": "oversize",
+      "document": {
+        "version": 1,
+        "project": "12345678-1234-4234-8234-123456789abc",
+        "keys": [
+          {
+            "id": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+            "public": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"
+          },
+          {
+            "id": "141ddf2e77d4f690748cf74ecd390d44687d477b31b8931fa37abd02c35dbaba",
+            "public": "cSZR9FC6BbY4mLme9fe6RWMujiUn9_cVzWcexAJMxR4"
+          }
+        ]
+      },
+      "kind": "oversize",
+      "expected": false
     }
   ]
 }

@@ -18,12 +18,23 @@ function decode(value, size) {
   return raw;
 }
 
+function validTarget(target) {
+  if (typeof target !== "string" || target.length > 8192 || /[^\x21-\x7e]/.test(target) || /[#\\]/.test(target)) return false;
+  const mark = target.indexOf("?"), path = mark < 0 ? target : target.slice(0, mark);
+  if (path.length > 256 || !pathPattern.test(path) || path.includes("//") ||
+      path.split("/").some((part) => [".", ".."].includes(part))) return false;
+  if (mark < 0) return true;
+  const query = target.slice(mark + 1);
+  return /^[A-Za-z0-9._~!$&'()*+,;=:@/?%\-]+$/.test(query) && !/%(?![0-9A-Fa-f]{2})/.test(query);
+}
+
 export async function verifyRequest({method, path, body, headers, audience, keys, claimNonce, now = Date.now() / 1000}) {
   // Pass req.rawHeaders: the normalized Node header map can hide duplicates.
   const pairs = Array.isArray(headers) && typeof headers[0] === "string" ?
     Array.from({length: headers.length / 2}, (_, n) => [headers[n * 2], headers[n * 2 + 1]]) : headers;
   const values = new Map();
   for (const [rawName, value] of pairs) {
+    if (typeof rawName !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(rawName) || /[^\x21-\x7e]/.test(rawName)) deny("Invalid header name.");
     const name = rawName.toLowerCase();
     if (!name.startsWith("boxmunge-")) continue;
     const key = name.slice(9);
@@ -33,16 +44,15 @@ export async function verifyRequest({method, path, body, headers, audience, keys
   }
   if (values.size !== names.size) deny("Missing signed request headers.");
   const v = Object.fromEntries(values);
-  if (!["GET", "POST"].includes(method) || /[^\x21-\x7e]/.test(path) || !pathPattern.test(path) || path.length > 256 || path.includes("//") ||
-      path.split("/").some((part) => [".", ".."].includes(part)) || !Buffer.isBuffer(body) || body.length > 16384 ||
+  if (!["GET", "POST"].includes(method) || !validTarget(path) || !Buffer.isBuffer(body) || body.length > 16384 ||
       (method === "GET" && body.length)) deny("Invalid admin method, path or body size.");
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v.project) || v.project !== audience)
     deny("Request belongs to another project.");
-  if (!/^plugin:[a-z0-9][a-z0-9-]{0,62}$/.test(v.principal)) deny("Invalid plugin principal.");
+  if (!/^(plugin|project):[a-z0-9][a-z0-9-]{0,62}$/.test(v.principal) || (method === "POST" && v.principal.startsWith("project:"))) deny("Invalid plugin principal.");
   if ((method === "GET" && v.approval !== "-") || (method === "POST" && !ulid.test(v.approval))) deny("Invalid action approval id.");
   if (!decimal.test(v.timestamp) || !decimal.test(v.expires)) deny("Invalid request time.");
   const timestamp = Number(v.timestamp), expires = Number(v.expires);
-  if (!Number.isSafeInteger(timestamp) || !Number.isSafeInteger(expires) || expires - timestamp !== 60 || timestamp > now + 5 || now > expires)
+  if (!Number.isFinite(now) || !Number.isSafeInteger(timestamp) || !Number.isSafeInteger(expires) || expires - timestamp !== 60 || timestamp > now + 5 || now > expires)
     deny("Request expired or its clock is wrong.");
   decode(v.nonce, 32);
   const key = keys instanceof Map ? keys.get(v["key-id"]) : keys[v["key-id"]];
@@ -52,10 +62,15 @@ export async function verifyRequest({method, path, body, headers, audience, keys
   const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), key]);
   if (!verify(null, message, createPublicKey({key: spki, format: "der", type: "spki"}), decode(v.signature, 64)))
     deny("Request signature is invalid.");
-  if (typeof claimNonce !== "function" || await claimNonce(v["key-id"], v.nonce, expires + 5) !== true)
-    deny("Request was replayed or replay storage is full.");
-  if (method === "POST" && await claimNonce("approval:" + audience, v.approval, timestamp + 86400) !== true)
-    deny("This approval has already been recorded or replay storage is full.");
+  try {
+    if (typeof claimNonce !== "function" || await claimNonce(v["key-id"], v.nonce, expires + 5) !== true)
+      deny("Request was replayed or replay storage is full.");
+    if (method === "POST" && await claimNonce("approval:" + audience, v.approval, timestamp + 86400) !== true)
+      deny("This approval has already been recorded or replay storage is full.");
+  } catch (error) {
+    if (error instanceof VerificationError) throw error;
+    throw new VerificationError("Replay storage did not commit. Inspect the app logs before retrying.", {cause:error});
+  }
   return {project: v.project, principal: v.principal, approval: v.approval === "-" ? null : v.approval, expires};
 }
 
@@ -68,7 +83,7 @@ export function loadProjectKeys(path = process.env.BOXMUNGE_ADMIN_KEYS) {
     if (!st.isFile() || st.size > 16384 || st.nlink !== 1) throw new Error("Public key file is not a small regular file.");
     doc = JSON.parse(readFileSync(fd, "utf8"));
   } finally { closeSync(fd); }
-  if (!doc || Object.keys(doc).sort().join(",") !== "keys,project,version" || doc.version !== 1 || typeof doc.project !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(doc.project) || !Array.isArray(doc.keys) || doc.keys.length !== 1)
+  if (!doc || Object.keys(doc).sort().join(",") !== "keys,project,version" || doc.version !== 1 || typeof doc.project !== "string" || doc.project.length !== 36 || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(doc.project) || !Array.isArray(doc.keys) || doc.keys.length < 1 || doc.keys.length > 8)
     throw new Error("Platform public key file is invalid.");
   const keys = new Map(doc.keys.map((k) => {
     if (!k || Object.keys(k).sort().join(",") !== "id,public") throw new Error("Platform public key entry is invalid.");
@@ -76,6 +91,7 @@ export function loadProjectKeys(path = process.env.BOXMUNGE_ADMIN_KEYS) {
     if (hash(key) !== k.id) throw new Error("Public key id does not match its bytes.");
     return [k.id, key];
   }));
+  if (keys.size !== doc.keys.length) throw new Error("Duplicate public key ids are refused.");
   return {audience: doc.project, keys};
 }
 
@@ -114,7 +130,7 @@ export async function sqliteReplay(path, {capacity = 8192, clock = () => Date.no
     throw new Error("Replay storage needs a durable SQLite file and a positive capacity.");
   const {DatabaseSync} = await import("node:sqlite");
   const database = new DatabaseSync(path);
-  database.exec("PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL");
+  database.exec("PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
   database.exec("CREATE TABLE IF NOT EXISTS nonces (key TEXT, nonce TEXT, expires INTEGER, PRIMARY KEY(key, nonce))");
   const claim = (scope, value, expires) => {
     database.exec("BEGIN IMMEDIATE");

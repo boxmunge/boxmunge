@@ -13,10 +13,12 @@ class SQLiteReplay:
         self.path, self.capacity, self.clock = str(path), capacity, clock
         with sqlite3.connect(self.path, timeout=2) as db:
             db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
             db.execute("CREATE TABLE IF NOT EXISTS nonces (key TEXT, nonce TEXT, expires INTEGER, PRIMARY KEY(key, nonce))")
 
     def __call__(self, key, nonce, expires):
         with sqlite3.connect(self.path, timeout=2) as db:
+            db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM nonces WHERE expires < ?", (self.clock(),))
             if db.execute("SELECT COUNT(*) FROM nonces").fetchone()[0] >= self.capacity:

@@ -18,7 +18,7 @@ def load_project_keys(path=None):
         if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or entry.st_size > 16384:
             raise ValueError("Public key file is not a small regular file.")
         doc = json.loads(stream.read(16385))
-    if not isinstance(doc, dict) or set(doc) != {"version", "project", "keys"} or type(doc["version"]) is not int or doc["version"] != 1 or not isinstance(doc["keys"], list) or len(doc["keys"]) != 1 or not isinstance(doc["project"], str) or str(uuid.UUID(doc["project"])) != doc["project"]:
+    if not isinstance(doc, dict) or set(doc) != {"version", "project", "keys"} or type(doc["version"]) is not int or doc["version"] != 1 or not isinstance(doc["keys"], list) or not 1 <= len(doc["keys"]) <= 8 or not isinstance(doc["project"], str) or str(uuid.UUID(doc["project"])) != doc["project"]:
         raise ValueError("Platform public key file is invalid.")
     keys = {}
     for key in doc["keys"]:
@@ -27,5 +27,7 @@ def load_project_keys(path=None):
         raw = decode(key["public"], 32)
         if hashlib.sha256(raw).hexdigest() != key["id"]:
             raise ValueError("Public key id does not match its bytes.")
+        if key["id"] in keys:
+            raise ValueError("Duplicate public key ids are refused.")
         keys[key["id"]] = raw
     return {"audience": doc["project"], "keys": keys}

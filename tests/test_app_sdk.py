@@ -19,19 +19,32 @@ VECTORS = json.loads(Path("sdk/vectors.json").read_text())
 def test_python_shared_vectors(vector):
     used = set()
     def claim(key, nonce, expires):
+        if vector.get("claim") == "error":
+            raise RuntimeError("synthetic replay storage failure")
+        if vector.get("claim") == "false":
+            return False
+        if vector.get("claim") == "truthy":
+            return "true"
         if (key, nonce) in used:
             return False
         used.add((key, nonce))
         return True
-    keys = {VECTORS["key_id"]: base64.urlsafe_b64decode(VECTORS["public_key"] + "=")}
-    for expected in vector["expected"]:
+    assert VECTORS["version"] == 2
+    keys = {entry["id"]: base64.urlsafe_b64decode(entry["public"] + "=" * (-len(entry["public"]) % 4))
+            for entry in vector.get("keys", VECTORS["keys"])}
+    for index, expected in enumerate(vector["expected"]):
+        request = {**vector, **vector.get("attempts", [{}] * len(vector["expected"]))[index]}
+        def verify():
+            return verify_request(request["method"], request["path"], base64.b64decode(request["body_base64"]),
+                request["headers"], audience=request["audience"], keys=keys, claim_nonce=claim, now=request["now"])
         if expected:
-            verify_request(vector["method"], vector["path"], base64.b64decode(vector["body_base64"]),
-                vector["headers"], audience=vector["audience"], keys=keys, claim_nonce=claim, now=vector["now"])
+            verify()
         else:
             with pytest.raises(VerificationError):
-                verify_request(vector["method"], vector["path"], base64.b64decode(vector["body_base64"]),
-                    vector["headers"], audience=vector["audience"], keys=keys, claim_nonce=claim, now=vector["now"])
+                verify()
+
+    if vector["rule"] != "replay" and not any(vector["expected"]):
+        assert not used, "Invalid fields or signatures must not consume replay entries."
 
 
 def test_signer_canonical_bytes_match_the_shared_contract():
@@ -145,3 +158,44 @@ finally { store.close(); }
         else:
             with pytest.raises(VerificationError, match="approval"):
                 verify()
+
+
+@pytest.mark.parametrize("vector", VECTORS["key_files"], ids=lambda v: v["name"])
+def test_python_shared_key_files(vector, tmp_path):
+    import os
+    from boxmunge_admin import load_project_keys
+    target = tmp_path / "keys.json"
+    body = json.dumps(vector["document"]).encode()
+    kind = vector.get("kind", "file")
+    if kind == "oversize":
+        body += b" " * 16385
+    source = tmp_path / "source.json"
+    source.write_bytes(body)
+    if kind == "symlink":
+        target.symlink_to(source)
+    elif kind == "hardlink":
+        os.link(source, target)
+    elif kind == "fifo":
+        os.mkfifo(target)
+    else:
+        target.write_bytes(body)
+    if vector["expected"]:
+        assert len(load_project_keys(target)["keys"]) == len(vector["document"]["keys"])
+    else:
+        with pytest.raises((ValueError, OSError)):
+            load_project_keys(target)
+
+
+@pytest.mark.parametrize("clock", [float("nan"), float("inf"), float("-inf")])
+def test_python_refuses_invalid_clocks_before_claims(clock):
+    vector = VECTORS["cases"][0]
+    keys = {entry["id"]: base64.urlsafe_b64decode(entry["public"] + "=") for entry in VECTORS["keys"]}
+    def claim(*args):
+        pytest.fail("An invalid clock consumed a replay claim.")
+    with pytest.raises(VerificationError):
+        verify_request(vector["method"], vector["path"], base64.b64decode(vector["body_base64"]),
+                       vector["headers"], audience=vector["audience"], keys=keys, claim_nonce=claim, now=clock)
+
+
+def test_packaged_go_vectors_are_the_official_suite():
+    assert Path("sdk/go/testdata/vectors.json").read_bytes() == Path("sdk/vectors.json").read_bytes()

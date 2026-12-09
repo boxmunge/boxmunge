@@ -7,7 +7,8 @@ Plugins call named endpoints through apid; they cannot reach this socket.
 
 Install `sdk/python` in your Python app, or copy `sdk/node/boxmunge-admin.mjs`
 into a Node app. Python needs `cryptography`. Node uses only built-in modules.
-The shared examples in `vectors.json` use synthetic keys and cover both helpers.
+The [signing spec](../docs/plugins/APP_REQUEST_SIGNING.md) is the normative contract.
+The official `vectors.json` suite uses synthetic keys and covers Python, Node and Go.
 
 Start an existing server with one line:
 
@@ -39,8 +40,8 @@ identity = verify_request(method, path, body_bytes, header_pairs,
 
 ```javascript
 import {loadProjectKeys, verifyRequest} from './boxmunge-admin.mjs';
-const identity = await verifyRequest(req.method, req.url, bodyBuffer, req.rawHeaders,
-  {...loadProjectKeys(), claimNonce: async (keyId, nonce, expires) => {
+const identity = await verifyRequest({method: req.method, path: req.url, body: bodyBuffer,
+  headers: req.rawHeaders, ...loadProjectKeys(), claimNonce: async (keyId, nonce, expires) => {
     // Use a shared durable database with UNIQUE(keyId, nonce).
     // Atomically insert only while unexpired. Return true only if inserted.
     return database.claimNonce(keyId, nonce, expires);
@@ -57,7 +58,8 @@ job/approval ID, key ID, expiry and nonce. Requests expire within 60 seconds.
 Unknown keys, duplicate signature headers, changed bodies, wrong audiences,
 expired requests and reused nonces fail. Do not decode and re-encode the body
 before verification. See `app_envelope.message` for the precise newline format
-and `vectors.json` for its hex bytes.
+and `vectors.json` for its hex bytes. The raw query is signed too; do not decode
+or reorder it before verification.
 
 App actions accept a closed JSON object of at most 16 KiB. Use strings for
 large IDs and decimal fractions; integer arguments must fit JavaScript's exact
@@ -85,3 +87,58 @@ const claimNonce = await sqliteReplay("/data/admin-replay.sqlite");
 
 Pass `claimNonce` to `verifyRequest`. It uses the same bounded SQLite table as the Python
 helper, including approval claims. Call `claimNonce.close()` during orderly shutdown.
+
+
+## Go
+
+The module `github.com/boxmunge/boxmunge/sdk/go` uses only the standard library.
+It supports Linux and macOS Unix listeners and file locking. It adds no Go
+requirement to a boxmunge server installation.
+
+```go
+import admin "github.com/boxmunge/boxmunge/sdk/go"
+
+replay, err := admin.NewFileReplay("/data/admin-replay", 8192)
+if err != nil { log.Fatal(err) }
+handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    keys, err := admin.LoadProjectKeys("") // BOXMUNGE_ADMIN_KEYS; reload on each request
+    if err != nil { http.Error(w, "Admin verification keys are unavailable", 503); return }
+    identity, err := admin.VerifyHTTP(r, keys, replay, time.Now())
+    if err != nil { http.Error(w, "Admin request refused", 403); return }
+    _ = identity // apply your business rules, then read data or run the action
+    w.Header().Set("Content-Type", "application/json")
+    io.WriteString(w, `{"ok":true}`)
+})
+log.Fatal(admin.ListenAdmin(handler)) // reads BOXMUNGE_ADMIN_SOCKET; mode 0600
+```
+
+Add the standard `io`, `log`, `net/http` and `time` imports to this example.
+`VerifyHTTP` preserves the body for your handler. For a framework with its own
+request adapter, use `admin.Verify` with the exact raw target, body and header
+pairs. `OpenAdminListener` also returns a listener for an app that manages its
+own HTTP server and shutdown.
+
+Every app worker must share the same private replay directory. A stable lock
+serializes updates across processes. Claim data is replaced atomically, with
+file and directory fsync before success. A corrupt, linked, full or unreadable
+store refuses requests. `ReplayStore` is an interface; an app can supply its
+own durable unique-insert implementation, including pure-Go SQLite.
+
+## Run conformance checks
+
+Suite version 2 has `keys`, `rules`, request `cases` and `key_files`. Each request
+case has an `expected` array. Apply any matching `attempts` override and keep
+replay state across those attempts. Reset state for the next case. The `claim`
+mode exercises storage refusal, failure and a truthy non-boolean result; Go's
+boolean interface cannot return the last kind and treats it as refusal.
+
+```sh
+python -m pytest tests/test_app_sdk.py -q
+node sdk/node/test-vectors.mjs
+go -C sdk/go test ./...
+```
+
+`python sdk/generate_vectors.py` reproduces the fixture with synthetic test-only
+keys. It also writes the identical `go/testdata/vectors.json` copy needed when
+the Go module is downloaded on its own. CI checks that both copies match.
+Do not edit the JSON by hand or use these keys for a deployed app.
