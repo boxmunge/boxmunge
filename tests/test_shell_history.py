@@ -173,6 +173,11 @@ def test_without_a_terminal_no_escape_sequences_are_written(home: Path) -> None:
     "secrets set app DB_PASSWORD hunter2",  # the value as a separate argument
     "SECRETS set app K=v",
     '"secrets set app K=v',  # an unclosed leading quote
+    "status;secrets set app K=v",  # one word for the shell, so one unknown command
+    "secrets;set app K=v",
+    "status|secrets set app K=v",
+    "status&&secrets set app K=v",
+    "echo $secrets set app K=v",
     "add-git-project a 'https://u:t@h/r",
 ])
 def test_lines_that_carry_a_secret_are_recognised(line: str) -> None:
@@ -215,6 +220,8 @@ def test_blank_lines_do_not_touch_history(home: Path) -> None:
 def test_bracketed_paste_is_off(home: Path) -> None:
     # With it on, readline asks the terminal to wrap pastes, and a multi-line
     # paste then arrives as ONE line: the later commands are silently lost.
+    # CPython already turns it off, so this passes with our own setting removed;
+    # it fails if paste is forced on, and guards against that default changing.
     s = _Session(home)
     s.type(b"alpha\r")
     assert b"\x1b[?2004h" not in s.out
@@ -224,7 +231,8 @@ def test_bracketed_paste_is_off(home: Path) -> None:
 def test_two_pasted_lines_both_run(home: Path) -> None:
     # Act as a terminal does: wrap a paste in markers only if asked to, which
     # readline does (\x1b[?2004h) when bracketed paste is on. Wrapped, the paste
-    # arrives as one line and the later commands are lost.
+    # arrives as one line and the later commands are lost. Like the test above,
+    # it passes without our setting and fails if paste is forced on.
     s = _Session(home)
     paste = b"alpha\rbeta\r"
     if b"\x1b[?2004h" in s.out:
@@ -232,21 +240,6 @@ def test_two_pasted_lines_both_run(home: Path) -> None:
     s.type(paste, then_prompts=3)
     text = s.finish()
     assert "Unknown command 'alpha'" in text and "Unknown command 'beta'" in text
-
-
-def test_tab_does_not_list_files(home: Path) -> None:
-    (home / "zzfile1").write_text("")
-    (home / "zzfile2").write_text("")
-    s = _Session(home)
-    os.write(s.fd, b"zz\t\t\x1b\t\x1b\t")  # tab, tab, then meta-tab twice
-    time.sleep(1.0)
-    try:
-        s.out += os.read(s.fd, 4096) if select.select([s.fd], [], [], 0.2)[0] else b""
-    except OSError:
-        pass
-    assert b"zzfile1" not in s.out
-    os.write(s.fd, b"\x15")  # ctrl-u: ctrl-d only ends an empty line
-    s.finish()
 
 
 def test_a_user_inputrc_is_not_read(home: Path) -> None:

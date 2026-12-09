@@ -48,7 +48,9 @@ def carries_a_secret(line: str) -> bool:
         words = shlex.split(line)
     except ValueError:
         words = [w for w in re.split(r"""[\s'"]+""", line) if w]
-    folded = {w.casefold() for w in words}
+    # The shell takes `a;b` as one unknown word, but what was typed is still a
+    # secrets command: split on the characters a shell would treat as joiners.
+    folded = {p.casefold() for w in words for p in re.split(r"[;|&$]+", w) if p}
     if "secrets" in folded and ("set" in folded or "=" in line):
         return True
     return any(without_credentials(w) != w for w in words)
