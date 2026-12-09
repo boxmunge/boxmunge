@@ -440,7 +440,7 @@ def interactive_loop() -> None:
             print()
             break
         if history:
-            history.save()
+            history.record(line)
         try:
             command, args = parse_shell_command(line)
         except ValueError as e:

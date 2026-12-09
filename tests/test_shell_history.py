@@ -10,6 +10,7 @@ effect of running a typed line, so counting it counts executions.
 import os
 import pty
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -25,6 +26,9 @@ _CHILD = (
     "s._shell_banner = lambda: 'banner'\n"
     "s.interactive_loop()\n"
 )
+# Commands "run" without needing a server: only what was typed matters.
+_CHILD_STUB = _CHILD.replace(
+    "s.interactive_loop()", "s.run_command = lambda c, a: 0\ns.interactive_loop()")
 
 
 def _env(home: Path) -> dict[str, str]:
@@ -35,10 +39,11 @@ def _env(home: Path) -> dict[str, str]:
 class _Session:
     """The prompt on a pseudo-terminal."""
 
-    def __init__(self, home: Path) -> None:
+    def __init__(self, home: Path, child: str = _CHILD) -> None:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:  # child
-            os.execve(sys.executable, [sys.executable, "-c", _CHILD], _env(home))
+            os.chdir(home)
+            os.execve(sys.executable, [sys.executable, "-c", child], _env(home))
         self.out = b""
         self.wait_for_prompts(1)
 
@@ -73,10 +78,11 @@ class _Session:
                     self.out += chunk
             except OSError:
                 break
-        try:
+        done, _ = os.waitpid(self.pid, os.WNOHANG)
+        if not done:  # ctrl-d does not end a prompt that still holds text
+            os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
-        except ChildProcessError:
-            pass
+            raise AssertionError(f"the prompt did not exit; output: {self.out!r}")
         return self.out.decode(errors="replace")
 
 
@@ -150,3 +156,99 @@ def test_without_a_terminal_no_escape_sequences_are_written(home: Path) -> None:
     assert "\x1b" not in result.stdout + result.stderr
     assert result.stdout.strip().endswith("False")
     assert not [p for p in home.iterdir() if "history" in p.name]
+
+
+@pytest.mark.parametrize("line", [
+    "secrets set myapp KEY=hunter2",
+    "secrets  set myapp 'KEY=two words'",
+    "--json secrets set myapp KEY=v",
+    "add-git-project app https://user:tok3n@example.com/o/r.git",
+    "add-git-project app https://tok3n@example.com/o/r.git",
+    'secrets set myapp "KEY=unterminated',
+])
+def test_lines_that_carry_a_secret_are_recognised(line: str) -> None:
+    from boxmunge.shell_history import carries_a_secret
+    assert carries_a_secret(line)
+
+
+@pytest.mark.parametrize("line", [
+    "secrets set myapp KEY", "secrets list myapp", "status",
+    "add-git-project app git@example.com:o/r.git",
+    "add-git-project app https://example.com/o/r.git",
+])
+def test_ordinary_lines_are_kept(line: str) -> None:
+    from boxmunge.shell_history import carries_a_secret
+    assert not carries_a_secret(line)
+
+
+@pytest.mark.parametrize("secret_line,secret", [
+    ("secrets set myapp KEY=hunter2", "hunter2"),
+    ("add-git-project app https://user:tok3n@example.com/r.git", "tok3n"),
+])
+def test_a_secret_is_never_recalled_or_saved(home: Path, secret_line: str, secret: str) -> None:
+    s = _Session(home, _CHILD_STUB)
+    s.type(b"alpha\r")
+    s.type(secret_line.encode() + b"\r")
+    s.type(UP + b"\r")  # recalls alpha: the secret line was dropped from history
+    text = s.finish()
+    assert text.count("boxmunge> alpha") == 2
+    assert secret not in (home / ".boxmunge_history").read_text()
+
+
+def test_blank_lines_do_not_touch_history(home: Path) -> None:
+    s = _Session(home)
+    s.type(b"alpha\r")
+    s.type(b"\r")
+    s.type(UP + b"\r")
+    assert s.finish().count("Unknown command 'alpha'") == 2
+
+
+def test_bracketed_paste_is_off(home: Path) -> None:
+    # With it on, readline asks the terminal to wrap pastes, and a multi-line
+    # paste then arrives as ONE line: the later commands are silently lost.
+    s = _Session(home)
+    s.type(b"alpha\r")
+    assert b"\x1b[?2004h" not in s.out
+    s.finish()
+
+
+def test_two_pasted_lines_both_run(home: Path) -> None:
+    s = _Session(home)
+    s.type(b"alpha\rbeta\r", then_prompts=3)
+    text = s.finish()
+    assert "Unknown command 'alpha'" in text and "Unknown command 'beta'" in text
+
+
+def test_tab_does_not_list_files(home: Path) -> None:
+    (home / "zzfile1").write_text("")
+    (home / "zzfile2").write_text("")
+    s = _Session(home)
+    os.write(s.fd, b"zz\t\t\x1b\t")
+    time.sleep(1.0)
+    s.wait_for_prompts(1)
+    try:
+        s.out += os.read(s.fd, 4096) if select.select([s.fd], [], [], 0.2)[0] else b""
+    except OSError:
+        pass
+    assert b"zzfile1" not in s.out
+    os.write(s.fd, b"\x15")  # ctrl-u: ctrl-d only ends an empty line
+    s.finish()
+
+
+def test_a_user_inputrc_is_not_read(home: Path) -> None:
+    # Hook code runs as the deploy account and can write ~/.inputrc.
+    (home / ".inputrc").write_text('"\\C-t": "injected-by-inputrc"\n')
+    s = _Session(home)
+    s.type(b"\x14\r")
+    assert "injected-by-inputrc" not in s.finish()
+
+
+def test_a_history_symlink_is_not_followed(home: Path, tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.write_text("do-not-touch\n")
+    (home / ".boxmunge_history").symlink_to(target)
+    s = _Session(home)
+    s.type(b"alpha\r")
+    text = s.finish()
+    assert target.read_text() == "do-not-touch\n"
+    assert text.count("history will not be saved") == 1
