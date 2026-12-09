@@ -42,6 +42,38 @@ key has the operator's authority, short of the supervisor-only actions.
 **Grant.** The highest tier your plugin may use, set when the operator installs it: `observe` or
 `operate`. The catalog lists only what your grant allows.
 
+## Plugins display; projects do work
+
+Plugins have no outbound network access. Keep probes, scheduled collectors,
+analysis and long history in an ordinary project. That project owns its network
+connections, credentials and stored results. It publishes selected results as
+named admin data endpoints and exposes any controls as declared actions. The
+plugin reads those endpoints through apid and displays them.
+
+For example, an `uptime` project runs a worker that checks sites once a minute
+and stores recent results in its own database. Its private admin listener serves
+`GET /admin/checks` as JSON. The project declares:
+
+```yaml
+admin:
+  service: probe
+  data:
+    checks:
+      path: /admin/checks
+      max_bytes: 65536
+```
+
+The listener verifies signed requests with the app SDK. Give the dashboard an
+observe grant covering `uptime`. It discovers `checks` through `app.catalog` and
+reads it with `app.data`; it needs no network permission or copy of the probe's
+credentials. See the [worked panel example](plugins/BUILD_A_DASHBOARD.md#an-uptime-panel).
+
+An ordinary project may probe its own or a sibling's public HTTPS hostname
+through Caddy and TLS, just as an outside client does. Keep normal certificate
+verification enabled and point public DNS at the box. Put checks that must run
+from a different location in an external monitoring service; an on-box probe
+cannot prove that the box is reachable from the wider Internet.
+
 ## Transport
 
 HTTP/1.1 with JSON bodies over a unix socket. On a box the socket is

@@ -90,6 +90,41 @@ ignore unfamiliar result fields. Build elements with `textContent`, never
 5. Render the result as text. Test no admin block, absent listener, invalid JSON,
    wrong schema, timeout, over-large response and another project's name.
 
+## An uptime panel
+
+Put the prober in an ordinary `uptime` project. Its worker schedules checks,
+uses outbound HTTPS and stores history in its own database. Its private admin
+listener verifies signed requests and returns a bounded result such as:
+
+```json
+{"checks":[{"site":"https://shop.example.com","healthy":true,"checked_at":"2026-12-09T10:00:00Z"}]}
+```
+
+Declare `admin.data.checks` at `/admin/checks`, as shown in the
+[API example](../PLUGIN_API.md#plugins-display-projects-do-work), and grant the
+dashboard observe access to `uptime`. The starter discovers the endpoint and
+adds a data panel automatically. A custom panel can use the same local route:
+
+```javascript
+const response = await fetch("/api/app-data?" + new URLSearchParams({
+  project: "uptime", name: "checks"
+}), {cache: "no-store"});
+const reply = await response.json();
+if (!response.ok || !reply.ok) throw new Error(reply.error?.message || "Checks are unavailable.");
+document.querySelector("#uptime").textContent = JSON.stringify(JSON.parse(reply.data.json), null, 2);
+```
+
+Use a `<pre id="uptime"></pre>` for this small example. Keep loading and error
+messages visible. The plugin only displays results: it gets no outbound network,
+probe credentials or access to another project's database. Use a declared app
+action if the operator needs to request an extra check.
+
+Probing this box's own or a sibling's public HTTPS hostname from an ordinary
+project is supported. The request goes through Caddy and TLS. Use the public
+hostname and normal certificate verification; do not bypass TLS checks. Such a
+probe checks local service behavior. Use an outside probe too when you need to
+measure Internet reachability.
+
 ## Add an app action
 
 1. Declare `admin.actions.NAME` with a POST path, a short description and a
