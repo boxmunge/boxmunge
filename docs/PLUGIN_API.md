@@ -1,8 +1,8 @@
 # boxmunge plugin API
 
 This is the contract between boxmunge and its plugins: a web UI, an assistant, or any service that
-runs on a box and reads or drives the platform. It covers what this release serves and, marked as
-**planned**, the parts that arrive in later releases, so you can design for them now.
+runs on a box and reads or drives the platform. Installed plugins use root-owned
+grants and private sockets. A separate local fixture mode supports laptop development.
 
 API version: **1.0**.
 
@@ -29,7 +29,7 @@ parameter schema, a result schema and a tier. Names are `<noun>.<verb>`.
 | Tier | Meaning |
 |---|---|
 | `observe` | Reads state; changes nothing |
-| `operate` | Runs or changes a project within its declared configuration (planned for plugins) |
+| `operate` | Runs or changes a project within its declared configuration (subject to risk, session and pinned-plan checks) |
 | `govern` | Changes policy or secrets. Never available to plugins |
 | `platform` | Changes the platform itself. Never available to plugins |
 
@@ -173,7 +173,7 @@ Parameter and result schemas use a small JSON Schema subset: `type`, `properties
 | `invalid_params` | 422 | Parameters or the request body fail validation; `details.violations` lists each |
 | `not_found` | 404 | Unknown action, endpoint, project, job, or snapshot |
 | `forbidden` | 403 | Your grant does not allow this action, or this server does not serve its tier |
-| `approval_required` | 401 | An operate call arrived without an approval (planned flow) |
+| `approval_required` | 401 | A high-risk operate call arrived without an approval |
 | `approval_invalid` | 401 | The approval sent cannot be used: unknown, expired, already used, or bound to another call |
 | `busy` | 409 | The project lock is held by another operation; retry shortly |
 | `conflict` | 409 | The project's state forbids it: not yet deployed, quarantined, paused, staged |
@@ -245,13 +245,13 @@ Events have `seq` (from 1), `ts` and `type`:
   `message`;
 - `state`: the job entered `state`.
 
-In this release no job can be started through the API, so jobs come from the fixture in dev mode.
+Installed operate calls publish jobs after authorization. Explicit fixture controls simulate app jobs for the local demo.
 
-## Operate actions and approvals (planned)
+## Operate actions and approvals
 
 Operate actions (stage, promote, unstage, deploy, rollback, pause, resume, backup, restore,
-certs retry, and the supply-chain pin, unpin and approve) will
-be served to plugins granted `operate`. Each runs as a job holding the project lock and does what
+certs retry, and the supply-chain pin, unpin and approve) are defined for callers granted `operate`. Plugin calls also need a complete pinned
+execution plan; availability is listed below. Each runs as a job holding the project lock and does what
 its CLI command does, without a dry run. These are defined:
 
 | Action | Parameters | Returns | CLI |
@@ -333,22 +333,25 @@ decisions from agents, the deploy shell and the API. Code already running as the
 has the deploy user's authority over the deploy-owned decision and ledger files, so it is outside
 this control.
 
-Each call will need the operator's fresh approval:
+High-risk calls need the operator's fresh approval:
 
-1. `POST /v1/approvals` with `{"action": "project.rollback", "params": {"project": "shop"}}`.
+1. `POST /v1/approvals` with `{"action": "project.pause", "params": {"project": "shop"}}`.
    The server resolves the call into a plan (the exact release and snapshot) and returns
    `{"approval_id", "approve_url"}`.
 2. Send the operator's browser to `approve_url`. The platform's own page shows the plan, and the
    operator confirms with a passkey. Your plugin never sees the credential.
-3. `POST /v1/actions/project.rollback` with `{"params": {...}, "approval": {"approval_id": "..."}}`.
+3. `POST /v1/actions/project.pause` with `{"params": {...}, "approval": {"approval_id": "..."}}`.
    You get a job back. Retrying the same call with the same approval returns the same job.
 
 An approval is good for one call, for two minutes, and only for exactly the parameters and plan the
 operator saw. If the project changes before the job runs, the job fails with `stale_approval`. A
 deploy that would change the project's policy is `governed_change`.
 
-Until then, an operate call from a plugin is refused, and the catalog does not list operate
-actions.
+Plugin execution is currently enabled for pause, backup, unstage, signed restore
+and app actions. Deploy, stage, promote, rollback, resume, certificate and supply-chain
+changes still refuse plugins until their complete release/image execution plans are
+wired to the existing CLI core. Use their SSH commands. Risk tiers do not bypass
+this refusal. Registry schemas remain available to other authorized frontends.
 
 ## Dev mode: build without a server
 
@@ -369,7 +372,7 @@ The fixture is a realistic box: `shop` running with a deploy history and finding
 report and finished jobs with events. Timestamps are relative to when you made it; make a new one
 for fresh data.
 
-Dev mode serves only directories made by `--make-fixture`, only observe actions, and only as
+Ordinary dev mode serves only directories made by `--make-fixture`, only observe actions, and only as
 `plugin:<name>` with an observe grant. It writes the audit log into the fixture
 (`logs/audit.jsonl`), where refused calls show up.
 
@@ -409,25 +412,35 @@ project lock. An old agent job without evidence must be submitted again. Operato
 existing behavior. Retention removes evidence with its job and eventually removes orphan evidence.
 
 A 0.12 worker reads the unchanged job format and refuses plugin principals even when a sidecar is
-present. Downgrade therefore cannot turn a plugin job into an operator job. Production plugin
-approvals remain unavailable in this build; complete pinned execution plumbing is still required
+present. Downgrade therefore cannot turn a plugin job into an operator job. Complete pinned execution plumbing is still required
 for release/image-selecting actions before they can be offered to plugins.
 
-### Passkey components (internal; production flow still planned)
+### Passkeys and plugin lifecycle
 
-The server includes a bounded COSE/SPKI verifier for ES256, Ed25519 and RS256, a locked atomic
-passkey store and purpose-bound enrollment/login/approval challenge components. The gate never
-gets credential write access. Challenges are single-use, and a verified credential counter is
-synced before an approval becomes approved. An app or plugin must not use these internal Python
-components as a substitute for the planned production gate, socket-derived principal and live
-grant checks. This build does not expose enrollment or approval HTTP routes or `ui` commands.
+`ui setup --auth-host HOST` provisions root-owned host keys. `ui enroll` creates a
+short-lived enrollment link over SSH. `ui passkeys list` and `ui passkeys remove`
+are the operator's recovery tools. The gate exposes narrow enrollment, login and
+approval pages. It never gets passkey-store write access or a signing key.
+Challenges are single-use. The verified credential counter and nightly digest
+are durable before an approval becomes usable. Only high-risk approvals enter
+that normal nightly digest; there is no per-action push or phone approval step.
+
+`plugin install` verifies a signed OCI image against the explicitly chosen
+publisher. Its closed manifest asks for observe/operate and a project list or
+all projects. All-project access requires explicit confirmation. Assistant
+plugins can request observe only. Root-owned registration determines the live
+grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
+and `plugin heal` are SSH-only. The gate and plugins use private ingress
+networks, mapped numeric UIDs, systemd sockets and read-only root filesystems.
+The installer records socket units in upgrade slots and restores their wiring
+after a swap. Removed plugins lose their grant, route, container and socket.
+
 ## Reference dashboards
 
-The repository includes a [dashboard starter and minimal badge](../plugins/README.md), with a
-[guide for coding agents](plugins/BUILD_A_DASHBOARD.md). Both run as local, read-only previews
-against the fixture daemon. The starter has three palettes with light/dark modes, project health,
-release/CVE notes and live SSE snapshots/job progress. Production installation, app data/actions
-and passkey approvals remain planned; the previews do not enable them.
+The [starter and badge](../plugins/README.md) run locally or as reviewed plugin
+images behind the gate. The starter has app panels, risk-based actions, a
+confirmation modal, an approval popup and live SSE snapshots/job progress.
+The [coding-agent guide](plugins/BUILD_A_DASHBOARD.md) walks through both sides.
 
 ### Live event streams
 

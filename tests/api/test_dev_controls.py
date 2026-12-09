@@ -35,7 +35,7 @@ def test_dev_apps_approval_job_and_events(tmp_path):
             assert app.handle("POST", "/v1/actions/app.action", json.dumps(body).encode())[0] == 401
             request = call("POST", "/v1/approvals", {"action": "app.action", "params": params})
             approval = {"approval_id": request["approval_id"]}
-            plan = call("GET", "/v1/dev/approval", approval)
+            plan = call("GET", "/v1/dev/approval/" + request["approval_id"])
             assert 'reset' in plan["plan"] and 'shop' in plan["plan"]
             call("POST", "/v1/dev/approval", approval)
             body["approval"] = approval

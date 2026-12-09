@@ -68,7 +68,7 @@ class DockerPluginBackend:
             except KeyError:
                 continue
             raise ValueError("The allocated plugin host UID/GID belongs to an existing account. Inspect plugin list and host identities over SSH.")
-        model = generate(name, entry["release"]["image"], entry["uid"], host_uid)
+        model = generate(name, entry["release"]["image"], entry["uid"], host_uid, host=entry["host"])
         write(runtime / "compose.yml", yaml.safe_dump(model))
         project = paths.project_dir(name)
         mkdir_p_deploy(project)

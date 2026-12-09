@@ -1,0 +1,129 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+"use strict";
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let pending = null;
+  let chosen = null;
+  let busy = false;
+  const config = fetch("/api/ui", {cache: "no-store"}).then(async (r) => {
+    const body = await r.json();
+    if (!body.ok) throw new Error(body.error?.message || "Controls are unavailable.");
+    const ui = body.data;
+    if (!ui.fixture && !/^https:\/\/[a-z0-9.-]+$/.test(ui.auth_origin)) throw new Error("The API returned an invalid gate origin. Ask the operator to check ui setup.");
+    $("environment").textContent = ui.fixture ? "FIXTURE ONLY · synthetic apps, login and approvals. No real passkey is used." : "Signed in through the platform gate. App controls use your current session or a fresh passkey.";
+    return ui;
+  });
+  config.catch(() => { $("environment").textContent = "Observe preview. Start apid with --dev-controls and the preview with --controls for the synthetic app demo."; });
+
+  function node(tag, text) {
+    const value = document.createElement(tag);
+    if (text !== undefined) value.textContent = text;
+    return value;
+  }
+  async function request(path, body) {
+    const response = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), cache: "no-store"});
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error?.message || "Action failed. Inspect the job and app state before trying again.");
+    return result.data;
+  }
+  function message(text) { $("action-status").textContent = text; }
+  async function execute(call, approvalId) {
+    const path = call.action === "app.action" ? "/api/app-action" : "/api/platform-action";
+    const params = call.action === "app.action" ? {...call.params} : {project: call.params.project, action: call.action};
+    const job = await request(path, {...params, ...(approvalId ? {approval_id: approvalId} : {})});
+    message(`Job ${job.id} · ${job.state}. Follow its event log below.`);
+    window.dispatchEvent(new CustomEvent("boxmunge-job", {detail: job.id}));
+  }
+  function clearPending() {
+    if (pending) { clearTimeout(pending.timeout); clearInterval(pending.watch); }
+    pending = null;
+  }
+  window.addEventListener("message", async (event) => {
+    if (!pending || event.origin !== pending.origin || event.source !== pending.popup ||
+        event.data?.type !== "boxmunge-approved" || event.data.approval_id !== pending.id) return;
+    const call = pending.call, id = pending.id;
+    pending.popup.close();
+    clearPending();
+    try { await execute(call, id); } catch (error) { message(error.message); }
+  });
+  async function start(call) {
+    if (pending || chosen || busy) { message("Finish or close the open approval window before starting another action."); return; }
+    busy = true;
+    try {
+      await config;
+      if (call.risk !== "low") {
+        chosen = call;
+        $("confirm-plan").textContent = `${call.description}\nProject: ${call.params.project}\nAction: ${call.action}\nArguments: ${JSON.stringify(call.params)}\n\nThe next screen is owned by the platform. Check its pinned plan before using your passkey.`;
+        $("confirm-action").showModal();
+      } else await execute(call);
+    } catch (error) { message(error.message); }
+    finally { busy = false; }
+  }
+  $("confirm-cancel").addEventListener("click", () => { chosen = null; $("confirm-action").close(); });
+  $("confirm-action").addEventListener("cancel", () => { chosen = null; });
+  $("confirm-continue").addEventListener("click", async () => {
+    if (!chosen || pending) return;
+    const call = chosen; chosen = null;
+    const popup = window.open("about:blank", "_blank", "popup,width=560,height=700");
+    $("confirm-action").close();
+    if (!popup) { message("The approval window was blocked. Allow popups for this dashboard, then click the action again."); return; }
+    try {
+      const ui = await config;
+      const approval = await request("/api/approval", {action: call.action, params: call.params});
+      if (!/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(approval.approval_id)) throw new Error("Invalid approval id from the API.");
+      const url = new URL(approval.approve_url, location.origin);
+      const origin = ui.fixture ? location.origin : ui.auth_origin;
+      const expectedPath = (ui.fixture ? "/fixture-approve/" : "/approve/") + approval.approval_id;
+      if (url.origin !== origin || url.pathname !== expectedPath || url.search || url.hash || url.username || url.password) throw new Error("Approval URL did not match the platform gate. Nothing was sent.");
+      pending = {call, popup, id: approval.approval_id, origin};
+      pending.timeout = setTimeout(() => { popup.close(); clearPending(); message("Approval expired. Inspect project state, then request a new action."); }, 120000);
+      pending.watch = setInterval(() => { if (popup.closed) { clearPending(); message("Approval window closed. No new call was sent. Inspect recent jobs if you had already approved."); } }, 500);
+      popup.location.replace(url.href);
+      message(ui.fixture ? "Confirm the synthetic approval in the fixture window." : "Check the platform plan in the approval window and use your passkey.");
+    } catch (error) { popup.close(); clearPending(); message(error.message); }
+  });
+
+  window.appPanels = async (project, parent, isCurrent) => {
+    const block = node("section");
+    block.append(node("h3", "App data and actions"), node("p", "Reading the project's declared admin endpoints…"));
+    parent.append(block);
+    try {
+      await config;
+      const response = await fetch(`/api/app-catalog?project=${encodeURIComponent(project)}`, {cache: "no-store"});
+      const result = await response.json();
+      if (!result.ok) throw new Error(result.error?.message || "App admin endpoints are unavailable.");
+      if (!isCurrent()) return;
+      block.replaceChildren(node("h3", "App data and actions"));
+      for (const item of result.data.data) {
+        const panel = node("div"); panel.append(node("h4", item.name));
+        const output = node("pre", "Loading…"); panel.append(output); block.append(panel);
+        fetch(`/api/app-data?${new URLSearchParams({project, name: item.name})}`, {cache: "no-store"}).then((r) => r.json()).then((body) => {
+          if (!body.ok) throw new Error(body.error?.message || "App data is unavailable.");
+          output.textContent = JSON.stringify(JSON.parse(body.data.json), null, 2);
+        }).catch((error) => { output.textContent = error.message; });
+      }
+      for (const action of result.data.actions) {
+        const form = node("div");
+        const label = node("label", `${action.description} · ${action.risk === "low" ? "login session" : "fresh passkey"}`);
+        const input = node("textarea"); input.rows = 3; input.setAttribute("aria-label", `JSON arguments for ${action.name}`);
+        const schema = JSON.parse(action.params_schema), example = {};
+        for (const key of schema.required || []) {
+          const field = schema.properties[key];
+          example[key] = field.enum?.[0] ?? field.const ?? (field.type === "integer" ? field.minimum ?? 1 : field.type === "boolean" ? false : field.type === "object" ? {} : field.type === "array" ? [] : "");
+        }
+        input.value = JSON.stringify(example, null, 2); label.append(input);
+        const button = node("button", action.description); button.type = "button";
+        button.addEventListener("click", () => {
+          try {
+            const args = JSON.parse(input.value);
+            if (!args || Array.isArray(args) || typeof args !== "object") throw new Error("Arguments must be a JSON object.");
+            start({action: "app.action", params: {project, name: action.name, arguments: JSON.stringify(args)}, risk: action.risk, description: action.description});
+          } catch (error) { message(error.message); }
+        });
+        form.append(label, button); block.append(form);
+      }
+      if (!result.data.data.length && !result.data.actions.length) block.append(node("p", "This project declares no app data or actions."));
+    } catch (error) { if (isCurrent()) block.replaceChildren(node("h3", "App data and actions"), node("p", error.message)); }
+  };
+  window.addEventListener("pagehide", () => { if (pending) pending.popup.close(); clearPending(); });
+})();

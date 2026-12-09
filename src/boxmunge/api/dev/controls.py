@@ -74,8 +74,8 @@ class ControlsApp(ApiApp):
     def _route(self, method, path, body):
         if method == "GET" and path == "/v1/ui":
             return 200, ok_body({"mode": self._mode, "auth_origin": None, "fixture": True})
-        if path == "/v1/dev/approval" and method in ("GET", "POST"):
-            doc = parse(body.decode()) if body else {}
+        if (method == "POST" and path == "/v1/dev/approval") or (method == "GET" and path.startswith("/v1/dev/approval/")):
+            doc = {"approval_id": path.removeprefix("/v1/dev/approval/")} if method == "GET" else parse(body.decode()) if body else {}
             if not isinstance(doc, dict) or set(doc) != {"approval_id"}:
                 raise ActionError(ErrorCode.INVALID_PARAMS, "Fixture approval needs one approval_id.")
             with self.approval_lock:

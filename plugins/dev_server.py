@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Local-only, read-only fixture adapter for the two reference plugins.
+"""Fixed browser routes shared by installed plugins and the local preview.
 
 Run from the repository root. This is a development tool, not a production
 web server or a replacement for the passkey gate. Only explicit observe
@@ -18,11 +18,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from boxmunge.api.dev.fixture import FixtureError, require_fixture
+if __package__:
+    from plugins.routes import POST_ROUTES, post_route, query, parse
+else:
+    from routes import POST_ROUTES, post_route, query, parse
 
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/controls.js": ("controls.js", "text/javascript; charset=utf-8"),
+    "/fixture-approve.js": ("fixture-approve.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 ROUTES = {
@@ -59,10 +64,13 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock = sock
 
 
-def request_api(path: Path, method: str, target: str, params: dict | None = None) -> dict:
+def request_api(path: Path, method: str, target: str, params: dict | None = None, *, document=None, proof=None) -> dict:
     connection = UnixConnection(path)
     try:
-        body = json.dumps({"params": params}) if params is not None else None
+        value = document if document is not None else {"params": params} if params is not None else None
+        if proof and value is not None and target.startswith("/v1/actions/"):
+            value = {**value, "session_proof": proof}
+        body = json.dumps(value) if value is not None else None
         connection.request(method, target, body=body,
                            headers={"Content-Type": "application/json"})
         response = connection.getresponse()
@@ -102,8 +110,9 @@ def route_api(target: str) -> tuple[str, dict]:
 
 
 class DevServer(ThreadingHTTPServer):
-    def __init__(self, port: int, assets: Path, api_socket: Path) -> None:
+    def __init__(self, port: int, assets: Path, api_socket: Path, *, controls=False) -> None:
         self.assets, self.api_socket = assets, api_socket
+        self.fixture_controls, self.production = controls, False
         self.slots = threading.BoundedSemaphore(12)
         self.streams: set[UnixConnection] = set()
         self.stream_lock = threading.Lock()
@@ -184,7 +193,32 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path in ("/api/live", "/api/job-stream"):
                 self._stream(parsed)
                 return
+            fixture = getattr(self.server, "fixture_controls", False)
+            if fixture and parsed.path.startswith("/fixture-approve/"):
+                query("/?approval_id=" + parsed.path.removeprefix("/fixture-approve/"), ("approval_id",))
+                self._send(200, (self.server.assets / "fixture-approve.html").read_bytes(), "text/html; charset=utf-8")
+                return
+            if parsed.path == "/api/ui":
+                if not fixture and not getattr(self.server, "production", False):
+                    raise ValueError("This preview is observe-only. Enable --dev-controls on apid and --controls on the preview to try synthetic app actions.")
+                document = request_api(self.server.api_socket, "GET", "/v1/ui")
+                self._json(200, document)
+                return
+            if parsed.path in {"/api/app-catalog", "/api/app-data", "/api/fixture-plan"}:
+                fields = ("project",) if parsed.path == "/api/app-catalog" else ("project", "name") if parsed.path == "/api/app-data" else ("approval_id",)
+                params = query(self.path, fields)
+                if parsed.path == "/api/fixture-plan":
+                    if not fixture:
+                        raise ValueError("Fixture approvals are disabled.")
+                    document = request_api(self.server.api_socket, "GET", "/v1/dev/approval/" + params["approval_id"])
+                else:
+                    suffix = "/catalog" if len(fields) == 1 else "/data/" + params["name"]
+                    document = request_api(self.server.api_socket, "GET", "/v1/apps/" + params["project"] + suffix)
+                self._json(200 if document["ok"] else 502, document)
+                return
             if self.path in ASSETS:
+                if self.path.startswith("/fixture-") and not fixture:
+                    raise ValueError("Fixture pages are disabled in installed plugins.")
                 filename, content_type = ASSETS[self.path]
                 self._send(200, (self.server.assets / filename).read_bytes(), content_type)
                 return
@@ -263,8 +297,34 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def do_POST(self) -> None:
-        self._json(405, {"ok": False, "error": {"message":
-            "This fixture preview is read-only. Operate calls require the planned passkey gate."}})
+        fixture = getattr(self.server, "fixture_controls", False)
+        if self.path not in POST_ROUTES or not (fixture or getattr(self.server, "production", False)):
+            self._json(405, {"ok": False, "error": {"message": "Controls are disabled. Use the explicit fixture controls demo or install the plugin behind the gate."}})
+            return
+        if not self._allowed() or self.headers.get_all("Origin") != [self.server.origin]:
+            self._json(403, {"ok": False, "error": {"message": "Open this dashboard directly; cross-origin actions are refused."}})
+            return
+        try:
+            lengths = self.headers.get_all("Content-Length")
+            if (self.headers.get("Transfer-Encoding") is not None or not lengths or len(lengths) != 1
+                    or not re.fullmatch(r"[0-9]{1,5}", lengths[0]) or int(lengths[0]) > 65536
+                    or self.headers.get_all("Content-Type") != ["application/json"]):
+                raise ValueError("Send one bounded JSON body with Content-Length.")
+            raw = self.rfile.read(int(lengths[0]))
+            if len(raw) != int(lengths[0]):
+                raise ValueError("Request body is incomplete.")
+            target, document = post_route(self.path, parse(raw), fixture=fixture)
+            proofs = self.headers.get_all("X-Boxmunge-Session-Proof") or []
+            if len(proofs) > 1 or proofs and not re.fullmatch(r"[A-Za-z0-9_.-]{1,4096}", proofs[0]):
+                raise ValueError("Invalid login proof. Sign in again.")
+            response = request_api(self.server.api_socket, "POST", target, document=document, proof=proofs[0] if proofs else None)
+            if fixture and self.path == "/api/approval" and response.get("ok"):
+                response["data"]["approve_url"] = "/fixture-approve/" + response["data"]["approval_id"]
+            self._json(200 if response["ok"] else 502, response)
+        except (ValueError, TypeError, KeyError, UnicodeError) as exc:
+            self._json(400, {"ok": False, "error": {"message": str(exc)}})
+        except (UpstreamError, OSError) as exc:
+            self._json(502, {"ok": False, "error": {"message": str(exc)}})
 
     def log_message(self, fmt: str, *args: object) -> None:
         # Do not echo browser-controlled targets or terminal control characters.
@@ -272,7 +332,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    from boxmunge.api.dev.fixture import FixtureError, require_fixture
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--controls", action="store_true", help="enable the explicit synthetic controls demo")
     parser.add_argument("--plugin", choices=("dashboard-starter", "badge"), required=True)
     parser.add_argument("--fixture-root", type=Path, required=True)
     parser.add_argument("--socket", type=Path, required=True)
@@ -283,10 +345,12 @@ def main() -> None:
     try:
         require_fixture(args.fixture_root)
         catalog = request_api(args.socket, "GET", "/v1/actions")
-        if not catalog["ok"] or catalog.get("data", {}).get("mode") != "dev":
+        if not catalog["ok"] or catalog.get("data", {}).get("mode") not in ("dev", "dev-controls"):
             raise UpstreamError("This preview requires boxmunge-apid --dev, never a real box.")
+        if args.controls and catalog["data"]["mode"] != "dev-controls":
+            raise UpstreamError("Start apid with --dev --dev-controls before enabling fixture buttons.")
         assets = Path(__file__).resolve().parent / args.plugin
-        with DevServer(args.port, assets, args.socket) as server:
+        with DevServer(args.port, assets, args.socket, controls=args.controls) as server:
             print(f"FIXTURE ONLY — {server.origin} — Ctrl-C stops", file=sys.stderr)
             server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:

@@ -1,104 +1,148 @@
 # Build a dashboard with your coding agent
 
-Start with [PLUGIN_API.md](../PLUGIN_API.md) and [the starter](../../plugins/README.md).
-The starter works now against the observe-only fixture. Production plugins, app data and app
-actions are planned; the API does not currently serve their endpoints. Do not deploy this local
-preview publicly or add fake success paths for control buttons.
+Read [the API contract](../PLUGIN_API.md), [the starter](../../plugins/README.md)
+and [the app SDK](../../sdk/README.md). Keep the browser on its UI host. The
+plugin's small HTTP server calls apid through its private Unix socket. Apid
+checks the plugin's grant and project scope. It then calls named app endpoints;
+the plugin never receives an app signing key or a direct app connection.
 
-## First run
+## Try it on a laptop
 
-Follow the two-terminal commands in plugins/README.md. Check that the API catalog reports
-`mode: dev`, the dashboard shows five projects, and the quarantine and pause states differ from
-ordinary failures. Open project notes and a recent job. Change the palette and light/dark mode.
-Stop apid and refresh: the preview must explain that data is stale and how to restart it.
+Use an installed repository Python environment. Choose unused temporary paths.
 
-The files are deliberately small: index.html owns semantics; style.css owns themes/layout; app.js
-owns rendering; plugins/dev_server.py owns local-only, fixed observe routes to the Unix socket.
-The daemon still validates every parameter and derives the plugin principal from its socket.
-The browser never chooses an arbitrary API action or sends a grant.
+```sh
+python3 -m boxmunge.api.apid --make-fixture /tmp/bm-demo
+python3 -m boxmunge.api.apid --dev --dev-controls --root /tmp/bm-demo --socket /tmp/bm-demo.sock --plugin dashboard
+```
 
-## Current contract
+In another terminal, from the repository root:
 
-| UI | Local route | apid action | Notes |
-|---|---|---|---|
-| Collection | GET /api/status | status.get | Healthy, paused, quarantined and unknown are different states |
-| Host checks | GET /api/health | health.get | Reads stored/fixture checks; do not poll project.health |
-| Release notes | GET /api/project?project=myapp | project.get | Missing refs/dates remain missing, never guessed |
-| CVE notes | GET /api/security?project=myapp | security.project | Render identifiers/dispositions as plain text |
-| Recent jobs | GET /api/jobs | jobs.list | 12 most recent; show unreadable record failures |
-| Job events | GET /api/job-stream?id=… | GET /v1/jobs/<id>/events | Resumable SSE, closes on terminal complete |
+```sh
+python3 -m plugins.dev_server --plugin dashboard-starter --fixture-root /tmp/bm-demo --socket /tmp/bm-demo.sock --controls
+```
 
-The browser consumes /api/live (GET /v1/events) while visible and reconnects automatically; job streams resume by Last-Event-ID. Refresh opens a fresh snapshot stream.
-Unknown result fields are ignored, unfamiliar enum values are displayed as Other, and API failures
-show the daemon's actionable message. Rendering uses textContent/createElement, never innerHTML.
-Use the catalog for exact schemas rather than copying example responses into a parser.
+Open `http://127.0.0.1:47413`. Open the shop's notes. Its app data panel shows a
+synthetic counter. Increment uses the simulated login. Reset opens a modal and
+then a popup. The popup shows apid's pinned plan and asks you to approve the
+synthetic action. A clear fixture notice stays visible. This is a UI demo, not
+passkey authentication. It changes no real app or Docker service.
 
-## Add a platform data panel today
+Without `--dev-controls` and `--controls`, the preview stays observe-only.
+Never expose either preview through a tunnel, a public bind address or Caddy.
+Ctrl-C stops each process. The optional `--exit-on-stdin-eof` on apid also stops
+it when a supervising process closes its input.
 
-1. Choose an existing observe action from GET /v1/actions and read its schema. Avoid actions that
-   actively run smoke checks for a periodic panel.
-2. Add a fixed route to ROUTES in dev_server.py and validate exactly the query parameters it needs.
-   Do not add a browser-controlled action/URL passthrough or let the browser supply a principal.
-3. Fetch that route in app.js, check both HTTP status and `ok`, and retain a visible failure state.
-4. Create elements with textContent. Display missing data explicitly and tolerate future fields.
-5. Exercise the panel against a fixture with missing, paused and quarantined projects. Test that
-   the local route refuses unknown parameters, duplicate parameters and cross-origin access.
+## Find the pieces
 
-## Prepare an application data panel (planned)
-
-This cannot be connected to the current daemon yet. Keep it out of the working UI until the
-platform advertises the app bridge in its catalog/capabilities.
-
-On the app side, choose a bounded, read-only JSON result such as `{count: 12}`. Declare a named
-GET endpoint in the future manifest `admin.data` block, its response schema and limits. Serve it
-on the app's dedicated admin transport, without a public route. Verify the platform's per-project
-Ed25519 signed request with the future SDK, including exact audience/method/path/body, expiry
-and atomic replay claim. Do not invent local bearer tokens or bypass verification in production.
-
-On the plugin side, the operator grants explicit project scope. Discover only the scoped endpoint
-catalog, fetch named data through apid, and render the validated result as text. Never contact
-project apps from the plugin or mount application files/secrets into it. Define loading, empty,
-unavailable and schema-error states before wiring the UI. Limits and signing are platform
-responsibilities; the app remains responsible for authorizing and safely handling the request.
-The proposed endpoint shape is GET /v1/apps/{project}/data/{name}; it is **not implemented**.
-
-## Prepare an application action (planned)
-
-On the app side, declare one named POST action with a closed argument schema and a short plain
-English description. Make its own business transaction idempotent where possible. Verify the
-signed request/replay protection before entering business code; return bounded JSON, not HTML.
-An action timeout can leave an unknown business outcome, so never automatically retry it.
-
-On the plugin side, the planned flow is: request an approval for app.action with project, name
-and arguments; open the returned approve_url on the gate origin; after the operator confirms,
-invoke the identical call with its approval_id; follow the returned job. The gate renders apid's
-pinned plan and requires a fresh passkey, while the plugin never sees credential material.
-Require a user click for the popup, check postMessage origin/source if used, and never accept
-an arbitrary approval URL from app data. A same-id retry returns the original job. A stale plan
-requires a new approval after the operator inspects the new project state.
-
-The current local adapter refuses every POST. Leave action buttons out until this flow is
-implemented and tested; do not turn a disabled button into a direct HTTP call to an app.
-
-## Local checks and common mistakes
-
-Run `python3 -m pytest -n 6 tests/test_dashboard_starter.py tests/api/test_plugin_api_doc.py`
-and `node --check plugins/dashboard-starter/app.js`. Then open the preview in a browser at desktop
-and phone widths. Check all six appearances, keyboard navigation, visible failures and long names.
-Real-browser qualification remains necessary even when the socket/route tests pass.
-
-| Symptom | Cause / fix |
+| File | Purpose |
 |---|---|
-| Import of boxmunge fails | Activate the repository Python environment and install the editable package as CONTRIBUTING.md describes |
-| API socket does not answer | Start apid --dev with exactly the socket path passed to the preview |
-| Port is occupied | Pick an unused --port between 47000 and 47999 |
-| Cross-origin refused | Open the printed numeric loopback URL directly; no tunnel/alternate hostname |
-| Operate call refused | Approvals are not served yet; do not weaken the grant checks |
-| Events URL returns JSON | Use GET /v1/jobs/<id>/events for SSE; the job.events action remains JSON |
-| CVE/app text changes the page | Use textContent; never render API data with innerHTML |
-| A panel silently looks healthy | Distinguish null/unknown/unreadable from healthy and retain the error message |
-| Another project's data appears | Filter at apid authorization/collector boundaries before disclosure; frontend hiding is insufficient |
-| App asks for a signing secret | Only apid signs with its private key; apps get public verification keys |
+| `dashboard-starter/index.html` | Page structure, status region and confirmation dialog |
+| `dashboard-starter/app.js` | Project notes, fleet stream and resumable job events |
+| `dashboard-starter/controls.js` | App panels, action forms, modal and approval popup |
+| `dashboard-starter/style.css` | Shared theme tokens followed by component rules |
+| `routes.py` | Fixed browser routes and closed request bodies |
+| `dev_server.py` | Bounded socket requests, same-origin checks and SSE forwarding |
+| `server.py` | Installed container listener, behind Caddy and the gate |
 
-Gate themes will be separate first-party static assets. Never load this plugin's JS or CSS on
-the gate origin: that origin is where the operator's passkey approvals happen.
+The three themes and their light/dark modes are placeholders. Replace tokens
+and component rules in the stylesheet when a design system is ready. Do not
+load plugin assets on the gate's origin.
+
+## Browser contract
+
+| Local route | apid request | Use |
+|---|---|---|
+| GET `/api/live` | GET `/v1/events` | Fleet snapshots, health and recent jobs through SSE |
+| GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Job progress; resume with Last-Event-ID |
+| GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
+| GET `/api/security?project=…` | `security.project` | CVE findings as plain text |
+| GET `/api/app-catalog?project=…` | `app.catalog` | Named app data and actions, schemas and trusted risk |
+| GET `/api/app-data?project=…&name=…` | `app.data` | A bounded JSON result in a `json` string |
+| POST `/api/app-action` | `app.action` | Project, name, JSON argument string, optional approval_id |
+| POST `/api/approval` | POST `/v1/approvals` | Prepare a high-risk action's pinned plan |
+| GET `/api/ui` | GET `/v1/ui` | The trusted gate origin or explicit fixture mode |
+
+Check both HTTP status and `ok`. Parse an app result's `json` string once.
+Show loading, empty, missing and failed states. Unknown enum values mean Other;
+ignore unfamiliar result fields. Build elements with `textContent`, never
+`innerHTML`. Keep errors visible when a stream disconnects; old data is stale.
+
+## Add an app data panel
+
+1. In the app manifest, declare `admin.service` and one named `admin.data`
+   endpoint. Choose a simple GET path, a timeout and a response size limit.
+   The optional response schema lets apid check the reply.
+2. Run a separate private listener in that service. The Python and Node SDKs
+   offer one-line listeners. Verify the exact request bytes and claim the nonce
+   in a shared durable store before reading private app data.
+3. Over SSH, provision app keys for the service's numeric UID/GID, then deploy.
+   The platform mounts only its socket directory and public verification files.
+   See [the sample](../../sample-project/admin/README.md).
+4. Grant the plugin access to this project. Discover its `app.catalog`, then
+   fetch the named data through apid. Do not add an arbitrary URL proxy.
+5. Render the result as text. Test no admin block, absent listener, invalid JSON,
+   wrong schema, timeout, over-large response and another project's name.
+
+## Add an app action
+
+1. Declare `admin.actions.NAME` with a POST path, a short description and a
+   closed `params_schema`. Arguments cannot contain secrets. Configure app
+   credentials inside the app instead. Missing or unknown risk means high.
+2. For a safe routine action, explicitly set `risk: low`. It may then run any
+   time the operator's login is active. A compromised plugin can also call it
+   during that session. Keep destructive changes high-risk.
+3. Verify the signed request and durable replay claim before business code.
+   Use transactions and make the operation idempotent when possible. Return
+   bounded JSON. Never return HTML to be inserted into the dashboard.
+4. For low risk, send the call directly. The installed plugin server passes
+   the gate's fresh session proof to apid. Neither browser nor app supplies risk.
+5. For high risk, show the action and project in a confirmation modal. On the
+   user's click, open a blank popup, request an approval, and check its returned
+   URL against `/v1/ui`'s exact gate origin and the returned approval ID. The
+   gate shows apid's plan and performs the passkey step.
+6. Accept `boxmunge-approved` only from that popup, on that origin, with that
+   exact approval ID. Publish the identical call with `approval_id`, then follow
+   its job through SSE. Handle cancellation, blocked popups and expiry visibly.
+
+Retrying a published high-risk call returns the same job. It never starts a
+terminal job again. A stale plan requires a new request. An app timeout may
+mean the action already happened: inspect the app and job over SSH before
+asking for a new action. Never retry an unknown app outcome automatically.
+
+## Install a reviewed image
+
+The starter Dockerfiles build a private plugin image from the repository root.
+Its manifest lives at `/boxmunge/manifest.yml` in the image. A publisher must sign
+that exact image. Installation verifies its digest and the operator's chosen
+publisher identity before starting it. No image is published by these examples.
+
+The operator runs `plugin install` over SSH with the image, version, publisher
+issuer and subject. On first installation, `--auth-host` creates the gate's
+host identity. `--confirm-all-projects` explicitly accepts the starter's fleet
+scope. Prefer an explicit project list for a narrower custom dashboard.
+`plugin grants`, `plugin remove` and `plugin heal` are SSH-only operations.
+
+Enroll a real passkey with `ui enroll` over SSH and open the printed enrollment
+link. The gate uses a separate HTTPS host and its own static assets. Keep a
+second passkey for recovery. Removing a key also revokes its login sessions.
+Changing the auth host requires removing keys and enrolling them again.
+
+## Check your changes
+
+Run the dashboard route tests, API contract tests and SDK vectors. Open the UI
+in a browser at desktop and phone widths. Check keyboard cancellation, unknown
+fields, long results, both risk tiers, forged popup messages, closed popups,
+expired/stale approvals, stream reconnects and visible failures. Tests of the
+synthetic approval flow do not replace a real passkey/browser check on HTTPS.
+
+| Problem | Fix |
+|---|---|
+| No app panel | Check the admin declaration, project grant and private listener |
+| Signature or nonce refused | Reload public keys; share durable replay storage across all workers |
+| Low-risk action needs login | Sign in again; the plugin server needs the gate's fresh proof |
+| High-risk action runs without a passkey | Fix the declaration and API checks; never let the plugin choose risk |
+| Popup gives no result | Allow popups; check exact origin, source window and approval ID |
+| Job says stale approval | Inspect the changed release, key or manifest; request a new action |
+| App timed out | Inspect the app's state and job log before asking again |
+| Stream disconnected | Keep a stale notice visible and let EventSource reconnect |
+| Another project's data appears | Fix apid's scope check; hiding a panel is not authorization |

@@ -39,9 +39,9 @@ async function api(path, signal) {
   const response = await fetch(path, {cache: "no-store", signal});
   let body;
   try { body = await response.json(); }
-  catch { throw new Error("The preview returned an unreadable response. Restart plugins/dev_server.py."); }
+  catch { throw new Error("The dashboard returned an unreadable response. Refresh, then inspect the plugin logs over SSH."); }
   if (!response.ok || !body.ok) throw new Error(body.error?.message ||
-    `The fixture returned HTTP ${response.status}. Restart boxmunge-apid --dev and refresh.`);
+    `The API returned HTTP ${response.status}. Restart boxmunge-apid --dev and refresh.`);
   return body.data;
 }
 
@@ -105,8 +105,9 @@ async function openProject(name, scroll = true) {
       list.append(el("li", `${finding.cve_id} · ${finding.effective_severity || finding.base_severity || "Other"} · ${finding.disposition}`));
     }
     if (!list.childNodes.length) findings.append(el("p", "No findings reported in the fixture."));
-    findings.append(list, el("p", "App data panels and control actions require the planned app bridge and passkey gate. This preview sends only observe calls."));
+    findings.append(list);
     $("detail").replaceChildren(release, findings);
+    window.appPanels?.(name, $("detail"), () => request === detailRequest && selectedProject === name);
   } catch (error) {
     if (request === detailRequest) $("detail").replaceChildren(el("p", error.message, "error"));
   }
@@ -213,13 +214,13 @@ function renderSnapshot(data) {
     `${jobs.unreadable.length} job record(s) cannot be read. Inspect jobs.list in the fixture API.`);
   $("updated").textContent = `Live · snapshot ${new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`;
   $("error").hidden = true;
-  if (selectedProject) openProject(selectedProject, false);
+  if (selectedProject && !$("detail").contains(document.activeElement) && !$("confirm-action").open) openProject(selectedProject, false);
 }
 
 function refresh() {
   fleetStream?.close();
   clearTimeout(fleetRetry);
-  $("updated").textContent = "Connecting to live fixture stream…";
+  $("updated").textContent = "Connecting to live stream…";
   const source = new EventSource("/api/live");
   let rotationUntil = 0;
   fleetStream = source;
@@ -246,10 +247,11 @@ function refresh() {
       }, 2000);
     }
     if (Date.now() < rotationUntil && source.readyState !== EventSource.CLOSED) return;
-    showError(new Error("The fixture event stream disconnected. Reconnecting automatically; start boxmunge-apid --dev if it stopped."));
+    showError(new Error("The event stream disconnected. Reconnecting automatically; start boxmunge-apid --dev if it stopped."));
   };
 }
 
+window.addEventListener("boxmunge-job", (event) => { selectedJob = event.detail; loadEvents(true); refresh(); });
 $("search").addEventListener("input", renderProjects);
 $("refresh").addEventListener("click", refresh);
 $("close-detail").addEventListener("click", () => {

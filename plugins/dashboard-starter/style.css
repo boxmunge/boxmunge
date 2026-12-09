@@ -516,3 +516,11 @@ footer {
   scroll-behavior:auto}
 }
 
+
+/* Components live here; replace the tokens above and these rules in a design pass. */
+textarea { display:block; width:100%; max-width:100%; background:var(--surface); color:var(--ink); border:1px solid var(--line); margin:.5rem 0; padding:.5rem; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; max-width:100%; }
+dialog { color:var(--ink); background:var(--surface); border:1px solid var(--line); max-width:min(40rem, 90vw); }
+dialog::backdrop { background:#0008; }
+.detail-body > section { grid-column:1/-1; }
+.detail-body > section > div { margin:1rem 0; }

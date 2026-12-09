@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A fixed browser API. This is not an arbitrary URL or action proxy."""
+import json
+import re
+from urllib.parse import parse_qs, urlsplit
+
+NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
+PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+JOB = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
+PLATFORM = {"project.pause", "project.backup", "project.unstage"}
+POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm"}
+
+
+def query(target, fields):
+    values = parse_qs(urlsplit(target).query, keep_blank_values=True, max_num_fields=4)
+    if set(values) != set(fields) or any(len(v) != 1 for v in values.values()):
+        raise ValueError("Send each required query field exactly once.")
+    result = {k: v[0] for k, v in values.items()}
+    for key, value in result.items():
+        pattern = PROJECT if key == "project" else NAME if key == "name" else JOB
+        if not pattern.fullmatch(value):
+            raise ValueError("Invalid project, endpoint or approval name.")
+    return result
+
+
+def parse(raw):
+    def pairs(items):
+        value = {}
+        for key, item in items:
+            if key in value:
+                raise ValueError("Duplicate request field.")
+            value[key] = item
+        return value
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON number")))
+
+
+def post_route(path, body, *, fixture):
+    if not isinstance(body, dict):
+        raise ValueError("Send a JSON object.")
+    if path == "/api/fixture-confirm":
+        if not fixture or set(body) != {"approval_id"} or not isinstance(body["approval_id"], str) or not JOB.fullmatch(body["approval_id"]):
+            raise ValueError("Fixture approval is unavailable or invalid.")
+        return "/v1/dev/approval", body
+    if path == "/api/approval":
+        if set(body) != {"action", "params"} or body["action"] not in PLATFORM | {"app.action"}:
+            raise ValueError("Choose one of this dashboard's declared actions.")
+        return "/v1/approvals", body
+    allowed = {"project", "name", "arguments", "approval_id"} if path == "/api/app-action" else {"project", "action", "approval_id"}
+    required = allowed - {"approval_id"}
+    if not required <= set(body) or set(body) - allowed or not isinstance(body["project"], str) or not PROJECT.fullmatch(body["project"]):
+        raise ValueError("Send this action's project and required fields only.")
+    if "approval_id" in body and (not isinstance(body["approval_id"], str) or not JOB.fullmatch(body["approval_id"])):
+        raise ValueError("Invalid approval id.")
+    if path == "/api/app-action":
+        if not isinstance(body["name"], str) or not NAME.fullmatch(body["name"]) or not isinstance(body["arguments"], str):
+            raise ValueError("Choose a named app action with JSON arguments.")
+        action = "app.action"
+        params = {k: body[k] for k in ("project", "name", "arguments")}
+    else:
+        action = body["action"]
+        if action not in PLATFORM:
+            raise ValueError("Unknown platform button.")
+        params = {"project": body["project"]}
+    document = {"params": params}
+    if "approval_id" in body:
+        document["approval"] = {"approval_id": body["approval_id"]}
+    return "/v1/actions/" + action, document

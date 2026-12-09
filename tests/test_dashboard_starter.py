@@ -113,3 +113,66 @@ def test_preview_shutdown_interrupts_an_open_upstream_stream(tmp_path, monkeypat
         assert finished.wait(1), "preview left an upstream SSE reader behind after shutdown"
         response.close()
         connection.close()
+
+
+def test_control_routes_are_fixed_and_fixture_confirmation_is_local_only():
+    from plugins.routes import post_route
+    for path, body in [("/api/app-action", {"project": "shop", "name": "increment", "arguments": "{}", "risk": "low"}),
+        ("/api/platform-action", {"project": "shop", "action": "project.recover"}),
+        ("/api/approval", {"action": "supply_chain.trust_host", "params": {}}),
+        ("/api/fixture-confirm", {"approval_id": "01J" + "A" * 23})]:
+        with pytest.raises(ValueError):
+            post_route(path, body, fixture=False)
+    assert post_route("/api/app-action", {"project": "shop", "name": "increment", "arguments": "{}"}, fixture=False) == (
+        "/v1/actions/app.action", {"params": {"project": "shop", "name": "increment", "arguments": "{}"}})
+
+
+def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path):
+    import tempfile
+    import time
+    with tempfile.TemporaryDirectory(prefix="bm-ui-", dir="/tmp") as directory:
+        api, ui = Path(directory) / "a", Path(directory) / "u"
+        fixture = make_fixture(tmp_path / "fixture")
+        app = build_dev_app(fixture.root, "dashboard", controls=True)
+        with serving(app, api):
+            assets = Path("plugins/dashboard-starter").resolve()
+            server = UnixPreview(ui, assets, api)
+            server.fixture_controls = True
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
+            thread.start()
+            def call(path, body, origin=None):
+                conn = UnixHTTPConnection(ui)
+                conn.putrequest("POST", path, skip_host=True)
+                raw = json.dumps(body).encode()
+                for name, value in {"Host": server.host, "Origin": origin or server.origin, "Content-Type": "application/json", "Content-Length": str(len(raw))}.items():
+                    conn.putheader(name, value)
+                conn.endheaders(raw)
+                response = conn.getresponse()
+                result = json.loads(response.read())
+                conn.close()
+                return response.status, result
+            try:
+                params = {"project": "shop", "name": "reset", "arguments": '{"amount":1}'}
+                assert call("/api/approval", {"action": "app.action", "params": params}, "https://evil.example")[0] == 403
+                status, response = call("/api/approval", {"action": "app.action", "params": params})
+                assert status == 200, response
+                identifier = response["data"]["approval_id"]
+                assert response["data"]["approve_url"] == "/fixture-approve/" + identifier
+                assert fetch(ui, server, "/fixture-approve/" + identifier)[0] == 200
+                assert fetch(ui, server, "/api/fixture-plan?approval_id=" + identifier)[0] == 200
+                assert call("/api/fixture-confirm", {"approval_id": identifier})[0] == 200
+                status, response = call("/api/app-action", {**params, "approval_id": identifier})
+                assert status == 200, response
+                job = response["data"]["id"]
+                until = time.monotonic() + 2
+                while time.monotonic() < until:
+                    result = app.handle("GET", "/v1/jobs/" + job, None)[1]["data"]
+                    if result["state"] in ("failed", "succeeded"):
+                        break
+                    time.sleep(.01)
+                assert result["state"] == "succeeded", result
+                assert fetch(ui, server, "/api/job-stream?id=" + job)[0] == 200
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(2)

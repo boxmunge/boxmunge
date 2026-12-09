@@ -53,6 +53,7 @@ IMAGES = frozenset({
 # Strings shaped like an image reference that are not one to pull: images
 # the tests build or tag themselves, compose and Docker syntax, user:group.
 NOT_IMAGES = frozenset({
+    "boxmunge.invalid/plugin:qualification-",  # unique locally built starter images
     "boxmunge.invalid/gate:qualification-",  # unique locally built gate image
     "boxmunge-remap:boxmunge-remap",   # user:group
     "boxmunge.invalid/projb/web:latest",  # built by the test
