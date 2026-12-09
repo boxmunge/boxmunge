@@ -151,3 +151,24 @@ provider membership with the existing fleet refresh.
 This is a bounded notification channel. Use project storage and paged data for
 durable history. Connection lifecycle and drop totals are logged; individual
 app event payloads are not written to the action audit log.
+
+## Streaming through the UI proxy
+
+Plugin UI routes explicitly use `flush_interval -1`. Their Caddy stream and
+backend read timeouts are disabled; the first-party API adapters allow 310
+seconds of idle response time after admission. API heartbeat/rotation events
+still operate normally. The gate's forward-auth step adds a request proof;
+it does not add its CSP, COOP or other security headers to the plugin response.
+Plugins set their own response policy. Existing Cookie/Authorization/proxy
+request stripping, Set-Cookie/Service-Worker-Allowed response stripping and
+service-worker refusal remain in force. Custom `plugin install --host` routes
+use the same behavior. See [Caddy's streaming documentation](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming).
+
+Caddy can observe an abandoned browser at the next response write; send regular
+heartbeat comments on quiet plugin streams. The API's heartbeat and rotation
+also bound abandoned API subscriptions. Use an external probe to determine
+Internet reachability; an ordinary project can separately probe its own or a
+sibling's HTTPS hostname through Caddy with normal certificate verification.
+The targeted Docker qualification exercises these URLs using isolated DNS and
+a test CA trusted explicitly by the probe, without disabling hostname checks
+or installing trust on the host.

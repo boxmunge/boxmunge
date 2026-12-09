@@ -8,6 +8,8 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.sse import is_stream
 from boxmunge.state import StateError
 
+STREAM_IDLE_TIMEOUT = 310
+
 
 class RemoteStream:
     def __init__(self, path, target, last_ids):
@@ -36,6 +38,7 @@ class RemoteStream:
                 except ValueError:
                     code = ErrorCode.FAILED
                 raise ActionError(code, error.get('message', 'The host refused the event stream. Reconnect after checking plugin grants.'))
+            self.peer.settimeout(STREAM_IDLE_TIMEOUT)
         except BaseException:
             self.close()
             raise

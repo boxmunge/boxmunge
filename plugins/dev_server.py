@@ -39,6 +39,7 @@ ROUTES = {
     "/api/events": ("job.events", ("id",)),
 }
 MAX_RESPONSE = 8 * 1024 * 1024
+STREAM_IDLE_TIMEOUT = 310
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 
@@ -281,9 +282,11 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.closing.is_set():
                     raise UpstreamError("Preview is stopping; restart it before reconnecting.")
                 connection.stream_transport = connection.sock.dup()
+            reader_peer = connection.sock
             response = connection.getresponse()
             if response.status != 200 or response.getheader("Content-Type") != "text/event-stream":
                 raise UpstreamError("apid refused the event stream; restart boxmunge-apid --dev and refresh.")
+            reader_peer.settimeout(STREAM_IDLE_TIMEOUT)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")

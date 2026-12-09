@@ -227,3 +227,13 @@ def test_legacy_html_navigation_and_speculative_requests(gate, extra, status, se
     assert actual == status
     assert ("Set-Cookie" in response) == (status == 303)
     assert ("Location" in response) == (status == 303)
+
+
+def test_custom_plugin_host_streams_without_gate_response_headers():
+    config = generate("auth.example.com", {"custom-ui.example.net": "dashboard"}, TOKEN)
+    assert "custom-ui.example.net {" in config
+    plugin = config.split("reverse_proxy boxmunge-plugin-dashboard.", 1)[1]
+    assert "flush_interval -1" in plugin and "stream_timeout 0" in plugin and "read_timeout 0" in plugin
+    assert "header_down -Set-Cookie" in plugin and "header_down -Service-Worker-Allowed" in plugin
+    assert "Content-Security-Policy" not in plugin and "Cross-Origin-Opener-Policy" not in plugin
+    assert "copy_headers X-Boxmunge-Session-Proof" in config

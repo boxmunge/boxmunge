@@ -50,6 +50,8 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
             lines += ["            }", "            @service_worker header Service-Worker script",
                 '            respond @service_worker "Service workers are unavailable on this dashboard." 403',
                 f"            reverse_proxy {plugin_upstream(name)} {{",
+                "                flush_interval -1", "                stream_timeout 0",
+                "                transport http {", "                    read_timeout 0", "                }",
                 "                header_up -Cookie", "                header_up -Authorization",
                 "                header_up -X-Gate-Proxy", "                header_down -Set-Cookie",
                 "                header_down -Service-Worker-Allowed", "            }", "        }", "    }"]

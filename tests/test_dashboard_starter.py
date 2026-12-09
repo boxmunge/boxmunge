@@ -176,3 +176,9 @@ def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path
                 server.shutdown()
                 server.server_close()
                 thread.join(2)
+
+
+def test_stream_adapters_allow_at_least_five_minutes_of_idle_body_time():
+    from boxmunge.api.local_stream import STREAM_IDLE_TIMEOUT
+    assert dev.STREAM_IDLE_TIMEOUT >= 300
+    assert STREAM_IDLE_TIMEOUT >= 300
