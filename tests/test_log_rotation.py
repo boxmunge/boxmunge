@@ -349,3 +349,44 @@ def test_a_rename_failure_other_than_permission_still_fails_loudly(
     err = capsys.readouterr().err
     assert "Logging error" in err and "Input/output error" in err
     assert _msgs(paths.log_file) == ["old"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_a_non_owner_does_not_merge_into_an_existing_archive(paths: BoxPaths, capsys) -> None:
+    yesterday = _yesterday()
+    archive = archive_path(paths.log_file, yesterday.date())
+    archive.write_text(_entry("archived", yesterday))
+    paths.log_file.write_text(_entry("lagging", yesterday))
+    (paths.logs / ".boxmunge.log.lock").touch(mode=0o660)  # a non-owner finds it made
+    paths.logs.chmod(0o555)  # file modes still allow appending; only the directory refuses
+    try:
+        handler = SharedLogFileHandler(paths.log_file)
+        handler.setFormatter(_JsonFormatter())
+        try:
+            for i in range(3):
+                handler.emit(_record(f"new{i}", datetime.now(timezone.utc)))
+        finally:
+            handler.close()
+    finally:
+        paths.logs.chmod(0o755)
+    assert _msgs(archive) == ["archived"]
+    assert _msgs(paths.log_file) == ["lagging", "new0", "new1", "new2"]
+    assert len(capsys.readouterr().err.strip().splitlines()) == 1
+
+
+def test_a_prune_failure_after_rotation_is_not_reported_as_skipped(
+        paths: BoxPaths, capsys) -> None:
+    def refuse(path):
+        raise OSError(errno.EACCES, "cannot unlink: Permission denied")
+
+    paths.log_file.write_text(_entry("old", _yesterday()))
+    ancient = archive_path(paths.log_file, (_yesterday() - timedelta(days=5)).date())
+    ancient.write_text("x\n")
+    handler = SharedLogFileHandler(paths.log_file, keep=1)
+    handler.setFormatter(_JsonFormatter())
+    try:
+        with patch.object(log_rotation, "unlink_nofollow", refuse):
+            handler.emit(_record("new", datetime.now(timezone.utc)))
+    finally:
+        handler.close()
+    assert "Logging error" in capsys.readouterr().err
