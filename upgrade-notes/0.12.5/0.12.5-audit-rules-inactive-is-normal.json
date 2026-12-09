@@ -1,0 +1,14 @@
+{
+ "id": "0.12.5-audit-rules-inactive-is-normal",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "audit-rules showing 'inactive' after a successful load is normal",
+ "change": "On Debian 13, audit-rules.service loads the audit rules once and exits, so 'systemctl status audit-rules' reads inactive (dead) after a successful load. No action is needed. Only 'failed' is a problem, and the auditd health row checks for that.",
+ "verify": "systemctl is-active auditd prints active, and sudo boxmunge-server health shows auditd: ok.",
+ "files": [],
+ "superseded_by": null,
+ "refs": [
+  "#417"
+ ]
+}
