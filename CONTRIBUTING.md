@@ -49,8 +49,8 @@ best-effort, logged, and documented as such.
 ### Stay lean
 
 - No backward-compatibility shims. If something is unused, delete it.
-- Source files stay at or under 650 lines; beyond that, split along a natural seam. CI enforces
-  the limit.
+- Aim for source files at or under 650 lines. CI warns above 650 lines and fails above 900.
+  This also covers install.sh and the upgrade shim. Split large files along a natural seam.
 - One concern per PR.
 
 ### The docs describe what the code does today
