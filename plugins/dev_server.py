@@ -203,6 +203,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("The action catalog takes no query fields.")
                 self._json(200, request_api(self.server.api_socket, "GET", "/v1/actions"))
                 return
+            if parsed.path == "/api/approvals":
+                if parsed.query:
+                    raise ValueError("Approval catch-up takes no query fields.")
+                self._json(200, request_api(self.server.api_socket, "GET", "/v1/approvals"))
+                return
             if parsed.path == "/api/ui":
                 if not fixture and not getattr(self.server, "production", False):
                     raise ValueError("This preview is observe-only. Enable --dev-controls on apid and --controls on the preview to try synthetic app actions.")

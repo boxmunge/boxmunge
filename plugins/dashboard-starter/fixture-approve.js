@@ -13,7 +13,6 @@ button.addEventListener("click", async () => {
   button.disabled = true;
   try {
     await call("POST");
-    window.opener?.postMessage({type: "boxmunge-approved", approval_id: identifier}, location.origin);
     document.getElementById("message").textContent = "Approved. Return to the dashboard.";
   } catch (error) { document.getElementById("message").textContent = error.message; }
 });

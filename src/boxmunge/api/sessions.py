@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import re
 import time
 from typing import Callable
 
@@ -30,6 +31,12 @@ MAX_PROOFS = 4096
 
 def digest(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def nonce_binding(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise VerificationError("A browser login binding is required. Open the dashboard and sign in again.")
+    return value
 
 
 def make_proof(key: bytes, session: str, plugin: str, *, now: int | None = None) -> str:
@@ -70,10 +77,11 @@ class Sessions:
                         or not 0 <= record["created"] <= record["seen"] <= now):
                     raise ValueError("invalid browser session record or time")
             for code in doc["codes"].values():
-                if (not isinstance(code, dict) or set(code) != {"credential", "host", "expires"}
+                if (not isinstance(code, dict) or set(code) != {"credential", "host", "expires", "nonce_hash"}
                         or not isinstance(code["credential"], str) or not isinstance(code["host"], str)
                         or type(code["expires"]) is not int or not 0 <= code["expires"] <= now + 60):
                     raise ValueError("invalid login code record")
+                nonce_binding(code["nonce_hash"])
             if any(type(expiry) is not int or not 0 <= expiry <= now + PROOF_LIFETIME
                    for expiry in doc["nonces"].values()):
                 raise ValueError("invalid session proof record")
@@ -99,7 +107,8 @@ class Sessions:
         doc["codes"] = {k: v for k, v in doc["codes"].items() if now < v["expires"]}
         doc["nonces"] = {k: v for k, v in doc["nonces"].items() if now < v}
 
-    def issue_code(self, credential: str, host: str) -> str:
+    def issue_code(self, credential: str, host: str, nonce_hash: str) -> str:
+        nonce_binding(nonce_hash)
         if not self.credential_active(credential):
             raise VerificationError("Passkey was removed. Enroll a passkey over SSH.")
         with exclusive_lock(self.lock):
@@ -109,15 +118,17 @@ class Sessions:
                 raise VerificationError("Too many browser sessions. Sign out an unused browser and retry.")
             code = secrets.token_urlsafe(32)
             doc["codes"][digest(code)] = {"credential": credential, "host": host,
-                                          "expires": int(self.clock()) + 60}
+                                          "expires": int(self.clock()) + 60, "nonce_hash": nonce_hash}
             self._write(doc)
             return code
 
-    def exchange(self, code: str, host: str) -> str:
+    def exchange(self, code: str, host: str, nonce_hash: str) -> str:
+        nonce_binding(nonce_hash)
         with exclusive_lock(self.lock):
             doc = self._read()
             record = doc["codes"].get(digest(code))
-            if (not record or record["host"] != host or self.clock() >= record["expires"]
+            if (not record or record["host"] != host or not hmac.compare_digest(record["nonce_hash"], nonce_hash)
+                    or self.clock() >= record["expires"]
                     or not self.credential_active(record["credential"])):
                 raise VerificationError("Login code is invalid or expired. Sign in again.")
             del doc["codes"][digest(code)]
@@ -145,6 +156,26 @@ class Sessions:
         with exclusive_lock(self.lock):
             doc = self._read()
             doc["sessions"].pop(digest(session), None)
+            self._write(doc)
+
+    def listing(self, principal):
+        from boxmunge.api.passkeys import _operator
+        _operator(principal)
+        with exclusive_lock(self.lock):
+            doc = self._read()
+            self._prune(doc)
+            return [{"id": identifier, **record} for identifier, record in doc["sessions"].items()]
+
+    def revoke_id(self, principal, identifier):
+        from boxmunge.api.passkeys import _operator
+        _operator(principal)
+        if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{64}", identifier):
+            raise VerificationError("Use one session id from ui sessions list.")
+        with exclusive_lock(self.lock):
+            doc = self._read()
+            if identifier not in doc["sessions"]:
+                raise VerificationError("Unknown session. Inspect ui sessions list.")
+            del doc["sessions"][identifier]
             self._write(doc)
 
     def active_id(self, sid: str, *, host=None) -> None:

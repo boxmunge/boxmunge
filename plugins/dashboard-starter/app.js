@@ -224,6 +224,19 @@ function refresh() {
   const source = new EventSource("/api/live");
   let rotationUntil = 0;
   fleetStream = source;
+  source.addEventListener("open", async () => {
+    if (fleetStream !== source) return;
+    try {
+      const states = await api("/api/approvals");
+      if (fleetStream !== source) return;
+      for (const state of states.approvals) window.dispatchEvent(new CustomEvent("boxmunge-approval", {detail: state}));
+    } catch (error) { showError(error); }
+  });
+  source.addEventListener("approval", (event) => {
+    if (fleetStream !== source) return;
+    try { window.dispatchEvent(new CustomEvent("boxmunge-approval", {detail: streamData(event)})); }
+    catch (error) { showError(error); }
+  });
   source.addEventListener("snapshot", (event) => {
     if (fleetStream !== source) return;
     try { rotationUntil = 0; renderSnapshot(streamData(event)); } catch (error) { showError(error); }

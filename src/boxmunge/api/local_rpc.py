@@ -68,3 +68,9 @@ class Operator:
 
     def remove(self, principal, identifier):
         return self.client.call("operator", {"operation": "passkeys.remove", "value": identifier})
+
+    def sessions(self):
+        return self.client.call("operator", {"operation": "sessions.list", "value": ""})["sessions"]
+
+    def revoke_session(self, identifier):
+        return self.client.call("operator", {"operation": "sessions.revoke", "value": identifier})

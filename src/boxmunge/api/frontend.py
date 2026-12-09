@@ -41,4 +41,9 @@ class Frontend:
                     code = ErrorCode.FAILED
                 raise ActionError(code, error.get("message", "The host API refused this stream."))
             return response["data"]
-        return sse.EventStream(target, last_ids, invoke)
+        def approvals():
+            status, response = self.client.request("GET", "/v1/approvals", None)
+            if status != 200 or not response.get("ok"):
+                raise ActionError(ErrorCode.FORBIDDEN, "Approval states are unavailable; reconnect after checking plugin grants.")
+            return response["data"]
+        return sse.EventStream(target, last_ids, invoke, approvals=approvals)

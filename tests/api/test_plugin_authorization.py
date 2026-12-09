@@ -51,8 +51,8 @@ def system(paths, monkeypatch):
         token=enrollment["token"])
     key = Ed25519PrivateKey.generate()
     sessions = Sessions(paths, KEY, credential_active=lambda _: True)
-    code = sessions.issue_code("credential", "ui.example.com")
-    session = sessions.exchange(code, "ui.example.com")
+    code = sessions.issue_code("credential", "ui.example.com", "0" * 64)
+    session = sessions.exchange(code, "ui.example.com", "0" * 64)
     auth = PluginAuthorization(paths, grants, ceremonies, sessions, key)
     invoker = Invoker(registry, paths, StubHost(), AuditLog(paths.audit_log, create=False),
                       jobs=True, authorization=auth)

@@ -27,10 +27,10 @@ def test_session_checks_and_failed_exchanges_do_not_write_records(system, paths)
     before = paths.audit_log.read_bytes()
     service.call("session.check", {"session": session, "host": "ui.example.com"})
     with pytest.raises(VerificationError):
-        service.call("session.exchange", {"code": "missing", "host": "ui.example.com"})
+        service.call("session.exchange", {"code": "missing", "host": "ui.example.com", "nonce_hash": "0" * 64})
     assert paths.audit_log.read_bytes() == before
-    code = auth.sessions.issue_code("credential", "ui.example.com")
-    service.call("session.exchange", {"code": code, "host": "ui.example.com"})
+    code = auth.sessions.issue_code("credential", "ui.example.com", "0" * 64)
+    service.call("session.exchange", {"code": code, "host": "ui.example.com", "nonce_hash": "0" * 64})
     added = paths.audit_log.read_bytes()[len(before):].splitlines()
     assert len(added) == 1 and json.loads(added[0])["outcome"] == "succeeded"
 
@@ -46,7 +46,7 @@ def test_approval_quota_precedes_project_lock_and_preserves_other_purposes(syste
     monkeypatch.setattr("boxmunge.api.ceremonies.project_lock", forbidden)
     with pytest.raises(VerificationError, match="Four approvals"):
         auth.ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "myapp"})
-    auth.ceremonies.login("ui.example.com")
+    auth.ceremonies.login("ui.example.com", nonce_hash="0" * 64)
     auth.ceremonies.enrollment(Principal.operator(), "spare")
 
 
@@ -92,12 +92,12 @@ def test_only_live_passkey_verification_failures_count(system, monkeypatch):
     monkeypatch.setattr(login_alerts, "failed", lambda *args: failures.append(args))
     service = UiService(auth)
     with pytest.raises(VerificationError):
-        service.call("login.complete", {"id": "missing", "host": "ui.example.com", "address": "192.0.2.1", "response": {}})
+        service.call("login.complete", {"id": "missing", "host": "ui.example.com", "nonce_hash": "0" * 64, "address": "192.0.2.1", "response": {}})
     assert not failures
-    login = auth.ceremonies.login("ui.example.com")
+    login = auth.ceremonies.login("ui.example.com", nonce_hash="0" * 64)
     response = device.response(decode(login["publicKey"]["challenge"]), counter=2)
     response["signature"] = "AA"
-    params = {"id": login["id"], "host": "ui.example.com", "address": "192.0.2.1", "response": response}
+    params = {"id": login["id"], "host": "ui.example.com", "nonce_hash": "0" * 64, "address": "192.0.2.1", "response": response}
     with pytest.raises(VerificationError):
         service.call("login.complete", params)
     assert len(failures) == 1

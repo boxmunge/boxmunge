@@ -35,15 +35,18 @@
     window.dispatchEvent(new CustomEvent("boxmunge-job", {detail: job.id}));
   }
   function clearPending() {
-    if (pending) { clearTimeout(pending.timeout); clearInterval(pending.watch); }
+    if (pending) clearTimeout(pending.timeout);
     pending = null;
   }
-  window.addEventListener("message", async (event) => {
-    if (!pending || event.origin !== pending.origin || event.source !== pending.popup ||
-        event.data?.type !== "boxmunge-approved" || event.data.approval_id !== pending.id) return;
+  window.addEventListener("boxmunge-approval", async (event) => {
+    const state = event.detail;
+    if (!pending || state.approval_id !== pending.id || state.status === "pending") return;
     const call = pending.call, id = pending.id;
-    pending.popup.close();
     clearPending();
+    if (state.status !== "approved") {
+      message("Approval is " + state.status + ". Inspect project state, then start again.");
+      return;
+    }
     try { await execute(call, id); } catch (error) { message(error.message); }
   });
   async function start(call) {
@@ -77,7 +80,6 @@
       if (url.origin !== origin || url.pathname !== expectedPath || url.search || url.hash || url.username || url.password) throw new Error("Approval URL did not match the platform gate. Nothing was sent.");
       pending = {call, popup, id: approval.approval_id, origin};
       pending.timeout = setTimeout(() => { popup.close(); clearPending(); message("Approval expired. Inspect project state, then request a new action."); }, 120000);
-      pending.watch = setInterval(() => { if (popup.closed) { clearPending(); message("Approval window closed. No new call was sent. Inspect recent jobs if you had already approved."); } }, 500);
       popup.location.replace(url.href);
       message(ui.fixture ? "Confirm the synthetic approval in the fixture window." : "Check the platform plan in the approval window and use your passkey.");
     } catch (error) { popup.close(); clearPending(); message(error.message); }

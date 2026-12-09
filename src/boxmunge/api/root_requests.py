@@ -77,6 +77,11 @@ class RootRequests:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid operator request fields.")
         ceremonies = self.invoker._authorization.ceremonies
         principal = Principal.operator("ssh")
+        if doc["operation"] == "sessions.list":
+            return {"sessions": self.invoker._authorization.sessions.listing(principal)}
+        if doc["operation"] == "sessions.revoke":
+            self.invoker._authorization.sessions.revoke_id(principal, doc["value"])
+            return {}
         if doc["operation"] == "digest":
             from boxmunge.api.ui_digest import send_nightly
             send_nightly(self.invoker.paths)

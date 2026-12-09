@@ -172,7 +172,7 @@ def build(root, plugin):
         store._write([{"credential_id": encode(b"fixture-software-passkey"), "algorithm": -8, "public_key": public,
             "counter": 0, "aaguid": "00" * 16, "label": "FIXTURE ONLY", "created": "fixture", "last_used": None}])
     sessions = Sessions(paths, secrets.token_bytes(32), credential_active=lambda _: True)
-    session = sessions.exchange(sessions.issue_code(encode(b"fixture-software-passkey"), "ui.fixture.example.test"), "ui.fixture.example.test")
+    session = sessions.exchange(sessions.issue_code(encode(b"fixture-software-passkey"), "ui.fixture.example.test", "0" * 64), "ui.fixture.example.test", "0" * 64)
     auth = PluginAuthorization(paths, grants, ceremonies, sessions, Ed25519PrivateKey.generate())
     host = FixtureHost(paths)
     proc = paths.root / "dev/proc"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import hashlib
 import json
 import secrets
 import socket
@@ -13,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, Limits, check_csrf,
+from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, LOGIN_COOKIE, Limits, check_csrf,
                            cookie, proof, read_cookie)
 
 ASSETS = Path(__file__).parent / "static"
@@ -24,6 +25,12 @@ class Gate:
         self.auth_host, self.hosts = config["auth_host"], config["hosts"]
         self.apid, self.proof_key, self.proxy_token = apid, proof_key, proxy_token
         self.limits = Limits()
+
+    def login_redirect(self, host):
+        nonce = secrets.token_urlsafe(32)
+        binding = hashlib.sha256(nonce.encode()).hexdigest()
+        return 303, {"Location": f"https://{self.auth_host}/login?" + urlencode({"host": host, "nonce_hash": binding}),
+                     "Set-Cookie": cookie(LOGIN_COOKIE, nonce, same_site="Lax")}, b""
 
     def handle(self, method, target, headers, body):
         host = headers.get("Host", "")
@@ -44,7 +51,7 @@ class Gate:
                 return 403, {}, b"Cross-origin UI request refused. Open the dashboard directly and try again."
             session = read_cookie(headers, SESSION_COOKIE)
             if len(session) != 43:
-                return 303, {"Location": f"https://{self.auth_host}/login?" + urlencode({"host": host})}, b""
+                return self.login_redirect(host)
             try:
                 result = self.apid("session.check", {"host": host, "session": session})
                 if result["plugin"] != self.hosts.get(host):
@@ -52,15 +59,19 @@ class Gate:
             except OSError:
                 return 503, {}, b"The gate cannot reach apid. Inspect systemctl status boxmunge-apid-gate.service over SSH."
             except ValueError:
-                return 303, {"Location": f"https://{self.auth_host}/login?" + urlencode({"host": host})}, b""
+                return self.login_redirect(host)
             return 200, {"X-Boxmunge-Session-Proof": proof(self.proof_key, session, result["plugin"])}, b""
         if method == "GET" and path == "/__boxmunge/session" and host in self.hosts:
             values = query.get("code", [])
             if len(values) != 1 or len(values[0]) > 128:
                 raise ValueError("Login code is missing. Sign in again.")
             self.limits.attempt(headers.get("X-Real-IP", "unknown"), "exchange")
-            result = self.apid("session.exchange", {"host": host, "code": values[0]})
-            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": cookie(SESSION_COOKIE, result["session"])}, (ASSETS / "session.html").read_bytes()
+            nonce = read_cookie(headers, LOGIN_COOKIE)
+            if len(nonce) != 43:
+                raise ValueError("Login browser binding is missing. Open the dashboard and sign in again.")
+            result = self.apid("session.exchange", {"host": host, "code": values[0],
+                                                  "nonce_hash": hashlib.sha256(nonce.encode()).hexdigest()})
+            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": [cookie(SESSION_COOKIE, result["session"]), cookie(LOGIN_COOKIE, "", clear=True, same_site="Lax")]}, (ASSETS / "session.html").read_bytes()
         if method == "GET" and path == "/__boxmunge/session.js" and host in self.hosts:
             return 200, {"Content-Type": "text/javascript"}, (ASSETS / "session.js").read_bytes()
         if method == "POST" and path == "/__boxmunge/logout" and host in self.hosts:
@@ -196,8 +207,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         for key, value in {"Content-Type": "application/json", "Cache-Control": "no-store",
                            "Content-Security-Policy": CSP, "Referrer-Policy": "no-referrer",
-                           "X-Content-Type-Options": "nosniff", **headers}.items():
-            self.send_header(key, value)
+                           "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin", **headers}.items():
+            for entry in value if isinstance(value, list) else [value]:
+                self.send_header(key, entry)
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Connection", "close")
         self.end_headers()

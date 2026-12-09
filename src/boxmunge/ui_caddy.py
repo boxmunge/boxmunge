@@ -47,9 +47,12 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
                 "            forward_auth " + GATE_UPSTREAM.replace(":8000", ":8001") + " {", "                uri /forward-auth",
                 "                copy_headers X-Boxmunge-Session-Proof"]
             lines += _proxy_headers(proxy_token, 16)
-            lines += ["            }", f"            reverse_proxy {plugin_upstream(name)} {{",
+            lines += ["            }", "            @service_worker header Service-Worker script",
+                '            respond @service_worker "Service workers are unavailable on this dashboard." 403',
+                f"            reverse_proxy {plugin_upstream(name)} {{",
                 "                header_up -Cookie", "                header_up -Authorization",
-                "                header_up -X-Gate-Proxy", "            }", "        }", "    }"]
+                "                header_up -X-Gate-Proxy", "                header_down -Set-Cookie",
+                "                header_down -Service-Worker-Allowed", "            }", "        }", "    }"]
         sites.append("\n".join([*lines, "}", ""]))
     return "\n".join(sites)
 

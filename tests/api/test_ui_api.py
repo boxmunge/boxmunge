@@ -15,10 +15,10 @@ system = shared.system
 def test_gate_login_exchange_cookie_host_and_revocation(system):
     _, auth, device, _, _ = system
     service = UiService(auth)
-    options = service.call("login.start", {"host": "ui.example.com"})
+    options = service.call("login.start", {"host": "ui.example.com", "nonce_hash": "0" * 64})
     response = device.response(decode(options["publicKey"]["challenge"]), rp=RP, counter=2)
-    result = service.call("login.complete", {"id": options["id"], "host": "ui.example.com", "response": response, "address": "192.0.2.1"})
-    session = service.call("session.exchange", {"host": "ui.example.com", "code": result["code"]})["session"]
+    result = service.call("login.complete", {"id": options["id"], "host": "ui.example.com", "nonce_hash": "0" * 64, "response": response, "address": "192.0.2.1"})
+    session = service.call("session.exchange", {"host": "ui.example.com", "nonce_hash": "0" * 64, "code": result["code"]})["session"]
     assert service.call("session.check", {"host": "ui.example.com", "session": session})["plugin"] == "dashboard"
     service.call("session.logout", {"session": session})
     with pytest.raises(VerificationError):
@@ -53,6 +53,21 @@ def test_unknown_destination_or_fields_cannot_start_login(system):
     _, auth, _, _, _ = system
     service = UiService(auth)
     with pytest.raises(VerificationError):
-        service.call("login.start", {"host": "evil.example.com"})
+        service.call("login.start", {"host": "evil.example.com", "nonce_hash": "0" * 64})
     with pytest.raises(Exception):
         service.call("login.start", {"host": "ui.example.com", "redirect": "https://evil.example.com"})
+
+
+def test_login_binding_survives_start_completion_and_exchange(system):
+    _, auth, device, _, _ = system
+    service = UiService(auth)
+    binding = "a" * 64
+    options = service.call("login.start", {"host": "ui.example.com", "nonce_hash": binding})
+    response = device.response(decode(options["publicKey"]["challenge"]), rp=RP, counter=2)
+    params = {"host": "ui.example.com", "nonce_hash": "b" * 64, "id": options["id"], "response": response, "address": "192.0.2.1"}
+    with pytest.raises(VerificationError):
+        service.call("login.complete", params)
+    code = service.call("login.complete", {**params, "nonce_hash": binding})["code"]
+    with pytest.raises(VerificationError):
+        service.call("session.exchange", {"host": "ui.example.com", "code": code, "nonce_hash": "b" * 64})
+    assert service.call("session.exchange", {"host": "ui.example.com", "code": code, "nonce_hash": binding})["session"]

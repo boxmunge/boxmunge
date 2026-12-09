@@ -92,7 +92,20 @@ class ApiApp:
 
     def event_stream(self, target: str, last_ids: list[str] | None) -> sse.EventStream:
         return sse.EventStream(target, last_ids, lambda name, params:
-            self._invoker.invoke(name, params, self._principal).data)
+            self._invoker.invoke(name, params, self._principal).data, approvals=self.approval_snapshot)
+
+    def approval_snapshot(self):
+        from boxmunge.api.principal import PrincipalKind
+        if self._principal.kind is not PrincipalKind.PLUGIN:
+            return {"approvals": []}
+        auth = self._invoker._authorization
+        if auth is None:
+            return {"approvals": []}
+        grant = auth.grants.authorize(self._principal, {})
+        states = auth.ceremonies.states(self._principal, allows=grant.allows)
+        if auth.grants.authorize(self._principal, {}) != grant:
+            raise ActionError(ErrorCode.FORBIDDEN, "Plugin grant changed; reconnect to its API socket.")
+        return {"approvals": states}
 
     def _route(self, method: str, path: str,
                body: bytes | None) -> tuple[int, dict[str, Any]]:
@@ -120,6 +133,20 @@ class ApiApp:
             if auth is None:
                 raise ActionError(ErrorCode.UNAVAILABLE, "This API has no gate. Use the explicit fixture controls demo on a laptop.")
             return 200, ok_body({"auth_origin": "https://" + auth.ceremonies.rp_id, "mode": self._mode})
+        if method == "GET" and (path == "/v1/approvals" or path.startswith("/v1/approvals/")):
+            from boxmunge.api.principal import PrincipalKind
+            if self._principal.kind is not PrincipalKind.PLUGIN:
+                raise ActionError(ErrorCode.FORBIDDEN, "Only plugins read their own approval states.")
+            if path == "/v1/approvals":
+                return 200, ok_body(self.approval_snapshot())
+            from boxmunge.api.jobs import JOB_ID_PATTERN
+            identifier = path.removeprefix("/v1/approvals/")
+            if not re.fullmatch(JOB_ID_PATTERN, identifier):
+                raise ActionError(ErrorCode.APPROVAL_INVALID, "Use one valid approval id.")
+            for state in self.approval_snapshot()["approvals"]:
+                if state["approval_id"] == identifier:
+                    return 200, ok_body(state)
+            raise ActionError(ErrorCode.NOT_FOUND, "This approval is absent or no longer available to this plugin.")
         if method == "POST" and path == "/v1/approvals":
             from boxmunge.api.admission import parse
             from boxmunge.api.principal import PrincipalKind

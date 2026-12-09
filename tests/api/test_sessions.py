@@ -14,19 +14,19 @@ def service(paths):
     now = [1000]
     active = [True]
     store = Sessions(paths, KEY, credential_active=lambda _: active[0], clock=lambda: now[0])
-    code = store.issue_code("credential", "ui.example.com")
-    session = store.exchange(code, "ui.example.com")
+    code = store.issue_code("credential", "ui.example.com", "0" * 64)
+    session = store.exchange(code, "ui.example.com", "0" * 64)
     return store, now, active, session
 
 
 def test_host_bound_code_is_single_use(service):
     store, _, _, _ = service
-    code = store.issue_code("credential", "ui.example.com")
+    code = store.issue_code("credential", "ui.example.com", "0" * 64)
     with pytest.raises(VerificationError):
-        store.exchange(code, "other.example.com")
-    store.exchange(code, "ui.example.com")
+        store.exchange(code, "other.example.com", "0" * 64)
+    store.exchange(code, "ui.example.com", "0" * 64)
     with pytest.raises(VerificationError):
-        store.exchange(code, "ui.example.com")
+        store.exchange(code, "ui.example.com", "0" * 64)
 
 
 @pytest.mark.parametrize("alter", ["plugin", "key", "tamper", "expired", "future"])
@@ -99,3 +99,27 @@ def test_failed_persistence_does_not_accept_proof(service, monkeypatch):
     monkeypatch.setattr(store, "_write", fail)
     with pytest.raises(OSError, match="disk full"):
         store.consume(make_proof(KEY, session, "dashboard", now=now[0]), "dashboard")
+
+
+def test_login_code_requires_its_browser_binding(service):
+    store, _, _, _ = service
+    code = store.issue_code("credential", "ui.example.com", "a" * 64)
+    with pytest.raises(VerificationError):
+        store.exchange(code, "ui.example.com", "b" * 64)
+    session = store.exchange(code, "ui.example.com", "a" * 64)
+    assert session
+    with pytest.raises(VerificationError):
+        store.exchange(code, "ui.example.com", "a" * 64)
+
+
+def test_operator_can_list_and_revoke_a_session_by_public_id(service):
+    from boxmunge.api.principal import Principal, Tier
+    store, _, _, session = service
+    operator = Principal.operator()
+    records = store.listing(operator)
+    assert [record["id"] for record in records] == [digest(session)]
+    store.revoke_id(operator, records[0]["id"])
+    with pytest.raises(VerificationError):
+        store.touch(session, "ui.example.com")
+    with pytest.raises(VerificationError):
+        store.listing(Principal.plugin("dashboard", Tier.OBSERVE))

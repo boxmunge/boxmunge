@@ -59,7 +59,7 @@ def test_approval_bound_to_plugin_action_params_and_plan(setup):
 
 def test_challenges_are_single_use_and_purpose_bound(setup):
     service, device, _ = setup
-    challenge = service.login()
+    challenge = service.login(nonce_hash="0" * 64)
     assertion = device.response(decode(challenge["publicKey"]["challenge"]), counter=2)
     with pytest.raises(VerificationError, match="purpose"):
         service.complete(challenge["id"], "approve", assertion)
@@ -129,7 +129,7 @@ def test_live_resource_grant_is_checked_again(setup):
 
 def test_two_simultaneous_assertions_only_one_succeeds(setup):
     service, device, _ = setup
-    options = service.login()
+    options = service.login(nonce_hash="0" * 64)
     response = device.response(decode(options["publicKey"]["challenge"]), counter=2)
     def complete(_):
         try:
@@ -155,7 +155,7 @@ def test_govern_flags_and_unsupported_plans_cannot_be_approved(setup):
 def test_audit_failure_does_not_redeem_a_challenge(setup, monkeypatch):
     from boxmunge.api.audit import AuditError, AuditLog
     service, device, _ = setup
-    options = service.login()
+    options = service.login(nonce_hash="0" * 64)
     response = device.response(decode(options["publicKey"]["challenge"]), counter=2)
     def failed(*args):
         raise AuditError("injected audit failure")

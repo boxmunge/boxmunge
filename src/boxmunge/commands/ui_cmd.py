@@ -51,6 +51,17 @@ def run(args, paths):
     elif args[:1] == ["app-keys"]:
         from boxmunge.commands.ui_app_keys import run_app_keys
         run_app_keys(args[1:], paths)
+    elif args[:2] == ["sessions", "list"]:
+        parsed = parse_args("ui", args[2:], flags={"--json"})
+        records = Operator().sessions()
+        print(json.dumps(records, indent=2) if parsed.has("--json") else
+              "\n".join(f"{record['id']}  {record['host']}  {record['credential']}" for record in records) or "No browser sessions.")
+    elif args[:2] == ["sessions", "revoke"]:
+        parsed = parse_args("ui", args[2:], max_positional=1)
+        if len(parsed.positional) != 1:
+            usage_error("ui", "sessions revoke needs one id from ui sessions list")
+        Operator().revoke_session(parsed.positional[0])
+        print("Browser session revoked. Its unused session proofs are now refused.")
     elif args[:2] == ["passkeys", "list"]:
         parsed = parse_args("ui", args[2:], flags={"--json"})
         keys = (Operator() if remote else PasskeyStore(paths)).listing(principal)
@@ -88,4 +99,4 @@ def run(args, paths):
             print("Passkey enrolled." if record["status"] == "approved" else
                   "Passkey not enrolled yet. Complete the browser step or run ui enroll again.")
     else:
-        usage_error("ui", "Choose setup, enroll, enrollment, passkeys list/remove, or auth-host set.")
+        usage_error("ui", "Choose setup, enroll, enrollment, passkeys list/remove, sessions list/revoke, or auth-host set.")

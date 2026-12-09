@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import pytest
+import hashlib
+from urllib.parse import parse_qs, urlsplit
 
 from gate.app import Gate
-from gate.security import CSRF_COOKIE, CSP, Limits, cookie, proof
+from gate.security import CSRF_COOKIE, CSP, LOGIN_COOKIE, Limits, cookie, proof
 from boxmunge.api.sessions import Sessions
 from boxmunge.ui_caddy import generate
 
@@ -44,7 +46,11 @@ def test_proxy_token_and_host_are_required(gate):
 
 def test_forward_auth_redirects_without_session_and_attaches_proof(gate):
     status, result, _ = gate.handle("GET", "/forward-auth", headers("ui.example.com"), b"")
-    assert status == 303 and result["Location"] == "https://auth.example.com/login?host=ui.example.com"
+    assert status == 303
+    assert result["Location"].startswith("https://auth.example.com/login?host=ui.example.com&nonce_hash=")
+    nonce = result["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
+    assert parse_qs(urlsplit(result["Location"]).query)["nonce_hash"] == [hashlib.sha256(nonce.encode()).hexdigest()]
+    assert "HttpOnly" in result["Set-Cookie"] and result["Set-Cookie"].startswith(LOGIN_COOKIE + "=")
     h = {**headers("ui.example.com"), "Cookie": "__Host-boxmunge-session=sssssssssssssssssssssssssssssssssssssssssss"}
     status, result, _ = gate.handle("GET", "/forward-auth", h, b"")
     assert status == 200 and result["X-Boxmunge-Session-Proof"].count(".") == 1
@@ -53,7 +59,7 @@ def test_forward_auth_redirects_without_session_and_attaches_proof(gate):
 
 def test_gate_proof_matches_apid_verifier(paths):
     store = Sessions(paths, KEY, credential_active=lambda _: True, clock=lambda: 1000)
-    session = store.exchange(store.issue_code("key", "ui.example.com"), "ui.example.com")
+    session = store.exchange(store.issue_code("key", "ui.example.com", "0" * 64), "ui.example.com", "0" * 64)
     assert store.consume(proof(KEY, session, "dashboard", now=1000), "dashboard")
 
 
@@ -76,10 +82,10 @@ def test_gate_serves_only_own_static_content_and_strict_cookie(gate):
 
 
 def test_exchange_uses_a_new_same_origin_page_before_dashboard(gate):
-    status, result, body = gate.handle("GET", "/__boxmunge/session?code=abc", headers("ui.example.com"), b"")
-    assert status == 200 and "__Host-boxmunge-session=" in result["Set-Cookie"]
+    status, result, body = gate.handle("GET", "/__boxmunge/session?code=abc", {**headers("ui.example.com"), "Cookie": LOGIN_COOKIE + "=" + "n" * 43}, b"")
+    assert status == 200 and "__Host-boxmunge-session=" in result["Set-Cookie"][0]
     assert b"/__boxmunge/session.js" in body
-    assert gate.calls == [("session.exchange", {"host": "ui.example.com", "code": "abc"})]
+    assert gate.calls == [("session.exchange", {"host": "ui.example.com", "code": "abc", "nonce_hash": hashlib.sha256(("n" * 43).encode()).hexdigest()})]
 
 
 def test_limits_are_per_address_and_purpose_with_ipv6_subnets():
@@ -128,10 +134,10 @@ def test_missing_or_short_cookies_do_not_reach_apid(gate):
 
 def test_exchange_is_limited_per_address(gate):
     for _ in range(12):
-        gate.handle("GET", "/__boxmunge/session?code=abc", headers("ui.example.com"), b"")
+        gate.handle("GET", "/__boxmunge/session?code=abc", {**headers("ui.example.com"), "Cookie": LOGIN_COOKIE + "=" + "n" * 43}, b"")
     with pytest.raises(ValueError, match="Too many"):
-        gate.handle("GET", "/__boxmunge/session?code=abc", headers("ui.example.com"), b"")
-    h = {**headers("ui.example.com"), "X-Real-IP": "198.51.100.1"}
+        gate.handle("GET", "/__boxmunge/session?code=abc", {**headers("ui.example.com"), "Cookie": LOGIN_COOKIE + "=" + "n" * 43}, b"")
+    h = {**headers("ui.example.com"), "X-Real-IP": "198.51.100.1", "Cookie": LOGIN_COOKIE + "=" + "n" * 43}
     assert gate.handle("GET", "/__boxmunge/session?code=abc", h, b"")[0] == 200
 
 
@@ -139,3 +145,16 @@ def test_unknown_operation_does_not_spend_login_budget(gate):
     for _ in range(30):
         assert gate.handle("POST", "/api/unknown", headers(csrf=True), b"{}")[0] == 404
     assert gate.handle("POST", "/api/login.start", headers(csrf=True), b'{"host":"ui.example.com"}')[0] == 200
+
+
+def test_missing_login_cookie_never_exchanges_a_code(gate):
+    with pytest.raises(ValueError, match="browser binding"):
+        gate.handle("GET", "/__boxmunge/session?code=abc", headers("ui.example.com"), b"")
+    assert not gate.calls
+
+
+def test_plugin_response_headers_and_service_workers_are_confined():
+    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN)
+    assert "header Service-Worker script" in config
+    assert 'respond @service_worker "Service workers are unavailable on this dashboard." 403' in config
+    assert "header_down -Set-Cookie" in config and "header_down -Service-Worker-Allowed" in config

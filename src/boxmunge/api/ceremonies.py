@@ -125,12 +125,14 @@ class Ceremonies:
             "authenticatorSelection": {"userVerification": "required", "residentKey": "preferred"},
             "attestation": "none", "timeout": 120000}
 
-    def login(self, host: str | None = None) -> dict[str, Any]:
+    def login(self, host: str | None = None, *, nonce_hash: str) -> dict[str, Any]:
+        from boxmunge.api.sessions import nonce_binding
+        nonce_binding(nonce_hash)
         with exclusive_lock(self.keys.lock):
             ids = [entry["credential_id"] for entry in self.keys._read()]
         if not ids:
             raise VerificationError("No passkey enrolled; the operator runs ui enroll over SSH.")
-        record = self._issue("login", {"host": host}, 120)
+        record = self._issue("login", {"host": host, "nonce_hash": nonce_hash}, 120)
         return {"id": record["id"], "publicKey": {"challenge": record["challenge"],
             "rpId": self.rp_id, "allowCredentials": [{"type": "public-key", "id": key} for key in ids],
             "userVerification": "required", "timeout": 120000}}
@@ -189,6 +191,8 @@ class Ceremonies:
         with exclusive_lock(self.lock):
             records = self._read()
             record = self._require(records, identifier, purpose)
+            if purpose == "approve" and record["payload"].get("plan") is None:
+                raise VerificationError("This approval plan is still being prepared. Wait for its link before confirming.")
             if record["used"]:
                 raise VerificationError("Challenge was already used; start a new ceremony.")
             if purpose == "enroll" and (not isinstance(token, str) or not hmac.compare_digest(
@@ -219,6 +223,17 @@ class Ceremonies:
                 raise
             outcome(audit, self.paths, "gate", action, "succeeded", metadata)
             return {"id": identifier, "credential": key.credential_id, "status": "approved"}
+
+    def states(self, principal, *, allows=lambda project: True):
+        with exclusive_lock(self.lock):
+            now = self.clock()
+            return [{"approval_id": record["id"], "expires": record["expires"],
+                     "status": "expired" if record["expires"] <= now else
+                         "approved" if record["status"] == "approved" else
+                         "failed" if record["used"] else "pending"}
+                    for record in self._read().values()
+                    if record["purpose"] == "approve" and record["payload"].get("principal") == principal.id
+                    and allows(record["payload"]["params"].get("project"))]
 
     def approved(self, identifier: str, principal: Principal, name: str, params: dict[str, Any]) -> dict:
         with exclusive_lock(self.lock):

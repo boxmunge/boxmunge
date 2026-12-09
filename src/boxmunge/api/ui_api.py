@@ -28,8 +28,8 @@ class UiService:
 
     def call(self, name: str, params: dict) -> dict:
         fields = {
-            "login.start": {"host"}, "login.complete": {"host", "id", "response", "address"},
-            "session.exchange": {"host", "code"}, "session.check": {"host", "session"},
+            "login.start": {"host", "nonce_hash"}, "login.complete": {"host", "id", "response", "address", "nonce_hash"},
+            "session.exchange": {"host", "code", "nonce_hash"}, "session.check": {"host", "session"},
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
             "enroll.complete": {"id", "token", "response"}, "approval.options": {"id"},
             "approval.complete": {"id", "response", "address"},
@@ -65,15 +65,18 @@ class UiService:
     def _call(self, name, p):
         c = self.ceremonies
         if name == "login.start":
-            return c.login(p["host"])
+            return c.login(p["host"], nonce_hash=p["nonce_hash"])
         if name == "login.complete":
             pending = c.pending(p["id"], "login")
-            if pending["payload"]["host"] != p["host"]:
+            from boxmunge.api.sessions import nonce_binding
+            nonce_binding(p["nonce_hash"])
+            if (pending["payload"]["host"] != p["host"] or
+                    not hmac.compare_digest(pending["payload"]["nonce_hash"], p["nonce_hash"])):
                 raise VerificationError("Login belongs to another UI host. Start again here.")
             result = c.complete(p["id"], "login", p["response"])
-            return {"code": self.sessions.issue_code(result["credential"], p["host"])}
+            return {"code": self.sessions.issue_code(result["credential"], p["host"], pending["payload"]["nonce_hash"])}
         if name == "session.exchange":
-            return {"session": self.sessions.exchange(p["code"], p["host"])}
+            return {"session": self.sessions.exchange(p["code"], p["host"], p["nonce_hash"])}
         if name == "session.check":
             return {**self.sessions.touch(p["session"], p["host"]), "plugin": self.host_plugin(p["host"])}
         if name == "session.logout":
@@ -90,8 +93,9 @@ class UiService:
         if name == "approval.options":
             pending = c.pending(p["id"], "approve")
             payload = pending["payload"]
+            if payload.get("plan") is None:
+                raise VerificationError("This approval plan is still being prepared. Wait for its link before confirming.")
             return {"id": pending["id"], "plan": plan_text(payload["action"], payload["params"], payload["plan"]),
-                "return_origin": "https://" + self.auth.grants.get(payload["principal"].partition(":")[2]).host,
                 "publicKey": {"challenge": pending["challenge"], "rpId": c.rp_id,
                     "userVerification": "required", "timeout": 120000,
                     "allowCredentials": [{"type": "public-key", "id": key["credential_id"]}

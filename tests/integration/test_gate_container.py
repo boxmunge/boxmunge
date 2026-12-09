@@ -50,6 +50,15 @@ assert os.getuid() == 65530
 assert 'frame-ancestors' in response.headers['Content-Security-Policy']
 assert '__Host-boxmunge-csrf=' in response.headers['Set-Cookie']
 assert b'gate.js' in response.read()
+assert response.headers['Cross-Origin-Opener-Policy'] == 'same-origin'
+import http.client
+c = http.client.HTTPConnection('127.0.0.1', 8001, timeout=1)
+c.request('GET', '/forward-auth', headers={'Host': 'ui.example.com', 'X-Gate-Proxy': 'a' * 64})
+r = c.getresponse()
+assert r.status == 303
+assert '__Host-boxmunge-login-nonce=' in r.headers['Set-Cookie']
+assert 'nonce_hash=' in r.headers['Location']
+c.close()
 try: open('/app/planted', 'w')
 except OSError: pass
 else: raise AssertionError('root filesystem is writable')
@@ -74,3 +83,5 @@ def test_generated_gate_caddy_config_is_valid():
     result = docker("run", "--rm", "-i", "--network", "none", "caddy:2-alpine", "caddy", "adapt",
                     "--config", "/dev/stdin", "--adapter", "caddyfile", "--validate", input=config)
     assert '"apps"' in result
+    assert 'Service-Worker' in result and 'Set-Cookie' in result
+    assert ':8001' in result

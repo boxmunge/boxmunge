@@ -89,8 +89,10 @@ Failure:
 | `POST /v1/actions/<name>` | yes | Invoke. Body: `{"params": {...}}` |
 | `GET /v1/jobs/<id>` | yes | One job record (same as `job.get`) |
 | `GET /v1/jobs/<id>/events` | yes | Server-sent events for one job; `Last-Event-ID` resumes |
-| `GET /v1/events` | yes | Current status, health and recent-job snapshots for dashboards |
-| `POST /v1/approvals` | yes, installed plugins | Request an operator approval for one operate call |
+| `GET /v1/events` | yes | Status, health, recent-job snapshots and own approval state changes |
+| `POST /v1/approvals` | yes, installed plugins | Request an approval with a fresh live-session proof |
+| `GET /v1/approvals` | yes | Current states of this plugin’s own approvals for reconnect catch-up |
+| `GET /v1/approvals/<id>` | yes | One of this plugin’s own approval states |
 
 An endpoint that is not served yet answers `404 not_found`. JSON clients can also poll
 `job.events` with `after` set to the last `seq` you saw.
@@ -336,13 +338,20 @@ this control.
 
 High-risk calls need the operator's fresh approval:
 
-1. `POST /v1/approvals` with `{"action": "project.pause", "params": {"project": "shop"}}`.
+1. `POST /v1/approvals` with `{"action": "project.pause", "params": {"project": "shop"}, "session_proof": "<fresh gate proof>"}`.
    The server resolves the call into a plan (the exact release and snapshot) and returns
    `{"approval_id", "approve_url"}`.
 2. Send the operator's browser to `approve_url`. The platform's own page shows the plan, and the
    operator confirms with a passkey. Your plugin never sees the credential.
-3. `POST /v1/actions/project.pause` with `{"params": {...}, "approval": {"approval_id": "..."}}`.
+3. Wait for the matching `approval` event on the existing `/v1/events` SSE stream.
+   Only this plugin's approvals are included. Each event has `approval_id`, `status` and `expires`;
+   status is `pending`, `approved`, `failed`, `expired` or `unavailable`.
+   After reconnect, a single `GET /v1/approvals` provides current states. Events may overlap
+   catch-up results, so handle them idempotently. Gate pages use COOP and send no popup messages.
+4. Once approved, `POST /v1/actions/project.pause` with `{"params": {...}, "approval": {"approval_id": "..."}}`.
    You get a job back. Retrying the same call with the same approval returns the same job.
+
+A plugin may have four pending approvals. Login and enrollment have reserved capacity.
 
 An approval is good for one call, for two minutes, and only for exactly the parameters and plan the
 operator saw. If the project changes before the job runs, the job fails with `stale_approval`. A
@@ -559,3 +568,9 @@ and approval ids, shared durably by every app worker.
 If an earlier development build left UI records directly under `state/`, the services refuse
 to import them. As supervisor, move those copies aside, then run `ui enroll` and sign in again.
 The error names the files to move. Do this before enabling the UI services after an upgrade.
+
+Browser login begins on the plugin host. Its HttpOnly `__Host-boxmunge-login-nonce` cookie
+is hashed into the login ceremony and exchange code, and the exchange requires that binding.
+The gate clears this nonce when it sets the session cookie. Plugin responses cannot set cookies
+or register service workers. SSH operators can inspect and revoke browser sessions with
+`ui sessions list` and `ui sessions revoke <id>`; listed IDs are hashes, never session cookies.

@@ -56,7 +56,8 @@ load plugin assets on the gate's origin.
 
 | Local route | apid request | Use |
 |---|---|---|
-| GET `/api/live` | GET `/v1/events` | Fleet snapshots, health and recent jobs through SSE |
+| GET `/api/live` | GET `/v1/events` | Fleet snapshots and own approval changes through SSE |
+| GET `/api/approvals` | GET `/v1/approvals` | Current own approval states after SSE reconnect |
 | GET `/api/job-stream?id=…` | GET `/v1/jobs/ID/events` | Job progress; resume with Last-Event-ID |
 | GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
 | GET `/api/security?project=…` | `security.project` | CVE findings as plain text |
@@ -106,9 +107,10 @@ ignore unfamiliar result fields. Build elements with `textContent`, never
    user's click, open a blank popup, request an approval, and check its returned
    URL against `/v1/ui`'s exact gate origin and the returned approval ID. The
    gate shows apid's plan and performs the passkey step.
-6. Accept `boxmunge-approved` only from that popup, on that origin, with that
-   exact approval ID. Publish the identical call with `approval_id`, then follow
-   its job through SSE. Handle cancellation, blocked popups and expiry visibly.
+6. Wait for the exact approval ID to become `approved` on the dashboard's existing
+   SSE stream. A single GET of `/api/approvals` catches up after reconnect. The gate
+   uses COOP and has no opener result channel. Publish the identical call once with
+   `approval_id`, then follow its job through SSE. Show failed or expired states clearly.
 
 Retrying a published high-risk call returns the same job. It never starts a
 terminal job again. A stale plan requires a new request. An app timeout may
@@ -151,7 +153,7 @@ synthetic approval flow do not replace a real passkey/browser check on HTTPS.
 | Signature or nonce refused | Reload public keys; share durable replay storage across all workers |
 | Low-risk action needs login | Sign in again; the plugin server needs the gate's fresh proof |
 | High-risk action runs without a passkey | Fix the declaration and API checks; never let the plugin choose risk |
-| Popup gives no result | Allow popups; check exact origin, source window and approval ID |
+| Popup gives no result | Allow popups; check the SSE connection and matching approval ID |
 | Job says stale approval | Inspect the changed release, key or manifest; request a new action |
 | App timed out | Inspect the app's state and job log before asking again |
 | Stream disconnected | Keep a stale notice visible and let EventSource reconnect |

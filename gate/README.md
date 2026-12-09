@@ -34,3 +34,8 @@ Run the small checks with `pytest tests/test_gate.py tests/api/test_ui_api.py`. 
 Docker file is `tests/integration/test_gate_container.py`. It checks the image with no network
 and a read-only root filesystem, and asks Caddy to validate generated routing rules. It does
 not prove the separate app socket mapping required before enabling the app relay.
+
+Forward-auth has its own listener on port 8001; static pages and body requests use port 8000.
+Login codes require the initiating browser's HttpOnly nonce cookie. Gate pages send COOP and
+approval results appear only on the plugin's existing SSE stream, with a GET for reconnect
+catch-up. The operator can inspect or revoke browser sessions over SSH with `ui sessions`.

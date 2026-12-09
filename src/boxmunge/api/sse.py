@@ -57,7 +57,7 @@ def frame(event: str, data: dict[str, Any], identifier: int | str | None = None)
 
 
 class EventStream:
-    def __init__(self, target: str, last_ids: list[str] | None, read: Read) -> None:
+    def __init__(self, target: str, last_ids: list[str] | None, read: Read, *, approvals=None) -> None:
         parsed = urlsplit(target)
         if parsed.query or parsed.fragment:
             raise ActionError(ErrorCode.INVALID_PARAMS,
@@ -68,6 +68,8 @@ class EventStream:
                               "Unknown event stream. Use /v1/events or /v1/jobs/<id>/events.")
         self.read, self.job_id = read, match[1] if match else None
         self.after = cursor(last_ids) if self.job_id else 0
+        self.approvals = approvals
+        self.approval_states = {}
         self.fingerprint: str | None = None
         self.initial = self._poll(initial=True)  # authorize/read BEFORE sending HTTP 200
 
@@ -77,10 +79,19 @@ class EventStream:
                     "jobs": self.read("jobs.list", {"limit": 12})}
             identity = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"),
                                                  allow_nan=False).encode()).hexdigest()
-            if self.fingerprint == identity:
-                return []
-            self.fingerprint = identity
-            return [frame("snapshot", data, identity)]
+            result = []
+            if self.fingerprint != identity:
+                self.fingerprint = identity
+                result.append(frame("snapshot", data, identity))
+            if self.approvals is not None:
+                states = {state["approval_id"]: state for state in self.approvals()["approvals"]}
+                for identifier, state in states.items():
+                    if self.approval_states.get(identifier) != state:
+                        result.append(frame("approval", state))
+                for identifier in self.approval_states.keys() - states.keys():
+                    result.append(frame("approval", {**self.approval_states[identifier], "status": "unavailable"}))
+                self.approval_states = states
+            return result
         job = self.read("job.get", {"id": self.job_id})
         events = self.read("job.events", {"id": self.job_id, "after": 0 if initial else self.after})["events"]
         if initial and self.after > max((event["seq"] for event in events), default=0):
