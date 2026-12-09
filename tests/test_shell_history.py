@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 PROMPT = b"boxmunge> "
-UP, CTRL_R, CTRL_D = b"\x1b[A", b"\x12", b"\x04"
+UP, DOWN, CTRL_R, CTRL_D = b"\x1b[A", b"\x1b[B", b"\x12", b"\x04"
 
 _CHILD = (
     "import boxmunge.shell as s\n"
@@ -78,7 +78,12 @@ class _Session:
                     self.out += chunk
             except OSError:
                 break
-        done, _ = os.waitpid(self.pid, os.WNOHANG)
+        done = 0
+        for _ in range(50):  # the child may still be exiting when its output ends
+            done, _status = os.waitpid(self.pid, os.WNOHANG)
+            if done:
+                break
+            time.sleep(0.1)
         if not done:  # ctrl-d does not end a prompt that still holds text
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
@@ -165,6 +170,10 @@ def test_without_a_terminal_no_escape_sequences_are_written(home: Path) -> None:
     "add-git-project app https://user:tok3n@example.com/o/r.git",
     "add-git-project app https://tok3n@example.com/o/r.git",
     'secrets set myapp "KEY=unterminated',
+    "secrets set app DB_PASSWORD hunter2",  # the value as a separate argument
+    "SECRETS set app K=v",
+    '"secrets set app K=v',  # an unclosed leading quote
+    "add-git-project a 'https://u:t@h/r",
 ])
 def test_lines_that_carry_a_secret_are_recognised(line: str) -> None:
     from boxmunge.shell_history import carries_a_secret
@@ -172,7 +181,7 @@ def test_lines_that_carry_a_secret_are_recognised(line: str) -> None:
 
 
 @pytest.mark.parametrize("line", [
-    "secrets set myapp KEY", "secrets list myapp", "status",
+    "secrets list myapp", "status",
     "add-git-project app git@example.com:o/r.git",
     "add-git-project app https://example.com/o/r.git",
 ])
@@ -213,8 +222,14 @@ def test_bracketed_paste_is_off(home: Path) -> None:
 
 
 def test_two_pasted_lines_both_run(home: Path) -> None:
+    # Act as a terminal does: wrap a paste in markers only if asked to, which
+    # readline does (\x1b[?2004h) when bracketed paste is on. Wrapped, the paste
+    # arrives as one line and the later commands are lost.
     s = _Session(home)
-    s.type(b"alpha\rbeta\r", then_prompts=3)
+    paste = b"alpha\rbeta\r"
+    if b"\x1b[?2004h" in s.out:
+        paste = b"\x1b[200~" + paste + b"\x1b[201~"
+    s.type(paste, then_prompts=3)
     text = s.finish()
     assert "Unknown command 'alpha'" in text and "Unknown command 'beta'" in text
 
@@ -223,9 +238,8 @@ def test_tab_does_not_list_files(home: Path) -> None:
     (home / "zzfile1").write_text("")
     (home / "zzfile2").write_text("")
     s = _Session(home)
-    os.write(s.fd, b"zz\t\t\x1b\t")
+    os.write(s.fd, b"zz\t\t\x1b\t\x1b\t")  # tab, tab, then meta-tab twice
     time.sleep(1.0)
-    s.wait_for_prompts(1)
     try:
         s.out += os.read(s.fd, 4096) if select.select([s.fd], [], [], 0.2)[0] else b""
     except OSError:
@@ -248,7 +262,48 @@ def test_a_history_symlink_is_not_followed(home: Path, tmp_path: Path) -> None:
     target.write_text("do-not-touch\n")
     (home / ".boxmunge_history").symlink_to(target)
     s = _Session(home)
-    s.type(b"alpha\r")
+    s.type(UP + b"\r")  # would recall the target's line had it been read
     text = s.finish()
     assert target.read_text() == "do-not-touch\n"
     assert text.count("history will not be saved") == 1
+    assert "Unknown command 'do-not-touch'" not in text
+
+
+def test_a_history_symlink_planted_mid_session_is_not_written_through(
+        home: Path, tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.write_text("do-not-touch\n")
+    s = _Session(home)
+    s.type(b"alpha\r")
+    (home / ".boxmunge_history").unlink()
+    (home / ".boxmunge_history").symlink_to(target)
+    s.type(b"beta\r")
+    text = s.finish()
+    assert target.read_text() == "do-not-touch\n"
+    assert text.count("history will not be saved") == 1
+
+
+def test_a_history_that_is_not_a_regular_file_is_refused(home: Path) -> None:
+    os.mkfifo(home / ".boxmunge_history")  # opening it for writing would block
+    s = _Session(home)
+    s.type(b"alpha\r")
+    assert s.finish().count("history will not be saved") == 1
+
+
+def test_secret_lines_already_in_the_file_are_not_loaded(home: Path) -> None:
+    (home / ".boxmunge_history").write_text("alpha\nsecrets set app K=hunter2\n")
+    s = _Session(home, _CHILD_STUB)
+    s.type(UP + b"\r")  # recalls alpha: the secret line was skipped
+    text = s.finish()
+    assert "hunter2" not in text
+    assert "hunter2" not in (home / ".boxmunge_history").read_text()
+
+
+def test_a_secret_typed_into_a_recalled_line_never_reaches_the_file(home: Path) -> None:
+    # readline keeps edits made to a recalled entry when you move away from it.
+    s = _Session(home, _CHILD_STUB)
+    s.type(b"alpha\r")
+    os.write(s.fd, UP + b"\x15secrets set app K=hunter2" + DOWN)
+    s.type(b"beta\r")
+    s.finish()
+    assert "hunter2" not in (home / ".boxmunge_history").read_text()

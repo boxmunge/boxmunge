@@ -26,6 +26,7 @@ audits writes under /home will log one event per typed line.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import stat
 import sys
@@ -38,14 +39,17 @@ HISTORY_NAME = ".boxmunge_history"
 
 
 def carries_a_secret(line: str) -> bool:
-    """True for a line that holds a secret value: `secrets ... KEY=value`, or a
-    URL with a user name or password in it. Unparsable lines are judged by
-    their words, never let through because the quoting was broken."""
+    """True for a line that may hold a secret value: a `secrets` word with `set`
+    or an `=`, or a URL with a user name or password in it. Judged on what the
+    words could mean, not on whether the shell would accept the line: a line
+    the shell refuses (an unclosed quote, odd case) was still typed, and still
+    holds what was typed. An unparsable line is split on whitespace and quotes."""
     try:
         words = shlex.split(line)
     except ValueError:
-        words = line.split()
-    if "secrets" in words and "=" in line:
+        words = [w for w in re.split(r"""[\s'"]+""", line) if w]
+    folded = {w.casefold() for w in words}
+    if "secrets" in folded and ("set" in folded or "=" in line):
         return True
     return any(without_credentials(w) != w for w in words)
 
@@ -69,6 +73,9 @@ class ShellHistory:
         if "libedit" not in (readline.__doc__ or ""):  # GNU readline; libedit has no such options
             readline.parse_and_bind("set enable-bracketed-paste off")
             readline.parse_and_bind("set disable-completion on")
+            # Edits made to a recalled entry otherwise stay in it: a secret
+            # typed there and then abandoned would be saved with the history.
+            readline.parse_and_bind("set revert-all-at-newline on")
         readline.set_completer(lambda text, state: None)
         readline.set_history_length(HISTORY_LIMIT)
         try:
@@ -111,7 +118,9 @@ class ShellHistory:
                 os.fchmod(f.fileno(), 0o600)
                 count = self._readline.get_current_history_length()
                 for i in range(max(1, count - HISTORY_LIMIT + 1), count + 1):
-                    f.write(self._readline.get_history_item(i) + "\n")
+                    item = self._readline.get_history_item(i)
+                    if not carries_a_secret(item):  # second layer: never written
+                        f.write(item + "\n")
         except Exception as e:
             self._give_up(e)
 
