@@ -926,3 +926,14 @@ service on the restored data; never run `backup_db.py restore` against the servi
 serves.
 
 The app transport uses `app_socket.connect` to open a socket with Linux `O_PATH | O_NOFOLLOW`. It checks the inode, link count, owner and mode, then connects through its pinned `/proc/self/fd` path and checks the kernel peer UID/GID. This is a socket connection, not a regular-file reader. The isolated Docker test in `test_admin_socket_transport.py` checks remapping, ownership, recreation and planted links.
+
+## Git-source v2 primitives (not activated for projects)
+
+`git_mirror.py` provides bare-mirror creation/fetch, unambiguous full-SHA resolution and independent
+per-release trees. It reuses `git_slot`'s as-deploy runner, ref validation, filter refusal and detached
+clone path; mirror releases disable object hardlinks and retain no alternates. Callers hold the
+project/source lock and choose managed paths. `PreparedRelease.sha` is the immutable ref a future
+install transaction must record. Existing checkout-based project registration, deployment and host
+hooks remain unchanged. Per-project source keys, optional signed-tag policy, explicit remote-hook
+acceptance and journaled migration/rollback are not wired; do not treat the primitives as a complete
+or enabled Git-source v2 deployment path.

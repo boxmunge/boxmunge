@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import pwd
 import re
+import shlex
 import stat
 import subprocess
 from pathlib import Path
@@ -197,7 +198,7 @@ def _fetch_hint(repo: Path, stderr: str) -> str:
     return ""
 
 
-def resolve_ref(repo: Path, ref: str) -> str:
+def resolve_ref(repo: Path, ref: str, *, mirror: bool = False) -> str:
     """An operator's ref (--ref, or the manifest's) as a full SHA, from
     origin's refs as the last fetch left them (module docstring)."""
     if not isinstance(ref, str):
@@ -211,7 +212,8 @@ def resolve_ref(repo: Path, ref: str) -> str:
     if ref == "HEAD" or ref.startswith("refs/"):
         raise GitRefError(f"{ref!r} is not a branch or tag name: give a branch or tag of "
                           f"origin, or a full 40-character commit SHA")
-    branch = _commit(repo, f"refs/remotes/origin/{ref}")
+    prefix = "refs/heads" if mirror else "refs/remotes/origin"
+    branch = _commit(repo, f"{prefix}/{ref}")
     tag = _commit(repo, f"refs/tags/{ref}")
     if branch and tag:
         raise GitRefError(f"{ref!r} is both a branch and a tag of origin; give the full "
@@ -357,20 +359,38 @@ def materialise(project_dir: Path, sha: str, release: Path, *, target: GitTarget
     # As root, git runs as deploy: only the clone's own directory is deploy's
     # while root copies into release/, so deploy cannot plant names there.
     chmod_nofollow(release, 0o755)  # whatever root's umask: deploy must reach repo/
-    mkdir_nofollow(clone)
-    chmod_nofollow(clone, 0o755)
-    chown_tree_deploy(clone)
-    result = _git(["clone", "-q", "--local", "--no-checkout", "--template=", "--",
-                   str(source), str(clone)], source, timeout=GIT_TIMEOUT)
-    if result.returncode != 0:
-        raise GitRefError(f"cloning {source} into {clone} failed: {result.stderr.strip()}")
-    _refuse_filters(clone, sha)
-    checkout_detached(clone, sha)
+    clone_commit(source, sha, clone)
     copy_project_entries(project_dir, release, target)
     install_commit_scripts(release, target)
     _refuse_escaping_links(release)
     chown_tree_deploy(release)  # the slot is deploy's, as the user's own stage makes it
     return [SUBMODULE_WARN] if os.path.lexists(clone / ".gitmodules") else []
+
+
+def clone_commit(source: Path, sha: str, clone: Path, *, hardlinks: bool = True,
+                 timeout: int = GIT_TIMEOUT) -> None:
+    """Independent detached clone of an exact commit, without executable config.
+
+    Shared by existing staging and the Git v2 mirror primitive. v2 disables
+    hard links as well as alternates, so even object storage is separate.
+    Caller holds the source/project lock and owns the destination lifecycle.
+    """
+    _require_full_sha(sha, "materialise")
+    if os.path.lexists(clone):
+        raise GitRefError(f"{clone} already exists; choose a new release destination")
+    mkdir_nofollow(clone)
+    chmod_nofollow(clone, 0o755)
+    chown_tree_deploy(clone)
+    separate = [] if hardlinks else ["--no-hardlinks"]
+    result = _git(["clone", "-q", "--local", *separate, "--no-checkout", "--template=", "--",
+                   str(source), str(clone)], source, timeout=timeout)
+    if result.returncode != 0:
+        detail = f"git exited {result.returncode}"  # remote stderr can contain credentials
+        check = f"git -C {shlex.quote(str(source))} fsck"
+        raise GitRefError(f"Cloning the pinned commit failed: {detail}. Run `{check}` "
+                          "as deploy, check source/destination permissions, then repeat the operation.")
+    _refuse_filters(clone, sha)
+    checkout_detached(clone, sha)
 
 
 def _assigns_filter(attributes: str) -> bool:
