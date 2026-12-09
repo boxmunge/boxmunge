@@ -398,11 +398,12 @@ bases the box has. Every registry fetch for a base so goes through the Docker
 daemon and its registry settings; only a tag that a pulling build names is
 resolved by the worker itself.
 This needs disk space for the exported images and their saved archives.
-`BUILDX_BUILDER` and `BUILDX_BAKE_ENTITLEMENTS_FS` are reserved: a Compose file whose
-model changes when they are set is refused. A build sets the second to `0`, which
-turns off bake's own check on local paths outside the project's working directory:
-the handed-over bases live in the building account's cache, and the local build
-inputs a project names are already kept inside the project directory.
+`BUILDX_BUILDER` is reserved: a Compose file whose model changes when it is set
+is refused. Compose's bake keeps refusing local paths outside the project's
+working directory; each build grants it read access to that build's own export
+directory alone, through a build context named `boxmunge-exports` that the
+build never reads. That name is reserved for build contexts and Dockerfile
+stages.
 
 Remote host checks cover the URL as declared. The platform does not control DNS
 answers or redirects, and cannot scan a remote Dockerfile or instructions in a

@@ -21,7 +21,7 @@ def test_builder_environment_is_explicit_and_does_not_inherit(monkeypatch):
     monkeypatch.setenv('BUILDX_BUILDER', 'unrelated')
     assert 'BUILDX_BUILDER' not in docker_run.docker_env()
     assert docker_run.docker_env(builder='boxmunge-shop') == {
-        **docker_run.DOCKER_ENV, **docker_run.BUILDER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
+        **docker_run.DOCKER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
 
 
 def _archive(monkeypatch, *, config_link=False, wrong_config=False):
@@ -85,7 +85,7 @@ def test_build_subprocess_receives_the_selected_builder(monkeypatch, capture):
             return MagicMock(returncode=0, stderr=iter(()))
         monkeypatch.setattr(docker_run.subprocess, 'Popen', spawn)
     docker_run.run(['docker', 'buildx', 'build'], capture=capture, builder='boxmunge-shop')
-    assert calls[0]['env'] == {**docker_run.DOCKER_ENV, **docker_run.BUILDER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
+    assert calls[0]['env'] == {**docker_run.DOCKER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
 
 
 def test_project_deletion_removes_its_builder(monkeypatch, paths):
@@ -154,10 +154,3 @@ def test_containerd_store_export_refuses_anything_off_the_image_chain(monkeypatc
     with pytest.raises(DockerError):
         local.export('local/base', tmp_path / 'image')
 
-
-def test_a_build_turns_off_bakes_local_path_check_and_nothing_else_does(monkeypatch):
-    """Compose's bake would refuse the handed-over bases (outside the project's
-    working directory); only a build, which selects a project builder, sets it."""
-    monkeypatch.setenv('BUILDX_BAKE_ENTITLEMENTS_FS', '1')
-    assert docker_run.docker_env(builder='boxmunge-shop')['BUILDX_BAKE_ENTITLEMENTS_FS'] == '0'
-    assert 'BUILDX_BAKE_ENTITLEMENTS_FS' not in docker_run.docker_env()

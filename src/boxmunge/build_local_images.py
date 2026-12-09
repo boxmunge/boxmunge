@@ -255,6 +255,10 @@ def _hand_over(ref: str, local_build: bool) -> bool:
     return True
 
 
+EXPORTS_CONTEXT = 'boxmunge-exports'
+_RESERVED_STAGE = re.compile(r'^\s*FROM\s.*\sAS\s+' + EXPORTS_CONTEXT + r'\s*$', re.I | re.M)
+
+
 @contextmanager
 def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | None = None):
     """Replace only exact image contexts already present in the resolved model."""
@@ -263,7 +267,7 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
     selected = json.loads(run([*target.command(), 'config', '--format', 'json'],
                               cwd=target.compose.cwd, capture=True, builder=builder).stdout)
     if model != selected:
-        raise DockerError('The Compose model changes when the build variables boxmunge sets (BUILDX_BUILDER, BUILDX_BAKE_ENTITLEMENTS_FS) are set. Remove references to those reserved variables and retry.')
+        raise DockerError('The Compose model changes when BUILDX_BUILDER is set. Remove references to that reserved build variable and retry.')
     from boxmunge.supply_chain.build_bases import dockerfile_bases
     from boxmunge.supply_chain.release_digests import dockerfile_text
     from boxmunge.supply_chain.refs import context_name
@@ -284,8 +288,16 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
         if not isinstance(build, dict):
             continue
         local_build = not pull or build.get('pull') is False
+        if EXPORTS_CONTEXT in (build.get('additional_contexts') or {}):
+            raise DockerError(f"Service {service} names a build context {EXPORTS_CONTEXT!r}, a name "
+                              f"boxmunge reserves for the base images it hands to the build. "
+                              f"Rename that context and retry.")
         text, _ = dockerfile_text(service, build, target.compose.project_directory or target.compose.cwd)
         if text is not None:
+            if _RESERVED_STAGE.search(text):
+                raise DockerError(f"Service {service}'s Dockerfile names a stage {EXPORTS_CONTEXT!r}, "
+                                  f"a name boxmunge reserves for the base images it hands to the "
+                                  f"build. Rename that stage and retry.")
             for base in dockerfile_bases(text, build.get("args") or {},
                                          build.get("additional_contexts") or {}, include_platform=True):
                 if (base.ref and not base.frontend and base.context is None
@@ -306,8 +318,13 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
         return
     with contexts(refs) as (root, exported):
         override = root / 'local-images.yml'
+        # The plain-path context is never read by the build; it makes Compose
+        # grant bake read access to this build's exports, and nothing else
+        # outside the project (bake refuses other local paths outside its
+        # working directory, and Compose grants only plain-path contexts).
         atomic_write_bytes(override, yaml.safe_dump({'services': {
-            svc: {'build': {'additional_contexts': {name: exported[key] for name, key in names.items()}}}
+            svc: {'build': {'additional_contexts': {
+                **{name: exported[key] for name, key in names.items()}, EXPORTS_CONTEXT: str(root)}}}
             for svc, names in changes.items()}}).encode(), mode=0o600)
         # Compose's global options precede the build subcommand.
         yield [*target.command(), '-f', str(override)]

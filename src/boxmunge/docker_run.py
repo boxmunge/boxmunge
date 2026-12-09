@@ -42,24 +42,14 @@ DOCKER_ENV: Mapping[str, str] = MappingProxyType({
 })
 
 
-# Set with BUILDX_BUILDER for builds; reserved like it (the Compose model must not change).
-BUILDER_ENV: Mapping[str, str] = MappingProxyType({"BUILDX_BAKE_ENTITLEMENTS_FS": "0"})
-
-
 def docker_env(*, builder: str | None = None) -> dict[str, str]:
     """Fixed base environment, optionally selecting a trusted project builder.
 
     The build path checks that this selection leaves the Compose model unchanged.
-
-    A build also turns off bake's filesystem entitlement check, which Compose
-    applies to local paths outside its working directory: the base images
-    boxmunge hands over live in the building account's private cache
-    (build_local_images), and every local build input a project names is
-    already confined to the project directory (compose_build).
     """
     env = dict(DOCKER_ENV)
     if builder is not None:
-        env.update(BUILDER_ENV, BUILDX_BUILDER=builder)
+        env["BUILDX_BUILDER"] = builder
     return env
 
 

@@ -272,3 +272,32 @@ def test_a_failed_host_pull_explains_itself(setup_model, tmp_path, monkeypatch):
         with local.compose_contexts(_target(tmp_path), pull=True, builder='boxmunge-shop'):
             pass
     assert 'manifest unknown' in str(raised.value) and f'docker pull {DIGEST}' in str(raised.value)
+
+
+def test_the_override_grants_bake_read_access_to_this_builds_exports_only(setup_model, tmp_path):
+    """Compose grants bake `--allow fs.read` for plain-path contexts; a plain
+    context at the export root lets the oci-layout contexts under it be read,
+    with bake's check still on for every other path."""
+    services, present, _, _ = setup_model
+    services['web'] = {'build': {'dockerfile_inline': f'FROM {DIGEST}'}}
+    services['api'] = {'build': {'dockerfile_inline': 'FROM python:3.13'}}
+    present.add(DIGEST)
+    with local.compose_contexts(_target(tmp_path), pull=True, builder='boxmunge-shop') as command:
+        overlay = yaml.safe_load(Path(command[-1]).read_text())
+    contexts = overlay['services']['web']['build']['additional_contexts']
+    assert contexts[local.EXPORTS_CONTEXT] == str(tmp_path)
+    assert all(v.startswith('oci-layout://') for k, v in contexts.items() if k != local.EXPORTS_CONTEXT)
+    assert 'api' not in overlay['services']
+
+
+@pytest.mark.parametrize('where', ['context', 'stage'])
+def test_the_exports_context_name_is_reserved(setup_model, tmp_path, where):
+    services, _, _, _ = setup_model
+    if where == 'context':
+        services['web'] = {'build': {'dockerfile_inline': 'FROM alpine',
+                                    'additional_contexts': {local.EXPORTS_CONTEXT: './x'}}}
+    else:
+        services['web'] = {'build': {'dockerfile_inline': f'FROM alpine AS {local.EXPORTS_CONTEXT}\nRUN true'}}
+    with pytest.raises(DockerError, match='reserves'):
+        with local.compose_contexts(_target(tmp_path), pull=False, builder='boxmunge-shop'):
+            pass

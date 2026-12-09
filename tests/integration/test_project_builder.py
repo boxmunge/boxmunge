@@ -65,7 +65,12 @@ def test_compose_and_autofix_build_from_exact_local_images(tmp_path):
     patched = f'boxmunge.invalid/{project}/patched:latest'
     docker('tag', _BASE, base)
     try:
-        (tmp_path / 'compose.yml').write_text(f'services:\n  web:\n    build: .\n    image: {output}\n')
+        # The Dockerfile sits outside the build context but inside the project:
+        # bake must read it and the handed-over base, and nothing else outside.
+        (tmp_path / 'app').mkdir()
+        (tmp_path / 'compose.yml').write_text(
+            f'services:\n  web:\n    build:\n      context: ./app\n      dockerfile: ../Dockerfile\n'
+            f'    image: {output}\n')
         (tmp_path / 'Dockerfile').write_text(f'FROM {base}\nRUN echo compose > /proof\n')
         target = ReleaseTarget(project, ComposeTarget(cwd=tmp_path, project_name=project, files=['compose.yml']))
         _compose_build(target, ['web'], pull=False)
