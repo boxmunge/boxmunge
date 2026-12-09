@@ -185,14 +185,144 @@ retire_unshipped_units() {
 restore_slot_gate() {
     local src="$BOXMUNGE_ROOT/env-$1/boxmunge-gate" dest="$BOXMUNGE_ROOT/gate"
     [[ -f "$(slot_units "$1")/boxmunge-gate.service" ]] || return 0
-    if [[ ! -f "$src/compose.yml" || ! -f "$src/Dockerfile" ]]; then
-        log "ERROR: slot $1 has no gate source record; refusing to rebuild the gate from another release. Reinstall the restored release's gate sources before restarting it."
-        return 1
-    fi
-    mkdir -p "$dest/static" || return 1
-    rm -f "$dest/"*.py "$dest/static/"* || return 1
-    cp "$src/"*.py "$src/Dockerfile" "$src/Dockerfile.dockerignore" "$src/compose.yml" "$dest/" || return 1
-    cp "$src/static/"* "$dest/static/" || return 1
+    python3 -I - "$src" "$dest" restore replace <<'PYGATE'
+# BOXMUNGE_GATE_TRANSFER: kept identical in the installer and self-contained shim.
+import ctypes
+import errno
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+import tempfile
+
+src, dest, mode, seed = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4] == 'seed'
+required = {'__init__.py', '__main__.py', 'app.py', 'client.py', 'security.py',
+            'Dockerfile', 'Dockerfile.dockerignore', 'compose.yml'}
+assets = {'index.html', 'session.html', 'gate.js', 'session.js', 'gate.css'}
+
+
+def directory(path, *, private_owner=True):
+    st = path.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o022 or (private_owner and st.st_uid != os.geteuid()):
+        raise ValueError(f'{path}: expected a trusted directory without other writers')
+    return st
+
+
+def regular(path, *, private_owner=True):
+    st = path.lstat()
+    if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_mode & 0o022
+            or (private_owner and st.st_uid != os.geteuid())):
+        raise ValueError(f'{path}: expected a trusted plain file without other writers')
+    return st
+
+
+def sources(path):
+    directory(path)
+    directory(path / 'static')
+    names = {entry.name for entry in path.iterdir()}
+    static_names = {entry.name for entry in (path / 'static').iterdir()}
+    if not required <= names or not assets <= static_names:
+        raise ValueError(f'{path}: incomplete gate source record')
+    selected = required | {name for name in names if name.endswith('.py')}
+    if mode == 'restore' and names != selected | {'static'}:
+        raise ValueError(f'{path}: unexpected entries in gate source record')
+    files = [path / name for name in sorted(selected)]
+    files += [path / 'static' / name for name in sorted(static_names)]
+    for file in files:
+        regular(file)
+    return files
+
+
+def copy_file(source, target, *, preserve_owner=False):
+    st = regular(source, private_owner=not preserve_owner)
+    shutil.copy2(source, target, follow_symlinks=False)
+    if preserve_owner:
+        copied = target.lstat()
+        if (copied.st_uid, copied.st_gid) != (st.st_uid, st.st_gid):
+            os.chown(target, st.st_uid, st.st_gid, follow_symlinks=False)
+    else:
+        target.chmod(0o644)
+
+
+def runtime(source, target):
+    # The upgrade lock excludes concurrent plugin provisioning. Preserve the
+    # mapped gate ownership and modes, without following runtime links.
+    st = directory(source, private_owner=False)
+    target.mkdir(mode=0o700)
+    for entry in source.iterdir():
+        if stat.S_ISDIR(entry.lstat().st_mode):
+            runtime(entry, target / entry.name)
+        else:
+            copy_file(entry, target / entry.name, preserve_owner=True)
+    current = target.stat()
+    if (current.st_uid, current.st_gid) != (st.st_uid, st.st_gid):
+        os.chown(target, st.st_uid, st.st_gid)
+    shutil.copystat(source, target, follow_symlinks=False)
+
+
+def exchange(left, right):
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform.startswith('linux'):
+        call, at_cwd, flag = getattr(libc, 'renameat2', None), -100, 2
+    elif sys.platform == 'darwin':
+        call, at_cwd, flag = getattr(libc, 'renameatx_np', None), -2, 2
+    else:
+        call, at_cwd, flag = None, 0, 0
+    if call is None:
+        raise OSError(errno.ENOTSUP, 'atomic directory exchange is unavailable')
+    call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    call.restype = ctypes.c_int
+    if call(at_cwd, os.fsencode(left), at_cwd, os.fsencode(right), flag):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(right))
+
+
+def sync_tree(path):
+    for folder, _, files in os.walk(path, topdown=False):
+        for name in [*files, '.']:
+            fd = os.open(os.path.join(folder, name), os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
+def transfer():
+    exists = os.path.lexists(dest)
+    if exists:
+        directory(dest)
+    if mode == 'record' and seed and exists:
+        return  # Only the active slot's original seed is immutable.
+    files = sources(src)  # Validate the entire source set before creating scratch.
+    stage = Path(tempfile.mkdtemp(prefix=f'.{dest.name}.', dir=dest.parent))
+    try:
+        (stage / 'static').mkdir(mode=0o755)
+        for file in files:
+            copy_file(file, stage / file.relative_to(src))
+        if mode in ('restore', 'install') and os.path.lexists(dest / 'runtime'):
+            runtime(dest / 'runtime', stage / 'runtime')
+        stage.chmod(0o755)
+        sync_tree(stage)
+        if exists:
+            exchange(stage, dest)  # The old complete tree moves to stage.
+        else:
+            os.replace(stage, dest)
+        fd = os.open(dest.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
+
+
+try:
+    transfer()
+except (OSError, ValueError) as error:
+    sys.exit(f'ERROR: gate source transfer failed: {error}')
+PYGATE
 }
 
 # restore_slot_units <slot>: best effort, since a units failure must not undo
