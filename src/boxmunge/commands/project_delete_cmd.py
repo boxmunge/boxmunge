@@ -218,6 +218,12 @@ def _remove_project_dir(project_name: str, project_dir: Path) -> None:
 
 def delete_locked(project_name: str, paths: BoxPaths, force: bool) -> int:
     """Tear down and remove the project. Caller holds the project lock."""
+    from boxmunge.project_registry import require_ordinary_project
+    try:
+        require_ordinary_project(project_name, paths)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     refusal = migration_refusal(f"Deleting '{project_name}'", paths)
     if refusal:
         print(f"ERROR: {refusal}", file=sys.stderr)

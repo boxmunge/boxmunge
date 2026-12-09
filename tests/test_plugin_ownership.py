@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Project ownership is recorded only for directories created by provision."""
+import errno
+import os
+
+import pytest
+
+from boxmunge import plugin_backend, plugin_ownership as ownership
+from boxmunge.plugin_backend import DockerPluginBackend
+from boxmunge.project_registry import add_project, load_registered_projects
+
+
+@pytest.fixture
+def backend(paths, monkeypatch):
+    monkeypatch.setattr(ownership, "OWNER", os.getuid())
+    private = plugin_backend.private_directory
+    monkeypatch.setattr(plugin_backend, "private_directory", lambda p, **kw: private(p, owner=os.getuid(), **kw))
+    writer = plugin_backend.write
+    monkeypatch.setattr(plugin_backend, "write", lambda p, body, **kw: writer(p, body, uid=os.getuid(), **kw))
+    monkeypatch.setattr(ownership, "write", lambda p, body, **kw: writer(p, body, uid=os.getuid()))
+    backend = object.__new__(DockerPluginBackend)
+    backend.paths, backend.offset, backend.auth_host = paths, 165536, "auth.example.com"
+    backend._gate_user = lambda: None
+    backend._refresh_gate = lambda entries: "a" * 64
+    monkeypatch.setattr(plugin_backend, "systemctl", lambda *a: None)
+    monkeypatch.setattr(plugin_backend, "ingress", lambda *a: None)
+    def missing(*a):
+        raise KeyError("unused numeric identity")
+    monkeypatch.setattr(plugin_backend.pwd, "getpwuid", missing)
+    monkeypatch.setattr(plugin_backend.grp, "getgrgid", missing)
+    return backend
+
+
+def entry():
+    return {"uid": 62000, "host": "ui.example.com", "revision": "r1",
+            "release": {"image": "registry.example.com/plugin@sha256:" + "a" * 64}}
+
+
+def test_provision_records_identity_and_rejects_a_replacement_directory(backend, paths):
+    backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    ownership.require(paths, "dashboard")
+    old = paths.project_dir("dashboard")
+    old.rename(paths.projects / "original")
+    old.mkdir()
+    sentinel = old / "manifest.yml"
+    sentinel.write_text("ordinary project")
+    with pytest.raises(ValueError, match="not the one created"):
+        backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    assert sentinel.read_text() == "ordinary project"
+
+
+def test_runtime_directory_alone_does_not_claim_an_ordinary_project(backend, paths):
+    add_project("dashboard", paths)
+    paths.project_dir("dashboard").mkdir()
+    backend._runtime("dashboard")
+    with pytest.raises(ValueError, match="no plugin ownership"):
+        backend.check_provision("dashboard", entry(), {})
+    assert not ownership.marker(paths, "dashboard").exists()
+
+
+def test_failed_install_removal_does_not_create_runtime_or_touch_project(backend, paths, monkeypatch):
+    add_project("dashboard", paths)
+    paths.project_dir("dashboard").mkdir()
+    sentinel = paths.project_dir("dashboard") / "manifest.yml"
+    sentinel.write_text("ordinary project")
+    monkeypatch.setattr(plugin_backend, "docker", lambda *a: pytest.fail("unowned project reached Docker"))
+    backend.remove("dashboard", entry(), {})
+    assert sentinel.read_text() == "ordinary project"
+    assert not ownership.runtime(paths, "dashboard").exists()
+    assert "dashboard" in load_registered_projects(paths)
+
+
+def test_removal_unlinks_marker_and_preserves_project_on_another_filesystem(backend, paths, monkeypatch):
+    backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    monkeypatch.setattr(plugin_backend, "docker", lambda *a: None)
+    def cross_device(*args):
+        raise OSError(errno.EXDEV, "another filesystem")
+    monkeypatch.setattr(plugin_backend, "durable_rename_dir", cross_device)
+    backend.remove("dashboard", entry(), {})
+    assert paths.project_dir("dashboard").exists()
+    assert not ownership.marker(paths, "dashboard").exists()
+    assert "dashboard" not in load_registered_projects(paths)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "fifo", "mode", "owner"])
+def test_ownership_record_requires_a_private_plain_file(backend, paths, tmp_path, monkeypatch, kind):
+    backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    file = ownership.marker(paths, "dashboard")
+    if kind == "mode":
+        file.chmod(0o644)
+    elif kind == "owner":
+        monkeypatch.setattr(ownership, "OWNER", os.getuid() + 1)
+    elif kind == "hardlink":
+        os.link(file, tmp_path / "other")
+    else:
+        file.unlink()
+        if kind == "fifo":
+            os.mkfifo(file)
+        else:
+            file.symlink_to(tmp_path / "absent")
+    with pytest.raises((OSError, ValueError)):
+        ownership.require(paths, "dashboard")
+
+
+def test_ordinary_project_registration_refuses_a_plugin_reserved_name(backend, paths):
+    backend._runtime("dashboard")
+    with pytest.raises(ValueError, match="reserved for a plugin"):
+        add_project("dashboard", paths)
+
+
+def test_project_publication_refuses_a_name_that_appeared_during_provision(backend, paths, monkeypatch):
+    real = plugin_backend.rename_noreplace
+    sentinel = paths.project_dir("dashboard") / "manifest.yml"
+    def competing_project(src_fd, source, target, **kwargs):
+        sentinel.parent.mkdir()
+        sentinel.write_text("ordinary project")
+        real(src_fd, source, target, **kwargs)
+    monkeypatch.setattr(plugin_backend, "rename_noreplace", competing_project)
+    with pytest.raises(FileExistsError):
+        backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    assert sentinel.read_text() == "ordinary project"
+    assert not ownership.marker(paths, "dashboard").exists()
+    assert not list((paths.projects / ".boxmunge-plugin-provision").iterdir())
+
+
+def test_removal_revokes_plugin_wiring_without_taking_a_replacement_project(backend, paths, monkeypatch):
+    backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    original = paths.project_dir("dashboard")
+    original.rename(paths.projects / "original")
+    original.mkdir()
+    sentinel = original / "manifest.yml"
+    sentinel.write_text("ordinary project")
+    monkeypatch.setattr(plugin_backend, "docker", lambda *a: pytest.fail("replacement reached Docker teardown"))
+    backend.remove("dashboard", entry(), {})
+    assert sentinel.read_text() == "ordinary project"
+
+
+def test_private_publication_area_is_never_a_project_entry(backend, paths):
+    backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    assert sorted(p.name for p in paths.project_entries()) == ["dashboard"]

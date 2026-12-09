@@ -267,7 +267,7 @@ def _publish(fd: int, part: str, where: Path, mode: int = 0o777) -> int | None:
     return new
 
 
-def rename_noreplace(dir_fd: int, src: str, dst: str) -> None:
+def rename_noreplace(dir_fd: int, src: str, dst: str, *, dest_dir_fd: int | None = None) -> None:
     """renameat(2) of ``src`` to ``dst`` in ``dir_fd`` that fails with
     EEXIST rather than replace anything at ``dst`` (an empty directory
     included, which a plain rename replaces): renameat2's RENAME_NOREPLACE
@@ -282,7 +282,8 @@ def rename_noreplace(dir_fd: int, src: str, dst: str) -> None:
     if call is None:
         raise OSError(errno.ENOTSUP, f"this platform ({sys.platform}) has no rename that "
                       f"refuses to replace; cannot publish {dst}")
-    if call(dir_fd, os.fsencode(src), dir_fd, os.fsencode(dst), flag) != 0:
+    target = dir_fd if dest_dir_fd is None else dest_dir_fd
+    if call(dir_fd, os.fsencode(src), target, os.fsencode(dst), flag) != 0:
         err = ctypes.get_errno()
         raise OSError(err, os.strerror(err), dst)
 

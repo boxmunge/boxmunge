@@ -164,7 +164,7 @@ def unlinked_projects(paths: BoxPaths) -> dict[str, str]:
     found: dict[str, str] = {}
     if not paths.projects.is_dir():
         return found
-    for project_dir in sorted(paths.projects.iterdir()):
+    for project_dir in sorted(paths.project_entries()):
         manifest_path = project_dir / "manifest.yml"
         if not (manifest_path.exists() or manifest_path.is_symlink()):
             continue

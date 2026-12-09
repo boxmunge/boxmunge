@@ -1,14 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 """Host implementation of plugin lifecycle. Invoked by the supervisor only."""
 import grp
+import errno
 import os
 import pwd
 import subprocess
+import secrets
 
 import yaml
 
 from boxmunge.config import load_config
-from boxmunge.fs_nofollow import mkdir_p_deploy
+from boxmunge.paths import PLUGIN_PROJECT_STAGE
+from boxmunge.fs_nofollow import atomic_write_beneath
+from boxmunge.fs_walk import open_dir_path, fchown_deploy, rename_noreplace
+from boxmunge.fileutil import durable_unlink
+from boxmunge.fs_tree import rmtree_beneath
+from boxmunge import plugin_ownership as ownership
 from boxmunge.fileutil import durable_rename_dir
 from boxmunge.domain_index import collect, lookup, unreadable_projects
 from boxmunge.dns_preflight import check_hosts, problem_lines
@@ -54,13 +61,18 @@ class DockerPluginBackend:
         private_directory(directory)
         return directory
 
-    def provision(self, name, entry, manifest):
+    def check_provision(self, name, entry, manifest):
         paths = self.paths
-        if name not in load_registered_projects(paths):
-            check_new_name(name, paths)
-        elif not os.path.lexists(paths.config / "plugin-runtime" / name):
-            raise ValueError("This name belongs to an ordinary project. Choose another plugin name.")
-        runtime = self._runtime(name)
+        registered = name in load_registered_projects(paths)
+        if os.path.lexists(paths.project_dir(name)):
+            try:
+                ownership.require(paths, name)
+            except FileNotFoundError as exc:
+                raise ValueError("This project has no plugin ownership record. Choose another plugin name; its files were left untouched.") from exc
+        elif registered:
+            raise ValueError("This name belongs to a registered project. Choose another plugin name.")
+        else:
+            check_new_name(name, paths, plugin=True)
         host_uid = self.offset + entry["uid"]
         for lookup_id in (pwd.getpwuid, grp.getgrgid):
             try:
@@ -68,18 +80,76 @@ class DockerPluginBackend:
             except KeyError:
                 continue
             raise ValueError("The allocated plugin host UID/GID belongs to an existing account. Inspect plugin list and host identities over SSH.")
-        model = generate(name, entry["release"]["image"], entry["uid"], host_uid, host=entry["host"])
-        write(runtime / "compose.yml", yaml.safe_dump(model))
-        project = paths.project_dir(name)
-        mkdir_p_deploy(project)
-        # Project inventory can read the manifest. It is not the authoritative
-        # Compose file; Docker always uses the root-owned runtime above.
-        project_manifest = {"schema_version": 3, "project": name, "plugin": manifest["plugin"],
-                            "services": {"ui": {"port": 8000, "internal": True}}}
-        write(paths.project_manifest(name), yaml.safe_dump(project_manifest), mode=0o644)
-        write(paths.project_compose(name), yaml.safe_dump(model), mode=0o644)
-        add_project(name, paths)
         self._gate_user()
+        self._runtime(name)
+        if not os.path.lexists(paths.project_dir(name)):
+            fd = open_dir_path(paths.projects, create=True)
+            os.close(fd)
+            private_directory(paths.projects / PLUGIN_PROJECT_STAGE, mode=0o711)
+            fd = open_dir_path(paths.projects / PLUGIN_PROJECT_STAGE)
+            try:
+                st = os.fstat(fd)
+                if st.st_uid != ownership.OWNER or st.st_mode & 0o022:
+                    raise ValueError("Plugin project staging needs a supervisor-owned directory without other writers.")
+            finally:
+                os.close(fd)
+
+    def provision(self, name, entry, manifest):
+        paths = self.paths
+        self.check_provision(name, entry, manifest)
+        runtime = self._runtime(name)
+        host_uid = self.offset + entry["uid"]
+        model = generate(name, entry["release"]["image"], entry["uid"], host_uid, host=entry["host"])
+        parent = open_dir_path(paths.projects, create=True)
+        stage, temporary, published = None, None, False
+        stage_created, marker_attempted = False, False
+        directory = None
+        try:
+            try:
+                directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            except FileNotFoundError:
+                private_directory(paths.projects / PLUGIN_PROJECT_STAGE, mode=0o711)
+                stage = os.open(PLUGIN_PROJECT_STAGE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                st = os.fstat(stage)
+                if st.st_uid != ownership.OWNER or st.st_mode & 0o022:
+                    raise ValueError("Plugin project staging needs a supervisor-owned directory without other writers.")
+                temporary = ".project-" + secrets.token_hex(16)
+                os.mkdir(temporary, 0o755, dir_fd=stage)
+                stage_created = True
+                directory = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=stage)
+            if temporary is None:
+                ownership.require(paths, name, directory)
+            project_manifest = {"schema_version": 3, "project": name, "plugin": manifest["plugin"],
+                                "services": {"ui": {"port": 8000, "internal": True}}}
+            for filename, doc in (("manifest.yml", project_manifest), ("compose.yml", model)):
+                atomic_write_beneath(directory, filename, yaml.safe_dump(doc).encode(),
+                                     where=paths.project_dir(name), mode=0o644)
+            if temporary is not None:
+                marker_attempted = True
+                ownership.created(paths, name, directory)
+                rename_noreplace(stage, temporary, name, dest_dir_fd=parent)
+                published = True
+                os.fsync(stage)
+                os.fsync(parent)
+            fchown_deploy(directory, str(paths.project_dir(name)))
+        finally:
+            if directory is not None:
+                os.close(directory)
+            if stage is not None:
+                try:
+                    if stage_created and not published:
+                        rmtree_beneath(stage, temporary, paths.projects / PLUGIN_PROJECT_STAGE / temporary)
+                        if marker_attempted:
+                            try:
+                                durable_unlink(ownership.marker(paths, name))
+                            except FileNotFoundError:
+                                pass
+                finally:
+                    os.close(stage)
+            os.close(parent)
+        ownership.require(paths, name)
+        write(runtime / "compose.yml", yaml.safe_dump(model))
+        add_project(name, paths, plugin=True)
 
     def _gate_user(self):
         uid = self.offset + 65530
@@ -103,6 +173,7 @@ class DockerPluginBackend:
 
     def activate(self, name, entry, entries):
         runtime = self._runtime(name)
+        systemctl("enable", "--now", "boxmunge-apid-worker.socket")
         token = self._refresh_gate(entries)
         systemctl("enable", "--now", "boxmunge-apid-gate.socket")
         systemctl("enable", "--now", f"boxmunge-apid@{self.offset + entry['uid']}.socket")
@@ -127,16 +198,35 @@ class DockerPluginBackend:
         systemctl("try-restart", f"boxmunge-apid@{self.offset + entry['uid']}.service")
 
     def remove(self, name, entry, entries):
+        runtime = ownership.runtime(self.paths, name)
+        project = self.paths.project_dir(name)
+        managed = False
+        try:
+            if os.path.lexists(project):
+                ownership.require(self.paths, name)
+            else:
+                ownership.record(self.paths, name)
+            managed = True
+        except (FileNotFoundError, ValueError):
+            pass
         token = self._refresh_gate(entries)
         ingress(self.paths, self.auth_host, entries, token)
         unit = f"boxmunge-apid@{self.offset + entry['uid']}"
         systemctl("disable", "--now", unit + ".socket")
         systemctl("stop", unit + ".service")
-        docker("compose", "-p", name, "-f", str(self._runtime(name) / "compose.yml"), "down")
-        project = self.paths.project_dir(name)
-        if os.path.lexists(project):
-            durable_rename_dir(project, self._runtime(name) / ("retired-project-" + entry["revision"]))
-        if name in load_registered_projects(self.paths):
-            remove_project(name, self.paths)
-        # Keep root-owned runtime and project files for inspection/reinstallation;
-        # removal revokes the registration, route, socket and running container.
+        if managed:
+            if os.path.lexists(runtime / "compose.yml"):
+                docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
+            if os.path.lexists(project):
+                ownership.require(self.paths, name)
+                try:
+                    durable_rename_dir(project, runtime / ("retired-project-" + entry["revision"]))
+                except OSError as exc:
+                    if exc.errno != errno.EXDEV:
+                        raise
+                    print(f"WARNING: {project} is on another filesystem and was left in place for inspection.")
+            if name in load_registered_projects(self.paths):
+                remove_project(name, self.paths)
+            durable_unlink(ownership.marker(self.paths, name))
+        else:
+            print(f"WARNING: no plugin ownership record for {name}; project files, containers and registry entry were left untouched.")

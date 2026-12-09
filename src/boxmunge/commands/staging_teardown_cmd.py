@@ -58,7 +58,7 @@ def _addressable(name: str, reason: str, paths: BoxPaths) -> bool:
 def run_staging_teardown_all(paths: BoxPaths, reason: str) -> int:
     if not paths.projects.exists():
         return 0
-    for project_dir in sorted(paths.projects.iterdir()):
+    for project_dir in sorted(paths.project_entries()):
         name = project_dir.name
         if (not project_dir.is_dir() or not _addressable(name, reason, paths)
                 or not has_slot(paths, name)):

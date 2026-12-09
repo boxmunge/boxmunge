@@ -43,7 +43,7 @@ def run(args, paths):
         if sub == "install":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
                 options={"--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository"},
-                flags={"--confirm-all-projects"})
+                flags={"--confirm-all-projects", "--accept-requested-grant", "--yes"})
             source, version = parsed.positional[0], parsed.get("--version")
             issuer, subject = parsed.get("--publisher-issuer"), parsed.get("--publisher-subject")
             if not version or not issuer or not subject:
@@ -55,8 +55,11 @@ def run(args, paths):
                 ui_config.setup(paths, parsed.get("--auth-host"))
             identity = Identity(issuer, subject, source, parsed.get("--publisher-repository"))
             manager = PluginManager(paths, DockerPluginBackend(paths))
+            from boxmunge.commands.confirm import confirm
             record = manager.install(source, version, identity, host=parsed.get("--host"),
-                                     confirm_all=parsed.has("--confirm-all-projects"))
+                                     confirm_all=parsed.has("--confirm-all-projects"),
+                                     accept_requested_grant=parsed.has("--accept-requested-grant"),
+                                     confirm_operate=parsed.has("--yes"), confirm=confirm)
             print(f"Plugin {record['name']} installed at https://{record['host']}. Sign in with your passkey.")
         elif sub == "grants":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
@@ -76,7 +79,8 @@ def run(args, paths):
         elif sub == "heal":
             parse_args("plugin", args[1:])
             manager = PluginManager(paths, DockerPluginBackend(paths))
-            manager.heal()
-            print("Plugin units, mapped identities and private ingress are restored.")
+            problems = manager.heal()
+            print("Some plugins need attention; see the messages above." if problems else
+                  "Plugin units, mapped identities and private ingress are restored.")
         else:
             usage_error("plugin", "Choose install, list, grants, remove or heal.")

@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Explicit teardown refuses active grants and stops all UI listeners first."""
+from types import SimpleNamespace
+
+import pytest
+
+from boxmunge import ui_teardown
+
+
+def test_teardown_requires_plugin_and_app_key_removal(paths, monkeypatch):
+    monkeypatch.setattr(ui_teardown.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(ui_teardown, "installed", lambda paths: {"dashboard": object()})
+    with pytest.raises(ValueError, match="plugin remove"):
+        ui_teardown.teardown(paths)
+    monkeypatch.setattr(ui_teardown, "installed", lambda paths: {})
+    directory = paths.config / "app-keys"
+    directory.mkdir()
+    (directory / "myapp.key").write_bytes(b"synthetic")
+    with pytest.raises(ValueError, match="app-keys remove"):
+        ui_teardown.teardown(paths)
+
+
+def test_teardown_stops_instances_and_clears_keys_and_sessions(paths, monkeypatch):
+    monkeypatch.setattr(ui_teardown.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(ui_teardown, "installed", lambda paths: {})
+    paths.audit_log.touch()
+    state = paths.config / "ui-state"
+    state.mkdir(mode=0o700)
+    (state / "ui-sessions.json").write_text("synthetic")
+    for name in ("ui.json", "ui-proof.key", "ui-admission.key", "ui-admission.pub", "ui-proxy.key"):
+        (paths.config / name).write_text("synthetic")
+    calls = []
+    def systemctl(*args):
+        calls.append(args)
+        return SimpleNamespace(returncode=0, stdout="boxmunge-apid@227536.socket enabled\n")
+    monkeypatch.setattr(ui_teardown, "_systemctl", systemctl)
+    ui_teardown.teardown(paths)
+    assert any(call[0] == "disable" and "boxmunge-apid@227536.socket" in call for call in calls)
+    assert any(call[0] == "stop" and "boxmunge-apid@227536.service" in call for call in calls)
+    assert not state.exists() and not (paths.config / "ui-proof.key").exists()
+
+
+def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkeypatch):
+    from boxmunge.commands import ui_cmd
+    calls = []
+    monkeypatch.setattr(ui_cmd.ui_config, "setup", lambda *a: calls.append("keys"))
+    monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: calls.append(a))
+    ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
+    assert calls == ["keys", ("enable", "--now", "boxmunge-apid-worker.socket")]

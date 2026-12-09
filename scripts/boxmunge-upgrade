@@ -191,7 +191,10 @@ upgrade_to() {
     check_policy "$version" "$mode"
     refuse_during_probation "$version" "$mode"
     userns_refuse_mid_migration "$version" "$mode"
-    [[ "$mode" != "force" ]] || userns_guard_target "$version"
+    if [[ "$mode" == "force" ]]; then
+        userns_guard_target "$version"
+        plugins_guard_target "$version"
+    fi
     cmd_install_sudoers
     seed_slot_docs "$ACTIVE_SLOT"
     heal_slot_units
@@ -321,6 +324,11 @@ upgrade_to() {
     # 3b. Self-update the upgrade shim and its libraries (see self_update_shim),
     # then deploy's sudo rule as the new shim writes it (new_shim_sudoers).
     cp "$BIN_DIR/boxmunge-upgrade" "$tmp_download/previous-shim"
+    if [[ "$mode" == "force" ]] && semver_lt "$version" "$from_version"; then
+        retire_unshipped_units "$tmp_download/boxmunge/systemd" "release $version" \
+            || preflight_fail "$version" "$from_version" "preflight_failed: retire_units" "Could not retire units absent from $version; inspect systemctl before retrying"
+        systemctl daemon-reload
+    fi
     self_update_shim "$tmp_download/boxmunge"
     new_shim_sudoers "$tmp_download/previous-shim" "$version" "$from_version"
 

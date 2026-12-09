@@ -448,7 +448,12 @@ that normal nightly digest; there is no per-action push or phone approval step.
 
 `plugin install` verifies a signed OCI image against the explicitly chosen
 publisher. Its closed manifest asks for observe/operate and a project list or
-all projects. All-project access requires explicit confirmation. Assistant
+all projects. All-project access requires explicit confirmation. A first operate install
+prints its effective grant and prompts; `--yes` explicitly confirms it for unattended use.
+Updates keep or narrow the operator's tier and scope, intersecting them with the new release's
+request. Adopting a wider request requires `--accept-requested-grant` (and
+`--confirm-all-projects` when applicable). An incompatible role requires the operator to narrow
+the grant explicitly first. Assistant
 plugins can request observe only. Root-owned registration determines the live
 grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
 and `plugin heal` are SSH-only. The gate and plugins use private ingress
@@ -457,8 +462,21 @@ The installer records socket units in upgrade slots and restores their wiring
 after a swap. Units ship inactive. Plugin install and app-key provisioning refuse
 while an upgrade is in health probation, so the first opt-in cannot race an
 automatic rollback to a release without these features. Before forcing a
-downgrade to 0.12, remove plugins and remove/redeploy app admin opt-ins. Older
-code cannot safely regenerate their private models. Removed plugins lose their grant, route, container and socket.
+downgrade below 0.13, run `sudo boxmunge-server plugin remove NAME` for each plugin,
+`sudo boxmunge-server ui app-keys remove PROJECT` for each app key, remove admin declarations
+and redeploy those projects, then `sudo boxmunge-server ui teardown --yes`. The shim refuses
+the downgrade while registrations, signing keys or active/enabled UI units remain. Teardown
+removes UI keys, passkeys and sessions. Reinstall/setup and re-enrollment are needed to enable
+these features again after returning to 0.13. Removed plugins lose their grant, route and socket;
+project/container teardown requires the private ownership record. A project without that record
+is left untouched and reported for supervisor inspection.
+
+Provision records the identity of the project directory it creates. A retained runtime directory
+alone cannot claim a project. Ordinary project registration, deployment and deletion refuse
+plugin-reserved names. A missing or mismatched ownership record requires supervisor inspection;
+heal never adopts such a project implicitly. Repairs report inactive or busy entries independently
+and continue with other plugins. Repair failures never roll back a platform upgrade. Every slot
+apply refreshes running API services and the enabled gate independently of plugin registrations.
 
 ## Reference dashboards
 

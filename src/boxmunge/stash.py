@@ -96,7 +96,7 @@ def _stash_set(paths: BoxPaths) -> list[tuple[Path, str]]:
         for state_file in sorted(paths.deploy_state.iterdir()):
             take(state_file, f"state/deploy/{state_file.name}")
     if paths.projects.exists():
-        for project_dir in sorted(paths.projects.iterdir()):
+        for project_dir in sorted(paths.project_entries()):
             if project_dir.is_symlink():
                 links.append(project_dir)
                 continue

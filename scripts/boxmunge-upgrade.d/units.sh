@@ -142,26 +142,14 @@ retire_apid_instances() {
     done <<< "$units"
 }
 
-# restore_slot_units <slot>: best effort, since a units failure must not undo
-# the rollback; each failure is logged loudly. The installer fingerprint
-# named the newer release's units, so it is dropped: the next upgrade runs
-# its install.sh again.
-restore_slot_units() {
-    local src unit name ok=1 enabled=() changed=()
-    src="$(slot_units "$1")"
-    if ! compgen -G "$src/boxmunge-*.timer" >/dev/null; then
-        log "ERROR: slot $1 has no record of its systemd units ($src), so the units of the release rolled back from stay installed; put the running release's own back by reinstalling it (sudo bash boxmunge-install.sh)"
-        bm_log error upgrade "systemd units not restored" "{\"slot\": \"$1\"}"
-        return 0
-    fi
+# Used by both slot restoration and a forced return to an older bundle.
+retire_unshipped_units() {
+    local src="$1" label="$2" unit name ok=1
     local damaged
     damaged="$(record_damaged "$src")"
-    if [[ -n "$damaged" ]]; then
-        log "ERROR: refusing slot $1's record of its systemd units ($src): $damaged. The live units are left as they are; reinstall the running release to put its own back (sudo bash boxmunge-install.sh)"
-        bm_log error upgrade "systemd units record refused" "{\"slot\": \"$1\"}"
-        return 1
-    fi
-    # The units the slot does not ship: timers and path units are disabled
+    [[ -z "$damaged" ]] || { log "ERROR: refusing target units: $damaged"; return 1; }
+    # Disable triggers before stopping services and removing their unit files.
+    # Timers and path units are disabled
     # first, so none starts a service again, then the services are stopped
     # (one still running, the job runner say, would go on running the code
     # of the release rolled back from), then all are removed.
@@ -187,8 +175,31 @@ restore_slot_units() {
     done
     for unit in "${removed[@]+"${removed[@]}"}"; do
         rm -f "$unit"
-        log "Removed ${unit##*/}: the release on slot $1 does not ship it"
+        log "Removed ${unit##*/}: $label does not ship it"
     done
+    [[ "$ok" -eq 1 ]]
+}
+
+# restore_slot_units <slot>: best effort, since a units failure must not undo
+# the rollback; each failure is logged loudly. The installer fingerprint
+# named the newer release's units, so it is dropped: the next upgrade runs
+# its install.sh again.
+restore_slot_units() {
+    local src unit name ok=1 enabled=() changed=()
+    src="$(slot_units "$1")"
+    if ! compgen -G "$src/boxmunge-*.timer" >/dev/null; then
+        log "ERROR: slot $1 has no record of its systemd units ($src), so the units of the release rolled back from stay installed; put the running release's own back by reinstalling it (sudo bash boxmunge-install.sh)"
+        bm_log error upgrade "systemd units not restored" "{\"slot\": \"$1\"}"
+        return 0
+    fi
+    local damaged
+    damaged="$(record_damaged "$src")"
+    if [[ -n "$damaged" ]]; then
+        log "ERROR: refusing slot $1's record of its systemd units ($src): $damaged. The live units are left as they are; reinstall the running release to put its own back (sudo bash boxmunge-install.sh)"
+        bm_log error upgrade "systemd units record refused" "{\"slot\": \"$1\"}"
+        return 1
+    fi
+    retire_unshipped_units "$src" "the release on slot $1" || ok=0
     # Timers and path units are enabled; a running one keeps the schedule or
     # watch it loaded, so each whose file changes is restarted.
     while IFS= read -r unit; do
@@ -203,6 +214,18 @@ restore_slot_units() {
     systemctl daemon-reload || ok=0
     systemctl enable --now "${enabled[@]}" || ok=0
     if [[ "${#changed[@]}" -gt 0 ]]; then systemctl restart "${changed[@]}" || ok=0; fi
+    for unit in "$src"/boxmunge-apid*.service; do
+        [[ -f "$unit" ]] || continue
+        name="${unit##*/}"
+        if [[ "$name" == boxmunge-apid@.service ]]; then
+            systemctl try-restart 'boxmunge-apid@*.service' || ok=0
+        else
+            systemctl try-restart "$name" || ok=0
+        fi
+    done
+    if [[ -f "$src/boxmunge-gate.service" ]] && systemctl is-enabled --quiet boxmunge-gate.service; then
+        systemctl try-restart boxmunge-gate.service || ok=0
+    fi
     rm -f "$INSTALLER_HASH_FILE"
     if [[ "$ok" -eq 1 ]]; then
         log "Restored the systemd units of the release on slot $1"

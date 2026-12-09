@@ -57,7 +57,7 @@ def check_security_profiles(paths: BoxPaths) -> HealthCheck:
     off_entries: list[str] = []
     override_entries: list[str] = []
     damaged: list[str] = []
-    for project_dir in sorted(paths.projects.iterdir()):
+    for project_dir in sorted(paths.project_entries()):
         if not project_dir.is_dir():
             continue
         manifest_path = project_dir / "manifest.yml"

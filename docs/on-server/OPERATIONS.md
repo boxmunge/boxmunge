@@ -4675,3 +4675,15 @@ reviewing that wider access. Plugins can never receive govern or platform author
 containers. It keeps files for inspection. A failed install stays unadmitted and visible in
 `plugin list`. Retry that install or removal. `sudo boxmunge-server plugin heal` rebuilds host
 wiring from the root-owned registrations after an interrupted install or platform upgrade.
+
+Plugin updates preserve the operator grant, intersected with the release request. Use
+`--accept-requested-grant` only after reviewing a wider request. The first operate install
+prints its tier and projects and asks for confirmation (`--yes` for an intentional unattended
+install). Heal reports each inactive, busy or failed plugin and continues; it cannot block a
+platform upgrade. Project ownership needs the private record created during provision.
+
+Before forcing a target below 0.13, remove plugins with `sudo boxmunge-server plugin remove NAME`,
+remove app keys with `sudo boxmunge-server ui app-keys remove PROJECT`, remove admin declarations
+and redeploy those projects, then run `sudo boxmunge-server ui teardown --yes`. Teardown removes
+UI keys, passkeys and sessions and stops the UI units; re-enrollment is needed if re-enabled later.
+The downgrade guard names these steps until the features are retired.

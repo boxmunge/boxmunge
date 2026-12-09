@@ -465,6 +465,12 @@ exec /opt/boxmunge/env-active/bin/boxmunge-server "$@"
 WRAPPER
 chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-server"
 
+cat > "${BOXMUNGE_ROOT}/bin/boxmunge-apid" <<'WRAPPER'
+#!/usr/bin/env bash
+exec /opt/boxmunge/env-active/bin/boxmunge-apid "$@"
+WRAPPER
+chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-apid"
+
 # deploy's login shell and SFTP wrapper, sshd's SFTP Subsystem, and boxmunge's
 # sshd drop-in (key-only logins, no forwarding for deploy).
 # shellcheck source=bootstrap/install-ssh.sh

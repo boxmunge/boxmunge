@@ -38,6 +38,9 @@ class Backend:
     def preflight(self, host):
         self._call("preflight")
 
+    def check_provision(self, name, entry, manifest):
+        self._call("check_provision")
+
     def provision(self, name, entry, manifest):
         self._call("provision")
         assert entry["phase"] == "installing" or entry["phase"] == "active"
@@ -60,6 +63,7 @@ def manager(paths):
 
 
 def install(manager, **kwargs):
+    kwargs.setdefault("confirm_operate", True)
     return manager.install("registry.example.com/plugins/dashboard", "1.2.3", IDENTITY, **kwargs)
 
 
@@ -72,11 +76,11 @@ def test_install_grant_change_remove_and_heal(manager):
     assert manager.store.get("dashboard").revision != result["revision"]
     manager.remove("dashboard")
     assert not manager.store.entries()
-    assert manager.backend.calls == ["artifact", "preflight", "provision", "activate", "refresh",
+    assert manager.backend.calls == ["artifact", "preflight", "check_provision", "provision", "activate", "refresh",
         "provision", "activate", "refresh", "remove"]
 
 
-@pytest.mark.parametrize("step", ["artifact", "preflight", "provision", "activate", "refresh"])
+@pytest.mark.parametrize("step", ["artifact", "preflight", "check_provision", "provision", "activate", "refresh"])
 def test_failed_install_never_leaves_an_active_grant(manager, step):
     manager.backend.fail = step
     with pytest.raises(OSError, match="injected"):
@@ -168,3 +172,64 @@ def test_unreadable_probation_does_not_allow_plugin_activation(manager, paths, t
     with pytest.raises(ValueError, match="Cannot check upgrade probation"):
         install(manager)
     assert manager.backend.calls == []
+
+
+def test_update_keeps_the_operator_tier_and_intersects_scope(manager):
+    install(manager)
+    manager.grants("dashboard", "observe", ["myapp"])
+    manager.backend.block.update(grant="operate", projects=["myapp", "other"])
+    record = install(manager)
+    assert (record["grant"], record["projects"]) == ("observe", ["myapp"])
+    record = install(manager, accept_requested_grant=True)
+    assert (record["grant"], record["projects"]) == ("operate", ["myapp", "other"])
+    manager.backend.block.update(grant="observe", projects=["other"])
+    record = install(manager)
+    assert (record["grant"], record["projects"]) == ("observe", ["other"])
+
+
+def test_update_does_not_reconfirm_a_kept_all_scope(manager):
+    manager.backend.block["projects"] = "all"
+    install(manager, confirm_all=True)
+    assert install(manager)["projects"] == "all"
+    manager.backend.block["projects"] = ["myapp"]
+    assert install(manager)["projects"] == ["myapp"]
+
+
+def test_role_change_requires_a_valid_kept_grant(manager):
+    install(manager)
+    manager.backend.block.update(role="assistant", grant="observe")
+    with pytest.raises(ValueError, match="cannot keep"):
+        install(manager)
+    manager.grants("dashboard", "observe", ["myapp"])
+    assert install(manager)["grant"] == "observe"
+
+
+def test_first_operate_install_prints_grant_and_requires_confirmation(manager, capsys):
+    with pytest.raises(ValueError, match="not confirmed"):
+        install(manager, confirm_operate=False)
+    assert "operate; projects: myapp" in capsys.readouterr().out
+    assert not manager.store.entries()
+    assert "provision" not in manager.backend.calls
+
+
+def test_preconditions_run_before_a_registration_is_published(manager):
+    manager.backend.fail = "check_provision"
+    with pytest.raises(OSError):
+        install(manager)
+    assert not manager.store.entries()
+
+
+def test_heal_reports_inactive_and_busy_plugins_and_continues(manager, paths, monkeypatch):
+    from boxmunge.fileutil import project_lock
+    install(manager)
+    entries = manager.store.entries()
+    entries["inactive"] = {**copy.deepcopy(entries["dashboard"]), "phase": "failed", "host": "inactive.example.com", "uid": 62001}
+    entries["other"] = {**copy.deepcopy(entries["dashboard"]), "host": "other.example.com", "uid": 62002}
+    manager.store.write(entries)
+    calls = []
+    monkeypatch.setattr(manager.backend, "provision", lambda name, *args: calls.append(name))
+    with project_lock("dashboard", paths):
+        problems = manager.heal()
+    assert len(problems) == 2 and calls == ["other"]
+    assert any("inactive is failed" in problem for problem in problems)
+    assert any("dashboard" in problem for problem in problems)

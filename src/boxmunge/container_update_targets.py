@@ -109,7 +109,7 @@ def build_targets(paths: "BoxPaths", config: dict[str, Any]) -> list[UpdateTarge
     targets: list[UpdateTarget] = [_build_caddy_target(paths, config)]
 
     if paths.projects.exists():
-        for project_dir in sorted(paths.projects.iterdir()):
+        for project_dir in sorted(paths.project_entries()):
             if not project_dir.is_dir():
                 continue
             try:

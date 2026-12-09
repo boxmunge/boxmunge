@@ -248,7 +248,9 @@ state="${state%.service}"
 case "$1" in
     show) if [[ -f "$state" ]]; then printf 'LoadState=loaded\nResult=%s\n' "$(cat "$state")"; else printf 'LoadState=not-found\nResult=success\n'; fi ;;
     reset-failed) [[ -f "$state" ]] || { echo "Unit ${*: -1} not loaded." >&2; exit 1; }; rm -f "$state" ;;
-    daemon-reload|enable|disable|restart|stop) ;;   # the units a rollback restores or removes (units.sh)
+    list-units|list-unit-files) ;;
+    is-enabled) exit 1 ;;
+    daemon-reload|enable|disable|restart|try-restart|stop) ;;   # the units a rollback restores or removes (units.sh)
     *) echo "systemctl stand-in: unexpected $*" >&2; exit 64 ;;
 esac
 EOF

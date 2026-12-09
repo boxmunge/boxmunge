@@ -100,7 +100,7 @@ def all_currently_quarantining_cves(paths: BoxPaths) -> tuple[list[str], list[st
         return [], []
     seen: dict[str, dict[str, Any]] = {}
     left_out: list[str] = []
-    for proj_dir in sorted(paths.projects.iterdir()):
+    for proj_dir in sorted(paths.project_entries()):
         if not proj_dir.is_dir() or classify(proj_dir.name, paths) is Inventory.AWAITING:
             continue
         try:

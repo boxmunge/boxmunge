@@ -195,3 +195,13 @@ def test_probation_refuses_app_key_setup_before_writing_opt_in(paths):
         AppKeys(paths, owner=os.getuid()).provision("myapp", 1000, 1000, 0)
     assert not (paths.config / "app-keys").exists()
     assert not (paths.state / "app-public-keys").exists()
+
+
+def test_key_removal_revokes_signing_and_removes_only_verification_runtime(keys):
+    keys.remove("myapp")
+    assert not keys.private_path("myapp").exists()
+    assert not keys.public_dir("myapp").exists()
+    assert not keys.socket_dir("myapp").exists()
+    with pytest.raises(StateError):
+        keys.signer("myapp")
+    keys.remove("myapp")

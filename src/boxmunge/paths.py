@@ -7,6 +7,8 @@ All paths are relative to a configurable root so tests can use a temp directory.
 import re
 from pathlib import Path
 
+PLUGIN_PROJECT_STAGE = ".boxmunge-plugin-provision"
+
 _VALID_PROJECT_NAME = re.compile(r'[a-z0-9][a-z0-9\-]{0,62}')
 
 # Staging runs as the compose project `<project>-staging`, so a project
@@ -268,6 +270,10 @@ class BoxPaths:
     def project_secrets_lock(self, name: str) -> Path:
         name = _checked(name)
         return self.secrets_locks / f"{name}.lock"
+
+    def project_entries(self):
+        """Candidate entries, excluding the platform's private publication area."""
+        return (entry for entry in self.projects.iterdir() if entry.name != PLUGIN_PROJECT_STAGE)
 
     def project_dir(self, name: str) -> Path:
         name = _checked(name)

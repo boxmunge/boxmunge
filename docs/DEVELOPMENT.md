@@ -335,6 +335,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
 | `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
 | `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |
+| `plugin_ownership.py` | `record` | Root-owned plugin project identity; tested in test_plugin_ownership.py |
 | `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
 | `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
 | `api/root_state.py` | `directory`, `read` | private state location and checked file descriptors; root owner and mode required | `config/ui-state/*` |

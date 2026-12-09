@@ -37,7 +37,22 @@ def run(args, paths):
         if not parsed.get("--auth-host"):
             usage_error("ui", "setup needs --auth-host auth.example.com")
         ui_config.setup(paths, parsed.get("--auth-host"))
+        from boxmunge.plugin_host import systemctl
+        systemctl("enable", "--now", "boxmunge-apid-worker.socket")
         print("UI keys created. Install the gate, then run ui enroll over SSH.")
+    elif args[0] == "teardown":
+        parsed = parse_args("ui", args[1:], flags={"--yes"})
+        if os.geteuid() != 0:
+            raise PermissionError("UI teardown needs sudo boxmunge-server ui teardown.")
+        from boxmunge.commands.confirm import confirm
+        print("This stops the gate and API units and removes UI keys, passkeys and sessions. Remove plugins and app keys first.")
+        if not parsed.has("--yes") and not confirm("ui teardown"):
+            return
+        from boxmunge.ui_teardown import teardown
+        from boxmunge.fileutil import exclusive_lock
+        with exclusive_lock(paths.upgrade_lock):
+            teardown(paths)
+        print("UI services and keys removed. The platform can now be downgraded after the usual checks.")
     elif args[:2] == ["auth-host", "set"]:
         parsed = parse_args("ui", args[2:], max_positional=1)
         if len(parsed.positional) != 1:

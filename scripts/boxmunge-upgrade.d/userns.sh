@@ -93,3 +93,51 @@ cmd_userns_migrate() {
 
 cmd_userns_rollback() { [[ $# -eq 0 ]] || die "Usage: boxmunge-upgrade userns-rollback"; userns_run rollback; }
 cmd_userns_commit() { [[ $# -eq 0 ]] || die "Usage: boxmunge-upgrade userns-commit"; userns_run commit; }
+
+# A release without the UI must never inherit active UI identities or units.
+plugins_guard_target() {
+    semver_lt "$1" 0.13.0 || return 0
+    local reason units
+    reason="$(BM_ROOT="$BOXMUNGE_ROOT" python3 -I -c '
+import os, re, stat
+root = os.environ["BM_ROOT"]
+try:
+    config = os.open(root + "/config", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+except FileNotFoundError:
+    raise SystemExit(0)
+try:
+    st = os.fstat(config)
+    assert st.st_uid == os.geteuid() and not st.st_mode & 0o022, "config ownership/mode"
+    try:
+        fd = os.open("plugins.yml", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=config)
+    except FileNotFoundError:
+        pass
+    else:
+        with os.fdopen(fd, "rb") as stream:
+            st = os.fstat(stream.fileno())
+            assert stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.geteuid() and not st.st_mode & 0o022 and st.st_size <= 131072
+            text = stream.read(131073)
+        if not re.fullmatch(rb"(?:plugins: \{\}\s+version: 1|version: 1\s+plugins: \{\})\s*", text):
+            print("plugin registrations remain")
+    try:
+        keys = os.open("app-keys", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=config)
+    except FileNotFoundError:
+        pass
+    else:
+        try:
+            st = os.fstat(keys)
+            assert st.st_uid == os.geteuid() and not st.st_mode & 0o022
+            if os.listdir(keys): print("app signing keys remain")
+        finally:
+            os.close(keys)
+finally:
+    os.close(config)
+' 2>&1)" || die "Cannot check UI state before downgrading: $reason. Inspect it as supervisor; no downgrade was started."
+    units="$(systemctl list-units --all --no-legend --no-pager --state=active,activating,reloading 'boxmunge-apid*' 'boxmunge-gate.service' 'boxmunge-app-admin.service')" \
+        || die "Cannot check active UI units; inspect systemctl before downgrading."
+    units+="$(systemctl list-unit-files --no-legend --no-pager --state=enabled,enabled-runtime,linked,linked-runtime 'boxmunge-apid*' 'boxmunge-gate.service' 'boxmunge-app-admin.service')" \
+        || die "Cannot check enabled UI units; inspect systemctl before downgrading."
+    if [[ -n "$reason" || "$units" == *boxmunge-* ]]; then
+        die "Refusing $1 while UI features remain (${reason:-active or enabled UI units}). First run: sudo boxmunge-server plugin remove NAME for each plugin; sudo boxmunge-server ui app-keys remove PROJECT for each app key; remove admin from those manifests and redeploy; then sudo boxmunge-server ui teardown --yes. Retry force-target only after those commands succeed."
+    fi
+}

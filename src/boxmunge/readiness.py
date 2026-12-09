@@ -180,7 +180,7 @@ def _unenterable(paths: BoxPaths) -> dict[str, Finding]:
     upgrade itself runs as root and reads it: skipping it here would pass
     what the upgrade checks."""
     found = {}
-    for entry in sorted(paths.projects.iterdir()) if paths.projects.is_dir() else ():
+    for entry in sorted(paths.project_entries()) if paths.projects.is_dir() else ():
         try:
             validate_project_name(entry.name)
         except InvalidProjectName:

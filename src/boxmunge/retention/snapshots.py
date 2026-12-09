@@ -11,7 +11,7 @@ from boxmunge.retention.rows import OWNER_BOXMUNGE, Row
 
 def _projects(paths: BoxPaths) -> list[str]:
     try:
-        names = sorted(p.name for p in paths.projects.iterdir() if p.is_dir() and not p.is_symlink())
+        names = sorted(p.name for p in paths.project_entries() if p.is_dir() and not p.is_symlink())
     except FileNotFoundError:
         return []
     valid = []

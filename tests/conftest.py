@@ -536,6 +536,7 @@ def fake_timers(monkeypatch) -> FakeTimers:
     The tests of SystemdTimers itself stub daemon_ctl._systemctl."""
     fake = FakeTimers([])
     monkeypatch.setattr("boxmunge.commands.upgrade_cmd.SystemdTimers", fake)
+    monkeypatch.setattr("boxmunge.platform_services.restart", lambda paths: None)
     return fake
 
 

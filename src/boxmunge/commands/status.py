@@ -139,7 +139,7 @@ def collect_status(paths: BoxPaths) -> StatusSnapshot:
 
     deployed = project_dir_names(paths)
     pre_registered = sorted(
-        p.name for p in projects_dir.iterdir()
+        p.name for p in paths.project_entries()
         if p.is_dir() and p.name not in deployed
     )
 

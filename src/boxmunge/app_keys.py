@@ -13,7 +13,7 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.ui_keys import key_bytes
 from boxmunge.app_envelope import encode
-from boxmunge.fileutil import atomic_write_bytes, project_lock
+from boxmunge.fileutil import atomic_write_bytes, durable_unlink, project_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.paths import validate_project_name
@@ -132,6 +132,28 @@ class AppKeys:
                 raise
             outcome(audit, self.paths, "operator:supervisor", "ui.app_keys", "succeeded", params)
             return document
+
+    def remove(self, project):
+        validate_project_name(project)
+        if os.geteuid() != self.owner:
+            raise PermissionError("App key removal needs the supervisor account.")
+        from boxmunge.fs_tree import rmtree_nofollow
+        audit = AuditLog(self.paths.audit_log, create=False)
+        params = {"project": project}
+        with project_lock(project, self.paths):
+            audit.append(audit_record("operator:supervisor", "ui.app_keys_remove", "accepted", params=params))
+            try:
+                try:
+                    durable_unlink(self.private_path(project))
+                except FileNotFoundError:
+                    pass
+                for directory in (self.public_dir(project), self.socket_dir(project)):
+                    if os.path.lexists(directory):
+                        rmtree_nofollow(directory)
+            except BaseException:
+                outcome(audit, self.paths, "operator:supervisor", "ui.app_keys_remove", "failed", params)
+                raise
+            outcome(audit, self.paths, "operator:supervisor", "ui.app_keys_remove", "succeeded", params)
 
     def _runtime(self, project, uid, gid):
         # Each name above the app-owned leaf remains platform-owned. The app

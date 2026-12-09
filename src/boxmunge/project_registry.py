@@ -58,7 +58,7 @@ def _auto_migrate(paths: BoxPaths, registry: Path) -> None:
     names: set[str] = set()
     invalid: list[str] = []
     if paths.projects.exists():
-        for d in sorted(paths.projects.iterdir()):
+        for d in sorted(paths.project_entries()):
             if d.is_dir() and (d / "manifest.yml").exists():
                 try:
                     validate_project_name(d.name)
@@ -206,9 +206,11 @@ def overlapping_pairs(names: set[str]) -> list[tuple[str, str]]:
     return sorted({tuple(sorted((n, c))) for n in names for c in name_collisions(n, names)})
 
 
-def check_new_name(name: str, paths: BoxPaths) -> None:
+def check_new_name(name: str, paths: BoxPaths, *, plugin: bool = False) -> None:
     """Raise ValueError if a new project `name` collides with a registered
     one (name_collisions)."""
+    if not plugin:
+        require_ordinary_project(name, paths)
     clashes = name_collisions(name, set(read_registry(paths).names))
     if clashes:
         raise ValueError(
@@ -221,7 +223,7 @@ def check_new_name(name: str, paths: BoxPaths) -> None:
         )
 
 
-def add_project(name: str, paths: BoxPaths) -> None:
+def add_project(name: str, paths: BoxPaths, *, plugin: bool = False) -> None:
     """Register a project name. Raises ValueError for invalid names, and
     for a new name that collides with a registered one (check_new_name).
     Pairs registered before that rule keep working; doctor warns about them.
@@ -230,11 +232,13 @@ def add_project(name: str, paths: BoxPaths) -> None:
     so concurrent add/remove calls cannot lose each other's writes.
     """
     validate_project_name(name)
+    if not plugin:
+        require_ordinary_project(name, paths)
     with registry_lock(paths):
         read = read_registry(paths)
         if name in read.names:
             return
-        check_new_name(name, paths)
+        check_new_name(name, paths, plugin=plugin)
         try:   # a new project of a deleted one's name: its off-site snapshots are its own
             forget_deleted(paths, name)
         except OSError as e:
@@ -259,3 +263,9 @@ def remove_project(name: str, paths: BoxPaths) -> None:
 def is_registered(name: str, paths: BoxPaths) -> bool:
     """Check if a project name is registered."""
     return name in read_registry(paths).names
+
+
+def require_ordinary_project(name: str, paths: BoxPaths) -> None:
+    from boxmunge.plugin_store import installed
+    if os.path.lexists(paths.config / "plugin-runtime" / name) or name in installed(paths):
+        raise ValueError(f"{name} is reserved for a plugin. Use plugin install/remove for its lifecycle, or choose a different project name.")

@@ -18,7 +18,8 @@ class PluginManager:
         self.store = store or PluginStore(paths)
         self.audit = AuditLog(paths.audit_log, create=False)
 
-    def install(self, source, version, publisher, *, host=None, confirm_all=False):
+    def install(self, source, version, publisher, *, host=None, confirm_all=False,
+                accept_requested_grant=False, confirm_operate=False, confirm=None):
         require_stable_platform(self.paths)
         metadata = {"source": source, "version": version, "host": host}
         with exclusive_lock(self.paths.config / "plugins.lock"):
@@ -32,20 +33,35 @@ class PluginManager:
                 name = block["name"]
                 if artifact["manifest"].get("project") != name:
                     raise ValueError("Plugin name differs from its project name. Ask its publisher to fix the manifest.")
-                if block["projects"] == "all" and not confirm_all:
-                    raise ValueError("Plugin requests all projects. Inspect its publisher and rerun with --confirm-all-projects if intended.")
                 previous = entries.get(name)
                 if previous and previous["release"]["publisher"] != asdict(publisher):
                     raise ValueError("Plugin publisher differs from the installed pin. Remove and review the plugin before changing its publisher.")
+                tier, scope = block["grant"], block["projects"]
+                if previous and not accept_requested_grant:
+                    if block["role"] == "assistant" and previous["grant"] != "observe":
+                        raise ValueError("The new assistant role cannot keep the operator's operate grant. Narrow it explicitly with plugin grants before updating.")
+                    tier = "observe" if "observe" in (previous["grant"], tier) else "operate"
+                    if scope == "all":
+                        scope = previous["projects"]
+                    elif previous["projects"] != "all":
+                        scope = [project for project in previous["projects"] if project in scope]
+                    if not scope:
+                        raise ValueError("The kept grant and this release have no projects in common. Review plugin grants or explicitly --accept-requested-grant.")
+                print(f"Plugin {name}: {tier}; projects: {', '.join(scope) if scope != 'all' else 'all'}")
+                if scope == "all" and not confirm_all and (not previous or accept_requested_grant):
+                    raise ValueError("Plugin requests all projects. Inspect its publisher and rerun with --confirm-all-projects if intended.")
+                if not previous and tier == "operate" and not confirm_operate and (confirm is None or not confirm("plugin install")):
+                    raise ValueError("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
                 if any(record["host"] == ui_host for other, record in entries.items() if other != name):
                     raise ValueError("UI host already belongs to another plugin. Choose a different --host.")
                 self.backend.preflight(ui_host)
                 uid = previous["uid"] if previous else allocate_uid(entries)
                 with project_lock(name, self.paths):
-                    entry = {"revision": generate_ulid(), "grant": block["grant"], "projects": block["projects"],
+                    entry = {"revision": generate_ulid(), "grant": tier, "projects": scope,
                         "host": ui_host, "uid": uid, "phase": "installing",
                         "release": {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]}}
+                    self.backend.check_provision(name, entry, artifact["manifest"])
                     entries[name] = entry
                     self.store.write(entries)  # not admitted while host state is incomplete
                     published = True
@@ -107,19 +123,30 @@ class PluginManager:
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "succeeded", metadata)
 
     def heal(self):
+        problems = []
         with exclusive_lock(self.paths.config / "plugins.lock"):
             entries = self.store.entries()
-            self.audit.append(audit_record("operator:supervisor", "plugin.heal", "accepted", params={}))
-            try:
-                for name, entry in entries.items():
-                    if entry["phase"] != "active":
-                        raise ValueError(f"Plugin {name} is {entry['phase']}. Retry its install or removal first.")
+            active = {name: entry for name, entry in entries.items() if entry["phase"] == "active"}
+            for name, entry in entries.items():
+                if entry["phase"] != "active":
+                    problems.append(f"Plugin {name} is {entry['phase']}; complete its install or removal over SSH.")
+                    continue
+                metadata = {"plugin": name}
+                try:
+                    self.audit.append(audit_record("operator:supervisor", "plugin.heal", "accepted", params=metadata))
                     with project_lock(name, self.paths):
                         self.backend.provision(name, entry, {"plugin": {"name": name, "api": ">=1.0,<2.0",
                             "role": entry["release"]["role"], "grant": entry["grant"], "projects": entry["projects"],
                             "routes": {"host": "ui"}}})
-                        self.backend.activate(name, entry, entries)
-            except BaseException:
-                outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "failed", {})
-                raise
-            outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "succeeded", {})
+                        self.backend.activate(name, entry, active)
+                    outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "succeeded", metadata)
+                except Exception as exc:
+                    try:
+                        outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "failed", metadata)
+                    except Exception:
+                        pass  # the aggregate report still names this plugin
+                    problems.append(f"Plugin {name} could not be healed: {type(exc).__name__}: {exc}. Retry plugin heal over SSH.")
+            if problems:
+                from boxmunge.plugin_report import report
+                report(self.paths, problems)
+        return problems

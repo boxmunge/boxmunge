@@ -139,7 +139,7 @@ def load_all_project_status(paths: BoxPaths) -> list[ProjectStatus]:
         return []
 
     results = []
-    for pdir in sorted(projects_dir.iterdir()):
+    for pdir in sorted(paths.project_entries()):
         if not pdir.is_dir() or classify(pdir.name, paths) is Inventory.AWAITING:
             continue
 

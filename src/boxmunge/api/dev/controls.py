@@ -146,7 +146,7 @@ def build(root, plugin):
     audit.append(audit_record("plugin:" + plugin, "fixture.controls", "accepted", params={"fixture": True}))
     keys = AppKeys(paths, owner=os.getuid(), runtime=paths.root / "dev/run/apps")
     projects = []
-    for directory in sorted(paths.projects.iterdir()):
+    for directory in sorted(paths.project_entries()):
         manifest_path = directory / "manifest.yml"
         if not manifest_path.is_file():
             continue

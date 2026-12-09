@@ -196,9 +196,15 @@ def _start_timers(paths: BoxPaths, step: int, total: int) -> int:
     apply needs. A failure makes the shim roll back."""
     print(f"[{step}/{total}] Starting the boxmunge timers...")
     try:
-        started, disabled = SystemdTimers().restart_enabled()
         from boxmunge.plugin_store import heal_installed
         heal_installed(paths)
+    except Exception as exc:
+        from boxmunge.plugin_report import report
+        report(paths, [f"Plugin repair did not finish: {type(exc).__name__}: {exc}. The platform upgrade continues; run plugin heal over SSH."])
+    try:
+        from boxmunge.platform_services import restart
+        restart(paths)
+        started, disabled = SystemdTimers().restart_enabled()
     except (ControlError, subprocess.TimeoutExpired, OSError, ValueError, StateError) as e:
         return _gate_failed(paths, UpgradeGateError(f"starting the boxmunge timers failed: {e}"))
     print(f"  Started: {', '.join(started) or 'none'}")

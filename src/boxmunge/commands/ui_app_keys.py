@@ -27,8 +27,14 @@ def run_app_keys(args, paths):
             raise ValueError("Docker remap configuration disagrees with its record. Run userns check over SSH before restoring app sockets.")
         heal(paths, offset or 0)
         return
+    if args and args[0] == "remove":
+        parsed = parse_args("ui", args[1:], min_positional=1, max_positional=1)
+        with exclusive_lock(paths.upgrade_lock):
+            AppKeys(paths).remove(parsed.positional[0])
+        print("App signing key, verification files and socket removed. Remove admin from the manifest and redeploy before downgrading.")
+        return
     if not args or args[0] not in ("provision", "rotate"):
-        usage_error("ui", "app-keys needs provision PROJECT, rotate PROJECT, or heal")
+        usage_error("ui", "app-keys needs provision PROJECT, rotate PROJECT, remove PROJECT, or heal")
     parsed = parse_args("ui", args[1:], options={"--uid", "--gid"}, min_positional=1, max_positional=1)
     project = parsed.positional[0]
     validate_project_name(project)

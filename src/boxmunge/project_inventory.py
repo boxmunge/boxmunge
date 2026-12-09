@@ -75,7 +75,7 @@ def project_dir_names(paths: BoxPaths) -> list[str]:
     empty when there is no projects directory."""
     if not paths.projects.exists():
         return []
-    return known_deployed((d.name for d in paths.projects.iterdir() if d.is_dir()), paths)
+    return known_deployed((d.name for d in paths.project_entries() if d.is_dir()), paths)
 
 
 def damaged_detail(name: str) -> str:
