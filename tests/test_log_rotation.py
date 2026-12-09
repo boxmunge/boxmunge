@@ -4,6 +4,7 @@ Writers are real, separate Python processes using get_logger, the way the
 timers, the deploy shell and a long-lived MCP session share the file.
 """
 
+import errno
 import json
 import logging
 import os
@@ -311,3 +312,81 @@ def test_a_planted_symlink_is_refused_loudly(paths: BoxPaths, capsys, planted: s
     assert victim.read_text() == "keep\n"
     err = capsys.readouterr().err
     assert "not a plain regular file" in err or "Too many levels of symbolic links" in err
+
+
+def _emit_after_midnight(paths: BoxPaths, n: int = 1) -> None:
+    paths.log_file.write_text(_entry("old", _yesterday()))
+    handler = SharedLogFileHandler(paths.log_file)
+    handler.setFormatter(_JsonFormatter())
+    try:
+        for i in range(n):
+            handler.emit(_record(f"new{i}", datetime.now(timezone.utc)))
+    finally:
+        handler.close()
+
+
+@pytest.mark.parametrize("err", [errno.EACCES, errno.EPERM])
+def test_a_non_owner_skips_rotation_with_one_line_and_still_records(
+        paths: BoxPaths, capsys, err: int) -> None:
+    def refuse(src, dest):
+        raise OSError(err, f"cannot rename {src} to {dest}: Permission denied")
+
+    with patch.object(log_rotation, "rename_nofollow", refuse):
+        _emit_after_midnight(paths, n=3)
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 1 and "run as deploy or root" in lines[0]
+    assert _msgs(paths.log_file) == ["old", "new0", "new1", "new2"]
+    assert not archive_path(paths.log_file, _yesterday().date()).exists()
+
+
+def test_a_rename_failure_other_than_permission_still_fails_loudly(
+        paths: BoxPaths, capsys) -> None:
+    def fail(src, dest):
+        raise OSError(errno.EIO, "cannot rename: Input/output error")
+
+    with patch.object(log_rotation, "rename_nofollow", fail):
+        _emit_after_midnight(paths)
+    err = capsys.readouterr().err
+    assert "Logging error" in err and "Input/output error" in err
+    assert _msgs(paths.log_file) == ["old"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_a_non_owner_does_not_merge_into_an_existing_archive(paths: BoxPaths, capsys) -> None:
+    yesterday = _yesterday()
+    archive = archive_path(paths.log_file, yesterday.date())
+    archive.write_text(_entry("archived", yesterday))
+    paths.log_file.write_text(_entry("lagging", yesterday))
+    (paths.logs / ".boxmunge.log.lock").touch(mode=0o660)  # a non-owner finds it made
+    paths.logs.chmod(0o555)  # file modes still allow appending; only the directory refuses
+    try:
+        handler = SharedLogFileHandler(paths.log_file)
+        handler.setFormatter(_JsonFormatter())
+        try:
+            for i in range(3):
+                handler.emit(_record(f"new{i}", datetime.now(timezone.utc)))
+        finally:
+            handler.close()
+    finally:
+        paths.logs.chmod(0o755)
+    assert _msgs(archive) == ["archived"]
+    assert _msgs(paths.log_file) == ["lagging", "new0", "new1", "new2"]
+    assert len(capsys.readouterr().err.strip().splitlines()) == 1
+
+
+def test_a_prune_failure_after_rotation_is_not_reported_as_skipped(
+        paths: BoxPaths, capsys) -> None:
+    def refuse(path):
+        raise OSError(errno.EACCES, "cannot unlink: Permission denied")
+
+    paths.log_file.write_text(_entry("old", _yesterday()))
+    ancient = archive_path(paths.log_file, (_yesterday() - timedelta(days=5)).date())
+    ancient.write_text("x\n")
+    handler = SharedLogFileHandler(paths.log_file, keep=1)
+    handler.setFormatter(_JsonFormatter())
+    try:
+        with patch.object(log_rotation, "unlink_nofollow", refuse):
+            handler.emit(_record("new", datetime.now(timezone.utc)))
+    finally:
+        handler.close()
+    assert "Logging error" in capsys.readouterr().err
