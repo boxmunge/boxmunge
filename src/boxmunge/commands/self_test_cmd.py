@@ -24,11 +24,12 @@ from boxmunge.fileutil import atomic_write_text
 from boxmunge.fs_tree import copytree_nofollow, rmtree_nofollow
 from boxmunge.docker_run import docker_env
 from boxmunge.log import log_operation, log_error
-from boxmunge.paths import BoxPaths
+from boxmunge.paths import SELF_TEST_PROJECT, BoxPaths
 
 
-CANARY_PROJECT = "boxmunge-canary"
+CANARY_PROJECT = SELF_TEST_PROJECT
 CANARY_PORT = 19876
+CANARY_MARKER = ".self-test-canary"
 
 
 @dataclass
@@ -266,6 +267,12 @@ def run_self_test(paths: BoxPaths, as_json: bool = False) -> int:
         print(f"ERROR: {refusal}", file=sys.stderr)
         return 1
     report = SelfTestReport()
+    if paths.project_dir(CANARY_PROJECT).exists() and not (paths.project_dir(CANARY_PROJECT) / CANARY_MARKER).exists():
+        print(f"ERROR: {paths.project_dir(CANARY_PROJECT)} already exists and was not "
+              f"created by the self-test. The self-test deletes the {CANARY_PROJECT!r} "
+              f"project, so it will not run. Move or remove that directory (and "
+              f"rename the project if it is yours), then re-run.", file=sys.stderr)
+        return 1
     canary_src = _canary_project_path()
     project_dir = paths.project_dir(CANARY_PROJECT)
 
@@ -283,6 +290,7 @@ def run_self_test(paths: BoxPaths, as_json: bool = False) -> int:
         # Setup: copy canary to project dir
         rmtree_nofollow(project_dir, missing_ok=True)
         copytree_nofollow(canary_src, project_dir)
+        atomic_write_text(project_dir / CANARY_MARKER, "", 0o644)
         atomic_write_text(project_dir / ".env", f"CANARY_PORT={CANARY_PORT}\n", 0o644)
 
         steps = [

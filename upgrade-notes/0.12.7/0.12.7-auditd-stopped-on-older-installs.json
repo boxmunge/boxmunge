@@ -1,0 +1,12 @@
+{
+ "id": "0.12.7-auditd-stopped-on-older-installs",
+ "scope": "box",
+ "when": "after",
+ "kind": "recommended",
+ "title": "A box installed before 0.12.4 may have auditd stopped until it is restarted",
+ "change": "Installers before 0.12.4 loaded the audit rules before /opt/boxmunge/bin, which they watch, existed, so audit-rules.service failed and auditd did not start (the install printed 'WARNING: auditd failed to start'). A box installed by any earlier release and not rebooted since may still have both stopped; the upgrade does not restart them. Run 'sudo systemctl restart audit-rules auditd' once. New installs load the rules after creating /opt/boxmunge, and the auditd health row names the restart when audit-rules has failed.",
+ "verify": "systemctl is-active auditd prints active, and sudo boxmunge-server health shows auditd: ok.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

@@ -20,6 +20,11 @@ STAGING_SUFFIX = "-staging"
 # `up --remove-orphans` would remove the platform's containers.
 RESERVED_PROJECT_NAMES: frozenset[str] = frozenset({"caddy", "system"})
 
+# The self-test's canary project. No user project may have this name (the
+# self-test deletes whatever it finds under it), so validate_project_name
+# refuses it; only BoxPaths, which the self-test itself uses, accepts it.
+SELF_TEST_PROJECT = "boxmunge-selftest"
+
 
 class InvalidProjectName(ValueError):
     """A name that is not, or is no longer, a usable project name.
@@ -45,7 +50,7 @@ def validate_project_name(name: str) -> None:
             f"Invalid project name: {name!r}. "
             f"Must be lowercase alphanumeric with hyphens, 1-63 chars."
         )
-    if name in RESERVED_PROJECT_NAMES:
+    if name in RESERVED_PROJECT_NAMES or name == SELF_TEST_PROJECT:
         raise InvalidProjectName(
             f"Invalid project name: {name!r}. It is reserved for a boxmunge "
             f"platform service. Choose another name."
@@ -65,7 +70,8 @@ def _checked(name: str) -> str:
     so no caller (CLI, MCP, TUI, timers) can resolve a path outside its
     project by passing "", ".", ".." or a name containing "/".
     """
-    validate_project_name(name)
+    if name != SELF_TEST_PROJECT:
+        validate_project_name(name)
     return name
 
 
