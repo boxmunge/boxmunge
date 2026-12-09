@@ -76,7 +76,11 @@ class Sessions:
                         or type(record["created"]) is not int or type(record["seen"]) is not int
                         or not 0 <= record["created"] <= record["seen"] <= now):
                     raise ValueError("invalid browser session record or time")
-            for code in doc["codes"].values():
+            for identifier, code in list(doc["codes"].items()):
+                if isinstance(code, dict) and set(code) == {"credential", "host", "expires"}:
+                    del doc["codes"][identifier]
+                    continue
+
                 if (not isinstance(code, dict) or set(code) != {"credential", "host", "expires", "nonce_hash"}
                         or not isinstance(code["credential"], str) or not isinstance(code["host"], str)
                         or type(code["expires"]) is not int or not 0 <= code["expires"] <= now + 60):

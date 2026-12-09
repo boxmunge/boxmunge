@@ -97,3 +97,23 @@ def test_reserved_approval_cannot_complete_before_its_plan_is_ready(system):
     with pytest.raises(ValueError, match="still being prepared"):
         auth.ceremonies.complete(record["id"], "approve", {})
     assert not auth.ceremonies.pending(record["id"], "approve")["used"]
+
+
+def test_unexpected_approval_errors_use_the_fixed_api_message(system, monkeypatch):
+    import json
+    from boxmunge.api.sessions import make_proof
+    invoker, auth, _, session, _ = system
+    def failed(*args):
+        raise KeyError("private operational detail")
+    monkeypatch.setattr(auth.ceremonies, "request_approval", failed)
+    doc = {"action": "project.pause", "params": {"project": "myapp"},
+           "session_proof": make_proof(auth.sessions.key, session, shared.PLUGIN.name)}
+    status, body = ApiApp(invoker, shared.PLUGIN, mode="installed").handle("POST", "/v1/approvals", json.dumps(doc).encode())
+    assert status == 500
+    assert "private operational detail" not in json.dumps(body)
+
+
+def test_approval_admission_refuses_internal_project_names(system):
+    from boxmunge.api.webauthn import VerificationError
+    with pytest.raises(VerificationError, match="reserved"):
+        system[1].ceremonies.request_approval(shared.PLUGIN, "project.pause", {"project": "boxmunge-canary"})

@@ -27,7 +27,7 @@ from boxmunge.api.webauthn import VerificationError, decode, encode, registratio
 from boxmunge.fileutil import project_lock
 from boxmunge.api import root_state
 from boxmunge.api.root_state import lock as exclusive_lock
-from boxmunge.paths import BoxPaths
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
 from boxmunge.state import StateError
 from boxmunge.ulid import generate_ulid
 
@@ -144,6 +144,11 @@ class Ceremonies:
         violations = validate(action.params, params)
         if violations:
             raise VerificationError("Invalid action parameters; read the action catalog schema.")
+        if isinstance(params.get("project"), str):
+            try:
+                validate_project_name(params["project"])
+            except InvalidProjectName as exc:
+                raise VerificationError(str(exc)) from exc
         why = refusal(principal, action.tier) or param_tier_refusal(action, params, principal, frozenset(Tier))
         if why:
             raise VerificationError(why)

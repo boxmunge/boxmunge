@@ -438,3 +438,9 @@ def test_keep_alive_connection_has_a_request_rate_limit(served):
             other.close()
     finally:
         client.close()
+
+
+def test_unparseable_targets_receive_the_fixed_error_response(fixture_app):
+    status, body = fixture_app.handle("GET", "http://[invalid", None)
+    assert status == 500
+    assert body["error"]["message"] == "The request could not be completed. Inspect the operational log over SSH."

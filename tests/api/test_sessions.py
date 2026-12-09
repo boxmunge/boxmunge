@@ -123,3 +123,14 @@ def test_operator_can_list_and_revoke_a_session_by_public_id(service):
         store.touch(session, "ui.example.com")
     with pytest.raises(VerificationError):
         store.listing(Principal.plugin("dashboard", Tier.OBSERVE))
+
+
+def test_unbound_older_codes_are_retired_without_losing_live_sessions(service):
+    store, now, _, session = service
+    doc = store._read()
+    doc["codes"][digest("older-code")] = {"credential": "credential", "host": "ui.example.com", "expires": now[0] + 60}
+    store._write(doc)
+    with pytest.raises(VerificationError):
+        store.exchange("older-code", "ui.example.com", "a" * 64)
+    assert store.touch(session, "ui.example.com")
+    assert not store._read()["codes"]

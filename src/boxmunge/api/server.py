@@ -75,8 +75,9 @@ class ApiApp:
     def handle(self, method: str, target: str,
                body: bytes | None) -> tuple[int, dict[str, Any]]:
         """Serve one request; returns (HTTP status, JSON body)."""
-        path = urlsplit(target).path
+        path = "<unparsed target>"
         try:
+            path = urlsplit(target).path
             return self._route(method, path, body)
         except ActionError as e:
             return e.http_status, error_body(e)
@@ -152,17 +153,27 @@ class ApiApp:
             from boxmunge.api.principal import PrincipalKind
             if self._principal.kind is not PrincipalKind.PLUGIN or self._invoker._authorization is None:
                 raise ActionError(ErrorCode.UNAVAILABLE, "Approvals need an installed plugin and the gate. Ask the operator to run ui setup.")
+            from boxmunge.api.webauthn import VerificationError
+            from boxmunge.fileutil import LockError
             try:
                 doc = parse(body.decode()) if body else {}
-                if not isinstance(doc, dict) or set(doc) != {"action", "params", "session_proof"}:
-                    raise ValueError("Send action, params and a live session_proof only.")
-                auth = self._invoker._authorization
-                grant = auth.grants.authorize(self._principal, doc["params"])
+            except (ValueError, UnicodeError, RecursionError) as exc:
+                raise ActionError(ErrorCode.APPROVAL_INVALID, "Send a valid approval request as one JSON object.") from exc
+            if (not isinstance(doc, dict) or set(doc) != {"action", "params", "session_proof"}
+                    or not isinstance(doc["action"], str) or len(doc["action"]) > 128
+                    or not isinstance(doc["params"], dict) or not isinstance(doc["session_proof"], str)
+                    or len(doc["session_proof"]) > 1024):
+                raise ActionError(ErrorCode.APPROVAL_INVALID, "Send action, params and a live session_proof only.")
+            auth = self._invoker._authorization
+            grant = auth.grants.authorize(self._principal, doc["params"])
+            try:
                 auth.sessions.consume(doc["session_proof"], self._principal.name, host=grant.host)
-                result = self._invoker._authorization.ceremonies.request_approval(self._principal, doc["action"], doc["params"])
+                result = auth.ceremonies.request_approval(self._principal, doc["action"], doc["params"])
                 return 200, ok_body(result)
-            except (ValueError, TypeError, KeyError) as exc:
+            except VerificationError as exc:
                 raise ActionError(ErrorCode.APPROVAL_INVALID, str(exc)) from exc
+            except LockError as exc:
+                raise ActionError(ErrorCode.BUSY, "This project is busy. Wait for the current operation, then retry with a fresh session proof.") from exc
         if method == "GET" and path.startswith(_JOBS_PREFIX) and path.count("/") == 3:
             result = self._invoker.invoke("job.get", {"id": path[len(_JOBS_PREFIX):]},
                                           self._principal)

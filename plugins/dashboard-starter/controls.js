@@ -78,8 +78,8 @@
       const origin = ui.fixture ? location.origin : ui.auth_origin;
       const expectedPath = (ui.fixture ? "/fixture-approve/" : "/approve/") + approval.approval_id;
       if (url.origin !== origin || url.pathname !== expectedPath || url.search || url.hash || url.username || url.password) throw new Error("Approval URL did not match the platform gate. Nothing was sent.");
-      pending = {call, popup, id: approval.approval_id, origin};
-      pending.timeout = setTimeout(() => { popup.close(); clearPending(); message("Approval expired. Inspect project state, then request a new action."); }, 120000);
+      pending = {call, id: approval.approval_id};
+      pending.timeout = setTimeout(() => { clearPending(); message("Approval expired. Inspect project state, then request a new action."); }, 120000);
       popup.location.replace(url.href);
       message(ui.fixture ? "Confirm the synthetic approval in the fixture window." : "Check the platform plan in the approval window and use your passkey.");
     } catch (error) { popup.close(); clearPending(); message(error.message); }
@@ -146,5 +146,5 @@
       if (!result.data.data.length && !result.data.actions.length) block.append(node("p", "This project declares no app data or actions."));
     } catch (error) { if (isCurrent()) block.replaceChildren(node("h3", "App data and actions"), node("p", error.message)); }
   };
-  window.addEventListener("pagehide", () => { if (pending) pending.popup.close(); clearPending(); });
+  window.addEventListener("pagehide", clearPending);
 })();
