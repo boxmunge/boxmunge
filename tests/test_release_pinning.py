@@ -261,9 +261,19 @@ DOCKERFILES_REQUIRING_DIGEST_PIN = [
     REPO / "sample-project" / "frontend" / "Dockerfile",
     REPO / "sample-project" / "backend" / "Dockerfile",
     REPO / "tests" / "integration" / "fixture_project" / "Dockerfile",
+    REPO / "buildkit" / "Dockerfile",
 ]
 
 FROM_LINE_RE = re.compile(r"^FROM\s+(\S+)", re.MULTILINE | re.IGNORECASE)
+
+
+def test_the_build_worker_pin_is_the_one_dependabot_watches() -> None:
+    """project_builder.BUILDKIT_IMAGE and buildkit/Dockerfile's FROM name the
+    same digest: Dependabot bumps the file, and the code must move with it."""
+    from boxmunge.project_builder import BUILDKIT_IMAGE
+    (ref,) = FROM_LINE_RE.findall((REPO / "buildkit" / "Dockerfile").read_text())
+    assert ref.endswith("-rootless@" + BUILDKIT_IMAGE.split("@", 1)[1])
+    assert BUILDKIT_IMAGE.startswith("moby/buildkit@sha256:") and ref.startswith("moby/buildkit:")
 
 
 @pytest.mark.parametrize("path", DOCKERFILES_REQUIRING_DIGEST_PIN, ids=str)

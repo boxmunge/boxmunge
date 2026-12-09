@@ -75,6 +75,7 @@ updates:
       - "/sample-project/frontend"
       - "/sample-project/backend"
       - "/tests/integration/fixture_project"
+      - "/buildkit"
     schedule:
       interval: weekly
     cooldown:

@@ -365,13 +365,22 @@ cache is kept.
 
 The worker runs BuildKit rootless. It is an ordinary container, not privileged,
 in the daemon's user namespace (on a remapped box, the project containers'
-range). A build step's root is the worker's unprivileged user, and its other
-ids are subordinate ids: on a remapped box, every container id but 0 and the
-worker's own; otherwise 100000-165535, which no host account uses. Rootless
-BuildKit gives each build step a user namespace of its own, which Docker's
-default seccomp profile, AppArmor profile and masked `/proc` paths forbid, so
-the worker runs without those three. `build.network: host` and
-`RUN --network=host` reach the worker's own network namespace, not the box's.
+range). A build step's root is the worker's user, container uid 1000, and its
+other ids are subordinate ids: on a remapped box, every container id but 0 and
+1000, all inside the box's remapped range; otherwise 100000-165535, which no
+host account uses. On a box that does not remap, container uid 1000 is host
+uid 1000, often the first login account, so build steps share that account's
+per-user kernel limits (its process count, for example), though not its files.
+Rootless BuildKit gives each build step a user namespace of its own, which
+Docker's default seccomp profile, AppArmor profile and masked `/proc` paths
+forbid, so the worker runs without those three: build steps reach a wider
+kernel interface than project containers do, as an unprivileged user. They
+cannot do what needs real root: create device nodes (`mknod`), mount most
+filesystems or change kernel settings. File capabilities set with `setcap`
+are kept in the built image. `build.network: host` and `RUN --network=host`
+reach the worker's own network namespace, not the box's. The worker needs the
+kernel to allow unprivileged user namespaces, as Debian 13 does by default; a
+worker that cannot start says so with its own output.
 
 A worker runs only while it builds. When the build finishes its cache is pruned
 to at most 5 GB, and the worker is stopped, so idle projects hold no memory for
@@ -388,8 +397,11 @@ bases the box has. Every registry fetch for a base so goes through the Docker
 daemon and its registry settings; only a tag that a pulling build names is
 resolved by the worker itself.
 This needs disk space for the exported images and their saved archives.
-`BUILDX_BUILDER` is reserved: a Compose file whose model changes when it is set
-is refused.
+`BUILDX_BUILDER` and `BUILDX_BAKE_ENTITLEMENTS_FS` are reserved: a Compose file whose
+model changes when they are set is refused. A build sets the second to `0`, which
+turns off bake's own check on local paths outside the project's working directory:
+the handed-over bases live in the building account's cache, and the local build
+inputs a project names are already kept inside the project directory.
 
 Remote host checks cover the URL as declared. The platform does not control DNS
 answers or redirects, and cannot scan a remote Dockerfile or instructions in a

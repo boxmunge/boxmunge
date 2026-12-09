@@ -202,6 +202,14 @@ jobs:
           pip install --require-hashes -r requirements.txt -r requirements-mcp.txt
           pip install --require-hashes -r requirements-dev.txt
           pip install --no-build-isolation -e . --no-deps
+      - name: Allow unprivileged user namespaces, as Debian 13 boxes do
+        if: steps.scope.outputs.relevant == 'true'
+        # Each project's rootless BuildKit worker makes user namespaces for its
+        # build steps. Ubuntu's AppArmor refuses that to unconfined processes;
+        # Debian 13 does not restrict it. Print the runner's value first.
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Integration tests (real Docker)
         if: steps.scope.outputs.relevant == 'true'
         env:
