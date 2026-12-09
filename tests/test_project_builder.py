@@ -4,6 +4,7 @@ import io
 import json
 import subprocess
 import tarfile
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -170,3 +171,25 @@ def test_pinned_missing_base_is_pulled_without_moving_tags(monkeypatch, tmp_path
         override = yaml.safe_load(Path(command[-1]).read_text())
         assert override['services']['web']['build']['additional_contexts']['base'] == 'oci-layout:///private-image'
     assert [cmd for cmd in calls if cmd[1] == 'pull'] == [['docker', 'pull', digest]]
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_a_build_session_stops_its_builder_afterwards(monkeypatch, fails):
+    calls = []
+    monkeypatch.setattr(builders, 'ensure', lambda project: f'boxmunge-{project}')
+    monkeypatch.setattr(builders, 'run', lambda cmd, **k: calls.append(cmd) or done())
+    with pytest.raises(DockerError) if fails else nullcontext():
+        with builders.session('shop') as name:
+            assert name == 'boxmunge-shop' and calls == []
+            if fails:
+                raise DockerError('build failed')
+    assert calls == [['docker', 'buildx', 'stop', 'boxmunge-shop']]
+
+
+def test_a_failed_stop_is_reported_without_failing_the_build(monkeypatch, capsys):
+    monkeypatch.setattr(builders, 'ensure', lambda project: f'boxmunge-{project}')
+    monkeypatch.setattr(builders, 'run', lambda cmd, **k: done(rc=1, err='daemon busy'))
+    with builders.session('shop'):
+        pass
+    out = capsys.readouterr().out
+    assert 'still running' in out and 'docker buildx stop boxmunge-shop' in out

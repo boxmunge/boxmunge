@@ -551,7 +551,11 @@ def _project_builds_without_daemon(request, monkeypatch):
     @contextmanager
     def contexts(refs):
         yield None, {ref: "oci-layout:///private-test-image" for ref in refs}
+    @contextmanager
+    def session(project):
+        yield f"boxmunge-{project}"
     monkeypatch.setattr(project_builder, "ensure", lambda project: f"boxmunge-{project}")
+    monkeypatch.setattr(project_builder, "session", session)
     monkeypatch.setattr(project_builder, "remove", lambda project: None)
     monkeypatch.setattr(build_local_images, "compose_contexts", compose)
     monkeypatch.setattr(build_local_images, "contexts", contexts)

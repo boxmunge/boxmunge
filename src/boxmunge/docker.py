@@ -407,11 +407,10 @@ def build_image(dockerfile: str, tag: str, *, project: str, base: str) -> None:
     triggers, which the builder would run after FROM. No layer cache, so
     every RUN fetches from its mirrors afresh; output is kept for the
     error."""
-    from boxmunge.project_builder import ensure
+    from boxmunge.project_builder import session
     from boxmunge.build_local_images import contexts
     from boxmunge.supply_chain.refs import context_name
-    builder = ensure(project)
-    with contexts({base: base}) as (_, exported):
+    with session(project) as builder, contexts({base: base}) as (_, exported):
         _run(["docker", "buildx", "build", "--load", "--no-cache",
               "--build-context", f"{context_name(base, allow_platform=True)}={exported[base]}", "-t", tag, "-"], capture=True,
              input=dockerfile, timeout=_IMAGE_BUILD_TIMEOUT, builder=builder)

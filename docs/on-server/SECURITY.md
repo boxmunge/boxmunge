@@ -354,7 +354,9 @@ project's start refuses a pinned tag that no longer names the image autofix buil
 Each project uses its own BuildKit worker and cache, named `boxmunge-<project>`.
 It is created on the first build and removed by `project-delete`. Staging and
 autofix use the same project's worker. Missing or failed workers are recreated
-with a message. Local base images are handed to the worker through private,
+with a message. A worker runs only while it builds: it is stopped when the
+build finishes, so idle projects hold no memory for it. Its cache is kept, and
+the next build starts it again within a few seconds. Local base images are handed to the worker through private,
 temporary OCI image files; no registry is opened for this transfer. Missing
 pinned bases are pulled by digest without moving existing local tags. This needs
 temporary disk space for the exported base images. Build caches grow with use.

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """A separate BuildKit cache and worker for each project's builds."""
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from boxmunge.docker_run import DockerError, run
 from boxmunge.paths import validate_project_name
@@ -45,6 +47,25 @@ def ensure(project: str) -> str:
              '--driver-opt', 'default-load=true', '--driver-opt', f'image={BUILDKIT_IMAGE}'], capture=True)
         run(['docker', 'buildx', 'inspect', '--bootstrap', name], capture=True)
     return name
+
+
+@contextmanager
+def session(project: str) -> Iterator[str]:
+    """Start the project's builder for one build and stop it afterwards.
+
+    A stopped worker holds no memory; its cache volume survives the stop, so
+    the next build starts warm a few seconds later. Callers hold the project
+    lock for the whole build, so no other build of this project shares the
+    worker while it stops. A failed stop leaves a running worker, not a
+    broken build, so it is reported rather than raised."""
+    name = ensure(project)
+    try:
+        yield name
+    finally:
+        stopped = run(['docker', 'buildx', 'stop', name], capture=True, check=False)
+        if stopped.returncode:
+            print(f"  Warning: project builder {name} is still running and holding memory: "
+                  f"{(stopped.stderr or '').strip()}. Run docker buildx stop {name} to free it.")
 
 
 def remove(project: str) -> None:
