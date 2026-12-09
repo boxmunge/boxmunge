@@ -144,6 +144,11 @@ version_check:
 # webhooks:
 #   - url: https://hooks.example.com/boxmunge
 #     events: [deploy, promote, rollback]
+#     secret: <64 lowercase hex characters from openssl rand -hex 32>
+# Configure the same secret at the receiver, verify the raw body + timestamp
+# before acting, and reject replays. Use a different secret per webhook.
+# An absent secret keeps legacy unsigned delivery with an explicit warning;
+# an invalid explicit secret refuses that hook, never downgrades it.
 
 # userns: {name, offset} is written by install and by
 # `boxmunge-upgrade userns-migrate`. Never edit it by hand.

@@ -2399,6 +2399,10 @@ skipped project, so one that is skipped day after day shows up as stale in `heal
 Webhook POSTs and the `resume` smoke-failure alert are sent without holding the project lock, so a
 slow or unreachable endpoint cannot block other operations. A failed webhook delivery is logged as a
 warning (scheme and host only, never the URL path) and does not fail the command.
+Set a per-webhook `secret` to sign POSTs with HMAC-SHA256; see
+[WEBHOOKS.md](WEBHOOKS.md) for headers, receiver verification and migration. Existing unsigned
+entries keep delivering with an explicit configuration warning; invalid explicit secrets never
+fall back to unsigned delivery.
 
 A job (see [Jobs](#jobs)) does not fail at once on a held lock: it waits up to 2 minutes for it.
 
