@@ -126,6 +126,9 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
     "reception.py:receive_bundle": (2, "run by the deploy shell (shell.py), as deploy, "
                                        "never as root"),
     "shell.py:handle_scp_upload": (2, _SHELL),
+    "shell_history.py:ShellHistory._save": (1, "the deploy shell runs as deploy, never root; the "
+                                               "history file is in deploy's own home, opened "
+                                               "O_NOFOLLOW, mode 0600"),
     "userns/images.py:_root_only_dir": (1, _USERNS),
     "userns/journal.py:_checked_dir": (1, "upgrade-root/, root's alone, under upgrade.lock"),
     "root_record.py:dir_ok": (1, "upgrade-root/, root's alone, made 0700 if missing"),
