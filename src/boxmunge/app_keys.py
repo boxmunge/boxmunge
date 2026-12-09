@@ -91,6 +91,8 @@ class AppKeys:
         if (os.geteuid() != self.owner or type(uid) is not int or not 1 <= uid < 65536
                 or type(gid) is not int or not 0 <= gid < 65536):
             raise ValueError("App keys need the supervisor account, a non-root numeric UID, and a numeric GID below 65536.")
+        from boxmunge.plugin_store import require_stable_platform
+        require_stable_platform(self.paths)
         audit = AuditLog(self.paths.audit_log, create=False)
         params = {"project": project, "uid": uid, "gid": gid, "rotate": rotate}
         with project_lock(project, self.paths):

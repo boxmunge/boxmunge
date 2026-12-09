@@ -48,3 +48,21 @@ def heal_installed(paths):
         from boxmunge.plugin_backend import DockerPluginBackend
         from boxmunge.plugin_lifecycle import PluginManager
         PluginManager(paths, DockerPluginBackend(paths)).heal()
+
+
+def require_stable_platform(paths):
+    """Do not enable new opt-ins while rollback can return to an older API.
+
+    A running old shim cannot know about newly shipped socket units or app
+    mounts. Units ship inert; keeping first activation out of probation
+    avoids introducing those features before automatic rollback is over.
+    """
+    from boxmunge.upgrade_state import UpgradeStateError, read_probation
+    try:
+        probation = read_probation(paths)
+    except UpgradeStateError as exc:
+        raise ValueError("Cannot check upgrade probation. Inspect upgrade status over SSH before enabling plugins or app admin keys.") from exc
+    if probation is None and os.path.lexists(paths.probation):
+        raise ValueError("Cannot check upgrade probation: its record is empty. Inspect upgrade status over SSH before enabling plugins or app admin keys.")
+    if probation is not None:
+        raise ValueError("The platform upgrade is still under health checks. Wait for upgrade probation to finish before installing plugins or provisioning app admin keys. Inspect upgrade status over SSH.")

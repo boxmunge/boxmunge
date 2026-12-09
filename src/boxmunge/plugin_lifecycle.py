@@ -7,7 +7,7 @@ from boxmunge.api.passkey_audit import outcome
 from boxmunge.fileutil import exclusive_lock, project_lock
 from boxmunge.paths import validate_project_name
 from boxmunge.plugin_manifest import validate, release_manifest
-from boxmunge.plugin_store import PluginStore, allocate_uid
+from boxmunge.plugin_store import PluginStore, allocate_uid, require_stable_platform
 from boxmunge.ui_config import validate_host
 from boxmunge.ulid import generate_ulid
 
@@ -19,6 +19,7 @@ class PluginManager:
         self.audit = AuditLog(paths.audit_log, create=False)
 
     def install(self, source, version, publisher, *, host=None, confirm_all=False):
+        require_stable_platform(self.paths)
         metadata = {"source": source, "version": version, "host": host}
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))

@@ -122,6 +122,10 @@ Its manifest lives at `/boxmunge/manifest.yml` in the image. A publisher must si
 that exact image. Installation verifies its digest and the operator's chosen
 publisher identity before starting it. No image is published by these examples.
 
+Wait for the platform upgrade to finish its health probation before enabling
+plugins or app admin keys. Remove plugins and app admin opt-ins before a forced
+downgrade to a version that does not support them.
+
 The operator runs `plugin install` over SSH with the image, version, publisher
 issuer and subject. On first installation, `--auth-host` creates the gate's
 host identity. `--confirm-all-projects` explicitly accepts the starter's fleet

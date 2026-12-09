@@ -186,3 +186,12 @@ def test_transport_limits_and_absolute_deadline(monkeypatch, response, limit, de
         assert time.monotonic() - start < .35
     finally:
         thread.join(1)
+
+
+def test_probation_refuses_app_key_setup_before_writing_opt_in(paths):
+    from boxmunge.upgrade_state import write_probation
+    write_probation(paths, "0.13.0", "blue")
+    with pytest.raises(ValueError, match="probation"):
+        AppKeys(paths, owner=os.getuid()).provision("myapp", 1000, 1000, 0)
+    assert not (paths.config / "app-keys").exists()
+    assert not (paths.state / "app-public-keys").exists()

@@ -150,3 +150,21 @@ def test_generated_model_has_one_socket_mount_and_no_project_network():
     assert service["cap_drop"] == ["ALL"] and "ports" not in service
     assert doc["networks"]["ingress"]["internal"]
     assert all("proxy" not in name for name in doc["networks"])
+
+
+def test_probation_refuses_plugin_activation_before_any_host_or_registry_change(manager, paths):
+    from boxmunge.upgrade_state import write_probation
+    write_probation(paths, "0.13.0", "blue")
+    with pytest.raises(ValueError, match="probation"):
+        install(manager)
+    assert manager.backend.calls == []
+    assert not (paths.config / "plugins.yml").exists()
+
+
+@pytest.mark.parametrize("text", ["not JSON", "{}"])
+def test_unreadable_probation_does_not_allow_plugin_activation(manager, paths, text):
+    paths.probation.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    paths.probation.write_text(text)
+    with pytest.raises(ValueError, match="Cannot check upgrade probation"):
+        install(manager)
+    assert manager.backend.calls == []

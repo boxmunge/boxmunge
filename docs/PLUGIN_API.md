@@ -445,7 +445,11 @@ grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
 and `plugin heal` are SSH-only. The gate and plugins use private ingress
 networks, mapped numeric UIDs, systemd sockets and read-only root filesystems.
 The installer records socket units in upgrade slots and restores their wiring
-after a swap. Removed plugins lose their grant, route, container and socket.
+after a swap. Units ship inactive. Plugin install and app-key provisioning refuse
+while an upgrade is in health probation, so the first opt-in cannot race an
+automatic rollback to a release without these features. Before forcing a
+downgrade to 0.12, remove plugins and remove/redeploy app admin opt-ins. Older
+code cannot safely regenerate their private models. Removed plugins lose their grant, route, container and socket.
 
 ## Reference dashboards
 
