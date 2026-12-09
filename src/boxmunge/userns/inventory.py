@@ -27,6 +27,7 @@ from boxmunge.data_helper import is_anonymous
 from boxmunge.docker import COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL
 from boxmunge.docker_run import run as _run
 from boxmunge.paths import BoxPaths
+from boxmunge.project_builder import WORKER_LABEL
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.release import project_data_dirs
 from boxmunge.system_container import CONTAINER_NAME
@@ -250,17 +251,29 @@ def _containerd(info: dict[str, Any]) -> dict[str, str]:
             "containerd_namespace": str((c.get("Namespaces") or {}).get("Containers") or "")}
 
 
-def take_containers(paths: BoxPaths) -> list[ContainerEntry]:
-    """Every container the daemon holds, stopped ones included."""
+def _container_docs() -> tuple[list[dict[str, Any]], set[str]]:
+    """Every container the daemon holds, stopped ones included, but the
+    project build workers, and those workers' cache volumes. Build caches
+    are not carried across a migration: the migration removes them
+    (project_builder.remove_all_workers) and the next build makes them anew."""
     ids = _run(["docker", "ps", "-aq", "--no-trunc"], capture=True).stdout.split()
-    return ([_container(d, paths) for d in _json(["docker", "container", "inspect", *ids])]
-            if ids else [])
+    docs = _json(["docker", "container", "inspect", *ids]) if ids else []
+    workers = [d for d in docs if WORKER_LABEL in ((d.get("Config") or {}).get("Labels") or {})]
+    caches = {m.get("Name") for d in workers for m in d.get("Mounts") or [] if m.get("Type") == "volume"}
+    return [d for d in docs if d not in workers], caches
+
+
+def take_containers(paths: BoxPaths) -> list[ContainerEntry]:
+    """Every container the daemon holds but the build workers (_container_docs)."""
+    return [_container(d, paths) for d in _container_docs()[0]]
 
 
 def take_inventory(paths: BoxPaths) -> Inventory:
     info = docker_info()
-    containers = take_containers(paths)
-    names = _run(["docker", "volume", "ls", "-q"], capture=True).stdout.split()
+    docs, caches = _container_docs()
+    containers = [_container(d, paths) for d in docs]
+    names = [n for n in _run(["docker", "volume", "ls", "-q"], capture=True).stdout.split()
+             if n not in caches]
     attached = {m.name for c in containers for m in c.mounts if m.type == "volume"}
     volumes = []
     for v in _json(["docker", "volume", "inspect", *names]) if names else []:

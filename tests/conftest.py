@@ -557,5 +557,6 @@ def _project_builds_without_daemon(request, monkeypatch):
     monkeypatch.setattr(project_builder, "ensure", lambda project: f"boxmunge-{project}")
     monkeypatch.setattr(project_builder, "session", session)
     monkeypatch.setattr(project_builder, "remove", lambda project: None)
+    monkeypatch.setattr(project_builder, "remove_all_workers", lambda: [])
     monkeypatch.setattr(build_local_images, "compose_contexts", compose)
     monkeypatch.setattr(build_local_images, "contexts", contexts)

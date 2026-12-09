@@ -527,3 +527,18 @@ def test_a_refused_first_scan_journals_no_setid_list(monkeypatch, tmp_path) -> N
             en.shift_journalled(j, tree, Direction.FORWARD, lambda: pytest.fail("journalled"),
                                 str(tree))
     assert str(tree) not in j.setid and scans == [False, False]
+
+
+def test_a_fresh_migration_removes_the_build_workers_first_and_a_resume_does_not(
+        paths, box, monkeypatch) -> None:
+    from boxmunge import project_builder
+    calls, crash = box
+    removed = []
+    monkeypatch.setattr(project_builder, "remove_all_workers",
+                        lambda: removed.append(len(calls)) or ["boxmunge-build-shop"])
+    crash["quiesce"] = True
+    with pytest.raises(RuntimeError, match="power cut"):
+        _migrate(paths)
+    assert removed == [0]  # before any step, so the inventory never sees a worker
+    _migrate(paths)
+    assert removed == [0]
