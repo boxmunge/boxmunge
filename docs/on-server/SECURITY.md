@@ -387,7 +387,8 @@ A worker runs only while it builds. When the build finishes its cache is pruned
 to at most 5 GB, and the worker is stopped, so idle projects hold no memory for
 it. The cache volume is kept, and the next build starts the worker again within
 a few seconds. A failed prune or stop is logged as a warning and does not fail
-the build. Local base images are handed to the worker through private,
+the build. A stopped worker shows `Exited (1)` in `docker ps -a`: the rootless
+daemon exits 1 on a normal stop, so that is expected. Local base images are handed to the worker through private,
 temporary OCI image files in a unique 0700 directory under the building account's
 `~/.cache/boxmunge-build` (root's for autofix, deploy's for deploys; on disk, never
 `/tmp`), removed when the build ends, including on failure; no registry is opened for this transfer. Only the bases

@@ -91,11 +91,23 @@ def _worker_spec(worker: str) -> str | None:
     return state.stdout.strip()
 
 
+def _has_image() -> bool:
+    return not run(['docker', 'image', 'inspect', '--', BUILDKIT_IMAGE], capture=True, check=False).returncode
+
+
 def _create_worker(worker: str, remapped: bool) -> None:
-    run(['docker', 'create', '--name', worker, '--label', f'{WORKER_LABEL}={_spec(remapped)}',
-         '--restart', 'no', *(arg for opt in _SECURITY for arg in ('--security-opt', opt)),
-         '--mount', f'type=volume,src={worker},dst={_STATE_DIR}',
-         '--', BUILDKIT_IMAGE, *_BUILDKITD_FLAGS], capture=True)
+    try:
+        run(['docker', 'create', '--name', worker, '--label', f'{WORKER_LABEL}={_spec(remapped)}',
+             '--restart', 'no', *(arg for opt in _SECURITY for arg in ('--security-opt', opt)),
+             '--mount', f'type=volume,src={worker},dst={_STATE_DIR}',
+             '--', BUILDKIT_IMAGE, *_BUILDKITD_FLAGS], capture=True)
+    except DockerError as e:
+        if _has_image():
+            raise
+        raise DockerError(
+            f"Could not create build worker {worker}: the box does not have the BuildKit image "
+            f"yet, and a project's first build pulls it (about 250 MB) from Docker Hub "
+            f"(registry-1.docker.io). Retry once this box can reach Docker Hub. Docker said:\n{e}") from e
     if not remapped:
         return
     try:

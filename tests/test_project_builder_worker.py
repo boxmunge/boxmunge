@@ -280,3 +280,20 @@ def test_remove_all_workers_removes_each_worker_and_its_cache(monkeypatch):
     ('boxmunge-build-shop', {'Image': 'moby/buildkit:latest'}, False)])
 def test_a_worker_needs_every_mark_at_once(name, changes, worker):
     assert builders.is_worker(_worker_doc(name, **changes)) is worker
+
+
+@pytest.mark.parametrize('image_present', [False, True])
+def test_a_worker_that_cannot_be_created_says_why(monkeypatch, image_present):
+    fake = FakeDocker()
+    def run(cmd, **kwargs):
+        if cmd[1] == 'create':
+            raise DockerError('Get "https://registry-1.docker.io/v2/": context deadline exceeded')
+        if cmd[1:3] == ['image', 'inspect']:
+            return done(rc=0 if image_present else 1)
+        return fake(cmd, **kwargs)
+    monkeypatch.setattr(builders, 'run', run)
+    with pytest.raises(DockerError) as raised:
+        builders.ensure('shop')
+    message = str(raised.value)
+    assert 'context deadline exceeded' in message  # Docker's own error stays visible
+    assert ('first build pulls it' in message) is (not image_present)
