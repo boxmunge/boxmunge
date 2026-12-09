@@ -5,7 +5,7 @@ A build runs on the host's builder, as whoever runs the deploy, so every
 input it reads from the host must stay inside the project: the context,
 each named additional context, the Dockerfile (resolved against the
 context, the way the builder resolves it), and any cache directory. The
-non-path forms that read nothing from this host stay allowed: HTTP(S)
+remote forms with public qualified hosts stay allowed: HTTP(S)
 and `git://` contexts, `docker-image://` and `service:` additional
 contexts, registry and inline caches. SSH git contexts (`git@`, `ssh://`)
 are refused: Compose forwards the deploying user's SSH agent to fetch
@@ -23,6 +23,7 @@ import posixpath
 from pathlib import Path
 from typing import Any
 
+from boxmunge.build_urls import remote_problem
 from boxmunge.compose_mounts import host_path_forms, outside_roots
 
 _REMOTE_PREFIXES = ("https://", "http://", "git://")
@@ -127,6 +128,8 @@ class _BuildCheck:
             self.problems.append(f"{self.prefix} build context {context!r} {_SSH_ADVICE}")
             return None
         if _is_remote(context):
+            if problem := remote_problem(context):
+                self.problems.append(f"{self.prefix} build context {context!r} {problem}")
             return None
         if _has_scheme(context):
             self.problems.append(
@@ -164,6 +167,9 @@ class _BuildCheck:
                 self.problems.append(f"{self.prefix} {label} must be a path")
             elif _is_ssh(ref):
                 self.problems.append(f"{self.prefix} {label} {_SSH_ADVICE}")
+            elif _is_remote(ref):
+                if problem := remote_problem(ref):
+                    self.problems.append(f"{self.prefix} {label} {problem}")
             elif ref.startswith(_ADDITIONAL_PREFIXES):
                 continue
             elif _has_scheme(ref):

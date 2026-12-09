@@ -28,6 +28,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from boxmunge.build_urls import add_problems
 from boxmunge.fs_nofollow import open_resolved_nofollow
 
 BUILT_IMAGE_HOST = "boxmunge.invalid"
@@ -179,6 +180,7 @@ def _text_problems(what: str, text: str, project: str) -> list[str]:
     ]
     for number, line in enumerate(text.splitlines(), 1):
         problems += _split_name_problems(f"{what} line {number}", line, project)
+    problems += add_problems(what, text)
     stages: set[str] = set()
     for line in text.splitlines():
         refs = [m.group(1) for m in _FROM_FLAG_RE.finditer(line)]

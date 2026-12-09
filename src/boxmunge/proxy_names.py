@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from boxmunge.capabilities import normalise_cap
 from boxmunge.log import log_warning
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.paths import InvalidProjectName, validate_project_name
@@ -287,7 +288,35 @@ def merged_problems(model: dict[str, Any], mine: Holder) -> list[str]:
                     f"{mine.alias(name)} alone. Remove the other aliases from compose.yml.")
             else:
                 problems += _priority_problems(name, cfg, joined, proxy_keys)
-    return problems + hostname_problems(services, mine.services)
+    return (problems + hostname_problems(services, mine.services)
+            + raw_network_problems(services, mine.services))
+
+
+# A service on the shared boxmunge-proxy bridge with these could forge
+# packets there (ARP or IP spoofing) and answer for another project's
+# services. "ALL" grants both.
+_SPOOFING_CAPS = frozenset({"NET_RAW", "NET_ADMIN", "ALL"})
+
+
+def raw_network_problems(services: Any, routed: Iterable[str]) -> list[str]:
+    """Routed services may not hold NET_RAW or NET_ADMIN: they share
+    boxmunge-proxy with every other project's routed services. Internal
+    services keep them; they sit on the project's own networks only."""
+    services = services if isinstance(services, dict) else {}
+    problems = []
+    for name in sorted(set(routed)):
+        svc = services.get(name)
+        caps = svc.get("cap_add") if isinstance(svc, dict) else None
+        held = sorted({normalise_cap(c) for c in caps or () if isinstance(c, str)}
+                      & _SPOOFING_CAPS) if isinstance(caps, list) else []
+        if held:
+            problems.append(
+                f"service {name} adds {', '.join(held)}, but it is routed, so it shares "
+                f"{PROXY_NETWORK} with every other project's routed services, where these "
+                f"capabilities could forge traffic for them. Remove them from cap_add (in "
+                f"compose.yml or the manifest's security.cap_add). For ping in a health "
+                f"check none is needed: Docker allows unprivileged ICMP by default.")
+    return problems
 
 
 def _gw_priority(cfg: Any) -> Any:
