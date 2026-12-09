@@ -43,6 +43,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CACHE_DIR = REPO_ROOT / ".cache" / "vm"
 CLOUD_INIT_DIR = Path(__file__).resolve().parent / "cloud-init"
 CANARY_DIR = REPO_ROOT / "canary"
+# User-project name for the canary copy. Not the platform self-test project
+# (SELF_TEST_PROJECT), which project creation refuses; test_canary_hardening
+# looks for the container "<CANARY_PROJECT>-web".
+CANARY_PROJECT = "canary-demo"
 CANARY_HOST = "canary.localhost"  # must match canary/manifest.yml hosts[0]
 
 DEBIAN_IMAGE_URL = (
@@ -573,6 +577,11 @@ def phase_2_deploy_v1(work_dir: Path):
     if published not in text:
         step_fail("canary compose changed", f"expected to drop {published!r} from {compose}")
     compose.write_text(text.replace(published, "", 1))
+    manifest = canary_copy / "manifest.yml"
+    mtext = manifest.read_text()
+    if "project: boxmunge-canary\n" not in mtext:
+        step_fail("canary manifest changed", f"expected 'project: boxmunge-canary' in {manifest}")
+    manifest.write_text(mtext.replace("project: boxmunge-canary\n", f"project: {CANARY_PROJECT}\n", 1))
     (canary_copy / "VERSION").write_text("v1\n")
     step_pass("Canary project prepared with VERSION=v1")
 
@@ -583,7 +592,7 @@ def phase_2_deploy_v1(work_dir: Path):
             "init",
             "--server", "localhost",
             "--port", str(PORTS["ssh_boxmunge"]),
-            "--project", "boxmunge-canary",
+            "--project", CANARY_PROJECT,
             "--force",
         ],
         cwd=canary_copy, capture_output=True, text=True, check=False, timeout=60,
@@ -593,7 +602,7 @@ def phase_2_deploy_v1(work_dir: Path):
     step_pass("boxmunge init completed")
 
     # Register project on server (required before first deploy)
-    ssh_run("supervisor", PORTS["ssh_boxmunge"], "sudo boxmunge-server project-add boxmunge-canary")
+    ssh_run("supervisor", PORTS["ssh_boxmunge"], f"sudo boxmunge-server project-add {CANARY_PROJECT}")
     step_pass("Project registered on server")
 
     # Build bundle locally
@@ -604,11 +613,11 @@ def phase_2_deploy_v1(work_dir: Path):
     if result.returncode != 0:
         step_fail("boxmunge bundle failed", result.stdout + result.stderr)
     # Find the bundle
-    bundle_files = sorted(canary_copy.parent.glob("boxmunge-canary-*.tar.gz"),
+    bundle_files = sorted(canary_copy.parent.glob(f"{CANARY_PROJECT}-*.tar.gz"),
                           key=lambda f: f.stat().st_mtime)
     if not bundle_files:
         # Check temp dirs
-        bundle_files = sorted(Path(tempfile.gettempdir()).glob("*/boxmunge-canary-*.tar.gz"),
+        bundle_files = sorted(Path(tempfile.gettempdir()).glob(f"*/{CANARY_PROJECT}-*.tar.gz"),
                               key=lambda f: f.stat().st_mtime)
     if not bundle_files:
         step_fail("No bundle file found after boxmunge bundle")
@@ -626,7 +635,7 @@ def phase_2_deploy_v1(work_dir: Path):
     step_pass("Bundle uploaded to inbox")
 
     # Stage via deploy user
-    ssh_run("deploy", PORTS["ssh_boxmunge"], f"stage boxmunge-canary")
+    ssh_run("deploy", PORTS["ssh_boxmunge"], f"stage {CANARY_PROJECT}")
     step_pass("boxmunge stage completed")
 
     # Verify staging is live (retry — container may still be starting)
@@ -643,7 +652,7 @@ def phase_2_deploy_v1(work_dir: Path):
     step_pass("Staging containers running")
 
     # Promote
-    ssh_run("deploy", PORTS["ssh_boxmunge"], "promote boxmunge-canary")
+    ssh_run("deploy", PORTS["ssh_boxmunge"], f"promote {CANARY_PROJECT}")
     step_pass("boxmunge promote completed")
 
     # Verify production is live (retry — container may still be starting)
@@ -693,14 +702,14 @@ def phase_4_backup() -> str:
     phase("Phase 4: Backup")
 
     result = ssh_run("supervisor", PORTS["ssh_boxmunge"],
-                     "sudo boxmunge-server backup boxmunge-canary")
+                     f"sudo boxmunge-server backup {CANARY_PROJECT}")
     if "ERROR" in result.stdout:
         step_fail("Backup command reported error", result.stdout)
     step_pass("Backup command completed")
 
     # Find the snapshot file
     result = ssh_run("supervisor", PORTS["ssh_boxmunge"],
-                     "ls -1t /opt/boxmunge/projects/boxmunge-canary/backups/*.age 2>/dev/null | head -1")
+                     f"ls -1t /opt/boxmunge/projects/{CANARY_PROJECT}/backups/*.age 2>/dev/null | head -1")
     snapshot = result.stdout.strip()
     if not snapshot:
         step_fail("No backup snapshot found")
@@ -723,7 +732,7 @@ def phase_5_deploy_v2_and_overwrite(work_dir: Path):
     )
     if result.returncode != 0:
         step_fail("boxmunge bundle (v2) failed", result.stdout + result.stderr)
-    bundle_files = sorted(Path(tempfile.gettempdir()).glob("*/boxmunge-canary-*.tar.gz"),
+    bundle_files = sorted(Path(tempfile.gettempdir()).glob(f"*/{CANARY_PROJECT}-*.tar.gz"),
                           key=lambda f: f.stat().st_mtime)
     if not bundle_files:
         step_fail("No v2 bundle file found")
@@ -734,10 +743,10 @@ def phase_5_deploy_v2_and_overwrite(work_dir: Path):
          str(bundle), f"deploy@localhost:"],
         capture_output=True, check=True, timeout=60,
     )
-    ssh_run("deploy", PORTS["ssh_boxmunge"], "stage boxmunge-canary")
+    ssh_run("deploy", PORTS["ssh_boxmunge"], f"stage {CANARY_PROJECT}")
     step_pass("boxmunge stage (v2) completed")
 
-    ssh_run("deploy", PORTS["ssh_boxmunge"], "promote boxmunge-canary")
+    ssh_run("deploy", PORTS["ssh_boxmunge"], f"promote {CANARY_PROJECT}")
     step_pass("boxmunge promote (v2) completed")
 
     # Verify v2 is running
@@ -767,7 +776,7 @@ def phase_6_restore_and_verify(work_dir: Path, snapshot: str):
     # Restore
     snapshot_name = os.path.basename(snapshot)
     result = ssh_run("supervisor", PORTS["ssh_boxmunge"],
-                     f"sudo boxmunge-server restore boxmunge-canary {snapshot_name} --yes")
+                     f"sudo boxmunge-server restore {CANARY_PROJECT} {snapshot_name} --yes")
     if "ERROR" in result.stdout:
         step_fail("Restore command reported error", result.stdout)
     step_pass("Restore completed")
@@ -783,7 +792,7 @@ def phase_6_restore_and_verify(work_dir: Path, snapshot: str):
     )
     if result.returncode != 0:
         step_fail("boxmunge bundle (restore) failed", result.stdout + result.stderr)
-    bundle_files = sorted(Path(tempfile.gettempdir()).glob("*/boxmunge-canary-*.tar.gz"),
+    bundle_files = sorted(Path(tempfile.gettempdir()).glob(f"*/{CANARY_PROJECT}-*.tar.gz"),
                           key=lambda f: f.stat().st_mtime)
     bundle = bundle_files[-1]
 
@@ -792,7 +801,7 @@ def phase_6_restore_and_verify(work_dir: Path, snapshot: str):
          str(bundle), f"deploy@localhost:"],
         capture_output=True, check=True, timeout=60,
     )
-    ssh_run("deploy", PORTS["ssh_boxmunge"], "prod-deploy boxmunge-canary")
+    ssh_run("deploy", PORTS["ssh_boxmunge"], f"prod-deploy {CANARY_PROJECT}")
     step_pass("prod-deploy after restore completed")
 
     # Wait for app to be ready
