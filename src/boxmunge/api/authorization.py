@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import hashlib
 import time
 
 from cryptography.exceptions import InvalidSignature
@@ -94,11 +95,29 @@ def verify_worker(paths: BoxPaths, record: dict, plan: dict, action: Action, *,
             raise ValueError("missing apid signature")
         execution, evidence = plan["execution"], plan["authorization"]
         public_key.verify(decode(plan["signature"], maximum=64), signed_bytes(record, execution, evidence))
+        # A private receipt binds the first successful verification to this
+        # signed admission and this worker. Waiting for the project lock must
+        # not spend the admission window; every call still checks revocation.
+        from boxmunge.api import root_state
+        receipt = None
+        accepted = False
+        if record.get("state") == "running" and record.get("worker") is not None:
+            paths.job_lock(record["id"])  # validate before constructing a path
+            receipt = root_state.path(paths, record["id"] + ".admission-claim.json")
+            binding = canonical({"sha256": hashlib.sha256(canonical({"id": record["id"],
+                "signature": plan["signature"], "worker": record["worker"]}).encode()).hexdigest()})
+            saved = root_state.read(receipt, limit=256)
+            if saved is not None and saved != binding:
+                raise ValueError("admission claim belongs to another worker or signature")
+            accepted = saved is not None
         now = time.time()
         if (type(evidence.get("approved_at")) is not int or type(evidence.get("not_after")) is not int
-                or not 0 <= evidence["approved_at"] <= now < evidence["not_after"]
+                or not 0 <= evidence["approved_at"] < evidence["not_after"]
+                or evidence["approved_at"] > now
                 or evidence["not_after"] > evidence["approved_at"] + ADMISSION_LIFETIME):
-            raise ValueError("approval admission has expired or has invalid times; request a fresh action")
+            raise ValueError("approval admission has invalid times; request a fresh action")
+        if not accepted and now >= evidence["not_after"]:
+            raise StateError("Plugin approval expired before this job was claimed. Nothing was run. Request the action again through the UI.")
         name = record["principal"].removeprefix("plugin:")
         grant = grants.get(name)
         principal = grant.principal
@@ -116,7 +135,17 @@ def verify_worker(paths: BoxPaths, record: dict, plan: dict, action: Action, *,
                     raise ValueError("approval passkey was removed")
         else:
             sessions.active_id(evidence["session"], host=grant.host)
+        if receipt is not None and not accepted:
+            from boxmunge.fs_walk import open_dir_path
+            import os
+            directory = open_dir_path(receipt.parent)
+            try:
+                root_state._check(directory, root_state.OWNER, directory=True)
+                root_state.prune_claims(directory)
+            finally:
+                os.close(directory)
+            root_state.write(receipt, binding)
         return principal, execution, evidence
-    except (ValueError, KeyError, TypeError, InvalidSignature, ActionError) as exc:
+    except (ValueError, KeyError, TypeError, OSError, InvalidSignature, ActionError) as exc:
         raise StateError(f"Plugin admission is invalid or revoked ({exc}). Nothing was run. "
                          "Inspect plugin grants over SSH and request the action again.") from exc

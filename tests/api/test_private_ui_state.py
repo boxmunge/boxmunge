@@ -79,3 +79,31 @@ def test_local_operation_names_are_fixed(system):
     with pytest.raises(ActionError) as exc:
         RootRequests(service).call("other", {}, (1, 123, 123))
     assert exc.value.code is ErrorCode.NOT_FOUND
+
+
+def test_private_records_refuse_hardlinks_on_reads_and_cache_checks(paths):
+    store = PasskeyStore(paths)
+    store._write([])
+    os.link(store.file, store.file.with_suffix(".link"))
+    with pytest.raises(StateError, match="2 links"):
+        store._read()
+    with pytest.raises(OSError, match="2 links"):
+        root_state.version(store.file)
+
+
+@pytest.mark.parametrize("kind", ["app-request", "admission-claim"])
+def test_old_private_claims_are_pruned_without_touching_fresh_claims(paths, kind):
+    from boxmunge.fs_walk import open_dir_path
+    directory = root_state.directory(paths)
+    old = directory / ("01J" + "A" * 23 + "." + kind + ".json")
+    fresh = directory / ("01J" + "B" * 23 + "." + kind + ".json")
+    root_state.write(old, "old")
+    root_state.write(fresh, "fresh")
+    os.utime(old, (time.time() - 86401, time.time() - 86401))
+    fd = open_dir_path(directory)
+    try:
+        root_state.prune_claims(fd)
+    finally:
+        os.close(fd)
+    assert not old.exists()
+    assert root_state.read(fresh, limit=256) == "fresh"

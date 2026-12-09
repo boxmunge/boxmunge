@@ -129,7 +129,7 @@ def prune_claims(directory):
     from boxmunge.api.jobs import JOB_ID_PATTERN
     changed = False
     for name in os.listdir(directory):
-        if not re.fullmatch(JOB_ID_PATTERN + r"\.app-request\.json", name):
+        if not re.fullmatch(JOB_ID_PATTERN + r"\.(?:app-request|admission-claim)\.json", name):
             continue
         try:
             st = os.stat(name, dir_fd=directory, follow_symlinks=False)

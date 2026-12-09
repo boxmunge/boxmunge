@@ -181,3 +181,74 @@ def test_no_registration_can_grant_privileged_tiers(system, paths, tier):
     (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
     with pytest.raises(StateError, match="only observe or operate"):
         auth.grants.get("dashboard")
+
+
+@pytest.mark.parametrize("risk", ["low", "high"])
+@pytest.mark.parametrize("revocation", [None, "grant", "credential"])
+def test_claimed_admission_survives_lock_wait_but_checks_revocation(system, paths, monkeypatch, tmp_path, risk, revocation):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    import time
+    from boxmunge.api import authorization
+    from boxmunge.api.job_worker import run_job, _Worker
+    from boxmunge.api.passkeys import PasskeyStore
+    from tests.api.test_job_worker import _stat
+
+    invoker, auth, device, session, doc = system
+    action = invoker._registry.get("project.backup" if risk == "low" else "project.pause")
+    calls = []
+    result = {"snapshot": "fixture.age"} if risk == "low" else {}
+    invoker._registry._actions[action.name] = replace(action, handler=lambda p, c: calls.append(c.principal) or result)
+    kwargs = {"session_proof": make_proof(KEY, session, "dashboard")} if risk == "low" else {"approval": approved(auth, device)}
+    job = invoker.invoke(action.name, {"project": "myapp"}, PLUGIN, **kwargs).data
+    clock = [time.time()]
+    monkeypatch.setattr(authorization, "time", SimpleNamespace(time=lambda: clock[0]))
+    def verify(p, record, plan, action):
+        return verify_worker(p, record, plan, action, grants=auth.grants,
+                             public_key=auth.key.public_key(), sessions=auth.sessions)
+    monkeypatch.setattr("boxmunge.api.ui_keys.worker_verifier", verify)
+
+    @contextmanager
+    def busy_project(self, project, events):
+        # The job was claimed while fresh; the bounded lock wait finishes
+        # after its original admission deadline.
+        clock[0] += 300
+        if revocation == "grant":
+            doc["plugins"]["dashboard"]["revision"] = "r2"
+            (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+        elif revocation == "credential":
+            if risk == "low":
+                auth.sessions.revoke(session)
+            else:
+                PasskeyStore(paths)._write([])
+        yield
+    monkeypatch.setattr(_Worker, "_project_lock", busy_project)
+    proc = tmp_path / "proc"
+    (proc / "sys/kernel/random").mkdir(parents=True)
+    (proc / "sys/kernel/random/boot_id").write_text("boot-1\n")
+    (proc / str(os.getpid())).mkdir()
+    (proc / str(os.getpid()) / "stat").write_text(_stat(777))
+    assert run_job(paths, job["id"], invoker._registry, StubHost(), proc=proc) == 0
+    record = JobStore(paths, proc=proc, result_schemas=invoker._result_schema_of).get(job["id"])
+    assert record["state"] == ("succeeded" if revocation is None else "failed")
+    assert calls == ([PLUGIN] if revocation is None else [])
+    if revocation is not None:
+        assert "expired" not in record["error"]["message"]
+
+
+def test_claim_receipt_cannot_be_reused_by_another_worker(system, paths, monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from boxmunge.api import authorization
+    invoker, auth, device, _, _ = system
+    job = invoker.invoke("project.pause", {"project": "myapp"}, PLUGIN, approved(auth, device)).data
+    job = {**job, "state": "running", "worker": {"pid": 1, "boot_id": "boot", "start_time": 1}}
+    plan = read(paths, job)["plan"]
+    def verify(record):
+        return verify_worker(paths, record, plan, invoker._registry.get("project.pause"),
+            grants=auth.grants, public_key=auth.key.public_key(), sessions=auth.sessions)
+    verify(job)
+    monkeypatch.setattr(authorization, "time", SimpleNamespace(time=lambda: time.time() + 300))
+    verify(job)
+    with pytest.raises(StateError, match="another worker"):
+        verify({**job, "worker": {**job["worker"], "pid": 2}})

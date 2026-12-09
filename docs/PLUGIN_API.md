@@ -529,7 +529,10 @@ A routine action needs a fresh, plugin-specific proof from the gate. Apid verifi
 and removing their passkey revokes them. Audit records name the session used for routine actions.
 
 These admission components now support signed plugin jobs. Workers check the signature, current
-grant revision, project scope and active passkey or session. An approved action keeps the same
+grant revision, project scope and active passkey or session. The admission deadline applies
+when the worker first verifies its claimed job, before waiting for its project lock. A root-private
+receipt binds that acceptance to the signed admission and worker identity. Checks after the wait
+and before app signing still enforce revocations. An approved action keeps the same
 job id on retry; a terminal job is never started again. Actions whose release or image plan is
 incomplete for a given target refuse plugin execution and name the SSH command to use.
 
@@ -577,11 +580,12 @@ access or host capabilities. The host service maps its kernel peer identity to t
 plugin registration and checks every request again. The transport cannot select another
 principal or supply an execution plan.
 
-Passkeys, browser sessions, challenges, the nightly approval digest and app delivery records
+Passkeys, browser sessions, challenges, admission claim receipts, the nightly approval digest and app delivery records
 are private to the root services under `config/ui-state/` (mode 0700; records mode 0600).
 Job workers ask the local host service to verify their admissions. SSH enrollment and key
 removal use that service too. Admissions expire after at most two minutes; a queued job whose
-admission expired needs a new request. Receiver SDK replay storage records both request nonces
+admission expired before claim needs a new request. A claimed job may finish its bounded lock
+wait after that deadline, while live grant and credential checks remain in force. Receiver SDK replay storage records both request nonces
 and approval ids, shared durably by every app worker.
 
 If an earlier development build left UI records directly under `state/`, the services refuse
