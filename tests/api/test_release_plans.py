@@ -25,7 +25,9 @@ registry = registry
 
 
 @pytest.fixture
-def staged(system, paths, registry):
+def staged(system, paths, registry, monkeypatch):
+    # This fixture owns its registration as the test user; production requires root.
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda _: system[1].grants.read())
     _bundles(paths)
     with staging_docker_off():
         assert run_deploy("myapp", paths, ref=V1) == 0

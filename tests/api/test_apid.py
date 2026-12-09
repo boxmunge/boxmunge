@@ -242,7 +242,9 @@ def _wait_until_gone(pid: int) -> None:
 
 
 def test_apid_units_are_inert_until_explicit_ui_setup() -> None:
-    assert "apid" not in (REPO / "install.sh").read_text()
+    install = (REPO / "install.sh").read_text()
+    assert 'exec /opt/boxmunge/env-active/bin/boxmunge-apid "$@"' in install
+    assert not any("systemctl" in line and "apid" in line for line in install.splitlines())
     assert {p.name for p in (REPO / "systemd").iterdir() if "apid" in p.name} == {
         "boxmunge-apid@.service", "boxmunge-apid@.socket", "boxmunge-apid-gate.service",
         "boxmunge-apid-gate.socket", "boxmunge-apid-worker.service", "boxmunge-apid-worker.socket"}
@@ -276,6 +278,7 @@ API_FRONTENDS = frozenset({
     "plugin_host.py",  # gate key copies for host provisioning; plugins receive no key files
     "plugin_store.py",  # root-owned registrations shared with admission/worker readers
     "plugin_lifecycle.py",  # operator-only lifecycle and grant changes are audited
+    "ui_teardown.py",  # supervisor-only retirement of gate state and units
     "ui_config.py",  # operator-owned UI setup and audited key provisioning
     "commands/ui_cmd.py",  # SSH-only passkey enrollment and recovery
     "commands/autofix_nightly.py",  # normal nightly batch of approved dashboard plans
