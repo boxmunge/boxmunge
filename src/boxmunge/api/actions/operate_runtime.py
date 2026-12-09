@@ -19,7 +19,8 @@ from typing import Any
 
 from boxmunge.api.actions._operate import PROJECT, non_blank, operate_job, run_core
 from boxmunge.api.context import ActionContext
-from boxmunge.api.principal import Tier
+from boxmunge.api.principal import PrincipalKind, Tier
+from boxmunge.backup import BackupKind
 from boxmunge.api.registry import Action, Handler
 from boxmunge.api.schema import BOOLEAN, STRING, obj
 from boxmunge.commands.backup_cmd import snapshot_locked
@@ -93,7 +94,8 @@ def _resume_check(params: dict[str, Any]) -> str | None:
 
 def _backup(params: dict[str, Any], ctx: ActionContext) -> dict[str, Any]:
     project = params["project"]
-    result = snapshot_locked(project, ctx.paths)
+    kwargs = {"kind": BackupKind.PLUGIN} if ctx.principal.kind is PrincipalKind.PLUGIN else {}
+    result = snapshot_locked(project, ctx.paths, **kwargs)
     run_core("backup", lambda: result.rc)
     if result.snapshot is None:
         if result.skipped is None:

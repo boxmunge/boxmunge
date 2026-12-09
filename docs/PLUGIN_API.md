@@ -592,3 +592,8 @@ is hashed into the login ceremony and exchange code, and the exchange requires t
 The gate clears this nonce when it sets the session cookie. Plugin responses cannot set cookies
 or register service workers. SSH operators can inspect and revoke browser sessions with
 `ui sessions list` and `ui sessions revoke <id>`; listed IDs are hashes, never session cookies.
+
+Plugin-requested `project.backup` snapshots have kind `plugin`, with their own retention of three
+unpaired snapshots per project. They never count against or prune the five operator `manual`
+snapshots. Nightly and other safety snapshots keep their existing separate retention rules.
+The `backups.list` result reports the kind, and ordinary signed restore can select a plugin snapshot.
