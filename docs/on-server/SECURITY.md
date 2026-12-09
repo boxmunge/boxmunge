@@ -377,7 +377,8 @@ forbid, so the worker runs without those three: build steps reach a wider
 kernel interface than project containers do, as an unprivileged user. They
 cannot do what needs real root: create device nodes (`mknod`), mount most
 filesystems or change kernel settings. File capabilities set with `setcap`
-are kept in the built image. `build.network: host` and `RUN --network=host`
+were kept in the built image on Docker 29 without remapping; that a remapped
+box keeps them too is still to be confirmed. `build.network: host` and `RUN --network=host`
 reach the worker's own network namespace, not the box's. The worker needs the
 kernel to allow unprivileged user namespaces, as Debian 13 does by default; a
 worker that cannot start says so with its own output.

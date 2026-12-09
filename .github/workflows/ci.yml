@@ -208,8 +208,12 @@ jobs:
         # build steps. Ubuntu's AppArmor refuses that to unconfined processes;
         # Debian 13 does not restrict it. Print the runner's value first.
         run: |
-          sysctl kernel.apparmor_restrict_unprivileged_userns
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            echo "runner value: $(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          else
+            echo "this runner's kernel has no AppArmor user-namespace restriction"
+          fi
       - name: Integration tests (real Docker)
         if: steps.scope.outputs.relevant == 'true'
         env:

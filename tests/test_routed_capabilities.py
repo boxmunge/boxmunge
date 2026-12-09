@@ -77,7 +77,7 @@ def test_overlay_drops_default_net_raw_for_every_routed_namespace(security, stag
     ({'cap_drop': []}, None, ['nested', 'side', 'web']),
     ({}, None, []),  # the default profile drops NET_RAW already: nothing to say
     ({'cap_drop': []}, ['ALL'], ['nested', 'side']),
-    ({'profile': 'off', 'reason': 'custom runtime'}, ['net_raw'], ['nested', 'side'])])
+    ({'profile': 'off', 'reason': 'custom runtime'}, [' cap_net_raw '], ['nested', 'side'])])
 def test_a_deploy_says_once_which_routed_services_lose_net_raw(paths, monkeypatch, capsys,
                                                                security, own, named):
     from boxmunge import security_warn

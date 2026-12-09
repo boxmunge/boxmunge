@@ -240,13 +240,27 @@ def test_a_failed_id_copy_leaves_no_worker_behind(monkeypatch):
     assert fake.workers == {}
 
 
+def _worker_doc(name, **changes):
+    doc = {'Name': '/' + name, 'Config': {'Image': builders.BUILDKIT_IMAGE,
+                                          'Labels': {builders.WORKER_LABEL: 'abc'}}}
+    doc['Config'].update(changes)
+    return doc
+
+
 def test_remove_all_workers_removes_each_worker_and_its_cache(monkeypatch):
+    import json
+    docs = [_worker_doc('boxmunge-build-shop'), _worker_doc('boxmunge-build-blog'),
+            # A project's own service carrying the label is not a worker.
+            _worker_doc('shop-web-1', Labels={builders.WORKER_LABEL: 'x', 'com.docker.compose.project': 'shop'}),
+            _worker_doc('boxmunge-build-fake', Image='alpine:3.20')]
     calls = []
     def run(cmd, **kwargs):
         calls.append(cmd)
         if cmd[1] == 'ps':
             assert f'label={builders.WORKER_LABEL}' in cmd
-            return done('boxmunge-build-shop\nboxmunge-build-blog\n')
+            return done('a\nb\nc\nd\n')
+        if cmd[1:3] == ['container', 'inspect']:
+            return done(json.dumps(docs))
         if cmd[1:3] == ['volume', 'rm'] and cmd[-1] == 'boxmunge-build-blog':
             return done(rc=1, err='Error: No such volume: boxmunge-build-blog')
         return done()
@@ -254,3 +268,4 @@ def test_remove_all_workers_removes_each_worker_and_its_cache(monkeypatch):
     assert builders.remove_all_workers() == ['boxmunge-build-shop', 'boxmunge-build-blog']
     assert ['docker', 'rm', '--force', '--', 'boxmunge-build-blog'] in calls
     assert ['docker', 'volume', 'rm', '--', 'boxmunge-build-shop'] in calls
+    assert not any('shop-web-1' in c or 'boxmunge-build-fake' in c for c in calls)

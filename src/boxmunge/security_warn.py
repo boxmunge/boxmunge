@@ -190,6 +190,7 @@ def warn_routed_net_raw(paths: Any, manifest: dict[str, Any], user_compose: Any,
     """Say, once per deploy or stage, which routed services lose Docker's
     default NET_RAW to the overlay's shared-network floor (compose.py): those
     whose profile and compose file do not drop it already."""
+    from boxmunge.capabilities import normalise_cap
     from boxmunge.compose_hardening import hardening_fragment
     from boxmunge.proxy_names import proxy_namespace_services, routed_services
     user_services = (user_compose or {}).get("services") or {} if isinstance(user_compose, dict) else {}
@@ -201,8 +202,8 @@ def warn_routed_net_raw(paths: Any, manifest: dict[str, Any], user_compose: Any,
         fragment = hardening_fragment(manifest.get("security"),
                                       svc.get("security") if isinstance(svc, dict) else None, user_svc)
         own = user_svc.get("cap_drop") if isinstance(user_svc, dict) else None
-        dropped = {str(c).upper() for c in [*(fragment.get("cap_drop") or []), *(own or [])]}
-        if not dropped & {"ALL", "NET_RAW", "CAP_NET_RAW"}:
+        dropped = {normalise_cap(str(c)) for c in [*(fragment.get("cap_drop") or []), *(own or [])]}
+        if not dropped & {"ALL", "NET_RAW"}:
             changed.append(name)
     if not changed:
         return

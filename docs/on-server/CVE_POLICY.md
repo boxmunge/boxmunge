@@ -32,10 +32,11 @@ Set it in the manifest under `security.posture` (see "Configuring posture").
   "Scan cadence"), and on demand with `security scan`. The platform's own
   Caddy image is not scanned (it is not a project); container-update keeps
   it current. Nor is the BuildKit image that runs project builds: it is
-  pinned by digest in each release (`buildkit/Dockerfile` in the source,
-  where Dependabot proposes newer rootless releases, each scanned before it
-  merges), and a release that changes it updates every project's worker at
-  its next build.
+  pinned by digest in each release. In the source, `buildkit/Dockerfile`
+  carries the pin, and Dependabot proposes each newer rootless release as a
+  pull request of its own; the maintainer scans that image with Trivy
+  before merging it (no CI job scans it). A release that changes the pin
+  updates every project's worker at its next build.
 - **Known-exploited lists.** CISA's KEV catalog and ENISA's EU KEV list
   (on by default) are "full KEV". VulnCheck's KEV list is opt-in and
   weaker: "VulnCheck only" alerts urgently but takes a site down only under

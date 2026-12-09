@@ -27,7 +27,7 @@ from boxmunge.data_helper import is_anonymous
 from boxmunge.docker import COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL
 from boxmunge.docker_run import run as _run
 from boxmunge.paths import BoxPaths
-from boxmunge.project_builder import WORKER_LABEL
+from boxmunge.project_builder import is_worker
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.release import project_data_dirs
 from boxmunge.system_container import CONTAINER_NAME
@@ -258,7 +258,7 @@ def _container_docs() -> tuple[list[dict[str, Any]], set[str]]:
     (project_builder.remove_all_workers) and the next build makes them anew."""
     ids = _run(["docker", "ps", "-aq", "--no-trunc"], capture=True).stdout.split()
     docs = _json(["docker", "container", "inspect", *ids]) if ids else []
-    workers = [d for d in docs if WORKER_LABEL in ((d.get("Config") or {}).get("Labels") or {})]
+    workers = [d for d in docs if is_worker(d)]
     caches = {m.get("Name") for d in workers for m in d.get("Mounts") or [] if m.get("Type") == "volume"}
     return [d for d in docs if d not in workers], caches
 

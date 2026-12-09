@@ -212,12 +212,27 @@ def session(project: str) -> Iterator[str]:
         _stop(project, name)
 
 
+def is_worker(doc: dict) -> bool:
+    """Whether a `docker container inspect` document is a build worker this
+    module made. A label alone is not enough: a project's compose file can set
+    any label, so the name, the image and the absence of a Compose project
+    must match too."""
+    from boxmunge.docker import COMPOSE_PROJECT_LABEL
+    config = doc.get("Config") or {}
+    labels = config.get("Labels") or {}
+    return (WORKER_LABEL in labels and COMPOSE_PROJECT_LABEL not in labels
+            and str(doc.get("Name", "")).lstrip("/").startswith("boxmunge-build-")
+            and str(config.get("Image", "")).startswith("moby/buildkit@sha256:"))
+
+
 def remove_all_workers() -> list[str]:
-    """Remove every project's build worker and its cache volume, by label; the
-    buildx entries stay and reach a new worker at the next build. For the
+    """Remove every project's build worker and its cache volume; the buildx
+    entries stay and reach a new worker at the next build. For the
     user-namespace migration, whose caller holds every project lock."""
-    workers = run(['docker', 'ps', '-a', '--filter', f'label={WORKER_LABEL}', '--format', '{{.Names}}'],
-                  capture=True).stdout.split()
+    ids = run(['docker', 'ps', '-aq', '--no-trunc', '--filter', f'label={WORKER_LABEL}'],
+              capture=True).stdout.split()
+    docs = json.loads(run(['docker', 'container', 'inspect', *ids], capture=True).stdout) if ids else []
+    workers = [d["Name"].lstrip("/") for d in docs if is_worker(d)]
     for worker in workers:
         run(['docker', 'rm', '--force', '--', worker], capture=True)
         result = run(['docker', 'volume', 'rm', '--', worker], capture=True, check=False)

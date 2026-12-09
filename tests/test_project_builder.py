@@ -153,3 +153,11 @@ def test_containerd_store_export_refuses_anything_off_the_image_chain(monkeypatc
         _store_archive(monkeypatch, tamper=lambda v: v[case][0])
     with pytest.raises(DockerError):
         local.export('local/base', tmp_path / 'image')
+
+
+def test_a_build_turns_off_bakes_local_path_check_and_nothing_else_does(monkeypatch):
+    """Compose's bake would refuse the handed-over bases (outside the project's
+    working directory); only a build, which selects a project builder, sets it."""
+    monkeypatch.setenv('BUILDX_BAKE_ENTITLEMENTS_FS', '1')
+    assert docker_run.docker_env(builder='boxmunge-shop')['BUILDX_BAKE_ENTITLEMENTS_FS'] == '0'
+    assert 'BUILDX_BAKE_ENTITLEMENTS_FS' not in docker_run.docker_env()
