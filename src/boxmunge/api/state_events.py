@@ -97,13 +97,13 @@ _WATCHERS_LOCK = threading.Lock()
 
 
 class _SharedEvents:
-    def __init__(self, paths, name):
+    def __init__(self, paths, name, key):
+        self.key = key
         self.watch = _KernelEvents(paths, name)
         self.condition = threading.Condition()
         self.generation, self.subscribers, self.error = 0, 0, None
         self.stopping = threading.Event()
         self.thread = threading.Thread(target=self.run, daemon=True, name="ui-state-events")
-        self.thread.start()
 
     def run(self):
         try:
@@ -116,6 +116,9 @@ class _SharedEvents:
             with self.condition:
                 self.error = exc
                 self.condition.notify_all()
+            with _WATCHERS_LOCK:
+                if _WATCHERS.get(self.key) is self:
+                    del _WATCHERS[self.key]
         finally:
             self.watch.close()
 
@@ -128,7 +131,9 @@ class StateEvents:
     """One kernel watcher per state directory, with independent subscribers.
 
     Each subscriber remembers its generation so one stream cannot consume a
-    notification intended for another. The last subscriber closes the watcher.
+    notification intended for another. Streams explicitly close subscriptions
+    on every exit; cleanup never acquires locks from a garbage-collection hook.
+    A failed watcher is retired so a reconnect gets a fresh checked watch.
     """
     def __init__(self, paths, name='ui-ceremonies.json'):
         self.shared = None
@@ -137,13 +142,22 @@ class StateEvents:
         self.key = (str(directory.absolute()), name, root_state.OWNER)
         with _WATCHERS_LOCK:
             shared = _WATCHERS.get(self.key)
-            if shared is None:
-                shared = _SharedEvents(paths, name)
+            fresh = shared is None or shared.error is not None
+            if fresh:
+                shared = _SharedEvents(paths, name, self.key)
                 _WATCHERS[self.key] = shared
             with shared.condition:
                 shared.subscribers += 1
                 self.generation = shared.generation
             self.shared = shared
+            if fresh:
+                try:
+                    shared.thread.start()
+                except BaseException:
+                    self.shared = None
+                    del _WATCHERS[self.key]
+                    shared.watch.close()
+                    raise
 
     def changed(self, timeout):
         shared = self.shared
@@ -159,6 +173,8 @@ class StateEvents:
             return changed
 
     def close(self):
+        if self.shared is None:
+            return
         with _WATCHERS_LOCK:
             shared, self.shared = self.shared, None
             if shared is None:
@@ -166,8 +182,6 @@ class StateEvents:
             shared.subscribers -= 1
             if shared.subscribers:
                 return
-            del _WATCHERS[self.key]
+            if _WATCHERS.get(self.key) is shared:
+                del _WATCHERS[self.key]
         shared.close()
-
-    def __del__(self):
-        self.close()

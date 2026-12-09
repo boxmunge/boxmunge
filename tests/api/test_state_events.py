@@ -205,3 +205,81 @@ def test_stream_subscribers_share_one_kernel_watch_without_consuming_each_others
             watch.close()
     assert not shared.thread.is_alive()
     assert opened[0].fd is None
+
+
+@pytest.mark.parametrize('operation', ['close', 'gc'])
+def test_closed_subscriber_cleanup_never_reenters_the_watcher_registry_lock(paths, operation):
+    import subprocess
+    import sys
+    # A timeout bounds the old self-deadlock, including GC triggered while
+    # another subscriber is being registered on the same interpreter thread.
+    script = '''
+import gc, os, sys, weakref
+from pathlib import Path
+from boxmunge.api import root_state, state_events
+from boxmunge.paths import BoxPaths
+root_state.OWNER = os.getuid()
+watch = state_events.StateEvents(BoxPaths(Path(sys.argv[1])))
+shared = watch.shared
+reference = weakref.ref(watch)
+if sys.argv[2] == 'gc':
+    watch.cycle = watch
+    del watch
+else:
+    watch.close()
+with state_events._WATCHERS_LOCK:
+    if sys.argv[2] == 'close':
+        watch.close()
+    else:
+        gc.collect()
+        assert reference() is None
+# The active-GC case deliberately drops a misused subscription. Close its
+# retained watcher explicitly before this isolated process exits.
+shared.close()
+'''
+    subprocess.run([sys.executable, '-c', script, str(paths.root), operation],
+                   env={**os.environ, 'PYTHONPATH': 'src:.'}, check=True, timeout=4)
+
+
+def test_failed_shared_watcher_is_replaced_without_old_subscribers_removing_the_replacement(paths, monkeypatch):
+    from boxmunge.api import state_events
+    kernels = []
+    class Kernel:
+        def __init__(self, *args):
+            self.ready, self.closed = threading.Event(), False
+            self.first = not kernels
+            kernels.append(self)
+        def changed(self, timeout):
+            if not self.ready.wait(timeout):
+                return False
+            self.ready.clear()
+            if self.first:
+                raise StateError('watch was invalidated')
+            return True
+        def close(self):
+            self.closed = True
+    monkeypatch.setattr(state_events, '_KernelEvents', Kernel)
+    first = StateEvents(paths)
+    replacement = extra = None
+    try:
+        failed = first.shared
+        kernels[0].ready.set()
+        failed.thread.join(2)
+        assert not failed.thread.is_alive() and kernels[0].closed
+        assert first.key not in state_events._WATCHERS
+        with pytest.raises(StateError, match='invalidated'):
+            first.changed(0)
+        replacement = StateEvents(paths)
+        assert len(kernels) == 2 and replacement.shared is not failed
+        first.close()
+        extra = StateEvents(paths)
+        assert extra.shared is replacement.shared
+        kernels[1].ready.set()
+        assert replacement.changed(1) and extra.changed(1)
+    finally:
+        first.close()
+        if replacement is not None:
+            replacement.close()
+        if extra is not None:
+            extra.close()
+    assert kernels[1].closed

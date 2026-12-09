@@ -24,9 +24,11 @@ from boxmunge.api.ui_keys import worker_verifier
 from boxmunge.api.worker_identity import PROC, WorkerIdentity, is_alive
 from boxmunge.lock_file import LockFile
 
-PLUGIN_CONNECTIONS = 16
 PEER_CONNECTIONS = 4
+MAX_PLUGINS = 128
+MAX_PLUGIN_CONNECTIONS = MAX_PLUGINS * PEER_CONNECTIONS
 HOST_CONNECTIONS = 8
+ROOT_CONNECTIONS = 2
 MAX_STREAMS = 128 * 4
 # Main loop, shutdown, shared state notifications and transient timer teardown.
 TASK_HEADROOM = 32
@@ -109,13 +111,23 @@ class AppWorkerApiApp(ApiApp):
         self.service = service
         self._stream_peers, self._stream_lock = {}, threading.Lock()
         self._short_peers, self._short_lock = {}, threading.Lock()
-        self._plugin_connections = self._host_connections = 0
+        self._plugin_connections = self._host_connections = self._deploy_connections = 0
+
+    def _plugin_connection_limit(self):
+        auth = self._invoker._authorization
+        if auth is None:
+            return 0
+        # The checked root-owned registry changes when plugins are installed or
+        # removed. No Docker probes or peer authorization run on the accept loop.
+        count = sum(grant.phase == "active" for grant in auth.grants.read().values())
+        return min(count, MAX_PLUGINS) * PEER_CONNECTIONS
 
     def acquire_connection(self, connection):
         """Reserve before starting a thread, using only kernel peer credentials.
 
-        Host workers and SSH operators never compete with plugins. A plugin
-        holds at most four short connections, including incomplete HTTP bodies.
+        Host workers and SSH operators never compete with plugins. Root keeps
+        two host slots when deploy is busy. Every installed plugin can hold its
+        four short connections, including incomplete HTTP bodies, concurrently.
         Stream authorization exchanges this lease for its own bounded slots.
         """
         if not hasattr(socket, "SO_PEERCRED"):
@@ -125,14 +137,23 @@ class AppWorkerApiApp(ApiApp):
         except OSError:
             return None
         host = uid in {0, self.service.worker_uid}
+        if not host:
+            from boxmunge.state import StateError
+            try:
+                plugin_limit = self._plugin_connection_limit()
+            except (OSError, ValueError, StateError):
+                return None  # An unreadable registration never spends host capacity.
         with self._short_lock:
             if host:
-                if self._host_connections >= HOST_CONNECTIONS:
+                if (self._host_connections >= HOST_CONNECTIONS or
+                        uid != 0 and self._deploy_connections >= HOST_CONNECTIONS - ROOT_CONNECTIONS):
                     return None
                 self._host_connections += 1
+                if uid != 0:
+                    self._deploy_connections += 1
             else:
                 count = self._short_peers.get(uid, 0)
-                if count >= PEER_CONNECTIONS or self._plugin_connections >= PLUGIN_CONNECTIONS:
+                if count >= PEER_CONNECTIONS or self._plugin_connections >= plugin_limit:
                     return None
                 self._short_peers[uid] = count + 1
                 self._plugin_connections += 1
@@ -141,6 +162,8 @@ class AppWorkerApiApp(ApiApp):
             with self._short_lock:
                 if host:
                     self._host_connections -= 1
+                    if uid != 0:
+                        self._deploy_connections -= 1
                 else:
                     self._plugin_connections -= 1
                     remaining = self._short_peers[uid] - 1

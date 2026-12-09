@@ -52,8 +52,9 @@ HTTP/1.1 with JSON bodies over a unix socket. On a box the socket is
 - Keep-alive works; the server closes the connection after any malformed request.
 - Each plugin transport serves at most 16 connections at once. One more gets `503 unavailable` and is
   closed. The shared host service separately allows four ordinary requests per plugin UID,
-  sixteen plugin requests in total, and eight reserved root/deploy requests for job verification,
-  app signing and SSH UI commands. Plugin traffic cannot take those reserved slots.
+  with room for every active installed plugin to use its four requests concurrently. Eight
+  separate host slots serve job verification, app signing and SSH UI commands; deploy workers
+  may use six of them, leaving two available to root. Plugin traffic cannot take host slots.
 - A request (headers and body) must arrive whole within 30 seconds of the server starting to
   read it, or the connection is closed. A kept-alive connection that sits idle for that long is
   closed too, so a pooled socket can be gone when you next use it.

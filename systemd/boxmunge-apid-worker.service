@@ -20,7 +20,8 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
 ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs /opt/boxmunge/config/ui-state
 MemoryMax=256M
-# 512 streams + 2 * (16 plugin + 8 host requests) + 32 task headroom.
-TasksMax=640
+# 512 streams + 2 * (128 plugins * 4 requests + 8 host) + 32 headroom.
+# Twelve plugins need 656 tasks; this also covers the supported maximum.
+TasksMax=1664
 Restart=on-failure
 TimeoutStopSec=10
