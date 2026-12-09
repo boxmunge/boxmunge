@@ -28,12 +28,11 @@ class UiService:
 
     def call(self, name: str, params: dict) -> dict:
         fields = {
-            "login.start": {"host"}, "login.complete": {"host", "id", "response"},
+            "login.start": {"host"}, "login.complete": {"host", "id", "response", "address"},
             "session.exchange": {"host", "code"}, "session.check": {"host", "session"},
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
             "enroll.complete": {"id", "token", "response"}, "approval.options": {"id"},
-            "approval.complete": {"id", "response"},
-            "login.failure": {"count"},
+            "approval.complete": {"id", "response", "address"},
         }
         if name not in fields or not isinstance(params, dict) or set(params) != fields[name]:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Unknown gate request or fields. Use the gate's current static pages.")
@@ -46,25 +45,25 @@ class UiService:
         metadata = {"operation": name, "id": params.get("id"), "host": params.get("host")}
         # Do not log cookies, codes, enrollment tokens, assertions or proofs.
         action = "ui." + name.replace(".", "_")
-        self.audit.append(audit_record("gate", action, "accepted", params=metadata))
+        quiet = name in ("session.check", "session.exchange")
+        if not quiet:
+            self.audit.append(audit_record("gate", action, "accepted", params=metadata))
         try:
             result = self._call(name, params)
-        except BaseException:
-            outcome(self.audit, self.auth.paths, "gate", action, "failed", metadata)
+        except BaseException as exc:
+            from boxmunge.api.passkeys import PasskeyFailed
+            if isinstance(exc, PasskeyFailed):
+                from boxmunge.api.login_alerts import failed
+                failed(self.auth.paths, params.get("address", "unknown"))
+            if not quiet:
+                outcome(self.audit, self.auth.paths, "gate", action, "failed", metadata)
             raise
-        outcome(self.audit, self.auth.paths, "gate", action, "succeeded", metadata)
+        if name != "session.check":
+            outcome(self.audit, self.auth.paths, "gate", action, "succeeded", metadata)
         return result
 
     def _call(self, name, p):
         c = self.ceremonies
-        if name == "login.failure":
-            if p["count"] != 5:
-                raise VerificationError("Invalid login failure threshold.")
-            from boxmunge.notify import notify
-            notify(self.auth.paths, "boxmunge: repeated UI login failures",
-                   "Five passkey attempts failed in five minutes. Inspect the gate access log over SSH.",
-                   component="ui", priority=1)
-            return {}
         if name == "login.start":
             return c.login(p["host"])
         if name == "login.complete":

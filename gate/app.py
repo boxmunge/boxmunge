@@ -43,6 +43,8 @@ class Gate:
                     or (site not in (None, "same-origin") and mode != "navigate")):
                 return 403, {}, b"Cross-origin UI request refused. Open the dashboard directly and try again."
             session = read_cookie(headers, SESSION_COOKIE)
+            if len(session) != 43:
+                return 303, {"Location": f"https://{self.auth_host}/login?" + urlencode({"host": host})}, b""
             try:
                 result = self.apid("session.check", {"host": host, "session": session})
                 if result["plugin"] != self.hosts.get(host):
@@ -56,6 +58,7 @@ class Gate:
             values = query.get("code", [])
             if len(values) != 1 or len(values[0]) > 128:
                 raise ValueError("Login code is missing. Sign in again.")
+            self.limits.attempt(headers.get("X-Real-IP", "unknown"), "exchange")
             result = self.apid("session.exchange", {"host": host, "code": values[0]})
             return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": cookie(SESSION_COOKIE, result["session"])}, (ASSETS / "session.html").read_bytes()
         if method == "GET" and path == "/__boxmunge/session.js" and host in self.hosts:
@@ -81,20 +84,20 @@ class Gate:
         if method == "POST" and path.startswith("/api/"):
             check_csrf(headers, host)
             ip = headers.get("X-Real-IP", "unknown")
-            self.limits.attempt(ip)
             operation = path.removeprefix("/api/")
             if operation not in {"login.start", "login.complete", "enroll.options", "enroll.complete",
                                   "approval.options", "approval.complete"}:
                 return 404, {}, b"Unknown gate operation. Reload the page."
-            try:
-                params = json.loads(body)
-                if "host" in params and params["host"] not in self.hosts:
-                    raise ValueError("Unknown UI host. Choose an installed plugin.")
-                result = self.apid(operation, params)
-            except (ValueError, OSError):
-                if self.limits.failure(ip):
-                    self.apid("login.failure", {"count": 5})
-                raise
+            params = json.loads(body)
+            if not isinstance(params, dict):
+                raise ValueError("Send a JSON object.")
+            if "host" in params and params["host"] not in self.hosts:
+                raise ValueError("Unknown UI host. Choose an installed plugin.")
+            self.limits.attempt(ip, "approval" if operation.startswith("approval.") else "login")
+            if operation in ("login.complete", "approval.complete"):
+                from gate.security import address_key
+                params["address"] = address_key(ip)
+            result = self.apid(operation, params)
             return 200, {}, json.dumps(result).encode()
         return 404, {}, b"No gate page here. Open /login."
 
@@ -102,8 +105,10 @@ class Gate:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, gate):
+    def __init__(self, address, gate, *, forward_only=False):
         self.gate, self.slots = gate, threading.BoundedSemaphore(16)
+        self.body_slots = threading.BoundedSemaphore(4)
+        self.forward_only = forward_only
         super().__init__(address, Handler)
 
     def server_bind(self):
@@ -163,9 +168,24 @@ class Handler(BaseHTTPRequestHandler):
             if len(lengths) > 1 or (lengths and (not lengths[0].isascii() or not lengths[0].isdigit())):
                 raise ValueError("Use one decimal Content-Length header.")
             length = int(lengths[0]) if lengths else 0
-            if length > 65536 or (self.command == "GET" and length):
+            if self.server.forward_only and (self.command != "GET" or urlsplit(self.path).path != "/forward-auth"):
+                raise ValueError("This listener serves forward-auth only.")
+            if length > 16384 or (self.command == "GET" and length):
                 raise ValueError("Gate request is too large or has an unexpected body. Reload the page.")
-            raw = self.rfile.read(length)
+            if length:
+                if not self.server.body_slots.acquire(blocking=False):
+                    self.send_error(503, "Gate body capacity is busy; retry shortly.")
+                    return
+                timer = threading.Timer(2, self._expire)
+                timer.daemon = True
+                timer.start()
+                try:
+                    raw = self.rfile.read(length)
+                finally:
+                    timer.cancel()
+                    self.server.body_slots.release()
+            else:
+                raw = b""
             if len(raw) != length:
                 raise ValueError("Gate request was incomplete. Reload the page.")
             status, headers, payload = self.server.gate.handle(self.command, self.path, self.headers, raw)

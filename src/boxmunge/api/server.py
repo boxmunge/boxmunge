@@ -20,6 +20,7 @@ import socketserver
 import stat
 import sys
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -126,8 +127,11 @@ class ApiApp:
                 raise ActionError(ErrorCode.UNAVAILABLE, "Approvals need an installed plugin and the gate. Ask the operator to run ui setup.")
             try:
                 doc = parse(body.decode()) if body else {}
-                if set(doc) != {"action", "params"}:
-                    raise ValueError("Send action and params only.")
+                if not isinstance(doc, dict) or set(doc) != {"action", "params", "session_proof"}:
+                    raise ValueError("Send action, params and a live session_proof only.")
+                auth = self._invoker._authorization
+                grant = auth.grants.authorize(self._principal, doc["params"])
+                auth.sessions.consume(doc["session_proof"], self._principal.name, host=grant.host)
                 result = self._invoker._authorization.ceremonies.request_approval(self._principal, doc["action"], doc["params"])
                 return 200, ok_body(result)
             except (ValueError, TypeError, KeyError) as exc:
@@ -202,6 +206,10 @@ class _RequestHandler(BaseHTTPRequestHandler):
         """Serve one request, which must arrive whole (headers and body)
         within REQUEST_TIMEOUT. The per-read timeout alone would let a
         client trickling a byte at a time hold the thread indefinitely."""
+        now = time.monotonic()
+        start, count = getattr(self, "_request_budget", (now, 0))
+        self._rate_limited = now - start < 1 and count >= 30
+        self._request_budget = (start, count + 1) if now - start < 1 else (now, 1)
         self._watchdog = threading.Timer(REQUEST_TIMEOUT, self._expire)
         self._watchdog.daemon = True
         self._watchdog.start()
@@ -223,6 +231,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self._watchdog.cancel()
+        if self._rate_limited:
+            self._refuse(429, "Too many requests on this connection; reconnect after a short delay.")
+            return
         if self._duplicate_length():
             self._refuse(400, _DUPLICATE_LENGTH)
             return
@@ -296,6 +307,10 @@ class _RequestHandler(BaseHTTPRequestHandler):
             logging.getLogger("boxmunge.apid").error(message)
 
     def do_POST(self) -> None:
+        if self._rate_limited:
+            self._watchdog.cancel()
+            self._refuse(429, "Too many requests on this connection; reconnect after a short delay.")
+            return
         try:
             body = self._read_body()
         except _BadFraming as e:
@@ -311,6 +326,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
     def _not_served(self) -> None:
         self._watchdog.cancel()
+        if self._rate_limited:
+            self._refuse(429, "Too many requests on this connection; reconnect after a short delay.")
+            return
         self.close_connection = True  # any body is left unread
         self._respond(*self.server.app.handle_connection(self.command, self.path, None, self.connection))
 

@@ -85,8 +85,12 @@ class Ceremonies:
         with exclusive_lock(self.lock):
             now = int(self.clock())
             records = {key: record for key, record in self._read().items() if record["expires"] > now}
-            if len(records) >= MAX_PENDING:
-                raise VerificationError("256 passkey ceremonies are pending; wait two minutes and retry.")
+            quotas = {"approve": 128, "login": 96, "enroll": 32}
+            if sum(r["purpose"] == purpose for r in records.values()) >= quotas[purpose]:
+                raise VerificationError("This ceremony capacity is busy; wait two minutes and retry.")
+            if purpose == "approve" and sum(r["purpose"] == "approve" and
+                    r["payload"].get("principal") == payload["principal"] for r in records.values()) >= 4:
+                raise VerificationError("Four approvals are pending for this plugin; finish one or wait two minutes.")
             identifier = generate_ulid()
             record = {"id": identifier, "purpose": purpose, "payload": payload,
                       "binding": binding(payload), "challenge": encode(secrets.token_bytes(32)),
@@ -150,10 +154,23 @@ class Ceremonies:
         require_plugin_plan(name)
         if action.resolve is None:
             raise VerificationError("Action has no pinned resolver; use its command over SSH.")
-        with project_lock(params["project"], self.paths):
-            plan = action.resolve(params, self.paths)
         record = self._issue("approve", {"principal": principal.id, "action": name,
-            "params": params, "plan": plan}, 120)
+            "params": params, "plan": None}, 120)
+        try:
+            with project_lock(params["project"], self.paths):
+                plan = action.resolve(params, self.paths)
+            with exclusive_lock(self.lock):
+                records = self._read()
+                current = self._require(records, record["id"], "approve")
+                current["payload"]["plan"] = plan
+                current["binding"] = binding(current["payload"])
+                self._write(records)
+        except BaseException:
+            with exclusive_lock(self.lock):
+                records = self._read()
+                records.pop(record["id"], None)
+                self._write(records)
+            raise
         return {"approval_id": record["id"],
                 "approve_url": f"https://{self.rp_id}/approve/{record['id']}"}
 

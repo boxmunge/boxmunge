@@ -17,11 +17,11 @@ def gate():
     def apid(operation, params):
         calls.append((operation, params))
         if operation == "session.check":
-            if params["session"] != "live-session":
+            if params["session"] != "sssssssssssssssssssssssssssssssssssssssssss":
                 raise ValueError("Session expired")
             return {"plugin": "dashboard"}
         if operation == "session.exchange":
-            return {"session": "live-session"}
+            return {"session": "sssssssssssssssssssssssssssssssssssssssssss"}
         return {"id": "challenge"}
     app = Gate({"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"}}, apid, KEY, TOKEN)
     app.calls = calls
@@ -45,10 +45,10 @@ def test_proxy_token_and_host_are_required(gate):
 def test_forward_auth_redirects_without_session_and_attaches_proof(gate):
     status, result, _ = gate.handle("GET", "/forward-auth", headers("ui.example.com"), b"")
     assert status == 303 and result["Location"] == "https://auth.example.com/login?host=ui.example.com"
-    h = {**headers("ui.example.com"), "Cookie": "__Host-boxmunge-session=live-session"}
+    h = {**headers("ui.example.com"), "Cookie": "__Host-boxmunge-session=sssssssssssssssssssssssssssssssssssssssssss"}
     status, result, _ = gate.handle("GET", "/forward-auth", h, b"")
     assert status == 200 and result["X-Boxmunge-Session-Proof"].count(".") == 1
-    assert "live-session" not in result["X-Boxmunge-Session-Proof"]
+    assert "sssssssssssssssssssssssssssssssssssssssssss" not in result["X-Boxmunge-Session-Proof"]
 
 
 def test_gate_proof_matches_apid_verifier(paths):
@@ -82,23 +82,25 @@ def test_exchange_uses_a_new_same_origin_page_before_dashboard(gate):
     assert gate.calls == [("session.exchange", {"host": "ui.example.com", "code": "abc"})]
 
 
-def test_limits_are_bounded_and_alert_once_per_threshold():
+def test_limits_are_per_address_and_purpose_with_ipv6_subnets():
     now = [1000]
     limits = Limits(clock=lambda: now[0])
-    alerts = []
     for _ in range(12):
-        limits.attempt("192.0.2.1")
-        alerts.append(limits.failure("192.0.2.1"))
-    assert sum(alerts) == 1
+        limits.attempt("2001:db8::1")
     with pytest.raises(ValueError, match="Too many"):
-        limits.attempt("192.0.2.1")
+        limits.attempt("2001:db8::2")
+    limits.attempt("2001:db8:1::1")
+    limits.attempt("2001:db8::1", "approval")
+    for i in range(300):
+        limits.attempt(f"192.0.2.{i % 250}", "exchange")
+    limits.attempt("198.51.100.1")
     now[0] += 300
-    limits.attempt("192.0.2.1")
+    limits.attempt("2001:db8::1")
 
 
 def test_caddy_strips_incoming_proof_cookies_and_login_queries():
     config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN)
-    assert "forward_auth boxmunge-gate.boxmunge-gate-ingress:8000" in config
+    assert "forward_auth boxmunge-gate.boxmunge-gate-ingress:8001" in config
     assert "request_header -X-Boxmunge-Session-Proof" in config
     assert "header_up -Cookie" in config
     assert 'request>uri regexp "^([^?]{0,1000}).*$" "${1}"' in config
@@ -115,3 +117,25 @@ def test_image_has_no_dependencies_and_compose_is_confined():
     assert svc["read_only"] and svc["cap_drop"] == ["ALL"]
     assert "ports" not in svc and "privileged" not in svc
     assert all("docker.sock" not in mount and "passkeys" not in mount for mount in svc["volumes"])
+
+
+def test_missing_or_short_cookies_do_not_reach_apid(gate):
+    for value in ("", "short", "x" * 44):
+        h = {**headers("ui.example.com"), "Cookie": "__Host-boxmunge-session=" + value}
+        assert gate.handle("GET", "/forward-auth", h, b"")[0] == 303
+    assert not gate.calls
+
+
+def test_exchange_is_limited_per_address(gate):
+    for _ in range(12):
+        gate.handle("GET", "/__boxmunge/session?code=abc", headers("ui.example.com"), b"")
+    with pytest.raises(ValueError, match="Too many"):
+        gate.handle("GET", "/__boxmunge/session?code=abc", headers("ui.example.com"), b"")
+    h = {**headers("ui.example.com"), "X-Real-IP": "198.51.100.1"}
+    assert gate.handle("GET", "/__boxmunge/session?code=abc", h, b"")[0] == 200
+
+
+def test_unknown_operation_does_not_spend_login_budget(gate):
+    for _ in range(30):
+        assert gate.handle("POST", "/api/unknown", headers(csrf=True), b"{}")[0] == 404
+    assert gate.handle("POST", "/api/login.start", headers(csrf=True), b'{"host":"ui.example.com"}')[0] == 200

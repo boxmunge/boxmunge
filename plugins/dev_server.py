@@ -68,7 +68,7 @@ def request_api(path: Path, method: str, target: str, params: dict | None = None
     connection = UnixConnection(path)
     try:
         value = document if document is not None else {"params": params} if params is not None else None
-        if proof and value is not None and target.startswith("/v1/actions/"):
+        if proof and value is not None and (target == "/v1/approvals" or target.startswith("/v1/actions/")):
             value = {**value, "session_proof": proof}
         body = json.dumps(value) if value is not None else None
         connection.request(method, target, body=body,

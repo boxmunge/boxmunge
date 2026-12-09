@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import ipaddress
 import secrets
 import threading
 import time
@@ -49,25 +50,30 @@ def proof(key, session, plugin, *, now=None):
     return body + "." + encode(hmac.digest(key, body.encode(), "sha256"))
 
 
+def address_key(value):
+    try:
+        address = ipaddress.ip_address(value)
+        if isinstance(address, ipaddress.IPv6Address):
+            if address.ipv4_mapped:
+                return str(address.ipv4_mapped)
+            return str(ipaddress.ip_network(str(address) + "/64", strict=False))
+        return str(address)
+    except ValueError:
+        return "unknown"
+
+
 class Limits:
     def __init__(self, *, clock=time.monotonic):
         self.clock, self.lock, self.records = clock, threading.Lock(), {}
 
-    def attempt(self, ip):
+    def attempt(self, ip, purpose="login"):
+        key = (purpose, address_key(ip))
         with self.lock:
             now = self.clock()
             self.records = {k: v for k, v in self.records.items() if now - v[0] < 300}
-            if ip not in self.records and len(self.records) >= 4096:
-                raise ValueError("Login is busy. Wait five minutes and try again.")
-            record = self.records.setdefault(ip, [now, 0, 0])
-            if record[1] >= 12 or sum(v[1] for v in self.records.values()) >= 240:
-                raise ValueError("Too many login attempts. Wait five minutes and try again.")
+            if key not in self.records and len(self.records) >= 4096:
+                del self.records[next(iter(self.records))]
+            record = self.records.setdefault(key, [now, 0])
+            if record[1] >= 12:
+                raise ValueError("Too many attempts from this address. Wait five minutes and try again.")
             record[1] += 1
-
-    def failure(self, ip):
-        with self.lock:
-            record = self.records.get(ip)
-            if record is None:
-                return False
-            record[2] += 1
-            return record[2] == 5

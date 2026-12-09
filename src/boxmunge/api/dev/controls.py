@@ -90,7 +90,7 @@ class ControlsApp(ApiApp):
                     self.auth.ceremonies.complete(record["id"], "approve", response)
                 payload = record["payload"]
                 return 200, ok_body({"approval_id": record["id"], "plan": describe(payload["action"], payload["params"], payload["plan"]), "fixture": True})
-        if method == "POST" and path.startswith("/v1/actions/"):
+        if method == "POST" and (path == "/v1/approvals" or path.startswith("/v1/actions/")):
             doc = parse(body.decode()) if body else {}
             # Simulate the gate's current login, not a browser-supplied proof.
             doc["session_proof"] = make_proof(self.auth.sessions.key, self.session, self._principal.name)

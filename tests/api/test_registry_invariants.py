@@ -59,7 +59,7 @@ def test_the_registry_holds_exactly_the_known_actions() -> None:
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
     assert {a.name for a in observe} == PHASE_A_ACTIONS | {"app.catalog", "app.data"}
     assert not any(a.job or a.locks for a in observe if not a.name.startswith("app."))
-    assert all(a.locks == ("project",) for a in observe if a.name.startswith("app."))
+    assert all(a.locks == () for a in observe if a.name.startswith("app."))
 
 
 def test_every_operate_action_is_a_job_with_the_project_lock() -> None:

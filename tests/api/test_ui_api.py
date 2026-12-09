@@ -17,7 +17,7 @@ def test_gate_login_exchange_cookie_host_and_revocation(system):
     service = UiService(auth)
     options = service.call("login.start", {"host": "ui.example.com"})
     response = device.response(decode(options["publicKey"]["challenge"]), rp=RP, counter=2)
-    result = service.call("login.complete", {"id": options["id"], "host": "ui.example.com", "response": response})
+    result = service.call("login.complete", {"id": options["id"], "host": "ui.example.com", "response": response, "address": "192.0.2.1"})
     session = service.call("session.exchange", {"host": "ui.example.com", "code": result["code"]})["session"]
     assert service.call("session.check", {"host": "ui.example.com", "session": session})["plugin"] == "dashboard"
     service.call("session.logout", {"session": session})
@@ -43,7 +43,7 @@ def test_approval_page_text_and_challenge_come_from_apid(system, paths):
     options = service.call("approval.options", {"id": result["approval_id"]})
     assert "Action: project.pause\nProject: myapp" in options["plan"]
     assert "public_key" not in json.dumps(options)
-    service.call("approval.complete", {"id": result["approval_id"], "response": device.response(
+    service.call("approval.complete", {"id": result["approval_id"], "address": "192.0.2.1", "response": device.response(
         decode(options["publicKey"]["challenge"]), counter=2)})
     audit = [json.loads(line) for line in paths.audit_log.read_text().splitlines()]
     assert any(r["action"] == "ui.high_risk_approved" and r["params"]["plan"] == options["plan"] for r in audit)

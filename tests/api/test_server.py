@@ -415,3 +415,26 @@ def test_drain_fails_loudly_when_a_request_will_not_finish(fixture_app, sock_pat
     server.server_close()
     stuck.close()
     _peer.close()
+
+
+def test_keep_alive_connection_has_a_request_rate_limit(served):
+    from tests.api.unix_http import UnixHTTPConnection
+    client = UnixHTTPConnection(served)
+    try:
+        statuses = []
+        for _ in range(40):
+            client.request("GET", "/v1/actions")
+            response = client.getresponse()
+            statuses.append(response.status)
+            response.read()
+            if response.status == 429:
+                break
+        assert statuses[-1] == 429 and len(statuses) == 31
+        other = UnixHTTPConnection(served)
+        try:
+            other.request("GET", "/v1/actions")
+            assert other.getresponse().status == 200
+        finally:
+            other.close()
+    finally:
+        client.close()

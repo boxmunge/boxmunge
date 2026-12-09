@@ -20,6 +20,10 @@ MAX_KEYS = 32
 _FIELDS = {"credential_id", "algorithm", "public_key", "counter", "aaguid", "label", "created", "last_used"}
 
 
+class PasskeyFailed(VerificationError):
+    """A live assertion reached credential verification and failed."""
+
+
 class PasskeyStore:
     def listing_for_gate(self) -> list[dict]:
         """Credential ids only. The gate never receives public keys or counters."""
@@ -125,12 +129,15 @@ class PasskeyStore:
                 if entry["credential_id"] != credential_id:
                     continue
                 key = _key(entry)
-                counter = assertion(response, challenge, rp_id, key)
+                try:
+                    counter = assertion(response, challenge, rp_id, key)
+                except VerificationError as exc:
+                    raise PasskeyFailed(str(exc)) from exc
                 advanced = replace(key, counter=counter)
                 entries[index] = {**entry, "counter": counter, "last_used": _now()}
                 self._write(entries)
                 return advanced
-        raise VerificationError("Unknown credential; enroll this passkey over SSH.")
+        raise PasskeyFailed("Unknown credential; enroll this passkey over SSH.")
 
 
 def _key(entry: dict[str, Any]) -> RegisteredKey:

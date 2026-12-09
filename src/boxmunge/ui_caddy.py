@@ -33,7 +33,7 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
                  if "request>uri regexp" in line else line for line in lines]
         if host == auth_host:
             lines += ["    @gate path /login /enroll/* /approve/* /api/* /gate.js /gate.css",
-                      "    handle @gate {", "        reverse_proxy " + GATE_UPSTREAM + " {"]
+                      "    handle @gate {", "        request_body {", "            max_size 16KB", "        }", "        reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 12)
             lines += ["        }", "    }", '    respond "Open /login to sign in." 404']
         else:
@@ -41,10 +41,10 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
             validate_project_name(name)
             lines += ["    route {", "        request_header -X-Boxmunge-Session-Proof",
                 "        request_header -X-Gate-Proxy",
-                "        handle /__boxmunge/* {", "            reverse_proxy " + GATE_UPSTREAM + " {"]
+                "        handle /__boxmunge/* {", "            request_body {", "                max_size 16KB", "            }", "            reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 16)
             lines += ["            }", "        }", "        handle {",
-                "            forward_auth " + GATE_UPSTREAM + " {", "                uri /forward-auth",
+                "            forward_auth " + GATE_UPSTREAM.replace(":8000", ":8001") + " {", "                uri /forward-auth",
                 "                copy_headers X-Boxmunge-Session-Proof"]
             lines += _proxy_headers(proxy_token, 16)
             lines += ["            }", f"            reverse_proxy {plugin_upstream(name)} {{",
@@ -56,5 +56,5 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
 
 def _proxy_headers(token, spaces):
     pad = " " * spaces
-    return [pad + "header_up Host {host}", pad + "header_up X-Real-IP {remote_host}",
+    return [pad + "request_buffers 16KB", pad + "header_up Host {host}", pad + "header_up X-Real-IP {remote_host}",
             pad + "header_up X-Gate-Proxy " + token]

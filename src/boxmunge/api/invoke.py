@@ -41,6 +41,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from typing import Any
+import threading
 
 from boxmunge.api.admission import write as write_admission
 from boxmunge.api import plugin_scope
@@ -84,6 +85,9 @@ class Invoker:
         self._jobs = jobs
         self._authorization = authorization
         self._app_relay = app_relay
+        from boxmunge.api.refusal_budget import RefusalBudget
+        self._refusals = RefusalBudget(audit.append)
+        self._read_guard, self._read_slots = threading.Lock(), {}
 
     @property
     def paths(self) -> BoxPaths:
@@ -301,6 +305,12 @@ class Invoker:
         ctx = ActionContext(principal=principal, paths=self._paths, host=self._host,
                             result_schemas=self._result_schema_of, app_relay=self._app_relay)
         with ExitStack() as stack:
+            if principal.kind is PrincipalKind.PLUGIN and action.name in ("app.catalog", "app.data"):
+                with self._read_guard:
+                    slots = self._read_slots.setdefault(principal.id, threading.BoundedSemaphore(2))
+                if not slots.acquire(blocking=False):
+                    raise ActionError(ErrorCode.BUSY, "Two app reads are in progress for this plugin; retry when one finishes.")
+                stack.callback(slots.release)
             if "project" in action.locks:
                 project = params["project"]
                 try:
@@ -338,7 +348,7 @@ class Invoker:
         record = audit_record(principal.id, _audited_name(name), "refused",
                               code=error.code.value, message=error.message)
         try:
-            self._audit.append(record)
+            self._refusals.record(principal.id, record)
         except AuditError as e:
             log_error("audit", f"could not record the refusal of {name} for "
                       f"{principal.id}: {e}", self._paths)
