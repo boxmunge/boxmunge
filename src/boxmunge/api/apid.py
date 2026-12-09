@@ -28,6 +28,7 @@ from boxmunge.api.dev.fixture_host import FixtureHost
 from boxmunge.api.invoke import Invoker
 from boxmunge.api.principal import Principal, Tier
 from boxmunge.api.server import ApiApp, ServerError, UnixHTTPServer, prepare_socket_path
+from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.paths import BoxPaths
 
 DEV_SOCKET_MODE = 0o600
@@ -83,7 +84,7 @@ def _serve(app, root, socket_path, plugin, *, exit_on_stdin_eof=False, activated
         finally:
             server.server_close()
             if activated_fd is None:
-                socket_path.unlink(missing_ok=True)
+                unlink_nofollow(socket_path, missing_ok=True)
         unwatched = (f"cannot watch stdin for --exit-on-stdin-eof: {watcher_failure[0]}"
                      if watcher_failure else None)
         try:

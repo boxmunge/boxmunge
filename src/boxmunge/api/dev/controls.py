@@ -38,7 +38,7 @@ from boxmunge.api.webauthn import encode
 from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.app_bridge import AppRelay, resolve
 from boxmunge.app_keys import AppKeys
-from boxmunge.fileutil import exclusive_lock, project_lock
+from boxmunge.fileutil import atomic_write_text, exclusive_lock, project_lock
 from boxmunge.paths import BoxPaths
 
 RP = "fixture.example.test"
@@ -152,13 +152,12 @@ def build(root, plugin):
         doc["admin"] = {"service": next(iter(doc["services"])), "data": {"stats": {"path": "/admin/stats"}}, "actions": {
             "increment": {"path": "/admin/increment", "description": "Add to the fixture counter", "risk": "low", "params_schema": PARAMS},
             "reset": {"path": "/admin/reset", "description": "Reset the fixture counter", "params_schema": PARAMS}}}
-        manifest_path.write_text(yaml.safe_dump(doc))
+        atomic_write_text(manifest_path, yaml.safe_dump(doc), refuse_link=True)
         keys.provision(directory.name, os.getuid(), os.getgid(), 0)
         projects.append(directory.name)
     registration = {"version": 1, "plugins": {plugin: {"revision": "fixture", "grant": "operate", "projects": projects,
         "host": "ui.fixture.example.test", "uid": 62000}}}
-    (paths.config / "plugins.yml").write_text(yaml.safe_dump(registration))
-    (paths.config / "plugins.yml").chmod(0o600)
+    atomic_write_text(paths.config / "plugins.yml", yaml.safe_dump(registration), mode=0o600, refuse_link=True)
     grants = PluginGrants(paths, owner=os.getuid())
     registry = build_registry()
     action = registry.get("app.action")
@@ -175,10 +174,8 @@ def build(root, plugin):
     auth = PluginAuthorization(paths, grants, ceremonies, sessions, Ed25519PrivateKey.generate())
     host = FixtureHost(paths)
     proc = paths.root / "dev/proc"
-    (proc / "sys/kernel/random").mkdir(parents=True, exist_ok=True)
-    (proc / "sys/kernel/random/boot_id").write_text("fixture\n")
-    (proc / str(os.getpid())).mkdir(exist_ok=True)
-    (proc / str(os.getpid()) / "stat").write_text(str(os.getpid()) + " (fixture) S " + "0 " * 18 + "1\n")
+    atomic_write_text(proc / "sys/kernel/random/boot_id", "fixture\n", refuse_link=True)
+    atomic_write_text(proc / str(os.getpid()) / "stat", str(os.getpid()) + " (fixture) S " + "0 " * 18 + "1\n", refuse_link=True)
     host.job_proc = proc
     invoker = Invoker(registry, paths, host, audit, served_tiers=frozenset({Tier.OBSERVE, Tier.OPERATE}),
         jobs=True, authorization=auth, app_relay=FakeApps(paths, keys))

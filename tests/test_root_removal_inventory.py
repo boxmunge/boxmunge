@@ -98,13 +98,13 @@ ALLOWED: dict[str, tuple[int, str]] = {
     "shell.py:handle_scp_upload": (1, _SHELL),
     "supply_chain/verify.py:verify_image": (1, "a private temporary home this process made "
                                                "with mkdtemp"),
-    "api/apid.py:run_dev": (1, "dev mode only (a fixture box, never a real one): the socket "
-                               "the caller named"),
     "api/server.py:UnixHTTPServer.server_bind": (2, _SOCKET),
     "api/server.py:prepare_socket_path": (1, _SOCKET),
 }
 
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
+    "api/ui_api.py:UiService._call": (1, "Sessions.touch refreshes a login session, not Path.touch; "
+                                       "Sessions._write uses atomic_write_text with refuse_link=True"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "cdn_trust.py:_write_in_place": (1, _ROOT_CONF),
     "api/audit_seal.py:_root_dir": (1, _ROOT_PARENT),

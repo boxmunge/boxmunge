@@ -38,6 +38,9 @@ _SPAWN_MODULES = set(_SPAWNERS) | {"asyncio.subprocess"}
 # A new spawn site fails test_every_spawn_is_classified until it is one or
 # the other. "?" is a program the scan cannot read from the source.
 NOT_DOCKER = {
+    ("plugin_backend.py", "_gate_user", "groupadd"): "creates the gate host group at its mapped uid; no Docker or compose invocation",
+    ("plugin_backend.py", "_gate_user", "useradd"): "creates the gate host identity without a home or login shell; no Docker or compose invocation",
+    ("plugin_host.py", "systemctl", "systemctl"): "manages the fixed plugin and gate systemd units; container commands use docker_run separately",
     ("log_bounds/host.py", "run", "?"): "systemctl, journalctl and fail2ban-client for the log retention bounds; never talks to Docker",
     ("log_bounds/host.py", "crowdsec_check", "crowdsec"): "crowdsec -t, CrowdSec's own config test; never talks to Docker",
     ("health_checks/jobs_runner.py", "unit_states", "?"): "systemctl show of the jobs units; never talks to Docker",
