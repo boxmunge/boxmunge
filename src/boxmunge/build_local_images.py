@@ -8,6 +8,7 @@ fresh content-addressed file. No registry or listening port is needed.
 import hashlib
 import json
 import os
+import pwd
 import re
 import tarfile
 import tempfile
@@ -23,8 +24,7 @@ from boxmunge.fs_nofollow import open_regular_nofollow, unlink_nofollow
 from boxmunge.fs_tree import (
     mkdir_nofollow, open_dir_beneath_nofollow, rename_nofollow, rmtree_nofollow,
 )
-from boxmunge.fs_walk import open_dir_path, running_as_root
-from boxmunge.paths import BoxPaths
+from boxmunge.fs_walk import open_dir_path
 
 _CONFIG = 'application/vnd.oci.image.config.v1+json'
 _LAYER = 'application/vnd.oci.image.layer.v1.tar'
@@ -153,37 +153,46 @@ def export(ref: str, root: Path) -> str:
         unlink_nofollow(archive_path, missing_ok=True)
 
 
-def _export_parent(paths: BoxPaths) -> Path:
-    """Root never places scratch in deploy's writable state tree."""
-    root_build = running_as_root()
-    parent = paths.upgrade_root if root_build else paths.state
-    root_fd = open_dir_path(paths.root)
+def _home() -> Path:
+    """The caller's home from the user database, never $HOME (sudo may keep deploy's)."""
+    return Path(pwd.getpwuid(os.geteuid()).pw_dir)
+
+
+def _export_parent() -> Path:
+    """~/.cache/boxmunge-build of the account running the build: on disk, not
+    /tmp (RAM on Debian 13), and private to that account. Root's is under
+    /root, so root never writes in a tree deploy can change; each component
+    is checked to belong to the caller and be writable by no one else."""
+    home = _home()
+    path, fd = home, open_dir_path(home)
     try:
-        if root_build:
-            owner = os.fstat(root_fd)
-            if owner.st_uid != os.geteuid() or owner.st_mode & 0o022:
-                raise DockerError(f"Build state root {paths.root} must be owned and writable only by root.")
-        try:
-            os.mkdir(parent.name, 0o700 if root_build else 0o755, dir_fd=root_fd)
-        except FileExistsError:
-            pass
-        parent_fd = open_dir_beneath_nofollow(root_fd, parent.name, parent)
-        try:
-            owner = os.fstat(parent_fd)
-            if owner.st_uid != os.geteuid() or owner.st_mode & (0o077 if root_build else 0o022):
-                raise DockerError(f"Build state directory {parent} must be owned by its caller "
-                                  f"and {'mode 0700' if root_build else 'not writable by other users'}.")
-        finally:
-            os.close(parent_fd)
+        for name in ('.cache', 'boxmunge-build'):
+            _check_private(fd, path, strict=False)
+            try:
+                os.mkdir(name, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            path, child = path / name, open_dir_beneath_nofollow(fd, name, path / name)
+            os.close(fd)
+            fd = child
+        _check_private(fd, path, strict=True)
     finally:
-        os.close(root_fd)
-    return parent
+        os.close(fd)
+    return path
+
+
+def _check_private(fd: int, path: Path, *, strict: bool) -> None:
+    st = os.fstat(fd)
+    if st.st_uid != os.geteuid() or st.st_mode & (0o077 if strict else 0o022):
+        raise DockerError(f"Build export directory {path} must be owned by the account running the build "
+                          f"and {'mode 0700' if strict else 'not writable by other users'}. Fix its "
+                          f"owner and mode, then retry.")
 
 
 @contextmanager
-def contexts(refs: dict[str, str], *, paths: BoxPaths | None = None):
+def contexts(refs: dict[str, str]):
     """One disk-backed, caller-private export of each distinct local image."""
-    parent = _export_parent(paths or BoxPaths())
+    parent = _export_parent()
     root = Path(tempfile.mkdtemp(prefix='build-exports-', dir=parent))
     try:
         exported, result = {}, {}

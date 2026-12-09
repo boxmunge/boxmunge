@@ -105,10 +105,10 @@ ALLOWED: dict[str, tuple[int, str]] = {
 }
 
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
-    "build_local_images.py:contexts": (1, "mkdtemp makes unique 0700 disk scratch: root uses "
-        "the checked root-owned 0700 upgrade-root under root's box root, never deploy's "
-        "state; a deploy-run build uses its own checked state directory. Parent opens, "
-        "export writes and cleanup use no-follow helpers"),
+    "build_local_images.py:contexts": (1, "mkdtemp makes unique 0700 disk scratch in the "
+        "caller's ~/.cache/boxmunge-build (home from the user database, so root's is under /root, "
+        "never deploy's tree), each component checked to be the caller's and writable by no one "
+        "else. Parent opens, export writes and cleanup use no-follow helpers"),
     "crowdsec_files.py:sync_file": (2, _ROOT_CONF),
     "project_builder.py:_create_worker": (2, "the build worker's subordinate-id files, new names in "
                                              "a private directory this process made with tempfile (0700)"),

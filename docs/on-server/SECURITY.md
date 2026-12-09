@@ -378,9 +378,9 @@ to at most 5 GB, and the worker is stopped, so idle projects hold no memory for
 it. The cache volume is kept, and the next build starts the worker again within
 a few seconds. A failed prune or stop is logged as a warning and does not fail
 the build. Local base images are handed to the worker through private,
-temporary OCI image files in a unique caller-owned 0700 directory (root builds
-use root-only `upgrade-root/`, deploy builds use `state/`), removed when the build
-ends, including on failure; no registry is opened for this transfer. Only local
+temporary OCI image files in a unique 0700 directory under the building account's
+`~/.cache/boxmunge-build` (root's for autofix, deploy's for deploys; on disk, never
+`/tmp`), removed when the build ends, including on failure; no registry is opened for this transfer. Only local
 unpinned bases and this project's own platform images are exported, once per
 distinct image in a build. Registry digest bases stay registry contexts; missing
 pinned bases may be pulled by digest without moving existing local tags.

@@ -24,9 +24,11 @@ from tests.deploy_helpers import mark_deployed
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "boxmunge"
 GUARD = "compose_guard.py"
-# The primitives themselves, and the self-test canary: boxmunge's own fixed
-# compose file under canary/, outside every project.
-RAW_ALLOWED = {"docker.py", "commands/self_test_cmd.py"}
+# The primitives themselves; the self-test canary, boxmunge's own fixed
+# compose file under canary/, outside every project; and each project's build
+# worker, a platform container from the pinned BuildKit image with arguments
+# boxmunge fixes, never a project service.
+RAW_ALLOWED = {"docker.py", "commands/self_test_cmd.py", "project_builder.py"}
 _PRIMITIVES = {"compose_up", "start_containers"}
 _START_VERBS = {"up", "start", "restart", "create"}
 

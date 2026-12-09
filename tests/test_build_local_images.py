@@ -122,18 +122,23 @@ def test_failed_save_removes_its_partial_archive(monkeypatch, tmp_path):
     assert not (tmp_path / 'image' / 'export.tar').exists()
 
 
-@pytest.mark.parametrize('root_build', [False, True], ids=['deploy', 'root'])
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    home = tmp_path / 'home'
+    home.mkdir(mode=0o755)
+    monkeypatch.setattr(local, '_home', lambda: home)
+    return home
+
+
 @pytest.mark.parametrize('failure', [None, 'export', 'build'])
-def test_exports_use_private_disk_state_for_each_caller_and_always_clean_up(
-        monkeypatch, paths, root_build, failure):
+def test_exports_use_the_callers_private_disk_cache_and_always_clean_up(monkeypatch, home, failure):
     import os
-    monkeypatch.setattr(local, 'running_as_root', lambda: root_build)
     monkeypatch.setattr(local, 'local_image', lambda ref: SimpleNamespace(image_id='same-image'))
     exports, directories = [], []
     def export(ref, root):
         exports.append(ref)
         directories.append(root.parent)
-        assert root.parent.parent == (paths.upgrade_root if root_build else paths.state)
+        assert root.parent.parent == home / '.cache' / 'boxmunge-build'
         assert root.parent.stat().st_mode & 0o777 == 0o700
         assert root.parent.stat().st_uid == os.geteuid()
         root.mkdir()
@@ -144,7 +149,7 @@ def test_exports_use_private_disk_state_for_each_caller_and_always_clean_up(
     monkeypatch.setattr(local, 'export', export)
     def build():
         with local.contexts({'stage': 'local/base', 'service': 'local/base',
-                             'alias': 'local/alias'}, paths=paths) as (root, contexts):
+                             'alias': 'local/alias'}) as (root, contexts):
             assert len(set(contexts.values())) == 1
             assert root.exists()
             if failure == 'build':
@@ -158,34 +163,40 @@ def test_exports_use_private_disk_state_for_each_caller_and_always_clean_up(
         assert directories[0] != directories[1]
     assert exports == ['local/base'] * (2 if failure is None else 1)
     assert all(not directory.exists() for directory in directories)
-    if root_build:
-        assert paths.upgrade_root.stat().st_mode & 0o777 == 0o700
-        assert not list(paths.state.glob('build-exports-*'))
+    assert (home / '.cache' / 'boxmunge-build').stat().st_mode & 0o777 == 0o700
 
 
-@pytest.mark.parametrize('root_build', [False, True], ids=['deploy', 'root'])
-def test_export_parent_refuses_symlink(monkeypatch, paths, root_build, tmp_path):
-    import shutil
-    monkeypatch.setattr(local, 'running_as_root', lambda: root_build)
-    parent = paths.upgrade_root if root_build else paths.state
-    if parent.exists():
-        shutil.rmtree(parent)
+def test_the_callers_home_comes_from_the_user_database(monkeypatch):
+    import os
+    import pwd
+    monkeypatch.setenv('HOME', '/elsewhere')
+    assert local._home() == Path(pwd.getpwuid(os.geteuid()).pw_dir)
+
+
+@pytest.mark.parametrize('link', ['.cache', '.cache/boxmunge-build'])
+def test_export_parent_refuses_a_link(home, tmp_path, link):
     other = tmp_path / 'outside'
     other.mkdir()
-    parent.symlink_to(other, target_is_directory=True)
+    if link != '.cache':
+        (home / '.cache').mkdir()
+    (home / link).symlink_to(other, target_is_directory=True)
     with pytest.raises(OSError):
-        with local.contexts({'base': 'local/base'}, paths=paths):
-            pytest.fail('symlink parent accepted')
+        with local.contexts({'base': 'local/base'}):
+            pytest.fail('linked export directory accepted')
     assert list(other.iterdir()) == []
 
 
-def test_root_export_parent_refuses_other_user_writable_directory(monkeypatch, paths):
-    monkeypatch.setattr(local, 'running_as_root', lambda: True)
-    paths.upgrade_root.mkdir(mode=0o777)
-    paths.upgrade_root.chmod(0o777)
-    with pytest.raises(DockerError, match='mode 0700'):
-        with local.contexts({'base': 'local/base'}, paths=paths):
-            pytest.fail('writable root state accepted')
+@pytest.mark.parametrize('where, mode, message', [
+    ('', 0o777, 'not writable by other users'),
+    ('.cache', 0o777, 'not writable by other users'),
+    ('.cache/boxmunge-build', 0o750, 'mode 0700')])
+def test_export_parent_refuses_a_directory_others_can_reach(home, where, mode, message):
+    target = home / where
+    target.mkdir(parents=True, exist_ok=True)
+    target.chmod(mode)
+    with pytest.raises(DockerError, match=message):
+        with local.contexts({'base': 'local/base'}):
+            pytest.fail('shared export directory accepted')
 
 
 def test_explicit_pull_false_build_exports_local_bases_in_a_pulling_invocation(setup_model, tmp_path):
@@ -198,15 +209,13 @@ def test_explicit_pull_false_build_exports_local_bases_in_a_pulling_invocation(s
     assert set(exports) == {'local/base', 'local/extra'}
 
 
-def test_services_and_stages_sharing_an_image_use_one_export(setup_model, monkeypatch, paths, tmp_path):
+def test_services_and_stages_sharing_an_image_use_one_export(setup_model, monkeypatch, home, tmp_path):
     services, present, _, _ = setup_model
     services.update({name: {'build': {'dockerfile_inline':
         'FROM local/base AS first\nFROM local/base AS second\nRUN true'}}
         for name in ('web', 'worker')})
     present.add('local/base')
     monkeypatch.setattr(local, 'contexts', _REAL_CONTEXTS)
-    monkeypatch.setattr(local, 'BoxPaths', lambda: paths)
-    monkeypatch.setattr(local, 'running_as_root', lambda: False)
     exported, scratch = [], []
     def export(ref, root):
         exported.append(ref)
