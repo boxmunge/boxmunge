@@ -256,7 +256,9 @@ def _hand_over(ref: str, local_build: bool) -> bool:
 
 
 EXPORTS_CONTEXT = 'boxmunge-exports'
-_RESERVED_STAGE = re.compile(r'^\s*FROM\s.*\sAS\s+' + EXPORTS_CONTEXT + r'\s*$', re.I | re.M)
+# Any mention: a stage of that name, FROM or COPY --from= it, a mount from it,
+# whatever line continuations split it across.
+_RESERVED_NAME = re.compile(r'(?<![\w.-])' + re.escape(EXPORTS_CONTEXT) + r'(?![\w.-])', re.I)
 
 
 @contextmanager
@@ -294,10 +296,10 @@ def compose_contexts(target, *, pull: bool, builder: str, services: list[str] | 
                               f"Rename that context and retry.")
         text, _ = dockerfile_text(service, build, target.compose.project_directory or target.compose.cwd)
         if text is not None:
-            if _RESERVED_STAGE.search(text):
-                raise DockerError(f"Service {service}'s Dockerfile names a stage {EXPORTS_CONTEXT!r}, "
-                                  f"a name boxmunge reserves for the base images it hands to the "
-                                  f"build. Rename that stage and retry.")
+            if _RESERVED_NAME.search(text):
+                raise DockerError(f"Service {service}'s Dockerfile names {EXPORTS_CONTEXT!r}, a name "
+                                  f"boxmunge reserves for the base images it hands to the build. "
+                                  f"Rename that stage or reference and retry.")
             for base in dockerfile_bases(text, build.get("args") or {},
                                          build.get("additional_contexts") or {}, include_platform=True):
                 if (base.ref and not base.frontend and base.context is None

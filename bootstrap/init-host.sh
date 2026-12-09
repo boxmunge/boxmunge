@@ -69,7 +69,7 @@ fi
 # Debian only: project builds run on a rootless BuildKit worker, which needs the
 # unprivileged user namespaces Debian 13 allows and Ubuntu 23.10+ refuses.
 if [[ "${ID}" != "debian" ]]; then
-    echo "ERROR: Unsupported distro '${ID}'. Only Debian (13) is supported." >&2
+    echo "ERROR: Unsupported distro '${ID}'. Only Debian is supported; Debian 13 is the tested release." >&2
     exit 1
 fi
 echo "Detected distro: ${PRETTY_NAME}"

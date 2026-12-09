@@ -402,8 +402,9 @@ This needs disk space for the exported images and their saved archives.
 is refused. Compose's bake keeps refusing local paths outside the project's
 working directory; each build grants it read access to that build's own export
 directory alone, through a build context named `boxmunge-exports` that the
-build never reads. That name is reserved for build contexts and Dockerfile
-stages.
+build never reads: a compose file may not name a context so, and a Dockerfile
+that mentions the name at all (a stage, `FROM` or `COPY --from=` it) is
+refused.
 
 Remote host checks cover the URL as declared. The platform does not control DNS
 answers or redirects, and cannot scan a remote Dockerfile or instructions in a

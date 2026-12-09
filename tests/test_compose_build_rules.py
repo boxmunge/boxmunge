@@ -118,3 +118,9 @@ def test_registry_and_inline_caches_accepted(project: Path, entry: str) -> None:
 def test_ssh_git_contexts_refused(project: Path, build: dict) -> None:
     [problem] = _problems(build, project)
     assert "SSH agent" in problem and "https://" in problem
+
+
+@pytest.mark.parametrize("contexts", [{"boxmunge-exports": "./x"}, ["Boxmunge-Exports=./x"]])
+def test_the_exports_context_name_is_refused_at_validation(project, contexts) -> None:
+    [problem] = _problems({"context": ".", "additional_contexts": contexts}, project)
+    assert "reserved" in problem

@@ -290,14 +290,27 @@ def test_the_override_grants_bake_read_access_to_this_builds_exports_only(setup_
     assert 'api' not in overlay['services']
 
 
-@pytest.mark.parametrize('where', ['context', 'stage'])
-def test_the_exports_context_name_is_reserved(setup_model, tmp_path, where):
+@pytest.mark.parametrize('dockerfile', [
+    None,  # named as an additional context
+    'FROM alpine AS boxmunge-exports\nRUN true',
+    'FROM alpine \\\n  AS Boxmunge-Exports\nRUN true',  # continued onto a second line
+    'FROM alpine\nCOPY --from=boxmunge-exports /local-images.yml /x',
+    'FROM boxmunge-exports',
+    'FROM alpine\nRUN --mount=from=boxmunge-exports,target=/m true'])
+def test_the_exports_context_name_is_reserved(setup_model, tmp_path, dockerfile):
     services, _, _, _ = setup_model
-    if where == 'context':
+    if dockerfile is None:
         services['web'] = {'build': {'dockerfile_inline': 'FROM alpine',
                                     'additional_contexts': {local.EXPORTS_CONTEXT: './x'}}}
     else:
-        services['web'] = {'build': {'dockerfile_inline': f'FROM alpine AS {local.EXPORTS_CONTEXT}\nRUN true'}}
+        services['web'] = {'build': {'dockerfile_inline': dockerfile}}
     with pytest.raises(DockerError, match='reserves'):
         with local.compose_contexts(_target(tmp_path), pull=False, builder='boxmunge-shop'):
             pass
+
+
+def test_a_similar_name_is_not_reserved(setup_model, tmp_path):
+    services, _, _, _ = setup_model
+    services['web'] = {'build': {'dockerfile_inline': 'FROM alpine AS boxmunge-exports2\nRUN true'}}
+    with local.compose_contexts(_target(tmp_path), pull=False, builder='boxmunge-shop'):
+        pass

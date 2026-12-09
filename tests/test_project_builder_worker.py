@@ -269,3 +269,14 @@ def test_remove_all_workers_removes_each_worker_and_its_cache(monkeypatch):
     assert ['docker', 'rm', '--force', '--', 'boxmunge-build-blog'] in calls
     assert ['docker', 'volume', 'rm', '--', 'boxmunge-build-shop'] in calls
     assert not any('shop-web-1' in c or 'boxmunge-build-fake' in c for c in calls)
+
+
+@pytest.mark.parametrize('name, changes, worker', [
+    ('boxmunge-build-shop', {}, True),
+    ('shop-builder', {}, False),  # the label and image, but not a worker's name
+    ('boxmunge-build-shop', {'Labels': {builders.WORKER_LABEL: 'x', 'com.docker.compose.project': 'shop'}},
+     False),  # a Compose project's container
+    ('boxmunge-build-shop', {'Labels': {}}, False),
+    ('boxmunge-build-shop', {'Image': 'moby/buildkit:latest'}, False)])
+def test_a_worker_needs_every_mark_at_once(name, changes, worker):
+    assert builders.is_worker(_worker_doc(name, **changes)) is worker
