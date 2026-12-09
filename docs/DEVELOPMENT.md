@@ -332,15 +332,12 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `api/jobs.py` | `_read` | a job's record and events; the record under the job's lock, for `JobStore` (the `jobs.*` actions, and root's `jobs-runner` health check, which reads every record in `queue/`) and for `api/job_writer.py` before a claim, finish or recovery (a record mid-move, one file under both names, is read with its two links) | `state/jobs/`, `state/jobs/queue/` |
 | `api/job_retention.py` | `_finished_at` | a finished job's record: its id and `finished_at` | `state/jobs/` |
 | `api/plans.py` | `file_hash` | release/lifecycle/slot, manifest/Compose and supply-chain inputs for admission state tokens | `projects/`, `state/` |
-| `api/ceremonies.py` | `_read` | purpose-bound pending challenges and approval bindings, under a stable file lock | `state/ui-ceremonies.json` |
-| `api/passkeys.py` | `_read` | apid credential store, under its stable lock; gate has no access | `state/passkeys.json` |
 | `api/admission.py` | `read`, `reuse_or_write` | immutable admission evidence and identical orphan re-sync before job publication | `state/jobs/<id>.admission.json` |
 | `ui_config.py` | `read` | root-owned passkey relying-party hostname | `config/ui.json` |
 | `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |
 | `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
-| `api/ui_digest.py` | `read` | durable approved action plans for the normal nightly digest | `state/ui-digest.json` |
-| `api/sessions.py` | `_read` | browser sessions, single-use login codes and proof replay records | `state/ui-sessions.json` |
 | `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
+| `api/root_state.py` | `directory`, `read` | private state location and checked file descriptors; root owner and mode required | `config/ui-state/*` |
 | `api/ui_keys.py` | `key_bytes` | root-owned admission public/private key and session proof secret, with owner/mode checks | `config/ui-*` |
 | `api/job_events.py` | `_last_seq` | a job's events, so a reopened log numbers on from its last line | `state/jobs/` |
 | `commands/logs.py` | `_show_boxmunge_logs` | `boxmunge.log` and its archives | `logs/` |
@@ -468,8 +465,8 @@ There are two kinds, and every new lock is one of them:
 | `state/secrets-locks/.host.lock` | `SecretsFile.locked` | writes of the host secrets file | kept for good |
 | `state/.registry.lock` | `fileutil.registry_lock` | read, change and save of `projects.txt` | kept for good |
 | `state/.cve-fleet.lock` | `cve.fleet_lock.fleet_lock`: the KEV watch doesn't wait (skips its tick); the fleet `security scan` blocks until it is free; the watch service's 1h `TimeoutStartSec` bounds that | one fleet-wide CVE run at a time; the urgent autofix queue runs outside it, in `boxmunge-autofix.service` (`commands/autofix_urgent.py` takes each project's lock in turn and leaves a busy one for the next run) | kept for good |
-| `state/passkeys.lock` | `api/passkeys.py`, exclusive (blocks) | credential reads/writes and durable signature-counter advancement | kept for good |
-| `state/ui-ceremonies.lock` | `api/ceremonies.py`, exclusive (blocks); before the passkey lock when both are needed; project resolution releases its project lock before taking this lock | issue/redeem/approve purpose-bound ceremonies; counter persistence finishes before approval | kept for good |
+| `config/ui-state/passkeys.lock` | `api/passkeys.py`, exclusive (blocks) | credential reads/writes and durable signature-counter advancement | kept for good |
+| `config/ui-state/ui-ceremonies.lock` | `api/ceremonies.py`, exclusive (blocks); before the passkey lock when both are needed; project resolution releases its project lock before taking this lock | issue/redeem/approve purpose-bound ceremonies; counter persistence finishes before approval | kept for good |
 | `state/jobs/<id>.lock` | `api/job_writer.py`, exclusive (blocks; each step is a few small writes), and `JobStore` reads, shared (blocks) | publish, claim, finish and the finishing move of one job's record, and every read of that record | kept with the job's record |
 | `state/.caddy.lock` | `docker.caddy_config_lock`, and `bootstrap/caddy-issuer.sh` (a python3 wrapper: no-follow, non-blocking open, a regular file only) for its edit, validate and reload, each docker call capped at 60 s | writing Caddy site config and reloading | kept for good |
 | `state/.certs-retry.lock` | `certs_retry._cooldown_lock` (blocks; a small file's read and write), inside the project lock, never across the reload | read, check and write of the box's `certs retry` cooldown, `state/certs-retry.json` | kept for good |

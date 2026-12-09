@@ -538,6 +538,8 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/jobs-dirs.sh"
 # ---------------------------------------------------------------------------
 echo ""
 echo "========================================================"
+install -d -o root -g root -m 700 "${BOXMUNGE_ROOT}/config/ui-state"
+
 echo "  Installing systemd units"
 echo "========================================================"
 

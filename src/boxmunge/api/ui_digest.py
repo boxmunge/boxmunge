@@ -2,14 +2,14 @@
 """Durable high-risk approval outbox, sent only during the normal nightly run."""
 from boxmunge.api.admission import canonical, parse
 from boxmunge.api.plan_text import describe
-from boxmunge.fileutil import atomic_write_text, exclusive_lock
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.api import root_state
+from boxmunge.api.root_state import lock as exclusive_lock
 from boxmunge.state import StateError
 
 
 def read(paths):
     try:
-        raw = read_text_nofollow_or_none(paths.state / "ui-digest.json", limit=4 * 1024 * 1024)
+        raw = root_state.read(root_state.path(paths, "ui-digest.json"), limit=4 * 1024 * 1024)
         doc = parse(raw) if raw is not None else {"version": 1, "approvals": {}}
         if (not isinstance(doc, dict) or set(doc) != {"version", "approvals"}
                 or type(doc["version"]) is not int or doc["version"] != 1
@@ -18,18 +18,18 @@ def read(paths):
             raise ValueError("invalid approval digest")
         return doc["approvals"]
     except (ValueError, TypeError, OSError) as exc:
-        raise StateError(f"Cannot read the UI approval digest: {exc}. Inspect state/ui-digest.json over SSH before approving more actions.") from exc
+        raise StateError(f"Cannot read the UI approval digest: {exc}. Inspect config/ui-state/ui-digest.json over SSH before approving more actions.") from exc
 
 
 def _write(paths, records):
     text = canonical({"version": 1, "approvals": records}) + "\n"
     if len(text.encode()) > 4 * 1024 * 1024 or len(records) > 4096:
         raise StateError("Approval digest is full. Run the nightly maintenance task and inspect its notification settings before approving more actions.")
-    atomic_write_text(paths.state / "ui-digest.json", text, mode=0o600, refuse_link=True)
+    root_state.write(root_state.path(paths, "ui-digest.json"), text)
 
 
 def record(paths, approval):
-    with exclusive_lock(paths.state / "ui-digest.lock"):
+    with exclusive_lock(root_state.path(paths, "ui-digest.lock")):
         records = read(paths)
         payload = approval["payload"]
         records[approval["id"]] = describe(payload["action"], payload["params"], payload["plan"])
@@ -38,9 +38,14 @@ def record(paths, approval):
 
 def send_nightly(paths):
     """One daily batch, never a per-action notification or phone approval."""
+    import os
+    if os.geteuid() != root_state.OWNER:
+        from boxmunge.api.local_rpc import Client
+        Client().call("operator", {"operation": "digest", "value": ""})
+        return
     from boxmunge.notify import notify
     from boxmunge.api.audit import AuditLog, audit_record
-    with exclusive_lock(paths.state / "ui-digest.lock"):
+    with exclusive_lock(root_state.path(paths, "ui-digest.lock")):
         records = read(paths)
     if not records:
         return
@@ -55,7 +60,7 @@ def send_nightly(paths):
     if not notify(paths, "boxmunge: nightly approved actions", text,
                   component="ui-digest", priority=-1):
         return
-    with exclusive_lock(paths.state / "ui-digest.lock"):
+    with exclusive_lock(root_state.path(paths, "ui-digest.lock")):
         current = read(paths)
         for identifier in records:
             current.pop(identifier, None)

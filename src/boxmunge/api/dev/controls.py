@@ -38,7 +38,7 @@ from boxmunge.api.webauthn import encode
 from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.app_bridge import AppRelay, resolve
 from boxmunge.app_keys import AppKeys
-from boxmunge.fileutil import atomic_write_text, exclusive_lock, project_lock
+from boxmunge.fileutil import atomic_write_text, project_lock
 from boxmunge.paths import BoxPaths
 
 RP = "fixture.example.test"
@@ -139,6 +139,8 @@ class ControlsApp(ApiApp):
 
 def build(root, plugin):
     require_fixture(root)
+    from boxmunge.api import root_state
+    root_state.OWNER, root_state.GROUP = os.getuid(), os.getgid()
     paths = BoxPaths(root.resolve())
     audit = AuditLog(paths.audit_log, create=True)
     audit.append(audit_record("plugin:" + plugin, "fixture.controls", "accepted", params={"fixture": True}))
@@ -166,7 +168,7 @@ def build(root, plugin):
     device = Ed25519PrivateKey.generate()
     public = device.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()
     store = PasskeyStore(paths)
-    with exclusive_lock(store.lock):
+    with root_state.lock(store.lock):
         store._write([{"credential_id": encode(b"fixture-software-passkey"), "algorithm": -8, "public_key": public,
             "counter": 0, "aaguid": "00" * 16, "label": "FIXTURE ONLY", "created": "fixture", "last_used": None}])
     sessions = Sessions(paths, secrets.token_bytes(32), credential_active=lambda _: True)

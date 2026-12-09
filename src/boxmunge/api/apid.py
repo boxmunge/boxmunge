@@ -218,15 +218,14 @@ def main(argv: list[str] | None = None) -> None:
                 parser.error("Installed mode needs exactly one socket passed by systemd")
             paths = BoxPaths()
             if args.installed_uid is not None:
-                from boxmunge.api.plugin_grants import PluginGrants
-                from boxmunge.userns.offset import remap_offset
-                offset = remap_offset(paths)
-                names = [g.name for g in PluginGrants(paths).read().values()
-                         if offset + g.uid == args.installed_uid and g.phase == "active"]
-                if len(names) != 1:
-                    parser.error("Socket UID has no active plugin registration; inspect plugin list over SSH")
-                args.installed_plugin = names[0]
-            app = build(paths, plugin=args.installed_plugin, worker=args.app_worker)
+                if os.geteuid() != args.installed_uid:
+                    parser.error("The installed frontend must run as its plugin's dedicated UID")
+                from boxmunge.api.frontend import Frontend
+                app = Frontend()
+            else:
+                if os.geteuid() != 0:
+                    parser.error("Host API services must run as root")
+                app = build(paths, plugin=args.installed_plugin, worker=args.app_worker)
             _serve(app, paths.root, Path("systemd"), args.installed_plugin, activated_fd=3)
             return
         run_dev(args.root, args.socket, args.plugin,

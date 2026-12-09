@@ -84,6 +84,8 @@ def verify_request(method, path, body, headers, *, audience, keys, claim_nonce, 
         Ed25519PublicKey.from_public_bytes(key).verify(decode(values["signature"], 64), signed)
         if claim_nonce(values["key-id"], values["nonce"], expires + 5) is not True:
             raise VerificationError("Request was replayed or replay storage is full.")
+        if method == "POST" and claim_nonce("approval:" + audience, values["approval"], timestamp + 86400) is not True:
+            raise VerificationError("This approval has already been recorded or replay storage is full.")
         return {"project": values["project"], "principal": values["principal"],
                 "approval": None if values["approval"] == "-" else values["approval"], "expires": expires}
     except VerificationError:

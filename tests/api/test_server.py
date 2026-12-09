@@ -355,7 +355,7 @@ def test_a_handler_bug_is_a_500_and_the_server_carries_on(paths, sock_path) -> N
     with serving(app, sock_path):
         status, body = call(sock_path, "POST", "/v1/actions/test.boom", {"params": {}})
         assert status == 500 and body["error"]["code"] == "failed"
-        assert "internal error: RuntimeError: kaboom" in body["error"]["message"]
+        assert body["error"]["message"] == "The request could not be completed. Inspect the operational log over SSH."
         assert call(sock_path, "POST", "/v1/actions/test.fine", {"params": {}})[0] == 200
     assert "internal error serving POST /v1/actions/test.boom" in paths.log_file.read_text()
 

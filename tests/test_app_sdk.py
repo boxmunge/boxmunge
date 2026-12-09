@@ -100,3 +100,48 @@ await listenAdmin(createServer((req, res) => {res.setHeader("Content-Type", "app
         finally:
             process.terminate()
             process.communicate(timeout=3)
+
+
+@pytest.mark.parametrize("stack", ["python", "node"])
+def test_action_approval_is_durable_across_fresh_requests_and_workers(tmp_path, stack):
+    import hashlib
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from boxmunge.app_envelope import sign
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    audience = "12345678-1234-4234-8234-123456789abc"
+    keys = {hashlib.sha256(public).hexdigest(): public}
+    approval = "01JAAAAAAAAAAAAAAAAAAAAAAA"
+    for index in (1, 2):
+        headers = sign(key, "POST", "/admin/reset", b"{}", audience, "plugin:dashboard", approval,
+                       now=1000, nonce=bytes([index]) * 32)
+        store = SQLiteReplay(tmp_path / "approvals.sqlite", clock=lambda: 1000)
+        def verify():
+            if stack == "node":
+                code = '''import {verifyRequest, sqliteReplay} from "./sdk/node/boxmunge-admin.mjs";
+import {readFileSync} from "node:fs";
+const doc = JSON.parse(readFileSync(0, "utf8"));
+const store = await sqliteReplay(doc.database, {clock: () => 1000});
+try {
+  const result = await verifyRequest({...doc, body: Buffer.from("{}"),
+    keys: new Map([[doc.keyId, Buffer.from(doc.public, "base64")]]), claimNonce: store, now: 1000});
+  console.log(JSON.stringify(result));
+} catch (error) { console.error(error.message); process.exitCode = 1; }
+finally { store.close(); }
+'''
+                result = subprocess.run(["node", "--input-type=module", "-e", code],
+                    input=json.dumps({"database": str(tmp_path / "node-approvals.sqlite"),
+                        "method": "POST", "path": "/admin/reset", "headers": list(headers.items()),
+                        "audience": audience, "keyId": next(iter(keys)), "public": base64.b64encode(public).decode()}),
+                    capture_output=True, text=True, timeout=10)
+                if result.returncode:
+                    raise VerificationError(result.stderr)
+                return json.loads(result.stdout)
+            return verify_request("POST", "/admin/reset", b"{}", list(headers.items()),
+                                  audience=audience, keys=keys, claim_nonce=store, now=1000)
+        if index == 1:
+            assert verify()["approval"] == approval
+        else:
+            with pytest.raises(VerificationError, match="approval"):
+                verify()

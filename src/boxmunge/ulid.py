@@ -2,6 +2,8 @@
 import os
 import time
 
+JOB_ID_PATTERN = "[0-9A-HJKMNP-TV-Z]{26}"
+
 _ENCODING = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 _last_ms: int = 0

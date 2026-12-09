@@ -5,7 +5,9 @@ After=docker.service boxmunge-apid@%i.socket
 
 [Service]
 Type=exec
-User=root
+User=%i
+Group=%i
+SupplementaryGroups=
 ExecStart=/opt/boxmunge/bin/boxmunge-apid --installed-uid %i
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -18,8 +20,8 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
-ReadWritePaths=/opt/boxmunge/state /opt/boxmunge/logs
+CapabilityBoundingSet=
+
 MemoryMax=256M
 TasksMax=64
 Restart=on-failure

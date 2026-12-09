@@ -8,7 +8,7 @@ from boxmunge.api.authorization import verify_worker
 from boxmunge.api.passkeys import PasskeyStore
 from boxmunge.api.plugin_grants import PluginGrants
 from boxmunge.api.sessions import Sessions
-from boxmunge.fileutil import exclusive_lock
+from boxmunge.api.root_state import lock as exclusive_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.state import StateError
 
@@ -35,6 +35,15 @@ def credential_active(paths, credential):
 
 
 def worker_verifier(paths, record, plan, action):
+    from boxmunge.api import root_state
+    if os.geteuid() != root_state.OWNER:
+        from boxmunge.api.local_rpc import Client
+        from boxmunge.api.principal import Principal, Tier
+        try:
+            result = Client().call("verify", {"id": record["id"]})
+        except Exception as exc:
+            raise StateError("The host could not verify this job. Inspect boxmunge-apid-worker over SSH; nothing was run.") from exc
+        return Principal.plugin(result["principal"].removeprefix("plugin:"), Tier(result["tier"])), result["execution"], result["evidence"]
     public = Ed25519PublicKey.from_public_bytes(key_bytes(paths.config / "ui-admission.pub"))
     # Worker reads live session state; it never needs the gate's proof secret.
     sessions = Sessions(paths, bytes(32), credential_active=lambda key: credential_active(paths, key))

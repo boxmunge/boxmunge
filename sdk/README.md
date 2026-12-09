@@ -67,3 +67,21 @@ business operation idempotent as well when possible.
 
 See [the example app](../sample-project/admin/README.md) and
 [the dashboard guide](../docs/plugins/BUILD_A_DASHBOARD.md).
+
+
+Replay storage also receives approval claims for POST requests. The callback's first argument
+is either a signing key id (a request nonce) or `approval:<project UUID>` (an approval id).
+Both kinds must use the same durable, atomic unique-insert operation across all app workers.
+Keep approval claims until their supplied expiry, even after key rotation. Python's SQLiteReplay
+handles both kinds in its existing table. A repeated approval is refused even when its request
+has a different nonce.
+
+Node versions with the built-in `node:sqlite` module can use the supplied helper:
+
+```javascript
+import {sqliteReplay} from "./boxmunge-admin.mjs";
+const claimNonce = await sqliteReplay("/data/admin-replay.sqlite");
+```
+
+Pass `claimNonce` to `verifyRequest`. It uses the same bounded SQLite table as the Python
+helper, including approval claims. Call `claimNonce.close()` during orderly shutdown.

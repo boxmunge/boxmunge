@@ -10,6 +10,7 @@ from boxmunge.api.ceremonies import Ceremonies
 from boxmunge.api.passkeys import PasskeyStore
 from boxmunge.api.plugin_grants import PluginGrants
 from boxmunge.api.principal import Principal
+from boxmunge.api.result import ActionError
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -19,7 +20,7 @@ from boxmunge import ui_config
 def cmd_ui(args):
     try:
         run(args, BoxPaths())
-    except (ValueError, OSError, StateError) as exc:
+    except (ValueError, OSError, StateError, ActionError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
 
@@ -27,6 +28,9 @@ def cmd_ui(args):
 def run(args, paths):
     if not args:
         usage_error("ui", "Choose setup, enroll, enrollment, passkeys, or auth-host.")
+    from boxmunge.api import root_state
+    from boxmunge.api.local_rpc import Operator
+    remote = os.geteuid() != root_state.OWNER
     principal = Principal.operator("supervisor" if os.geteuid() == 0 else "ssh")
     if args[0] == "setup":
         parsed = parse_args("ui", args[1:], options={"--auth-host"})
@@ -49,18 +53,18 @@ def run(args, paths):
         run_app_keys(args[1:], paths)
     elif args[:2] == ["passkeys", "list"]:
         parsed = parse_args("ui", args[2:], flags={"--json"})
-        keys = PasskeyStore(paths).listing(principal)
+        keys = (Operator() if remote else PasskeyStore(paths)).listing(principal)
         print(json.dumps(keys, indent=2) if parsed.has("--json") else
               "\n".join(f"{key['credential_id']}  {key['label']}" for key in keys) or "No passkeys. Run ui enroll.")
     elif args[:2] == ["passkeys", "remove"]:
         parsed = parse_args("ui", args[2:], max_positional=1)
         if len(parsed.positional) != 1:
             usage_error("ui", "passkeys remove needs one credential id from ui passkeys list")
-        PasskeyStore(paths).remove(principal, parsed.positional[0])
+        (Operator() if remote else PasskeyStore(paths)).remove(principal, parsed.positional[0])
         print("Passkey removed. Its browser sessions and unused approvals are now refused.")
     elif args[0] in {"enroll", "enrollment"}:
         config = ui_config.read(paths)
-        service = Ceremonies(paths, config["auth_host"], build_registry(),
+        service = Operator() if remote else Ceremonies(paths, config["auth_host"], build_registry(),
                              authorize_resource=PluginGrants(paths).authorize)
         if args[0] == "enroll":
             parsed = parse_args("ui", args[1:], options={"--label"}, flags={"--wait"})

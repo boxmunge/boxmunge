@@ -16,8 +16,8 @@ from typing import Callable
 
 from boxmunge.api.admission import canonical, parse
 from boxmunge.api.webauthn import VerificationError, decode, encode
-from boxmunge.fileutil import atomic_write_text, exclusive_lock
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.api import root_state
+from boxmunge.api.root_state import lock as exclusive_lock
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 
@@ -48,12 +48,12 @@ class Sessions:
                  clock: Callable[[], float] = time.time) -> None:
         if len(key) != 32:
             raise ValueError("Session proof key must contain 32 bytes.")
-        self.file, self.lock = paths.state / "ui-sessions.json", paths.state / "ui-sessions.lock"
+        self.file, self.lock = root_state.path(paths, "ui-sessions.json"), root_state.path(paths, "ui-sessions.lock")
         self.key, self.clock, self.credential_active = key, clock, credential_active
 
     def _read(self) -> dict:
         try:
-            raw = read_text_nofollow_or_none(self.file, limit=2 * 1024 * 1024)
+            raw = root_state.read(self.file, limit=2 * 1024 * 1024)
             doc = parse(raw) if raw is not None else {"version": 1, "sessions": {}, "codes": {}, "nonces": {}}
             if (not isinstance(doc, dict) or set(doc) != {"version", "sessions", "codes", "nonces"}
                     or type(doc["version"]) is not int or doc["version"] != 1
@@ -61,12 +61,28 @@ class Sessions:
                     or len(doc["sessions"]) > MAX_SESSIONS or len(doc["nonces"]) > MAX_PROOFS
                     or len(doc["codes"]) > MAX_SESSIONS):
                 raise ValueError("invalid session store")
+            now = self.clock()
+            for sid, record in doc["sessions"].items():
+                if (not isinstance(sid, str) or len(sid) != 64 or not isinstance(record, dict)
+                        or set(record) != {"credential", "host", "created", "seen"}
+                        or not isinstance(record["credential"], str) or not isinstance(record["host"], str)
+                        or type(record["created"]) is not int or type(record["seen"]) is not int
+                        or not 0 <= record["created"] <= record["seen"] <= now):
+                    raise ValueError("invalid browser session record or time")
+            for code in doc["codes"].values():
+                if (not isinstance(code, dict) or set(code) != {"credential", "host", "expires"}
+                        or not isinstance(code["credential"], str) or not isinstance(code["host"], str)
+                        or type(code["expires"]) is not int or not 0 <= code["expires"] <= now + 60):
+                    raise ValueError("invalid login code record")
+            if any(type(expiry) is not int or not 0 <= expiry <= now + PROOF_LIFETIME
+                   for expiry in doc["nonces"].values()):
+                raise ValueError("invalid session proof record")
             return doc
         except (ValueError, TypeError, OSError, RecursionError) as exc:
             raise StateError(f"Cannot read {self.file}: {exc}. Inspect session state and sign in again.") from exc
 
     def _write(self, doc: dict) -> None:
-        atomic_write_text(self.file, canonical(doc) + "\n", mode=0o600, refuse_link=True)
+        root_state.write(self.file, canonical(doc) + "\n")
 
     def _active(self, doc: dict, sid: str) -> dict:
         record = doc["sessions"].get(sid)

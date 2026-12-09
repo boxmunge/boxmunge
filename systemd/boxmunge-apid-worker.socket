@@ -3,9 +3,9 @@ Description=boxmunge private app signing socket for job workers
 
 [Socket]
 ListenStream=/run/boxmunge/app-worker/api.sock
-SocketUser=deploy
-SocketGroup=deploy
-SocketMode=0600
+SocketUser=root
+SocketGroup=root
+SocketMode=0666
 DirectoryMode=0755
 RemoveOnStop=yes
 

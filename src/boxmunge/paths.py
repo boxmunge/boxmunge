@@ -253,6 +253,9 @@ class BoxPaths:
 
     def job_lock(self, job_id: str) -> Path:
         """The flock every step of one job's publish, claim and finish holds."""
+        from boxmunge.ulid import JOB_ID_PATTERN
+        if not isinstance(job_id, str) or not re.fullmatch(JOB_ID_PATTERN, job_id):
+            raise ValueError("Job id must be a 26-character ULID.")
         return self.jobs_dir / f"{job_id}.lock"
 
     def container_update_target_state(self, name: str) -> Path:

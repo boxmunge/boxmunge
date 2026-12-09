@@ -11,8 +11,8 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.principal import Principal, PrincipalKind
 from boxmunge.api.webauthn import RegisteredKey, VerificationError, assertion, decode
-from boxmunge.fileutil import atomic_write_text, exclusive_lock
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.api import root_state
+from boxmunge.api.root_state import lock as exclusive_lock
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 
@@ -28,12 +28,12 @@ class PasskeyStore:
 
     def __init__(self, paths: BoxPaths) -> None:
         self.paths = paths
-        self.file = paths.state / "passkeys.json"
-        self.lock = paths.state / "passkeys.lock"
+        self.file = root_state.path(paths, "passkeys.json")
+        self.lock = root_state.path(paths, "passkeys.lock")
 
     def _read(self) -> list[dict[str, Any]]:
         try:
-            raw = read_text_nofollow_or_none(self.file, limit=128 * 1024)
+            raw = root_state.read(self.file, limit=128 * 1024)
             if raw is None:
                 return []
             doc = parse(raw)
@@ -61,8 +61,7 @@ class PasskeyStore:
                              "restore the trusted passkey store; do not enroll through a broken store.") from exc
 
     def _write(self, entries: list[dict[str, Any]]) -> None:
-        atomic_write_text(self.file, canonical({"version": 1, "credentials": entries}) + "\n",
-                          mode=0o600, refuse_link=True)
+        root_state.write(self.file, canonical({"version": 1, "credentials": entries}) + "\n")
 
     def listing(self, principal: Principal) -> list[dict[str, Any]]:
         _operator(principal)

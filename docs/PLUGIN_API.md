@@ -540,3 +540,22 @@ before asking for a new action after an unknown outcome.
 `--dev --dev-controls` explicitly enables synthetic app counters and software
 approvals in a marked fixture directory. It is not authentication. Ordinary
 `--dev` stays observe-only. Installed APIs never expose the fixture approval route.
+
+
+### Host API identities and private UI state
+
+Each plugin API transport runs as the plugin's dedicated numeric host user, without Docker
+access or host capabilities. The host service maps its kernel peer identity to the current
+plugin registration and checks every request again. The transport cannot select another
+principal or supply an execution plan.
+
+Passkeys, browser sessions, challenges, the nightly approval digest and app delivery records
+are private to the root services under `config/ui-state/` (mode 0700; records mode 0600).
+Job workers ask the local host service to verify their admissions. SSH enrollment and key
+removal use that service too. Admissions expire after at most two minutes; a queued job whose
+admission expired needs a new request. Receiver SDK replay storage records both request nonces
+and approval ids, shared durably by every app worker.
+
+If an earlier development build left UI records directly under `state/`, the services refuse
+to import them. As supervisor, move those copies aside, then run `ui enroll` and sign in again.
+The error names the files to move. Do this before enabling the UI services after an upgrade.

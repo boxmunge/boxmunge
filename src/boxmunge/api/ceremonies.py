@@ -24,8 +24,9 @@ from boxmunge.api.registry import Registry
 from boxmunge.api.risk import Risk
 from boxmunge.api.schema import validate
 from boxmunge.api.webauthn import VerificationError, decode, encode, registration
-from boxmunge.fileutil import atomic_write_text, exclusive_lock, project_lock
-from boxmunge.fs_nofollow import read_text_nofollow_or_none
+from boxmunge.fileutil import project_lock
+from boxmunge.api import root_state
+from boxmunge.api.root_state import lock as exclusive_lock
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 from boxmunge.ulid import generate_ulid
@@ -44,12 +45,12 @@ class Ceremonies:
                  clock: Callable[[], float] = time.time) -> None:
         self.paths, self.rp_id, self.registry = paths, rp_id, registry
         self.authorize_resource, self.clock = authorize_resource, clock
-        self.file, self.lock = paths.state / "ui-ceremonies.json", paths.state / "ui-ceremonies.lock"
+        self.file, self.lock = root_state.path(paths, "ui-ceremonies.json"), root_state.path(paths, "ui-ceremonies.lock")
         self.keys = PasskeyStore(paths)
 
     def _read(self) -> dict[str, dict[str, Any]]:
         try:
-            text = read_text_nofollow_or_none(self.file, limit=4 * 1024 * 1024)
+            text = root_state.read(self.file, limit=4 * 1024 * 1024)
             if text is None:
                 return {}
             doc = parse(text)
@@ -77,7 +78,7 @@ class Ceremonies:
         text = canonical({"version": 1, "records": records}) + "\n"
         if len(text.encode()) > 4 * 1024 * 1024:
             raise VerificationError("Pending ceremony storage is full; wait two minutes and retry.")
-        atomic_write_text(self.file, text, mode=0o600, refuse_link=True)
+        root_state.write(self.file, text)
 
     def _issue(self, purpose: str, payload: dict[str, Any], lifetime: int) -> dict[str, Any]:
         payload = {**payload, "_rp_id": self.rp_id}

@@ -83,8 +83,7 @@ class ApiApp:
             log_error("apid", f"internal error serving {method} {path}: {e}",
                       self._invoker.paths, detail={"traceback": traceback.format_exc()})
             error = ActionError(ErrorCode.FAILED,
-                                f"internal error: {type(e).__name__}: {e}. The operational "
-                                f"log has the traceback.")
+                                "The request could not be completed. Inspect the operational log over SSH.")
             return error.http_status, error_body(error)
 
     def handle_connection(self, method, target, body, connection):
@@ -251,8 +250,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 self._respond(exc.http_status, error_body(exc))
                 return
             except Exception as exc:
-                log_error("apid", f"Cannot open event stream: {type(exc).__name__}: {exc}",
-                          self.server.app._invoker.paths)
+                self._stream_error(f"Cannot open event stream: {type(exc).__name__}: {exc}")
                 error = ActionError(ErrorCode.FAILED,
                                     "Cannot open event stream; inspect the operational log and reconnect.")
                 self._respond(error.http_status, error_body(error))
@@ -274,8 +272,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             except OSError:
                 raise
             except Exception as exc:
-                log_error("apid", f"Event stream failed: {type(exc).__name__}: {exc}",
-                          self.server.app._invoker.paths)
+                self._stream_error(f"Event stream failed: {type(exc).__name__}: {exc}")
                 self.wfile.write(sse.frame("api_error", {"code": "failed", "message":
                     "The event stream could not read box state. Inspect the operational log and reconnect."}))
                 self.wfile.flush()
@@ -290,6 +287,13 @@ class _RequestHandler(BaseHTTPRequestHandler):
     def _declares_body(self) -> bool:
         return (self.headers.get("Transfer-Encoding") is not None
                 or self.headers.get("Content-Length") not in (None, "0"))
+
+    def _stream_error(self, message):
+        if hasattr(self.server.app, "_invoker"):
+            log_error("apid", message, self.server.app._invoker.paths)
+        else:
+            import logging
+            logging.getLogger("boxmunge.apid").error(message)
 
     def do_POST(self) -> None:
         try:
@@ -324,10 +328,10 @@ class _RequestHandler(BaseHTTPRequestHandler):
                               "A POST needs a Content-Length header giving the body size "
                               "in decimal digits.")
         length = int(raw)
-        if length > MAX_BODY_BYTES:
+        if length > getattr(self.server.app, "max_body_bytes", MAX_BODY_BYTES):
             raise ActionError(ErrorCode.INVALID_PARAMS,
                               f"The request body is {length} bytes; the limit is "
-                              f"{MAX_BODY_BYTES}.")
+                              f"{getattr(self.server.app, 'max_body_bytes', MAX_BODY_BYTES)}.")
         body = self.rfile.read(length)
         if len(body) < length:
             raise _BadFraming(408, f"The request did not arrive whole within "

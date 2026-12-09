@@ -40,7 +40,7 @@ from boxmunge import (
 )
 from boxmunge import ui_config
 from boxmunge import plugin_host, app_keys
-from boxmunge.api import job_writer, ui_digest
+from boxmunge.api import job_writer, ui_digest, root_state
 from boxmunge.api.job_events import EventLog
 from boxmunge.api.job_retention import JOB_RETAIN_COUNT, prune
 from boxmunge.api.jobs import JobStore
@@ -267,21 +267,21 @@ READERS = [
     Reader("plugin Caddy network model", lambda p: p.caddy / "compose.yml",
            {"services": {"caddy": {"networks": ["boxmunge-proxy"]}}},
            lambda p: plugin_host._read_caddy(p.caddy / "compose.yml", owner=os.getuid())),
-    Reader("UI approval digest", lambda p: p.state / "ui-digest.json",
+    Reader("UI approval digest", lambda p: root_state.path(p, "ui-digest.json"),
            {"version": 1, "approvals": {}}, lambda p: ui_digest.read(p)),
     Reader("UI configuration", lambda p: p.config / "ui.json",
            {"version": 1, "auth_host": "auth.example.com"}, lambda p: ui_config.read(p, owner=os.getuid())),
     Reader("UI public key", lambda p: p.config / "ui-admission.pub", "p" * 32,
            lambda p: ui_keys.key_bytes(p.config / "ui-admission.pub", owner=os.getuid())),
-    Reader("browser sessions", lambda p: p.state / "ui-sessions.json",
+    Reader("browser sessions", lambda p: root_state.path(p, "ui-sessions.json"),
            {"version": 1, "sessions": {}, "codes": {}, "nonces": {}},
            lambda p: sessions.Sessions(p, bytes(32), credential_active=lambda _: True)._read()),
     Reader("plugin registrations", lambda p: p.config / "plugins.yml",
            {"version": 1, "plugins": {}}, lambda p: plugin_grants.PluginGrants(p, owner=os.getuid()).read()),
-    Reader("ceremony store", lambda p: p.state / "ui-ceremonies.json",
+    Reader("ceremony store", lambda p: root_state.path(p, "ui-ceremonies.json"),
            {"version": 1, "records": {}}, lambda p: ceremonies.Ceremonies(
                p, "auth.box.example.com", Registry(), authorize_resource=lambda *args: None)._read()),
-    Reader("passkey store", lambda p: p.state / "passkeys.json",
+    Reader("passkey store", lambda p: root_state.path(p, "passkeys.json"),
            {"version": 1, "credentials": []}, lambda p: passkeys.PasskeyStore(p)._read()),
     Reader("plan state file", lambda p: p.project_deploy_state(P), {},
            lambda p: plans.file_hash(p.project_deploy_state(P))),
@@ -502,6 +502,8 @@ def _outcome(fn: Callable[[], Any], fifo: Path | None = None, seconds: float = 5
 def _write(path: Path, record: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(record if isinstance(record, str) else json.dumps(record))
+    if path.parent.name == "ui-state":
+        path.chmod(0o600)
 
 
 @pytest.fixture(params=READERS, ids=[r.name for r in READERS])

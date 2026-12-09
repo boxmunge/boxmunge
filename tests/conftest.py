@@ -1,6 +1,7 @@
 """Shared test fixtures for boxmunge tests."""
 
 import logging
+import os
 
 import pytest
 from pathlib import Path
@@ -536,3 +537,10 @@ def fake_timers(monkeypatch) -> FakeTimers:
     fake = FakeTimers([])
     monkeypatch.setattr("boxmunge.commands.upgrade_cmd.SystemdTimers", fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def ui_state_test_owner(monkeypatch):
+    from boxmunge.api import root_state
+    monkeypatch.setattr(root_state, "OWNER", os.getuid())
+    monkeypatch.setattr(root_state, "GROUP", os.getgid())

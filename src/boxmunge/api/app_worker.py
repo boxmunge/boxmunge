@@ -22,7 +22,6 @@ from boxmunge.api.server import ApiApp, error_body, ok_body
 from boxmunge.api.ui_keys import worker_verifier
 from boxmunge.api.worker_identity import PROC, WorkerIdentity, is_alive
 from boxmunge.lock_file import LockFile
-from boxmunge.state import StateError
 
 SOCKET = Path("/run/boxmunge/app-worker/api.sock")
 
@@ -89,6 +88,8 @@ class AppWorkerService:
 
 
 class AppWorkerApiApp(ApiApp):
+    max_body_bytes = 96 * 1024
+
     def __init__(self, invoker, service):
         super().__init__(invoker, Principal.gate(), mode="app-worker")
         self.service = service
@@ -98,6 +99,10 @@ class AppWorkerApiApp(ApiApp):
 
     def handle_connection(self, method, target, body, connection):
         try:
+            if method == "POST" and target.startswith("/v1/local/") and hasattr(socket, "SO_PEERCRED"):
+                from boxmunge.api.root_requests import RootRequests
+                peer = struct.unpack("iII", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                return 200, ok_body(RootRequests(self.service).call(target.removeprefix("/v1/local/"), parse(body.decode()) if body else {}, peer))
             if method != "POST" or target != "/v1/worker/app" or not hasattr(socket, "SO_PEERCRED"):
                 raise ActionError(ErrorCode.FORBIDDEN, "Worker socket serves app signing on Linux only.")
             doc = parse(body.decode()) if body else {}
@@ -107,8 +112,10 @@ class AppWorkerApiApp(ApiApp):
             return 200, ok_body(self.service.run(doc["id"], peer))
         except ActionError as exc:
             return exc.http_status, error_body(exc)
-        except (ValueError, UnicodeError, StateError, OSError) as exc:
-            error = ActionError(ErrorCode.FAILED, f"App request was refused: {exc}. Inspect the job and app state over SSH before retrying.")
+        except Exception as exc:
+            from boxmunge.log import log_error
+            log_error("apid-worker", str(exc), self._invoker.paths)
+            error = ActionError(ErrorCode.FAILED, "App request was refused. Inspect the operational log and app state over SSH before retrying.")
             return error.http_status, error_body(error)
 
     def event_stream(self, target, last_ids):

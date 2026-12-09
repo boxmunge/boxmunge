@@ -154,8 +154,12 @@ class Invoker:
     def _existing_plugin_job(self, action, params, principal, approval):
         if not isinstance(approval, dict) or set(approval) != {"approval_id"}:
             return None
-        from boxmunge.api.jobs import JobStore
+        import re
+        from boxmunge.api.jobs import JobStore, JOB_ID_PATTERN
         from boxmunge.api.admission import canonical
+        identifier = approval["approval_id"]
+        if not isinstance(identifier, str) or not re.fullmatch(JOB_ID_PATTERN, identifier):
+            raise ActionError(ErrorCode.APPROVAL_INVALID, "Approval id must be a 26-character ULID. Request a fresh approval.")
         record = JobStore(self._paths, proc=self._proc, result_schemas=self._result_schema_of).get(approval["approval_id"])
         if record is None:
             return None

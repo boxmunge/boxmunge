@@ -125,11 +125,14 @@ class AppRelay:
 
     def _claim(self, job_id, target):
         # Persist before contacting the app. A timeout is never a reason to
-        # send the same job again. Retention removes this with its job.
+        # send the same job again. Claims outlive the signed admission window.
         from boxmunge.api.admission import admission_path
         admission_path(self.paths, job_id)  # strict ULID validation
-        directory = open_dir_path(self.paths.jobs_dir)
+        from boxmunge.api.root_state import directory as state_directory
+        directory = open_dir_path(state_directory(self.paths))
         try:
+            from boxmunge.api.root_state import prune_claims
+            prune_claims(directory)
             try:
                 fd = os.open(job_id + ".app-request.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                              0o600, dir_fd=directory)

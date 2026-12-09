@@ -54,6 +54,8 @@ export async function verifyRequest({method, path, body, headers, audience, keys
     deny("Request signature is invalid.");
   if (typeof claimNonce !== "function" || await claimNonce(v["key-id"], v.nonce, expires + 5) !== true)
     deny("Request was replayed or replay storage is full.");
+  if (method === "POST" && await claimNonce("approval:" + audience, v.approval, timestamp + 86400) !== true)
+    deny("This approval has already been recorded or replay storage is full.");
   return {project: v.project, principal: v.principal, approval: v.approval === "-" ? null : v.approval, expires};
 }
 
@@ -94,8 +96,37 @@ export async function listenAdmin(server, path = process.env.BOXMUNGE_ADMIN_SOCK
     unlinkSync(path);
   }
   await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(path, () => { chmodSync(path, 0o600); server.removeListener("error", reject); resolve(); });
+    const previous = process.umask(0o177);
+    const failed = (error) => { process.umask(previous); reject(error); };
+    server.once("error", failed);
+    try {
+      server.listen(path, () => {
+        process.umask(previous); chmodSync(path, 0o600);
+        server.removeListener("error", failed); resolve();
+      });
+    } catch (error) { process.umask(previous); server.removeListener("error", failed); reject(error); }
   });
   return server;
+}
+
+export async function sqliteReplay(path, {capacity = 8192, clock = () => Date.now() / 1000} = {}) {
+  if (!path || path === ":memory:" || !Number.isSafeInteger(capacity) || capacity < 1)
+    throw new Error("Replay storage needs a durable SQLite file and a positive capacity.");
+  const {DatabaseSync} = await import("node:sqlite");
+  const database = new DatabaseSync(path);
+  database.exec("PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL");
+  database.exec("CREATE TABLE IF NOT EXISTS nonces (key TEXT, nonce TEXT, expires INTEGER, PRIMARY KEY(key, nonce))");
+  const claim = (scope, value, expires) => {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      database.prepare("DELETE FROM nonces WHERE expires < ?").run(clock());
+      let accepted = false;
+      if (database.prepare("SELECT COUNT(*) AS total FROM nonces").get().total < capacity)
+        accepted = database.prepare("INSERT OR IGNORE INTO nonces VALUES (?, ?, ?)").run(scope, value, expires).changes === 1;
+      database.exec("COMMIT");
+      return accepted;
+    } catch (error) { database.exec("ROLLBACK"); throw error; }
+  };
+  claim.close = () => database.close();
+  return claim;
 }

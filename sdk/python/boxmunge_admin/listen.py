@@ -32,7 +32,11 @@ class _Server(WSGIServer):
     address_family = socket.AF_UNIX
 
     def server_bind(self):
-        socketserver.TCPServer.server_bind(self)
+        previous = os.umask(0o177)
+        try:
+            socketserver.TCPServer.server_bind(self)
+        finally:
+            os.umask(previous)
         os.chmod(self.server_address, 0o600)
         self.server_name, self.server_port = "localhost", 0
         self.setup_environ()
@@ -58,7 +62,11 @@ def listen_asgi(app, path=None):
         raise RuntimeError("Install Uvicorn in your ASGI app, then call listen_asgi(app) again.") from exc
     target = socket_path(path)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-        listener.bind(target)
+        previous = os.umask(0o177)
+        try:
+            listener.bind(target)
+        finally:
+            os.umask(previous)
         os.chmod(target, 0o600)
         listener.listen(64)
         uvicorn.run(app, fd=listener.fileno(), proxy_headers=False)
