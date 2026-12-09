@@ -74,11 +74,22 @@ def test_login_binding_survives_start_completion_and_exchange(system):
     assert service.call("session.exchange", {"host": "ui.example.com", "code": code, "nonce_hash": binding})["session"]
 
 
-def test_gate_login_address_is_required_and_retained(system):
+def test_gate_login_address_is_required_but_not_persisted(system):
     _, auth, _, _, _ = system
     service = UiService(auth)
     params = {"host": "ui.example.com", "nonce_hash": "0" * 64}
     with pytest.raises(ActionError, match="fields"):
         service.call("login.start", params)
     options = service.call("login.start", {**params, "address": "2001:db8::/64"})
-    assert auth.ceremonies.pending(options["id"], "login")["payload"]["address"] == "2001:db8::/64"
+    assert "address" not in auth.ceremonies.pending(options["id"], "login")["payload"]
+    assert not any(record["purpose"] == "login" for record in auth.ceremonies._read().values())
+
+
+def test_login_audit_does_not_record_the_stateless_token(system, paths):
+    _, auth, device, _, _ = system
+    service = UiService(auth)
+    options = service.call("login.start", {"host": "ui.example.com", "nonce_hash": "0" * 64, "address": "192.0.2.1"})
+    response = device.response(decode(options["publicKey"]["challenge"]), rp=RP, counter=2)
+    service.call("login.complete", {"id": options["id"], "host": "ui.example.com", "nonce_hash": "0" * 64,
+                                   "response": response, "address": "192.0.2.1"})
+    assert options["id"] not in paths.audit_log.read_text()

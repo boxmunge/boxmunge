@@ -59,5 +59,5 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
 
 def _proxy_headers(token, spaces):
     pad = " " * spaces
-    return [pad + "request_buffers 16KB", pad + "header_up Host {host}", pad + "header_up X-Real-IP {remote_host}",
+    return [pad + "request_buffers 16KB", pad + "header_up Host {host}", pad + "header_up X-Real-IP {client_ip}",
             pad + "header_up X-Gate-Proxy " + token]

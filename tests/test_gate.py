@@ -202,3 +202,28 @@ def test_top_level_navigation_with_expired_session_starts_a_fresh_login(gate):
     status, response, _ = gate.handle("GET", "/forward-auth", request, b"")
     assert status == 303 and "nonce_hash=" in response["Location"]
     assert response["Set-Cookie"].startswith(LOGIN_COOKIE + "=")
+
+
+@pytest.mark.parametrize("extra,status", [
+    ({"Accept": "text/html"}, 303),
+    ({"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}, 303),
+    ({"Accept": "application/json"}, 401),
+    ({"Accept": "*/*"}, 401),
+    ({"Accept": "text/html;q=0"}, 401),
+    ({"Accept": "text/html;q=invalid"}, 401),
+    ({"Accept": "text/html", "Sec-Fetch-Site": "same-origin"}, 401),
+    ({"Accept": "text/html", "Sec-Fetch-Mode": "cors"}, 401),
+    ({"Accept": "text/html", "Sec-Purpose": "prefetch"}, 401),
+    ({"Accept": "text/html", "Sec-Purpose": "prerender"}, 401),
+    ({"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Purpose": "prefetch"}, 401),
+    ({"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Purpose": ""}, 401),
+])
+@pytest.mark.parametrize("session", [None, "e" * 43])
+def test_legacy_html_navigation_and_speculative_requests(gate, extra, status, session):
+    request = {**headers("ui.example.com"), **extra}
+    if session is not None:
+        request["Cookie"] = "__Host-boxmunge-session=" + session
+    actual, response, _ = gate.handle("GET", "/forward-auth", request, b"")
+    assert actual == status
+    assert ("Set-Cookie" in response) == (status == 303)
+    assert ("Location" in response) == (status == 303)

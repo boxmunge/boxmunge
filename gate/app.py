@@ -20,6 +20,21 @@ from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, LOGIN_COOKIE, Limit
 ASSETS = Path(__file__).parent / "static"
 
 
+def accepts_html(value):
+    for entry in value.split(","):
+        media, *parameters = entry.split(";")
+        if media.strip().lower() != "text/html":
+            continue
+        try:
+            quality = next((float(part.partition("=")[2]) for part in parameters
+                            if part.partition("=")[0].strip().lower() == "q"), 1)
+        except ValueError:
+            continue
+        if 0 < quality <= 1:
+            return True
+    return False
+
+
 class UpstreamBusy(ValueError):
     """One class of gate traffic has filled its apid allowance."""
 
@@ -50,8 +65,12 @@ class Gate:
                      "Set-Cookie": cookie(LOGIN_COOKIE, nonce, same_site="Lax", max_age=300)}, b""
 
     def signed_out(self, host, headers):
-        if (headers.get("Sec-Fetch-Mode") == "navigate"
-                and headers.get("Sec-Fetch-Dest") == "document"):
+        if "Sec-Purpose" in headers:
+            return 401, {}, b"Signed out. Open the dashboard to sign in again."
+        mode, destination = headers.get("Sec-Fetch-Mode"), headers.get("Sec-Fetch-Dest")
+        legacy_html = (not any(key.lower().startswith("sec-fetch-") for key in headers)
+                       and accepts_html(headers.get("Accept", "")))
+        if mode == "navigate" and destination == "document" or legacy_html:
             return self.login_redirect(host)
         return 401, {}, b"Signed out. Open the dashboard to sign in again."
 

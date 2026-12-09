@@ -103,7 +103,9 @@ def test_only_live_passkey_verification_failures_count(system, monkeypatch):
     assert len(failures) == 1
     with pytest.raises(VerificationError):
         service.call("login.complete", params)
-    assert len(failures) == 1
+    # Failed assertions do not consume stateless challenges. A retry is a
+    # new verification attempt and still contributes to failure alerts.
+    assert len(failures) == 2
 
 
 def test_refusals_have_independent_budgets_and_periodic_totals():

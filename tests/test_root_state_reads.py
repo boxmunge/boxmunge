@@ -30,7 +30,7 @@ from unittest.mock import patch
 
 import pytest
 
-from boxmunge.api import admission, ceremonies, passkeys, plans, sessions, plugin_grants, ui_keys
+from boxmunge.api import admission, ceremonies, login_challenges, passkeys, plans, sessions, plugin_grants, ui_keys
 from boxmunge.api.registry import Registry
 
 from boxmunge import (
@@ -278,6 +278,12 @@ READERS = [
            lambda p: sessions.Sessions(p, bytes(32), credential_active=lambda _: True)._read()),
     Reader("plugin registrations", lambda p: p.config / "plugins.yml",
            {"version": 1, "plugins": {}}, lambda p: plugin_grants.PluginGrants(p, owner=os.getuid()).read()),
+    Reader("private login MAC key", lambda p: root_state.path(p, "ui-login-key.json"),
+           {"version": 1, "key": "a" * 64}, lambda p: login_challenges.Logins(
+               p, "auth.example.com", None, lambda: 0)),
+    Reader("used login challenges", lambda p: root_state.path(p, "ui-login-used.json"),
+           {"version": 1, "used": {}}, lambda p: login_challenges.Logins(
+               p, "auth.example.com", None, lambda: 0)._used()),
     Reader("ceremony store", lambda p: root_state.path(p, "ui-ceremonies.json"),
            {"version": 1, "records": {}}, lambda p: ceremonies.Ceremonies(
                p, "auth.box.example.com", Registry(), authorize_resource=lambda *args: None)._read()),

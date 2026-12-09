@@ -167,28 +167,82 @@ def test_audit_failure_does_not_redeem_a_challenge(setup, monkeypatch):
     service.complete(options["id"], "login", response)
 
 
-def test_a_few_addresses_cannot_fill_the_shared_login_pool(setup):
+def test_ten_thousand_login_starts_do_not_store_state_or_refuse_an_operator(setup):
     service, _, _ = setup
-    for number in range(8):
-        identifiers = [service.login("ui.example.com", nonce_hash="0" * 64,
-                       address=f"192.0.2.{number + 1}")["id"] for _ in range(12)]
-        for identifier in identifiers[:-2]:
-            with pytest.raises(VerificationError, match="unknown"):
-                service.pending(identifier, "login")
-        for identifier in identifiers[-2:]:
-            assert service.pending(identifier, "login")
-    operator = service.login("ui.example.com", nonce_hash="0" * 64, address="198.51.100.1")
-    assert service.pending(operator["id"], "login")
-    assert sum(r["purpose"] == "login" for r in service._read().values()) == 17
+    before = {path.name: path.read_bytes() for path in service.file.parent.iterdir() if path.is_file()}
+    for number in range(10000):
+        challenge = service.login("ui.example.com", nonce_hash="0" * 64,
+                                  address=f"2001:db8:{number:x}::/64")
+        assert challenge["publicKey"]["rpId"] == RP
+    operator = service.login("ui.example.com", nonce_hash="a" * 64, address="198.51.100.1")
+    assert service.pending(operator["id"], "login")["payload"]["nonce_hash"] == "a" * 64
+    after = {path.name: path.read_bytes() for path in service.file.parent.iterdir() if path.is_file()}
+    assert after == before
+    assert not any(record["purpose"] == "login" for record in service._read().values())
     service.enrollment(Principal.operator(), "spare")
     service.request_approval(PLUGIN, "project.pause", {"project": "myapp"})
 
 
-def test_simultaneous_login_starts_keep_the_per_address_bound(setup):
+def test_expired_stateless_login_is_refused(setup):
+    service, device, now = setup
+    challenge = service.login("ui.example.com", nonce_hash="0" * 64)
+    response = device.response(decode(challenge["publicKey"]["challenge"]), counter=2)
+    now[0] += 120
+    with pytest.raises(VerificationError, match="expired"):
+        service.complete(challenge["id"], "login", response)
+    assert not service.logins.used_file.exists()
+
+
+def test_invalid_assertions_do_not_fill_the_used_login_set(setup):
+    service, device, _ = setup
+    challenge = service.login("ui.example.com", nonce_hash="0" * 64)
+    response = device.response(decode(challenge["publicKey"]["challenge"]), counter=2,
+                               origin="https://other.example.com")
+    for _ in range(3):
+        with pytest.raises(VerificationError, match="origin"):
+            service.complete(challenge["id"], "login", response)
+    assert not service.pending(challenge["id"], "login")["used"]
+    assert not service.logins.used_file.exists()
+    response = device.response(decode(challenge["publicKey"]["challenge"]), counter=2)
+    service.complete(challenge["id"], "login", response)
+    assert len(service.logins._used()) == 1
+
+
+def test_used_logins_are_pruned_after_expiry(setup):
+    from boxmunge.api.admission import parse
+    service, device, now = setup
+    first = service.login("ui.example.com", nonce_hash="0" * 64)
+    service.complete(first["id"], "login", device.response(decode(first["publicKey"]["challenge"]), counter=2))
+    now[0] += 120
+    second = service.login("ui.example.com", nonce_hash="0" * 64)
+    service.complete(second["id"], "login", device.response(decode(second["publicKey"]["challenge"]), counter=3))
+    saved = parse(service.logins.used_file.read_text())
+    assert len(saved["used"]) == 1 and list(saved["used"].values()) == [now[0] + 120]
+
+
+def test_stateless_login_mac_and_rp_are_checked_before_assertions(setup, monkeypatch):
+    from boxmunge.api.login_challenges import Logins
     service, _, _ = setup
-    def start(_):
-        return service.login("ui.example.com", nonce_hash="0" * 64, address="2001:db8::/64")
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        issued = list(pool.map(start, range(12)))
-    records = service._read()
-    assert len([entry for entry in issued if entry["id"] in records]) == 2
+    challenge = service.login("ui.example.com", nonce_hash="0" * 64)
+    token = challenge["id"]
+    def forbidden(*args):
+        pytest.fail("untrusted login reached assertion verification")
+    monkeypatch.setattr(service.keys, "verify", forbidden)
+    body, mac = token.split(".")
+    changed = body + "." + ("A" if mac[0] != "A" else "B") + mac[1:]
+    for bad in (changed, "x" * 2049, "bad", token + ".suffix"):
+        with pytest.raises(VerificationError):
+            service.complete(bad, "login", {})
+    other_rp = Logins(service.paths, "other.example.com", service.keys, service.clock)
+    with pytest.raises(VerificationError):
+        other_rp.complete(token, {})
+
+
+def test_stateless_login_survives_service_restart(setup):
+    service, device, now = setup
+    challenge = service.login("ui.example.com", nonce_hash="0" * 64)
+    restarted = Ceremonies(service.paths, RP, service.registry,
+                           authorize_resource=service.authorize_resource, clock=lambda: now[0])
+    restarted.complete(challenge["id"], "login", device.response(decode(challenge["publicKey"]["challenge"]), counter=2))
+    with pytest.raises(VerificationError, match="already used"):
+        service.complete(challenge["id"], "login", {})

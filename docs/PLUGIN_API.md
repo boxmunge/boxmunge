@@ -355,7 +355,8 @@ High-risk calls need the operator's fresh approval:
 4. Once approved, `POST /v1/actions/project.pause` with `{"params": {...}, "approval": {"approval_id": "..."}}`.
    You get a job back. Retrying the same call with the same approval returns the same job.
 
-A plugin may have four pending approvals. Login and enrollment have reserved capacity.
+A plugin may have four pending approvals. Enrollment has reserved capacity; login starts are
+stateless and consume no slots in the approval or enrollment stores.
 
 An approval is good for one call, for two minutes, and only for exactly the parameters and plan the
 operator saw. If the project changes before the job runs, the job fails with `stale_approval`. A
@@ -584,8 +585,8 @@ access or host capabilities. The host service maps its kernel peer identity to t
 plugin registration and checks every request again. The transport cannot select another
 principal or supply an execution plan.
 
-Passkeys, browser sessions, challenges, admission claim receipts, the nightly approval digest and app delivery records
-are private to the root services under `config/ui-state/` (mode 0700; records mode 0600).
+Passkeys, browser sessions, the login MAC key and replay receipts, enrollment/approval records,
+admission claim receipts, the nightly approval digest and app delivery records are private to the root services under `config/ui-state/` (mode 0700; records mode 0600).
 Job workers ask the local host service to verify their admissions. SSH enrollment and key
 removal use that service too. Admissions expire after at most two minutes; a queued job whose
 admission expired before claim needs a new request. A claimed job may finish its bounded lock
@@ -597,7 +598,13 @@ to import them. As supervisor, move those copies aside, then run `ui enroll` and
 The error names the files to move. Do this before enabling the UI services after an upgrade.
 
 Browser login begins on the plugin host. Its HttpOnly `__Host-boxmunge-login-nonce` cookie
-is hashed into the login ceremony and exchange code, and the exchange requires that binding.
+is bound into the root-MACed, two-minute stateless login challenge and exchange code; the
+exchange requires that binding. Login starts reserve no pending ceremony slots. Replay state
+is separate from approvals and grows only after a valid passkey assertion, with expired
+entries pruned. The gate still rate-limits login attempts per resolved client address (IPv6
+/64), including behind a configured trusted CDN. Signed-out top-level navigation redirects
+to login; older browsers without Fetch Metadata headers qualify when accepting text/html.
+Prefetch/prerender requests carrying Sec-Purpose receive 401 without replacing the nonce.
 The gate clears this nonce when it sets the session cookie. Plugin responses cannot set cookies
 or register service workers. SSH operators can inspect and revoke browser sessions with
 `ui sessions list` and `ui sessions revoke <id>`; listed IDs are hashes, never session cookies.

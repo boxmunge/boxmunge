@@ -42,7 +42,10 @@ class UiService:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid gate request values. Reload this page and start again.")
         if "host" in params:
             self.host_plugin(params["host"])
-        metadata = {"operation": name, "id": params.get("id"), "host": params.get("host")}
+        identifier = params.get("id")
+        if name == "login.complete":
+            identifier = hashlib.sha256(identifier.encode()).hexdigest()
+        metadata = {"operation": name, "id": identifier, "host": params.get("host")}
         # Do not log cookies, codes, enrollment tokens, assertions or proofs.
         action = "ui." + name.replace(".", "_")
         quiet = name in ("session.check", "session.exchange")

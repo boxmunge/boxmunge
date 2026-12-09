@@ -47,6 +47,8 @@ class Ceremonies:
         self.authorize_resource, self.clock = authorize_resource, clock
         self.file, self.lock = root_state.path(paths, "ui-ceremonies.json"), root_state.path(paths, "ui-ceremonies.lock")
         self.keys = PasskeyStore(paths)
+        from boxmunge.api.login_challenges import Logins
+        self.logins = Logins(paths, rp_id, self.keys, clock)
         self._states_version, self._states_cache = object(), ()
 
     def _read(self) -> dict[str, dict[str, Any]]:
@@ -86,15 +88,7 @@ class Ceremonies:
         with exclusive_lock(self.lock):
             now = int(self.clock())
             records = {key: record for key, record in self._read().items() if record["expires"] > now}
-            if purpose == "login":
-                # A trusted gate supplies the IPv4 address or IPv6 /64. Replace
-                # this address's oldest login before checking global capacity,
-                # so two abandoned tabs cannot prevent the next login attempt.
-                own = [key for key, record in records.items() if record["purpose"] == "login"
-                       and record["payload"].get("address", "unknown") == payload["address"]]
-                for key in own[:-1]:
-                    del records[key]
-            quotas = {"approve": 128, "login": 96, "enroll": 32}
+            quotas = {"approve": 128, "enroll": 32}
             if sum(r["purpose"] == purpose for r in records.values()) >= quotas[purpose]:
                 raise VerificationError("This ceremony capacity is busy; wait two minutes and retry.")
             if purpose == "approve" and sum(r["purpose"] == "approve" and
@@ -137,16 +131,7 @@ class Ceremonies:
             "attestation": "none", "timeout": 120000}
 
     def login(self, host: str | None = None, *, nonce_hash: str, address: str = "unknown") -> dict[str, Any]:
-        from boxmunge.api.sessions import nonce_binding
-        nonce_binding(nonce_hash)
-        with exclusive_lock(self.keys.lock):
-            ids = [entry["credential_id"] for entry in self.keys._read()]
-        if not ids:
-            raise VerificationError("No passkey enrolled; the operator runs ui enroll over SSH.")
-        record = self._issue("login", {"host": host, "nonce_hash": nonce_hash, "address": address}, 120)
-        return {"id": record["id"], "publicKey": {"challenge": record["challenge"],
-            "rpId": self.rp_id, "allowCredentials": [{"type": "public-key", "id": key} for key in ids],
-            "userVerification": "required", "timeout": 120000}}
+        return self.logins.start(host, nonce_hash)
 
     def request_approval(self, principal: Principal, name: str, params: dict[str, Any], *, authorize=None) -> dict[str, Any]:
         action = self.registry.get(name)
@@ -193,6 +178,8 @@ class Ceremonies:
                 "approve_url": f"https://{self.rp_id}/approve/{record['id']}"}
 
     def pending(self, identifier: str, purpose: str) -> dict[str, Any]:
+        if purpose == "login":
+            return self.logins.pending(identifier)
         with exclusive_lock(self.lock):
             record = self._require(self._read(), identifier, purpose)
             return {key: value for key, value in record.items() if key not in ("binding",)}
@@ -204,6 +191,8 @@ class Ceremonies:
         return record
 
     def complete(self, identifier: str, purpose: str, response: dict[str, Any], *, token: str = "") -> dict:
+        if purpose == "login":
+            return self.logins.complete(identifier, response)
         with exclusive_lock(self.lock):
             records = self._read()
             record = self._require(records, identifier, purpose)
