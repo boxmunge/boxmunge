@@ -36,10 +36,12 @@ VALID_CAP_NAMES: frozenset[str] = frozenset({
 # (MAC_ADMIN, MAC_OVERRIDE), and bypassing resource limits (SYS_RESOURCE).
 # `ALL` grants every one of them.
 #
-# Capabilities that are dropped by default but have real uses (NET_RAW for
-# ping, NET_ADMIN for VPN software, SYS_PTRACE for in-container debuggers)
-# are NOT here: adding those back is the supported way to relax one
-# protection. A service that genuinely needs a denied capability must use
+# Capabilities with legitimate uses (NET_ADMIN for internal VPN software,
+# SYS_PTRACE for in-container debuggers) are NOT here. Routed services and
+# their network-namespace sharers cannot add NET_RAW or NET_ADMIN, and
+# always drop NET_RAW, including under profile off. Unprivileged ping needs
+# neither capability. Internal services may opt in to these capabilities.
+# A service that genuinely needs a denied capability must use
 # `security.profile: off` with a reason, which is loud on every deploy.
 DENIED_CAPS: frozenset[str] = frozenset({
     "ALL",

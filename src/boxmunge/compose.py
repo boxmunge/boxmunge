@@ -20,13 +20,15 @@ from boxmunge.image_pins import ImagePin, read_pins
 from boxmunge.log import log_operation
 from boxmunge.overlay_stamp import stamp_line
 from boxmunge.paths import BoxPaths
-from boxmunge.proxy_names import PROXY_GW_PRIORITY, PROXY_NETWORK
+from boxmunge.proxy_names import (
+    PROXY_GW_PRIORITY, PROXY_NETWORK, proxy_namespace_services, routed_services,
+)
 from boxmunge.published_ports import overlay_ports
 from boxmunge.redeploy_hint import redeploy_or_bare
 from boxmunge.compose_hardening import apply_run_user, hardening_fragment
 from boxmunge.run_as import RunAsError, read_users
 from boxmunge.security_warn import (
-    warn_off_services, warn_published_ports, warn_writable_state,
+    warn_off_services, warn_published_ports, warn_routed_net_raw, warn_writable_state,
 )
 from boxmunge.state import StateError
 from boxmunge.supply_chain.ledger import overlay_bases, overlay_images, read_ledger
@@ -213,6 +215,13 @@ def _build_service_override(
     for svc_name, user_svc in user_services.items():
         if isinstance(user_svc, dict) and user_svc.get("build") is not None:
             services.setdefault(svc_name, {})["image"] = built_image_name(prefix, svc_name)
+
+    # This shared-network floor applies even when the hardening profile is off.
+    for svc_name in sorted(proxy_namespace_services(user_services, routed_services(manifest))):
+        fragment = services.setdefault(svc_name, {})
+        dropped = fragment.setdefault("cap_drop", [])
+        if "NET_RAW" not in dropped:
+            dropped.append("NET_RAW")
 
     return services
 
@@ -472,6 +481,7 @@ def prepare_compose_override(
     # Deploy-time warning for any service resolving to profile: off.
     # Repeated by design — see spec §"Deploy-time warning".
     warn_off_services(paths, manifest, component=component)
+    warn_routed_net_raw(paths, manifest, user_compose, component=component)
     # v0.9: deploy-time visibility for writable surface choices —
     # [WARNING] for read_only:false in user compose, [INFO] for
     # writable.external in manifest. Both repeated every deploy.

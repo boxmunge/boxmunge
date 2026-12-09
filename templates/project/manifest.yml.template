@@ -62,7 +62,6 @@ deploy:
 # To keep `default` and tweak individual fields (much more common):
 #   security:
 #     pids_limit: 2048           # raise process count ceiling
-#     cap_add: [NET_RAW]         # re-add a capability we drop by default
 #
 # Run `agent-help security` on the server for full details.
 #

@@ -33,7 +33,7 @@ from boxmunge.log import log_error
 from boxmunge.release_target import DeployRefused, resolved_services, staging_release_target
 from boxmunge.run_as import RunAsError, ServiceUser, default_user_hint
 from boxmunge.userns.offset import RemapError, remap_offset
-from boxmunge.security_warn import warn_off_services, warn_writable_state
+from boxmunge.security_warn import warn_off_services, warn_routed_net_raw, warn_writable_state
 from boxmunge.staged_release import (
     SlotDigests, SlotError, release_dir, slot_dir, staging_target, write_slot_digests,
 )
@@ -128,6 +128,7 @@ def _prepare_storage(paths: BoxPaths, project: str, manifest: dict[str, Any], *,
     clearance, users, user_compose = _decide_users(paths, project, manifest, pull=pull)
     # Deploy-time warnings, repeated by design (spec "Deploy-time warning").
     warn_off_services(paths, manifest, component="stage")
+    warn_routed_net_raw(paths, manifest, user_compose, component="stage")
     warn_writable_state(paths, manifest, user_compose, component="stage")
     plan = check_staging_storage(paths, project, manifest)
     if plan is not None:

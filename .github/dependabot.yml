@@ -75,6 +75,7 @@ updates:
       - "/sample-project/frontend"
       - "/sample-project/backend"
       - "/tests/integration/fixture_project"
+      - "/buildkit"
     schedule:
       interval: weekly
     cooldown:
@@ -82,6 +83,10 @@ updates:
     groups:
       images-minor-and-patch:
         update-types: [minor, patch]
+        # The build worker's BuildKit gets its own pull request: it is scanned
+        # and run through the build-worker tests before it merges, which must
+        # not hold up the other images.
+        exclude-patterns: ["moby/buildkit"]
     ignore:
       # Images run the Python the boxes run, Debian 13's 3.13; a newer
       # Python moves with the server's requires-python, by hand.

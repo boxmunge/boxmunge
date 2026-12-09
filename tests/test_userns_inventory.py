@@ -26,7 +26,7 @@ def test_classify(paths, mount, name, kind) -> None:
     assert classify(mount, name, paths) == kind
 
 
-def _docker(paths, tmp_path):
+def _docker(paths, tmp_path, *, worker=False):
     full, empty, loose = (tmp_path / v for v in ("full", "empty", "loose"))
     for d in (full, empty, loose):
         d.mkdir()
@@ -49,13 +49,30 @@ def _docker(paths, tmp_path):
          "Mountpoint": str(empty), "Options": None},
         {"Name": "old_data", "Driver": "local", "Labels": None, "Mountpoint": str(loose), "Options": {}},
     ]
+    if worker:
+        containers.append({
+            "Id": "w1", "Name": "/boxmunge-build-shop", "Image": "sha256:buildkit",
+            "State": {"Running": False}, "HostConfig": {},
+            "Config": {"Image": "moby/buildkit@sha256:" + "b" * 64,
+                       "Labels": {"boxmunge.build-spec": "0123456789abcdef"}},
+            "Mounts": [{"Type": "volume", "Name": "boxmunge-build-shop",
+                        "Destination": "/home/user/.local/share/buildkit", "RW": True}]})
+        volumes.append({"Name": "boxmunge-build-shop", "Driver": "local", "Labels": None,
+                        "Mountpoint": str(loose), "Options": None})
+        # A project service that sets the worker label is still the project's.
+        containers.append({
+            "Id": "i1", "Name": "/shop-web-1", "Image": "sha256:img", "State": {"Running": False},
+            "HostConfig": {}, "Mounts": [],
+            "Config": {"Image": "postgres:16@sha256:" + "f" * 64,
+                       "Labels": {"boxmunge.build-spec": "x", "com.docker.compose.project": "shop",
+                                  "com.docker.compose.service": "web"}}})
 
     def run(cmd, capture=False, timeout=None):
         class R:
             stdout = ""
         r = R()
         if cmd[:3] == ["docker", "ps", "-aq"]:
-            r.stdout = "c1\n"
+            r.stdout = "c1\nw1\ni1\n" if worker else "c1\n"
         elif cmd[:3] == ["docker", "volume", "ls"]:
             r.stdout = "\n".join(v["Name"] for v in volumes)
         elif cmd[:3] == ["docker", "image", "ls"]:
@@ -78,7 +95,7 @@ def _docker(paths, tmp_path):
         elif cmd[:3] == ["docker", "container", "inspect"]:
             r.stdout = json.dumps(containers)
         elif cmd[:3] == ["docker", "volume", "inspect"]:
-            r.stdout = json.dumps(volumes)
+            r.stdout = json.dumps([v for v in volumes if v["Name"] in cmd[3:]])
         elif cmd[:3] == ["docker", "image", "inspect"]:
             assert cmd[3:] == ["sha256:img", "sha256:loose"]
             r.stdout = json.dumps([{"Id": "sha256:img", "Size": 10,
@@ -193,3 +210,14 @@ def test_a_tree_inside_another_is_shifted_with_it_not_again() -> None:
         inv_mod.ContainerEntry("c", "c", "p", "db", "i", True, False, "", "", "", "", [
             inv_mod.MountEntry("bind", "/p/storage/pg", "/d", True, "", "data")])])
     assert inv.data_binds() == ["/p/storage"]
+
+
+def test_build_workers_and_their_caches_are_not_carried(paths, tmp_path, monkeypatch) -> None:
+    """A project's build worker is a cache the migration removes, not a container to carry."""
+    monkeypatch.setattr(inv_mod, "_run", _docker(paths, tmp_path, worker=True))
+    _info(monkeypatch)
+    monkeypatch.setattr(inv_mod, "load_registered_projects", lambda p: {"shop"})
+    inv = take_inventory(paths)
+    assert [c.name for c in inv.containers] == ["shop-db-1", "shop-web-1"]
+    assert "boxmunge-build-shop" not in {v.name for v in inv.volumes}
+    assert [c.name for c in inv_mod.take_containers(paths)] == ["shop-db-1", "shop-web-1"]

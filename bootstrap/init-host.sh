@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # boxmunge init-host.sh
-# Run as root on a fresh Debian or Ubuntu VPS to bootstrap a boxmunge-managed host.
+# Run as root on a fresh Debian 13 VPS to bootstrap a boxmunge-managed host.
 #
 # Usage:
 #   sudo bash init-host.sh \
@@ -60,14 +60,16 @@ done
 # Distro detection
 # ---------------------------------------------------------------------------
 if [[ ! -f /etc/os-release ]]; then
-    echo "ERROR: /etc/os-release not found. Only Debian and Ubuntu are supported." >&2
+    echo "ERROR: /etc/os-release not found. Only Debian is supported." >&2
     exit 1
 fi
 # shellcheck source=/dev/null
 . /etc/os-release
 
-if [[ "${ID}" != "debian" && "${ID}" != "ubuntu" ]]; then
-    echo "ERROR: Unsupported distro '${ID}'. Only Debian and Ubuntu are supported." >&2
+# Debian only: project builds run on a rootless BuildKit worker, which needs the
+# unprivileged user namespaces Debian 13 allows and Ubuntu 23.10+ refuses.
+if [[ "${ID}" != "debian" ]]; then
+    echo "ERROR: Unsupported distro '${ID}'. Only Debian is supported; Debian 13 is the tested release." >&2
     exit 1
 fi
 echo "Detected distro: ${PRETTY_NAME}"

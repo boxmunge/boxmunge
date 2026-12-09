@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: Apache-2.0
+import hashlib
+import io
+import json
+import subprocess
+import tarfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from boxmunge import build_local_images as local, docker_run, project_builder as builders
+from boxmunge.docker_run import DockerError
+
+
+def done(out='', rc=0, err=''):
+    return subprocess.CompletedProcess([], rc, out, err)
+
+
+def test_builder_environment_is_explicit_and_does_not_inherit(monkeypatch):
+    monkeypatch.setenv('BUILDX_BUILDER', 'unrelated')
+    assert 'BUILDX_BUILDER' not in docker_run.docker_env()
+    assert docker_run.docker_env(builder='boxmunge-shop') == {
+        **docker_run.DOCKER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
+
+
+def _archive(monkeypatch, *, config_link=False, wrong_config=False):
+    config = b'{"rootfs":{"type":"layers","diff_ids":[]}}'
+    digest = hashlib.sha256(config).hexdigest()
+    monkeypatch.setattr(local, 'local_image', lambda _: SimpleNamespace(image_id='sha256:' + digest))
+    def run(cmd, **kwargs):
+        archive = Path(cmd[cmd.index('--output') + 1])
+        with tarfile.open(archive, 'w') as tar:
+            for name, data in [('manifest.json', json.dumps([{'Config': 'config.json', 'Layers': ['layer.tar']}]).encode()),
+                               ('config.json', b'wrong' if wrong_config else config), ('layer.tar', b'layer')]:
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                if config_link and name == 'config.json':
+                    member.type, member.linkname = tarfile.SYMTYPE, '/etc/passwd'
+                tar.addfile(member, io.BytesIO(data))
+        return done()
+    monkeypatch.setattr(local, 'run', run)
+
+
+def test_local_image_export_is_content_addressed_and_private(monkeypatch, tmp_path):
+    _archive(monkeypatch)
+    root = tmp_path / 'image'
+    context = local.export('local/base', root)
+    assert context.startswith(f'oci-layout://{root}@sha256:')
+    assert root.stat().st_mode & 0o077 == 0
+    assert not (root / 'export.tar').exists()
+    index = json.loads((root / 'index.json').read_bytes())
+    digest = index['manifests'][0]['digest'].split(':')[1]
+    body = (root / 'blobs/sha256' / digest).read_bytes()
+    assert hashlib.sha256(body).hexdigest() == digest
+
+
+@pytest.mark.parametrize('option', ['config_link', 'wrong_config'])
+def test_local_image_export_refuses_invalid_members(monkeypatch, tmp_path, option):
+    _archive(monkeypatch, **{option: True})
+    with pytest.raises(DockerError):
+        local.export('local/base', tmp_path / 'image')
+
+
+def test_builder_variable_cannot_change_the_compose_model(monkeypatch, tmp_path):
+    monkeypatch.setattr(local, 'run', lambda *a, **kw: done(json.dumps({'name': 'changed' if kw.get('builder') else 'shop'})))
+    target = SimpleNamespace(command=lambda: ['docker', 'compose'], compose=SimpleNamespace(cwd=tmp_path))
+    with pytest.raises(DockerError, match='model changes'):
+        with local.compose_contexts(target, pull=False, builder='boxmunge-shop'):
+            pytest.fail('changed model reached the build')
+
+
+@pytest.mark.parametrize('capture', [True, False])
+def test_build_subprocess_receives_the_selected_builder(monkeypatch, capture):
+    from unittest.mock import MagicMock
+    calls = []
+    if capture:
+        def spawn(cmd, **kwargs):
+            calls.append(kwargs)
+            return done()
+        monkeypatch.setattr(docker_run.subprocess, 'run', spawn)
+    else:
+        def spawn(cmd, **kwargs):
+            calls.append(kwargs)
+            return MagicMock(returncode=0, stderr=iter(()))
+        monkeypatch.setattr(docker_run.subprocess, 'Popen', spawn)
+    docker_run.run(['docker', 'buildx', 'build'], capture=capture, builder='boxmunge-shop')
+    assert calls[0]['env'] == {**docker_run.DOCKER_ENV, 'BUILDX_BUILDER': 'boxmunge-shop'}
+
+
+def test_project_deletion_removes_its_builder(monkeypatch, paths):
+    from boxmunge.commands import project_delete_cmd as deletion
+    removed = []
+    monkeypatch.setattr(deletion, '_staging_down', lambda *a: None)
+    monkeypatch.setattr(deletion, 'remove_built_images', lambda *a: None)
+    monkeypatch.setattr(builders, 'remove', removed.append)
+    assert deletion._teardown('shop', paths) == []
+    assert removed == ['shop']
+
+
+def _blob(data: bytes) -> tuple[str, bytes]:
+    return 'sha256:' + hashlib.sha256(data).hexdigest(), data
+
+
+def _store_archive(monkeypatch, *, tamper=None, other_config=False):
+    """A containerd-store export: the image ID names an index, not the config."""
+    config = _blob(b'{"rootfs":{"type":"layers","diff_ids":[]}}')
+    layer = _blob(b'layer-bytes')
+    attest_config = _blob(b'{"attestation":true}')
+    manifest = _blob(json.dumps({'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+        'config': {'digest': config[0]}, 'layers': [{'mediaType': 'application/vnd.oci.image.layer.v1.tar+gzip',
+                                                   'digest': layer[0], 'size': len(layer[1])}]}).encode())
+    attest = _blob(json.dumps({'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+                               'config': {'digest': attest_config[0]}, 'layers': []}).encode())
+    absent = 'sha256:' + 'e' * 64  # another platform, not exported
+    index = _blob(json.dumps({'mediaType': 'application/vnd.oci.image.index.v1+json', 'manifests': [
+        {'mediaType': 'application/vnd.oci.image.manifest.v1+json', 'digest': d,
+         **({'annotations': {'vnd.docker.reference.type': 'attestation-manifest'}} if d == attest[0] else {})}
+        for d in (manifest[0], attest[0], absent)]}).encode())
+    monkeypatch.setattr(local, 'local_image', lambda _: SimpleNamespace(image_id=index[0]))
+    exported_config = attest_config if other_config else config
+    members = {f'blobs/sha256/{d.split(":")[1]}': data for d, data in (config, layer, attest_config, manifest, attest, index)}
+    if tamper:
+        members[f'blobs/sha256/{tamper(locals()).split(":")[1]}'] = b'tampered'
+    members['manifest.json'] = json.dumps([{'Config': f'blobs/sha256/{exported_config[0].split(":")[1]}',
+                                            'Layers': [f'blobs/sha256/{layer[0].split(":")[1]}']}]).encode()
+    def run(cmd, **kwargs):
+        with tarfile.open(Path(cmd[cmd.index('--output') + 1]), 'w') as tar:
+            for name, data in members.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                tar.addfile(member, io.BytesIO(data))
+        return done()
+    monkeypatch.setattr(local, 'run', run)
+    return manifest[0]
+
+
+def test_containerd_store_export_follows_the_image_id_to_its_manifest(monkeypatch, tmp_path):
+    manifest = _store_archive(monkeypatch)
+    root = tmp_path / 'image'
+    assert local.export('local/base', root) == f'oci-layout://{root}@{manifest}'
+    (entry,) = json.loads((root / 'index.json').read_bytes())['manifests']
+    assert entry['digest'] == manifest
+    for path in (root / 'blobs/sha256').iterdir():
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == path.name
+
+
+@pytest.mark.parametrize('case', ['manifest', 'layer', 'index', 'other_config'])
+def test_containerd_store_export_refuses_anything_off_the_image_chain(monkeypatch, tmp_path, case):
+    if case == 'other_config':
+        _store_archive(monkeypatch, other_config=True)
+    else:
+        _store_archive(monkeypatch, tamper=lambda v: v[case][0])
+    with pytest.raises(DockerError):
+        local.export('local/base', tmp_path / 'image')
+

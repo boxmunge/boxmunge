@@ -147,9 +147,12 @@ def test_a_moved_base_is_built_on_and_an_unchanged_one_stays_cached(registry, tm
     try:
         build_and_pull(stage, stage_svcs, pull=True)
         assert _read(web, "/seen") == "v1"
-        # Another compose project over the same base and context: cached.
+        # Each project has its own worker, even over the same base and context.
         build_and_pull(prod, prod_svcs, pull=True)
-        assert _read(prod_svcs["web"]["image"], "/built") == _read(web, "/built")
+        assert _read(prod_svcs["web"]["image"], "/built") != _read(web, "/built")
+        first = _read(web, "/built")
+        build_and_pull(stage, stage_svcs, pull=True)
+        assert _read(web, "/built") == first
 
         _base(tmp_path, ref, "v2")
         _docker("push", "-q", ref)
@@ -215,3 +218,17 @@ def test_a_local_only_base_builds_with_pull_false_while_others_pull(registry, tm
     finally:
         _cleanup(services)
         subprocess.run(["docker", "image", "rm", "-f", pulled, local], capture_output=True)
+
+
+@pytest.fixture(autouse=True)
+def _remove_project_builders(monkeypatch):
+    from boxmunge import project_builder
+    original, projects = project_builder.ensure, set()
+    def ensure(project):
+        assert project.startswith("bmpull")
+        projects.add(project)
+        return original(project)
+    monkeypatch.setattr(project_builder, "ensure", ensure)
+    yield
+    for project in projects:
+        project_builder.remove(project)
