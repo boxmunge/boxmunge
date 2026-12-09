@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.paths import is_platform_name
-from boxmunge.platform_names import rename_recommendation
+from boxmunge.platform_names import compose_project_collision, rename_recommendation
 from boxmunge.project_registry import (
     forget_advice, missing_among, read_registry, unfinished_removals,
 )
@@ -16,13 +16,20 @@ if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
 
+
+def _recommendation(paths, name):
+    collision = compose_project_collision(paths, name)
+    if collision:
+        return f"{collision.message}. {collision.remedy}"
+    return f"Existing project {name} keeps working in the platform namespace. " + rename_recommendation(name)
+
 def check_registry_drift(paths: BoxPaths) -> HealthCheck:
     """Warn for each registered name left behind by an unfinished removal
     (no project directory, but deploy, scan or health state). A name never
     deployed is just awaiting its first deploy: ok."""
     names = read_registry(paths).names
     recommendations = "; ".join(
-        f"Existing project {name} keeps working in the platform namespace. " + rename_recommendation(name)
+        _recommendation(paths, name)
         for name in sorted(names) if is_platform_name(name))
     def detail_with_recommendations(detail):
         return detail + ("; " + recommendations if recommendations else "")

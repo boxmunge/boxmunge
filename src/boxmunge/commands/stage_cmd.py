@@ -71,6 +71,12 @@ def _sha256(path: Path) -> str:
 
 def _eligible(project: str, paths: BoxPaths) -> bool:
     """Step 1, under the lock: not blocked, registered, no open install."""
+    from boxmunge.project_registry import require_ordinary_project
+    try:
+        require_ordinary_project(project, paths)
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return False
     if refuse_if_blocked(project, paths, ships_fix=True, staging=True):
         return False
     if not is_registered(project, paths):

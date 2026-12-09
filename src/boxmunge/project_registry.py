@@ -328,6 +328,10 @@ def is_registered(name: str, paths: BoxPaths) -> bool:
 
 
 def require_ordinary_project(name: str, paths: BoxPaths) -> None:
+    from boxmunge.platform_names import compose_project_collision
+    collision = compose_project_collision(paths, name)
+    if collision:
+        raise ValueError(f"{collision.message}. {collision.remedy}")
     from boxmunge.plugin_store import installed
     if os.path.lexists(paths.config / "plugin-runtime" / name) or name in installed(paths):
         raise ValueError(f"{name} is reserved for a plugin. Use plugin install/remove for its lifecycle, or choose a different project name.")

@@ -55,16 +55,20 @@ class PluginManager:
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
                 if any(record["host"] == ui_host for other, record in entries.items() if other != name):
                     raise ValueError("UI host already belongs to another plugin. Choose a different --host.")
+                from boxmunge.platform_names import locked_platform_projects, require_plugin_names
+                require_plugin_names(self.paths, name, installed_plugins=entries)
                 self.backend.preflight(ui_host)
                 uid = previous["uid"] if previous else allocate_uid(entries)
                 with project_lock(name, self.paths):
                     entry = {"revision": generate_ulid(), "grant": tier, "projects": scope,
                         "host": ui_host, "uid": uid, "phase": "installing",
                         "release": {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]}}
-                    self.backend.check_provision(name, entry, artifact["manifest"])
-                    entries[name] = entry
-                    self.store.write(entries)  # not admitted while host state is incomplete
-                    published = True
+                    with locked_platform_projects(self.paths):
+                        require_plugin_names(self.paths, name, installed_plugins=entries)
+                        self.backend.check_provision(name, entry, artifact["manifest"])
+                        entries[name] = entry
+                        self.store.write(entries)  # pending names are visible to deploy admission
+                        published = True
                     self.backend.provision(name, entry, artifact["manifest"])
                     self.backend.activate(name, entry, entries)
                     entry["phase"] = "active"

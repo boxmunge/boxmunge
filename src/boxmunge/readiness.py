@@ -43,7 +43,8 @@ from boxmunge.log import no_log_file
 from boxmunge.manifest import ManifestError, load_manifest_as_written
 from boxmunge.paths import BoxPaths, InvalidProjectName, is_platform_name, validate_project_name
 from boxmunge.platform_names import (
-    alias_collisions, platform_names, registered_platform_projects, rename_recommendation,
+    compose_project_collision, project_alias_collisions, registered_compose_projects,
+    registered_platform_projects, rename_recommendation,
 )
 from boxmunge.readiness_contract import Finding, ProjectReadiness, Readiness
 from boxmunge.project_registry import read_only_registry
@@ -68,6 +69,7 @@ UNREADABLE = "project.unreadable"
 IMAGE_MISSING = "project.image_missing"
 PLATFORM_ALIAS = "project.platform_alias"
 PLATFORM_NAMESPACE = "project.platform_namespace"
+PLATFORM_COMPOSE = "project.platform_compose"
 
 # The files a project's rules open by name (Compose reads .env to interpolate).
 _CONTROL_FILES = ("manifest.yml", "compose.yml", "compose.boxmunge.yml", ".env")
@@ -288,16 +290,8 @@ def _platform_aliases(paths: BoxPaths, name: str) -> list[Finding]:
     if not is_platform_name(name):
         return []
     manifest = load_manifest_as_written(require_manifest(paths.project_dir(name)))
-    return [_block(PLATFORM_ALIAS,
-                   f"Project {name} service {service} has {'staging' if staging else 'production'} "
-                   f"proxy alias {alias}, which equals the platform name {alias}",
-                   f"take and verify `backup {name}` and retain its snapshots; rename service "
-                   f"{service} in both source manifest.yml and compose.yml, update service "
-                   f"references while retaining its persistent volume declarations; publish "
-                   f"the corrected git ref or upload its bundle, then `stage {name}`; verify its routes and data before `promote {name}`, "
-                   f"{_RECHECK}. Alternatively, plan a new project name: "
-                   + rename_recommendation(name))
-            for service, alias, staging in alias_collisions(name, manifest, platform_names(paths))]
+    return [_block(PLATFORM_ALIAS, c.message, c.remedy)
+            for c in project_alias_collisions(paths, name, manifest)]
 
 
 def _project(paths: BoxPaths, name: str, refused: list[DryRunLine],
@@ -359,10 +353,11 @@ def _evaluate(paths: BoxPaths) -> Readiness:
     docker = _Docker()
     try:
         legacy_names = registered_platform_projects(paths)
+        compose_names = registered_compose_projects(paths)
     except Exception as e:  # noqa: BLE001 — an unreadable registry cannot hide a project
         box += [_block(PLATFORM_NAMESPACE, _crash("the project registry", e),
                        f"fix what the message names, {_RECHECK}")]
-        legacy_names = ()
+        legacy_names, compose_names = (), ()
     try:
         unenterable = _unenterable(paths)
         names = sorted({d.name for d in _project_dirs(paths)} | set(unenterable))
@@ -385,7 +380,13 @@ def _evaluate(paths: BoxPaths) -> Readiness:
                        f"Project {name} is an existing registration in the platform namespace "
                        "and keeps working; moving it to an ordinary name is a recommendation",
                        rename_recommendation(name))
-        by_name[name] = ProjectReadiness(name, (*project.findings, advice))
+        if name not in compose_names:
+            by_name[name] = ProjectReadiness(name, (*project.findings, advice))
+    for name in compose_names:
+        project = by_name.get(name, ProjectReadiness(name, ()))
+        collision = compose_project_collision(paths, name)
+        by_name[name] = ProjectReadiness(name, (*project.findings,
+            _block(PLATFORM_COMPOSE, collision.message, collision.remedy)))
     projects = tuple(by_name[name] for name in sorted(by_name))
     return Readiness(release=parse_version_string(get_build_version())[0],
                      installed=installed or FALLBACK_VERSION,

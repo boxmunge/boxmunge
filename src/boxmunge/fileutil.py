@@ -18,7 +18,7 @@ To rule out deadlock, a process only ever acquires them in this order
    project-delete, container-update, CVE scan and quarantine lift, and the
    health tick. Non-blocking. A process holds **at most one** project lock
    and never acquires a second project lock while holding one (save the
-   migration, item 5).
+   migration and the short plugin-admission exception, items 5–6).
 4. Short blocking locks, always innermost: ``state/.registry.lock``
    (``registry_lock``), ``state/.caddy.lock`` (inside ``caddy_reload``),
    ``state/secrets-locks/*.lock`` (one per
@@ -26,11 +26,19 @@ To rule out deadlock, a process only ever acquires them in this order
    (one per job, around each write or read of its record). None of them is held while
    acquiring any other lock, and none is held across slow work.
 5. The user-namespace migration (``boxmunge-server userns migrate|rollback``,
-   root, run by the upgrade shim under ``upgrade.lock``) is the one process
-   that holds every project lock at once, taken in name order. No other
-   process holds more than one, so this cannot deadlock. It never holds the
-   Caddy lock across its work (that lock is not re-entrant and caddy_reload
+   root, run by the upgrade shim under ``upgrade.lock``) holds every project
+   lock at once, taken in name order. Plugin installation also holds the
+   upgrade lock, so those multi-project operations cannot overlap. It never
+   holds the Caddy lock across its work (that lock is not re-entrant and caddy_reload
    takes it).
+6. Plugin install holds ``upgrade.lock``, ``config/plugins.lock`` and its
+   own plugin project lock, then briefly takes registered ``boxmunge*``
+   project locks in sorted order. Plugin names cannot use that namespace,
+   so its own lock is disjoint. It rechecks aliases and publishes the pending
+   plugin name before releasing the namespace locks; DNS, provisioning and
+   activation stay outside that short section. A busy lock refuses the
+   install for retry. Ordinary project operations hold only their own lock
+   and never acquire plugins.lock, so they cannot form the opposite order.
 
 Gating checks (paused, quarantined, monitor-stopped) that decide whether a
 project may be mutated are made *after* taking the project lock, so a
