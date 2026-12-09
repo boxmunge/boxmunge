@@ -155,6 +155,22 @@ def hook_problems(hooks: Any) -> list[tuple[str, str, str]]:
     return wrong
 
 
+def unsigned_hook_warnings(hooks: Any, where: object) -> list[Problem]:
+    """Non-fatal signing advice, once per valid unsigned hook at config checks.
+
+    Keep this separate from value_problems: legacy hooks remain usable.
+    Never quote URLs or secrets in config diagnostics.
+    """
+    if not isinstance(hooks, list):
+        return []
+    return [Problem(f"webhooks[{i}].secret",
+                    f"webhooks[{i}] in {where} is a legacy unsigned webhook. "
+                    f"Set webhooks[{i}].secret using openssl rand -hex 32, then enable "
+                    "signature verification at the receiver (agent-help WEBHOOKS).")
+            for i, hook in enumerate(hooks)
+            if isinstance(hook, dict) and "secret" not in hook and not hook_problems([hook])]
+
+
 def _ip_list_problem(value: Any, example: str) -> str | None:
     must = f"a list of quoted IP addresses, e.g. {example}"
     if not isinstance(value, list):

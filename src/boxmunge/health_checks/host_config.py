@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.config import ConfigError, read_config
+from boxmunge.config_values import unsigned_hook_warnings
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -25,13 +26,17 @@ NAME = "host-config"
 
 def check_host_config(paths: BoxPaths) -> HealthCheck:
     try:
-        _, problems = read_config(paths)
+        config, problems = read_config(paths)
     except ConfigError as e:
         return HealthCheck(NAME, "warn", f"the host config cannot be loaded: {e}")
-    if not problems:
+    warnings = unsigned_hook_warnings(config.get("webhooks", []), paths.config_file)
+    if not problems and not warnings:
         return HealthCheck(NAME, "ok", "every setting in boxmunge.yml is valid")
-    return HealthCheck(
-        NAME, "warn",
-        f"{len(problems)} setting(s) need correcting: "
-        f"{'; '.join(p.message for p in problems)}. A job that reads one of them refuses "
-        f"to run, as do the commands you run by hand; everything else carries on")
+    details = []
+    if problems:
+        details.append(
+            f"{len(problems)} setting(s) need correcting: "
+            f"{'; '.join(p.message for p in problems)}. A job that reads one of them refuses "
+            f"to run, as do the commands you run by hand; everything else carries on")
+    details.extend(warning.message for warning in warnings)
+    return HealthCheck(NAME, "warn", "; ".join(details))

@@ -39,6 +39,11 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
         check("Config file loads", False, str(e))
         config = None
 
+    if config:
+        from boxmunge.config_values import unsigned_hook_warnings
+        for warning in unsigned_hook_warnings(config.get("webhooks", []), paths.config_file):
+            warn("Webhook signing", warning.message)
+
     # deploy's sessions, an SFTP subsystem request included, all run the
     # restricted shell (ForceCommand in 00-boxmunge.conf). Asked of sshd
     # (`sshd -T`, root only), as health does: the main sshd_config's text

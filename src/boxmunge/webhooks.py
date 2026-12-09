@@ -143,12 +143,6 @@ def fire_webhook(event: str, project: str, config: dict[str, Any],
 
 def _deliver(event: str, name: str, config: dict[str, Any],
              details: dict[str, Any] | None, paths: BoxPaths) -> None:
-    for index, hook in _matching_hooks(event, config):
-        if "secret" not in hook:
-            log_warning("webhook", f"{event}: legacy unsigned webhook to {_url_host(hook['url'])}. "
-                        f"Set webhooks[{index}].secret using openssl rand -hex 32, then enable "
-                        "signature verification at the receiver (agent-help WEBHOOKS).",
-                        paths, project=name)
     for failure in fire_webhook(event, name, config, details=details):
         log_warning("webhook", f"{event} webhook delivery failed: {failure}",
                     paths, project=name)

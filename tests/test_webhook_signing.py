@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 from boxmunge import webhooks
 from boxmunge.config_values import hook_problems
@@ -69,16 +70,55 @@ def test_bad_hook_does_not_stop_other_signed_hooks(monkeypatch):
     assert opened.call_args.args[0].get_header("Boxmunge-webhook-signature").startswith("v1=")
 
 
-def test_legacy_unsigned_delivery_is_preserved_and_logged(paths, monkeypatch):
+def test_legacy_unsigned_delivery_is_preserved_without_repeated_warnings(paths, monkeypatch):
     config = configured()
     del config["webhooks"][0]["secret"]
-    opened = MagicMock()
+    opened, warned = MagicMock(), MagicMock()
     monkeypatch.setattr(webhooks._OPENER, "open", opened)
-    webhooks._deliver("deploy", "myapp", config, None, paths)
-    assert opened.call_count == 1
+    monkeypatch.setattr(webhooks, "log_warning", warned)
+    for _ in range(2):
+        webhooks._deliver("deploy", "myapp", config, None, paths)
+    assert opened.call_count == 2
     assert opened.call_args.args[0].get_header("Boxmunge-webhook-signature") is None
-    log = paths.log_file.read_text()
-    assert "legacy unsigned" in log and "webhooks[0].secret" in log and "openssl rand -hex 32" in log
+    warned.assert_not_called()
+
+
+@pytest.mark.usefixtures("docker_down")
+@pytest.mark.parametrize("surface", ["doctor", "health"])
+def test_config_checks_warn_once_per_unsigned_hook(paths, capsys, surface):
+    from boxmunge.commands.doctor import run_doctor
+    from boxmunge.config import load_config
+    from boxmunge.health_checks.host_config import check_host_config
+    signed = configured()["webhooks"][0]
+    config = {"hostname": "box.example.com", "admin_email": "ops@example.com", "webhooks": [
+        {"url": "https://hooks.example.com/private-token", "events": ["deploy", "stage"]},
+        signed,
+        {"url": "https://other.example.com/private-token", "events": "rollback"}]}
+    paths.config_file.write_text(yaml.safe_dump(config))
+    # Signing advice must not turn legacy configuration into a load error.
+    assert load_config(paths, strict=True)["webhooks"] == config["webhooks"]
+    if surface == "doctor":
+        run_doctor(paths, as_json=True)
+        warnings = [r for r in json.loads(capsys.readouterr().out) if r["name"] == "Webhook signing"]
+        assert len(warnings) == 2 and all(r["status"] == "WARN" for r in warnings)
+        text = " ".join(r["detail"] for r in warnings)
+    else:
+        result = check_host_config(paths)
+        assert result.status == "warn"
+        text = result.detail
+    assert text.count("legacy unsigned webhook") == 2
+    for index in (0, 2):
+        assert text.count(f"webhooks[{index}] in ") == 1
+        assert f"webhooks[{index}].secret" in text
+    assert "webhooks[1]" not in text
+    assert "openssl rand -hex 32" in text
+    assert "private-token" not in text and SECRET not in text
+
+
+def test_signed_hooks_need_no_signing_warning(paths):
+    from boxmunge.health_checks.host_config import check_host_config
+    paths.config_file.write_text(yaml.safe_dump({**configured(), "admin_email": "ops@example.com"}))
+    assert check_host_config(paths).status == "ok"
 
 
 def test_invalid_secret_logs_setting_and_never_its_value(paths, monkeypatch):

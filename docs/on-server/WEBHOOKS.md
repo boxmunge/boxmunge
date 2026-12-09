@@ -88,9 +88,9 @@ a second time after a receiver timeout.
 
 ## Existing receivers and key rotation
 
-An existing entry **without** `secret` keeps delivering its original unsigned JSON. Each delivery
-logs a warning naming the entry and how to configure signing. There is no automatic key generation
-or receiver change. Add verification at the receiver first, then set the matching sender secret
+An existing entry **without** `secret` keeps delivering its original unsigned JSON. Doctor and
+health checks warn once per unsigned entry and explain how to configure signing. There is no
+automatic key generation or receiver change. Add verification at the receiver first, then set the matching sender secret
 and require signatures. A present but empty, wrong-type or malformed secret refuses that hook,
 logs the setting to fix and never sends an unsigned replacement. Other valid hooks still fire.
 
