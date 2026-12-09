@@ -70,7 +70,8 @@ CHECK_RESULT = obj({
     "exit_code": INTEGER,
     "status": enum("ok", "warning", "critical", "unknown"),
     "smoke": obj({"status": enum("ok", "warning", "critical"), "message": STRING}),
-}, optional=("smoke",))
+    "admin": obj({"status": enum("ok", "warning"), "message": STRING}),
+}, optional=("smoke", "admin"))
 
 BUNDLE = obj({"name": STRING, "project": STRING, "size": INTEGER, "mtime": TIMESTAMP})
 

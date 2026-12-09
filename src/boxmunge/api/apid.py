@@ -34,7 +34,11 @@ def build_dev_app(root: Path, plugin: str, *, controls=False, dev_apps=()) -> Ap
     """Build a marked fixture, with only explicitly selected test controls/apps."""
     if controls or dev_apps:
         from boxmunge.api.dev.controls import build
-        return build(root, plugin, dev_apps=dev_apps)
+        app = build(root, plugin, dev_apps=dev_apps)
+        for value in dev_apps:
+            project = value.partition("=")[0]
+            print(f"TEST MODE local app {project}: BOXMUNGE_ADMIN_KEYS={root / 'state/app-public-keys' / project / 'keys.json'}", file=sys.stderr)
+        return app
     require_fixture(root)
     paths = BoxPaths(root.resolve())
     invoker = Invoker(build_registry(), paths, FixtureHost(paths),

@@ -88,6 +88,14 @@ class RootRequests:
         from boxmunge.api.passkeys import PasskeyStore
         if set(doc) != {"operation", "value"} or not isinstance(doc["value"], str) or len(doc["value"]) > 2048:
             raise ActionError(ErrorCode.INVALID_PARAMS, "Invalid operator request fields.")
+        if doc["operation"] == "app.health":
+            from boxmunge.app_health import listener
+            from boxmunge.app_bridge import definition
+            from boxmunge.manifest import load_manifest
+            definition(self.invoker.paths, doc["value"])
+            manifest = load_manifest(self.invoker.paths.project_manifest(doc["value"]))
+            return listener(self.invoker.paths, doc["value"], manifest, local=True) or {
+                "status": "ok", "message": "No admin listener declared."}
         ceremonies = self.invoker._authorization.ceremonies
         principal = Principal.operator("ssh")
         if doc["operation"] == "sessions.list":

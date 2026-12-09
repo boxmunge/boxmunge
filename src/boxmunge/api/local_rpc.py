@@ -6,7 +6,7 @@ import json
 import socket
 
 from boxmunge.api.admission import parse
-from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.result import remote_error
 from boxmunge.state import StateError
 
 SOCKET = "/run/boxmunge/app-worker/api.sock"
@@ -33,11 +33,7 @@ class Client:
             doc = parse(raw.decode())
             if response.status != 200 or not doc.get("ok"):
                 error = doc.get("error", {})
-                try:
-                    code = ErrorCode(error.get("code"))
-                except ValueError:
-                    code = ErrorCode.FAILED
-                raise ActionError(code, error.get("message", "The host API refused this request. Inspect its service log over SSH."))
+                raise remote_error(error, "The host API refused this request. Inspect its service log over SSH.")
             return doc["data"]
         except (OSError, http.client.HTTPException, ValueError) as exc:
             raise StateError("The local host API did not answer. Inspect boxmunge-apid-worker over SSH before retrying.") from exc

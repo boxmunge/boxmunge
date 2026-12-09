@@ -217,6 +217,12 @@ Parameter and result schemas use a small JSON Schema subset: `type`, `properties
 | `stale_approval` | 409 | The project changed after the operator approved; request a new approval |
 | `governed_change` | 403 | A plugin deploy would change the project's policy; the operator deploys it over SSH |
 | `failed` | 500 | The action ran and failed, or box state could not be read; the message says why |
+| `app_timeout` | 504 | App deadline exceeded; inspect state before repeating an action |
+| `app_unreachable` | 503 | Private app listener or identity unavailable |
+| `app_too_large` | 502 | App response exceeds its declared limit |
+| `app_bad_response` | 502 | App returned invalid HTTP, JSON or schema |
+| `app_rejected` | 502 | App refused the request or relay admission failed |
+| `app_not_declared` | 404 | App endpoint is not declared; read app.catalog |
 | `unavailable` | 503 | A dependency is down (Docker, the audit log), a job action has no runner yet, an upgrade is running (new jobs wait for it), a job could not be queued, or the server has too many connections open; retry shortly |
 
 A request the HTTP layer cannot parse (an over-long header line, say) gets its HTTP status, such
@@ -693,3 +699,20 @@ concurrent app-read slots per plugin; a third read refuses promptly as busy.
 They do not hold the project lock during socket I/O. Action timeouts remain
 limited to 5000 ms. Set a realistic data deadline; pagination is usually better
 for long histories and large payloads.
+
+### App failures and listener health
+
+App relay failures have `error: {code, project, endpoint, message}`. Display the
+message directly. Codes are `app_timeout` (deadline), `app_unreachable` (private
+listener/identity unavailable), `app_too_large` (declared response limit),
+`app_bad_response` (invalid HTTP/JSON/schema), `app_rejected` (app refused the
+request or relay admission failed), and `app_not_declared` (missing declaration).
+Authorization, parameter and approval refusals keep the normal API codes.
+Failed app jobs expose the same context through `job.get` and `jobs.list`;
+the stored job format remains compatible with earlier readers. Never retry an
+action automatically after an unknown outcome: inspect the job and app first.
+
+`check PROJECT --json` and `project.health` include an `admin` result when the
+manifest declares a listener. A dead or incorrectly owned listener warns with
+the SDK startup and key-provisioning remedy. The probe only opens and closes a
+checked private connection; it sends no endpoint request or action.

@@ -9,9 +9,9 @@ from boxmunge.app_socket import connect
 
 
 class TransportError(OSError):
-    def __init__(self, message, *, may_have_run=False):
+    def __init__(self, message, *, may_have_run=False, code="app_unreachable"):
         super().__init__(message)
-        self.may_have_run = may_have_run
+        self.may_have_run, self.code = may_have_run, code
 
 
 class UnixTransport:
@@ -24,7 +24,7 @@ class UnixTransport:
         try:
             connection.sock = (self.connector or connect)(socket_path, uid=uid, gid=gid, timeout=timeout_ms / 1000)
         except OSError as exc:
-            raise TransportError(str(exc)) from exc
+            raise TransportError(str(exc), code="app_timeout" if isinstance(exc, TimeoutError) else "app_unreachable") from exc
         peer = connection.sock
         watchdog_peer = socket.socket(fileno=os.dup(peer.fileno()))
         guard = threading.Lock()
@@ -45,22 +45,24 @@ class UnixTransport:
                                                                 "Accept": "application/json", "Connection": "close"})
             response = connection.getresponse()
             if not 200 <= response.status < 300:
-                raise TransportError(f"App returned HTTP {response.status}; redirects are refused.", may_have_run=method == "POST")
+                raise TransportError(f"App returned HTTP {response.status}; redirects are refused.", code="app_rejected", may_have_run=method == "POST")
             types = response.headers.get_all("Content-Type", [])
             if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
-                raise TransportError("App must return one application/json Content-Type.", may_have_run=method == "POST")
+                raise TransportError("App must return one application/json Content-Type.", code="app_bad_response", may_have_run=method == "POST")
             if response.headers.get("Content-Encoding") not in (None, "identity"):
-                raise TransportError("Compressed app responses are refused. Return plain JSON.", may_have_run=method == "POST")
+                raise TransportError("Compressed app responses are refused. Return plain JSON.", code="app_bad_response", may_have_run=method == "POST")
             raw = response.read(max_bytes + 1)
             if expired.is_set():
-                raise TransportError("App exceeded its declared time limit.", may_have_run=method == "POST")
+                raise TransportError("App exceeded its declared time limit.", code="app_timeout", may_have_run=method == "POST")
             if len(raw) > max_bytes:
-                raise TransportError("App JSON response exceeded its declared size limit.", may_have_run=method == "POST")
+                raise TransportError("App JSON response exceeded its declared size limit.", code="app_too_large", may_have_run=method == "POST")
             return raw
         except TransportError:
             raise
         except (OSError, http.client.HTTPException) as exc:
-            raise TransportError("App connection failed or exceeded its declared time limit.", may_have_run=sent and method == "POST") from exc
+            raise TransportError("App connection failed or exceeded its declared time limit.",
+                                 code="app_timeout" if expired.is_set() or isinstance(exc, TimeoutError) else
+                                 "app_bad_response" if isinstance(exc, http.client.HTTPException) else "app_unreachable", may_have_run=sent and method == "POST") from exc
         finally:
             timer.cancel()
             connection.close()

@@ -18,7 +18,7 @@ from boxmunge.api.admission import parse, read
 from boxmunge.api.jobs import JobStore
 from boxmunge.api.plans import revalidate
 from boxmunge.api.principal import Principal
-from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.result import ActionError, AppError, ErrorCode, remote_error
 from boxmunge.api.server import ApiApp, error_body, ok_body
 from boxmunge.api.ui_keys import worker_verifier
 from boxmunge.api.worker_identity import PROC, WorkerIdentity, is_alive
@@ -44,7 +44,7 @@ class WorkerClient:
     def __init__(self, path=SOCKET):
         self.path = path
 
-    def relay(self, job_id):
+    def relay(self, job_id, *, project, endpoint):
         connection = http.client.HTTPConnection("apid-worker", timeout=10)
         peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
@@ -54,20 +54,16 @@ class WorkerClient:
             connection.request("POST", "/v1/worker/app", body=json.dumps({"id": job_id}),
                                headers={"Content-Type": "application/json"})
             response = connection.getresponse()
-            raw = response.read(2 * 1024 * 1024 + 1)
-            if len(raw) > 2 * 1024 * 1024:
+            raw = response.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024:
                 raise OSError("App worker response is too large")
             doc = parse(raw.decode())
             if response.status != 200 or not doc.get("ok"):
                 error = doc.get("error", {})
-                try:
-                    code = ErrorCode(error.get("code"))
-                except ValueError:
-                    code = ErrorCode.FAILED
-                raise ActionError(code, error.get("message", "App worker API refused the request. Inspect the job and app state over SSH."))
+                raise remote_error(error, "App worker API refused the request. Inspect the job and app state over SSH.")
             return doc["data"]
-        except (OSError, http.client.HTTPException) as exc:
-            raise ActionError(ErrorCode.FAILED, f"App worker API did not answer: {exc}. The app may already have acted. "
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            raise AppError(ErrorCode.APP_UNREACHABLE, project, endpoint, f"App worker API did not answer: {exc}. The app may already have acted. "
                               f"Inspect job show {job_id} and the app's state before trying again.") from exc
         finally:
             connection.close()

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Apid owns app signing and relay. Callers hold the project's lock."""
 import hashlib
+from functools import wraps
 import os
 import threading
 from urllib.parse import urlencode
@@ -10,7 +11,7 @@ from boxmunge.api.admission import canonical, parse
 from boxmunge.api.audit import AuditError, AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.api.plans import state_token
-from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.result import ActionError, AppError, ErrorCode
 from boxmunge.api.schema import validate
 from boxmunge.app_envelope import sign
 from boxmunge.app_keys import AppKeys
@@ -18,6 +19,7 @@ from boxmunge.app_transport import TransportError, UnixTransport
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.release import live_ref
+from boxmunge.state import StateError
 
 
 def definition(paths, project):
@@ -29,14 +31,14 @@ def definition(paths, project):
             raise ValueError("Manifest project does not match the registered name")
         return contract(manifest)
     except (ValueError, TypeError, ManifestError, KeyError) as exc:
-        raise ActionError(ErrorCode.UNAVAILABLE, f"App admin declaration is unavailable: {exc}. Run validate {project} over SSH and fix its manifest.") from exc
+        raise AppError(ErrorCode.APP_NOT_DECLARED, project, "catalog", f"App admin declaration is unavailable: {exc}. Run validate {project} over SSH and fix its manifest.") from exc
 
 
 def endpoint(paths, params, kind):
     declared = definition(paths, params["project"])
     item = declared[kind].get(params["name"])
     if item is None:
-        raise ActionError(ErrorCode.NOT_FOUND, "No such declared app endpoint. Read app.catalog for this project before making the request.")
+        raise AppError(ErrorCode.APP_NOT_DECLARED, params["project"], params["name"], "No such declared app endpoint. Read app.catalog for this project before making the request.")
     return declared, item
 
 
@@ -55,6 +57,21 @@ def resolve(params, paths, *, keys=None):
         "method": "POST", "path": action["path"], "body": body.decode(),
         "contract": hashlib.sha256(canonical(declared).encode()).hexdigest(),
         "timeout_ms": action["timeout_ms"], "max_bytes": action["max_bytes"]}}
+
+
+def relay_errors(function):
+    @wraps(function)
+    def wrapped(self, params, *args, **kwargs):
+        project = params if isinstance(params, str) else params["project"]
+        name = "catalog" if isinstance(params, str) else params["name"]
+        try:
+            return function(self, params, *args, **kwargs)
+        except AppError as exc:
+            raise AppError(exc.code, project, name, exc.message) from exc
+        except (OSError, StateError) as exc:
+            raise AppError(ErrorCode.APP_UNREACHABLE, project, name,
+                           f"The private app listener is unavailable: {exc}. Inspect logs {project} over SSH.") from exc
+    return wrapped
 
 
 class AppRelay:
@@ -104,6 +121,7 @@ class AppRelay:
             self._offset = remap_offset(self.paths)
         return self._offset
 
+    @relay_errors
     def catalog(self, project):
         declared = definition(self.paths, project)
         result = {"project": project, "data": [{"name": name} for name in declared["data"]],
@@ -113,6 +131,7 @@ class AppRelay:
             result["events"] = {key: declared["events"][key] for key in ("max_event_bytes", "max_rate")}
         return result
 
+    @relay_errors
     def data(self, params, principal):
         declared, item = endpoint(self.paths, params, "data")
         if "cursor" in params:
@@ -125,6 +144,7 @@ class AppRelay:
         target = {**item, **binding, "project_id": binding["project"], "method": "GET", "body": ""}
         return self._request(params, principal.id, target, item.get("response_schema"))
 
+    @relay_errors
     def action(self, params, principal, plan, job_id, *, session=None):
         # Caller has re-resolved under the worker's project lock.
         _, item = endpoint(self.paths, params, "actions")
@@ -136,7 +156,7 @@ class AppRelay:
         try:
             self.audit.append(audit_record(principal, "app.relay", "accepted", params=metadata, job=job_id))
         except AuditError as exc:
-            raise ActionError(ErrorCode.UNAVAILABLE, f"Audit log cannot be written: {exc}. No app request was sent; inspect audit-seal over SSH.") from exc
+            raise AppError(ErrorCode.APP_REJECTED, project, params["name"], f"Audit log cannot be written: {exc}. No app request was sent; inspect audit-seal over SSH.") from exc
         try:
             key = self.keys.signer(project)
             body = target["body"].encode()
@@ -160,10 +180,10 @@ class AppRelay:
             outcome(self.audit, self.paths, principal, "app.relay", "failed", metadata)
             advice = (f" The app may already have acted. Inspect its state and job show {job_id} before asking again."
                       if exc.may_have_run else " No request was delivered. Check the SDK listener and app socket directory.")
-            raise ActionError(ErrorCode.FAILED, f"{exc}{advice} Run logs {project} over SSH.") from exc
+            raise AppError(ErrorCode(exc.code), project, params["name"], f"{exc}{advice} Run logs {project} over SSH.") from exc
         except (ValueError, UnicodeError, RecursionError) as exc:
             outcome(self.audit, self.paths, principal, "app.relay", "failed", metadata)
-            raise ActionError(ErrorCode.FAILED, f"App returned invalid JSON: {exc}. Inspect logs {project} over SSH. "
+            raise AppError(ErrorCode.APP_BAD_RESPONSE, project, params["name"], f"App returned invalid JSON: {exc}. Inspect logs {project} over SSH. "
                               "For an action, inspect the app's state before asking again.") from exc
         except BaseException:
             outcome(self.audit, self.paths, principal, "app.relay", "failed", metadata)

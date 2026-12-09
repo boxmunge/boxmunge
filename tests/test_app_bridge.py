@@ -183,6 +183,9 @@ def test_transport_limits_and_absolute_deadline(monkeypatch, response, limit, de
         with pytest.raises(TransportError) as exc:
             UnixTransport().request(Path("unused"), 1, 1, "POST", "/admin/test", b"{}", {}, 100, limit)
         assert exc.value.may_have_run
+        expected = "app_timeout" if delay else "app_too_large" if limit == 3 else (
+            "app_rejected" if b"302" in response else "app_bad_response")
+        assert exc.value.code == expected
         assert time.monotonic() - start < .35
     finally:
         thread.join(1)

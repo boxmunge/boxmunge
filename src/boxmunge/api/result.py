@@ -13,6 +13,12 @@ from typing import Any
 
 
 class ErrorCode(Enum):
+    APP_TIMEOUT = "app_timeout"
+    APP_UNREACHABLE = "app_unreachable"
+    APP_TOO_LARGE = "app_too_large"
+    APP_BAD_RESPONSE = "app_bad_response"
+    APP_REJECTED = "app_rejected"
+    APP_NOT_DECLARED = "app_not_declared"
     INVALID_PARAMS = "invalid_params"
     NOT_FOUND = "not_found"
     FORBIDDEN = "forbidden"
@@ -27,6 +33,12 @@ class ErrorCode(Enum):
 
 
 HTTP_STATUS: dict[ErrorCode, int] = {
+    ErrorCode.APP_TIMEOUT: 504,
+    ErrorCode.APP_UNREACHABLE: 503,
+    ErrorCode.APP_TOO_LARGE: 502,
+    ErrorCode.APP_BAD_RESPONSE: 502,
+    ErrorCode.APP_REJECTED: 502,
+    ErrorCode.APP_NOT_DECLARED: 404,
     ErrorCode.INVALID_PARAMS: 422,
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.FORBIDDEN: 403,
@@ -70,3 +82,26 @@ class ActionResult:
     action: str
     data: dict[str, Any]
     job: bool = False
+
+
+class AppError(ActionError):
+    """A relay failure with enough context for a plugin to display it."""
+
+    def __init__(self, code, project, endpoint, message):
+        super().__init__(code, message)
+        self.project, self.endpoint = project, endpoint
+
+    def to_dict(self):
+        return {**super().to_dict(), "project": self.project, "endpoint": self.endpoint}
+
+
+def remote_error(error, default):
+    """Retain relay context across the private host API boundary."""
+    try:
+        code = ErrorCode(error.get("code"))
+    except ValueError:
+        code = ErrorCode.FAILED
+    message = error.get("message", default)
+    if code.value.startswith("app_") and all(isinstance(error.get(k), str) for k in ("project", "endpoint")):
+        return AppError(code, error["project"], error["endpoint"], message)
+    return ActionError(code, message)

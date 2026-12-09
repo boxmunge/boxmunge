@@ -36,7 +36,7 @@ def _action(params, ctx):
     if ctx.app_relay is not None:
         return ctx.app_relay.action(params, ctx.principal, ctx.plan, ctx.job_id)
     from boxmunge.api.app_worker import WorkerClient
-    return WorkerClient().relay(ctx.job_id)
+    return WorkerClient().relay(ctx.job_id, project=params["project"], endpoint=params["name"])
 
 
 def _risk(params, paths):

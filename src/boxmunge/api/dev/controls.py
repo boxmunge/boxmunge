@@ -206,9 +206,6 @@ def build(root, plugin, *, dev_apps=()):
     if configured:
         from boxmunge.api.dev.local_apps import relay
         apps = relay(paths, keys, configured)
-        for project, socket_path in configured.items():
-            import sys
-            print(f"TEST MODE local app {project}: {socket_path}; BOXMUNGE_ADMIN_KEYS={keys.public_dir(project) / 'keys.json'}", file=sys.stderr)
     invoker = Invoker(registry, paths, host, audit, served_tiers=frozenset({Tier.OBSERVE, Tier.OPERATE}),
         jobs=True, authorization=auth, app_relay=apps)
     return ControlsApp(invoker, Principal.plugin(plugin, Tier.OPERATE), auth, device, session)

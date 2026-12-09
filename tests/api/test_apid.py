@@ -274,6 +274,7 @@ API_FRONTENDS = frozenset({
     "app_bridge.py",  # audited signing relay and pinned plans
     "app_event_hub.py",  # root-managed read-only fanout; never invokes app actions
     "app_event_parser.py",  # shared bounded API JSON parser for untrusted SSE bodies
+    "app_health.py",  # SSH health uses the existing read-only host API for private listener checks
     "app_keys.py",  # SSH-only private key provisioning and audit
     "commands/ui_app_keys.py",  # supervisor-only key recovery
 
