@@ -8,6 +8,7 @@ import yaml
 
 from boxmunge.backup_command_warnings import backup_command_warnings
 from boxmunge.fileutil import LinkedTargetError, atomic_write_text
+from boxmunge.paths import PLATFORM_NAME, is_platform_name
 from boxmunge.project_yaml import load_project_yaml
 from boxmunge.manifest_fields import (
     SERVICE_NAME_RE, backup_service_problem, backup_type_problem, deploy_problems,
@@ -200,6 +201,11 @@ def validate_manifest(
         for svc_name, svc in services.items():
             if not isinstance(svc_name, str) or not SERVICE_NAME_RE.fullmatch(svc_name):
                 errors.append(f"Service name '{svc_name}' is invalid. Must be lowercase alphanumeric with hyphens.")
+            elif is_platform_name(svc_name):
+                errors.append(f"Service name '{svc_name}' is reserved: names starting with "
+                              f"'{PLATFORM_NAME}' belong to boxmunge's own containers, and a "
+                              f"routed service is reachable on boxmunge-proxy by its own name. "
+                              f"Rename the service in manifest.yml and compose.yml.")
             if not isinstance(svc, dict):
                 errors.append(f"Service '{svc_name}' must be a mapping.")
                 continue

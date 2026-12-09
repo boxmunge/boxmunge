@@ -69,7 +69,8 @@ def ingress(paths, auth_host, entries, token):
     """Persist Caddy attachments, then attach a running Caddy and reload it."""
     from boxmunge.docker import caddy_reload_locked
     names = [name for name, entry in entries.items() if entry["phase"] in ("installing", "active")]
-    desired = ["boxmunge-gate-ingress", *(f"boxmunge-plugin-{name}-ingress" for name in names)]
+    from boxmunge.plugin_overlay import GATE_NETWORK, ingress_network
+    desired = [GATE_NETWORK, *(ingress_network(name) for name in names)]
     with caddy_config_lock(paths.state):
         compose = paths.caddy / "compose.yml"
         doc, original = _read_caddy(compose)
@@ -79,10 +80,10 @@ def ingress(paths, auth_host, entries, token):
         # Remove only this feature's old attachments. Ordinary project networks
         # and any operator config keep their original values.
         networks = {name: value for name, value in networks.items()
-                    if name != "boxmunge-gate-ingress" and not name.startswith("boxmunge-plugin-")}
+                    if name != GATE_NETWORK and not name.startswith("boxmunge-plugin-")}
         definitions = doc.setdefault("networks", {})
         definitions = {name: value for name, value in definitions.items()
-                       if name != "boxmunge-gate-ingress" and not name.startswith("boxmunge-plugin-")}
+                       if name != GATE_NETWORK and not name.startswith("boxmunge-plugin-")}
         for network in desired:
             networks[network] = {}
             definitions[network] = {"external": True, "name": network}

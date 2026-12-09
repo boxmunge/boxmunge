@@ -4,6 +4,17 @@ import re
 
 from boxmunge.caddy import _access_log_lines
 from boxmunge.paths import validate_project_name
+from boxmunge.plugin_overlay import GATE_NETWORK, ingress_network
+
+# Upstreams are network-qualified: Docker's DNS then answers them from that
+# internal network alone. A bare name such as boxmunge-gate would also be
+# looked up on boxmunge-proxy, where any project's routed service could
+# answer as the gate and receive session cookies and the proxy token.
+GATE_UPSTREAM = f"boxmunge-gate.{GATE_NETWORK}:8000"
+
+
+def plugin_upstream(name: str) -> str:
+    return f"boxmunge-plugin-{name}.{ingress_network(name)}:8000"
 from boxmunge.ui_config import validate_host
 
 
@@ -22,7 +33,7 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
                  if "request>uri regexp" in line else line for line in lines]
         if host == auth_host:
             lines += ["    @gate path /login /enroll/* /approve/* /api/* /gate.js /gate.css",
-                      "    handle @gate {", "        reverse_proxy boxmunge-gate:8000 {"]
+                      "    handle @gate {", "        reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 12)
             lines += ["        }", "    }", '    respond "Open /login to sign in." 404']
         else:
@@ -30,13 +41,13 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
             validate_project_name(name)
             lines += ["    route {", "        request_header -X-Boxmunge-Session-Proof",
                 "        request_header -X-Gate-Proxy",
-                "        handle /__boxmunge/* {", "            reverse_proxy boxmunge-gate:8000 {"]
+                "        handle /__boxmunge/* {", "            reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 16)
             lines += ["            }", "        }", "        handle {",
-                "            forward_auth boxmunge-gate:8000 {", "                uri /forward-auth",
+                "            forward_auth " + GATE_UPSTREAM + " {", "                uri /forward-auth",
                 "                copy_headers X-Boxmunge-Session-Proof"]
             lines += _proxy_headers(proxy_token, 16)
-            lines += ["            }", f"            reverse_proxy boxmunge-plugin-{name}:8000 {{",
+            lines += ["            }", f"            reverse_proxy {plugin_upstream(name)} {{",
                 "                header_up -Cookie", "                header_up -Authorization",
                 "                header_up -X-Gate-Proxy", "            }", "        }", "    }"]
         sites.append("\n".join([*lines, "}", ""]))

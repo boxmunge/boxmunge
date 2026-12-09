@@ -20,6 +20,18 @@ STAGING_SUFFIX = "-staging"
 # `up --remove-orphans` would remove the platform's containers.
 RESERVED_PROJECT_NAMES: frozenset[str] = frozenset({"caddy", "system"})
 
+# The platform names its own containers, networks, compose projects and Caddy
+# site files `boxmunge` or `boxmunge-<x>` (the gate, plugin UIs, the UI site
+# file). A project's routed services join boxmunge-proxy as
+# `<project>-<service>`, so a project in this name space could answer there
+# under a platform name. The whole name space is reserved.
+PLATFORM_NAME = "boxmunge"
+
+
+def is_platform_name(name: str) -> bool:
+    """True for `boxmunge` and every `boxmunge-<x>`."""
+    return name == PLATFORM_NAME or name.startswith(PLATFORM_NAME + "-")
+
 
 class InvalidProjectName(ValueError):
     """A name that is not, or is no longer, a usable project name.
@@ -38,7 +50,8 @@ def validate_project_name(name: str) -> None:
     starting with a letter or digit. This prevents path traversal attacks.
     fullmatch, not match: a `$` anchor would accept a trailing newline.
     Names ending in STAGING_SUFFIX are reserved for staging environments,
-    and RESERVED_PROJECT_NAMES for the platform's own compose stacks.
+    RESERVED_PROJECT_NAMES for the platform's own compose stacks, and the
+    `boxmunge` name space (is_platform_name) for the platform's containers.
     """
     if not isinstance(name, str) or not _VALID_PROJECT_NAME.fullmatch(name):
         raise InvalidProjectName(
@@ -49,6 +62,12 @@ def validate_project_name(name: str) -> None:
         raise InvalidProjectName(
             f"Invalid project name: {name!r}. It is reserved for a boxmunge "
             f"platform service. Choose another name."
+        )
+    if is_platform_name(name):
+        raise InvalidProjectName(
+            f"Invalid project name: {name!r}. Names starting with "
+            f"'{PLATFORM_NAME}' are reserved for boxmunge's own containers and "
+            f"networks. Choose another name, for example {name[len(PLATFORM_NAME):].lstrip('-') or 'app'!r}."
         )
     if name.endswith(STAGING_SUFFIX):
         raise InvalidProjectName(

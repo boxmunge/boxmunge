@@ -3,6 +3,17 @@
 from boxmunge.paths import validate_project_name
 from boxmunge.supply_chain.refs import parse_image_ref
 
+# Caddy reaches the gate and each plugin UI only on these internal networks.
+# No project can join or name them (compose_isolation refuses foreign
+# networks), unlike the shared boxmunge-proxy network.
+GATE_NETWORK = "boxmunge-gate-ingress"
+
+
+def ingress_network(name: str) -> str:
+    """The internal network Caddy shares with plugin `name`'s UI alone."""
+    validate_project_name(name)
+    return f"boxmunge-plugin-{name}-ingress"
+
 
 def generate(name: str, image: str, uid: int, host_uid: int, *, host=None) -> dict:
     validate_project_name(name)
@@ -14,7 +25,7 @@ def generate(name: str, image: str, uid: int, host_uid: int, *, host=None) -> di
         from boxmunge.ui_config import validate_host
         validate_host(host)
         environment["BOXMUNGE_UI_HOST"] = host
-    network = f"boxmunge-plugin-{name}-ingress"
+    network = ingress_network(name)
     return {"services": {"ui": {
         "image": image, "container_name": f"boxmunge-plugin-{name}",
         "user": f"{uid}:{uid}", "read_only": True, "cap_drop": ["ALL"],

@@ -98,7 +98,7 @@ def test_limits_are_bounded_and_alert_once_per_threshold():
 
 def test_caddy_strips_incoming_proof_cookies_and_login_queries():
     config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN)
-    assert "forward_auth boxmunge-gate:8000" in config
+    assert "forward_auth boxmunge-gate.boxmunge-gate-ingress:8000" in config
     assert "request_header -X-Boxmunge-Session-Proof" in config
     assert "header_up -Cookie" in config
     assert 'request>uri regexp "^([^?]{0,1000}).*$" "${1}"' in config
