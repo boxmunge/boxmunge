@@ -15,7 +15,7 @@ def ingress_network(name: str) -> str:
     return f"boxmunge-plugin-{name}-ingress"
 
 
-def generate(name: str, image: str, uid: int, host_uid: int, *, host=None) -> dict:
+def generate(name: str, image: str, uid: int, host_uid: int, *, host=None, data_volume=None) -> dict:
     validate_project_name(name)
     parsed = parse_image_ref(image)
     if not parsed.digest or not 62000 <= uid < 62128 or type(host_uid) is not int or host_uid < uid:
@@ -34,7 +34,9 @@ def generate(name: str, image: str, uid: int, host_uid: int, *, host=None) -> di
         "tmpfs": ["/tmp:rw,noexec,nosuid,nodev,size=16m"],
         "environment": environment,
         "volumes": [{"type": "bind", "source": f"/run/boxmunge/plugins/{host_uid}",
-                     "target": "/run/boxmunge", "read_only": True}],
+                     "target": "/run/boxmunge", "read_only": True},
+                    *([{"type": "volume", "source": "data", "target": "/data", "read_only": False}] if data_volume else [])],
         "networks": {"ingress": {"aliases": [f"boxmunge-plugin-{name}"]}},
         "logging": {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}},
-    }}, "networks": {"ingress": {"name": network, "internal": True}}}
+    }}, **({"volumes": {"data": {"external": True, "name": data_volume}}} if data_volume else {}),
+        "networks": {"ingress": {"name": network, "internal": True}}}

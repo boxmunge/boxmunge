@@ -16,6 +16,7 @@ from boxmunge.fs_walk import open_dir_path, fchown_deploy, rename_noreplace
 from boxmunge.fileutil import durable_unlink
 from boxmunge.fs_tree import rmtree_beneath
 from boxmunge import plugin_ownership as ownership
+from boxmunge import plugin_storage as storage
 from boxmunge.fileutil import durable_rename_dir
 from boxmunge.domain_index import collect, lookup, unreadable_projects
 from boxmunge.dns_preflight import check_hosts, problem_lines
@@ -88,7 +89,11 @@ class DockerPluginBackend:
         self._gate_user()
         runtime = self._runtime(name)
         host_uid = self.offset + entry["uid"]
-        model = generate(name, entry["release"]["image"], entry["uid"], host_uid, host=entry["host"])
+        data_volume = None
+        if "data_limit_bytes" in entry:
+            storage.ensure(name, entry)
+            data_volume = storage.name(name)
+        model = generate(name, entry["release"]["image"], entry["uid"], host_uid, host=entry["host"], data_volume=data_volume)
         parent = open_dir_path(paths.projects, create=True)
         stage, temporary, published = None, None, False
         stage_created, marker_attempted = False, False
@@ -190,7 +195,7 @@ class DockerPluginBackend:
     def refresh(self, name, entry):
         systemctl("try-restart", f"boxmunge-apid@{self.offset + entry['uid']}.service")
 
-    def remove(self, name, entry, entries):
+    def remove(self, name, entry, entries, *, purge=False):
         runtime = ownership.runtime(self.paths, name)
         project = self.paths.project_dir(name)
         try:
@@ -228,3 +233,5 @@ class DockerPluginBackend:
         if name in load_registered_projects(self.paths):
             remove_project(name, self.paths)
         durable_unlink(ownership.marker(self.paths, name))
+        if purge and "data_limit_bytes" in entry:
+            storage.purge(name, entry)

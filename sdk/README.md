@@ -142,3 +142,14 @@ go -C sdk/go test ./...
 keys. It also writes the identical `go/testdata/vectors.json` copy needed when
 the Go module is downloaded on its own. CI checks that both copies match.
 Do not edit the JSON by hand or use these keys for a deployed app.
+
+
+Paged data endpoints return a JSON object with an optional `next_cursor` string.
+The consumer sends it back as the `cursor` query parameter, without interpreting
+it. Cursors are limited to 512 UTF-8 bytes; omit `next_cursor` on the final page.
+Verify the raw target including that query before parsing it. Python WSGI's
+one-call listener supplies `environ["boxmunge.raw_target"]` and
+`environ["boxmunge.headers"]`; Node uses `req.url` and `req.rawHeaders`, and Go's
+`VerifyHTTP` preserves `RequestURI`. For a working two-row page example, see
+[`sample-project/admin`](../sample-project/admin/README.md). Keep each page
+under the declared `max_bytes` (64 KiB default, 1 MiB maximum).

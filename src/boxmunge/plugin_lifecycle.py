@@ -19,7 +19,7 @@ class PluginManager:
         self.audit = AuditLog(paths.audit_log, create=False)
 
     def install(self, source, version, publisher, *, host=None, confirm_all=False,
-                accept_requested_grant=False, confirm_operate=False, confirm=None):
+                accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None):
         require_stable_platform(self.paths)
         metadata = {"source": source, "version": version, "host": host}
         with exclusive_lock(self.paths.config / "plugins.lock"):
@@ -36,6 +36,9 @@ class PluginManager:
                 previous = entries.get(name)
                 if previous and previous["release"]["publisher"] != asdict(publisher):
                     raise ValueError("Plugin publisher differs from the installed pin. Remove and review the plugin before changing its publisher.")
+                from boxmunge.plugin_storage import DEFAULT_LIMIT, limit
+                data_limit_bytes = limit(data_limit_bytes if data_limit_bytes is not None else
+                                         (previous or {}).get("data_limit_bytes", DEFAULT_LIMIT))
                 tier, scope = block["grant"], block["projects"]
                 if previous and not accept_requested_grant:
                     if block["role"] == "assistant" and previous["grant"] != "observe":
@@ -61,7 +64,7 @@ class PluginManager:
                 uid = previous["uid"] if previous else allocate_uid(entries)
                 with project_lock(name, self.paths):
                     entry = {"revision": generate_ulid(), "grant": tier, "projects": scope,
-                        "host": ui_host, "uid": uid, "phase": "installing",
+                        "host": ui_host, "uid": uid, "phase": "installing", "data_limit_bytes": data_limit_bytes,
                         "release": {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]}}
                     with locked_platform_projects(self.paths):
                         require_plugin_names(self.paths, name, installed_plugins=entries)
@@ -107,18 +110,18 @@ class PluginManager:
                 raise
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.grants", "succeeded", metadata)
 
-    def remove(self, name):
+    def remove(self, name, *, purge=False):
         validate_project_name(name)
         with exclusive_lock(self.paths.config / "plugins.lock"), project_lock(name, self.paths):
             entries = self.store.entries()
             if name not in entries:
                 raise ValueError("Plugin is not installed. Use plugin list to find its name.")
-            metadata = {"plugin": name}
+            metadata = {"plugin": name, "purge": purge}
             self.audit.append(audit_record("operator:supervisor", "plugin.remove", "accepted", params=metadata))
             try:
                 entries[name].update(phase="removing", revision=generate_ulid())
                 self.store.write(entries)  # deny all new reads/jobs before teardown
-                self.backend.remove(name, entries[name], entries)
+                self.backend.remove(name, entries[name], entries, **({"purge": True} if purge else {}))
                 del entries[name]
                 self.store.write(entries)
             except BaseException:
@@ -139,6 +142,10 @@ class PluginManager:
                 try:
                     self.audit.append(audit_record("operator:supervisor", "plugin.heal", "accepted", params=metadata))
                     with project_lock(name, self.paths):
+                        if "data_limit_bytes" not in entry:
+                            from boxmunge.plugin_storage import DEFAULT_LIMIT
+                            entry["data_limit_bytes"] = DEFAULT_LIMIT
+                            self.store.write(entries)
                         self.backend.provision(name, entry, {"plugin": {"name": name, "api": ">=1.0,<2.0",
                             "role": entry["release"]["role"], "grant": entry["grant"], "projects": entry["projects"],
                             "routes": {"host": "ui"}}})

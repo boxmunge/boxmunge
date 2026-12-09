@@ -10,7 +10,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.state import StateError
 
 SOCKET = "/run/boxmunge/app-worker/api.sock"
-MAX_RESPONSE = 2 * 1024 * 1024
+MAX_RESPONSE = 8 * 1024 * 1024
 
 
 class Client:

@@ -16,7 +16,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlencode, parse_qs, urlsplit
 
 if __package__:
     from plugins.routes import POST_ROUTES, post_route, query, parse
@@ -38,7 +38,7 @@ ROUTES = {
     "/api/security": ("security.project", ("project",)),
     "/api/events": ("job.events", ("id",)),
 }
-MAX_RESPONSE = 4 * 1024 * 1024
+MAX_RESPONSE = 8 * 1024 * 1024
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 
@@ -218,13 +218,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if parsed.path in {"/api/app-catalog", "/api/app-data", "/api/fixture-plan"}:
                 fields = ("project",) if parsed.path == "/api/app-catalog" else ("project", "name") if parsed.path == "/api/app-data" else ("approval_id",)
-                params = query(self.path, fields)
+                params = query(self.path, fields, optional=("cursor",) if parsed.path == "/api/app-data" else ())
                 if parsed.path == "/api/fixture-plan":
                     if not fixture:
                         raise ValueError("Fixture approvals are disabled.")
                     document = request_api(self.server.api_socket, "GET", "/v1/dev/approval/" + params["approval_id"])
                 else:
                     suffix = "/catalog" if len(fields) == 1 else "/data/" + params["name"]
+                    if "cursor" in params:
+                        suffix += "?" + urlencode({"cursor": params["cursor"]})
                     document = request_api(self.server.api_socket, "GET", "/v1/apps/" + params["project"] + suffix)
                 self._json(200 if document["ok"] else 502, document)
                 return

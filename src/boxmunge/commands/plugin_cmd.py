@@ -42,7 +42,7 @@ def run(args, paths):
     with exclusive_lock(paths.upgrade_lock):
         if sub == "install":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
-                options={"--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository"},
+                options={"--version", "--host", "--auth-host", "--publisher-issuer", "--publisher-subject", "--publisher-repository", "--data-limit-mib"},
                 flags={"--confirm-all-projects", "--accept-requested-grant", "--yes"})
             source, version = parsed.positional[0], parsed.get("--version")
             issuer, subject = parsed.get("--publisher-issuer"), parsed.get("--publisher-subject")
@@ -59,7 +59,8 @@ def run(args, paths):
             record = manager.install(source, version, identity, host=parsed.get("--host"),
                                      confirm_all=parsed.has("--confirm-all-projects"),
                                      accept_requested_grant=parsed.has("--accept-requested-grant"),
-                                     confirm_operate=parsed.has("--yes"), confirm=confirm)
+                                     confirm_operate=parsed.has("--yes"), confirm=confirm,
+                                     data_limit_bytes=int(parsed.get("--data-limit-mib")) * 1024**2 if parsed.get("--data-limit-mib") is not None else None)
             print(f"Plugin {record['name']} installed at https://{record['host']}. Sign in with your passkey.")
         elif sub == "grants":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1,
@@ -72,10 +73,14 @@ def run(args, paths):
                            confirm_all=parsed.has("--confirm-all-projects"))
             print("Plugin grant updated. Queued jobs and sessions still obey the current project scope.")
         elif sub == "remove":
-            parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1)
+            parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1, flags={"--purge"})
             manager = PluginManager(paths, DockerPluginBackend(paths))
-            manager.remove(parsed.positional[0])
-            print("Plugin removed. Its grant, route, socket and running container are gone. Files remain for inspection.")
+            manager.remove(parsed.positional[0], purge=parsed.has("--purge"))
+            print("Plugin removed. Its grant, route, socket and running container are gone. Project files and backups remain for inspection.")
+            from boxmunge.plugin_storage import name as volume_name
+            volume = volume_name(parsed.positional[0])
+            print(f"The /data volume {volume} was purged." if parsed.has("--purge") else
+                  f"The persistent /data volume {volume} is retained. Add --purge when removing to delete it.")
         elif sub == "heal":
             parse_args("plugin", args[1:])
             manager = PluginManager(paths, DockerPluginBackend(paths))

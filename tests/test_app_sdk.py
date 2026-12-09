@@ -86,6 +86,8 @@ def test_one_line_socket_listener_really_serves_http(stack):
             code = '''from boxmunge_admin import listen_wsgi
 
 def app(env, start):
+    assert env["boxmunge.raw_target"] == "/admin/stats?cursor=a%2Fb%20c"
+    assert [v for k, v in env["boxmunge.headers"] if k.lower() == "x-sdk-value"] == ["one", "two"]
     start("200 OK", [("Content-Type", "application/json")])
     return [b'{"ok":true}']
 listen_wsgi(app)
@@ -105,7 +107,10 @@ await listenAdmin(createServer((req, res) => {res.setHeader("Content-Type", "app
             assert socket_path.stat().st_mode & 0o777 == 0o600
             connection = UnixHTTPConnection(socket_path)
             try:
-                connection.request("GET", "/admin/stats")
+                connection.putrequest("GET", "/admin/stats?cursor=a%2Fb%20c")
+                connection.putheader("X-SDK-Value", "one")
+                connection.putheader("X-SDK-Value", "two")
+                connection.endheaders()
                 response = connection.getresponse()
                 assert response.status == 200 and json.loads(response.read()) == {"ok": True}
             finally:

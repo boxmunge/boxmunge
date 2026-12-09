@@ -118,10 +118,25 @@
       for (const item of result.data.data) {
         const panel = node("div"); panel.append(node("h4", item.name));
         const output = node("pre", "Loading…"); panel.append(output); block.append(panel);
-        fetch(`/api/app-data?${new URLSearchParams({project, name: item.name})}`, {cache: "no-store"}).then((r) => r.json()).then((body) => {
-          if (!body.ok) throw new Error(body.error?.message || "App data is unavailable.");
-          output.textContent = JSON.stringify(JSON.parse(body.data.json), null, 2);
-        }).catch((error) => { output.textContent = error.message; });
+        const more = node("button", "Load more"); more.type = "button"; more.hidden = true; panel.append(more);
+        let cursor;
+        const load = async () => {
+          more.disabled = true;
+          try {
+            const params = {project, name: item.name};
+            if (cursor !== undefined) params.cursor = cursor;
+            const response = await fetch(`/api/app-data?${new URLSearchParams(params)}`, {cache: "no-store"});
+            const body = await response.json();
+            if (!body.ok) throw new Error(body.error?.message || "App data is unavailable.");
+            if (!isCurrent()) return;
+            const text = JSON.stringify(JSON.parse(body.data.json), null, 2);
+            output.textContent = cursor === undefined ? text : `${output.textContent}\n${text}`;
+            cursor = body.data.next_cursor;
+            more.hidden = cursor === undefined;
+          } catch (error) { panel.append(node("p", error.message)); }
+          finally { more.disabled = false; }
+        };
+        more.addEventListener("click", load); load();
       }
       for (const action of result.data.actions) {
         const form = node("div");

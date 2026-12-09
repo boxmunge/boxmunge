@@ -24,6 +24,7 @@ class PluginGrant:
     uid: int
     release: dict | None = None
     phase: str = "active"
+    data_limit_bytes: int | None = None
 
     @property
     def principal(self) -> Principal:
@@ -56,7 +57,7 @@ class PluginGrants:
             for name, entry in doc["plugins"].items():
                 Principal.plugin(name, Tier.OBSERVE)
                 if (not isinstance(entry, dict) or not {"revision", "grant", "projects", "host", "uid"} <= set(entry)
-                        or set(entry) - {"revision", "grant", "projects", "host", "uid", "release", "phase"}):
+                        or set(entry) - {"revision", "grant", "projects", "host", "uid", "release", "phase", "data_limit_bytes"}):
                     raise ValueError("invalid plugin registration")
                 tier = Tier(entry["grant"])
                 if tier not in (Tier.OBSERVE, Tier.OPERATE):
@@ -76,7 +77,13 @@ class PluginGrants:
                 release, phase = entry.get("release"), entry.get("phase", "active")
                 if phase not in ("installing", "active", "failed", "removing") or (release is not None and not isinstance(release, dict)):
                     raise ValueError("invalid plugin release or install phase")
-                result[name] = PluginGrant(name, entry["revision"], tier, projects, entry["host"], entry["uid"], release, phase)
+                data_limit = entry.get("data_limit_bytes")
+                if "data_limit_bytes" in entry:
+                    from boxmunge.plugin_storage import limit
+                    limit(data_limit)
+                    if not isinstance(release, dict) or not isinstance(release.get("publisher"), dict):
+                        raise ValueError("plugin data requires a pinned publisher")
+                result[name] = PluginGrant(name, entry["revision"], tier, projects, entry["host"], entry["uid"], release, phase, data_limit)
             if len({g.uid for g in result.values()}) != len(result) or len({g.host for g in result.values()}) != len(result):
                 raise ValueError("plugin UIDs and UI hosts must be unique")
             return result

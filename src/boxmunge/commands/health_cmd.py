@@ -374,6 +374,7 @@ def _checks(paths: BoxPaths) -> list[tuple[str, Callable[[], HealthCheck]]]:
         ("autofix-queue", _in("autofix", "check_autofix_queue", paths)),
         ("service-users", _in("service_users", "check_service_users", paths)),
         ("registry", _in("registry", "check_registry_drift", paths)),
+        ("plugin-storage", _in("plugin_storage", "check_plugin_storage", paths)),
         ("cdn-trust", _in("cdn_trust", "check_cdn_trust", paths)),
         ("ufw", lambda: _in("hardening", "check_ufw", ssh_port=_ssh_port(paths))()),
         ("crowdsec", _in("hardening", "check_crowdsec")),

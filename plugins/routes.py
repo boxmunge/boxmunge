@@ -12,12 +12,16 @@ PLATFORM = {"project.pause", "project.resume", "project.backup", "project.unstag
 POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm"}
 
 
-def query(target, fields):
-    values = parse_qs(urlsplit(target).query, keep_blank_values=True, max_num_fields=4)
-    if set(values) != set(fields) or any(len(v) != 1 for v in values.values()):
+def query(target, fields, *, optional=()):
+    values = parse_qs(urlsplit(target).query, keep_blank_values=True, max_num_fields=4, errors="strict")
+    if not set(fields) <= set(values) or set(values) - set(fields) - set(optional) or any(len(v) != 1 for v in values.values()):
         raise ValueError("Send each required query field exactly once.")
     result = {k: v[0] for k, v in values.items()}
     for key, value in result.items():
+        if key == "cursor":
+            if len(value.encode("utf-8")) > 512:
+                raise ValueError("Pagination cursors are limited to 512 UTF-8 bytes.")
+            continue
         pattern = PROJECT if key == "project" else NAME if key == "name" else JOB
         if not pattern.fullmatch(value):
             raise ValueError("Invalid project, endpoint or approval name.")

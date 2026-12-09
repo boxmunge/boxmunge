@@ -490,3 +490,31 @@ class TestBackupAllIsolation:
         mock_notify.assert_called_once()
         assert mock_notify.call_args[0][1] == ["bbb"]
         assert "ERROR: backup-all: aaa: disk went away" in capsys.readouterr().err
+
+
+def test_registered_plugin_data_uses_encrypted_signed_backup_pipeline_even_without_dump_tools(paths, monkeypatch):
+    from types import SimpleNamespace
+    from boxmunge import plugin_store
+    from boxmunge.backup_standing import backup_due
+    _setup_project(paths, MANIFEST_NO_BACKUP)
+    publisher = {"issuer": "https://issuer.example", "subject": "publisher"}
+    grant = SimpleNamespace(data_limit_bytes=256 * 1024**2, release={"publisher": publisher})
+    monkeypatch.setattr(plugin_store, "installed", lambda _: {"myapp": grant})
+    assert backup_due(paths, "myapp")
+    with patch.object(backup_cmd, "execute_dump") as dump, patch("boxmunge.backup.encrypt_to_temp", side_effect=_encrypted) as encrypt:
+        dump.return_value = paths.project_backups("myapp") / "raw.tar.gz"
+        dump.return_value.write_bytes(b"plugin volume archive")
+        assert run_backup("myapp", paths) == 0
+        assert dump.call_args.kwargs["plugin_publisher"] == publisher
+        encrypt.assert_called_once()
+        assert not dump.return_value.exists()
+        snapshots = [p for p in paths.project_backups("myapp").iterdir() if p.name.endswith(".age")]
+        assert len(snapshots) == 1
+        assert snapshots[0].with_name(snapshots[0].name + ".sig").exists()
+
+
+def test_manifest_alone_never_selects_platform_plugin_volume_backup(paths):
+    _setup_project(paths, MANIFEST_NO_BACKUP + "plugin: {name: myapp}\n")
+    with patch.object(backup_cmd, "execute_dump") as dump:
+        assert run_backup("myapp", paths) == 0
+        dump.assert_not_called()

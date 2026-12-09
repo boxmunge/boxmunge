@@ -244,3 +244,21 @@ def test_refused_remove_keeps_revoked_registration_and_reports_failure(manager, 
     with pytest.raises(ActionError, match="not active"):
         manager.store.get("dashboard")
     assert "running container are gone" not in capsys.readouterr().out
+
+
+def test_data_limit_defaults_and_survives_update_unless_operator_changes_it(manager):
+    assert install(manager)["data_limit_bytes"] == 256 * 1024**2
+    assert install(manager, data_limit_bytes=512 * 1024**2)["data_limit_bytes"] == 512 * 1024**2
+    assert install(manager)["data_limit_bytes"] == 512 * 1024**2
+    with pytest.raises(ValueError, match="data limit"):
+        install(manager, data_limit_bytes=1)
+
+
+def test_remove_retains_data_by_default_and_only_passes_purge_explicitly(manager):
+    install(manager)
+    observed = []
+    manager.backend.remove = lambda name, entry, entries, **kwargs: observed.append(kwargs)
+    manager.remove("dashboard")
+    install(manager)
+    manager.remove("dashboard", purge=True)
+    assert observed == [{}, {"purge": True}]

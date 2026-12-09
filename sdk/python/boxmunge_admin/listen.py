@@ -43,6 +43,12 @@ class _Server(WSGIServer):
 
 
 class _Handler(WSGIRequestHandler):
+    def get_environ(self):
+        environ = super().get_environ()
+        environ["boxmunge.raw_target"] = self.path
+        environ["boxmunge.headers"] = list(self.headers.raw_items())
+        return environ
+
     def __init__(self, request, client_address, server):
         super().__init__(request, ("unix", 0), server)
 

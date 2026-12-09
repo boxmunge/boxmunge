@@ -10,8 +10,10 @@ from boxmunge.api.schema import STRING, arr, enum, obj
 from boxmunge.app_bridge import endpoint, resolve
 
 NAME = {"type": "string", "pattern": "[a-z][a-z0-9_]{0,62}"}
-PARAMS = obj({"project": PROJECT_PARAM, "name": NAME})
+CURSOR = {"type": "string", "maxLength": 512}
+PARAMS = obj({"project": PROJECT_PARAM, "name": NAME, "cursor": CURSOR}, optional=("cursor",))
 RESULT = obj({"json": STRING})
+DATA_RESULT = obj({"json": STRING, "next_cursor": CURSOR}, optional=("next_cursor",))
 
 
 def _relay(ctx):
@@ -56,7 +58,7 @@ ACTIONS = (
             "actions": arr(obj({"name": STRING, "description": STRING, "risk": enum("low", "high"), "params_schema": STRING}))}),
         handler=_catalog),
     Action(name="app.data", tier=Tier.OBSERVE, summary="Read one named app data endpoint through apid.",
-        params=PARAMS, result=RESULT, handler=_data),
+        params=PARAMS, result=DATA_RESULT, handler=_data),
     Action(name="app.action", tier=Tier.OPERATE, summary="Run one declared app action under the project's lock.",
         params=obj({"project": PROJECT_PARAM, "name": NAME, "arguments": {**STRING, "maxLength": 16384}}),
         result=RESULT, handler=_action, locks=("project",), job=True, risk=_risk, resolve=_plan,

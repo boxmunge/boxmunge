@@ -6,16 +6,17 @@ PLUGIN_USAGE = {
            --publisher-issuer URL --publisher-subject '^EXPECTED$'
            [--publisher-repository owner/repository] [--host ui.example.com]
            [--auth-host auth.example.com]  # first UI setup only
-           [--confirm-all-projects]
+           [--confirm-all-projects] [--data-limit-mib N]
        sudo boxmunge-server plugin grants NAME --grant observe|operate
            --projects myapp,other|all [--confirm-all-projects]
-       sudo boxmunge-server plugin remove NAME
+       sudo boxmunge-server plugin remove NAME [--purge]
        sudo boxmunge-server plugin heal
 
 Install a signed OCI image with /boxmunge/manifest.yml inside it. Publisher
 flags pin the identity you reviewed. Floating releases are refused. Set up
 ui first, or pass --auth-host on the first install. DNS must point at this box. Plugins get only their own socket mount
-and private ingress. Removal keeps files for inspection; heal restores host
+and private ingress, plus a persistent /data volume (256 MiB admission limit by default).
+Removal keeps /data unless --purge, and keeps project files/backups for inspection; heal restores host
 wiring from root-owned registrations after an interrupted install or upgrade.""",
     "ui": """Usage: boxmunge ui enroll [--label NAME] [--wait]
        boxmunge ui enrollment ID

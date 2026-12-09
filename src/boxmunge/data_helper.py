@@ -58,9 +58,9 @@ def run_helper(label: str, mounts: list[str], script: str, *, check: bool = True
     return _helper(label, mounts, script, check=check, timeout=timeout).returncode
 
 
-def helper_output(label: str, mounts: list[str], script: str) -> str:
+def helper_output(label: str, mounts: list[str], script: str, *, timeout: int = _TIMEOUT) -> str:
     """Run `script` in the helper with `mounts`; return what it printed."""
-    return _helper(label, mounts, script, check=True, timeout=_TIMEOUT).stdout
+    return _helper(label, mounts, script, check=True, timeout=timeout).stdout
 
 
 def helper_result(label: str, mounts: list[str], script: str) -> subprocess.CompletedProcess[str]:

@@ -2,6 +2,7 @@
 """Apid owns app signing and relay. Callers hold the project's lock."""
 import hashlib
 import os
+from urllib.parse import urlencode
 
 from boxmunge.admin_manifest import arguments, contract
 from boxmunge.api.admission import canonical, parse
@@ -76,6 +77,12 @@ class AppRelay:
 
     def data(self, params, principal):
         declared, item = endpoint(self.paths, params, "data")
+        if "cursor" in params:
+            try:
+                cursor(params["cursor"])
+            except (ValueError, UnicodeError) as exc:
+                raise ActionError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
+            item = {**item, "path": item["path"] + "?" + urlencode({"cursor": params["cursor"]})}
         binding = self.keys.binding(params["project"])
         target = {**item, **binding, "project_id": binding["project"], "method": "GET", "body": ""}
         return self._request(params, principal.id, target, item.get("response_schema"))
@@ -108,6 +115,9 @@ class AppRelay:
             if response_schema is not None and validate(response_schema, value):
                 raise ValueError("App JSON does not match its declared response schema.")
             result = {"json": canonical(value)}
+            if target["method"] == "GET" and isinstance(value, dict) and "next_cursor" in value:
+                cursor(value["next_cursor"])
+                result["next_cursor"] = value["next_cursor"]
         except TransportError as exc:
             outcome(self.audit, self.paths, principal, "app.relay", "failed", metadata)
             advice = (f" The app may already have acted. Inspect its state and job show {job_id} before asking again."
@@ -160,3 +170,10 @@ def _response_value(value, depth):
             _response_value(item, depth + 1)
     elif isinstance(value, str):
         value.encode("utf-8")
+
+
+def cursor(value):
+    """A cursor is opaque UTF-8; never decode or normalize its contents."""
+    if not isinstance(value, str) or len(value.encode("utf-8")) > 512:
+        raise ValueError("A pagination cursor must be a UTF-8 string of at most 512 bytes.")
+    return value

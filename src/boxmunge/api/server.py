@@ -78,7 +78,7 @@ class ApiApp:
         path = "<unparsed target>"
         try:
             path = urlsplit(target).path
-            return self._route(method, path, body)
+            return self._route(method, target if path.startswith("/v1/apps/") else path, body)
         except ActionError as e:
             return e.http_status, error_body(e)
         except Exception as e:
@@ -127,12 +127,20 @@ class ApiApp:
             # 202: a job action was queued, and data is its job record.
             return 202 if result.job else 200, ok_body(result.data, action=result.action)
         if method == "GET" and path.startswith("/v1/apps/"):
-            parts = path.split("/")
-            if len(parts) == 5 and parts[4] == "catalog":
+            from urllib.parse import parse_qs, urlsplit
+            target = urlsplit(path)
+            parts = target.path.split("/")
+            try:
+                query = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1, errors="strict")
+            except (ValueError, UnicodeError) as exc:
+                raise ActionError(ErrorCode.INVALID_PARAMS, "Send at most one valid UTF-8 cursor parameter.") from exc
+            if set(query) - {"cursor"} or any(len(values) != 1 for values in query.values()):
+                raise ActionError(ErrorCode.INVALID_PARAMS, "Send at most one cursor parameter.")
+            if len(parts) == 5 and parts[4] == "catalog" and not query:
                 result = self._invoker.invoke("app.catalog", {"project": parts[3]}, self._principal)
                 return 200, ok_body(result.data, action=result.action)
             if len(parts) == 6 and parts[4] == "data":
-                result = self._invoker.invoke("app.data", {"project": parts[3], "name": parts[5]}, self._principal)
+                result = self._invoker.invoke("app.data", {"project": parts[3], "name": parts[5], **{k: v[0] for k, v in query.items()}}, self._principal)
                 return 200, ok_body(result.data, action=result.action)
         if method == "GET" and path == "/v1/ui":
             auth = self._invoker._authorization

@@ -12,7 +12,8 @@ class PluginStore(PluginGrants):
     def entries(self):
         return {name: {"revision": grant.revision, "grant": grant.tier.value,
             "projects": grant.projects if grant.projects == "all" else list(grant.projects),
-            "host": grant.host, "uid": grant.uid, "release": grant.release, "phase": grant.phase}
+            "host": grant.host, "uid": grant.uid, "release": grant.release, "phase": grant.phase,
+            **({"data_limit_bytes": grant.data_limit_bytes} if grant.data_limit_bytes is not None else {})}
             for name, grant in self.read().items()}
 
     def write(self, entries):

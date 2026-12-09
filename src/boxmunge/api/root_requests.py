@@ -44,7 +44,14 @@ class RootRequests:
                   if offset + grant.uid == peer[1] and grant.phase == "active"]
         if len(grants) != 1:
             raise ActionError(ErrorCode.FORBIDDEN, "The peer has no active plugin registration.")
-        return ApiApp(self.invoker, grants[0].principal, mode="installed")
+        grant = grants[0]
+        if grant.data_limit_bytes is not None:
+            from boxmunge.plugin_storage import require_room
+            try:
+                require_room(grant.name, {"uid": grant.uid, "data_limit_bytes": grant.data_limit_bytes, "release": grant.release})
+            except (ValueError, RuntimeError, OSError) as exc:
+                raise ActionError(ErrorCode.UNAVAILABLE, str(exc)) from exc
+        return ApiApp(self.invoker, grant.principal, mode="installed")
 
     def plugin(self, doc, peer):
         app = self.app(peer)

@@ -14,6 +14,8 @@ admin:
   data:
     stats:
       path: /admin/stats
+    history:
+      path: /admin/history
   actions:
     increment:
       path: /admin/increment
@@ -48,3 +50,14 @@ Rotate with `sudo boxmunge-server ui app-keys rotate sample`, then redeploy if
 needed. The project ID stays the same; old signatures and queued plans fail.
 Reload the public file for every request, as the example does. After a timeout,
 inspect the app database and job outcome before requesting another increment.
+
+The history read serves two rows at a time. Call `app.data` with `name: history`;
+when the result contains `next_cursor`, send that exact string as `cursor` on
+the next call. The dashboard kit provides a **Load more** button. Apid passes
+cursors through unchanged and limits them to 512 UTF-8 bytes. Omit
+`next_cursor` on the final page. Empty strings are valid cursors if your app
+uses them. The app chooses cursor meaning and must validate it itself.
+
+Signatures cover the raw query as well as the path. The WSGI helper supplies
+`environ["boxmunge.raw_target"]` and `environ["boxmunge.headers"]` for verification;
+use these instead of reconstructed, decoded WSGI fields.

@@ -68,6 +68,7 @@ NOT_IMAGES = frozenset({
     "no-new-privileges:true", "no-new-privileges:true.",  # security_opt
     "ok:1048576", "ok:1114112", "ok:1245184",  # expected output
     "plugin:dashboard",                # API principal name
+    "r:gz",                            # tarfile gzip-read mode, not a registry image
     "service:db",                      # network_mode
 })
 

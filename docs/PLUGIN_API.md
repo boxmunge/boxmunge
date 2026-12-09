@@ -577,8 +577,8 @@ incomplete for a given target refuse plugin execution and name the SSH command t
 
 `app.catalog` takes `project` and returns named data endpoints and actions. Each
 action has a description, trusted `risk` and `params_schema` as JSON text.
-`app.data` takes `project` and `name`. Its `json` result is a JSON string: parse
-it once to get the app's bounded data. These reads hold the project lock.
+`app.data` takes `project`, `name` and an optional `cursor`. Its `json` result is a JSON string: parse
+it once to get the app's bounded data. Reads use the per-plugin app concurrency cap; they do not hold the project lock during socket I/O.
 
 `app.action` takes `project`, `name` and `arguments` as a JSON string. It is a
 plugin-only job. Arguments must match the manifest's closed object schema.
@@ -598,7 +598,7 @@ Requests expire within 60 seconds. Apps must verify the Ed25519 signature and
 atomically claim its nonce in durable storage before acting. Both SDKs pass the
 same vectors. See [SDK instructions](../sdk/README.md) and the optional
 [sample endpoint](../sample-project/admin/README.md). Timeouts are 100–5000 ms,
-responses 1–262144 bytes, and arguments at most 16384 bytes. Defaults are 2000 ms
+responses 1–1048576 bytes, and arguments at most 16384 bytes. Defaults are 2000 ms
 and 65536 bytes. Redirects, compressed responses and non-JSON replies fail.
 
 A durable claim is written before an action is sent. The same job is never sent
@@ -645,3 +645,39 @@ Plugin-requested `project.backup` snapshots have kind `plugin`, with their own r
 unpaired snapshots per project. They never count against or prune the five operator `manual`
 snapshots. Nightly and other safety snapshots keep their existing separate retention rules.
 The `backups.list` result reports the kind, and ordinary signed restore can select a plugin snapshot.
+
+
+### Persistent plugin storage and paged app data
+
+Every installed plugin receives its own persistent Docker volume at `/data`,
+writable by its mapped UID and mode 0700. It has no project files or secrets
+beside it. Removal retains this volume; `plugin remove NAME --purge` deletes
+it explicitly. Retained data is bound to the reviewed publisher, including
+across removal and reinstall. A different publisher requires operator inspection
+and deletion of that retained volume before installation.
+
+The default limit is 256 MiB. Operators may raise it at install with
+`--data-limit-mib N` (up to 1048576 MiB); updates keep the previous limit when
+this flag is omitted. Boxmunge uses Docker's portable local volume driver,
+which provides no per-volume hard write quota. Health warns at 80% of allocated
+disk bytes and reports an error at the limit. New plugin API requests and
+starts then refuse with a message explaining how to free space or raise the
+limit. Admission measurements are cached for at most five seconds; health
+always measures again. This fallback cannot stop an already running plugin
+from writing directly to `/data`, and operators must retain host disk headroom.
+
+The plugin project's ordinary encrypted, signed backups include a tar archive
+of `/data`, made by the fixed platform helper without tools from the plugin
+image. Backups contain volume-relative paths. Live files should use
+application-level consistency (for example SQLite transactions/checkpoints).
+Removal retains project files and backups for inspection even with `--purge`.
+
+For large data reads, return one JSON object with your page data and an optional
+`next_cursor` string. Apid preserves the complete JSON and also returns
+`next_cursor` beside `json`. Send that exact value in the next `app.data`
+request's `cursor`, or in `GET /v1/apps/PROJECT/data/NAME?cursor=...` using normal
+query encoding. Cursors are opaque UTF-8 strings of at most 512 bytes, including
+empty strings; omit `next_cursor` to mark the final page. Apid signs the exact
+encoded query. The dashboard kit appends pages through **Load more**. Each page
+must fit the endpoint's `max_bytes` (64 KiB default, 1 MiB maximum). See the
+[sample history endpoint](../sample-project/admin/README.md).

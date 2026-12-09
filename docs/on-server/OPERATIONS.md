@@ -4678,7 +4678,11 @@ Use `sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z` with
 `--publisher-issuer URL --publisher-subject '^EXPECTED$'`. These flags pin the publisher
 you reviewed. GitHub publishers also need `--publisher-repository owner/repository`.
 The signed image must contain `/boxmunge/manifest.yml`. Installation reads it without running
-the image. The image then runs by digest, with only its API socket directory mounted.
+the image. The image then runs by digest with its own API socket directory and persistent `/data` volume mounted.
+The default storage admission limit is 256 MiB; raise it with `--data-limit-mib N`.
+The portable local Docker driver has no hard write quota: health warns at 80%, and API requests
+and starts refuse at the limit. An already running plugin can still write files; keep host disk headroom.
+Project backups include `/data` through the platform helper, encrypted and signed as usual.
 The UI and auth hosts must have DNS records pointing to this box. `--host` sets the UI host.
 A declaration for all projects needs `--confirm-all-projects`.
 
@@ -4686,7 +4690,10 @@ A declaration for all projects needs `--confirm-all-projects`.
 changes scope and revokes earlier queued authority. Use `all --confirm-all-projects` only after
 reviewing that wider access. Plugins can never receive govern or platform authority.
 `sudo boxmunge-server plugin remove NAME` revokes access before removing routes, sockets and
-containers. It keeps files for inspection. A failed install stays unadmitted and visible in
+containers. It retains `/data`; add `--purge` to delete that volume explicitly.
+Project files and backups remain for inspection in either case. Retained data is bound to its
+original publisher, so changing publisher after removal requires manual inspection and deletion
+of that volume. A failed install stays unadmitted and visible in
 `plugin list`. Retry that install or removal. `sudo boxmunge-server plugin heal` rebuilds host
 wiring from the root-owned registrations after an interrupted install or platform upgrade.
 
