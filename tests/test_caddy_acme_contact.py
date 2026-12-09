@@ -157,16 +157,12 @@ def test_only_the_global_options_email_goes(tmp_path):
 @pytest.mark.parametrize("site,text", [
     ("tls", "shop.example.com {\n    tls ops@example.com\n    reverse_proxy web:8080\n}\n"),
     ("email", "shop.example.com {\n    tls {\n        email ops@example.com\n    }\n}\n"),
-    ("one-line-global", None),
 ])
 def test_an_email_set_elsewhere_leaves_the_accounts_and_never_restarts(tmp_path, site, text):
-    caddyfile = "{ email ops@example.com }\n" + TAIL if text is None else FRESH
-    box = Box(tmp_path, caddyfile, OLD_ACCOUNTS, running=True)
-    named = box.caddyfile
-    if text is not None:
-        (tmp_path / "caddy" / "sites").mkdir()
-        named = tmp_path / "caddy" / "sites" / "shop.conf"
-        named.write_text(text)
+    box = Box(tmp_path, FRESH, OLD_ACCOUNTS, running=True)
+    (tmp_path / "caddy" / "sites").mkdir()
+    named = tmp_path / "caddy" / "sites" / "shop.conf"
+    named.write_text(text)
     for _ in range(2):                           # every install run, not just the first
         result = box.run()
         assert result.returncode == 0, result.stderr
@@ -296,14 +292,25 @@ def test_it_holds_the_caddy_config_lock(tmp_path):
     assert proc.wait(timeout=30) == 0 and box.caddyfile.read_text() == FRESH
 
 
-def test_install_runs_it_after_the_issuer_step_and_notes_each_failure() -> None:
+def test_install_runs_it_after_the_issuer_step_and_notes_a_failure() -> None:
     install = (REPO / "install.sh").read_text()
     issuer = install.index("\nrefresh_caddy_issuer\n")
-    contact = install.index("\nrefresh_caddy_contact\n")
-    assert issuer < contact
-    body = install[install.index("refresh_caddy_contact() {"):contact]
-    assert 'bootstrap/caddy-acme-contact.sh"' in body
-    assert '=~ ^[034]$' in body                  # not after a failed issuer rewrite
-    for code in ("3)", "4)", "*)"):
-        assert code in body
-    assert body.count("note_incomplete") == 3
+    line = next(ln for ln in install.splitlines() if "bootstrap/caddy-acme-contact.sh" in ln)
+    assert issuer < install.index(line)
+    assert "|| note_incomplete" in line
+
+
+@pytest.mark.parametrize("text", [
+    "{\n    email admin@example.com\n}\n" + TAIL,
+    "{\n    email admin@example.com\n    servers {\n    }\n}\n" + TAIL,
+    "{ email admin@example.com }\n" + TAIL,
+], ids=["install-shape", "hand-shaped", "one-line"])
+def test_nothing_is_done_until_the_caddyfile_names_an_issuer(tmp_path, text):
+    # caddy-issuer.sh finds install's old Caddyfile by its email line; a run of
+    # it that failed must still find it next time.
+    box = Box(tmp_path, text, OLD_ACCOUNTS, running=True)
+    result = box.run()
+    assert result.returncode == 0, result.stderr
+    assert "no certificate issuer is set yet" in result.stdout
+    assert box.caddyfile.read_text() == text and box.accounts() == OLD_ACCOUNTS
+    assert _restarts(box) == 0

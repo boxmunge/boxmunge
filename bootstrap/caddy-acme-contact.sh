@@ -25,7 +25,9 @@
 # (`email`, `tls <address>`), Caddy would register that account again after
 # every removal: the accounts are left, Caddy is not restarted, and a warning
 # names the file. With Caddy stopped only the file changes; the next install
-# run checks the stored accounts.
+# run checks the stored accounts. Until the Caddyfile names a certificate
+# issuer, nothing is done: caddy-issuer.sh finds install's old Caddyfile by its
+# email line, so a run of it that failed still finds it next time.
 #
 # Exit 0 done or nothing to do; 1 the Caddyfile was not changed, or a docker
 # call hung; 3 the stored accounts were not removed; 4 Caddy was not
@@ -190,6 +192,10 @@ find_stale() {
 if [[ -L "${CADDYFILE}" || ! -f "${CADDYFILE}" ]]; then
     echo "ERROR: ${CADDYFILE} is missing or not a regular file" >&2
     exit 1
+fi
+if ! grep -Eq '^[[:space:]]*(cert_issuer|acme_ca|local_certs)([[:space:]]|$)' "${CADDYFILE}"; then
+    echo "  Caddyfile: no certificate issuer is set yet, so its email setting is left for now"
+    exit 0
 fi
 previous="$(mktemp)"
 updated="$(mktemp)"
