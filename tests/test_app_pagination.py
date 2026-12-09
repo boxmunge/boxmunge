@@ -138,3 +138,32 @@ def test_real_transport_one_mebibyte_boundary(monkeypatch, extra):
         left.close()
         thread.join(2)
     assert not thread.is_alive()
+
+
+def test_long_data_deadline_is_opt_in_and_actions_stay_bounded():
+    doc = copy.deepcopy(MANIFEST)
+    assert contract(doc)["data"]["stats"]["timeout_ms"] == 2000
+    doc["admin"]["data"]["stats"]["timeout_ms"] = 15000
+    assert contract(doc)["data"]["stats"]["timeout_ms"] == 15000
+    doc["admin"]["actions"]["refresh"]["timeout_ms"] = 15000
+    with pytest.raises(ValueError, match="actions.*5000"):
+        contract(doc)
+    doc["admin"]["actions"]["refresh"]["timeout_ms"] = 5000
+    doc["admin"]["data"]["stats"]["timeout_ms"] = 15001
+    with pytest.raises(ValueError, match="data.*15000"):
+        contract(doc)
+
+
+def test_declared_long_deadline_reaches_the_app_transport(paths, keys):
+    doc = copy.deepcopy(MANIFEST)
+    doc["admin"]["data"]["stats"]["timeout_ms"] = 15000
+    paths.project_dir("myapp").mkdir(exist_ok=True)
+    paths.project_manifest("myapp").write_text(yaml.safe_dump(doc))
+    calls = []
+    class Transport:
+        def request(self, path, uid, gid, method, target, body, headers, timeout, cap):
+            calls.append(timeout)
+            return b'{"complete":true}'
+    result = AppRelay(paths, 0, keys=keys, transport=Transport()).data({"project": "myapp", "name": "stats"}, PLUGIN)
+    assert json.loads(result["json"])["complete"] is True
+    assert calls == [15000]

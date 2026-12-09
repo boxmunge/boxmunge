@@ -18,10 +18,10 @@ class Client:
         self.path = path
 
     def call(self, operation, fields):
-        connection = http.client.HTTPConnection("boxmunge-local", timeout=15)
+        connection = http.client.HTTPConnection("boxmunge-local", timeout=20)
         peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            peer.settimeout(15)
+            peer.settimeout(20)
             peer.connect(str(self.path))
             connection.sock = peer
             connection.request("POST", "/v1/local/" + operation, body=json.dumps(fields),

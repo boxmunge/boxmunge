@@ -197,3 +197,9 @@ synthetic approval flow do not replace a real passkey/browser check on HTTPS.
 
 App notifications can be pushed through the existing plugin SSE stream. See
 [app event declarations, SDK writers, resume and measured delivery guarantees](APP_EVENTS.md).
+
+
+For slow app data, page it, or declare a longer `timeout_ms` on that data
+endpoint (2000 ms default, up to 15000 ms). The two-read limit per plugin still
+applies while a long read is running. Render a loading state and keep page
+sizes bounded; action deadlines remain at most 5000 ms.

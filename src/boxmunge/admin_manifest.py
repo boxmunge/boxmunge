@@ -46,8 +46,9 @@ def contract(manifest):
                 raise ValueError("Each named admin endpoint needs a different path for its HTTP method.")
             seen.add(entry["path"])
             timeout, cap = entry.get("timeout_ms", 2000), entry.get("max_bytes", 65536)
-            if type(timeout) is not int or not 100 <= timeout <= 5000 or type(cap) is not int or not 1 <= cap <= 1048576:
-                raise ValueError("Admin timeout_ms must be 100–5000 and max_bytes must be 1–1048576.")
+            timeout_limit = 15000 if kind == "data" else 5000
+            if type(timeout) is not int or not 100 <= timeout <= timeout_limit or type(cap) is not int or not 1 <= cap <= 1048576:
+                raise ValueError(f"Admin {kind} timeout_ms must be 100–{timeout_limit} and max_bytes must be 1–1048576.")
             endpoint = {**entry, "timeout_ms": timeout, "max_bytes": cap}
             if "response_schema" in entry:
                 check_schema(entry["response_schema"])

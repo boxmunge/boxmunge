@@ -49,7 +49,7 @@ class UpstreamError(Exception):
 
 class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path: Path) -> None:
-        super().__init__("localhost", timeout=5)
+        super().__init__("localhost", timeout=20)
         self.path = str(path)
         self.stream_transport: socket.socket | None = None
 

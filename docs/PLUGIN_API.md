@@ -597,7 +597,7 @@ socket directories: `ui app-keys provision`, `ui app-keys rotate`, `ui app-keys 
 Requests expire within 60 seconds. Apps must verify the Ed25519 signature and
 atomically claim its nonce in durable storage before acting. Both SDKs pass the
 same vectors. See [SDK instructions](../sdk/README.md) and the optional
-[sample endpoint](../sample-project/admin/README.md). Timeouts are 100–5000 ms,
+[sample endpoint](../sample-project/admin/README.md). Data timeouts are 100–15000 ms and action timeouts are 100–5000 ms;
 responses 1–1048576 bytes, and arguments at most 16384 bytes. Defaults are 2000 ms
 and 65536 bytes. Redirects, compressed responses and non-JSON replies fail.
 
@@ -685,3 +685,11 @@ must fit the endpoint's `max_bytes` (64 KiB default, 1 MiB maximum). See the
 
 App notifications can be pushed through the existing plugin SSE stream. See
 [app event declarations, SDK writers, resume and measured delivery guarantees](plugins/APP_EVENTS.md).
+
+
+For a slow read, **page it, or declare a longer timeout** in the data endpoint's
+`timeout_ms` (2000 default, 15000 maximum). Long reads consume the same two
+concurrent app-read slots per plugin; a third read refuses promptly as busy.
+They do not hold the project lock during socket I/O. Action timeouts remain
+limited to 5000 ms. Set a realistic data deadline; pagination is usually better
+for long histories and large payloads.
