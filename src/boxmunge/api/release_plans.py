@@ -135,7 +135,7 @@ def rollback(params, paths):
             "code": _code(target.tree), "policy": governed}
 
 
-def _candidate_images(paths, project, tree, manifest, params):
+def _candidate_images(paths, project, tree, manifest, params, ref):
     from boxmunge.release_target import ReleaseTarget
     from boxmunge.staged_release import ComposeTarget
     from boxmunge.supply_chain.ledger import read_ledger
@@ -146,7 +146,7 @@ def _candidate_images(paths, project, tree, manifest, params):
     # This reuses the release resolver. It does not pull or build during
     # admission: missing local registry images need an SSH pull/stage first.
     digests = resolve_release_digests(target, services, pull=not params.get("no_pull", False),
-        ledger=read_ledger(paths, project), rerun=f"prod-deploy {project}")
+        ledger=read_ledger(paths, project), rerun=f"stage {project} --ref {ref}")
     return _recorded(digests)
 
 
@@ -185,4 +185,4 @@ def candidate(name, params, paths):
         validate_release_tree(tree, project, paths, "ui-plan", staging=name == "project.stage")
         return {"project": project, "environment": "staging" if name == "project.stage" else "production",
             "kind": kind, "ref": ref, "bundle_sha256": bundle_hash, "code": _code(tree),
-            "policy": governed, "digests": _candidate_images(paths, project, tree, manifest, params)}
+            "policy": governed, "digests": _candidate_images(paths, project, tree, manifest, params, ref)}

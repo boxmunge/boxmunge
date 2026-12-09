@@ -268,3 +268,17 @@ def test_rescan_uses_session_proof_and_existing_scan_core(system, paths, monkeyp
             _rescan({"project": "myapp"}, ctx)
         assert exc.value.code is ErrorCode.BUSY
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("ref", ["a" * 40, "myapp-2026-10-16T090000000000"])
+def test_candidate_image_remedy_stages_the_exact_candidate(paths, tmp_path, monkeypatch, ref):
+    from boxmunge.api.release_plans import _candidate_images
+    from boxmunge.release_target import DeployRefused
+    monkeypatch.setattr("boxmunge.api.release_plans.resolve_compose_config", lambda *a: {
+        "services": {"web": {"image": "registry.example.com/web:1"}}})
+    # A locally loaded image with no registry digest cannot be admitted.
+    monkeypatch.setattr("boxmunge.docker_containers.local_image", lambda *a: LocalImage("sha256:" + "2" * 64, ()))
+    with pytest.raises(DeployRefused) as exc:
+        _candidate_images(paths, "myapp", tmp_path, {}, {}, ref)
+    assert "docker pull registry.example.com/web:1" in str(exc.value)
+    assert f"stage myapp --ref {ref}" in str(exc.value)
