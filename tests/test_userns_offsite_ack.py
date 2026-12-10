@@ -47,9 +47,8 @@ def test_acceptance_writes_all_records_and_consumes_the_private_file(accepted, h
 
 def test_no_accepted_record_means_no_ack_file(accepted, monkeypatch):
     paths, _ = accepted
-    from boxmunge.api.audit import AuditError
     paths.audit_log.unlink()
-    with pytest.raises(AuditError, match="missing"):
+    with pytest.raises(ack.MigrationError, match="audit log: .*missing"):
         ack.record_ack(paths, how="typed", by="deploy", target="manual")
     assert not (paths.upgrade_root / ack.ACK_FILE).exists()
 

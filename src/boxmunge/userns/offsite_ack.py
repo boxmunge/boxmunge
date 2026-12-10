@@ -8,7 +8,7 @@ import stat
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from boxmunge.api.audit import AuditLog, audit_record
+from boxmunge.api.audit import AuditError, AuditLog, audit_record
 from boxmunge.config import load_config
 from boxmunge.fileutil import atomic_write_bytes, fsync_dir
 from boxmunge.fs_nofollow import unlink_nofollow
@@ -47,8 +47,11 @@ def record_ack(paths: BoxPaths, *, how: str, by: str, target: str) -> dict:
     params = {k: doc[k] for k in ("how", "by", "target")}
     # Root may append to the installed append-only log using O_APPEND.
     # Fail closed before creating an acknowledgement if that append fails.
-    AuditLog(paths.audit_log, create=False).append(
-        audit_record(by, "userns.offsite_ack", "accepted", params=params))
+    try:
+        AuditLog(paths.audit_log, create=False).append(
+            audit_record(by, "userns.offsite_ack", "accepted", params=params))
+    except AuditError as e:
+        raise MigrationError(f"cannot record the acknowledgement in the audit log: {e}") from e
     atomic_write_bytes(paths.upgrade_root / ACK_FILE,
                        (json.dumps(doc, sort_keys=True) + "\n").encode(), mode=0o600,
                        owner=(os.geteuid(), os.getegid()))

@@ -16,7 +16,6 @@ import sys
 from pathlib import Path
 
 from boxmunge.commands.argv import parse_args, usage_error
-from boxmunge.api.audit import AuditError
 from boxmunge.config import ConfigError
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError
@@ -173,6 +172,6 @@ def cmd_userns(args: list[str]) -> None:
         print(e.report.text(), file=sys.stderr)
         sys.exit(1)
     except (MigrationError, JournalError, LockError, DockerError, ShiftRefused, VolumeError,
-            ImageError, DaemonConfigError, uo.RemapError, ConfigError, AuditError, OSError) as e:
+            ImageError, DaemonConfigError, uo.RemapError, ConfigError, OSError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(2 if sub == "offsite-needed" else 1)
