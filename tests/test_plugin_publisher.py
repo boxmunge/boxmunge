@@ -228,3 +228,47 @@ def test_the_install_command_refuses_an_unbindable_pin_before_any_setup(paths, m
         plugin_cmd.run(["install", SOURCE, "--version", "1.2.3", "--publisher-issuer", ISSUER,
                         "--publisher-subject", "^" + PREFIX + "@refs/tags/.*$",
                         "--publisher-repository", "owner/dashboard", "--auth-host", "auth.example.com"], paths)
+
+
+@pytest.mark.parametrize("damage,expected", [
+    (lambda r: r.update(image="ghcr.io/owner/dashboard:1.2.3"), "is not pinned by digest"),
+    (lambda r: r.update(image="ghcr.io/other/dashboard@" + "sha256:" + "5" * 64), "is not covered by its publisher"),
+    (lambda r: r["publisher"].update(subject_regexp="^(unclosed$"), "release record is unreadable"),
+])
+def test_heal_refuses_a_record_that_no_longer_describes_a_verified_install(registry, damage, expected):
+    manager, tags, verified = registry
+    tags["1.2.3"] = (digest(5), "1.2.3")
+    install(manager, "1.2.3")
+    entries = manager.store.entries()
+    damage(entries["dashboard"]["release"])
+    manager.store.write(entries)
+    calls = list(manager.backend.calls)
+    (problem,) = manager.heal()
+    assert expected in problem and problem.startswith("Plugin dashboard")
+    assert manager.backend.calls == calls  # nothing provisioned or activated
+
+
+def test_heal_names_the_reinstall_when_the_image_is_gone(registry):
+    manager, tags, verified = registry
+    tags["1.2.3"] = (digest(5), "1.2.3")
+    install(manager, "1.2.3")
+    manager.backend.missing_images = {f"{SOURCE}@{digest(5)}"}
+    calls = list(manager.backend.calls)
+    (problem,) = manager.heal()
+    assert f"{SOURCE}@{digest(5)} is not on this box" in problem
+    assert f"`plugin install {SOURCE} --version 1.2.3`" in problem
+    assert manager.backend.calls == calls
+
+
+@pytest.mark.parametrize("returncode,present", [(0, True), (1, False)])
+def test_the_docker_backend_checks_the_local_image_by_digest(monkeypatch, returncode, present):
+    from types import SimpleNamespace
+    from boxmunge import bounded_run
+    from boxmunge.plugin_backend import DockerPluginBackend
+    seen = []
+    def run(cmd, **kwargs):
+        seen.append(cmd)
+        return SimpleNamespace(returncode=returncode)
+    monkeypatch.setattr(bounded_run, "run_bounded", run)
+    assert DockerPluginBackend.image_present(None, f"{SOURCE}@{digest(5)}") is present
+    assert seen == [["docker", "image", "inspect", "--format", "{{.Id}}", f"{SOURCE}@{digest(5)}"]]

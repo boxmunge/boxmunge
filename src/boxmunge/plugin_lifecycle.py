@@ -151,6 +151,11 @@ class PluginManager:
                     problems.append(f"Plugin {name} is {entry['phase']}; complete its install or removal over SSH.")
                     continue
                 metadata = {"plugin": name}
+                from boxmunge.plugin_heal_check import record_problem
+                problem = record_problem(name, entry, self.backend.image_present)
+                if problem:
+                    problems.append(problem)
+                    continue
                 try:
                     self.audit.append(audit_record("operator:supervisor", "plugin.heal", "accepted", params=metadata))
                     with project_lock(name, self.paths):

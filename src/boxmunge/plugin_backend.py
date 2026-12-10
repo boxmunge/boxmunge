@@ -40,6 +40,14 @@ class DockerPluginBackend:
         self._gate_ready = False
         self.defer_gate_restart = defer_gate_restart
 
+    def image_present(self, image):
+        """Whether `image` (repository@digest) is in this box's image store."""
+        from boxmunge.bounded_run import run_bounded
+        result = run_bounded(["docker", "image", "inspect", "--format", "{{.Id}}", image], timeout=60,
+                             keep=4096, budget=4096, capture_output=True,
+                             env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
+        return result.returncode == 0
+
     def default_host(self, block):
         return block["routes"]["host"] + "." + load_config(self.paths, reads=("hostname",))["hostname"]
 
