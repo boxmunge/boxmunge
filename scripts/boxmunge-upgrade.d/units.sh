@@ -28,6 +28,10 @@
 # shim's next check-probation removes it. A downgrade (force-target
 # 0.11.11) leaves it for good, inert (nothing on 0.11.11 writes the queue);
 # docs/on-server/ARCHITECTURE.md says how to tidy it.
+# 0.13 adds the plugin API sockets (boxmunge-apid-gate.socket,
+# boxmunge-apid-worker.socket, the boxmunge-apid@.socket template and its
+# numeric instances). 0.12.8 has no plugin code: rollback and heal retire
+# them (0.13 shim), the instances before their template.
 
 SYSTEMD_UNIT_DIR="${BOXMUNGE_SYSTEMD_DIR:-/etc/systemd/system}"
 

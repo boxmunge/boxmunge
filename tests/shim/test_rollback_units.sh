@@ -137,6 +137,45 @@ installed="$(cd "$BOXMUNGE_SYSTEMD_DIR" && ls | sort | tr '\n' ' ')"
     && pass "the stray path unit is disabled" || fail "not disabled: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
 
+# The plugin API sockets 0.13 adds, against a 0.12.8-style record with no
+# sockets: rollback and heal retire them (0.13 shim). check-probation's heal
+# disables the gate and worker sockets and every numeric instance of the
+# per-plugin template (instances have no files of their own; systemctl
+# lists them), then removes the files.
+new_root a
+mkdir -p "$BOXMUNGE_ROOT/env-a/boxmunge-systemd"
+for u in boxmunge-health.timer boxmunge-health.service; do
+    unit "$BOXMUNGE_ROOT/env-a/boxmunge-systemd/$u" "old $u"
+    unit "$BOXMUNGE_SYSTEMD_DIR/$u" "old $u"
+done
+for u in boxmunge-apid-gate.socket boxmunge-apid-worker.socket boxmunge-apid@.socket; do
+    unit "$BOXMUNGE_SYSTEMD_DIR/$u" "new $u"
+done
+instances="$(mktemp -d)"
+cat > "$instances/systemctl" <<EOF
+#!/usr/bin/env bash
+if [[ "\$1" == list-units && "\${*: -1}" == "boxmunge-apid@*.socket" ]]; then
+    echo "systemctl \$*" >> "\$BOXMUNGE_ROOT/calls"
+    printf 'boxmunge-apid@62001.socket loaded active listening Plugin API socket\n'
+    exit 0
+fi
+exec "$SYSTEMD_RUN_STUB/systemctl" "\$@"
+EOF
+chmod +x "$instances/systemctl"
+PATH="$instances:$PATH" run_shim check-probation
+expect 0 "restoring them" "check-probation heals the plugin API sockets"
+installed="$(cd "$BOXMUNGE_SYSTEMD_DIR" && ls | sort | tr '\n' ' ')"
+[[ "$installed" == "boxmunge-health.service boxmunge-health.timer " ]] \
+    && pass "the socket unit files are removed" || fail "installed after heal: $installed"
+calls="$(cat "$BOXMUNGE_ROOT/calls")"
+for u in boxmunge-apid-gate.socket boxmunge-apid-worker.socket boxmunge-apid@62001.socket boxmunge-apid@.socket; do
+    [[ "$calls" == *"systemctl disable --now $u"* ]] && pass "$u disabled --now" || fail "$u not disabled: $calls"
+done
+[[ "$calls" == *"systemctl disable --now boxmunge-apid@62001.socket"*"systemctl disable --now boxmunge-apid@.socket"* ]] \
+    && pass "the numeric instance is retired before its template" || fail "order: $calls"
+rm -rf "$instances"
+drop_root
+
 # A slot whose release ships a path unit: it is recorded, and a restore
 # installs and enables it with the timers.
 new_root a
