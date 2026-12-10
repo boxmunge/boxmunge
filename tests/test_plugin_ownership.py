@@ -8,10 +8,12 @@ import pytest
 from boxmunge import plugin_backend, plugin_ownership as ownership
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.project_registry import add_project, load_registered_projects
+from tests.userns_helpers import S, ready_box
 
 
 @pytest.fixture
 def backend(paths, monkeypatch):
+    ready_box(paths, monkeypatch)
     monkeypatch.setattr(ownership, "OWNER", os.getuid())
     private = plugin_backend.private_directory
     monkeypatch.setattr(plugin_backend, "private_directory", lambda p, **kw: private(p, owner=os.getuid(), **kw))
@@ -19,7 +21,7 @@ def backend(paths, monkeypatch):
     monkeypatch.setattr(plugin_backend, "write", lambda p, body, **kw: writer(p, body, uid=os.getuid(), **kw))
     monkeypatch.setattr(ownership, "write", lambda p, body, **kw: writer(p, body, uid=os.getuid()))
     backend = object.__new__(DockerPluginBackend)
-    backend.paths, backend.offset, backend.auth_host = paths, 165536, "auth.example.com"
+    backend.paths, backend.offset, backend.auth_host = paths, S, "auth.example.com"
     backend._gate_user = lambda: None
     backend._refresh_gate = lambda entries: "a" * 64
     monkeypatch.setattr(plugin_backend, "systemctl", lambda *a: None)

@@ -287,3 +287,57 @@ def remap_offset(paths: BoxPaths) -> int:
         raise RemapError("user-namespace remapping is inconsistent: " + "; ".join(problems)
                          + ". See OPERATIONS.md, 'User-namespace remapping'.")
     return record
+
+
+NOT_REMAPPED = (
+    "This box is not remapped. Plugins, the UI and app keys need user-namespace "
+    "remapping: run `sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` first."
+)
+
+
+def required_offset(paths: BoxPaths) -> int:
+    """The verified positive offset for plugins, the UI and app keys.
+
+    These facilities must follow a completed forward migration. Unlike
+    project deployment, they cannot run while migration or rollback has
+    only partly changed the box, or on a box without remapping.
+    """
+    from boxmunge.userns.journal import (
+        COMMIT_STARTED, FORWARD, ROLLBACK, JournalError, load_journal,
+    )
+
+    shim = "sudo /opt/boxmunge/bin/boxmunge-upgrade "
+    try:
+        journal = load_journal(paths)
+    except (JournalError, OSError) as exc:
+        raise RemapError(
+            f"Cannot verify the userns migration journal: {exc}. "
+            "Inspect it with `sudo /opt/boxmunge/bin/boxmunge-server userns check` "
+            "before using plugins, the UI or app keys."
+        ) from exc
+    if journal is not None:
+        phase = ("commit" if journal.phase == "applied" and COMMIT_STARTED in journal.items
+                 else journal.phase)
+        allowed = journal.direction == FORWARD and phase in ("applied", "commit", "committed")
+        if not allowed and phase != "rolled-back":
+            finish = ("userns-rollback" if journal.direction == ROLLBACK
+                      else "userns-migrate (to resume) or userns-rollback")
+            raise RemapError(
+                f"A userns {journal.direction} {phase} is stopped part-way. "
+                f"Finish it first: {shim}{finish}."
+            )
+    offset = remap_offset(paths)
+    if offset <= 0:
+        raise RemapError(NOT_REMAPPED)
+    if journal is None or journal.direction != FORWARD:
+        raise RemapError(
+            "Plugins, the UI and app keys need a completed forward userns migration. "
+            f"Run `{shim}userns-migrate` first."
+        )
+    if journal.offset != offset:
+        raise RemapError(
+            f"user-namespace remapping is inconsistent: the userns journal records offset "
+            f"{journal.offset}, but the remap sources record {offset}. "
+            "See OPERATIONS.md, 'User-namespace remapping'."
+        )
+    return offset

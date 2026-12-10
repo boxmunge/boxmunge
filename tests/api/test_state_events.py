@@ -15,6 +15,7 @@ from boxmunge.state import StateError
 from tests.api import test_plugin_authorization as shared
 from tests.api.test_sse import next_message, open_stream
 from tests.api.unix_http import serving
+from tests.userns_helpers import S, ready_box
 
 system = shared.system
 
@@ -103,21 +104,21 @@ def test_host_stream_capacity_is_per_plugin(system, monkeypatch, paths):
     doc['plugins']['other'] = {**doc['plugins']['dashboard'], 'uid': 62001, 'host': 'other.example.com'}
     (paths.config / 'plugins.yml').write_text(yaml.safe_dump(doc))
     monkeypatch.setattr(socket, 'SO_PEERCRED', 17, raising=False)
-    monkeypatch.setattr('boxmunge.api.root_requests.remap_offset', lambda _: 100000)
+    ready_box(paths, monkeypatch)
     app = AppWorkerApiApp(invoker, SimpleNamespace(invoker=invoker))
     def peer(uid):
         return SimpleNamespace(getsockopt=lambda *args: struct.pack('iII', 1, uid, uid))
     opened = []
     try:
         for _ in range(sse.MAX_STREAMS):
-            opened.append(app.event_stream_connection('/v1/events', None, peer(162000)))
+            opened.append(app.event_stream_connection('/v1/events', None, peer(S + 62000)))
         from boxmunge.api.result import ActionError, ErrorCode
         with pytest.raises(ActionError) as exc:
-            app.event_stream_connection('/v1/events', None, peer(162000))
+            app.event_stream_connection('/v1/events', None, peer(S + 62000))
         assert exc.value.code is ErrorCode.UNAVAILABLE
-        opened.append(app.event_stream_connection('/v1/events', None, peer(162001)))
+        opened.append(app.event_stream_connection('/v1/events', None, peer(S + 62001)))
         with pytest.raises(ActionError) as exc:
-            app.event_stream_connection('/v1/events', None, peer(162002))
+            app.event_stream_connection('/v1/events', None, peer(S + 62002))
         assert exc.value.code is ErrorCode.FORBIDDEN
     finally:
         for stream in opened:

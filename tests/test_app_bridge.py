@@ -31,6 +31,7 @@ from boxmunge.lock_file import LockFile
 from boxmunge.state import StateError
 from tests.api import test_plugin_authorization as shared
 from tests.api.test_job_worker import _stat
+from tests.userns_helpers import S, ready_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python"))
 from boxmunge_admin import verify_request  # noqa: E402
@@ -45,25 +46,26 @@ MANIFEST = {"project": "myapp", "services": {"web": {"port": 8000}}, "admin": {"
 
 @pytest.fixture
 def keys(paths, monkeypatch):
+    ready_box(paths, monkeypatch)
     paths.audit_log.touch(exist_ok=True)
     keys = AppKeys(paths, owner=os.getuid(), runtime=paths.root / "run/apps")
     def runtime(project, uid, gid):
         keys.socket_dir(project).mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(keys, "_runtime", runtime)
-    keys.provision("myapp", 1000, 0, 0)
+    keys.provision("myapp", 1000, 0, S)
     return keys
 
 
 def test_key_lifecycle_preserves_audience_during_rotation(keys):
     first = keys.public("myapp")
-    assert keys.provision("myapp", 1000, 0, 0) == first
+    assert keys.provision("myapp", 1000, 0, S) == first
     assert keys.signer("myapp")
-    rotated = keys.provision("myapp", 1000, 0, 0, rotate=True)
+    rotated = keys.provision("myapp", 1000, 0, S, rotate=True)
     assert first["project"] == rotated["project"] and first["keys"] != rotated["keys"]
     keys.private_path("myapp").unlink()
     with pytest.raises(StateError, match="Partial"):
-        keys.provision("myapp", 1000, 0, 0)
-    assert keys.provision("myapp", 1000, 0, 0, rotate=True)["project"] == first["project"]
+        keys.provision("myapp", 1000, 0, S)
+    assert keys.provision("myapp", 1000, 0, S, rotate=True)["project"] == first["project"]
     assert keys.private_path("myapp").stat().st_mode & 0o777 == 0o600
     assert keys.public_dir("myapp").joinpath("keys.json").stat().st_mode & 0o777 == 0o644
 
@@ -128,11 +130,11 @@ def test_real_admission_worker_recheck_signed_envelope_and_send_once(system, pat
             public = keys.public("myapp")
             verify_request(method, target, body, headers, audience=public["project"],
                 keys={public["keys"][0]["id"]: decode(public["keys"][0]["public"], 32)}, claim_nonce=lambda *a: True)
-            assert uid == 166536 and gid == 165536 and json.loads(body) == {"message": "café"}
+            assert uid == S + 1000 and gid == S and json.loads(body) == {"message": "café"}
             assert headers["Boxmunge-Approval"] == job["id"]
             calls.append(target)
             return b'{"updated":true}'
-    relay = AppRelay(paths, 165536, keys=keys, transport=Transport())
+    relay = AppRelay(paths, S, keys=keys, transport=Transport())
     proc = tmp_path / "proc"
     (proc / "sys/kernel/random").mkdir(parents=True)
     (proc / "sys/kernel/random/boot_id").write_text("boot-1\n")
@@ -191,11 +193,12 @@ def test_transport_limits_and_absolute_deadline(monkeypatch, response, limit, de
         thread.join(1)
 
 
-def test_probation_refuses_app_key_setup_before_writing_opt_in(paths):
+def test_probation_refuses_app_key_setup_before_writing_opt_in(paths, monkeypatch):
     from boxmunge.upgrade_state import write_probation
+    ready_box(paths, monkeypatch)
     write_probation(paths, "0.13.0", "blue")
     with pytest.raises(ValueError, match="probation"):
-        AppKeys(paths, owner=os.getuid()).provision("myapp", 1000, 1000, 0)
+        AppKeys(paths, owner=os.getuid()).provision("myapp", 1000, 1000, S)
     assert not (paths.config / "app-keys").exists()
     assert not (paths.state / "app-public-keys").exists()
 

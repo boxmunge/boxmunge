@@ -7,6 +7,7 @@ from boxmunge.app_keys import AppKeys
 from boxmunge.app_socket import connect
 from boxmunge.paths import DEFAULT_ROOT, validate_project_name
 from boxmunge.state import StateError
+from boxmunge.userns.offset import RemapError
 
 
 def listener(paths, project, manifest, *, local=False):
@@ -23,12 +24,12 @@ def listener(paths, project, manifest, *, local=False):
                 raise StateError("This listener needs the installed host API or supervisor account to check it.")
             from boxmunge.api.local_rpc import Client
             return Client().call("operator", {"operation": "app.health", "value": project})
-        from boxmunge.userns.offset import remap_offset
+        from boxmunge.userns.offset import required_offset
         keys = AppKeys(paths)
-        binding, offset = keys.binding(project), remap_offset(paths)
+        binding, offset = keys.binding(project), required_offset(paths)
         peer = connect(keys.socket_dir(project) / "admin.sock", uid=offset + binding["uid"],
                        gid=offset + binding["gid"], timeout=1)
         peer.close()
         return {"status": "ok", "message": "Declared admin listener accepts private connections."}
-    except (OSError, StateError, ValueError, KeyError) as exc:
+    except (OSError, StateError, RemapError, ValueError, KeyError) as exc:
         return {"status": "warning", "message": f"Declared admin listener unavailable: {exc}. {remedy}"}

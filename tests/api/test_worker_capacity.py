@@ -13,10 +13,12 @@ import pytest
 from boxmunge.api import app_worker
 from boxmunge.api.plugin_grants import PluginGrants
 from tests.api.unix_http import serving
+from tests.userns_helpers import S, ready_box
 
 
 @contextmanager
 def worker_server(sock_path, paths, monkeypatch, plugin_count):
+    ready_box(paths, monkeypatch)
     monkeypatch.setattr(socket, 'SO_PEERCRED', 17, raising=False)
     # Named Unix peers stand in for kernel identities on non-Linux test hosts.
     monkeypatch.setattr(app_worker, '_peer_credentials', lambda connection:
@@ -74,19 +76,19 @@ def worker_server(sock_path, paths, monkeypatch, plugin_count):
 def test_every_installed_plugin_can_hold_four_requests_without_spending_host_slots(sock_path, paths, monkeypatch, plugins):
     with worker_server(sock_path, paths, monkeypatch, plugins) as worker:
         # One full allowance leaves every other plugin's own allowance usable.
-        held = [worker.connect(62000) for _ in range(app_worker.PEER_CONNECTIONS)]
+        held = [worker.connect(S + 62000) for _ in range(app_worker.PEER_CONNECTIONS)]
         worker.wait_count(4)
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 503
-        assert worker.request(62001, '/v1/local/plugin', {})[0] == 200
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 503
+        assert worker.request(S + 62001, '/v1/local/plugin', {})[0] == 200
         worker.wait_count(len(held))
-        for uid in range(62001, 62000 + plugins):
+        for uid in range(S + 62001, S + 62000 + plugins):
             for _ in range(app_worker.PEER_CONNECTIONS):
                 held.append(worker.connect(uid))
                 # Test accepted concurrent work, rather than the kernel's
                 # small pending-connect backlog while the registry is read.
                 worker.wait_count(len(held))
         worker.wait_count(plugins * app_worker.PEER_CONNECTIONS)
-        for uid in range(62000, 62000 + plugins):
+        for uid in range(S + 62000, S + 62000 + plugins):
             assert worker.request(uid, '/v1/local/plugin', {})[0] == 503
         for uid in (0, worker.service.worker_uid):
             assert worker.request(uid, '/v1/local/verify', {'id': 'job'})[0] == 200
@@ -99,7 +101,7 @@ def test_every_installed_plugin_can_hold_four_requests_without_spending_host_slo
         worker.wait_count(0)
         assert worker.app._short_peers == {}
         assert worker.app._plugin_connections == worker.app._host_connections == 0
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 200
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 200
 
 
 def test_root_can_revoke_sessions_while_deploy_uses_all_its_host_slots(sock_path, paths, monkeypatch):
@@ -131,7 +133,7 @@ def test_plugin_pool_tracks_registration_changes_and_host_requests_ignore_unread
         (paths.config / 'plugins.yml').write_text(json.dumps(record))
         assert (len(worker.app._active_plugin_uids()) * app_worker.PEER_CONNECTIONS) == 8
         (paths.config / 'plugins.yml').write_text('plugins: [')
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 503
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 503
         assert worker.request(0, '/v1/local/operator', {'operation': 'sessions.revoke', 'value': 'session'})[0] == 200
         assert worker.request(worker.service.worker_uid, '/v1/local/verify', {'id': 'job'})[0] == 200
 
@@ -183,20 +185,20 @@ def test_unchanged_registry_is_parsed_once_for_repeated_registered_and_unknown_c
             return read(**kwargs)
         monkeypatch.setattr(grants, 'read', counted)
         for _ in range(12):
-            assert worker.request(62000, '/v1/local/plugin', {})[0] == 200
-            assert worker.request(63000, '/v1/local/plugin', {})[0] == 503
+            assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 200
+            assert worker.request(S + 63000, '/v1/local/plugin', {})[0] == 503
         assert len(calls) == 1
         record = json.loads(grants.path.read_text())
         record['plugins']['second'] = {**record['plugins']['plugin-0'], 'uid': 62001, 'host': 'second.example.com'}
         grants.path.write_text(json.dumps(record))
-        assert worker.request(62001, '/v1/local/plugin', {})[0] == 200
+        assert worker.request(S + 62001, '/v1/local/plugin', {})[0] == 200
         assert len(calls) == 2
         assert (len(worker.app._active_plugin_uids()) * app_worker.PEER_CONNECTIONS) == 8
         assert len(calls) == 2
         # Invalid content is cached as a refusal, not repeatedly parsed on accepts.
         grants.path.write_text('plugins: [')
         for _ in range(4):
-            assert worker.request(62000, '/v1/local/plugin', {})[0] == 503
+            assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 503
         assert len(calls) == 3
         assert worker.request(0, '/v1/local/operator', {'operation': 'sessions.revoke', 'value': 'session'})[0] == 200
 
@@ -204,7 +206,7 @@ def test_unchanged_registry_is_parsed_once_for_repeated_registered_and_unknown_c
 def test_atomic_registry_replacement_is_detected_even_with_same_size_and_mtime(sock_path, paths, monkeypatch):
     with worker_server(sock_path, paths, monkeypatch, 1) as worker:
         grants = worker.app._invoker._authorization.grants
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 200
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 200
         before = grants.path.stat()
         replacement = grants.path.with_suffix('.new')
         replacement.write_text(grants.path.read_text().replace('62000', '62001'))
@@ -214,8 +216,8 @@ def test_atomic_registry_replacement_is_detected_even_with_same_size_and_mtime(s
         after = grants.path.stat()
         assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
         assert after.st_ino != before.st_ino
-        assert worker.request(62001, '/v1/local/plugin', {})[0] == 200
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 503
+        assert worker.request(S + 62001, '/v1/local/plugin', {})[0] == 200
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 503
 
 
 def test_unknown_and_inactive_uids_get_no_lease_or_handler_and_preserve_registered_allowance(sock_path, paths, monkeypatch):
@@ -224,16 +226,16 @@ def test_unknown_and_inactive_uids_get_no_lease_or_handler_and_preserve_register
         record = json.loads(grants.path.read_text())
         record['plugins']['plugin-1']['phase'] = 'failed'
         grants.path.write_text(json.dumps(record))
-        for uid in (63000, 62001):
+        for uid in (S + 63000, S + 62001):
             assert worker.request(uid, '/v1/local/plugin', {})[0] == 503
             worker.wait_count(0)
             assert worker.app._short_peers == {} and worker.app._plugin_connections == 0
         assert worker.calls == []
         held = []
         for _ in range(app_worker.PEER_CONNECTIONS):
-            held.append(worker.connect(62000))
+            held.append(worker.connect(S + 62000))
             worker.wait_count(len(held))
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 503
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 503
         assert worker.app._plugin_connections == 4
         for sock in held:
             sock.shutdown(socket.SHUT_RDWR)
@@ -241,25 +243,23 @@ def test_unknown_and_inactive_uids_get_no_lease_or_handler_and_preserve_register
         worker.wait_count(0)
 
 
-def test_remapped_active_uids_follow_the_record_without_docker_probes(sock_path, paths, monkeypatch):
-    monkeypatch.setattr('boxmunge.userns.offset.docker_info', lambda: pytest.fail('accept path probed Docker'))
+def test_remapped_active_uids_refuse_a_missing_record(sock_path, paths, monkeypatch):
     with worker_server(sock_path, paths, monkeypatch, 1) as worker:
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 200
-        paths.config_file.write_text('userns:\n  name: boxmunge-remap\n  offset: 1048576\n')
-        paths.config_file.chmod(0o600)
-        assert worker.request(1048576 + 62000, '/v1/local/plugin', {})[0] == 200
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 503
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 200
         paths.config_file.write_text('{}')
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 200
-        assert worker.request(1048576 + 62000, '/v1/local/plugin', {})[0] == 503
+        for uid in (62000, S + 62000):
+            status, body = worker.request(uid, '/v1/local/plugin', {})
+            assert status == 503
+            assert 'no userns record' in body['error']['message']
+        assert worker.app._plugin_cache_uids == frozenset()
 
 
 def test_cached_grants_still_refuse_changed_unsafe_file_permissions(sock_path, paths, monkeypatch):
     with worker_server(sock_path, paths, monkeypatch, 1) as worker:
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 200
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 200
         grants = worker.app._invoker._authorization.grants
         grants.path.chmod(0o666)
-        assert worker.request(62000, '/v1/local/plugin', {})[0] == 503
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 503
         assert worker.request(0, '/v1/local/operator', {'operation': 'sessions.revoke', 'value': 'session'})[0] == 200
 
 
@@ -275,13 +275,13 @@ def test_capacity_uid_prefilter_does_not_replace_handler_remap_validation(sock_p
         assert worker.request(1048576 + 62000, '/v1/local/plugin', {})[0] == 200
         worker.service.invoker = worker.app._invoker
         requests = RootRequests(worker.service)
-        monkeypatch.setattr('boxmunge.api.root_requests.remap_offset', lambda _: 2097152)
+        monkeypatch.setattr('boxmunge.api.root_requests.required_offset', lambda _: 2097152)
         with pytest.raises(ActionError) as exc:
             requests.app((123, 1048576 + 62000, 0))
         assert exc.value.code is ErrorCode.FORBIDDEN
         def disagreement(_):
             raise RemapError('daemon and recorded mapping disagree')
-        monkeypatch.setattr('boxmunge.api.root_requests.remap_offset', disagreement)
+        monkeypatch.setattr('boxmunge.api.root_requests.required_offset', disagreement)
         with pytest.raises(RemapError, match='mapping disagree'):
             requests.app((123, 1048576 + 62000, 0))
 
@@ -335,11 +335,11 @@ def test_temporary_metadata_read_failure_is_retried_and_logged_once(sock_path, p
         monkeypatch.setattr("boxmunge.log.log_error", lambda *args, **kwargs: logs.append(args))
         messages = []
         for _ in range(2):
-            status, body = worker.request(62000, "/v1/local/plugin", {})
+            status, body = worker.request(S + 62000, "/v1/local/plugin", {})
             assert status == 503
             messages.append(body["error"]["message"])
             worker.wait_count(0)
-        assert worker.request(62000, "/v1/local/plugin", {})[0] == 200
+        assert worker.request(S + 62000, "/v1/local/plugin", {})[0] == 200
         assert all("unreadable" in message for message in messages)
         assert len(calls) == 3
         assert len(logs) == 1
@@ -349,7 +349,7 @@ def test_temporary_metadata_read_failure_is_retried_and_logged_once(sock_path, p
 
 def test_unregistered_peer_has_its_own_refusal(sock_path, paths, monkeypatch):
     with worker_server(sock_path, paths, monkeypatch, 1) as worker:
-        status, body = worker.request(63000, "/v1/local/plugin", {})
+        status, body = worker.request(S + 63000, "/v1/local/plugin", {})
         assert status == 503
         assert "registered active plugin" in body["error"]["message"]
         assert "already serving" not in body["error"]["message"]
@@ -366,7 +366,27 @@ def test_registration_logging_failure_does_not_escape_admission(sock_path, paths
         monkeypatch.setattr(worker.app._invoker._authorization.grants, "read", unreadable)
         monkeypatch.setattr("boxmunge.log.log_error", no_log_descriptor)
         for _ in range(2):
-            status, body = worker.request(62000, "/v1/local/plugin", {})
+            status, body = worker.request(S + 62000, "/v1/local/plugin", {})
             assert status == 503
             assert "unreadable" in body["error"]["message"]
         assert capsys.readouterr().err.count("registry descriptors exhausted") == 1
+
+
+@pytest.mark.parametrize('record', ['{}', 'userns: {name: boxmunge-remap, offset: 0}'])
+def test_unusable_remap_registers_no_plugin_uids_and_logs_once_per_config_version(
+        sock_path, paths, monkeypatch, record):
+    with worker_server(sock_path, paths, monkeypatch, 1) as worker:
+        original = paths.config_file.read_text()
+        logs = []
+        monkeypatch.setattr('boxmunge.log.log_error', lambda *args: logs.append(args))
+        for version in range(2):
+            paths.config_file.write_text(record + '\n' * version)
+            for uid in (62000, S + 62000):
+                status, body = worker.request(uid, '/v1/local/plugin', {})
+                assert status == 503
+                assert 'box is not remapped' in body['error']['message']
+                assert worker.app._plugin_cache_uids == frozenset()
+            assert len(logs) == version + 1
+            assert worker.request(0, '/v1/local/operator', {})[0] == 200
+        paths.config_file.write_text(original)
+        assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 200

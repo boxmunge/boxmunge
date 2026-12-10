@@ -21,6 +21,7 @@ from boxmunge.fs_walk import open_dir_path
 from boxmunge.paths import validate_project_name, validate_storage_project_name
 from boxmunge.plugin_host import private_directory
 from boxmunge.state import StateError
+from boxmunge.userns.offset import RemapError, required_offset
 
 
 class AppKeys:
@@ -100,6 +101,10 @@ class AppKeys:
         if (os.geteuid() != self.owner or type(uid) is not int or not 1 <= uid < 65536
                 or type(gid) is not int or not 0 <= gid < 65536):
             raise ValueError("App keys need the supervisor account, a non-root numeric UID, and a numeric GID below 65536.")
+        current_offset = required_offset(self.paths)
+        if type(offset) is not int or offset != current_offset:
+            raise RemapError("App key offset does not match this box's user-namespace remapping. "
+                             "Run ui app-keys provision PROJECT again over SSH.")
         from boxmunge.plugin_store import require_stable_platform
         require_stable_platform(self.paths)
         audit = AuditLog(self.paths.audit_log, create=False)

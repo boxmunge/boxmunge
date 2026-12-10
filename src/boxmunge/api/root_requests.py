@@ -9,7 +9,7 @@ from boxmunge.api.principal import Principal
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.server import ApiApp
 from boxmunge.api.worker_identity import WorkerIdentity, is_alive
-from boxmunge.userns.offset import remap_offset
+from boxmunge.userns.offset import required_offset
 
 
 class RootRequests:
@@ -39,7 +39,7 @@ class RootRequests:
         auth = self.invoker._authorization
         if auth is None:
             raise ActionError(ErrorCode.FORBIDDEN, "The peer has no active plugin registration.")
-        offset = remap_offset(self.invoker.paths)
+        offset = required_offset(self.invoker.paths)
         grants = [grant for grant in auth.grants.read().values()
                   if offset + grant.uid == peer[1] and grant.phase == "active"]
         if len(grants) != 1:

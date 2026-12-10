@@ -6,6 +6,7 @@ import pytest
 
 from boxmunge.api.apid import build_dev_app
 from boxmunge.api.dev.fixture import FixtureError, make_fixture
+from tests.userns_helpers import ready_dev_box
 
 
 def test_controls_are_explicit_and_require_a_fixture(tmp_path):
@@ -17,8 +18,9 @@ def test_controls_are_explicit_and_require_a_fixture(tmp_path):
     assert all(a["name"] != "app.action" for a in app.handle("GET", "/v1/actions", None)[1]["data"]["actions"])
 
 
-def test_dev_apps_approval_job_and_events(tmp_path):
+def test_dev_apps_approval_job_and_events(tmp_path, monkeypatch):
     paths = make_fixture(tmp_path / "box")
+    ready_dev_box(paths, monkeypatch)
     app = build_dev_app(paths.root, "dashboard", controls=True)
     def call(method, target, body=None):
         status, response = app.handle(method, target, json.dumps(body).encode() if body is not None else None)

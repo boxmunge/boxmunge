@@ -13,6 +13,7 @@ from boxmunge.api.result import ActionError
 from boxmunge.api.root_requests import RootRequests
 from boxmunge.health_checks import plugin_storage as health
 from boxmunge.plugin_overlay import generate
+from tests.userns_helpers import S, ready_box
 
 ENTRY = {"uid": 62000, "data_limit_bytes": storage.DEFAULT_LIMIT,
          "release": {"publisher": {"issuer": "https://issuer.example", "subject": "publisher"}}}
@@ -68,7 +69,7 @@ def test_volume_has_no_project_or_secret_bind_and_is_reused(docker):
     assert sum(isinstance(c, list) and c[2] == "create" for c in calls) == 1
     owner = [c for c in calls if isinstance(c, tuple)][0]
     assert "62000:62000" in owner[0][2] and "chown -h" in owner[0][2]
-    model = generate("dashboard", "registry.example/image@sha256:" + "a" * 64, 62000, 227536,
+    model = generate("dashboard", "registry.example/image@sha256:" + "a" * 64, 62000, S + 62000,
                      data_volume=storage.name("dashboard"))
     mounts = model["services"]["ui"]["volumes"]
     assert [m["target"] for m in mounts] == ["/run/boxmunge", "/data"]
@@ -122,12 +123,12 @@ def test_full_volume_is_explained_to_the_plugin_before_api_work(paths, monkeypat
                             data_limit_bytes=storage.DEFAULT_LIMIT)
     invoker = SimpleNamespace(paths=paths, _authorization=SimpleNamespace(grants=SimpleNamespace(read=lambda: {"dashboard": grant})))
     requests = RootRequests(SimpleNamespace(invoker=invoker))
-    monkeypatch.setattr("boxmunge.api.root_requests.remap_offset", lambda _: 165536)
+    ready_box(paths, monkeypatch)
     def full(*a, **kw):
         raise ValueError("Plugin dashboard data reached its limit. Raise --data-limit-mib.")
     monkeypatch.setattr(storage, "require_room", full)
     with pytest.raises(ActionError, match="Raise --data-limit-mib") as error:
-        requests.app((12, 227536, 227536))
+        requests.app((12, S + 62000, S + 62000))
     assert error.value.http_status == 503
 
 
@@ -486,11 +487,11 @@ def test_initial_measurement_wait_does_not_block_the_accept_thread(paths, monkey
         def __init__(self, service):
             pass
         def call(self, operation, doc, peer):
-            return {"used": storage.require_room("dashboard", ENTRY)} if peer[1] == 62000 else {}
+            return {"used": storage.require_room("dashboard", ENTRY)} if peer[1] == S + 62000 else {}
     with worker_server(short_sock, paths, monkeypatch, 1) as worker:
         monkeypatch.setattr("boxmunge.api.root_requests.RootRequests", Requests)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            first = pool.submit(worker.request, 62000, "/v1/local/plugin", {})
+            first = pool.submit(worker.request, S + 62000, "/v1/local/plugin", {})
             assert waiting.wait(1)
             assert worker.request(0, "/v1/local/operator", {})[0] == 200
             assert not first.done()

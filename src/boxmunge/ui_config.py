@@ -13,6 +13,7 @@ from boxmunge.api.passkey_audit import outcome
 from boxmunge.fileutil import atomic_write_bytes, exclusive_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.state import StateError
+from boxmunge.userns.offset import required_offset
 
 HOST = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}")
 
@@ -39,15 +40,16 @@ def read(paths, *, owner=0):
         raise StateError(f"Cannot read UI configuration: {exc}. Run sudo boxmunge-server ui setup --auth-host auth.example.com.") from exc
 
 
-def check_setup_caller(host):
-    """Refuse a bad host or a non-root caller before any lock is taken."""
+def check_setup_caller(paths, host):
+    """Refuse an unready box or caller before any lock is taken."""
     validate_host(host)
     if os.geteuid() != 0:
         raise StateError("UI setup needs the supervisor account. Run sudo boxmunge-server ui setup --auth-host " + host)
+    required_offset(paths)
 
 
 def setup(paths, host):
-    check_setup_caller(host)
+    check_setup_caller(paths, host)
     from boxmunge.plugin_store import require_stable_platform
     require_stable_platform(paths)
     with exclusive_lock(paths.config / "ui-setup.lock"):

@@ -13,6 +13,7 @@ from boxmunge.api.result import ActionError
 from boxmunge.app_event_hub import AppEventHub
 from boxmunge.app_event_parser import EventParser
 from tests.test_app_bridge import MANIFEST
+from tests.userns_helpers import ready_dev_box
 
 SPEC = {"path": "/admin/events", "max_event_bytes": 4096, "max_rate": 10}
 
@@ -238,7 +239,7 @@ def test_memory_pressure_retires_old_records_and_keeps_existing_stream_open(hub,
     sub.close()
 
 
-def test_fixture_events_travel_over_the_existing_api_stream_under_250ms(tmp_path, capsys):
+def test_fixture_events_travel_over_the_existing_api_stream_under_250ms(tmp_path, capsys, monkeypatch):
     import statistics
     import tempfile
     from pathlib import Path
@@ -247,6 +248,7 @@ def test_fixture_events_travel_over_the_existing_api_stream_under_250ms(tmp_path
     from tests.api.test_sse import next_message, open_stream
     from tests.api.unix_http import serving
     fixture = make_fixture(tmp_path / "fixture")
+    ready_dev_box(fixture, monkeypatch)
     app = build_dev_app(fixture.root, "dashboard", controls=True)
     with tempfile.TemporaryDirectory(prefix="bm-event-", dir="/tmp") as directory:
         path = Path(directory) / "api.sock"
@@ -282,6 +284,7 @@ def test_signed_app_socket_to_plugin_stream_latency(tmp_path, monkeypatch, capsy
     from boxmunge_admin import event_bytes, SSE_HEADERS, SQLiteReplay, load_project_keys, verify_request
     from boxmunge_admin.listen import _Server, _Handler
     fixture = make_fixture(tmp_path / "fixture")
+    ready_dev_box(fixture, monkeypatch)
     app = build_dev_app(fixture.root, "dashboard", controls=True)
     relay = app._invoker._app_relay
     relay.open_events = types.MethodType(AppRelay.open_events, relay)
@@ -342,6 +345,7 @@ def test_idle_api_disconnect_releases_the_last_upstream_after_grace(tmp_path, mo
     from tests.api.test_sse import next_message, open_stream
     from tests.api.unix_http import serving
     fixture = make_fixture(tmp_path / "fixture")
+    ready_dev_box(fixture, monkeypatch)
     app = build_dev_app(fixture.root, "dashboard", controls=True)
     relay = Relay(app._invoker.paths)
     relay.specs = {"shop": SPEC}

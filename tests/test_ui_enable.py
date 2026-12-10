@@ -13,6 +13,7 @@ from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_store import PluginStore
 from boxmunge.state import StateError
 from tests.readiness_helpers import tree_state
+from tests.userns_helpers import ready_box
 from tests.test_plugin_lifecycle import Backend
 
 HOST = "auth.example.com"
@@ -33,6 +34,7 @@ def box(paths, monkeypatch):
     monkeypatch.setattr(ui_enable, "PluginStore", lambda p: PluginStore(p, owner=os.getuid()))
     monkeypatch.setattr(ui_enable, "check_hosts", lambda p, hosts: DnsReport(
         ("203.0.113.10", "2001:db8::10"), "fixture", tuple(HostCheck(h) for h in hosts)))
+    ready_box(paths, monkeypatch)
     paths.audit_log.touch()
     return paths
 

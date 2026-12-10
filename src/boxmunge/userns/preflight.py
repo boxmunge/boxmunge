@@ -21,10 +21,12 @@ from boxmunge.cve.quarantine import QuarantineError, is_quarantined, quarantine_
 from boxmunge.manifest import ManifestError
 from boxmunge.paths import BoxPaths
 from boxmunge.pause import pause_incomplete, read_paused_state
+from boxmunge.plugin_store import installed
 from boxmunge.release_txn import open_install_reason
 from boxmunge.run_as import unmappable_users
 from boxmunge.staged_release import has_slot, slot_debris
 from boxmunge.state import StateError, read_state
+from boxmunge import ui_state
 from boxmunge.userns import offset as userns_offset
 from boxmunge.userns import preflight_checks as checks
 from boxmunge.userns.daemon_config import (
@@ -74,6 +76,29 @@ def _project_state(paths: BoxPaths, p: str, r: Report) -> None:
 
 
 def _lifecycle(paths: BoxPaths, inv: Inventory, r: Report, *, forward: bool) -> None:
+    try:
+        plugins = installed(paths)
+        if plugins:
+            r.refusals.append(f"plugins or grants exist ({', '.join(sorted(plugins))}); remove "
+                              "each with sudo boxmunge-server plugin remove NAME before "
+                              "migrating or rolling back")
+    except StateError as e:
+        r.refusals.append(f"cannot check plugins or grants: {e}; inspect plugin list and "
+                          "remove each with sudo boxmunge-server plugin remove NAME first")
+    try:
+        keys = ui_state.app_key_names(paths)
+        if keys:
+            r.refusals.append(f"app keys exist ({', '.join(keys)}); remove each with sudo "
+                              "boxmunge-server ui app-keys remove PROJECT before migrating "
+                              "or rolling back")
+    except OSError as e:
+        r.refusals.append(f"cannot check app keys in {paths.config / 'app-keys'}: {e}; inspect "
+                          "them and run sudo boxmunge-server ui app-keys remove PROJECT first")
+    ui_paths = ui_state.present(paths)
+    if ui_paths:
+        r.refusals.append(f"UI state exists ({', '.join(map(str, ui_paths))}); remove plugins "
+                          "and app keys, then run sudo boxmunge-server ui teardown before "
+                          "migrating or rolling back")
     if forward and paths.probation.exists():
         r.refusals.append("an upgrade probation is open; migrate after it ends")
     markers = [m for slot in ("a", "b") for m in (paths.root / f"env-{slot}" / "upgrade-inflight",

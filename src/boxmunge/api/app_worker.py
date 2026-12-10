@@ -162,7 +162,7 @@ class AppWorkerApiApp(ApiApp):
     def _active_plugin_uids(self):
         from boxmunge.fs_nofollow import open_regular_nofollow
         from boxmunge.state import StateError
-        from boxmunge.userns.offset import RemapError, recorded_offset
+        from boxmunge.userns.offset import RemapError, required_offset
         auth = self._invoker._authorization
         if auth is None:
             return frozenset()
@@ -182,9 +182,9 @@ class AppWorkerApiApp(ApiApp):
                 if key != self._plugin_cache_key:
                     try:
                         grants = auth.grants.read(fd=fd)
-                        offset = recorded_offset(self._invoker.paths) or 0
-                        # Remap metadata is only a capacity prefilter. Normal
-                        # handlers still validate the complete daemon mapping.
+                        offset = required_offset(self._invoker.paths)
+                        # Cache capacity registrations for this config version.
+                        # Handlers recheck the complete daemon mapping.
                         uids = frozenset(offset + grant.uid for grant in grants.values() if grant.phase == "active")
                     except (OSError, ValueError, StateError, RemapError) as exc:
                         self._log_registration_error(exc, key)
@@ -193,7 +193,9 @@ class AppWorkerApiApp(ApiApp):
                             if isinstance(cause, OSError):
                                 raise _RegistryUnreadable(str(exc)) from exc
                             cause = cause.__cause__ or cause.__context__
-                        self._plugin_cache_error = str(exc)
+                        self._plugin_cache_error = (
+                            "The box is not remapped or its remapping cannot be verified. " + str(exc)
+                            if isinstance(exc, RemapError) else str(exc))
                         uids = frozenset()
                     else:
                         self._plugin_cache_error = None
@@ -239,7 +241,7 @@ class AppWorkerApiApp(ApiApp):
             try:
                 plugin_uids = self._active_plugin_uids()
             except _RegistryUnreadable as exc:
-                raise ActionError(ErrorCode.UNAVAILABLE, "Plugin registrations are unreadable. Retry shortly; inspect plugins.yml over SSH if this persists.") from exc
+                raise ActionError(ErrorCode.UNAVAILABLE, f"Plugin registrations are unreadable: {exc}") from exc
             except (OSError, ValueError, StateError) as exc:
                 self._log_registration_error(exc, "metadata-open")
                 raise ActionError(ErrorCode.UNAVAILABLE, "Plugin registrations are unreadable. Retry shortly; inspect plugins.yml over SSH if this persists.") from exc

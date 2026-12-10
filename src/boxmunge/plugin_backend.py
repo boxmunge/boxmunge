@@ -25,7 +25,7 @@ from boxmunge.plugin_host import gate_runtime, ingress, private_directory, syste
 from boxmunge.plugin_overlay import generate
 from boxmunge.project_registry import register_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
 from boxmunge.ui_config import read
-from boxmunge.userns.offset import remap_offset
+from boxmunge.userns.offset import required_offset
 
 
 class DockerPluginBackend:
@@ -35,8 +35,8 @@ class DockerPluginBackend:
         if os.geteuid() != 0:
             raise PermissionError("Plugin installation needs sudo boxmunge-server plugin.")
         self.paths = paths
+        self.offset = required_offset(paths)
         self.auth_host = read(paths)["auth_host"]
-        self.offset = remap_offset(paths)
         self._gate_ready = False
         self.defer_gate_restart = defer_gate_restart
 

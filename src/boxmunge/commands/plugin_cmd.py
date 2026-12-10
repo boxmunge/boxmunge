@@ -12,13 +12,14 @@ from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_store import PluginStore
 from boxmunge.plugin_grant_map import describe
 from boxmunge.state import StateError
+from boxmunge.userns.offset import RemapError, required_offset
 from boxmunge.supply_chain.verify import Identity, VerifyError
 
 
 def cmd_plugin(args):
     try:
         run(args, BoxPaths())
-    except (ValueError, OSError, StateError, VerifyError) as exc:
+    except (ValueError, OSError, StateError, VerifyError, RemapError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
 
@@ -38,6 +39,8 @@ def run(args, paths):
         usage_error("plugin", "Choose install, list, grants, remove or heal.")
     if os.geteuid() != 0:
         raise PermissionError("Plugin changes need the supervisor account. Run sudo boxmunge-server plugin " + sub)
+    if sub == "install":
+        required_offset(paths)
     # Same root-only lock as the upgrade shim: no unit/network change can
     # race a slot swap or a user-namespace migration.
     with exclusive_lock(paths.upgrade_lock):
