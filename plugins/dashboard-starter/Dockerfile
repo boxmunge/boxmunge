@@ -3,6 +3,7 @@ WORKDIR /app
 COPY plugins/dev_server.py plugins/routes.py plugins/server.py plugins/dashboard_layouts.py /app/plugins/
 COPY plugins/dashboard-starter/ /app/plugins/dashboard-starter/
 COPY plugins/dashboard-starter/manifest.yml /boxmunge/manifest.yml
+LABEL org.opencontainers.image.source="https://github.com/boxmunge/boxmunge"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 BOXMUNGE_STARTER=dashboard-starter
 USER 62000:62000
 EXPOSE 8000

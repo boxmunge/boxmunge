@@ -10,7 +10,8 @@ name: Release
 #   Python: it compiles upgrade-notes.json from the repository, signs
 #   SHA256SUMS (which lists it) with cosign (keyless), composes the notes,
 #   drafts the release, verifies the draft's class markers, builds and signs
-#   the dashboard-starter image, verifies its release identity, and publishes.
+#   the dashboard-starter image, verifies its release identity, checks it
+#   pulls and verifies anonymously, and publishes.
 #
 # Any failure fails the workflow. There is no unsigned fallback: the upgrade
 # shim refuses an unsigned release, so publishing one would only put an
@@ -243,8 +244,25 @@ jobs:
           [[ "$GITHUB_REF_NAME" == v* && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] \
             || { echo "::error::not a release tag"; exit 1; }
           image=ghcr.io/boxmunge/dashboard-starter
+          # This release's exact identity; ui enable accepts any release tag's.
+          verify() {
+            cosign verify \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v$version" \
+              --certificate-github-workflow-repository boxmunge/boxmunge \
+              "$1"
+          }
           export DOCKER_CONFIG="$RUNNER_TEMP/starter-docker"
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # A re-run never replaces a tag this release already signed. A tag
+          # that is missing, unsigned or signed by anything else (an earlier
+          # run stopped before signing) is built, pushed and signed afresh.
+          if verify "$image:$version" > /dev/null 2>&1; then
+            echo "::error::$image:$version is already pushed and signed by this release; it is not replaced." \
+              "If an earlier run stopped after signing, the release is still a draft and no box has" \
+              "installed it: delete that package version on GitHub, then re-run."
+            exit 1
+          fi
           # Shared plugins/*.py COPY sources require the repository root.
           docker buildx build --file plugins/dashboard-starter/Dockerfile \
             --tag "$image:$version" --push \
@@ -254,12 +272,26 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
             || { echo "::error::build did not return a sha256 digest"; exit 1; }
           cosign sign --yes "$image@$digest"
-          # Exactly the issuer, tag identity and repository used by ui enable.
+          verify "$image@$digest"
+          printf '%s\n' "$digest" > "$RUNNER_TEMP/dashboard-starter.digest"
+
+      - name: Check the dashboard starter pulls anonymously
+        run: |
+          # Boxes pull and verify without credentials. An empty Docker config
+          # makes every registry request anonymous, so a private package
+          # fails here, before the release is public.
+          version="${GITHUB_REF_NAME#v}"
+          digest="$(cat "$RUNNER_TEMP/dashboard-starter.digest")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no starter digest recorded"; exit 1; }
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
           cosign verify \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v$version" \
             --certificate-github-workflow-repository boxmunge/boxmunge \
-            "$image@$digest"
+            "ghcr.io/boxmunge/dashboard-starter@$digest" \
+            || { echo "::error::ghcr.io/boxmunge/dashboard-starter@$digest does not pull and verify anonymously." \
+                   "Make the package public in its GitHub package settings, delete this version, then re-run."; exit 1; }
 
       - name: Publish the release
         env:

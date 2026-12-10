@@ -105,6 +105,10 @@ def _starter_publish():
     return workflow, steps, stage
 
 
+def _anonymous_check(steps):
+    return next(s for s in steps if s.get('name') == 'Check the dashboard starter pulls anonymously')
+
+
 def test_starter_publish_privileges_and_order():
     workflow, steps, stage = _starter_publish()
     assert workflow['permissions'] == {'contents': 'read'}
@@ -116,59 +120,140 @@ def test_starter_publish_privileges_and_order():
     assert checkout['with']['ref'] == '${{ github.sha }}'
     draft = next(i for i, s in enumerate(steps) if s.get('with', {}).get('draft') is True)
     public = next(i for i, s in enumerate(steps) if '--draft=false' in s.get('run', ''))
-    assert draft < steps.index(stage) < public
-    assert not stage.get('continue-on-error') and 'if' not in stage
+    anonymous = _anonymous_check(steps)
+    assert draft < steps.index(stage) < steps.index(anonymous) < public
+    for step in (stage, anonymous):
+        assert not step.get('continue-on-error') and 'if' not in step
+    # No credential reaches the anonymous check.
+    assert 'env' not in anonymous
+    for credential in ('secrets.', 'github.token', 'REGISTRY_TOKEN', 'login', 'starter-docker'):
+        assert credential not in anonymous['run']
 
 
-@pytest.mark.parametrize('version', ['0.13.0', '0.13.0-rc.1'])
-@pytest.mark.parametrize('fail', ['', 'buildx build', 'sign', 'verify'])
-def test_starter_publish_builds_tagged_image_and_checks_exact_identity(tmp_path, version, fail):
-    """Run the actual workflow shell with local stand-ins, without Docker or egress."""
-    _, _, stage = _starter_publish()
-    calls = tmp_path / 'calls.jsonl'
-    digest = 'sha256:' + 'a' * 64
-    stub = '''#!/usr/bin/env python3
+def test_starter_image_names_its_source_repository():
+    text = (REPO / 'plugins/dashboard-starter/Dockerfile').read_text()
+    assert re.search(r'^LABEL org\.opencontainers\.image\.source="https://github\.com/boxmunge/boxmunge"$',
+                     text, re.M)
+
+
+_STUB = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = sys.argv[1:]
 tool = pathlib.Path(sys.argv[0]).name
+config = os.environ.get('DOCKER_CONFIG', '')
 with open(os.environ['CALLS'], 'a') as f:
-    f.write(json.dumps([tool, *args]) + '\\n')
+    f.write(json.dumps([tool, *args, {'DOCKER_CONFIG': config,
+        'config_files': sorted(os.listdir(config)) if config and os.path.isdir(config) else None,
+        'REGISTRY_TOKEN' : os.environ.get('REGISTRY_TOKEN')}]) + '\\n')
 if tool == 'docker' and args[0] == 'login':
     assert sys.stdin.read().strip() == 'local-token'
+    pathlib.Path(config).mkdir(parents=True, exist_ok=True)
+    pathlib.Path(config, 'config.json').write_text('{"auths": {"ghcr.io": {}}}')
 if tool == 'docker' and args[:2] == ['buildx', 'build']:
     pathlib.Path(args[args.index('--metadata-file') + 1]).write_text(
         json.dumps({'containerimage.digest': os.environ['DIGEST']}))
+if tool == 'cosign' and args[0] == 'verify' and ':' + os.environ['VERSION'] in args[-1]:
+    # The tag an earlier run may have pushed: signed, unsigned, or absent.
+    sys.exit(0 if os.environ['EXISTING'] == 'signed' else 1)
 if os.environ['FAIL'] and (args[0] == os.environ['FAIL'] or ' '.join(args[:2]) == os.environ['FAIL']):
     sys.exit(1)
 '''
+
+
+def _run_stage(tmp_path, step, version, *, fail='', existing='', token='local-token'):
+    """Run a workflow step's actual shell with local stand-ins, without Docker or egress."""
+    calls = tmp_path / 'calls.jsonl'
+    calls.unlink(missing_ok=True)
     for tool in ('docker', 'cosign'):
         path = tmp_path / tool
-        path.write_text(stub)
+        path.write_text(_STUB)
         path.chmod(0o755)
-    proc = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', stage['run']],
-                          cwd=REPO, capture_output=True, text=True, timeout=30,
-                          env={**os.environ, 'PATH': str(tmp_path) + os.pathsep + os.environ['PATH'],
-                               'GITHUB_REF_NAME': 'v' + version, 'GITHUB_ACTOR': 'boxmunge',
-                               'REGISTRY_TOKEN': 'local-token', 'RUNNER_TEMP': str(tmp_path),
-                               'CALLS': str(calls), 'DIGEST': digest, 'FAIL': fail})
-    actual = [json.loads(line) for line in calls.read_text().splitlines()]
-    build = next(c for c in actual if c[:3] == ['docker', 'buildx', 'build'])
-    assert build[build.index('--file') + 1] == 'plugins/dashboard-starter/Dockerfile'
-    assert build[-1] == '.' and '--push' in build
-    assert build[build.index('--tag') + 1] == f'ghcr.io/boxmunge/dashboard-starter:{version}'
-    if fail:
-        assert proc.returncode != 0
-        assert actual[-1][1:3] == fail.split() or actual[-1][1] == fail
-        return
-    assert proc.returncode == 0, proc.stderr
-    image = f'ghcr.io/boxmunge/dashboard-starter@{digest}'
-    assert actual[-2] == ['cosign', 'sign', '--yes', image]
-    verify = actual[-1]
-    assert verify[:2] == ['cosign', 'verify'] and verify[-1] == image
+    env = {**os.environ, 'PATH': str(tmp_path) + os.pathsep + os.environ['PATH'],
+           'GITHUB_REF_NAME': 'v' + version, 'GITHUB_ACTOR': 'boxmunge', 'RUNNER_TEMP': str(tmp_path),
+           'CALLS': str(calls), 'DIGEST': 'sha256:' + 'a' * 64, 'FAIL': fail, 'EXISTING': existing,
+           'VERSION': version, 'TMPDIR': str(tmp_path)}
+    env.pop('DOCKER_CONFIG', None)
+    env.pop('REGISTRY_TOKEN', None)
+    env.update({k: v.replace('${{ github.token }}', token) for k, v in step.get('env', {}).items()})
+    proc = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']],
+                          cwd=REPO, capture_output=True, text=True, timeout=30, env=env)
+    actual = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+    return proc, [c[:-1] for c in actual], [c[-1] for c in actual]
+
+
+def _assert_release_identity(verify, version, ref):
+    assert verify[:2] == ['cosign', 'verify'] and verify[-1] == ref
     assert verify[verify.index('--certificate-oidc-issuer') + 1] == 'https://token.actions.githubusercontent.com'
     assert verify[verify.index('--certificate-identity') + 1] == (
         f'https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v{version}')
     assert verify[verify.index('--certificate-github-workflow-repository') + 1] == 'boxmunge/boxmunge'
+
+
+@pytest.mark.parametrize('version', ['0.13.0', '0.13.0-rc.1'])
+@pytest.mark.parametrize('existing', ['', 'unsigned'])
+@pytest.mark.parametrize('fail', ['', 'buildx build', 'sign', 'verify'])
+def test_starter_publish_builds_tagged_image_and_checks_exact_identity(tmp_path, version, existing, fail):
+    _, _, stage = _starter_publish()
+    proc, actual, _ = _run_stage(tmp_path, stage, version, fail=fail, existing=existing)
+    tag = f'ghcr.io/boxmunge/dashboard-starter:{version}'
+    # The existing tag is checked against this release's identity before any push.
+    _assert_release_identity(actual[1], version, tag)
+    build = next(c for c in actual if c[:3] == ['docker', 'buildx', 'build'])
+    assert actual.index(build) == 2
+    assert build[build.index('--file') + 1] == 'plugins/dashboard-starter/Dockerfile'
+    assert build[-1] == '.' and '--push' in build
+    assert build[build.index('--tag') + 1] == tag
+    digest_file = tmp_path / 'dashboard-starter.digest'
+    if fail:
+        assert proc.returncode != 0
+        assert actual[-1][1:3] == fail.split() or actual[-1][1] == fail
+        assert not digest_file.exists()
+        return
+    assert proc.returncode == 0, proc.stderr
+    image = f'ghcr.io/boxmunge/dashboard-starter@sha256:{"a" * 64}'
+    assert actual[-2] == ['cosign', 'sign', '--yes', image]
+    _assert_release_identity(actual[-1], version, image)
+    assert digest_file.read_text() == 'sha256:' + 'a' * 64 + '\n'
+
+
+@pytest.mark.parametrize('version', ['0.13.0', '0.13.0-rc.1'])
+def test_a_rerun_never_replaces_a_tag_this_release_already_signed(tmp_path, version):
+    _, _, stage = _starter_publish()
+    proc, actual, _ = _run_stage(tmp_path, stage, version, existing='signed')
+    assert proc.returncode != 0
+    assert f'ghcr.io/boxmunge/dashboard-starter:{version} is already pushed and signed' in proc.stdout
+    assert 'delete that package version' in proc.stdout
+    assert [c[:2] for c in actual] == [['docker', 'login'], ['cosign', 'verify']]
+    assert not (tmp_path / 'dashboard-starter.digest').exists()
+
+
+@pytest.mark.parametrize('version', ['0.13.0', '0.13.0-rc.1'])
+@pytest.mark.parametrize('anonymous', [True, False])
+def test_the_starter_must_pull_and_verify_without_credentials(tmp_path, version, anonymous):
+    _, steps, stage = _starter_publish()
+    assert _run_stage(tmp_path, stage, version)[0].returncode == 0
+    # The publish step logged in; the check must not see that config or the token.
+    assert (tmp_path / 'starter-docker' / 'config.json').exists()
+    proc, actual, seen = _run_stage(tmp_path, _anonymous_check(steps), version,
+                                    fail='' if anonymous else 'verify')
+    image = f'ghcr.io/boxmunge/dashboard-starter@sha256:{"a" * 64}'
+    assert len(actual) == 1
+    _assert_release_identity(actual[0], version, image)
+    config = seen[0]['DOCKER_CONFIG']
+    assert config and config != str(tmp_path / 'starter-docker') and seen[0]['config_files'] == []
+    assert seen[0]['REGISTRY_TOKEN'] is None
+    if anonymous:
+        assert proc.returncode == 0, proc.stderr
+    else:
+        assert proc.returncode != 0
+        assert 'does not pull and verify anonymously' in proc.stdout
+        assert 'Make the package public' in proc.stdout
+
+
+def test_the_anonymous_check_refuses_without_a_recorded_digest(tmp_path):
+    _, steps, _ = _starter_publish()
+    proc, actual, _ = _run_stage(tmp_path, _anonymous_check(steps), '0.13.0')
+    assert proc.returncode != 0 and actual == []
 
 
 def test_ci_selects_an_exact_go_toolchain_before_running_the_sdk() -> None:
