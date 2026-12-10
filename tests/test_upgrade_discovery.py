@@ -536,3 +536,31 @@ class TestManual:
         result = discover_update(_setup(tmp_path), mode="security")
         assert result["action"] == "upgrade" and result["version"] == "0.3.2"
         assert result["manual"] is None
+
+
+@pytest.mark.parametrize("mode", ["security", "breakfix"])
+@pytest.mark.parametrize("version", ["0.12.0", "0.12.7", "0.12.8"])
+def test_0_12_never_automatically_crosses_0_13_even_without_the_breaking_row(tmp_path, mode, version):
+    offer = _offer("0.13.2", "security")
+    with patch("boxmunge.upgrade_discovery._check_endpoint", return_value={
+            "security": offer, "breakfix": offer, "latest": offer, "blocked": None}):
+        result = discover_update(_setup(tmp_path, version), mode)
+    assert result["action"] == "up_to_date"
+    assert result["blocked"]["reason"] == {"breaking_release": "0.13.0"}
+
+
+def test_0_12_github_fallback_never_automatically_crosses_0_13(tmp_path):
+    with patch("boxmunge.upgrade_discovery._check_endpoint", side_effect=OSError("offline")), \
+         patch("boxmunge.upgrade_discovery._github_releases", return_value=[
+             _gh_release("0.13.2", "[security] v0.13.2")]):
+        result = discover_update(_setup(tmp_path, "0.12.8"), "security")
+    assert result["action"] == "up_to_date"
+    assert result["blocked"]["reason"] == {"breaking_release": "0.13.0"}
+
+
+def test_0_13_manual_discovery_remains_available_from_0_12(tmp_path):
+    offer = _offer("0.13.0", "feature")
+    with patch("boxmunge.upgrade_discovery._check_endpoint", return_value={
+            "security": None, "breakfix": None, "latest": offer, "blocked": None}):
+        result = discover_update(_setup(tmp_path, "0.12.8"), "latest")
+    assert result["action"] == "upgrade" and result["version"] == "0.13.0"

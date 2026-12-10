@@ -24,6 +24,7 @@ from boxmunge.upgrade_guide import (
     compose_guide, guide_to_json, render_guide, up_to_date_json, up_to_date_text,
 )
 from boxmunge.upgrade_notes import NotesError
+from boxmunge.upgrade_userns import annotate_guide
 from boxmunge.upgrade_shim import SHIM_VERB, guide_command, stderr_tail, sudo_refusal
 from boxmunge.upgrade_target import (
     TargetError, installed_release, is_newer, not_newer, resolve_target,
@@ -66,7 +67,7 @@ def run_upgrade_howto(paths: BoxPaths, version: str | None, *, as_json: bool) ->
     if isinstance(notes, str):
         return _fail(notes, 1)
     try:
-        guide = compose_guide(notes, target, installed)
+        guide = annotate_guide(compose_guide(notes, target, installed), paths)
     except NotesError as e:
         return _fail(f"the signed upgrade notes of {target} cannot be used: {e}. Nothing "
                      f"was composed from them; upgrade-check --version {target} still checks "

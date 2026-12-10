@@ -1,0 +1,12 @@
+{
+  "id": "0.13.0-required-userns",
+  "scope": "box",
+  "when": "before",
+  "kind": "required",
+  "title": "Docker user-namespace remapping is required",
+  "change": "Upgrade to the 0.12.8 bridge first. The 0.13.0 upgrade migrates Docker automatically before switching releases. Allow about 2-3 minutes of downtime per site on top of the usual restart (busy hosts up to about 3 minutes); an already remapped box needs no migration. Free space must cover image tarballs, their import, rollback tarballs and orphan archives, plus 10%; the migration preflight reports the actual need. With backup_remote set, pre-migration backups sync off-site. Without it, local backups and a 48-hour rollback cannot protect against disk loss: type the full YES at the prompt, or have the supervisor run target with --accept-no-offsite-backup. Generic --yes does not acknowledge this. New plugins, UI setup and app keys wait for the 48-hour soak to commit automatically when health is clean.",
+  "verify": "Run upgrade-howto --version 0.13.0 and upgrade-check --version 0.13.0. Confirm backup state and free space. After the upgrade, health shows docker-userns remapped and soaking; after automatic commit, it shows committed.",
+  "files": [],
+  "superseded_by": null,
+  "refs": []
+}
