@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import os
 from enum import Enum
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from boxmunge.paths import InvalidProjectName
+from boxmunge.paths import SELF_TEST_PROJECT, InvalidProjectName
 from boxmunge.state import StateError, read_state
 
 if TYPE_CHECKING:
@@ -70,12 +71,20 @@ def damaged_among(names, paths: BoxPaths) -> list[str]:
     return sorted(n for n in names if classify(n, paths) is Inventory.DAMAGED)
 
 
-def project_dir_names(paths: BoxPaths) -> list[str]:
-    """Every directory under projects/ that is deployed or damaged, sorted;
-    empty when there is no projects directory."""
+def project_dirs(paths: BoxPaths) -> list[Path]:
+    """Every directory under projects/, sorted, except the self-test's: that
+    one is there only while `self-test` runs and is no project's, so no
+    listing, fleet loop or health check counts it. Empty when there is no
+    projects directory."""
     if not paths.projects.exists():
         return []
-    return known_deployed((d.name for d in paths.projects.iterdir() if d.is_dir()), paths)
+    return sorted(d for d in paths.projects.iterdir()
+                  if d.is_dir() and d.name != SELF_TEST_PROJECT)
+
+
+def project_dir_names(paths: BoxPaths) -> list[str]:
+    """Every project directory (project_dirs) that is deployed or damaged, sorted."""
+    return known_deployed((d.name for d in project_dirs(paths)), paths)
 
 
 def damaged_detail(name: str) -> str:

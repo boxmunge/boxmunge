@@ -1,6 +1,6 @@
 schema_version: 1
 id: 01CANARY00000000000000000
-project: boxmunge-canary
+project: boxmunge-selftest
 source: bundle
 hosts:
   - canary.localhost

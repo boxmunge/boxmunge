@@ -29,7 +29,9 @@ from boxmunge.cve.kev_watch_state import read_watch
 from boxmunge.cve.policy import PolicyError, parse_posture, penalty_can_decide_downtime
 from boxmunge.cve.scan_state import SCAN_MAX_AGE, read_scan_state, scan_problem
 from boxmunge.manifest import ManifestError, load_manifest
-from boxmunge.project_inventory import Inventory, classify, damaged_among, damaged_detail
+from boxmunge.project_inventory import (
+    Inventory, classify, damaged_among, damaged_detail, project_dirs,
+)
 from boxmunge.project_registry import deployed_among, read_registry
 from boxmunge.state import StateError
 
@@ -57,9 +59,7 @@ def check_security_profiles(paths: BoxPaths) -> HealthCheck:
     off_entries: list[str] = []
     override_entries: list[str] = []
     damaged: list[str] = []
-    for project_dir in sorted(paths.projects.iterdir()):
-        if not project_dir.is_dir():
-            continue
+    for project_dir in project_dirs(paths):
         manifest_path = project_dir / "manifest.yml"
         standing = classify(project_dir.name, paths)
         if standing is Inventory.DAMAGED:

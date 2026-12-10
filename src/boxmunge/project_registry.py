@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING
 from boxmunge.offsite_deleted import forget_deleted
 from boxmunge.fileutil import registry_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
-from boxmunge.paths import SELF_TEST_PROJECT, InvalidProjectName, validate_project_name
-from boxmunge.project_inventory import known_deployed
+from boxmunge.paths import InvalidProjectName, validate_project_name
+from boxmunge.project_inventory import known_deployed, project_dirs
 from boxmunge.state import StateError
 
 if TYPE_CHECKING:
@@ -58,17 +58,14 @@ def _auto_migrate(paths: BoxPaths, registry: Path) -> None:
     self-test's directory, there only while it runs, is no project's."""
     names: set[str] = set()
     invalid: list[str] = []
-    if paths.projects.exists():
-        for d in sorted(paths.projects.iterdir()):
-            if d.name == SELF_TEST_PROJECT:
+    for d in project_dirs(paths):
+        if (d / "manifest.yml").exists():
+            try:
+                validate_project_name(d.name)
+            except InvalidProjectName:
+                invalid.append(d.name)
                 continue
-            if d.is_dir() and (d / "manifest.yml").exists():
-                try:
-                    validate_project_name(d.name)
-                except InvalidProjectName:
-                    invalid.append(d.name)
-                    continue
-                names.add(d.name)
+            names.add(d.name)
     if names or invalid:
         _save(registry, names, tuple(invalid))
         # Already on disk, so registered anyway; add_project refuses new ones.
