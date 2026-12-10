@@ -108,6 +108,8 @@ class Invoker:
         for action in self._registry.available_to(principal):
             if action.tier not in self._served or action.name.startswith("app.") and self._app_relay is None:
                 continue
+            if action.name == "appearance.set" and (grant is None or (grant.release or {}).get("role", "ui") != "ui"):
+                continue
             if action.name == "sessions.end" and (grant is None or not grant.security_view):
                 continue
             if grant is None and principal.kind is PrincipalKind.PLUGIN and action.tier is Tier.OPERATE:
@@ -117,9 +119,9 @@ class Invoker:
                 project_action = "project" in action.params["properties"]
                 tiers = [*grant.project_tiers.values(), *([grant.all_tier] if grant.all_tier else [])]
                 actual = max(tiers, key=lambda t: t.rank) if project_action else grant.tier_for(None)
-                if actual.rank < action.tier.rank:
+                if action.name != "appearance.set" and actual.rank < action.tier.rank:
                     continue
-                if not project_action and action.name not in {"job.get", "job.events", "sessions.end"} and grant.all_tier is None:
+                if not project_action and action.name not in {"job.get", "job.events", "sessions.end", "appearance.get", "appearance.set"} and grant.all_tier is None:
                     continue
                 entry.update(project_tiers=projects, effective_tier=grant.tier_for(None).value)
                 if grant.all_tier is not None:
@@ -137,7 +139,15 @@ class Invoker:
         if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
             grant = self._authorization.grants.authorize(principal, params)
             plugin_scope.check(grant, name, params, self._paths, self._result_schema_of, proc=self._proc)
-            if action.tier is Tier.OPERATE:
+            if name == "appearance.set":
+                # Root-held cosmetics use the same live session verifier, then
+                # the ordinary inline accepted/outcome audit path.
+                try:
+                    self._authorization.check(action, params, principal, approval, session_proof)
+                except ActionError as exc:
+                    self._refusal(principal, name, exc)
+                    raise
+            elif action.tier is Tier.OPERATE:
                 # A single publication lock serializes same-approval retries, including
                 # restart after a synced sidecar but before queue publication.
                 with exclusive_lock(self._paths.jobs_dir / "plugin-publish.lock"):
@@ -236,7 +246,10 @@ class Invoker:
                 raise ActionError(ErrorCode.INVALID_PARAMS, problem)
             if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
                 grant = self._authorization.grants.authorize(principal, params)
-                grant.require(effective_tier(action, params)[0], params.get("project"))
+                if name != "appearance.set":
+                    grant.require(effective_tier(action, params)[0], params.get("project"))
+            if name == "appearance.set" and self._authorization is None:
+                raise ActionError(ErrorCode.UNAVAILABLE, "Appearance changes need an installed UI and its login session.")
             if self._authorization is None or principal.kind is not PrincipalKind.PLUGIN:
                 _check_approval(action, principal, approval)
             if action.supervisor_only and "project" in params:

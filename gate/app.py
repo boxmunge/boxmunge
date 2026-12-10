@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import html
 import hashlib
 import json
 import secrets
@@ -18,6 +19,7 @@ from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, LOGIN_COOKIE, Limit
                            cookie, proof, read_cookie)
 
 ASSETS = Path(__file__).parent / "static"
+GENERATED_ASSETS = frozenset(json.loads((ASSETS / "assets.json").read_text()))
 
 
 def accepts_html(value):
@@ -57,6 +59,17 @@ class Gate:
             return self.apid(operation, params)
         finally:
             slots.release()
+
+    def appearance(self):
+        value = self._apid("appearance.get", {})
+        return {"theme": value.get("theme", "graphite"), "mode": value.get("mode", "dark")}
+
+    def page(self):
+        value = self.appearance()
+        page = (ASSETS / "index.html").read_text()
+        return page.replace('data-theme="graphite" data-mode="dark"',
+            'data-theme="' + html.escape(value["theme"], quote=True) + '" data-mode="' +
+            html.escape(value["mode"], quote=True) + '"').encode()
 
     def login_redirect(self, host):
         nonce = secrets.token_urlsafe(32)
@@ -133,14 +146,18 @@ class Gate:
             return 200, {"Set-Cookie": cookie(CSRF_COOKIE, token)}, json.dumps({"csrf": token}).encode()
         if host != self.auth_host:
             return 404, {}, b"No gate page here. Open the login page."
-        if method == "GET" and path in ("/gate.js", "/gate.css"):
-            name, mime = ("gate.js", "text/javascript") if path.endswith(".js") else ("gate.css", "text/css")
+        if method == "GET" and (path in ("/gate.js", "/gate.css", "/appearance.js") or path[1:] in GENERATED_ASSETS):
+            name = path[1:]
+            if "/" in name or name.startswith("."):
+                return 404, {}, b"Unknown gate asset."
+            mime = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2",
+                    ".svg": "image/svg+xml", ".json": "application/json"}.get(Path(name).suffix, "text/plain")
             return 200, {"Content-Type": mime}, (ASSETS / name).read_bytes()
         if method == "GET" and (path == "/login" or path.startswith(("/enroll/", "/approve/"))):
             token = secrets.token_urlsafe(32)
-            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": cookie(CSRF_COOKIE, token)}, (ASSETS / "index.html").read_bytes()
+            return 200, {"Content-Type": "text/html; charset=utf-8", "Set-Cookie": cookie(CSRF_COOKIE, token)}, self.page()
         if method == "GET" and path == "/api/context":
-            return 200, {}, json.dumps({"csrf": read_cookie(headers, CSRF_COOKIE), "hosts": list(self.hosts)}).encode()
+            return 200, {}, json.dumps({"csrf": read_cookie(headers, CSRF_COOKIE), "hosts": list(self.hosts), "appearance": self.appearance()}).encode()
         if method == "POST" and path.startswith("/api/"):
             check_csrf(headers, host)
             ip = headers.get("X-Real-IP", "unknown")

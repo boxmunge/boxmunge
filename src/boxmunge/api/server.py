@@ -222,6 +222,9 @@ class ApiApp:
             if len(parts) == 6 and parts[4] == "data":
                 result = self._invoker.invoke("app.data", {"project": parts[3], "name": parts[5], **{k: v[0] for k, v in query.items()}}, self._principal)
                 return 200, ok_body(result.data, action=result.action)
+        if method == "GET" and path == "/v1/appearance":
+            result = self._invoker.invoke("appearance.get", {}, self._principal)
+            return 200, ok_body(result.data, action=result.action)
         if method == "GET" and path == "/v1/ui":
             auth = self._invoker._authorization
             if auth is None:

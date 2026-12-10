@@ -61,9 +61,15 @@ class PluginAuthorization:
     def check(self, action: Action, params: dict, principal: Principal,
               approval: dict | None, proof: str | None) -> Authorized:
         grant = self.grants.authorize(principal, params)
-        grant.require(effective_tier(action, params)[0], params.get("project"))
+        # Appearance is box cosmetics, authorized by UI role and live session;
+        # project-tier coverage does not confer or restrict that capability.
+        if action.name != "appearance.set":
+            grant.require(effective_tier(action, params)[0], params.get("project"))
         if action.name == "sessions.end":
             require_security(grant)
+        if action.name == "appearance.set":
+            from boxmunge.api.appearance import require_ui
+            require_ui(grant)
         require_plugin_plan(action.name)
         try:
             risk = action.risk_level(params, self.paths)

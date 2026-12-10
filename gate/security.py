@@ -13,7 +13,7 @@ from http.cookies import SimpleCookie
 SESSION_COOKIE = "__Host-boxmunge-session"
 LOGIN_COOKIE = "__Host-boxmunge-login-nonce"
 CSRF_COOKIE = "__Host-boxmunge-csrf"
-CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
+CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
 
 
 def cookie(name, value, *, clear=False, same_site="Strict", max_age=604800):

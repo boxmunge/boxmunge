@@ -22,7 +22,7 @@ API_SRC = REPO / "src" / "boxmunge" / "api"
 REGISTRY = build_registry()
 
 PHASE_A_ACTIONS = {
-    "platform.info", "status.get", "projects.list", "health.get",
+    "appearance.get", "platform.info", "status.get", "projects.list", "health.get",
     "project.get", "project.health", "inbox.list",
     "project.logs", "oplog.query",
     "domains.list", "domain.lookup", "project.tls_log",
@@ -55,7 +55,7 @@ def _subschemas(schema: dict, path: str = "$"):
 def test_the_registry_holds_exactly_the_known_actions() -> None:
     assert {a.name for a in REGISTRY.actions()} == (
         PHASE_A_ACTIONS | RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | GOVERN_JOBS
-        | GOVERN_HOST | {"app.catalog", "app.data", "app.action", "sessions.end"})
+        | GOVERN_HOST | {"app.catalog", "app.data", "app.action", "sessions.end", "appearance.set"})
     observe = [a for a in REGISTRY.actions() if a.tier is Tier.OBSERVE]
     assert {a.name for a in observe} == PHASE_A_ACTIONS | {"app.catalog", "app.data"}
     assert not any(a.job or a.locks for a in observe if not a.name.startswith("app."))
@@ -66,14 +66,20 @@ def test_every_operate_action_is_a_job_with_the_project_lock() -> None:
     """The job worker takes the project lock for the handler, which never
     takes it; the action names the command the operator runs instead."""
     operate = [a for a in REGISTRY.actions() if a.tier is Tier.OPERATE]
-    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | {"app.action", "sessions.end"}
+    assert {a.name for a in operate} == RELEASE_ACTIONS | RUNTIME_ACTIONS | DECISION_ACTIONS | {"app.action", "sessions.end", "appearance.set"}
     govern = [a for a in REGISTRY.actions() if a.tier is Tier.GOVERN]
     assert {a.name for a in govern} == GOVERN_JOBS | GOVERN_HOST
     for action in operate + govern:
-        if action.name in {"app.action", "sessions.end"}:
+        if action.name in {"app.action", "sessions.end", "appearance.set"}:
             assert action.kinds == frozenset({PrincipalKind.PLUGIN})
         else:
             assert action.cli is not None, action.name
+        if action.name == "appearance.set":
+            # Root writes cosmetic private state inline after a UI session check.
+            # Its scope is the box, independent of project-tier coverage.
+            from boxmunge.api.risk import Risk
+            assert not action.job and action.locks == () and action.risk is Risk.LOW
+            continue
         if action.name == "sessions.end":
             # Root mutates its private session store under that store's lock.
             # A pinned random session id has no project and cannot be rebound.
@@ -141,7 +147,7 @@ def test_api_code_never_prints_or_exits() -> None:
 def _sweep_calls(paths) -> list[tuple[str, dict]]:
     job_id = JobStore(paths, result_schemas=registry_results).recent().jobs[0]["id"]
     return [
-        ("platform.info", {}), ("status.get", {}), ("projects.list", {}), ("health.get", {}),
+        ("appearance.get", {}), ("platform.info", {}), ("status.get", {}), ("projects.list", {}), ("health.get", {}),
         ("project.get", {"project": "shop"}), ("project.get", {"project": "newapp"}),
         ("project.health", {"project": "wiki"}),
         ("inbox.list", {}),

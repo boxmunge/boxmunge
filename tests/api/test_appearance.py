@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: Apache-2.0
+import json
+import os
+from pathlib import Path
+
+import pytest
+import yaml
+
+from boxmunge.api import appearance, root_state
+from boxmunge.api.result import ActionError, ErrorCode
+from boxmunge.api.server import ApiApp
+from boxmunge.api.sessions import make_proof
+from boxmunge.api.ui_api import UiService
+from boxmunge.health_checks.appearance import check_appearance
+from tests.api import test_plugin_authorization as shared
+
+system = shared.system
+PLUGIN = shared.PLUGIN
+
+
+def observe_only(system, paths, *, role='ui'):
+    invoker, auth, _, session, doc = system
+    entry = doc['plugins']['dashboard']
+    entry['grant'] = {'myapp': 'observe'}
+    entry['release'] = {'role': role}
+    (paths.config / 'plugins.yml').write_text(yaml.safe_dump(doc))
+    return invoker, auth, session
+
+
+def test_observe_reads_without_all_coverage_and_defaults_dark(system, paths):
+    invoker, _, _ = observe_only(system, paths)
+    assert invoker.invoke('appearance.get', {}, PLUGIN).data == {'theme': 'graphite', 'mode': 'dark'}
+    status, doc = ApiApp(invoker, PLUGIN, mode='installed').handle('GET', '/v1/appearance', b'')
+    assert status == 200 and doc['data'] == {'theme': 'graphite', 'mode': 'dark'}
+    names = {action['name'] for action in invoker.catalog(PLUGIN)}
+    assert {'appearance.get', 'appearance.set'} <= names
+    # The cosmetic exception never widens ordinary box-wide reads.
+    with pytest.raises(ActionError):
+        invoker.invoke('health.get', {}, PLUGIN)
+
+
+def test_ui_writes_with_session_without_project_operate_grant_and_is_audited(system, paths):
+    invoker, auth, session = observe_only(system, paths)
+    params = {'theme': 'fathom', 'mode': 'auto'}
+    result = invoker.invoke('appearance.set', params, PLUGIN,
+                            session_proof=make_proof(shared.KEY, session, 'dashboard'))
+    assert result.data == params and not result.job
+    file = paths.config / 'ui-state' / 'appearance.json'
+    assert json.loads(root_state.read(file, limit=4096)) == params
+    assert file.stat().st_uid == os.getuid() and file.stat().st_mode & 0o777 == 0o600
+    assert file.parent.stat().st_mode & 0o777 == 0o700
+    records = [json.loads(line) for line in paths.audit_log.read_text().splitlines()]
+    records = [record for record in records if record['action'] == 'appearance.set']
+    assert [record['outcome'] for record in records] == ['accepted', 'succeeded']
+    assert all(record['principal'] == PLUGIN.id for record in records)
+    assert UiService(auth).call('appearance.get', {}) == params
+
+
+def test_write_refuses_missing_or_revoked_session_and_non_ui_plugin(system, paths):
+    invoker, auth, session = observe_only(system, paths)
+    params = {'theme': 'sodium', 'mode': 'light'}
+    with pytest.raises(ActionError):
+        invoker.invoke('appearance.set', params, PLUGIN)
+    observe_only(system, paths, role='assistant')
+    with pytest.raises(ActionError) as exc:
+        invoker.invoke('appearance.set', params, PLUGIN,
+                       session_proof=make_proof(shared.KEY, session, 'dashboard'))
+    assert exc.value.code is ErrorCode.FORBIDDEN and 'UI-role' in exc.value.message
+    assert 'appearance.set' not in {action['name'] for action in invoker.catalog(PLUGIN)}
+    observe_only(system, paths)
+    auth.sessions.revoke(session)
+    with pytest.raises(ActionError):
+        invoker.invoke('appearance.set', params, PLUGIN,
+                       session_proof=make_proof(shared.KEY, session, 'dashboard'))
+    assert appearance.read(paths) == {'theme': 'graphite', 'mode': 'dark'}
+
+
+@pytest.mark.parametrize('params, expected', [
+    ({'theme': 'missing', 'mode': 'dark'}, 'graphite, fathom, sodium, phosphor'),
+    ({'theme': 'graphite', 'mode': 'missing'}, 'auto, light, dark'),
+])
+def test_unknown_write_values_list_valid_choices(system, paths, params, expected):
+    invoker, _, session = observe_only(system, paths)
+    with pytest.raises(ActionError) as exc:
+        invoker.invoke('appearance.set', params, PLUGIN,
+                       session_proof=make_proof(shared.KEY, session, 'dashboard'))
+    assert exc.value.code is ErrorCode.INVALID_PARAMS and expected in exc.value.message
+
+
+def test_unknown_stored_theme_falls_back_and_health_reports_it(paths):
+    file = root_state.path(paths, 'appearance.json')
+    root_state.write(file, '{"theme":"retired","mode":"auto"}')
+    assert appearance.read(paths) == {'theme': 'graphite', 'mode': 'auto'}
+    health = check_appearance(paths)
+    assert health.status == 'warn' and 'retired' in health.detail and 'graphite' in health.detail
+    assert json.loads(root_state.read(file, limit=4096))['theme'] == 'retired'
+    from boxmunge.commands.health_cmd import _checks
+    assert 'appearance' in {name for name, _ in _checks(paths)}
+
+
+def test_unset_stored_mode_is_dark(paths):
+    root_state.write(root_state.path(paths, 'appearance.json'), '{"theme":"phosphor"}')
+    assert appearance.read(paths) == {'theme': 'phosphor', 'mode': 'dark'}
+
+
+@pytest.mark.parametrize('kind', ['symlink', 'fifo'])
+def test_theme_catalog_uses_checked_bundled_source(tmp_path, monkeypatch, kind):
+    module = tmp_path / 'boxmunge' / 'api' / 'appearance.py'
+    module.parent.mkdir(parents=True)
+    module.touch()
+    source = module.parent.parent / 'theme_tokens.json'
+    if kind == 'symlink':
+        target = tmp_path / 'target'
+        target.write_text('{"themes":{"evil":{}}}')
+        source.symlink_to(target)
+    else:
+        os.mkfifo(source)
+    monkeypatch.setattr(appearance, '__file__', str(module))
+    with pytest.raises(OSError):
+        appearance.theme_ids()
+
+
+@pytest.mark.usefixtures('docker_down')
+def test_doctor_reports_unknown_stored_theme(paths, capsys):
+    from boxmunge.commands.doctor import run_doctor
+    root_state.write(root_state.path(paths, 'appearance.json'), '{"theme":"retired"}')
+    run_doctor(paths, as_json=True)
+    results = json.loads(capsys.readouterr().out)
+    entry = next(result for result in results if result['name'] == 'Box appearance')
+    assert entry['status'] == 'WARN' and 'retired' in entry['detail'] and 'graphite' in entry['detail']
+
+
+def test_gate_renders_root_fallback_for_unknown_stored_theme(system, paths):
+    from gate.app import Gate
+    from tests.test_gate import KEY, TOKEN, headers
+    _, auth, _ = observe_only(system, paths)
+    root_state.write(root_state.path(paths, 'appearance.json'), '{"theme":"retired"}')
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, UiService(auth).call, KEY, TOKEN)
+    status, _, page = gate.handle('GET', '/login', headers(), b'')
+    assert status == 200 and b'data-theme="graphite" data-mode="dark"' in page
+    assert 'retired' in check_appearance(paths).detail
+
+
+def test_write_fails_closed_when_accepted_audit_cannot_be_written(system, paths, monkeypatch):
+    from boxmunge.api.audit import AuditError
+    invoker, _, session = observe_only(system, paths)
+    def unavailable(_):
+        raise AuditError('audit storage unavailable')
+    monkeypatch.setattr(invoker._audit, 'append', unavailable)
+    monkeypatch.setattr('boxmunge.api.invoke.notify', lambda *a, **k: True)
+    with pytest.raises(ActionError) as exc:
+        invoker.invoke('appearance.set', {'theme': 'sodium', 'mode': 'light'}, PLUGIN,
+                       session_proof=make_proof(shared.KEY, session, 'dashboard'))
+    assert exc.value.code is ErrorCode.UNAVAILABLE
+    assert appearance.read(paths) == {'theme': 'graphite', 'mode': 'dark'}

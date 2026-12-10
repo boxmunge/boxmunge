@@ -50,3 +50,10 @@ catch-up. The operator can inspect or revoke browser sessions over SSH with `ui 
 
 
 For local browser automation, use the separate [loopback dev gate and signed local apps](../docs/plugins/DEV_TESTING.md). It is excluded from the production gate image and always displays TEST MODE.
+
+The gate reads the box's appearance from apid's root side and renders its own bundled token
+styles and fonts. It never takes appearance from plugin headers or responses. Graphite and
+dark are the defaults; auto follows the device. Appearance controls on the gate page can
+override the mode or turn off glass for that browser. Reduced transparency is honoured.
+Only a UI-role plugin with a live login session may change the box preference through
+`appearance.set`; the change is audited and needs no fresh passkey.

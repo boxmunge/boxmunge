@@ -28,6 +28,7 @@ class UiService:
 
     def call(self, name: str, params: dict) -> dict:
         fields = {
+            "appearance.get": set(),
             "login.start": {"host", "nonce_hash", "address"}, "login.complete": {"host", "id", "response", "address", "nonce_hash"},
             "session.exchange": {"host", "code", "nonce_hash"}, "session.check": {"host", "session"},
             "session.logout": {"session"}, "enroll.options": {"id", "token"},
@@ -48,7 +49,7 @@ class UiService:
         metadata = {"operation": name, "id": identifier, "host": params.get("host")}
         # Do not log cookies, codes, enrollment tokens, assertions or proofs.
         action = "ui." + name.replace(".", "_")
-        quiet = name in ("session.check", "session.exchange")
+        quiet = name in ("session.check", "session.exchange", "appearance.get")
         if not quiet:
             self.audit.append(audit_record("gate", action, "accepted", params=metadata))
         try:
@@ -61,11 +62,14 @@ class UiService:
             if not quiet:
                 outcome(self.audit, self.auth.paths, "gate", action, "failed", metadata)
             raise
-        if name != "session.check":
+        if name not in ("session.check", "appearance.get"):
             outcome(self.audit, self.auth.paths, "gate", action, "succeeded", metadata)
         return result
 
     def _call(self, name, p):
+        if name == "appearance.get":
+            from boxmunge.api.appearance import read
+            return read(self.auth.paths)
         c = self.ceremonies
         if name == "login.start":
             return c.login(p["host"], nonce_hash=p["nonce_hash"], address=p["address"])
@@ -135,7 +139,7 @@ class GateApiApp(ApiApp):
 
     def _route(self, method, path, body):
         if method != "POST" or not path.startswith("/v1/gate/"):
-            raise ActionError(ErrorCode.FORBIDDEN, "The gate socket serves login and approval only.")
+            raise ActionError(ErrorCode.FORBIDDEN, "The gate socket serves login, approval and appearance reads only.")
         try:
             params = parse(body.decode()) if body else {}
             return 200, ok_body(self.service.call(path.removeprefix("/v1/gate/"), params))
