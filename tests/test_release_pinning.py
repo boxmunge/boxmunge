@@ -94,6 +94,23 @@ def test_workflows_discovered() -> None:
     assert {"release.yml", "ci.yml", "publish-cli.yml"} <= names, names
 
 
+def test_ci_selects_an_exact_go_toolchain_before_running_the_sdk() -> None:
+    import yaml
+    steps = yaml.safe_load((REPO / '.github/workflows/ci.yml').read_text())['jobs']['unit']['steps']
+    setup = [(index, step) for index, step in enumerate(steps)
+             if step.get('uses', '').startswith('actions/setup-go@')]
+    assert len(setup) == 1, 'CI must install its own pinned Go toolchain'
+    index, step = setup[0]
+    assert re.fullmatch(r'actions/setup-go@[0-9a-f]{40}', step['uses'])
+    version = step['with']['go-version']
+    assert re.fullmatch(r'\d+\.\d+\.\d+', version), 'Go must use an exact version'
+    minimum = re.search(r'^go (\d+)\.(\d+)', (REPO / 'sdk/go/go.mod').read_text(), re.M).groups()
+    assert tuple(map(int, version.split('.')[:2])) >= tuple(map(int, minimum))
+    sdk_index, sdk = next((i, s) for i, s in enumerate(steps) if s.get('name') == 'Go app SDK')
+    assert index < sdk_index and not sdk.get('continue-on-error')
+    assert 'GOTOOLCHAIN=local' in sdk['run'] and 'exit 1' in sdk['run']
+
+
 @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
 def test_workflow_uses_hash_pinned_installs(workflow: Path) -> None:
     """Every workflow must install via --require-hashes from checked-in
