@@ -3,11 +3,14 @@ Description=boxmunge plugin API socket for host UID %i
 
 [Socket]
 ListenStream=/run/boxmunge/plugins/%i/api.sock
-SocketUser=%i
-SocketGroup=%i
+# The socket is created root-owned at 0600, so only root can connect until
+# ExecStartPost hands it to the plugin's mapped UID. That UID has no account,
+# and SocketUser= would need one; chown's + forces numeric IDs. systemd does
+# not watch the socket for connections until ExecStartPost has finished.
 SocketMode=0600
 DirectoryMode=0755
 RemoveOnStop=yes
+ExecStartPost=/usr/bin/chown -h +%i:+%i /run/boxmunge/plugins/%i/api.sock
 
 [Install]
 WantedBy=sockets.target

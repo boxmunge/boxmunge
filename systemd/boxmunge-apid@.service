@@ -5,10 +5,14 @@ After=docker.service boxmunge-apid@%i.socket
 
 [Service]
 Type=exec
-User=%i
-Group=%i
-SupplementaryGroups=
-ExecStart=/opt/boxmunge/bin/boxmunge-apid --installed-uid %i
+# %i is the plugin's mapped host UID, which deliberately has no account, and
+# systemd refuses a User= it cannot resolve. So the service starts as root
+# with only the capabilities needed to change identity, and setpriv drops to
+# %i:%i with no supplementary groups, an empty bounding set and no inheritable
+# capabilities before it runs apid (same PID, so the socket's LISTEN_PID holds).
+# Leave User= unset: an explicit User=root makes systemd drop CAP_SETUID once
+# its seccomp filters are in place, and setpriv then cannot change UID.
+ExecStart=/usr/bin/setpriv --reuid=%i --regid=%i --clear-groups --inh-caps=-all --bounding-set=-all -- /opt/boxmunge/bin/boxmunge-apid --installed-uid %i
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -20,7 +24,7 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP
 
 MemoryMax=256M
 TasksMax=64
