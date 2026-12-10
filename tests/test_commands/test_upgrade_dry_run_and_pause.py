@@ -11,13 +11,14 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from boxmunge.caddy import generate_caddy_config
 from boxmunge.commands.upgrade_cmd import run_upgrade
 from boxmunge.commands.upgrade_report import check_upgrade
 from boxmunge.commands.upgrade_steps import UpgradeGateError
 from boxmunge.compose import ComposeError
 from boxmunge.docker_run import DockerError
 from boxmunge.upgrade_exclusions import apply_projects
-from boxmunge.manifest import CURRENT_SCHEMA_VERSION
+from boxmunge.manifest import CURRENT_SCHEMA_VERSION, load_manifest
 from boxmunge.pause import render_maintenance_caddy_config, write_paused_state
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -100,9 +101,12 @@ class TestPausedProjectsKeepMaintenancePage:
         _project(paths, "alpha")
         _project(paths, "beta")
         _pause(paths, "alpha")
+        live_config = generate_caddy_config(load_manifest(paths.project_manifest("beta")))
         assert run_upgrade(paths, apply_only=True) == 0
-        assert "status 503" in paths.project_caddy_site("alpha").read_text()
-        assert "reverse_proxy" in paths.project_caddy_site("beta").read_text()
+        maintenance = paths.project_caddy_site("alpha").read_text()
+        assert "status 503" in maintenance
+        assert "rewrite * /index.html" in maintenance
+        assert paths.project_caddy_site("beta").read_text() == live_config
         started = [c.args[0].name for c in mock_up.call_args_list]
         assert started == ["beta"]
 

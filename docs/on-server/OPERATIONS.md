@@ -2538,6 +2538,8 @@ A platform upgrade and jobs never overlap:
 ## Pause and Resume
 
 Take a project offline temporarily without tearing it down. Visitors see a styled 503 maintenance page branded "Scheduled maintenance" -- not a broken site.
+Every path, including deep links and `/healthz`, returns the same page with
+`Retry-After: 3600`, for any request method (HEAD returns headers only).
 
 Use pause for planned maintenance, post-incident triage, or while you reconfigure something risky:
 
