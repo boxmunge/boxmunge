@@ -182,8 +182,9 @@ publisher identity before starting it. No image is published by these examples.
 
 For the shipped starter, releases publish
 `ghcr.io/boxmunge/dashboard-starter:<version>`; `ui enable AUTH_HOST` selects the
-running release's version, including `X.Y.Z-rc.N` candidates, and pins the exact
-`boxmunge/boxmunge` release workflow identity. Allow HTTPS to `ghcr.io` and
+running release's version, including `X.Y.Z-rc.N` candidates, and pins the
+`boxmunge/boxmunge` release workflow identity for any release tag; rerun it after
+a platform upgrade to move the starter to the running version. Allow HTTPS to `ghcr.io` and
 `pkg-containers.githubusercontent.com`, plus the signature-verification hosts
 described in `SECURITY.md`. The release signature binds the image to its
 `ghcr.io` repository, so a copy in another registry does not verify; the box needs

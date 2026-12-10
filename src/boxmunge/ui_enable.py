@@ -2,7 +2,6 @@
 """First-run UI orchestration using the existing signed plugin lifecycle."""
 from dataclasses import asdict, dataclass
 import os
-import re
 import shlex
 
 from boxmunge import ui_config
@@ -34,6 +33,14 @@ class StarterPin:
                         self.image_reference, self.publisher_repository)
 
 
+# Any release tag's release.yml run: the same pin as the upgrade shim's
+# COSIGN_CERT_IDENTITY_REGEXP. It stays the same across releases, so the
+# installed starter's publisher pin survives a platform upgrade; the version
+# (the running release) selects the image that is installed.
+STARTER_SUBJECT_REGEXP = (r"^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml"
+                          r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$")
+
+
 def _starter_pin() -> StarterPin | None:
     try:
         version = get_release_semver()
@@ -41,12 +48,9 @@ def _starter_pin() -> StarterPin | None:
         return None
     if version == FALLBACK_VERSION:
         return None
-    subject = "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v" + version
-    # Identity uses an anchored RE2 regexp: escape every literal dot so it
-    # accepts only this release, including its candidate number when present.
     return StarterPin("ghcr.io/boxmunge/dashboard-starter", version,
                       "https://token.actions.githubusercontent.com",
-                      "^" + re.escape(subject) + "$", "boxmunge/boxmunge")
+                      STARTER_SUBJECT_REGEXP, "boxmunge/boxmunge")
 
 
 DASHBOARD_STARTER_PIN = _starter_pin()
@@ -134,17 +138,20 @@ def enable(paths, host):
                          "--publisher-subject '^REVIEWED_SUBJECT$'"
                          + (f" --auth-host {host}" if config is None else "")
                          + "`, then run `ui enroll`.")
-    _registry(pin)
     def already_enabled(existing):
-        print(f"Auth host {host} is already configured; starter {existing['name']} is already "
+        print(f"Auth host {host} is already configured; starter {existing['name']} {pin.version} is already "
               f"installed at https://{existing['host']}. No change was made.")
         print("For another one-time enrollment link, run ui enroll over SSH.")
     def starter_state():
         return _step("starter state", "sudo boxmunge-server plugin list --json", lambda: _existing(paths, pin))
+    def current(existing):
+        # A starter from an earlier release is reinstalled at this release's version.
+        return existing and existing["release"].get("version") == pin.version
     existing = starter_state()
-    if config and existing:
+    if config and current(existing):
         already_enabled(existing)
         return
+    _registry(pin)
     def stable_platform():
         _step("upgrade readiness", "upgrade status", lambda: require_stable_platform(paths))
     # Refuse without even creating the upgrade lock, then repeat under the
@@ -153,7 +160,7 @@ def enable(paths, host):
     with exclusive_lock(paths.upgrade_lock):
         config = _auth_host(paths, host)
         existing = starter_state()
-        if config and existing:
+        if config and current(existing):
             already_enabled(existing)
             return
         stable_platform()
@@ -168,6 +175,12 @@ def enable(paths, host):
             return PluginManager(paths, DockerPluginBackend(paths)).install(
                 pin.image_reference, pin.version, pin.identity(), confirm=confirm)
         record = _step("starter install", _install_command(pin), install)
+        if config and existing:
+            # Passkeys enrolled for this auth host still work: no new link.
+            print(f"Starter {record['name']} updated from {existing['release'].get('version')} to "
+                  f"{pin.version} at https://{record['host']}.")
+            print("For another one-time enrollment link, run ui enroll over SSH.")
+            return
         print(f"Starter {record['name']} installed at https://{record['host']}.")
         from boxmunge.commands.ui_cmd import run
         _step("enrollment", "ui enroll", lambda: run(["enroll"], paths))

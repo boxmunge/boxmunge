@@ -4698,9 +4698,22 @@ changes nothing; use `ui enroll` for a fresh link.
 Releases install `ghcr.io/boxmunge/dashboard-starter:<version>`, where the version
 is the running boxmunge release, including `X.Y.Z-rc.N` candidates. The installer
 resolves the tag, verifies its digest against this repository's `release.yml`
-identity at exactly `refs/tags/v<version>`, and runs only that digest.
+release identity, and runs only that digest. The publisher pin is the one the
+upgrade shim uses for release signatures: issuer
+`https://token.actions.githubusercontent.com`, repository `boxmunge/boxmunge`, and
+subject regexp
+`^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$`.
+It accepts any release tag, so the pin stays the same from one release to the
+next; the version picks the image.
 Development versions have no starter pin: enable refuses without creating keys,
 lock files, routes or services and gives the manual `plugin install` route.
+
+**After a platform upgrade**, the starter keeps running the version it was
+installed at. Run `sudo boxmunge-server ui enable AUTH_HOST` again: it reinstalls
+the starter at the running release's version (a candidate's final release
+included), keeps its host, data and grant, and mints no enrollment link, since
+enrolled passkeys still work. Once the starter matches the running release, a
+rerun changes nothing.
 
 Before changing anything, enable probes anonymous access to the release manifest.
 Allow HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com` for direct
@@ -4742,15 +4755,15 @@ For example, the release's own starter, installed by hand:
 sudo boxmunge-server plugin install ghcr.io/boxmunge/dashboard-starter \
   --version 0.13.0 \
   --publisher-issuer https://token.actions.githubusercontent.com \
-  --publisher-subject '^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v0\.13\.0$' \
+  --publisher-subject '^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$' \
   --publisher-repository boxmunge/boxmunge \
   --auth-host auth.example.com
 ```
 
-Use your running release's version in both `--version` and the exact, anchored
-subject (escape its dots). A candidate uses, for example, `--version 0.13.0-rc.1`
-and a subject ending in `v0\.13\.0-rc\.1$`. Omit `--auth-host` when it is already
-configured. Then run `ui enroll` over SSH.
+Use your running release's version in `--version` (a candidate's, for example
+`0.13.0-rc.1`, as it is). Keep the subject exactly as shown: it is the same pin
+`ui enable` stores, so a later `ui enable` can update the starter. Omit
+`--auth-host` when it is already configured. Then run `ui enroll` over SSH.
 
 The default storage admission limit is 256 MiB; raise it with `--data-limit-mib N`.
 The portable local Docker driver has no hard write quota: health warns at 80%, and API requests

@@ -490,11 +490,12 @@ The first-run entry point is `ui enable AUTH_HOST`, over supervisor SSH or
 boxmunge-cli's supervisor transport. It checks DNS and any existing auth host
 before changing state, then probes anonymous registry access. A release installs
 `ghcr.io/boxmunge/dashboard-starter:<version>` using its own running version
-(including `X.Y.Z-rc.N`), verified by digest against the exact `release.yml`
-identity at `refs/tags/v<version>` in `boxmunge/boxmunge`, with issuer
+(including `X.Y.Z-rc.N`), verified by digest against the `release.yml` identity
+of any release tag in `boxmunge/boxmunge` (the upgrade shim's pin), with issuer
 `https://token.actions.githubusercontent.com`. Development versions refuse and
 print the manual `plugin install` route. It wraps the existing setup, plugin
-install and enrollment steps, and a completed rerun makes no changes.
+install and enrollment steps, and a completed rerun makes no changes. After a
+platform upgrade, a rerun reinstalls the starter at the running version.
 
 Allow HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com` for the image,
 plus the existing signature-verification egress described in `SECURITY.md`.

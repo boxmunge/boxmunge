@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from contextlib import contextmanager
 
@@ -76,21 +77,30 @@ def test_unset_starter_pin_does_not_create_any_state_or_lock(box, monkeypatch, c
         assert flag in str(refused.value)
 
 
+def _shim_regexp():
+    text = (Path(__file__).resolve().parents[1] / "scripts/boxmunge-upgrade.d/release.sh").read_text()
+    return re.search(r"^COSIGN_CERT_IDENTITY_REGEXP='([^']+)'", text, re.M).group(1)
+
+
 @pytest.mark.parametrize('metadata,version', [('0.13.0', '0.13.0'), ('0.13.0rc2', '0.13.0-rc.2')])
-def test_starter_pin_comes_from_running_package_and_matches_only_its_release(monkeypatch, metadata, version):
+def test_starter_pin_comes_from_running_package_with_the_stable_release_identity(monkeypatch, metadata, version):
     monkeypatch.setattr('importlib.metadata.version', lambda name: metadata)
     pin = ui_enable._starter_pin()
     assert pin.image_reference == 'ghcr.io/boxmunge/dashboard-starter'
     assert pin.version == version
     assert pin.publisher_issuer == 'https://token.actions.githubusercontent.com'
     assert pin.publisher_repository == 'boxmunge/boxmunge'
-    subject = f'https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v{version}'
+    # The upgrade shim's pin, so the stored publisher survives every upgrade.
+    assert pin.publisher_subject == _shim_regexp()
     identity = pin.identity()
-    assert re.fullmatch(identity.subject_regexp, subject)
+    prefix = 'https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v'
+    for tag in (version, '0.13.1', '0.13.0-rc.1', '1.2.3-rc.10', '10.20.30'):
+        assert re.fullmatch(identity.subject_regexp, prefix + tag)
+    subject = prefix + version
     for other in (subject + '/extra', subject.replace('release.yml', 'other.yml'),
                   subject.replace('boxmunge/boxmunge', 'other/boxmunge'),
-                  subject.replace('refs/tags/', 'refs/heads/'),
-                  subject.replace('v' + version, 'v9.9.9'), subject.replace('.', 'x')):
+                  subject.replace('refs/tags/', 'refs/heads/'), prefix + '0.13.0-rc.0',
+                  prefix + '0.13', prefix + '0.13.0-beta.1', subject.replace('.', 'x')):
         assert not re.fullmatch(identity.subject_regexp, other)
 
 
@@ -232,6 +242,46 @@ def test_successful_rerun_changes_nothing_and_does_not_mint_another_link(box, pu
     assert tree_state(box.root) == before and published[0].calls == calls
 
 
+@pytest.mark.parametrize('before,after', [('0.13.0rc1', '0.13.0'), ('0.13.0', '0.13.1'),
+                                          ('0.13.0rc1', '0.13.0rc2')])
+def test_rerun_after_a_platform_upgrade_reinstalls_the_starter_at_the_running_version(
+        box, published, capsys, monkeypatch, before, after):
+    probed = []
+    monkeypatch.setattr(ui_enable, 'probe_starter_registry', probed.append)
+    artifact = published[0].artifact
+    monkeypatch.setattr(published[0], 'artifact', lambda *a: {
+        **artifact(*a), 'image': 'ghcr.io/boxmunge/dashboard-starter@sha256:' + 'b' * 64})
+    def run_at(metadata):
+        monkeypatch.setattr('importlib.metadata.version', lambda name: metadata)
+        monkeypatch.setattr(ui_enable, 'DASHBOARD_STARTER_PIN', ui_enable._starter_pin())
+        ui_cmd.run(['enable', HOST], box)
+        return ui_enable.DASHBOARD_STARTER_PIN
+    old = run_at(before)
+    entry = PluginStore(box, owner=os.getuid()).entries()['dashboard']
+    assert entry['release']['version'] == old.version
+    capsys.readouterr()
+    ceremonies = (box.config / 'ui-state' / 'ui-ceremonies.json').read_bytes()
+    published[0].calls.clear()
+    new = run_at(after)
+    output = capsys.readouterr().out
+    entry = PluginStore(box, owner=os.getuid()).entries()['dashboard']
+    assert entry['phase'] == 'active' and entry['release']['version'] == new.version != old.version
+    assert entry['release']['publisher'] == {
+        'issuer': new.publisher_issuer, 'subject_regexp': ui_enable.STARTER_SUBJECT_REGEXP,
+        'match_prefix': new.image_reference, 'source_repository': 'boxmunge/boxmunge'}
+    assert published[0].calls[0] == 'artifact' and 'activate' in published[0].calls
+    assert probed == [old.version, new.version]
+    assert f'updated from {old.version} to {new.version}' in output
+    assert 'already installed' not in output and '#token=' not in output
+    # Passkeys enrolled for the auth host keep working: no new enrollment.
+    assert (box.config / 'ui-state' / 'ui-ceremonies.json').read_bytes() == ceremonies
+    # Once current, a further rerun changes nothing.
+    state, calls = tree_state(box.root), list(published[0].calls)
+    run_at(after)
+    assert 'already installed' in capsys.readouterr().out
+    assert tree_state(box.root) == state and published[0].calls == calls
+
+
 def test_failed_install_names_step_and_pinned_manual_command_then_can_resume(box, published):
     backend, _ = published
     backend.fail = "provision"
@@ -297,3 +347,9 @@ def test_probation_refuses_before_any_ui_setup_or_write_lock(box, published, con
     assert "upgrade status" in str(refused.value)
     assert tree_state(box.root) == before
     assert not box.upgrade_lock.exists() and published[0].calls == []
+
+
+def test_operations_guide_shows_the_exact_stored_publisher_pin():
+    text = (Path(__file__).resolve().parents[1] / 'docs/on-server/OPERATIONS.md').read_text()
+    assert f"--publisher-subject '{ui_enable.STARTER_SUBJECT_REGEXP}'" in text
+    assert f'`{ui_enable.STARTER_SUBJECT_REGEXP}`' in text
