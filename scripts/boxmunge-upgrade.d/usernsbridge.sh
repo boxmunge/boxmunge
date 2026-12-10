@@ -26,16 +26,28 @@ userns_prepare_upgrade_ack() {
 # userns_refuse_before_ack <version> <target|force>: what upgrade_to refuses
 # anyway (an interrupted upgrade, a probation), refused before anyone types
 # YES. force-target holds the lock. target has not detached and holds none, so
-# it calls refuse_during_probation only once a read shows that it refuses
-# without removing anything: a stale or unrecorded probation is left to the
-# detached run, under the lock.
+# it reads the probation once and writes nothing: a stale or unrecorded one
+# is left to the detached run, under the lock.
 userns_refuse_before_ack() {
-    if [[ "$2" != force ]] && ! work_interrupted; then
-        [[ -e "$PROBATION_FILE" || -L "$PROBATION_FILE" ]] || return 0
-        read_probation
-        [[ "$PROB_STATUS" == recorded && "$PROB_PREV_SLOT" != "$ACTIVE_SLOT" ]] || return 0
+    local why
+    if [[ "$2" == force ]] || work_interrupted; then
+        refuse_during_probation "$1" "$2"
+        return 0
     fi
-    refuse_during_probation "$1" "$2"
+    [[ -e "$PROBATION_FILE" || -L "$PROBATION_FILE" ]] || return 0
+    read_probation
+    [[ "$PROB_STATUS" == recorded && "$PROB_PREV_SLOT" != "$ACTIVE_SLOT" ]] || return 0
+    # Refused from this one read, in refuse_during_probation's words: a second
+    # read (load_probation) may rewrite the record, which needs the lock.
+    why="$PROB_VERSION is on probation (it ends $PROB_EXPIRES_AT)"
+    [[ "$PROB_EXPIRED" == "no" ]] || why="$PROB_VERSION is on probation (it has expired and the health timer promotes it within minutes)"
+    if rollback_target_ok "$PROB_PREV_SLOT"; then
+        why="$why and slot $PROB_PREV_SLOT holds the previous release, the only rollback target"
+    else
+        why="$why; its rollback target, slot $PROB_PREV_SLOT, is not a working venv, so a failing health check cannot roll it back"
+    fi
+    bm_log warn upgrade "upgrade deferred: probation active" "{\"version\": \"$1\", \"mode\": \"$2\"}"
+    die "Not upgrading to $1: $why. Retry after the probation ends."
 }
 
 # userns_prepare_ack <target> [<flag>] [<target|force>]: the off-site backup
@@ -100,7 +112,7 @@ userns_defer_run() {
 # A box-state refusal is never a release failure. Migration may already have
 # switched the daemon, so do not claim the box is unchanged or roll it back.
 userns_refused() {
-    local version="$1" msg="Not upgrading to $1 ($1 is not blocklisted).${USERNS_NOTES:+ $USERNS_NOTES.} $2"
+    local version="$1" msg="Not upgrading to $1 ($1 is not blocklisted).${USERNS_NOTES:+ ${USERNS_NOTES%.}.} $2"
     remove_slot "$(standby_slot)"
     bm_log warn upgrade "upgrade stopped at userns migration" "{\"version\": \"$version\"}"
     send_notification "boxmunge upgrade to $version stopped" "$msg" 1
@@ -147,9 +159,9 @@ userns_upgrade_step() {
         ok) ;;
         *) userns_refused "$version" "post-migration health gave no verdict ($HEALTH_VERDICT); userns-rollback, or fix and re-run" ;;
     esac
-    # A later target failure is judged against the migrated bridge box.
-    health_run 180
-    baseline="$(health_baseline_line)"
+    # A later target failure is judged against the migrated bridge box: the
+    # errors this run still found, all of them already in the old baseline.
+    baseline="report${HEALTH_VERDICT#ok}"
 }
 
 # USERNS_NOTES: what the migration reported, for the upgrade's alert (its

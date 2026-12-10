@@ -54,8 +54,15 @@ orphan_journal() {  # orphan_journal <phase> [<upgrade-step>]
 new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
 run_step
 expect 0 "Migrating the Docker daemon" "unremapped bridge runs migration"
-[[ "$(cat "$BOXMUNGE_ROOT/calls")" == *"userns check"*"userns migrate --upgrade-target 0.13.0 fd9=yes"*"health 180 report old-error"*"health 180"*"baseline=report"* ]] \
-    && pass "check, migration with fd9, health comparison and fresh baseline run in order" || fail "step order: $(cat "$BOXMUNGE_ROOT/calls")"
+[[ "$(cat "$BOXMUNGE_ROOT/calls")" == *"userns check"*"userns migrate --upgrade-target 0.13.0 fd9=yes"*"health 180 report old-error"*"baseline=report old-error" ]] \
+    && pass "check, migration with fd9, health comparison and the baseline from it run in order" || fail "step order: $(cat "$BOXMUNGE_ROOT/calls")"
+[[ "$(grep -c '^health ' "$BOXMUNGE_ROOT/calls")" -eq 1 ]] \
+    && pass "one health run after the migration" || fail "health runs: $(cat "$BOXMUNGE_ROOT/calls")"
+drop_root
+new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+BRIDGE_HEALTH=ok run_step
+[[ "$(tail -1 "$BOXMUNGE_ROOT/calls")" == "baseline=report" ]] \
+    && pass "an error gone after the migration leaves the baseline" || fail "baseline: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
 
 for mode in target force; do
@@ -122,6 +129,8 @@ RC=0
 OUT="$(MIGRATE_OUT=$'UPGRADE-NOTE: ERROR: the migration is applied, but its final checks failed: boom. Run check-all, security scan and self-test yourself.' \
     BRIDGE_HEALTH='failed new-error' with_shim_functions step 2>&1)" || RC=$?
 expect 1 "not blocklisted" "a new health error after a migration with a report refuses"
+[[ "$(cat "$BOXMUNGE_ROOT/alerts")" != *".."* ]] && pass "the refusal alert has no doubled period" \
+    || fail "doubled period: $(cat "$BOXMUNGE_ROOT/alerts")"
 [[ "$(cat "$BOXMUNGE_ROOT/alerts")" == *"final checks failed: boom"*"new health errors after migration"* ]] \
     && pass "the refusal alert names the failed final checks" || fail "refusal alert: $(cat "$BOXMUNGE_ROOT/alerts")"
 drop_root
@@ -259,6 +268,22 @@ for case in probation interrupted force-probation; do
         && pass "$case never asks for the acknowledgement" || fail "$case asked: $OUT"
     drop_root
 done
+
+# target refuses from its one unlocked read: a probation record the locked
+# path would rewrite (the clock went back) is left as it was.
+new_root a
+mock_server a 'case "$*" in
+    "userns offsite-needed") exit 0 ;;
+esac'
+forge_probation 0.12.8 b "$SOON"
+record_probation 0.12.8 $(( $(date +%s) + 100 * 3600 ))
+before="$(cat "$BOXMUNGE_ROOT/upgrade-root/probation-expiry")"
+run_shim target 0.13.0
+expect 1 "0.12.8 is on probation" "target refuses a probation from one read"
+[[ "$OUT" == *"slot b"* ]] && pass "the unlocked refusal names the rollback slot" || fail "wording: $OUT"
+[[ "$(cat "$BOXMUNGE_ROOT/upgrade-root/probation-expiry")" == "$before" ]] \
+    && pass "target's unlocked read rewrites no probation record" || fail "record rewritten"
+drop_root
 
 # Supply the terminal reader's one answer; actual /dev/tty IO is isolated
 # because managed sandboxes can deny opening even a controlling PTY.
