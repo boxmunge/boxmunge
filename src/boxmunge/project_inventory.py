@@ -76,7 +76,7 @@ def project_dirs(paths: BoxPaths) -> list[Path]:
     one is there only while `self-test` runs and is no project's, so no
     listing, fleet loop or health check counts it. Empty when there is no
     projects directory."""
-    if not paths.projects.exists():
+    if not paths.projects.is_dir():
         return []
     return sorted(d for d in paths.projects.iterdir()
                   if d.is_dir() and d.name != SELF_TEST_PROJECT)

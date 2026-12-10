@@ -79,3 +79,18 @@ def test_status_does_not_list_it(tmp_path, capsys, with_manifest) -> None:
     run_status(paths, as_json=True)
     rows = json.loads(capsys.readouterr().out)
     assert SELF_TEST_PROJECT not in json.dumps(rows)
+
+
+def test_container_update_builds_no_target_for_it(tmp_path) -> None:
+    """A container-update during a self-test must not pull or restart its canary."""
+    from boxmunge.container_update_targets import build_targets
+    paths = _box(tmp_path, with_manifest=True)
+    names = [t.name for t in build_targets(paths, {"security": {"cooldown_hours": 24}})]
+    assert SELF_TEST_PROJECT not in names
+    assert "myapp" in names
+
+
+def test_the_dashboard_list_matches_status(tmp_path) -> None:
+    from boxmunge.tui.data import load_all_project_status
+    paths = _box(tmp_path, with_manifest=True)
+    assert [p.name for p in load_all_project_status(paths)] == ["myapp"]
