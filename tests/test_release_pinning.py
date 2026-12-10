@@ -441,7 +441,37 @@ DOCKERFILES_REQUIRING_DIGEST_PIN = [
     REPO / "sample-project" / "backend" / "Dockerfile",
     REPO / "tests" / "integration" / "fixture_project" / "Dockerfile",
     REPO / "buildkit" / "Dockerfile",
+    REPO / "plugins" / "dashboard-starter" / "Dockerfile",
+    REPO / "plugins" / "badge" / "Dockerfile",
 ]
+
+
+def test_dependabot_watches_every_digest_pinned_dockerfile() -> None:
+    (docker,) = [u for u in _dependabot_updates() if u["package-ecosystem"] == "docker"]
+    watched = {REPO / d.lstrip("/") / "Dockerfile" for d in docker["directories"]}
+    assert set(DOCKERFILES_REQUIRING_DIGEST_PIN) <= watched
+
+
+def test_ci_builds_the_starter_like_the_release_without_credentials() -> None:
+    import yaml
+    ci = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text())
+    job = ci["jobs"]["starter-image"]
+    assert job["permissions"] == {"contents": "read"} and "if" not in job
+    assert "secrets" not in job and "env" not in job
+    checkout, build = job["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"persist-credentials": False}
+    assert "env" not in build and "secrets." not in build["run"]
+    args = build["run"].split()
+    assert args[:3] == ["docker", "buildx", "build"]
+    for forbidden in ("--push", "login", "--output", "--load", "--tag"):
+        assert forbidden not in args
+    # The same Dockerfile and context as the release's publish step.
+    _, _, stage = _starter_publish()
+    release = " ".join(stage["run"].replace("\\\n", " ").split())
+    assert "docker buildx build --file plugins/dashboard-starter/Dockerfile " in release
+    assert release.split("--metadata-file")[1].split()[1] == "."
+    assert args[3:] == ["--file", "plugins/dashboard-starter/Dockerfile", "."]
 
 FROM_LINE_RE = re.compile(r"^FROM\s+(\S+)", re.MULTILINE | re.IGNORECASE)
 

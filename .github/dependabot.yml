@@ -59,9 +59,11 @@ updates:
         update-types: [minor, patch]
     ignore:
       # Its v4 installs cosign v3, which signs to a new bundle format by
-      # default. Releases are signed as .sig/.cert for the cosign v2 the boxes
-      # verify with (bootstrap/cosign.sh), so that move is made by hand, with
-      # the boxes' verifier in step.
+      # default, for blobs and images alike. Release files are signed as
+      # .sig/.cert, and the dashboard-starter image with a classic signature
+      # beside it in the registry, for the cosign v2 the boxes verify both with
+      # (bootstrap/cosign.sh), so that move is made by hand, with the boxes'
+      # verifier in step.
       - dependency-name: sigstore/cosign-installer
         update-types: [version-update:semver-major]
     open-pull-requests-limit: 5
@@ -76,6 +78,8 @@ updates:
       - "/sample-project/backend"
       - "/tests/integration/fixture_project"
       - "/buildkit"
+      - "/plugins/dashboard-starter"
+      - "/plugins/badge"
     schedule:
       interval: weekly
     cooldown:
