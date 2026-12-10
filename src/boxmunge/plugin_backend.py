@@ -24,6 +24,7 @@ from boxmunge.plugin_artifact import docker, inspect
 from boxmunge.plugin_host import gate_runtime, ingress, private_directory, systemctl, write
 from boxmunge.plugin_overlay import generate
 from boxmunge.project_registry import register_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
+from boxmunge import ui_sites
 from boxmunge.ui_config import read
 from boxmunge.userns.offset import required_offset
 from boxmunge.userns.requirement import existing_plugin_offset
@@ -260,7 +261,7 @@ class DockerPluginBackend:
         """Write the gate's host map and the UI's Caddy sites again for
         `entries` (every registration: routed when installing or active,
         a held 503 site when failed or removing), if they were ever written."""
-        if os.path.lexists(self.paths.caddy_sites / "boxmunge-ui.conf"):
+        if ui_sites.written(self.paths):
             token = gate_runtime(self.paths, self.auth_host, entries, self.offset)
             ingress(self.paths, self.auth_host, entries, token)
 

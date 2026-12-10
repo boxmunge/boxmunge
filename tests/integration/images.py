@@ -34,6 +34,7 @@ IMAGES = frozenset({
     "busybox:1.36",
     "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
     "caddy:2-alpine",
+    "caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
     "crowdsecurity/crowdsec:v1.6.8",
     "debian:bookworm",
     "debian:bookworm-20240110-slim",

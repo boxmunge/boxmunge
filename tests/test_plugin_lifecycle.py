@@ -414,3 +414,51 @@ def test_an_interrupted_install_is_still_stopped_and_unrouted(manager):
         install(manager)
     assert manager.backend.calls[-1] == "withdraw"
     assert manager.store.entries()["dashboard"]["phase"] == "failed"
+
+
+def test_remove_signs_out_every_session_on_the_plugin_host(manager, paths):
+    from boxmunge.api.sessions import Sessions
+    install(manager)
+    sessions = Sessions(paths, b"k" * 32, credential_active=lambda _: True)
+    mine = sessions.exchange(sessions.issue_code("cred", "ui.example.com", "0" * 64), "ui.example.com", "0" * 64)
+    other = sessions.exchange(sessions.issue_code("cred", "other.example.com", "0" * 64), "other.example.com", "0" * 64)
+    pending = sessions.issue_code("cred", "ui.example.com", "0" * 64)
+    manager.remove("dashboard")
+    hosts = [record["host"] for record in sessions._read()["sessions"].values()]
+    assert hosts == ["other.example.com"]
+    with pytest.raises(Exception):
+        sessions.touch(mine, "ui.example.com")
+    with pytest.raises(Exception):
+        sessions.exchange(pending, "ui.example.com", "0" * 64)
+    assert sessions.touch(other, "other.example.com")
+
+
+def test_heal_writes_the_ui_sites_even_when_every_active_plugin_fails(manager):
+    install(manager)
+    manager.backend.fail = "activate"
+    manager.heal()
+    assert manager.backend.calls[-2:] == ["activate", "reroute"]
+
+
+def test_heal_of_an_active_and_a_failed_plugin_keeps_the_held_site(manager, paths):
+    install(manager)
+    entries = manager.store.entries()
+    entries["broken"] = {**entries["dashboard"], "uid": 62001, "host": "broken.example.com", "phase": "failed"}
+    manager.store.write(entries)
+    seen = []
+    manager.backend.activate = lambda name, entry, routing: seen.append(
+        {n: e["phase"] for n, e in routing.items()})
+    manager.heal()
+    # The active plugin's activation writes the sites with the failed one held, not routed.
+    assert seen == [{"dashboard": "active", "broken": "failed"}]
+
+
+def test_an_interrupt_names_why_the_plugin_could_not_be_stopped(manager, capsys):
+    def interrupt(*args):
+        raise KeyboardInterrupt
+    def stuck(*args):
+        raise ValueError("docker is down")
+    manager.backend.activate, manager.backend.withdraw = interrupt, stuck
+    with pytest.raises(KeyboardInterrupt):
+        install(manager)
+    assert "could not be stopped after the interruption (ValueError: docker is down)" in capsys.readouterr().err

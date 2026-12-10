@@ -1,0 +1,12 @@
+{
+ "id": "0.13.0-ui-sites-own-directory",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Caddy is recreated on this upgrade: the dashboard's sites move to a directory only root can change",
+ "change": "The Caddy sites of the dashboard's sign-in host and plugin dashboard hosts move from caddy/sites/ to caddy/ui-sites/ (root:root, mode 0755), which deploy can neither change nor remove. Caddy gets a read-only bind mount of it, so this upgrade recreates the Caddy container: sites stop answering for a few seconds and certificates are kept. The Caddyfile gains the line 'import /etc/caddy/ui-sites/*.conf' before the project sites' import when the dashboard's sites are first written; plugin heal, which the upgrade runs, moves an existing caddy/sites/boxmunge-ui.conf there. caddy/sites/ gets the sticky bit: deploy can still write project site files there but can replace or remove only its own, and any project site file root owned is handed to deploy. A site file in caddy/sites that Caddy reads as serving the sign-in host or a plugin's UI host (such as auth.example.com/*) now stops every Caddy reload until it is removed; health's reserved-hosts row names it.",
+ "verify": "health shows ui-sites and reserved-hosts OK. On a box with the dashboard, caddy/ui-sites holds boxmunge-ui.conf, caddy/sites does not, and the sign-in host still loads. sudo docker inspect boxmunge-caddy lists the /etc/caddy/ui-sites mount.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

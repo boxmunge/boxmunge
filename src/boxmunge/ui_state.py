@@ -6,13 +6,10 @@ from boxmunge.fs_walk import open_dir_path
 from boxmunge.paths import PLUGIN_PROJECT_STAGE
 
 
-def route(paths):
-    return paths.caddy_sites / "boxmunge-ui.conf"
-
-
 def files(paths):
-    return (route(paths), *(paths.config / name for name in (
-        "ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key", "plugins.yml")))
+    """The UI's config files. Its Caddy sites are ui_sites' to remove."""
+    return tuple(paths.config / name for name in (
+        "ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key", "plugins.yml"))
 
 
 def directories(paths):

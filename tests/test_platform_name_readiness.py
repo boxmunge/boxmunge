@@ -57,7 +57,8 @@ def test_platform_container_name_generators_have_no_uninventoried_sites():
     # data/plugin-inspection helpers use --network none, and backup's one-off
     # has the application's own project/service identity. project_builder's
     # boxmunge-build-<project> worker sits on the default bridge, never on
-    # boxmunge-proxy, so it has no proxy alias to collide with.
+    # boxmunge-proxy, so it has no proxy alias to collide with. The Caddy
+    # site check's throwaway (caddy_site_guard) is --network none too.
     sites = set()
     for path in Path("src/boxmunge").rglob("*.py"):
         tree = ast.parse(path.read_text())
@@ -70,7 +71,7 @@ def test_platform_container_name_generators_have_no_uninventoried_sites():
             if named_argument or explicit_name:
                 sites.add(path.relative_to("src/boxmunge").as_posix())
     assert sites == {"plugin_overlay.py", "plugin_artifact.py", "data_helper.py", "backup_offline.py",
-                     "project_builder.py"}, (
+                     "project_builder.py", "caddy_site_guard.py"}, (
         "Update platform_names and its generator/Compose drift checks for new container names", sites)
 
 

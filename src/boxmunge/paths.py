@@ -129,6 +129,9 @@ class BoxPaths:
         self.system_compose = self.system / "compose.yml"
         self.caddy = root / "caddy"
         self.caddy_sites = self.caddy / "sites"
+        # The UI's Caddy sites (sign-in and plugin dashboard hosts): root's
+        # alone, unlike caddy_sites, which deploy writes (boxmunge.ui_sites).
+        self.caddy_ui_sites = self.caddy / "ui-sites"
         self.caddyfile = self.caddy / "Caddyfile"
         self.projects = root / "projects"
         self.state = root / "state"

@@ -58,6 +58,9 @@ ELSEWHERE: dict[Site, str] = {
     ("health_checks/upgrade_slot.py", "check_upgrade_slot"): "test_health_checks/test_upgrade_slot.py",
     ("health_checks/platform_files.py", "_sudoers"): "test_health_checks/test_platform_files.py",
     ("crowdsec_online_run.py", "capi_deferred"): "test_crowdsec_online.py",
+    ("health_checks/ui_sites.py", "drift"): "test_health_ui_sites.py (the Caddyfile, root's)",
+    ("ui_sites.py", "_read"): "test_ui_sites.py (root's caddy/ui-sites; a link in deploy's caddy/sites refused)",
+    ("ui_sites.py", "_ensure_import"): "test_ui_sites.py (the Caddyfile, root's)",
     ("health_checks/backup_signing.py", "_sudo_entry"): "test_health_checks/test_backup_signing.py",
     ("log_bounds/files.py", "read_config"): "test_log_bounds/test_apply_config.py",
     ("commands/quarantine_gate.py", "lift_after_deploy"): "test_commands/test_quarantine_gate.py",
@@ -141,6 +144,7 @@ RAW_READS: dict[str, int] = {
     "dns_preflight.py": 1,  # caddy/Caddyfile is root's: deploy cannot write it
     # The Caddyfile (root:deploy 0750 caddy/, root's file) and CrowdSec's allowlist under /etc
     "cdn_trust.py": 3, "health_checks/cdn_trust.py": 1,
+    "ui_sites.py": 1,  # the Caddyfile, rewritten in place (read by read_text_nofollow_or_none first)
     "retention/crowdsec.py": 1,  # /etc/crowdsec/config.yaml(.local): root:root 644, deploy cannot write it
     # /opt/boxmunge/caddy/compose.yml: root:deploy 640 in root:deploy 755 caddy/, deploy cannot write either;
     # /etc/docker/daemon.json: root:root 644

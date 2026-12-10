@@ -248,3 +248,19 @@ class TestReservedHostRefusal:
         assert tree_snapshot(two_releases) == before
         assert read_state(paths.project_deploy_state("myapp")) == state
         assert not list(paths.state.rglob("*txn*"))
+
+
+    def test_the_api_path_refuses_on_its_own(self, paths, two_releases, capsys, monkeypatch) -> None:
+        import json
+        import os
+        from boxmunge import ui_config
+        from boxmunge.commands.rollback import rollback_locked
+        reader = ui_config.read
+        monkeypatch.setattr(ui_config, "read", lambda p, **kw: reader(p, owner=os.getuid()))
+        (paths.config / "ui.json").write_text(json.dumps({"version": 1, "auth_host": "myapp.example.com"}))
+        before = tree_snapshot(two_releases)
+        with _docker() as up:
+            assert rollback_locked("myapp", paths) == 1  # as the operate_release action calls it
+        up.assert_not_called()
+        assert "rollback myapp refused: myapp cannot serve myapp.example.com" in capsys.readouterr().err
+        assert tree_snapshot(two_releases) == before

@@ -36,7 +36,7 @@ def test_setup_refuses_a_plugin_host_and_unreadable_domains(box):  # noqa: F811
     (box.config / "plugins.yml").unlink()
     (box.projects / "garbled").mkdir(parents=True)
     (box.projects / "garbled" / "manifest.yml").write_text("hosts: [unclosed\n")
-    with pytest.raises(StateError, match="domain list cannot be read"):
+    with pytest.raises(StateError, match="domain list of garbled cannot be read"):
         ui_config.setup(box, "auth.example.com")
     assert not (box.config / "ui.json").exists()
 
@@ -51,8 +51,10 @@ def test_auth_host_set_refuses_a_served_host_and_rerenders_without_plugins(box, 
     monkeypatch.setattr("boxmunge.plugin_backend.DockerPluginBackend",
                         lambda p, **kw: type("B", (), {"reroute": lambda self, e: rerouted.append(e)})())
     monkeypatch.setattr("boxmunge.api.passkeys.PasskeyStore.listing", lambda self, principal: [])
+    # The running gate reads the host map only at start: it is recreated after the sites are written.
+    monkeypatch.setattr("boxmunge.platform_services.restart", lambda p: rerouted.append("gate recreated"))
     ui_cmd.run(["auth-host", "set", "login.example.com"], box)
-    assert ui_config.read(box)["auth_host"] == "login.example.com" and rerouted == [{}]
+    assert ui_config.read(box)["auth_host"] == "login.example.com" and rerouted == [{}, "gate recreated"]
 
 
 def test_heal_with_no_active_plugin_still_writes_held_sites(paths, monkeypatch):

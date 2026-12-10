@@ -41,9 +41,8 @@ def test_ingress_holds_failed_and_removing_plugins_and_frees_removed_ones(paths,
     reader = plugin_host._read_caddy
     monkeypatch.setattr(plugin_host, "_read_caddy", lambda p: reader(p, owner=os.getuid()))
     written = {}
-    monkeypatch.setattr(plugin_host, "write", lambda path, body, **k: written.update({path.name: body}))
+    monkeypatch.setattr(plugin_host.ui_sites, "publish", lambda p, body: written.update({"boxmunge-ui.conf": body}))
     monkeypatch.setattr(plugin_host, "docker", lambda *args: b"{}")
-    monkeypatch.setattr("boxmunge.docker.caddy_reload_locked", lambda *a, **kw: None)
     entries = {name: {"phase": phase, "host": f"{name}.example.com"}
                for name, phase in (("on", "active"), ("new", "installing"), ("bad", "failed"), ("going", "removing"))}
     plugin_host.ingress(paths, "auth.example.com", entries, TOKEN)

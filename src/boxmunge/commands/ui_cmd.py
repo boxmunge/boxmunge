@@ -82,6 +82,10 @@ def run(args, paths):
                 # No plugin: still move the sign-in site off the old host.
                 from boxmunge.plugin_backend import DockerPluginBackend
                 DockerPluginBackend(paths).reroute({})
+            # The gate reads its host map only at start: recreate it (and
+            # restart the API services) so sign-in moves to the new host now.
+            from boxmunge.platform_services import restart
+            restart(paths)
         print("Auth host changed. Every passkey must be enrolled again with ui enroll.")
     elif args[:1] == ["app-keys"]:
         from boxmunge.commands.ui_app_keys import run_app_keys

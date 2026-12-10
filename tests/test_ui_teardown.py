@@ -52,6 +52,24 @@ def test_teardown_stops_instances_and_clears_keys_and_sessions(paths, monkeypatc
     assert not state.exists() and not (paths.config / "ui-proof.key").exists()
 
 
+@pytest.mark.parametrize("where", ["new", "old", "both"])
+def test_teardown_removes_the_ui_sites_from_both_places_and_reloads_caddy(paths, monkeypatch, where):
+    from boxmunge import ui_sites
+    monkeypatch.setattr(ui_teardown.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(ui_teardown, "installed", lambda paths: {})
+    monkeypatch.setattr(ui_teardown, "_systemctl", lambda *a: SimpleNamespace(returncode=0, stdout=""))
+    paths.audit_log.touch()
+    paths.caddy_ui_sites.mkdir(parents=True)
+    for name, path in (("new", ui_sites.site(paths)), ("old", ui_sites.legacy(paths))):
+        if where in (name, "both"):
+            path.write_text("auth.example.com {\n}\n")
+    reloads = []
+    monkeypatch.setattr("boxmunge.docker.caddy_reload_locked", lambda d, **kw: reloads.append((d, kw)))
+    ui_teardown.teardown(paths)
+    assert not ui_sites.written(paths)
+    assert reloads == [(paths.caddy, {"force": True})]
+
+
 def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkeypatch, capsys):
     ready_box(paths, monkeypatch)
     from boxmunge.commands import ui_cmd
