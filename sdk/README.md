@@ -89,12 +89,34 @@ const claimNonce = await sqliteReplay("/data/admin-replay.sqlite");
 Pass `claimNonce` to `verifyRequest`. It uses the same bounded SQLite table as the Python
 helper, including approval claims. Call `claimNonce.close()` during orderly shutdown.
 
+Python `SQLiteReplay(path, capacity=8192)` and Node
+`sqliteReplay(path, {capacity: 8192})` limit retained nonce and approval claims
+together. Approval claims remain for 24 hours, so size capacity for daily action
+volume plus active nonce claims; a full store refuses new requests. Keep all
+workers on the same durable store and inspect capacity before treating a refusal
+as duplicate delivery.
+
 
 ## Go
 
 The module `github.com/boxmunge/boxmunge/sdk/go` uses only the standard library.
-It supports Linux and macOS Unix listeners and file locking. It adds no Go
+Go app builds require Go 1.24 or newer. It supports Linux and macOS Unix listeners
+and file locking. It adds no Go
 requirement to a boxmunge server installation.
+
+Add and pin the SDK in your app's Go module. For laptop development against a
+checkout, run the following in your app directory, replacing the absolute path:
+
+```sh
+go mod init example.com/my-admin-app # once, if the app has no go.mod
+go mod edit -require=github.com/boxmunge/boxmunge/sdk/go@v0.0.0
+go mod edit -replace=github.com/boxmunge/boxmunge/sdk/go=/absolute/path/to/boxmunge/sdk/go
+```
+
+For a published app, remove that local `replace`, then use
+`go get github.com/boxmunge/boxmunge/sdk/go@COMMIT_SHA` with the exact source
+commit you intend to ship; commit the resulting module pin. Run `go mod tidy`
+after adding your imports.
 
 ```go
 import admin "github.com/boxmunge/boxmunge/sdk/go"
@@ -103,9 +125,17 @@ replay, err := admin.NewFileReplay("/data/admin-replay", 8192)
 if err != nil { log.Fatal(err) }
 handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
     keys, err := admin.LoadProjectKeys("") // BOXMUNGE_ADMIN_KEYS; reload on each request
-    if err != nil { http.Error(w, "Admin verification keys are unavailable", 503); return }
+    if err != nil {
+        log.Printf("Admin verification key loading failed: %v", err)
+        http.Error(w, "Admin verification keys are unavailable", 503)
+        return
+    }
     identity, err := admin.VerifyHTTP(r, keys, replay, time.Now())
-    if err != nil { http.Error(w, "Admin request refused", 403); return }
+    if err != nil {
+        log.Printf("Admin request verification failed: %v", err)
+        http.Error(w, "Admin request refused", 403)
+        return
+    }
     _ = identity // apply your business rules, then read data or run the action
     w.Header().Set("Content-Type", "application/json")
     io.WriteString(w, `{"ok":true}`)
@@ -118,6 +148,13 @@ Add the standard `io`, `log`, `net/http` and `time` imports to this example.
 request adapter, use `admin.Verify` with the exact raw target, body and header
 pairs. `OpenAdminListener` also returns a listener for an app that manages its
 own HTTP server and shutdown.
+
+Log the verifier's reason in the private admin service logs before returning
+403, without logging request bodies, signed headers or session proofs. For clock
+errors, synchronize the host clock; for unknown keys, reload
+`BOXMUNGE_ADMIN_KEYS`; for replay-storage failures, inspect the durable store
+before retrying. Report missing or broken key/database configuration separately
+from malformed requests, as the Python sample does.
 
 Every app worker must share the same private replay directory. A stable lock
 serializes updates across processes. Claim data is replaced atomically, with
@@ -132,6 +169,13 @@ capacity preserves live claims and blocks new claims until enough expire.
 
 ## Run conformance checks
 
+Run conformance checks from a repository checkout with its
+[development dependencies installed](../CONTRIBUTING.md#development-setup).
+The selected Python command below needs only Python; the full
+`tests/test_app_sdk.py` file also runs cross-SDK/listener tests and requires Node
+with `node:sqlite`. The Node command requires that module too. Go needs 1.24 or
+newer.
+
 Suite version 2 has `keys`, `rules`, request `cases` and `key_files`.
 Key-file cases contain either a `document` to serialize or `raw` JSON text to
 write verbatim; raw cases cover duplicate fields and numeric spellings. Each request
@@ -141,7 +185,7 @@ mode exercises storage refusal, failure and a truthy non-boolean result; Go's
 boolean interface cannot return the last kind and treats it as refusal.
 
 ```sh
-python -m pytest tests/test_app_sdk.py -q
+python -m pytest tests/test_app_sdk.py::test_python_shared_vectors tests/test_app_sdk.py::test_python_shared_key_files -q
 node sdk/node/test-vectors.mjs
 go -C sdk/go test ./...
 ```

@@ -6,7 +6,7 @@ import shlex
 
 from boxmunge import ui_config
 from boxmunge.api.result import ActionError
-from boxmunge.dns_preflight import check_hosts, problem_lines
+from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_lines
 from boxmunge.fileutil import exclusive_lock
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import PluginManager
@@ -70,6 +70,11 @@ def _auth_host(paths, host):
 
 
 def _dns(paths, host):
+    if box_uses_local_certs(paths):
+        # As for deploys: Caddy's local CA needs no public DNS.
+        print("DNS preflight: not run: this box issues every certificate from Caddy's "
+              "local CA (local_certs in the Caddyfile).")
+        return
     report = check_hosts(paths, [host])
     if report.ready and report.box and report.hosts and all(
             not check.skipped and not check.proxied for check in report.hosts):

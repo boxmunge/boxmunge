@@ -10,6 +10,13 @@ and a private network for Caddy. Only Caddy may reach port 8000. Each proxy requ
 secret token and an overwritten client address. Caddy removes incoming session proofs before
 asking the gate to authenticate a request. Plugins receive a fresh proof but never the cookie.
 
+An installed plugin backend reads the gate-injected `X-Boxmunge-Session-Proof`
+request header and forwards its value as top-level `session_proof` for that
+request's apid action, approval or session call. This is a short-lived,
+single-use secret: never return it to JavaScript, log it, cache it or reuse it.
+The local fixture injects it automatically; check forwarding separately in the
+installed adapter. See [`request_api` and its handler callers](../plugins/dev_server.py).
+
 Login codes work once, expire after a minute, and belong to one UI host. The UI host sets a
 `__Host-` cookie with Secure, HttpOnly and SameSite=Strict. A new page navigation then opens the
 dashboard, including when the auth and UI hosts have different parent domains. Sessions expire

@@ -43,6 +43,29 @@ and private ingress network. It grants no app or Docker connection or secrets.
 The starter requests all projects; installation requires explicit confirmation.
 Use a project list in a custom plugin to narrow that scope.
 
+The local build is only a build check. To distribute it, publish an explicit
+`X.Y.Z` registry tag, resolve and keylessly sign that exact image digest, and
+record the signing workflow's issuer, certificate subject and source repository
+for operator inspection. The [publishing example](../docs/plugins/PUBLISHING.md)
+shows a complete release and publisher-pinned install. See also
+[plugin installation](../docs/on-server/OPERATIONS.md#plugin-installation).
+
+Keep the [complete release manifest](dashboard-starter/manifest.yml) in the
+image at `/boxmunge/manifest.yml`: its root `project` equals `plugin.name`, and
+the optional `services` block allows only `ui: {port: 8000, internal: true}`.
+Serve `0.0.0.0:8000` as the assigned numeric UID; read `BOXMUNGE_API_SOCKET`
+and `BOXMUNGE_UI_HOST` from the environment. Write persistent data to `/data`
+and temporary data to the bounded 16 MiB `/tmp`; the root is read-only.
+Check a release manifest without Docker from the repository environment:
+
+```sh
+python -m boxmunge.plugin_manifest plugins/dashboard-starter/manifest.yml
+```
+
+With named-only grants, `projects.list` is unavailable because it requires an
+all-project default and accepts no project parameter. Use the catalog's
+`project_tiers` names or per-project fleet snapshots, then call `project.get`.
+
 Read [the dashboard guide](../docs/plugins/BUILD_A_DASHBOARD.md) before adapting
 it. Keep the browser adapter's routes fixed, render app text with `textContent`,
 check popup origin/source/ID, and keep the gate's assets separate from plugins.

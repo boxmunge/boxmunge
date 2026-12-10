@@ -43,6 +43,10 @@ def send_nightly(paths):
         from boxmunge.api.local_rpc import Client
         Client().call("operator", {"operation": "digest", "value": ""})
         return
+    if not os.path.lexists(paths.config / "ui.json"):
+        # No UI, so no approvals: touch nothing. A UI-less box's ui-state
+        # stays empty, which the 0.12.8 migration rollback relies on.
+        return
     from boxmunge.notify import notify
     from boxmunge.api.audit import AuditLog, audit_record
     with exclusive_lock(root_state.path(paths, "ui-digest.lock")):

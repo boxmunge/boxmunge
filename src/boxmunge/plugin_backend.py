@@ -19,7 +19,7 @@ from boxmunge import plugin_ownership as ownership
 from boxmunge import plugin_storage as storage
 from boxmunge.fileutil import durable_rename_dir, registry_lock
 from boxmunge.domain_index import collect, lookup, unreadable_projects
-from boxmunge.dns_preflight import check_hosts, problem_lines
+from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_lines
 from boxmunge.plugin_artifact import docker, inspect
 from boxmunge.plugin_host import gate_runtime, ingress, private_directory, systemctl, write
 from boxmunge.plugin_overlay import generate
@@ -77,6 +77,11 @@ class DockerPluginBackend:
             raise ValueError("A project domain list cannot be read. Run domains over SSH and fix it before installing a plugin.")
         if lookup(index, host) or lookup(index, self.auth_host):
             raise ValueError("A project already serves this UI or auth host. Choose a separate hostname.")
+        if box_uses_local_certs(self.paths):
+            # As for deploys: Caddy's local CA needs no public DNS.
+            print("DNS preflight: not run: this box issues every certificate from Caddy's "
+                  "local CA (local_certs in the Caddyfile).")
+            return
         report = check_hosts(self.paths, [host, self.auth_host])
         if not report.ready:
             raise ValueError("Plugin DNS is not ready: " + "; ".join(problem_lines(report)) +

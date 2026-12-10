@@ -8,6 +8,7 @@ from string import Formatter
 from boxmunge.api.admission import parse
 from boxmunge.api.risk import app_risk
 from boxmunge.api.schema import check_schema, keyword_values, validate
+from boxmunge.closed_manifest import check_fields
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
 PATH = re.compile(r"/(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?/)*[A-Za-z0-9_.-]*")
@@ -23,9 +24,8 @@ def contract(manifest):
     raw = manifest.get("admin")
     if raw is None:
         raise ValueError("This project exposes no admin endpoints. Add an admin block to its manifest and redeploy over SSH.")
-    if (not isinstance(raw, dict) or not {"service"} <= set(raw)
-            or set(raw) - {"service", "socket", "data", "actions", "events"}
-            or raw.get("socket", "admin.sock") != "admin.sock"
+    check_fields(raw, "admin", {"service"}, {"socket", "data", "actions", "events"})
+    if (raw.get("socket", "admin.sock") != "admin.sock"
             or not isinstance(raw.get("service"), str) or not isinstance(manifest.get("services"), dict)
             or raw["service"] not in manifest["services"]):
         raise ValueError("Admin needs a declared service and the fixed admin.sock socket; only data, actions and events may be added.")
@@ -41,8 +41,8 @@ def contract(manifest):
             allowed = {"path", "timeout_ms", "max_bytes", "response_schema", "params_schema"}
             if kind == "actions":
                 allowed |= {"description", "risk", "summary"}
-            if "path" not in entry or set(entry) - allowed:
-                raise ValueError("Admin endpoint has missing or unknown fields. Check the app bridge example.")
+            required = {"path", "description", "params_schema"} if kind == "actions" else {"path"}
+            check_fields(entry, f"admin.{kind}.{name}", required, allowed - required)
             _path(entry["path"])
             if entry["path"] in seen:
                 raise ValueError("Each named admin endpoint needs a different path for its HTTP method.")
@@ -69,8 +69,7 @@ def contract(manifest):
             result[kind][name] = endpoint
     if "events" in raw:
         entry = raw["events"]
-        if not isinstance(entry, dict) or "path" not in entry or set(entry) - {"path", "max_event_bytes", "max_rate"}:
-            raise ValueError("Admin events needs path and optional max_event_bytes and max_rate only.")
+        check_fields(entry, "admin.events", {"path"}, {"max_event_bytes", "max_rate"})
         _path(entry["path"])
         maximum, rate = entry.get("max_event_bytes", 4096), entry.get("max_rate", 10)
         if type(maximum) is not int or not 1 <= maximum <= 16384 or type(rate) is not int or not 1 <= rate <= 50:
@@ -147,3 +146,8 @@ def problems(manifest):
     except (ValueError, TypeError, KeyError) as exc:
         return [str(exc)]
     return []
+
+
+if __name__ == "__main__":
+    from boxmunge.manifest_check import main
+    raise SystemExit(main(contract, "admin declaration"))

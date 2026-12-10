@@ -29,6 +29,9 @@ from boxmunge.cve.scanner_cvss import (
     _parse_cvss_score,
 )
 
+# trivy reads ./trivy.yaml from its working directory; the caller's may be
+# unreadable (or anyone's), so every run starts in root's own "/".
+TRIVY_CWD = "/"
 _LOGGER = logging.getLogger("boxmunge")
 _DEFAULT_TIMEOUT = 300
 _DB_REFRESH_TIMEOUT = 120
@@ -228,7 +231,7 @@ def refresh_db() -> None:
     """
     cmd = ["trivy", "image", "--download-db-only"]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True,
+        subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=TRIVY_CWD,
                        timeout=_DB_REFRESH_TIMEOUT)
     except FileNotFoundError:
         _LOGGER.warning("trivy DB refresh skipped: %s", _TRIVY_NOT_FOUND_MSG, extra=_extra())
@@ -255,7 +258,7 @@ def trivy_version_key() -> str:
     itself or its DB (none downloaded yet)."""
     cmd = ["trivy", "version", "--format", "json"]
     try:
-        completed = subprocess.run(cmd, capture_output=True, text=True, check=True,
+        completed = subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=TRIVY_CWD,
                                    timeout=_DB_REFRESH_TIMEOUT)
     except FileNotFoundError as e:
         raise TrivyNotInstalledError(_TRIVY_NOT_FOUND_MSG) from e
@@ -299,7 +302,7 @@ def scan_image(image_ref: str, *, timeout: int = _DEFAULT_TIMEOUT) -> ScanResult
         "--", image_ref,
     ]
     try:
-        completed = subprocess.run(cmd, capture_output=True, text=True, check=True,
+        completed = subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=TRIVY_CWD,
                                    timeout=timeout)
     except FileNotFoundError as e:
         raise TrivyNotInstalledError(_TRIVY_NOT_FOUND_MSG) from e

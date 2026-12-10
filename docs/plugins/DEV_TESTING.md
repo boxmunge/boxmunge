@@ -48,6 +48,13 @@ fixture projects stay synthetic. Choose an existing fixture project, or add
 its manifest to the fixture before starting apid. Put the real `admin` contract
 in that project's fixture manifest: explicit local mappings preserve it.
 
+Stop the first apid process before restarting it below with the same socket.
+Edit `.cache/dev-box/projects/shop/manifest.yml` to declare the real admin
+contract and name an existing manifest service. Fixture controls grant operate
+on `shop` and observe elsewhere. `--dev-app` selects a listener but does not
+widen that grant. To exercise actions with this demo, map the app as `shop`;
+other project mappings support reads and events only.
+
 Prepare a private socket parent owned by your current UID and primary GID:
 
 ```sh
