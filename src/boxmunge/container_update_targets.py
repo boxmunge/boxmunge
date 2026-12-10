@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from boxmunge.container_update_dir import read_record, write_record
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.manifest import ManifestError, load_manifest
-from boxmunge.project_inventory import Inventory, classify, damaged_detail
+from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dirs
 from boxmunge.supply_chain.caddy_digest import COMPOSE_FILES as CADDY_COMPOSE_FILES
 from boxmunge.supply_chain.settings import UpdateStance, cooldown_hours, update_stance
 
@@ -108,19 +108,16 @@ def build_targets(paths: "BoxPaths", config: dict[str, Any]) -> list[UpdateTarge
 
     targets: list[UpdateTarget] = [_build_caddy_target(paths, config)]
 
-    if paths.projects.exists():
-        for project_dir in sorted(paths.projects.iterdir()):
-            if not project_dir.is_dir():
-                continue
-            try:
-                target = build_project_target(paths, config, project_dir)
-            except PROJECT_INPUT_ERRORS as e:
-                # One broken or stranded project must not stop updates for
-                # the rest of the fleet; it must not vanish silently either.
-                report_project_failure("container-update", project_dir.name, e, paths)
-                continue
-            if target is not None:
-                targets.append(target)
+    for project_dir in project_dirs(paths):
+        try:
+            target = build_project_target(paths, config, project_dir)
+        except PROJECT_INPUT_ERRORS as e:
+            # One broken or stranded project must not stop updates for
+            # the rest of the fleet; it must not vanish silently either.
+            report_project_failure("container-update", project_dir.name, e, paths)
+            continue
+        if target is not None:
+            targets.append(target)
 
     return targets
 

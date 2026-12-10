@@ -578,9 +578,9 @@ def phase_2_deploy_v1(work_dir: Path):
     compose.write_text(text.replace(published, "", 1))
     manifest = canary_copy / "manifest.yml"
     mtext = manifest.read_text()
-    if "project: boxmunge-canary\n" not in mtext:
-        step_fail("canary manifest changed", f"expected 'project: boxmunge-canary' in {manifest}")
-    manifest.write_text(mtext.replace("project: boxmunge-canary\n", f"project: {CANARY_PROJECT}\n", 1))
+    if "project: boxmunge-selftest\n" not in mtext:
+        step_fail("canary manifest changed", f"expected 'project: boxmunge-selftest' in {manifest}")
+    manifest.write_text(mtext.replace("project: boxmunge-selftest\n", f"project: {CANARY_PROJECT}\n", 1))
     (canary_copy / "VERSION").write_text("v1\n")
     step_pass("Canary project prepared with VERSION=v1")
 
