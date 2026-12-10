@@ -86,11 +86,18 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      # The build worker's BuildKit (/buildkit) and the release starter's
+      # (/buildkit-release) must stay on one version
+      # (tests/test_release_pinning.py), so a bump proposes both pins in one
+      # pull request: group-by dependency-name makes the group span the
+      # directories instead of opening one pull request per directory. It is
+      # its own pull request: it is scanned and run through the build-worker
+      # tests before it merges, which must not hold up the other images.
+      buildkit:
+        patterns: ["moby/buildkit"]
+        group-by: dependency-name
       images-minor-and-patch:
         update-types: [minor, patch]
-        # The build worker's BuildKit gets its own pull request: it is scanned
-        # and run through the build-worker tests before it merges, which must
-        # not hold up the other images.
         exclude-patterns: ["moby/buildkit"]
     ignore:
       # Images run the Python the boxes run, Debian 13's 3.13; a newer

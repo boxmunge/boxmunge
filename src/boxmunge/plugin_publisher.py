@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bind a stored plugin publisher pin to the release being installed.
+r"""Bind a stored plugin publisher pin to the release being installed.
 
 The installed pin stays the same from release to release (install refuses a
 reinstall whose publisher differs, and the plugin's /data volume belongs to
@@ -26,7 +26,7 @@ and the signing repository for GitHub's issuer.
 import re
 from dataclasses import replace
 
-from boxmunge.supply_chain.exact_identity import _unescaped, exact_identity_problem
+from boxmunge.supply_chain.exact_identity import Wording, exact_identity_problem, unescaped
 
 # The release-tag patterns a pin may end with, each then anchored with `$`.
 # The first is boxmunge's own release form (scripts/boxmunge-upgrade.d/release.sh);
@@ -38,6 +38,12 @@ TAG_PATTERNS = (
     r"[0-9]+\.[0-9]+\.[0-9]+",
 )
 TAG_SUFFIXES = tuple("@refs/tags/" + pattern + "$" for pattern in TAG_PATTERNS)
+
+# Exact-signer problems in the install command's own terms.
+PUBLISHER_PIN = Wording(
+    "a plugin publisher pin", "--publisher-issuer", "--publisher-repository",
+    "--publisher-subject names one exact signer: ^<the signer identity, metacharacters escaped>$, "
+    "optionally ending in @refs/tags/ and one of the release-tag patterns before the $")
 
 
 def tag_pattern(subject_regexp):
@@ -52,7 +58,7 @@ def is_exact(subject_regexp):
     """An anchored literal: every metacharacter between ^ and $ is escaped."""
     if not (len(subject_regexp) > 2 and subject_regexp.startswith("^") and subject_regexp.endswith("$")):
         return False
-    return bool(_unescaped(subject_regexp[1:-1]))
+    return bool(unescaped(subject_regexp[1:-1]))
 
 
 def for_version(publisher, version):
@@ -73,7 +79,7 @@ def for_version(publisher, version):
             "The publisher subject must be one exact signer, or end in a release-tag pattern so each install "
             "is bound to its --version: " + ", ".join(f"`{suffix}`" for suffix in TAG_SUFFIXES)
             + ". See docs/plugins/PUBLISHING.md.")
-    problem = exact_identity_problem(bound)
+    problem = exact_identity_problem(bound, PUBLISHER_PIN)
     if problem is not None:
         raise ValueError(f"The publisher pin does not name one exact signer for version {version}: {problem}. "
                          "See docs/plugins/PUBLISHING.md.")
@@ -82,7 +88,7 @@ def for_version(publisher, version):
 
 def _single_tag_matches(subject_regexp, version):
     """A single-tag pin can verify only its own release: refuse any other up front."""
-    text = _unescaped(subject_regexp[1:-1])
+    text = unescaped(subject_regexp[1:-1])
     if "@refs/tags/" not in text:
         return  # an email or branch pin: no tag to compare
     tag = text.rsplit("@refs/tags/", 1)[1]

@@ -150,7 +150,7 @@ def enable(paths, host):
                          "Install a reviewed signed plugin by hand: "
                          "`sudo boxmunge-server plugin install REVIEWED_REPOSITORY "
                          "--version REVIEWED_VERSION --publisher-issuer REVIEWED_ISSUER "
-                         "--publisher-subject '^REVIEWED_SUBJECT$'"
+                         "--publisher-subject '^REVIEWED_SUBJECT$' --publisher-repository boxmunge/boxmunge"
                          + (f" --auth-host {host}" if config is None else "")
                          + "`, then run `ui enroll`.")
     def already_enabled(existing):

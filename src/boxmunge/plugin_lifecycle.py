@@ -8,6 +8,7 @@ from boxmunge.fileutil import exclusive_lock, project_lock, registry_lock
 from boxmunge.paths import validate_project_name
 from boxmunge.plugin_manifest import release_manifest
 from boxmunge.plugin_publisher import for_version
+from boxmunge.plugin_heal_check import record_problem
 from boxmunge.plugin_grant_map import request, registration, intersection, declaration, describe
 from boxmunge.plugin_store import PluginStore, allocate_uid, require_stable_platform
 from boxmunge.ui_config import validate_host
@@ -151,8 +152,12 @@ class PluginManager:
                     problems.append(f"Plugin {name} is {entry['phase']}; complete its install or removal over SSH.")
                     continue
                 metadata = {"plugin": name}
-                from boxmunge.plugin_heal_check import record_problem
-                problem = record_problem(name, entry, self.backend.image_present)
+                try:
+                    problem = record_problem(name, entry, self.backend.image_present)
+                except Exception as exc:  # one plugin's failed check never stops heal for the others
+                    problems.append(f"Plugin {name} was skipped: its image could not be checked "
+                                    f"({type(exc).__name__}: {exc}). Retry plugin heal over SSH once Docker answers.")
+                    continue
                 if problem:
                     problems.append(problem)
                     continue

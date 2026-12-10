@@ -250,7 +250,7 @@ def test_dependabot_waits_and_groups_minor_and_patch(update: dict) -> None:
     usually caught and yanked within days), and minor and patch updates
     arrive as one grouped pull request; majors stay separate."""
     assert update["cooldown"]["default-days"] >= 7, update
-    groups = list(update["groups"].values())
+    groups = [g for g in update["groups"].values() if "update-types" in g]
     assert [g["update-types"] for g in groups] == [["minor", "patch"]], update
 
 
@@ -318,6 +318,22 @@ def test_dependabot_watches_every_digest_pinned_dockerfile() -> None:
     (docker,) = [u for u in _dependabot_updates() if u["package-ecosystem"] == "docker"]
     watched = {REPO / d.lstrip("/") / "Dockerfile" for d in docker["directories"]}
     assert set(DOCKERFILES_REQUIRING_DIGEST_PIN) <= watched
+
+
+def test_dependabot_proposes_both_buildkit_pins_in_one_pull_request() -> None:
+    """The two BuildKit pins must stay on one version, so one dedicated group
+    spans both directories (group-by dependency-name; without it a group
+    opens one pull request per directory), and the general group leaves
+    BuildKit out."""
+    (docker,) = [u for u in _dependabot_updates() if u["package-ecosystem"] == "docker"]
+    assert {"/buildkit", "/buildkit-release"} <= set(docker["directories"])
+    names = list(docker["groups"])
+    buildkit = docker["groups"]["buildkit"]
+    assert buildkit["patterns"] == ["moby/buildkit"]
+    assert buildkit["group-by"] == "dependency-name"
+    assert "update-types" not in buildkit and "exclude-patterns" not in buildkit
+    assert names.index("buildkit") < names.index("images-minor-and-patch")  # first match wins
+    assert "moby/buildkit" in docker["groups"]["images-minor-and-patch"]["exclude-patterns"]
 
 
 FROM_LINE_RE = re.compile(r"^FROM\s+(\S+)", re.MULTILINE | re.IGNORECASE)

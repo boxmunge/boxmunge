@@ -75,6 +75,8 @@ def test_unset_starter_pin_does_not_create_any_state_or_lock(box, monkeypatch, c
     assert "plugin install REVIEWED_REPOSITORY" in str(refused.value)
     for flag in ("--version", "--publisher-issuer", "--publisher-subject"):
         assert flag in str(refused.value)
+    # GitHub's issuer needs the signing repository: without it the hinted install is refused.
+    assert "--publisher-repository boxmunge/boxmunge" in str(refused.value)
 
 
 def _shim_regexp():

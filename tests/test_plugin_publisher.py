@@ -94,22 +94,25 @@ def test_updating_a_single_tag_pin_to_another_version_is_refused_with_the_remedy
 @pytest.mark.parametrize("identity,reason", [
     # A release-tag pin whose workflow part is a pattern names no one workflow.
     (Identity(ISSUER, r"^https://github\.com/.+/\.github/workflows/x\.yml" + TAG_SUFFIXES[2], SOURCE,
-              "owner/dashboard"), "subject_regexp names one exact identity"),
+              "owner/dashboard"), "--publisher-subject names one exact signer"),
     (Identity(ISSUER, r"^https://github\.com/[a-z]+/dashboard" + TAG_SUFFIXES[3], SOURCE, "owner/dashboard"),
-     "subject_regexp names one exact identity"),
+     "--publisher-subject names one exact signer"),
     # The issuer must be one literal https URL.
-    (Identity("https://issuer.example.com/?q=1", "^publisher$", SOURCE), "issuer is one literal https URL"),
+    (Identity("https://issuer.example.com/?q=1", "^publisher$", SOURCE), "--publisher-issuer is one literal https URL"),
     (Identity("https://issuer.example.com#frag", "^" + PREFIX + TAG_SUFFIXES[3], SOURCE),
-     "issuer is one literal https URL"),
+     "--publisher-issuer is one literal https URL"),
     # GitHub's issuer needs the signing repository.
-    (Identity(ISSUER, "^" + PREFIX + TAG_SUFFIXES[3], SOURCE), "source_repository"),
-    (Identity(ISSUER, "^publisher$", SOURCE), "source_repository")])
+    (Identity(ISSUER, "^" + PREFIX + TAG_SUFFIXES[3], SOURCE), "(--publisher-repository, owner/name)"),
+    (Identity(ISSUER, "^publisher$", SOURCE), "(--publisher-repository, owner/name)")])
 def test_the_verified_identity_must_name_one_exact_signer(identity, reason):
     with pytest.raises(ValueError) as refused:
         for_version(identity, "1.2.3")
     message = str(refused.value)
     assert message.startswith("The publisher pin does not name one exact signer for version 1.2.3")
     assert reason in message and "PUBLISHING.md" in message
+    # Worded in the install command's flags, not a project trust's fields.
+    assert "project trust" not in message and "subject_regexp" not in message
+    assert "source_repository" not in message
 
 
 @pytest.mark.parametrize("subject", [r"^a\d$", "^a.b$", "^a+$", "a$", "^a", r"^a\$"])
@@ -256,7 +259,9 @@ def test_heal_names_the_reinstall_when_the_image_is_gone(registry):
     calls = list(manager.backend.calls)
     (problem,) = manager.heal()
     assert f"{SOURCE}@{digest(5)} is not on this box" in problem
-    assert f"`plugin install {SOURCE} --version 1.2.3`" in problem
+    assert (f"Run `sudo boxmunge-server plugin install {SOURCE} --version 1.2.3 --publisher-issuer {ISSUER} "
+            f"--publisher-subject '{RELEASE_PIN.subject_regexp}' --publisher-repository owner/dashboard` over SSH"
+            in problem)
     assert manager.backend.calls == calls
 
 
@@ -268,7 +273,7 @@ def test_the_docker_backend_checks_the_local_image_by_digest(monkeypatch, return
     seen = []
     def run(cmd, **kwargs):
         seen.append(cmd)
-        return SimpleNamespace(returncode=returncode)
+        return SimpleNamespace(returncode=returncode, stderr="Error: No such image: x")
     monkeypatch.setattr(bounded_run, "run_bounded", run)
     assert DockerPluginBackend.image_present(None, f"{SOURCE}@{digest(5)}") is present
     assert seen == [["docker", "image", "inspect", "--format", "{{.Id}}", f"{SOURCE}@{digest(5)}"]]
