@@ -472,3 +472,17 @@ def test_unconfirmed_starter_grant_stops_before_any_setup(box, published, monkey
     if not terminal:
         assert "'ui enable' asks" in err and "run ui enable again from a terminal (over SSH, use ssh -t)" in err
         assert "--yes" not in err
+
+
+def test_messages_that_embed_a_sentence_have_one_full_stop(box, published, monkeypatch):
+    backend, _ = published
+    backend.fail = "provision"  # the injected error is wrapped with its own full stop
+    with pytest.raises(StateError) as stopped:
+        ui_cmd.run(["enable", HOST], box)
+    assert "injected provision. Plugin dashboard" in str(stopped.value)
+    assert ".." not in str(stopped.value)
+    monkeypatch.setattr(ui_enable, "check_hosts", lambda p, hosts: DnsReport((), "fixture", (HostCheck(HOST),)))
+    monkeypatch.setattr(ui_enable, "problem_lines", lambda report: ["auth.example.com: no address."])
+    with pytest.raises(StateError) as dns:
+        ui_enable._dns(box, HOST)
+    assert "stopped at DNS: auth.example.com: no address. " in str(dns.value) and ".." not in str(dns.value)

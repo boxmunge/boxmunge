@@ -204,7 +204,7 @@ class PluginManager:
                         outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "failed", metadata)
                     except Exception:
                         pass  # the aggregate report still names this plugin
-                    problems.append(f"Plugin {name} could not be healed: {type(exc).__name__}: {exc}. Retry plugin heal over SSH.")
+                    problems.append(f"Plugin {name} could not be healed: {type(exc).__name__}: {str(exc).rstrip('.')}. Retry plugin heal over SSH.")
             if problems:
                 from boxmunge.plugin_report import report
                 report(self.paths, problems)

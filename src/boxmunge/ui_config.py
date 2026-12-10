@@ -36,7 +36,7 @@ def read(paths, *, owner=0):
         validate_host(doc["auth_host"])
         return doc
     except (OSError, ValueError, TypeError) as exc:
-        raise StateError(f"Cannot read UI configuration: {exc}. Run sudo boxmunge-server ui setup --auth-host auth.example.com.") from exc
+        raise StateError(f"Cannot read UI configuration: {str(exc).rstrip('.')}. Run sudo boxmunge-server ui setup --auth-host auth.example.com.") from exc
 
 
 def check_setup_caller(host):

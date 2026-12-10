@@ -85,8 +85,14 @@ def _dns(paths, host):
               if records else "Inspect this box's public addresses and create matching A/AAAA records. ")
     problems = problem_lines(report) + [f"{check.host}: {check.skipped or 'address match was skipped'}"
                                         for check in report.hosts if check.skipped or check.proxied]
-    raise StateError("UI enable stopped at DNS: " + "; ".join(problems or ["DNS could not be checked"]) + ". "
+    raise StateError("UI enable stopped at DNS: " + "; ".join(map(_clause, problems or ["DNS could not be checked"])) + ". "
                      + remedy + f"Then retry `sudo boxmunge-server ui enable {host}`.")
+
+
+def _clause(text):
+    """`text` (often an error message, itself a sentence) to embed before a
+    full stop of ours, without its own trailing full stops."""
+    return str(text).rstrip().rstrip(".")
 
 
 class Stopped(StateError):
@@ -99,7 +105,7 @@ def _step(name, command, call):
     except Stopped:
         raise
     except (ValueError, OSError, StateError, ActionError, VerifyError) as exc:
-        raise Stopped(f"UI enable stopped at {name}: {exc}. Finish by hand: `{command}`.") from exc
+        raise Stopped(f"UI enable stopped at {name}: {_clause(exc)}. Finish by hand: `{command}`.") from exc
 
 
 def _install_command(pin):
@@ -128,7 +134,7 @@ def _registry(pin):
         if not remedies:
             remedies.append(f"retry later; the hosts it needs are {', '.join(STARTER_HOSTS)}")
         remedy = "; ".join(remedies)
-        raise StateError(f"UI enable stopped at starter registry: {exc}. No change was made. "
+        raise StateError(f"UI enable stopped at starter registry: {_clause(exc)}. No change was made. "
                          + remedy[0].upper() + remedy[1:] + ", then run ui enable again.") from exc
 
 
