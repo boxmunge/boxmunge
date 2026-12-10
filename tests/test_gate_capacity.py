@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """The forward-auth listener stays available while body capacity is busy."""
 import http.client
+import json
 import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from types import SimpleNamespace
 
 import pytest
 
 from gate.app import Server, UpstreamBusy
+from gate.client import AppearanceUnreadable
 from tests.test_gate import KEY, TOKEN, Gate, headers
 
 
@@ -73,6 +76,82 @@ def test_apid_capacity_is_reserved_between_forward_auth_and_ceremonies(held):
             request.result(timeout=5)
     # Every exit path returns its allocation.
     assert gate.auth_slots._value == 8 and gate.ceremony_slots._value == 8
+
+
+def test_anonymous_page_burst_shares_one_refresh_and_leaves_ceremonies_available():
+    ready, entered, release = threading.Barrier(17), threading.Event(), threading.Event()
+    calls, guard = [], threading.Lock()
+    def apid(operation, params):
+        if operation == 'appearance.get':
+            with guard:
+                calls.append(operation)
+            entered.set()
+            assert release.wait(10)
+            return {'theme': 'fathom', 'mode': 'auto'}
+        return {'id': 'challenge'}
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, KEY, TOKEN)
+    def load(index):
+        ready.wait(timeout=10)
+        return gate.handle('GET', '/login' if index % 2 else '/api/context', headers(), b'')
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        requests = [pool.submit(load, index) for index in range(16)]
+        try:
+            ready.wait(timeout=10)
+            assert entered.wait(10)
+            assert gate.handle('POST', '/api/login.start', headers(csrf=True),
+                               b'{"host":"ui.example.com","nonce_hash":"binding"}')[0] == 200
+            assert gate.handle('POST', '/api/approval.complete', headers(csrf=True), b'{}')[0] == 200
+        finally:
+            release.set()
+        assert all(request.result(timeout=10)[0] == 200 for request in requests)
+    assert calls == ['appearance.get']
+    assert gate.auth_slots._value == 8 and gate.ceremony_slots._value == 8
+
+
+def test_cached_appearance_has_a_short_ttl_and_leaves_the_last_ceremony_slot_free(monkeypatch):
+    clock, calls = [100.0], []
+    monkeypatch.setattr('gate.app.time', SimpleNamespace(**{**vars(time), 'monotonic': lambda: clock[0]}))
+    def apid(operation, params):
+        calls.append(operation)
+        return {'theme': 'fathom', 'mode': 'light'} if operation == 'appearance.get' else {'id': 'challenge'}
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {'ui.example.com': 'dashboard'}}, apid, KEY, TOKEN)
+    assert json.loads(gate.handle('GET', '/api/context', headers(), b'')[2])['appearance']['theme'] == 'fathom'
+    with ExitStack() as held:
+        for _ in range(7):
+            assert gate.ceremony_slots.acquire(blocking=False)
+            held.callback(gate.ceremony_slots.release)
+        clock[0] += 4
+        for _ in range(16):
+            assert gate.handle('GET', '/login', headers(), b'')[0] == 200
+        assert gate.handle('POST', '/api/login.start', headers(csrf=True), b'{}')[0] == 200
+        assert calls == ['appearance.get', 'login.start']
+    clock[0] += 1
+    assert gate.appearance() == {'theme': 'fathom', 'mode': 'light'}
+    assert calls == ['appearance.get', 'login.start', 'appearance.get']
+
+
+@pytest.mark.parametrize('failure', [OSError('transport failed'), AppearanceUnreadable('state unreadable'),
+                                    {'theme': 'broken contract'}])
+def test_failed_appearance_refresh_is_not_cached_and_the_next_load_retries(monkeypatch, failure):
+    clock, calls = [100.0], []
+    monkeypatch.setattr('gate.app.time', SimpleNamespace(**{**vars(time), 'monotonic': lambda: clock[0]}))
+    results = iter([{'theme': 'fathom', 'mode': 'light'}, failure, {'theme': 'sodium', 'mode': 'dark'}])
+    def apid(operation, params):
+        calls.append(operation)
+        value = next(results)
+        if isinstance(value, Exception):
+            raise value
+        return value
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
+    assert gate.appearance() == {'theme': 'fathom', 'mode': 'light'}
+    clock[0] += 5
+    if isinstance(failure, AppearanceUnreadable):
+        assert gate.appearance() == {'theme': 'graphite', 'mode': 'dark'}
+    else:
+        with pytest.raises(OSError if isinstance(failure, OSError) else KeyError):
+            gate.appearance()
+    assert gate.appearance() == {'theme': 'sodium', 'mode': 'dark'}
+    assert calls == ['appearance.get'] * 3
 
 
 @pytest.mark.parametrize("operation", ["login.start", "session.check"])

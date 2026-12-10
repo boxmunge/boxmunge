@@ -10,6 +10,7 @@ import secrets
 import socket
 import threading
 import time
+from concurrent.futures import Future
 from socketserver import TCPServer
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,6 +22,7 @@ from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, LOGIN_COOKIE, Limit
 
 ASSETS = Path(__file__).parent / "static"
 GENERATED_ASSETS = frozenset(json.loads((ASSETS / "assets.json").read_text()))
+APPEARANCE_TTL = 5.0
 
 
 def accepts_html(value):
@@ -51,6 +53,9 @@ class Gate:
         # before opening a connection, preserving capacity in both directions.
         self.auth_slots = threading.BoundedSemaphore(8)
         self.ceremony_slots = threading.BoundedSemaphore(8)
+        self._appearance_lock = threading.Lock()
+        self._appearance_value, self._appearance_until = None, 0.0
+        self._appearance_pending = None
 
     def _apid(self, operation, params):
         slots = self.auth_slots if operation == "session.check" else self.ceremony_slots
@@ -63,10 +68,37 @@ class Gate:
 
     def appearance(self):
         try:
-            value = self._apid("appearance.get", {})
+            return self._cached_appearance()
         except AppearanceUnreadable:
             return {"theme": "graphite", "mode": "dark"}
-        return {"theme": value["theme"], "mode": value["mode"]}
+
+    def _cached_appearance(self):
+        # Anonymous loads share at most one ceremony allocation, leaving the
+        # other seven available and preserving the shared 16-connection bound.
+        with self._appearance_lock:
+            if self._appearance_value is not None and time.monotonic() < self._appearance_until:
+                return dict(self._appearance_value)
+            pending = self._appearance_pending
+            refresh = pending is None
+            if refresh:
+                self._appearance_pending = pending = Future()
+        if not refresh:
+            return dict(pending.result())
+        try:
+            result = self._apid("appearance.get", {})
+            value = {"theme": result["theme"], "mode": result["mode"]}
+        except BaseException as exc:
+            pending.set_exception(exc)
+            raise
+        else:
+            with self._appearance_lock:
+                self._appearance_value = value
+                self._appearance_until = time.monotonic() + APPEARANCE_TTL
+            pending.set_result(value)
+            return dict(value)
+        finally:
+            with self._appearance_lock:
+                self._appearance_pending = None
 
     def page(self):
         value = self.appearance()

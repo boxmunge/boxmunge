@@ -62,3 +62,8 @@ for that response so login, enrollment and approval remain available. The prefer
 read still fails, and doctor and health report an error with the file path and repair
 instructions (root-owned 0600 file in a root-owned 0700 directory). Other RPC errors and
 missing appearance fields remain errors; the gate never reads the state file itself.
+Successful reads are cached for five seconds, with one in-flight refresh shared by
+concurrent page loads. A refresh uses at most one ceremony slot, preserving the other
+seven and the existing eight forward-auth slots. Failed refreshes, including unreadable
+state, are not cached: the next load retries apid, and defaults apply only to the
+responses receiving that specific state error.
