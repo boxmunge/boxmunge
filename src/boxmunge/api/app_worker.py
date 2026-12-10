@@ -230,8 +230,9 @@ class AppWorkerApiApp(ApiApp):
             return None
         try:
             _, uid, _ = _peer_credentials(connection)
-        except OSError:
-            return None
+        except OSError as exc:
+            raise ActionError(ErrorCode.UNAVAILABLE,
+                              "Cannot read peer credentials. Retry shortly; inspect apid-worker over SSH if this persists.") from exc
         host = uid in {0, self.service.worker_uid}
         if not host:
             from boxmunge.state import StateError

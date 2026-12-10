@@ -161,6 +161,19 @@ def test_worker_tasksmax_reserves_full_plugin_and_stream_capacity():
     assert limit >= descriptors
 
 
+def test_peer_credential_read_failure_has_its_own_refusal(sock_path, paths, monkeypatch):
+    with worker_server(sock_path, paths, monkeypatch, 1) as worker:
+        def unreadable(*args):
+            raise OSError('kernel credentials unavailable')
+        monkeypatch.setattr(app_worker, '_peer_credentials', unreadable)
+        status, body = worker.request(0, '/v1/local/plugin', {})
+        assert status == 503
+        assert 'cannot read peer credentials' in body['error']['message'].lower()
+        assert 'already serving' not in body['error']['message']
+        assert not worker.calls
+        assert worker.app._plugin_connections == worker.app._host_connections == 0
+
+
 def test_unchanged_registry_is_parsed_once_for_repeated_registered_and_unknown_connections(sock_path, paths, monkeypatch):
     with worker_server(sock_path, paths, monkeypatch, 1) as worker:
         grants = worker.app._invoker._authorization.grants
