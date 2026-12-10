@@ -82,9 +82,10 @@ class FakeApps(AppRelay):
 
 
 class ControlsApp(ApiApp):
-    def __init__(self, invoker, principal, auth, device, session):
+    def __init__(self, invoker, principal, auth, device, session, *, local_projects=()):
         super().__init__(invoker, principal, mode="dev-controls")
         self.auth, self.device, self.session = auth, device, session
+        self.local_projects = frozenset(local_projects)
         self.counter = 0
         self.approval_lock = threading.Lock()
         self.worker_slots = threading.BoundedSemaphore(4)
@@ -141,7 +142,10 @@ class ControlsApp(ApiApp):
                     raise ActionError(ErrorCode.UNAVAILABLE, "This fixture controls demo runs only app actions. Platform changes need a real box.")
                 with project_lock(params["project"], paths):
                     revalidate(action.name, params, paths, plan, resolver=action.resolve)
-                    events.step("fixture-app", "started", "Calling the synthetic app; no real app is changed")
+                    message = ("Calling the configured local admin listener; this action may change local app data."
+                               if params["project"] in self.local_projects
+                               else "Calling the synthetic app; no real app is changed")
+                    events.step("fixture-app", "started", message)
                     result = invoker._app_relay.action(params, principal, plan, job_id, session=evidence["session"])
                     events.step("fixture-app", "succeeded")
             except Exception as exc:
@@ -209,4 +213,4 @@ def build(root, plugin, *, dev_apps=()):
         apps = relay(paths, keys, configured)
     invoker = Invoker(registry, paths, host, audit, served_tiers=frozenset({Tier.OBSERVE, Tier.OPERATE}),
         jobs=True, authorization=auth, app_relay=apps)
-    return ControlsApp(invoker, Principal.plugin(plugin), auth, device, session)
+    return ControlsApp(invoker, Principal.plugin(plugin), auth, device, session, local_projects=configured)

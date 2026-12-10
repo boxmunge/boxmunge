@@ -38,13 +38,13 @@ def test_real_local_app_get_and_job_post_verify_fixture_keys_and_change_only_dev
             "params_schema": {"type": "object", "properties": {"amount": {"type": "integer", "minimum": 1, "maximum": 10}},
                               "required": ["amount"], "additionalProperties": False}}}}
     paths.project_manifest("shop").write_text(yaml.safe_dump(manifest))
-    with tempfile.TemporaryDirectory(prefix="bm-local-app-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="l-", dir=Path(__file__).resolve().parents[2] / ".cache/tmp") as directory:
         root = Path(directory)
         # macOS temporary directories can inherit a different group; the
         # explicit dev transport, like the installed one, requires both IDs.
         os.chmod(root, 0o700)
         os.chown(root, os.getuid(), os.getgid())
-        admin_path = root / "admin.sock"
+        admin_path = root / "a"
         app = apid.build_dev_app(paths.root, "dashboard", dev_apps=["shop=" + str(admin_path)])
         relay = app._invoker._app_relay
         public = relay.keys.public_dir("shop") / "keys.json"
@@ -80,6 +80,12 @@ def test_real_local_app_get_and_job_post_verify_fixture_keys_and_change_only_dev
             assert record["state"] == "succeeded", record
             assert json.loads(record["result"]["json"])["count"] == count[0] == 7
             assert received == [("GET", "plugin:dashboard"), ("POST", "plugin:dashboard")]
+            events = [json.loads(line) for line in (
+                paths.jobs_dir / (queued["data"]["id"] + ".events.jsonl")).read_text().splitlines()]
+            assert any(event.get("message") == (
+                "Calling the configured local admin listener; this action may change local app data.")
+                for event in events)
+            assert not any("no real app is changed" in event.get("message", "") for event in events)
         finally:
             app.close()
             server.shutdown()
@@ -90,10 +96,10 @@ def test_real_local_app_get_and_job_post_verify_fixture_keys_and_change_only_dev
 
 @pytest.mark.parametrize("kind", ["file", "symlink", "fifo", "mode"])
 def test_dev_transport_refuses_non_private_or_non_socket_endpoints(tmp_path, kind):
-    with tempfile.TemporaryDirectory(prefix="bm-local-bad-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="b-", dir=Path(__file__).resolve().parents[2] / ".cache/tmp") as directory:
         root = Path(directory)
         os.chown(root, os.getuid(), os.getgid())
-        path = root / "admin.sock"
+        path = root / "a"
         peer = None
         if kind == "file":
             path.write_text("plain")
