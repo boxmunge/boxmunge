@@ -49,12 +49,14 @@ def run(args, paths):
             issuer, subject = parsed.get("--publisher-issuer"), parsed.get("--publisher-subject")
             if not version or not issuer or not subject:
                 usage_error("plugin", "Install needs --version, --publisher-issuer and --publisher-subject. These explicitly pin the publisher you reviewed.")
+            identity = Identity(issuer, subject, source, parsed.get("--publisher-repository"))
+            from boxmunge.plugin_publisher import for_version
+            for_version(identity, version)  # refuse an unbindable pin before any setup
             if parsed.get("--auth-host"):
                 from boxmunge import ui_config
                 if os.path.lexists(paths.config / "ui.json"):
                     raise ValueError("The auth host is already configured. Omit --auth-host; use ui auth-host set over SSH to change it.")
                 ui_config.setup(paths, parsed.get("--auth-host"))
-            identity = Identity(issuer, subject, source, parsed.get("--publisher-repository"))
             manager = PluginManager(paths, DockerPluginBackend(paths))
             from boxmunge.commands.confirm import confirm
             record = manager.install(source, version, identity, host=parsed.get("--host"),

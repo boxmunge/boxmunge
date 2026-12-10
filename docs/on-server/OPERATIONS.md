@@ -4694,17 +4694,45 @@ the restricted deploy account any additional authority.
 host uses its manifest's existing default (`ui.<box-hostname>`); both need DNS
 pointing only at this box. Enable checks the authentication host first and gives
 the A/AAAA records to create if it is wrong. An existing different auth host is
-refused; it never rotates keys or changes an enrolled host implicitly. With a
-published starter pin, it reuses UI setup, signed plugin installation and
+refused; it never rotates keys or changes an enrolled host implicitly. It
+reuses UI setup, signed plugin installation and
 one-time enrollment. A successful rerun reports what is already configured and
 changes nothing; use `ui enroll` for a fresh link.
 
-**This release has no published dashboard-starter pin.** `ui enable` completes
-its read-only DNS/auth-host checks, then refuses without creating keys, lock
-files, routes or services. It says `no published dashboard-starter is pinned for
-this release`. Until a reviewed signed starter is published and pinned, install
-a signed plugin using the manual publisher-pinned `plugin install` command below
-(with `--auth-host auth.example.com` on first setup), then run `ui enroll`.
+Releases install `ghcr.io/boxmunge/dashboard-starter:<version>`, where the version
+is the running boxmunge release, including `X.Y.Z-rc.N` candidates. The installer
+resolves the tag and verifies its digest was signed by this repository's
+`release.yml` run for exactly that release's tag (`refs/tags/v<version>`), so an
+older starter retagged as the running version is refused; it runs only that
+digest. The publisher pin it records is the one the upgrade shim uses for
+release signatures: issuer
+`https://token.actions.githubusercontent.com`, repository `boxmunge/boxmunge`, and
+subject regexp
+`^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$`.
+It accepts any release tag, so the recorded pin stays the same from one release
+to the next, and a later `ui enable` can update the starter; the version picks
+the image.
+Development versions have no starter pin: enable refuses without creating keys,
+lock files, routes or services and gives the manual `plugin install` route.
+
+**After a platform upgrade**, the starter keeps running the version it was
+installed at. Run `sudo boxmunge-server ui enable AUTH_HOST` again: it reinstalls
+the starter at the running release's version (a candidate's final release
+included), keeps its host, data and grant, and mints no enrollment link, since
+enrolled passkeys still work. Once the starter matches the running release, a
+rerun changes nothing.
+
+Before changing anything, enable checks the four hosts the install needs (the
+egress table in `docs/on-server/SECURITY.md`, "Egress"): on `ghcr.io` it fetches an
+anonymous pull token and the release manifest; for
+`pkg-containers.githubusercontent.com` (image layers), `rekor.sigstore.dev` and
+`tuf-repo-cdn.sigstore.dev` it sends an HTTPS `HEAD /`, which passes when the TLS
+certificate verifies and any HTTP status comes back. Each host that fails is named.
+A 401, 403 or 404 from `ghcr.io` means the image isn't available (it may be private
+or unpublished), rather than a network failure. On any probe failure, no auth host
+is changed and nothing is installed.
+The release signature binds the image to its `ghcr.io` repository, so a copy in
+another registry does not verify: a box with restricted egress needs those hosts.
 
 ## UI passkeys
 
@@ -4722,14 +4750,55 @@ The new host needs valid DNS and HTTPS before browser enrollment can work.
 
 `plugin list --json` shows each project's tier, the optional all-project default,
 security_view permission and install state. Changes need the
-supervisor account. For first setup, use `ui enable` as described above; while the
-published starter pin is unavailable, supply `--auth-host auth.example.com` on
-your manual publisher-pinned install, then enroll a passkey.
+supervisor account. For first setup, use `ui enable` as described above, or supply
+`--auth-host auth.example.com` on your manual publisher-pinned install, then
+enroll a passkey.
 Use `sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z` with
 `--publisher-issuer URL --publisher-subject '^EXPECTED$'`. These flags pin the publisher
 you reviewed. GitHub publishers also need `--publisher-repository owner/repository`.
+
+The subject is recorded as the plugin's publisher and must stay the same for every
+later install of it, so pin the publisher's release workflow at any release tag. The
+subject must then end in one of these tag patterns:
+`@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$`,
+`@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$`,
+`@refs/tags/[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$` or
+`@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$`. Install binds verification to `--version`:
+the image must be signed by that workflow at exactly the tag of the version being
+installed (the pattern replaced by the literal tag), so an older release retagged as
+a newer version is refused, and `--version` must itself be a tag the pattern accepts.
+Everything before `@refs/tags/` must be literal, the issuer must be one literal
+`https://` URL, and the GitHub Actions issuer also needs `--publisher-repository`.
+
+A subject that is one exact signer (an anchored literal) is verified exactly as given.
+A single-tag pin (`...@refs/tags/1\.2\.3$`) verifies only that release: installing
+any other version under it is refused up front, naming the remedy (remove the plugin,
+deal with its retained `/data`, which stays bound to the old pin, and install again
+with a release-tag pattern). A keyless email or branch pin (`...@refs/heads/main$`)
+names no tag, so anything that signer ever signed verifies under any `--version`: it
+does not stop an older release retagged as a newer one. Prefer a release-tag pattern.
+Any other pattern is refused before anything changes, with the accepted forms. See
+`docs/plugins/PUBLISHING.md`.
 The signed image must contain `/boxmunge/manifest.yml`. Installation reads it without running
 the image. The image then runs by digest with its own API socket directory and persistent `/data` volume mounted.
+
+For example, the release's own starter, installed by hand:
+
+```sh
+sudo boxmunge-server plugin install ghcr.io/boxmunge/dashboard-starter \
+  --version 0.13.0 \
+  --publisher-issuer https://token.actions.githubusercontent.com \
+  --publisher-subject '^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$' \
+  --publisher-repository boxmunge/boxmunge \
+  --auth-host auth.example.com
+```
+
+Use your running release's version in `--version` (a candidate's, for example
+`0.13.0-rc.1`, as it is). Keep the subject exactly as shown: it is the same pin
+`ui enable` stores, so a later `ui enable` can update the starter. Install still
+verifies the image against exactly `refs/tags/v<version>`. Omit `--auth-host` when it
+is already configured. Then run `ui enroll` over SSH.
+
 The default storage admission limit is 256 MiB; raise it with `--data-limit-mib N`.
 The portable local Docker driver has no hard write quota: health warns at 80%, and API requests
 and starts refuse at the limit. An already running plugin can still write files; keep host disk headroom.

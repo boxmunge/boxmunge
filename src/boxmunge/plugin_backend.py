@@ -28,6 +28,10 @@ from boxmunge.ui_config import read
 from boxmunge.userns.offset import remap_offset
 
 
+class ImageCheckError(RuntimeError):
+    """Docker could not say whether an image is in this box's store."""
+
+
 class DockerPluginBackend:
     artifact = staticmethod(inspect)
 
@@ -39,6 +43,28 @@ class DockerPluginBackend:
         self.offset = remap_offset(paths)
         self._gate_ready = False
         self.defer_gate_restart = defer_gate_restart
+
+    def image_present(self, image):
+        """Whether `image` (repository@digest) is in this box's image store.
+
+        False only when Docker answers that it has no such image; raises
+        ImageCheckError when Docker cannot answer (daemon down, timeout, any
+        other error), so a plugin is never called missing on a guess."""
+        from boxmunge.bounded_run import run_bounded
+        try:
+            result = run_bounded(["docker", "image", "inspect", "--format", "{{.Id}}", image], timeout=60,
+                                 keep=4096, budget=4096, capture_output=True, text=True,
+                                 env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
+        except subprocess.TimeoutExpired:
+            raise ImageCheckError(f"Docker timed out checking the image: docker image inspect {image} "
+                                  "took over 60s") from None
+        if result.returncode == 0:
+            return True
+        stderr = (result.stderr or "").strip()
+        if "no such image" in stderr.lower():
+            return False
+        raise ImageCheckError(f"Docker could not check the image: docker image inspect {image} "
+                              f"exited {result.returncode}: {stderr or '(no stderr)'}")
 
     def default_host(self, block):
         return block["routes"]["host"] + "." + load_config(self.paths, reads=("hostname",))["hostname"]

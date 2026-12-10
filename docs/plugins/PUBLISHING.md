@@ -53,8 +53,9 @@ jobs:
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io \
             --username "$REGISTRY_USER" --password-stdin
           # The default docker driver may report another digest; this one
-          # reports the pushed manifest's.
-          docker buildx create --name plugin-publish --driver docker-container --use
+          # reports the pushed manifest's. Pin its BuildKit by digest.
+          docker buildx create --name plugin-publish --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c --use
           docker buildx build --push \
             --file plugins/dashboard-starter/Dockerfile \
             --tag "$IMAGE:$GITHUB_REF_NAME" \

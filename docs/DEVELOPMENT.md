@@ -597,7 +597,22 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
    signs `SHA256SUMS` with cosign (keyless, tied to this workflow and tag), creates a draft
    release whose title and notes carry the class marker (and `[breaking]` for a breaking
    release) generated from `releases.json`, verifies the draft carries exactly those markers,
-   and publishes it. Any failure, including signing, fails the workflow. The notes
+   builds and pushes `ghcr.io/boxmunge/dashboard-starter:<version>` from the tagged tree,
+   signs its digest, verifies the exact release identity, and checks with no credentials
+   that the image pulls and verifies anonymously, as a box does, before publishing the
+   release. Any failure, including signing, leaves the release a draft.
+
+   Re-running a failed release run resumes it. Runs for one tag never overlap (a
+   re-run waits for the one before it). The publish job first refuses a release that is
+   already published, or has more than one draft: a published release is never re-run,
+   and an error listing releases stops the job too. After drafting, it checks exactly one
+   release carries the tag. The starter tag is resolved to its digest first. A digest this
+   release already signed at the same commit is reused as it is, not rebuilt or re-signed;
+   one signed for the tag at another commit (the tag was moved) is refused; a missing tag,
+   or a digest cosign reports as having no (matching) signature, is built, pushed and
+   signed. Any other registry or cosign error stops the job without building or replacing
+   anything. Never publish a draft by hand while
+   a run for its tag is in progress or may be re-run. The notes
    are that generated preamble followed by GitHub's generated changelog, the pull requests since
    the previous release. The changelog quotes PR titles, so the workflow turns any marker in it
    into plain text (`[held]` becomes `(held)`) first: a PR title cannot reclassify a release or
@@ -631,6 +646,17 @@ breaking release and never a major version: a box behind a breaking release is t
 hand instead. So mark honestly. A breaking release marked `false` would be installed on boxes
 unattended, and a fix marked `breaking` stops reaching older lines automatically.
 The full trust chain is in `docs/on-server/TRUST_MODEL.md`.
+
+One-time package setup: create `ghcr.io/boxmunge/dashboard-starter` before the first
+release that publishes it. The release job never creates it and never treats a refused
+registry answer as "no image yet": on a package that doesn't exist, its token request or
+tag lookup fails the job with an `::error::` pointing here. To create it, push any small
+placeholder image to that name once with your own token, then in the package settings
+link it to the `boxmunge/boxmunge` repository, give that repository's Actions write
+access, and make the package public. The package must be public so boxes can
+pull it anonymously. If the run stops at the anonymous pull check, make the package public
+and re-run. The re-run reuses the image this run already signed. A release that has been
+published is never re-run.
 
 The client is published to PyPI by `.github/workflows/publish-cli.yml` on a `cli-v*` tag, using
 PyPI Trusted Publishing, so no API token exists anywhere.

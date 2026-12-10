@@ -210,6 +210,17 @@ record the signing workflow's issuer, certificate subject and source repository
 for operator inspection. Follow the [publishing example](PUBLISHING.md), then
 the operator's [plugin installation instructions](../on-server/OPERATIONS.md#plugin-installation).
 
+For the shipped starter, releases publish
+`ghcr.io/boxmunge/dashboard-starter:<version>`; `ui enable AUTH_HOST` selects the
+running release's version, including `X.Y.Z-rc.N` candidates, and pins the
+`boxmunge/boxmunge` release workflow identity for any release tag; rerun it after
+a platform upgrade to move the starter to the running version. Allow HTTPS to `ghcr.io` and
+`pkg-containers.githubusercontent.com`, plus the signature-verification hosts
+in the egress table of `docs/on-server/SECURITY.md`. The release signature binds the image to its
+`ghcr.io` repository, so a copy in another registry does not verify; the box needs
+those hosts. A 401/404 means the release image isn't available; enable refuses
+before any changes.
+
 Wait for the platform upgrade to finish its health probation before enabling
 plugins or app admin keys. Remove plugins and app admin opt-ins before a forced
 downgrade to a version that does not support them.

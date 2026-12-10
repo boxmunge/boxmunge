@@ -505,11 +505,22 @@ for release/image-selecting actions before they can be offered to plugins.
 
 The first-run entry point is `ui enable AUTH_HOST`, over supervisor SSH or
 boxmunge-cli's supervisor transport. It checks DNS and any existing auth host
-before changing state. This release ships without a published starter pin:
-the command refuses before installation or setup and prints the explicitly
-reviewed `plugin install` route. There is no implicit publisher or image fallback.
-Once a starter is pinned, it wraps the existing setup, plugin install and enrollment
-steps, and a completed rerun makes no changes.
+before changing state, then probes anonymous registry access. A release installs
+`ghcr.io/boxmunge/dashboard-starter:<version>` using its own running version
+(including `X.Y.Z-rc.N`), verified by digest against the `release.yml` identity
+of any release tag in `boxmunge/boxmunge` (the upgrade shim's pin), with issuer
+`https://token.actions.githubusercontent.com`. Development versions refuse and
+print the manual `plugin install` route. It wraps the existing setup, plugin
+install and enrollment steps, and a completed rerun makes no changes. After a
+platform upgrade, a rerun reinstalls the starter at the running version.
+
+Allow HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com` for the image,
+plus `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` for its signature (the
+egress table in `docs/on-server/SECURITY.md`). Enable checks all four first and
+names each one it cannot reach. An unavailable image (401/403/404) is reported
+separately from a connection failure;
+either refusal changes nothing. The release signature binds the image to its
+`ghcr.io` repository, so a copy in another registry does not verify.
 
 `ui setup --auth-host HOST` is the underlying host-key setup command. `ui enroll` creates a
 short-lived enrollment link over SSH. `ui passkeys list` and `ui passkeys remove`
