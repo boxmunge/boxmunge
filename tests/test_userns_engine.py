@@ -55,7 +55,7 @@ def box(paths, monkeypatch, tmp_path):
     monkeypatch.setattr(en, "_final", lambda paths, j, results, **kw: calls.append("final"))
     monkeypatch.setattr(en, "ensure_prior", lambda *a: calls.append("ensure_prior"))
     monkeypatch.setattr(en, "_ensure_remapped", lambda *a: calls.append("ensure_remapped"))
-    monkeypatch.setattr(en, "disk_before_downtime", lambda inv, d, j: None)
+    monkeypatch.setattr(en, "disk_before_downtime", lambda paths, inv, d, j: None)
 
     def step(name, phase):
         def run(*args, **kwargs):
@@ -420,17 +420,25 @@ def test_too_little_space_after_the_backups_stops_before_the_downtime(paths, box
 
 def test_a_disk_refusal_says_what_the_migration_already_did(paths) -> None:
     from boxmunge.userns import steps
-    assert steps.done_so_far(None) == "Nothing was changed."
+    from boxmunge.userns.marker import set_marker
+    assert steps.done_so_far(paths, None) == "Nothing was changed."
     j = Journal(FORWARD, "started", S)
-    assert steps.done_so_far(j) == "Nothing was stopped."
+    assert steps.done_so_far(paths, j) == "Nothing was stopped."
     j.items.update({"workers-removed": "2", "orphan:v1": "archived /u/userns-orphans/v1.tar 9"})
     j.phase = "prepared"
-    said = steps.done_so_far(j)
+    said = steps.done_so_far(paths, j)
     assert said.startswith("Nothing was stopped, but 2 project build worker(s) and their "
                            "caches were removed")
     assert "1 orphan volume(s) were archived under /u/userns-orphans and removed" in said
     assert said.endswith("; the pre-migration backups were made.")
     assert "Nothing was changed" not in said
+    # An earlier run killed in its downtime left the timers and projects stopped.
+    set_marker(paths, en.FINISH)
+    said = steps.done_so_far(paths, j)
+    assert "Nothing was stopped" not in said
+    assert said.startswith("An earlier run stopped the boxmunge timers and the projects, and "
+                           "they stay stopped until userns-migrate finishes")
+    assert "; also 2 project build worker(s)" in said
 
 
 def test_the_disk_refusal_before_downtime_names_what_was_done(paths, monkeypatch) -> None:
@@ -441,10 +449,10 @@ def test_the_disk_refusal_before_downtime_names_what_was_done(paths, monkeypatch
                     images=[ImageEntry("sha256:i", ["x:1"], 10**9, True)])
     j = Journal(FORWARD, "prepared", S, items={"workers-removed": "1"})
     with pytest.raises(en.MigrationError) as e:
-        steps.disk_before_downtime(inv, paths.root / "no-images", j)
+        steps.disk_before_downtime(paths, inv, paths.root / "no-images", j)
     assert "Nothing was changed" not in str(e.value)
     assert "Nothing was stopped, but 1 project build worker(s)" in str(e.value)
-    assert str(e.value).endswith("Then run userns-migrate again.")
+    assert str(e.value).count("retry") == 1 and "userns-migrate again" not in str(e.value)
 
 
 def test_crowdsec_must_tail_the_recreated_caddy(monkeypatch, tmp_path) -> None:
@@ -704,4 +712,7 @@ def test_a_resumed_preflight_says_what_the_migration_already_did(paths, box, mon
     seen = []
     monkeypatch.setattr(en, "preflight", lambda *a, **kw: seen.append(kw["done"]) or Report())
     _migrate(paths)
-    assert seen and seen[0].startswith("Nothing was stopped, but 3 project build worker(s)")
+    # The crash in the quiesce left the timers and projects stopped.
+    assert seen and seen[0].startswith("An earlier run stopped the boxmunge timers and the "
+                                       "projects")
+    assert "also 3 project build worker(s)" in seen[0] and "Nothing was stopped" not in seen[0]

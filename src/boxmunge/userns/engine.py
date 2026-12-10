@@ -118,7 +118,7 @@ def _phase0(paths: BoxPaths, j: Journal | None, timers: TimerControl,
     if j is not None and j.inventory:
         inv = inv.with_running_from(Inventory.from_json(j.inventory))
     report = preflight(paths, inv, direction=FORWARD, offset=s, images_dir=images_dir,
-                       done=done_so_far(j))
+                       done=done_so_far(paths, j))
     print(report.text())
     if not report.ok:
         raise PreflightRefused(report)
@@ -295,7 +295,7 @@ def migrate(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
                 save_all(inv.images, j, images_dir, save)
                 if not j.reached("prepared"):
                     _prepare(paths, j, inv, save, ack_target=upgrade_target or "manual")
-                disk_before_downtime(inv, images_dir, j)
+                disk_before_downtime(paths, inv, images_dir, j)
             # From here until the box runs again: no timer, no project command.
             set_marker(paths, FINISH)
             timers.stop_all()

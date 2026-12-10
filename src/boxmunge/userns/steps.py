@@ -15,6 +15,7 @@ from boxmunge.backup import BackupKind
 from boxmunge.config import load_config
 from boxmunge.userns.orphans import orphan_paths
 from boxmunge.notify import notify
+from boxmunge.userns.marker import migration_in_progress
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 from boxmunge.pause import read_paused_state
@@ -54,9 +55,11 @@ def _backups(paths: BoxPaths, inv: Inventory) -> None:
         raise MigrationError("backup-sync failed; nothing was stopped")
 
 
-def done_so_far(j: Journal | None) -> str:
+def done_so_far(paths: BoxPaths, j: Journal | None) -> str:
     """What a migration refused before its downtime has already done, for
-    the refusal to say instead of claiming nothing changed."""
+    the refusal to say instead of claiming nothing changed: an earlier run
+    killed in its downtime left the timers and the projects stopped (its
+    marker says so) until the migration is finished or rolled back."""
     if j is None:
         return "Nothing was changed."
     done = []
@@ -70,17 +73,22 @@ def done_so_far(j: Journal | None) -> str:
                     f"{archived[0].parent} and removed")
     if j.reached("prepared"):
         done.append("the pre-migration backups were made")
+    if migration_in_progress(paths) is not None:
+        return ("An earlier run stopped the boxmunge timers and the projects, and they stay "
+                "stopped until userns-migrate finishes or userns-rollback undoes it"
+                + (f"; also {'; '.join(done)}." if done else "."))
     return "Nothing was stopped" + (f", but {'; '.join(done)}." if done else ".")
 
 
-def disk_before_downtime(inv: Inventory, images_dir: Path, j: Journal) -> None:
+def disk_before_downtime(paths: BoxPaths, inv: Inventory, images_dir: Path,
+                         j: Journal) -> None:
     """Free space again, once the tarballs and backups are written: the
-    load and a rollback's own tarballs still need room. Refused here, the
-    box has not stopped."""
+    load and a rollback's own tarballs still need room. Refused here, this
+    run has stopped nothing (the refusal says if an earlier one did)."""
     r = Report()
-    disk(inv, r, images_dir, done=done_so_far(j))
+    disk(inv, r, images_dir, done=done_so_far(paths, j))
     if r.refusals:
-        raise MigrationError(f"{r.refusals[0]} Then run userns-migrate again.")
+        raise MigrationError(r.refusals[0])
 
 
 def crowdsec_tails_caddy() -> str | None:

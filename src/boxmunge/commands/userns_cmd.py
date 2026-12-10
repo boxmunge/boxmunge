@@ -102,7 +102,7 @@ def run_check(paths: BoxPaths) -> int:
             return 0
         from boxmunge.userns.steps import done_so_far
         report = preflight(paths, inv, direction=FORWARD, offset=s, images_dir=IMAGES_DIR,
-                           done=done_so_far(journal if at is State.MIGRATING else None))
+                           done=done_so_far(paths, journal if at is State.MIGRATING else None))
         print(f"remap offset: {s}")
     except (JournalError, uo.RemapError, DockerError, DaemonConfigError, OSError,
             ValueError) as e:
