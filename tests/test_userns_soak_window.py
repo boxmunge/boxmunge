@@ -76,3 +76,24 @@ def test_clock_going_backwards_is_a_gap_not_an_error(paths, box):
     assert doc["last_bad"]["at"] == earlier.isoformat()
     reason = ledger.ledger_reason(paths, APPLIED.isoformat(), earlier + TICK)
     assert "unhealthy within the last 24 hours" in reason
+
+
+def test_a_commit_stopped_part_way_alerts_despite_a_routine_block_today(paths, box, monkeypatch):
+    from boxmunge.userns.journal import COMMIT_STARTED
+    last = tick_through(paths, APPLIED, APPLIED + timedelta(hours=48))
+    monkeypatch.setattr(auto, "fresh_health", lambda paths: ["docker: restarting"])
+    auto.run_auto(paths, now=last)
+    assert box.call_count == 1
+    monkeypatch.setattr(auto, "fresh_health", lambda paths: [])
+
+    def stops_part_way(p, **kwargs):
+        j = load_journal(p)
+        j.items[COMMIT_STARTED] = "100"
+        save_journal(p, j)
+        raise auto.MigrationError("disk I/O error")
+    monkeypatch.setattr(auto, "commit", stops_part_way)
+    last = tick_through(paths, last + TICK, last + timedelta(hours=1))
+    auto.run_auto(paths, now=last)
+    assert box.call_count == 2
+    title, text = box.call_args.args[1:3]
+    assert "part-way" in title and "rollback is no longer offered" in text

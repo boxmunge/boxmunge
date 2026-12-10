@@ -22,6 +22,9 @@ from boxmunge.userns.switch import MigrationError
 COMPONENT = "userns-commit"
 HEALTH_CONTEXT = "BOXMUNGE_USERNS_COMMIT_CHECK"
 BLOCKED_ITEM = "autocommit-blocked"
+# Daily alert budgets: a commit that stopped part-way (no rollback any more)
+# must never be hidden by the routine "blocked" alert of the same day.
+BLOCKED_ALERT, STOPPED_ALERT = "autocommit", "autocommit-stopped"
 
 
 def fresh_health(paths) -> list[str]:
@@ -77,7 +80,8 @@ def blocked_reason(paths, journal, now: datetime) -> str | None:
     return journal.items.get(BLOCKED_ITEM)
 
 
-def _blocked(paths, reason: str, now: datetime) -> None:
+def _blocked(paths, reason: str, now: datetime, *, alert_key: str = BLOCKED_ALERT,
+             title: str = "Automatic userns commit blocked") -> None:
     """Keep the reason in the latest journal and share the existing alert ledger.
 
     Reloading preserves a commit-before marker written by a failed commit;
@@ -91,8 +95,8 @@ def _blocked(paths, reason: str, now: datetime) -> None:
     except (OSError, JournalError) as exc:
         log_error(COMPONENT, f"Cannot record the automatic commit reason in the journal: {exc}", paths)
         latest = None
-    alert_once(paths, "autocommit", now,
-               lambda: notify(paths, "Automatic userns commit blocked", reason, component=COMPONENT, priority=1))
+    alert_once(paths, alert_key, now,
+               lambda: notify(paths, title, reason, component=COMPONENT, priority=1))
     if latest is not None:
         latest.items[BLOCKED_ITEM] = reason
         save_journal(paths, latest)
@@ -129,7 +133,14 @@ def _run(paths, now: datetime) -> int:
     except (MigrationError, OSError, DockerError, RemapError, ImageError, NotDurable) as exc:
         audit.append(audit_record("operator:supervisor", "userns.commit", "failed", params=params,
                                   message=str(exc)))
-        _blocked(paths, f"commit stopped: {exc}", now)
+        if state(load_journal(paths)) is State.COMMITTING:
+            _blocked(paths, f"commit stopped part-way: {exc}. The old Docker root is partly deleted, "
+                     "so rollback is no longer offered. The next hourly run resumes the commit; "
+                     "to finish it now, fix the cause and run: "
+                     "sudo /opt/boxmunge/bin/boxmunge-upgrade userns-commit",
+                     now, alert_key=STOPPED_ALERT, title="Userns commit stopped part-way")
+        else:
+            _blocked(paths, f"commit stopped: {exc}", now)
         return 0
     audit.append(audit_record("operator:supervisor", "userns.commit", "succeeded", params=params))
     latest = load_journal(paths)
