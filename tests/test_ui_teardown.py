@@ -50,7 +50,7 @@ def test_teardown_stops_instances_and_clears_keys_and_sessions(paths, monkeypatc
     assert not state.exists() and not (paths.config / "ui-proof.key").exists()
 
 
-def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkeypatch):
+def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkeypatch, capsys):
     from boxmunge.commands import ui_cmd
     calls = []
     monkeypatch.setattr(ui_cmd.os, "geteuid", lambda: 0)
@@ -58,6 +58,7 @@ def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkey
     monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: calls.append(a))
     ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
     assert calls == ["keys", ("enable", "--now", "boxmunge-apid-worker.socket")]
+    assert "Waiting" not in capsys.readouterr().out  # no upgrade held the lock
 
 
 def test_non_root_setup_refuses_before_waiting_on_the_upgrade_lock(paths, monkeypatch):
@@ -70,7 +71,7 @@ def test_non_root_setup_refuses_before_waiting_on_the_upgrade_lock(paths, monkey
         ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
 
 
-def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monkeypatch):
+def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monkeypatch, capsys):
     from boxmunge.commands import ui_cmd
     from boxmunge import fileutil
     from boxmunge.plugin_store import require_stable_platform
@@ -78,10 +79,10 @@ def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monk
     attempted, calls = threading.Event(), []
     real_lock = fileutil.exclusive_lock
     @contextmanager
-    def observed_lock(path):
+    def observed_lock(path, on_wait=None):
         if path == paths.upgrade_lock:
             attempted.set()
-        with real_lock(path):
+        with real_lock(path, on_wait=on_wait):
             yield
     def setup(*args):
         require_stable_platform(paths)
@@ -101,6 +102,7 @@ def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monk
         with pytest.raises(ValueError, match='probation'):
             request.result(timeout=2)
     assert calls == []
+    assert 'Waiting for the running upgrade to finish' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("probation", ["active", "unreadable", "empty"])

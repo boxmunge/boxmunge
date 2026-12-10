@@ -440,14 +440,18 @@ def registry_lock(paths: "BoxPaths") -> Iterator[None]:
 
 
 @contextmanager
-def exclusive_lock(lock_path: Path) -> Iterator[None]:
+def exclusive_lock(lock_path: Path, on_wait: Callable[[], None] | None = None) -> Iterator[None]:
     """Hold an exclusive flock on lock_path for the block. Blocking.
 
     For short critical sections only (a small file's read-modify-write),
-    so waiting is preferable to failing with "try again".
+    so waiting is preferable to failing with "try again". `on_wait` is
+    called once, before blocking, only when the lock is already held.
     """
     with LockFile(lock_path) as lock:
-        lock.acquire(fcntl.LOCK_EX)
+        if on_wait is None or not lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
+            if on_wait is not None:
+                on_wait()
+            lock.acquire(fcntl.LOCK_EX)
         yield
 
 

@@ -67,7 +67,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.4'
-          cache-dependency-path: sdk/go/go.mod
+          cache: false  # the SDK has no dependencies, so no go.sum to key a cache on
       - name: Go app SDK
         run: |
           if command -v go >/dev/null 2>&1; then

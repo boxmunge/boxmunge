@@ -505,7 +505,7 @@ def test_initial_measurement_wait_does_not_block_the_accept_thread(paths, monkey
 
 @pytest.mark.parametrize('failure,reason', [('docker', 'Cannot inspect plugin data storage'),
                                            ('missing', 'data volume is missing'),
-                                           ('unexpected', 'unexpected inspect shape')])
+                                           ('unexpected', 'an unexpected error; see the apid-worker journal')])
 def test_first_sample_failure_wakes_waiter_with_its_cause(paths, docker, registered, monkeypatch, failure, reason):
     storage.ensure("dashboard", ENTRY)
     storage.invalidate("dashboard")
@@ -542,6 +542,7 @@ def test_first_sample_failure_wakes_waiter_with_its_cause(paths, docker, registe
         with pytest.raises(ValueError, match=reason) as refused:
             request.result(timeout=.25)
     assert "not been measured yet" not in str(refused.value)
+    assert "inspect shape" not in str(refused.value)  # raw unexpected text stays in the journal
     assert token not in storage._inflight
     # Successful retry clears the old error; it cannot explain a later stale sample.
     monkeypatch.setattr(storage, 'run', original_run)
@@ -565,3 +566,14 @@ def test_initial_wait_covers_both_inspects_and_the_usage_helper(monkeypatch, iso
     with pytest.raises(ValueError, match="has not been measured yet"):
         storage.require_room("dashboard", ENTRY)
     assert waits == [40]
+
+
+def test_a_watch_replaced_during_the_first_wait_says_so(docker, monkeypatch):
+    storage.ensure("dashboard", ENTRY)
+    storage.invalidate("dashboard")
+    def replaced(predicate, timeout):
+        storage._watched.pop("dashboard", None)
+        return predicate()
+    monkeypatch.setattr(storage._changed, "wait_for", replaced)
+    with pytest.raises(ValueError, match="registration changed during measurement"):
+        storage.require_room("dashboard", ENTRY)

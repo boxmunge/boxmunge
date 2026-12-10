@@ -51,7 +51,9 @@ def run(args, paths):
         from boxmunge.fileutil import exclusive_lock
         from boxmunge.ui_config import check_setup_caller
         check_setup_caller(parsed.get("--auth-host"))
-        with exclusive_lock(paths.upgrade_lock):
+        def waiting():
+            print("Waiting for the running upgrade to finish...", flush=True)
+        with exclusive_lock(paths.upgrade_lock, on_wait=waiting):
             setup_locked(paths, parsed.get("--auth-host"))
     elif args[0] == "teardown":
         parsed = parse_args("ui", args[1:], flags={"--yes"})

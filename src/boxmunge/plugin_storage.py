@@ -155,7 +155,8 @@ def _refresher():
         except Exception as exc:  # every failure must reach waiters, or they wait out the cap
             with _changed:
                 if _watched.get(project) is record:
-                    record[5] = str(exc) or type(exc).__name__
+                    record[5] = (str(exc) if isinstance(exc, (ValueError, RuntimeError, OSError))
+                                 else "an unexpected error; see the apid-worker journal.")
             if isinstance(exc, (ValueError, RuntimeError, OSError)):
                 _log.warning("Plugin %s storage refresh failed: %s", project, exc)
             else:
@@ -262,6 +263,8 @@ def measurement(project, entry, *, fresh=False, paths=None):
         if current is not None and current[2] is token and current[5] is not None:
             raise ValueError(f"Plugin {project} data measurement failed: {current[5]} "
                              "Retry shortly; inspect plugin storage and Docker over SSH if this persists.")
+        if current is None or current[2] is not token:
+            raise ValueError(f"Plugin {project} registration changed during measurement. Retry.")
         if cached is None or cached[0] is not token:
             raise ValueError(f"Plugin {project} data has not been measured yet: the first measurement "
                              f"did not finish within {FIRST_SAMPLE_SECONDS} seconds. Retry shortly; "
