@@ -4702,6 +4702,13 @@ It prints the starter's grant and asks you to confirm it before it creates keys
 or changes anything, so run it from a terminal (`ssh -t`; the client adds `-t`
 when it has one). Without one, it stops and nothing is changed.
 
+The auth host and each plugin's UI host belong to the gate. Deploy, stage,
+promote and rollback refuse a release whose `hosts` (or their `staging.` names)
+include one, and refuse while `ui.json` or `plugins.yml` cannot be read. A
+project that already serves one is reported by `health` (`reserved-hosts`) and
+by the upgrade check (`project.reserved_host`); remove the host from its
+manifest, or move the auth host or plugin, before its next deploy.
+
 Releases install `ghcr.io/boxmunge/dashboard-starter:<version>`, where the version
 is the running boxmunge release, including `X.Y.Z-rc.N` candidates. The installer
 resolves the tag and verifies its digest was signed by this repository's
