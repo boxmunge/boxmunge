@@ -315,8 +315,10 @@ def test_a_project_whose_files_changed_since_its_deploy_is_left_as_it_was(
     assert ("route", "bad") not in events and results["bad"] == "failed: container exited"
 
 
-def test_a_site_file_serving_a_reserved_host_is_set_aside_before_caddy_starts(
+def test_once_caddy_runs_a_reserved_host_site_file_is_set_aside_before_the_first_reload(
         paths, box, monkeypatch, capsys) -> None:
+    """Before Caddy starts there is no Caddy on the remapped daemon to read
+    the files with: they are read by the one just started."""
     from boxmunge import caddy_site_guard
     paths.caddy_sites.mkdir(parents=True, exist_ok=True)
     (paths.caddy_sites / "zz.conf").write_text("auth.example.com/* {\n}\n")
@@ -328,16 +330,23 @@ def test_a_site_file_serving_a_reserved_host_is_set_aside_before_caddy_starts(
     monkeypatch.setattr(caddy_site_guard, "problems", found)
     bu.bring_up(paths, _inv(), Journal(FORWARD, "rebuilt", 1048576), lambda: None,
                 component="userns-migrate")
-    assert box.index(("checked",)) < box.index(("platform", "caddy", False))
+    started, checked = box.index(("platform", "caddy", False)), box.index(("checked",))
+    assert started < checked < box.index(("reload",), checked)
     assert list(paths.caddy_sites.glob("zz.conf.refused-*")) and not (paths.caddy_sites / "zz.conf").exists()
-    assert "set" in capsys.readouterr().err
 
 
-def test_a_check_that_cannot_run_still_lets_caddy_start_loudly(paths, box, monkeypatch, capsys) -> None:
+def test_what_cannot_be_set_aside_is_reported_and_the_migration_goes_on(paths, box, monkeypatch, capsys) -> None:
     from boxmunge import caddy_site_guard
+    reports = []
     monkeypatch.setattr(caddy_site_guard, "problems",
-                        lambda p: [(None, "there is no Caddy container, so no Caddy to read the site files with")])
+                        lambda p: [(None, "Caddy did not read the site files within 30s")])
+    monkeypatch.setattr(caddy_site_guard, "report", lambda p, level, text: reports.append((level, text)))
+    def refused(*a):
+        raise bu.ReservedHostSites("Caddy was not reloaded: synthetic", [], "")
+    monkeypatch.setattr(bu, "caddy_reload", refused)
     bu.bring_up(paths, _inv(), Journal(FORWARD, "rebuilt", 1048576), lambda: None,
                 component="userns-migrate")
     assert ("platform", "caddy", False) in box
-    assert "WARNING: Caddy was not reloaded" in capsys.readouterr().err
+    assert reports[0][0] == "error" and reports[0][1].startswith(
+        "Caddy started after the migration, but its site files were not all set aside")
+    assert "its reload was refused" in reports[1][1]
