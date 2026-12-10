@@ -58,6 +58,10 @@ userns_refuse_mid_migration() {
     case "${state#* }" in
         ""|applied|committed|rolled-back) return 0 ;;
     esac
+    if [[ "$state" == forward\ * && "$state" != "forward commit" && "$2" != run ]] \
+            && ! semver_lt "$1" "$FIRST_REMAP_REQUIRED"; then
+        return 0  # the bridge resumes this migration before stash/swap
+    fi
     bm_log warn upgrade "upgrade deferred: userns migration in progress" "{\"version\": \"$1\"}"
     if [[ "$2" == "run" ]]; then
         log "Not upgrading to $1: a userns $state is in progress. Deferred; auto-update retries on its next run."
@@ -77,6 +81,7 @@ userns_run() {  # userns_run <check|migrate|rollback|commit>
             if load_probation; then
                 die "Not migrating: $PROB_VERSION is on probation until $PROB_EXPIRES_AT. Migrate after it ends."
             fi
+            userns_prepare_ack manual "${2:-}"
         fi
     fi
     bm_log info userns "userns $1 started" "{}"
@@ -86,8 +91,11 @@ userns_run() {  # userns_run <check|migrate|rollback|commit>
 cmd_userns_migrate() {
     case "$#:${1:-}" in
         0:) userns_run migrate ;;
+        1:--accept-no-offsite-backup)
+            userns_check_ack_flag
+            userns_run migrate --accept-no-offsite-backup ;;
         1:--check) userns_run check ;;
-        *) die "Usage: boxmunge-upgrade userns-migrate [--check]" ;;
+        *) die "Usage: boxmunge-upgrade userns-migrate [--check|--accept-no-offsite-backup]" ;;
     esac
 }
 

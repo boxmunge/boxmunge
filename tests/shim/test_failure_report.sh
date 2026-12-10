@@ -31,6 +31,7 @@ export PATH="$UPGRADEBIN:$PATH"
 # the shim hands report_failure.
 box() {
     new_root a
+    mark_remapped
     echo "$1" > "$BOXMUNGE_ROOT/config/version"
     mock_server a "echo \"boxmunge $2\""
     rm "$BOXMUNGE_ROOT/env-a/bin/python"
@@ -65,6 +66,7 @@ drop_root
 
 # A report that cannot be sent warns on stderr but never changes the outcome.
 new_root a
+mark_remapped
 echo "1.4.0" > "$BOXMUNGE_ROOT/config/version"
 mock_server a 'echo "boxmunge 1.4.0"'
 rm "$BOXMUNGE_ROOT/env-a/bin/python"

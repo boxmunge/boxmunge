@@ -55,6 +55,7 @@ done
 # an error in the operational log, naming how to find the holder.
 for held in "$ROOT_LOCK"; do
     new_root a
+    mark_remapped
     hold "$BOXMUNGE_ROOT/$held"
     PATH="$FAILVISUDO:$PATH" bash "$SHIM" run 1.2.3 ignored-url feature > "$BOXMUNGE_ROOT/run.out" 2>&1 7>&- &
     waiter=$!

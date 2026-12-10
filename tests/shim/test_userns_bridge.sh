@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# The bridge step's refusal, resume, idempotence, health and acknowledgement.
+# shellcheck disable=SC2015,SC2016,SC2329,SC2034,SC2153
+# Indirect mocks and their variables are invoked by the sourced shim.
+set -euo pipefail
+# shellcheck source=tests/shim/lib.sh
+source "$(dirname "$0")/lib.sh"
+
+journal() {
+    mkdir -p "$BOXMUNGE_ROOT/upgrade-root"
+    printf '{"version":1,"direction":"%s","phase":"%s","offset":1048576}\n' "$1" "$2" > "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json"
+}
+bridge_server() {
+    mock_server a '# userns check
+printf "%s fd9=%s\n" "$*" "$([[ -e /dev/fd/9 ]] && echo yes || echo no)" >> "$BOXMUNGE_ROOT/calls"
+case "$*" in
+    "userns check") echo "${USERNS_TEST_CHECK_OUTPUT-VERDICT: ready}" ;;
+    "userns migrate --upgrade-target "*) [[ -z "${FAIL_MIGRATE:-}" ]] || exit 1 ;;
+esac'
+}
+step() {
+    local baseline="report old-error"
+    load_active_slot
+    # The actual acquire_lock path is exercised by test_userns.sh; here an
+    # inherited descriptor verifies the step does not close it itself.
+    exec 9>"$BOXMUNGE_ROOT/upgrade-root/upgrade.lock"
+    health_run() {
+        echo "health $*" >> "$BOXMUNGE_ROOT/calls"
+        HEALTH_VERDICT="${BRIDGE_HEALTH:-ok old-error}"
+    }
+    bm_log() { :; }
+    send_notification() { echo alert >> "$BOXMUNGE_ROOT/calls"; }
+    userns_upgrade_step "${STEP_VERSION:-0.13.0}" "${STEP_MODE:-target}"
+    echo "baseline=$baseline" >> "$BOXMUNGE_ROOT/calls"
+}
+run_step() {
+    RC=0
+    OUT="$(with_shim_functions step 2>&1)" || RC=$?
+}
+
+new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+run_step
+expect 0 "Migrating the Docker daemon" "unremapped bridge runs migration"
+[[ "$(cat "$BOXMUNGE_ROOT/calls")" == *"userns check"*"userns migrate --upgrade-target 0.13.0 fd9=yes"*"health 180 report old-error"*"health 180"*"baseline=report"* ]] \
+    && pass "check, migration with fd9, health comparison and fresh baseline run in order" || fail "step order: $(cat "$BOXMUNGE_ROOT/calls")"
+drop_root
+
+for mode in target force; do
+    new_root a; journal rollback rolled-back; bridge_server
+    STEP_MODE="$mode" run_step
+    expect 0 "Migrating" "rolled-back journal migrates in $mode mode"
+    drop_root
+done
+for phase in started quiesced switched rebuilt; do
+    new_root a; journal forward "$phase"; bridge_server
+    run_step
+    expect 0 "Migrating" "a migration stopped at $phase resumes"
+    drop_root
+done
+for phase in applied committed; do
+    new_root a; journal forward "$phase"; bridge_server
+    run_step
+    expect 0 "already remapped; nothing to migrate" "$phase journal is a no-op"
+    [[ "$(cat "$BOXMUNGE_ROOT/calls")" != *userns* && "$(cat "$BOXMUNGE_ROOT/calls")" != *health* ]] && pass "$phase does not check, back up or restart" || fail "$phase ran core"
+    drop_root
+done
+
+new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+USERNS_TEST_CHECK_OUTPUT=$'NOTE: image tag REFUSED is carried\nVERDICT: ready' run_step
+expect 0 "Migrating" "a note containing REFUSED is not a refusal row"
+drop_root
+
+for refusal in preflight migration health invalid invalid-note; do
+    new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+    case "$refusal" in
+        preflight) USERNS_TEST_CHECK_OUTPUT=$'REFUSED: free space first\nVERDICT: not ready: 1 refusal(s) above' run_step ;;
+        migration) FAIL_MIGRATE=1 run_step ;;
+        health) BRIDGE_HEALTH='failed new-database-error' run_step ;;
+        invalid) USERNS_TEST_CHECK_OUTPUT='' run_step ;;
+        invalid-note) USERNS_TEST_CHECK_OUTPUT='NOTE: look for VERDICT: ready' run_step ;;
+    esac
+    expect 1 "not blocklisted" "$refusal stops on the box-state refusal path"
+    [[ ! -d "$BOXMUNGE_ROOT/env-b" && "$(grep -c '^alert$' "$BOXMUNGE_ROOT/calls")" -eq 1 ]] \
+        && pass "$refusal removes standby and sends one alert" || fail "$refusal cleanup or alert wrong"
+    [[ "$(cat "$BOXMUNGE_ROOT/calls")" != *blocklist* && "$(cat "$BOXMUNGE_ROOT/calls")" != *report_failure* ]] \
+        && pass "$refusal has no release-failure bookkeeping" || fail "$refusal reported as release failure"
+    if [[ "$refusal" == preflight ]]; then
+        [[ "$OUT" == *'free space first'* ]] && pass "the preflight refusal retains its remedy" \
+            || fail "the preflight refusal lost its remedy: $OUT"
+    fi
+    if [[ "$refusal" == health ]]; then
+        [[ "$OUT" == *'new-database-error'*'userns-rollback, or fix and re-run'* ]] \
+            && pass "new health error names the rows and recovery remedy" || fail "health remedy: $OUT"
+    fi
+    drop_root
+done
+
+new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+STEP_VERSION=0.12.9 run_step
+[[ "$(cat "$BOXMUNGE_ROOT/calls")" != *userns* ]] && pass "pre-threshold target never migrates" || fail "old target migrated"
+drop_root
+
+new_root a; bridge_server
+echo "0.12.8" > "$BOXMUNGE_ROOT/config/version"
+run_shim run 0.13.1 https://example.invalid/x breakfix
+expect 0 "0.13.x migrates the Docker daemon; run upgrade --target by hand" "timer defers before preparation"
+[[ -d "$BOXMUNGE_ROOT/env-b" ]] && pass "timer never builds or removes standby" || fail "timer changed standby"
+run_shim run 0.13.1 https://example.invalid/x breakfix
+expect 0 "" "timer repeat succeeds"
+[[ "$OUT" != *'run upgrade --target by hand'* ]] && pass "timer logs only once a day" || fail "timer repeated daily line"
+drop_root
+
+new_root a
+mock_server a 'case "$*" in
+    "userns offsite-needed") exit 0 ;;
+    "userns offsite-ack "*) echo "$*" >> "$BOXMUNGE_ROOT/acks" ;;
+esac'
+run_shim target 0.13.0
+expect 1 "--accept-no-offsite-backup" "headless refusal names supervisor flag before detach"
+[[ ! -e "$BOXMUNGE_ROOT/acks" && ! -d "$BOXMUNGE_ROOT/upgrade-root" ]] \
+    && pass "headless refusal records no acknowledgement and never detaches" || fail "headless refusal wrote state"
+SUDO_USER=deploy run_shim target 0.13.0 --accept-no-offsite-backup
+expect 1 "root supervisor only" "deploy cannot use the supervisor flag"
+SUDO_USER=deploy run_shim userns-migrate --accept-no-offsite-backup
+expect 1 "root supervisor only" "deploy cannot use manual migration flag"
+run_shim target 0.13.0 --yes
+expect 1 "Usage:" "generic --yes rejected for target"
+run_shim userns-migrate --yes
+expect 1 "Usage:" "generic --yes rejected for migration"
+ROOTID="$(mktemp -d)"
+printf '#!/usr/bin/env bash\nif [[ "$*" == -u ]]; then echo 0; else exec /usr/bin/id "$@"; fi\n' > "$ROOTID/id"
+chmod +x "$ROOTID/id"
+PATH="$FAILVISUDO:$ROOTID:$PATH" run_shim target 0.13.0 --accept-no-offsite-backup
+expect 1 "failed visudo" "root flag passes acknowledgement then continues to upgrade"
+[[ "$(cat "$BOXMUNGE_ROOT/acks")" == 'userns offsite-ack --how flag --target 0.13.0' ]] \
+    && pass "target records flag with version before detach" || fail "flag record: $(cat "$BOXMUNGE_ROOT/acks")"
+PATH="$ROOTID:$PATH" run_shim userns-migrate --accept-no-offsite-backup
+expect 0 "" "root manual migration accepts supervisor flag"
+[[ "$(cat "$BOXMUNGE_ROOT/acks")" == *'userns offsite-ack --how flag --target manual'* ]] \
+    && pass "manual migration records flag once under lock" || fail "manual ack: $(cat "$BOXMUNGE_ROOT/acks")"
+drop_root
+rm -rf "$ROOTID"
+
+new_root a
+mock_server a 'case "$*" in
+    "userns offsite-needed") exit 1 ;;
+    "userns offsite-ack "*) echo ack >> "$BOXMUNGE_ROOT/acks" ;;
+esac'
+PATH="$FAILVISUDO:$PATH" run_shim target 0.13.0
+expect 1 "failed visudo" "configured remote needs no prompt before detach"
+[[ ! -e "$BOXMUNGE_ROOT/acks" ]] && pass "configured remote records no acknowledgement" || fail "remote box acknowledged"
+drop_root
+
+# Supply the terminal reader's one answer; actual /dev/tty IO is isolated
+# because managed sandboxes can deny opening even a controlling PTY.
+ack_answer() {
+    userns_read_answer() { printf '%s' "$ANSWER"; }
+    userns_prepare_ack 0.13.0
+}
+for answer in yes Y 'YES please' '' ' YES' 'YES ' YES; do
+    new_root a
+    mock_server a 'case "$*" in
+        "userns offsite-needed") exit 0 ;;
+        "userns offsite-ack "*) echo "$*" >> "$BOXMUNGE_ROOT/acks" ;;
+    esac'
+    RC=0
+    OUT="$(ANSWER="$answer" with_shim_functions ack_answer 2>&1)" || RC=$?
+    if [[ "$answer" == YES ]]; then
+        [[ "$RC" -eq 0 && "$(cat "$BOXMUNGE_ROOT/acks" 2>/dev/null)" == 'userns offsite-ack --how typed --target 0.13.0' ]] \
+            && pass "exact YES records typed acknowledgement" || fail "YES did not record: $OUT"
+    else
+        [[ "$RC" -eq 1 && ! -e "$BOXMUNGE_ROOT/acks" && "$OUT" == *'Migration cancelled'* ]] \
+            && pass "'$answer' aborts without acknowledgement" || fail "'$answer' accepted or wrong refusal: $OUT"
+    fi
+    drop_root
+done
+finish

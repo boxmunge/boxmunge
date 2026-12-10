@@ -56,6 +56,7 @@ export PATH="$FIXTURE/bin:$PATH"
 # installed: slot a holds the proven 1.4.0, whose python records failure reports.
 installed() {
     new_root a
+    mark_remapped
     echo "1.4.0" > "$BOXMUNGE_ROOT/config/version"
     mock_server a 'case "$1" in
     --version) echo "boxmunge 1.4.0" ;;

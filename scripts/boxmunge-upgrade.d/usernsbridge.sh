@@ -1,0 +1,140 @@
+# shellcheck shell=bash
+# usernsbridge.sh — migrate with the active release before the upgrade stash.
+FIRST_REMAP_REQUIRED="0.13.0"
+USERNS_DEFER_FILE="$UPGRADE_ROOT_DIR/userns-upgrade-deferred"
+
+userns_check_ack_flag() {
+    [[ "$(id -u)" -eq 0 && "${SUDO_USER:-}" != deploy ]] \
+        || die "--accept-no-offsite-backup is for the root supervisor only; deploy must type YES at the prompt or ask the supervisor."
+}
+
+userns_ack_refused() {
+    bm_log warn userns "off-site backup acknowledgement refused"
+    send_notification "boxmunge migration refused" "$1" 1
+    die "$1"
+}
+
+# Before detach_from_caller: the caller still has its controlling terminal.
+userns_prepare_upgrade_ack() {
+    ! semver_lt "$1" "$FIRST_REMAP_REQUIRED" || return 0
+    userns_prepare_ack "$@"
+}
+
+userns_prepare_ack() {
+    local target="$1" flag="${2:-}" rc=0 how=typed answer
+    load_active_slot
+    "$(active_venv)/bin/boxmunge-server" userns offsite-needed || rc=$?
+    case "$rc" in
+        1) return 0 ;;
+        0) ;;
+        *) userns_ack_refused "Cannot check the off-site backup state; run userns-migrate --check and fix it before retrying." ;;
+    esac
+    if [[ "$flag" == --accept-no-offsite-backup ]]; then
+        userns_check_ack_flag
+        how=flag
+    else
+        if ! answer="$(userns_read_answer)"; then
+            userns_ack_refused "This box has no off-site backup and no terminal for YES. Ask the supervisor to run sudo $BIN_DIR/boxmunge-upgrade target $target --accept-no-offsite-backup (or userns-migrate --accept-no-offsite-backup). Nothing was changed."
+        fi
+        [[ "$answer" == YES ]] \
+            || userns_ack_refused "Migration cancelled; configure an off-site backup, or type exactly YES when retrying. Nothing was changed."
+    fi
+    "$(active_venv)/bin/boxmunge-server" userns offsite-ack --how "$how" --target "$target" \
+        || userns_ack_refused "Could not record the off-site backup acknowledgement; fix the error and retry. Nothing was changed."
+}
+
+# Keep tty IO separate from exact-answer validation. No stdin pipe can
+# silently acknowledge a migration, and a closed terminal is a refusal.
+userns_read_answer() {
+    local answer
+    ( : <>/dev/tty ) 2>/dev/null || return 1
+    printf '%s' 'This box has no off-site backup. The migration keeps local pre-migration backups and a 48-hour rollback, but a disk loss during it has no copy elsewhere. Type YES to continue without one: ' >/dev/tty || return 1
+    IFS= read -r answer </dev/tty || return 1
+    printf '%s' "$answer"
+}
+
+# No automatic daemon migration. The stamp limits this message to once a
+# day, even when the discovery timer repeatedly offers the same release.
+userns_defer_run() {
+    [[ "$2" == run ]] && ! semver_lt "$1" "$FIRST_REMAP_REQUIRED" || return 0
+    local state last="" today
+    state="$(userns_state)"
+    case "$state" in
+        "forward applied"|"forward committed") return 0 ;;
+    esac
+    today="$(date -u +%Y-%m-%d)"
+    refuse_symlink "$USERNS_DEFER_FILE"
+    [[ ! -e "$USERNS_DEFER_FILE" ]] || last="$(cat "$USERNS_DEFER_FILE")"
+    if [[ "$last" != "$today" ]]; then
+        log "0.13.x migrates the Docker daemon; run upgrade --target by hand. Deferred."
+        bm_log info upgrade "0.13.x migrates the Docker daemon; run upgrade --target by hand"
+        write_root_file "$USERNS_DEFER_FILE" "$today"
+    fi
+    exit 0
+}
+
+# A box-state refusal is never a release failure. Migration may already have
+# switched the daemon, so do not claim the box is unchanged or roll it back.
+userns_refused() {
+    local version="$1" msg="Not upgrading to $1 ($1 is not blocklisted).${USERNS_ARCHIVE_NOTES:+ Orphan archives: $USERNS_ARCHIVE_NOTES.} $2"
+    remove_slot "$(standby_slot)"
+    bm_log warn upgrade "upgrade stopped at userns migration" "{\"version\": \"$version\"}"
+    send_notification "boxmunge upgrade to $version stopped" "$msg" 1
+    die "$msg"
+}
+
+# Called after the target dry run, before stash. fd 9 remains inherited by
+# the active server, exactly as for the manual userns shim commands.
+userns_upgrade_step() {
+    local version="$1" mode="$2" state out
+    ! semver_lt "$version" "$FIRST_REMAP_REQUIRED" || return 0
+    [[ "$mode" != run ]] || userns_defer_run "$version" "$mode"
+    state="$(userns_state)"
+    case "$state" in
+        "forward applied"|"forward committed")
+            log "already remapped; nothing to migrate"
+            USERNS_ARCHIVE_NOTES="$(userns_archive_notes)"
+            return 0 ;;
+        "forward commit") userns_refused "$version" "userns-commit stopped part-way; finish it: userns-commit" ;;
+        ""|"rollback rolled-back"|forward\ *) ;;
+        *) userns_refused "$version" "a userns $state is stopped part-way; finish it: $(userns_finish "$state")" ;;
+    esac
+    out="$("$(active_venv)/bin/boxmunge-server" userns check 2>&1)" \
+        || userns_refused "$version" "$out; fix the cause and re-run"
+    log "$out"
+    if ! grep -q '^VERDICT:' <<<"$out"; then
+        userns_refused "$version" "userns check gave no verdict; fix the check and re-run"
+    fi
+    if grep -q '^REFUSED:' <<<"$out"; then
+        userns_refused "$version" "$out"
+    fi
+    log "Migrating the Docker daemon before the upgrade stash..."
+    local rc=0
+    out="$("$(active_venv)/bin/boxmunge-server" userns migrate --upgrade-target "$version" 2>&1)" || rc=$?
+    log "$out"
+    USERNS_ARCHIVE_NOTES="$(userns_archive_notes)"
+    [[ "$rc" -eq 0 ]] \
+        || userns_refused "$version" "$out; migration did not finish; run userns-migrate to resume, or userns-rollback, then re-run the upgrade"
+    log "Checking health after the Docker migration..."
+    health_run 180 "$baseline"
+    case "${HEALTH_VERDICT%% *}" in
+        failed) userns_refused "$version" "new health errors after migration: ${HEALTH_VERDICT#failed }; userns-rollback, or fix and re-run" ;;
+        ok) ;;
+        *) userns_refused "$version" "post-migration health gave no verdict ($HEALTH_VERDICT); userns-rollback, or fix and re-run" ;;
+    esac
+    # A later target failure is judged against the migrated bridge box.
+    health_run 180
+    baseline="$(health_baseline_line)"
+}
+
+# Include retained archive paths even after a kill between applied and stash.
+userns_archive_notes() {
+    [[ -e "$USERNS_JOURNAL" ]] || return 0
+    BM_FILE="$USERNS_JOURNAL" python3 -c 'import json, os
+fd = os.open(os.environ["BM_FILE"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+with os.fdopen(fd) as f:
+    doc = json.load(f)
+print("; ".join(v for k, v in sorted(doc.get("items", {}).items())
+                if k.startswith("orphan:") and v.startswith("archived ")))' \
+        || die "Cannot read the orphan archive record; inspect userns-migrate --check before retrying."
+}
