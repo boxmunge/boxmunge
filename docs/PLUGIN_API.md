@@ -718,7 +718,9 @@ writable by its mapped UID and mode 0700. It has no project files or secrets
 beside it. Removal retains this volume; `plugin remove NAME --purge` deletes
 it explicitly. Retained data is bound to the reviewed publisher, including
 across removal and reinstall. A different publisher requires operator inspection
-and deletion of that retained volume before installation.
+and deletion of that retained volume before installation. After inspecting or
+backing it up, use `docker volume rm boxmunge-plugin-NAME-data` over SSH;
+this also removes retained data after an earlier plain plugin removal.
 
 The default limit is 256 MiB. Operators may raise it at install with
 `--data-limit-mib N` (up to 1048576 MiB); updates keep the previous limit when
@@ -726,9 +728,20 @@ this flag is omitted. Boxmunge uses Docker's portable local volume driver,
 which provides no per-volume hard write quota. Health warns at 80% of allocated
 disk bytes and reports an error at the limit. New plugin API requests and
 starts then refuse with a message explaining how to free space or raise the
-limit. Admission measurements are cached for at most five seconds; health
-always measures again. This fallback cannot stop an already running plugin
-from writing directly to `/data`, and operators must retain host disk headroom.
+limit. Each volume also permits at most **100,000 entries**, including files,
+directories, symlinks and the `/data` root; hard-linked names count separately.
+Health warns at 80,000 entries and reports an error above 100,000. Free entries
+to recover; raising the byte limit does not raise the entry limit.
+
+Admission reads cached measurements while a bounded background worker pool
+refreshes them every 30 seconds. Requests continue using the last successful
+measurement during refresh or temporary measurement errors, and refuse when
+it is missing or more than 120 seconds old. Setup and health measure directly.
+Ownership repair changes only entries not already owned by the plugin UID,
+after checking the byte and entry limits. These periodic admission limits
+cannot stop an already running plugin from writing directly to `/data`; they
+are neither hard byte nor inode quotas. Operators must retain host disk and
+inode headroom.
 
 The plugin project's ordinary encrypted, signed backups include a tar archive
 of `/data`, made by the fixed platform helper without tools from the plugin

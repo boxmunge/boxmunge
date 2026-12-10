@@ -48,7 +48,8 @@ class RootRequests:
         if grant.data_limit_bytes is not None:
             from boxmunge.plugin_storage import require_room
             try:
-                require_room(grant.name, {"uid": grant.uid, "data_limit_bytes": grant.data_limit_bytes, "release": grant.release})
+                require_room(grant.name, {"uid": grant.uid, "data_limit_bytes": grant.data_limit_bytes, "release": grant.release},
+                             paths=self.invoker.paths)
             except (ValueError, RuntimeError, OSError) as exc:
                 raise ActionError(ErrorCode.UNAVAILABLE, str(exc)) from exc
         return ApiApp(self.invoker, grant.principal, mode="installed")

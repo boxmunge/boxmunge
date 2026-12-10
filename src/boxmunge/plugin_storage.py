@@ -2,10 +2,12 @@
 """Persistent plugin volumes, independent of publisher images and project paths.
 
 The portable local driver has no per-volume quota. Admission and health use
-allocated bytes (five-second cached checks), never claim a kernel write cap.
+allocated bytes and directory entries, never claim a kernel write cap.
 Only the platform helper sees this one volume, without network or secrets.
 """
+import copy
 import hashlib
+import logging
 import json
 import subprocess
 import uuid
@@ -18,9 +20,17 @@ from boxmunge.bounded_run import run_bounded
 from boxmunge.paths import validate_project_name
 
 DEFAULT_LIMIT = 256 * 1024 * 1024
+FILE_LIMIT = 100_000
+REFRESH_SECONDS = 30
+STALE_SECONDS = 120
+MEASUREMENT_SECONDS = 30
 _LABEL = "io.boxmunge.plugin-data"
 _cache, _guard = {}, threading.Lock()
 _locks = [threading.Lock() for _ in range(128)]
+_changed = threading.Condition(_guard)
+_watched, _inflight = {}, set()
+_workers = []
+_log = logging.getLogger(__name__)
 
 
 def limit(value):
@@ -59,7 +69,8 @@ def inspect(project, publisher, *, create=False):
     if (not isinstance(docs, list) or len(docs) != 1 or not isinstance(docs[0], dict)
             or docs[0].get("Name") != target or docs[0].get("Driver") != "local" or docs[0].get("Options")
             or any((docs[0].get("Labels") or {}).get(key) != value for key, value in _labels(project, publisher).items())):
-        raise ValueError(f"Plugin {project} data volume does not match its publisher and local storage. Inspect it over SSH; retained data was left untouched.")
+        raise ValueError(f"Plugin {project} data volume does not match its publisher and local storage. Inspect it over SSH; retained data was left untouched. "
+                         f"After inspection, remove retained data explicitly with docker volume rm {target} before installing another publisher.")
     return target
 
 
@@ -68,11 +79,13 @@ def ensure(project, entry):
     uid = entry["uid"]
     if type(uid) is not int or not 62000 <= uid < 62128:
         raise ValueError("Plugin data needs its allocated container UID.")
+    # Check limits before ownership repair, including on upgrade/heal.
+    require_room(project, entry, fresh=True)
     # find never follows links; -h changes a link itself. The volume cannot
     # contain a hard link to a different filesystem or any host bind path.
     try:
         run_helper("plugin-data-owner", volume(target, "/data"),
-                   f"find /data -xdev -exec chown -h {uid}:{uid} {{}} + && chmod 700 /data", timeout=15)
+                   f"find /data -xdev ! -user {uid} -exec chown -h {uid}:{uid} {{}} + && chmod 700 /data", timeout=1800)
     except DockerError as exc:
         raise ValueError("Cannot prepare plugin data ownership. Check Docker and retry plugin install over SSH.") from exc
     invalidate(project)
@@ -80,43 +93,168 @@ def ensure(project, entry):
 
 
 def invalidate(project):
-    with _guard:
+    with _changed:
         _cache.pop(project, None)
+        _watched.pop(project, None)
+        _changed.notify_all()
 
 
-def usage(project, entry, *, fresh=False):
-    identity = (entry["uid"], entry["data_limit_bytes"], entry["release"]["publisher"])
+def _start_refresher_locked():
+    if not _workers:
+        for number in range(4):
+            worker = threading.Thread(target=_refresher, name=f"plugin-storage-{number}", daemon=True)
+            _workers.append(worker)
+            worker.start()
+
+
+def _track(project, entry, *, fresh=False, paths=None):
+    name(project)
+    uid = entry["uid"]
+    if type(uid) is not int or not 62000 <= uid < 62128:
+        raise ValueError("Plugin data needs its allocated container UID.")
+    identity = (uid, json.dumps(entry["release"]["publisher"], sort_keys=True))
+    with _changed:
+        current = _watched.get(project)
+        if (current is None or current[0] != identity
+                or (paths is not None and current[4] is not None and paths.config != current[4].config)):
+            # A UID has one active plugin; bound even stale registrations to 128.
+            for old, record in list(_watched.items()):
+                if record[0][0] == uid or (len(_watched) >= 128 and old == next(iter(_watched))):
+                    _watched.pop(old)
+                    _cache.pop(old, None)
+            current = [identity, copy.deepcopy(entry), object(), time.monotonic() + (REFRESH_SECONDS if fresh else 0), paths]
+            _watched[project] = current
+            _cache.pop(project, None)
+            _changed.notify_all()
+        if paths is not None:
+            if current[4] is None:
+                current[4] = paths
+                _changed.notify_all()
+            _start_refresher_locked()
+        return current[2]
+
+
+def _refresher():
+    while True:
+        with _changed:
+            eligible = [(record[3], project, record) for project, record in _watched.items()
+                        if record[4] is not None and record[2] not in _inflight]
+            due, project, record = min(eligible, default=(None, None, None))
+            now = time.monotonic()
+            if due is None or due > now:
+                _changed.wait(None if due is None else due - now)
+                continue
+            token = record[2]
+            _inflight.add(token)
+            record[3] = now + REFRESH_SECONDS
+        try:
+            _refresh(project, record[1], token)
+        except (ValueError, RuntimeError, OSError) as exc:
+            _log.warning("Plugin %s storage refresh failed: %s", project, exc)
+        finally:
+            with _changed:
+                _inflight.discard(token)
+                if _watched.get(project) is record:
+                    record[3] = time.monotonic() + REFRESH_SECONDS
+                _changed.notify_all()
+
+
+def _reconcile(project, token):
+    """Only background admission watches need an active checked registration."""
+    from boxmunge.api.plugin_grants import PluginGrants
+    from boxmunge.state import StateError
+
     with _guard:
-        cached = _cache.get(project)
-    if not fresh and cached and cached[0] == identity and time.monotonic() - cached[1] < 5:
-        return cached[2]
-    lock = _locks[entry["uid"] - 62000]
-    if not lock.acquire(blocking=False):
-        raise ValueError("This plugin's data measurement is already running. Retry in a moment.")
+        current = _watched.get(project)
+        if current is None or current[2] is not token:
+            return False
+        paths, entry = current[4], current[1]
+    if paths is None:  # explicit supervisor setup/health, without a lasting watch
+        return True
     try:
+        grant = PluginGrants(paths).read().get(project)
+    except StateError as exc:
+        # Preserve the last successful sample's original age, never renew it
+        # from an unverified registration. The normal retry delay still applies.
+        raise ValueError(f"Cannot verify active plugin storage registration: {exc}") from exc
+    if (grant is not None and grant.phase == "active" and grant.data_limit_bytes is not None
+            and grant.uid == entry["uid"] and isinstance(grant.release, dict)
+            and grant.release.get("publisher") == entry["release"]["publisher"]):
+        return True
+    with _changed:
+        # An older read must never discard a newer registration generation.
+        current = _watched.get(project)
+        if current is not None and current[2] is token:
+            _watched.pop(project)
+            _cache.pop(project, None)
+            _changed.notify_all()
+    return False
+
+
+def _refresh(project, entry, token):
+    # Setup/health and the bounded background pool share each UID's lock.
+    with _locks[entry["uid"] - 62000]:
+        with _guard:
+            current = _watched.get(project)
+            if current is None or current[2] is not token:
+                return None
+        if not _reconcile(project, token):
+            return None
         target = inspect(project, entry["release"]["publisher"])
+        # Count entries, not newline-delimited names: hostile filenames cannot
+        # hide files. Hard-linked names count separately, conservatively.
+        script = ("du -sk /data && counts=$(find /data -xdev -exec sh -c "
+                  "'printf \"%s\\n\" \"$#\"' sh {} +) && "
+                  "printf '%s\\n' \"$counts\" | awk '{n += $1} END {print n+0}'")
         try:
             text = helper_output("plugin-data-usage", volume(target, "/data", ro=True),
-                                 "du -sk /data", timeout=5)
+                                 script, timeout=MEASUREMENT_SECONDS)
         except DockerError as exc:
-            raise ValueError("Cannot measure plugin data within five seconds. Inspect its /data volume over SSH.") from exc
+            raise ValueError("Cannot measure plugin data within thirty seconds. Inspect its /data volume over SSH.") from exc
         fields = text.split()
-        if len(fields) != 2 or not fields[0].isascii() or not fields[0].isdecimal() or fields[1] != "/data":
+        if (len(fields) != 3 or fields[1] != "/data"
+                or any(not value.isascii() or not value.isdecimal() for value in (fields[0], fields[2]))):
             raise ValueError("Cannot measure plugin data storage. Inspect its volume over SSH.")
-        used = int(fields[0]) * 1024
-        with _guard:
-            if len(_cache) >= 128:
-                _cache.pop(next(iter(_cache)))
-            _cache[project] = (identity, time.monotonic(), used)
-        return used
+        measured = (int(fields[0]) * 1024, int(fields[2]))
+        if measured[1] < 1:
+            raise ValueError("Plugin data measurement omitted its root directory. Inspect its volume over SSH.")
+        if not _reconcile(project, token):
+            return None
+        with _changed:
+            current = _watched.get(project)
+            if current is None or current[2] is not token:
+                return None
+            _cache[project] = (token, time.monotonic(), measured)
+            current[3] = time.monotonic() + REFRESH_SECONDS
+            _changed.notify_all()
+        return measured
 
-    finally:
-        lock.release()
+
+def measurement(project, entry, *, fresh=False, paths=None):
+    """Admission reads only cached figures; setup and health may measure directly."""
+    token = _track(project, entry, fresh=fresh, paths=paths)
+    if fresh:
+        measured = _refresh(project, entry, token)
+        if measured is not None:
+            return measured
+    with _guard:
+        cached = _cache.get(project)
+        if cached and cached[0] is token and time.monotonic() - cached[1] <= STALE_SECONDS:
+            return cached[2]
+    raise ValueError(f"Plugin {project} data measurement is missing or older than 120 seconds. "
+                     "Retry shortly; inspect plugin storage and Docker over SSH if this persists.")
 
 
-def require_room(project, entry, *, fresh=False):
+def usage(project, entry, *, fresh=False, paths=None):
+    return measurement(project, entry, fresh=fresh, paths=paths)[0]
+
+
+def require_room(project, entry, *, fresh=False, paths=None):
     maximum = limit(entry["data_limit_bytes"])
-    used = usage(project, entry, fresh=fresh)
+    used, files = measurement(project, entry, fresh=fresh, paths=paths)
+    if files > FILE_LIMIT:
+        raise ValueError(f"Plugin {project} data has {files} files and directories, above its {FILE_LIMIT}-entry limit. "
+                         "Free entries in its retained /data volume before retrying. The local Docker driver has no hard inode quota.")
     if used >= maximum:
         raise ValueError(f"Plugin {project} data uses {used} bytes, reaching its {maximum}-byte limit. "
                          "The operator must raise --data-limit-mib with plugin install or free space in its retained /data volume before retrying. "
