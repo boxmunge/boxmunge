@@ -67,6 +67,8 @@ class _Registry:
 
     def __init__(self, manifests: dict[str, tuple[str, bytes]], blobs: dict[str, bytes]):
         self.manifests, self.blobs, self.seen = manifests, blobs, []
+        self.referrers: dict[str, list[str]] = {}  # what Docker Hub would list
+        self.signature = ""
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -119,9 +121,17 @@ def registry():
          "annotations": {"vnd.docker.reference.digest": image_digest,
                          "vnd.docker.reference.type": "attestation-manifest"}},
     ]}).encode()
+    bundle, bundle_data = _blob("sigstore bundle")
+    signature = json.dumps({"mediaType": MANIFEST, "config": {"digest": config},
+                            "layers": [{"digest": bundle}],
+                            "subject": {"digest": attest_digest}}).encode()
+    signature_digest = "sha256:" + hashlib.sha256(signature).hexdigest()
     reg = _Registry({"1": (INDEX, index), image_digest: (MANIFEST, image),
-                     attest_digest: (MANIFEST, attest)},
-                    {config: config_data, layer: layer_data})
+                     attest_digest: (MANIFEST, attest), signature_digest: (MANIFEST, signature)},
+                    {config: config_data, layer: layer_data, bundle: bundle_data})
+    # What Docker Hub's referrers API lists: the signature of the attestation.
+    reg.referrers = {attest_digest: [signature_digest]}
+    reg.signature = signature_digest
     yield reg
     reg.server.shutdown()
 
@@ -131,7 +141,8 @@ def _index_digest(registry) -> str:
 
 
 def test_walk_fetches_the_platform_image_and_its_attestation_only(registry) -> None:
-    assert ci.walk(registry.url, "x:1", fetch=True) == (_index_digest(registry), 2)
+    top, digests, blobs = ci.walk(registry.url, "x:1", fetch=True)
+    assert top == _index_digest(registry) and len(digests) == 3 and blobs == 2
     gets = [path for method, path in registry.seen if method == "GET"]
     assert len([p for p in gets if "/manifests/" in p]) == 3   # index, image, attestation
     assert len([p for p in gets if "/blobs/" in p]) == 2       # no arm64 blob
@@ -156,28 +167,44 @@ def test_a_digest_the_registry_does_not_serve_fails(registry) -> None:
 
 
 @pytest.fixture
-def one_image(monkeypatch):
+def one_image(monkeypatch, registry):
     monkeypatch.setattr(ci, "images", lambda: ["x:1"])
+    monkeypatch.setattr(ci, "_hub_token", lambda repo: "token")
+    monkeypatch.setattr(ci, "hub_referrers",
+                        lambda repo, digest, token: registry.referrers.get(digest, []))
 
 
-def test_populate_records_the_digest_verify_holds_it(registry, one_image, tmp_path) -> None:
+def test_populate_records_digests_and_referrers_verify_holds_them(registry, one_image,
+                                                                 tmp_path) -> None:
     record = tmp_path / "digests.json"
     assert ci._each(registry.url, record, fetch=True) == 0
-    assert json.loads(record.read_text()) == {"x:1": _index_digest(registry)}
+    assert json.loads(record.read_text()) == {
+        "images": {"x:1": _index_digest(registry)},
+        "referrers": {"library/x": [registry.signature]}}
+    assert ("GET", f"/v2/library/x/manifests/{registry.signature}") in registry.seen
     assert ci._each(registry.url, record, fetch=False) == 0
+
+
+def test_verify_fails_on_a_referrer_the_registry_lacks(registry, one_image, tmp_path,
+                                                       capsys) -> None:
+    record = tmp_path / "digests.json"
+    ci._each(registry.url, record, fetch=True)
+    del registry.manifests[registry.signature]
+    assert ci._each(registry.url, record, fetch=False) == 1
+    assert "CI image referrer library/x@" in capsys.readouterr().out
 
 
 def test_verify_fails_on_a_digest_other_than_recorded(registry, one_image, tmp_path,
                                                       capsys) -> None:
     record = tmp_path / "digests.json"
-    record.write_text(json.dumps({"x:1": "sha256:" + "0" * 64}))
+    record.write_text(json.dumps({"images": {"x:1": "sha256:" + "0" * 64}, "referrers": {}}))
     assert ci._each(registry.url, record, fetch=False) == 1
     assert "recorded as" in capsys.readouterr().out
 
 
 def test_verify_fails_on_a_record_of_another_list(registry, one_image, tmp_path) -> None:
     record = tmp_path / "digests.json"
-    record.write_text(json.dumps({"y:1": "sha256:" + "0" * 64}))
+    record.write_text(json.dumps({"images": {"y:1": "sha256:" + "0" * 64}, "referrers": {}}))
     assert ci._each(registry.url, record, fetch=False) == 1
 
 
@@ -207,6 +234,29 @@ def test_misses_count_any_error_answer(tmp_path: Path, capsys, status: int) -> N
     assert f"answered {status} for /v2/library/nginx/manifests/latest" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("request_line", [
+    'GET /v2/moby/buildkit/blobs/sha256:3c2a?ns=docker.io HTTP/1.1" 404 0',
+    'PUT /v2/library/x/manifests/1 HTTP/1.1" 405 0',          # any method
+    'GET /v2/_catalog HTTP/1.1" 500 0',                       # any /v2/ path
+])
+def test_misses_match_path_and_status_loosely(tmp_path: Path, request_line: str) -> None:
+    assert ci.misses(_log(tmp_path, SERVED, _line(request_line))) == 1
+
+
+def test_an_error_line_without_an_agent_still_fails(tmp_path: Path) -> None:
+    bare = '172.17.0.2 - - [x] "GET /v2/library/x/manifests/2 HTTP/1.1" 404 0\n'
+    assert ci.misses(_log(tmp_path, SERVED, bare)) == 1
+
+
+def test_a_referrers_listing_404_is_no_miss(tmp_path: Path, capsys) -> None:
+    """The registry has no referrers API: the daemon lists them on Docker Hub
+    (not a pull) and fetches what they name from the mirror."""
+    listing = _line('GET /v2/moby/buildkit/referrers/sha256:' + "8" * 64
+                    + '?ns=docker.io HTTP/1.1" 404 19')
+    assert ci.misses(_log(tmp_path, SERVED, listing)) == 0
+    assert "1 referrers listings went to Docker Hub" in capsys.readouterr().out
+
+
 def test_misses_fail_when_no_daemon_asked_the_mirror(tmp_path: Path) -> None:
     """verify's own requests vouch for nothing: a daemon that bypassed the
     mirror leaves only those."""
@@ -221,9 +271,18 @@ class _FakeDocker:
     """The canary's docker seam: a pull logs a mirror request unless bypass."""
 
     def __init__(self, log: Path, digest: str):
-        self.log, self.digest, self.bypass, self.removed = log, digest, False, []
+        self.log, self.digest, self.removed = log, digest, []
+        self.bypass = self.bypass_build = False
 
-    def __call__(self, *args: str) -> str:
+    def __call__(self, *args: str, stdin: str | None = None) -> str:
+        if args[:1] == ("build",):
+            assert args == ("build", "--pull", "-q", "-") and stdin is not None
+            assert stdin.startswith(f"FROM {ci.CANARIES[0]}\n")
+            if not self.bypass_build:
+                with self.log.open("a") as f:
+                    f.write(_line('HEAD /v2/library/busybox/manifests/sha256:73 HTTP/1.1" 200 0',
+                                  "buildkit/v0.25"))
+            return "sha256:2222"
         if args[:2] == ("pull", "-q"):
             if not self.bypass:
                 with self.log.open("a") as f:
@@ -241,7 +300,8 @@ class _FakeDocker:
 def fake_docker(tmp_path: Path, monkeypatch):
     digest = "sha256:" + "a" * 64
     record = tmp_path / "digests.json"
-    record.write_text(json.dumps(dict.fromkeys(ci.CANARIES, digest)))
+    record.write_text(json.dumps({"images": dict.fromkeys(ci.CANARIES, digest),
+                                  "referrers": {}}))
     docker = _FakeDocker(_log(tmp_path, OURS), digest)
     monkeypatch.setattr(ci, "_docker", docker)
     return docker, record
@@ -250,7 +310,7 @@ def fake_docker(tmp_path: Path, monkeypatch):
 def test_the_canary_passes_when_the_daemon_pulls_through_the_mirror(fake_docker) -> None:
     docker, record = fake_docker
     assert ci.canary(docker.log, record) == 0
-    assert docker.removed == ["-f", "sha256:1111"]  # the store is left as it was
+    assert docker.removed == ["-f", "sha256:1111", "sha256:2222"]  # store left as it was
 
 
 def test_the_canary_fails_when_the_daemon_bypasses_the_mirror(fake_docker, capsys) -> None:
@@ -265,3 +325,10 @@ def test_the_canary_fails_on_other_digests(fake_docker, capsys) -> None:
     docker.digest = "sha256:" + "b" * 64
     assert ci.canary(docker.log, record) == 1
     assert "lack the recorded" in capsys.readouterr().out
+
+
+def test_the_canary_fails_when_the_builder_bypasses_the_mirror(fake_docker, capsys) -> None:
+    docker, record = fake_docker
+    docker.bypass_build = True
+    assert ci.canary(docker.log, record) == 1
+    assert "the builder resolved it without asking the mirror" in capsys.readouterr().out

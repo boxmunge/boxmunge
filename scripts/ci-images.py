@@ -16,12 +16,15 @@ Subcommands:
                        ci-image-mirror.sh, and the ISO week (floating tags
                        are fetched afresh once a week)
   populate URL RECORD  fetch every image through the pull-through registry at
-                       URL; write each one's top-level digest to RECORD (JSON)
-  verify URL RECORD    fail unless the registry at URL serves every image
-                       whole, under the digest RECORD holds
-  canary LOG RECORD    pull two images through this host's daemon and fail
-                       unless the mirror served them (a daemon request in
-                       LOG) under RECORD's digests (RepoDigests); remove them
+                       URL, with the artifacts Docker Hub lists as referring
+                       to it (signatures: Docker 29 fetches them); write each
+                       image's top-level digest and the referrers to RECORD
+  verify URL RECORD    fail unless the registry at URL serves every image and
+                       referrer whole, under the digests RECORD holds
+  canary LOG RECORD    pull two images and build FROM one through this host's
+                       daemon; fail unless the mirror served each (a daemon
+                       request in LOG) and the pulls keep RECORD's digests
+                       (RepoDigests); remove what it made
   misses LOG           fail if the access log shows a request the mirror
                        answered with an error (the daemon then fell back to
                        Docker Hub, silently), or no daemon request at all
@@ -54,10 +57,15 @@ MANIFEST_TYPES = ("application/vnd.oci.image.index.v1+json",
                   "application/vnd.oci.image.manifest.v1+json",
                   "application/vnd.docker.distribution.manifest.v2+json")
 INDEXES = MANIFEST_TYPES[:2]
-# A Combined Log Format line of the registry: path, status, user agent.
-ACCESS = re.compile(r'"(?:GET|HEAD) (/v2/\S+/(?:manifests|blobs)/\S+) HTTP/[\d.]+" (\d{3}) '
-                    r'\S+ "[^"]*" "([^"]*)"')
+HUB = "https://registry-1.docker.io"
+# A Combined Log Format line of the registry: the request and status, and
+# (parsed on its own, so a change there cannot hide an error) the user agent.
+REQUEST = re.compile(r'"([A-Z]+) (/v2/\S*) HTTP/[\d.]+" (\d{3})\b')
+AGENT = re.compile(r'"([^"]*)"\s*$')
 OURS = "Python-urllib/"  # populate and verify; every other agent is a daemon's
+# The registry has no referrers API: a daemon's listing falls through to
+# Docker Hub's (a listing, not a pull). What it lists is in the mirror.
+REFERRERS = re.compile(r"^/v2/\S+/referrers/sha256:[0-9a-f]{64}(\?\S*)?$")
 # A digest-pinned and a tag image, both small, both in the list.
 CANARIES = ("busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
             "busybox:1.36")
@@ -158,94 +166,184 @@ def _blob(base: str, repo: str, digest: str, fetch: bool) -> None:
         raise RuntimeError(f"{repo} blob {digest}: the content does not match its digest")
 
 
-def walk(base: str, ref: str, fetch: bool) -> tuple[str, int]:
-    """Request ref's manifests and blobs from base (blobs in full when fetch,
-    else HEAD); returns its top-level digest and the number of blobs."""
-    repo, reference = split(ref)
-    media, doc, top = _manifest(base, repo, reference)
-    manifests = [doc]
-    if media in INDEXES:
-        manifests = [_manifest(base, repo, d)[1] for d in _children(doc)]
+def _blobs(base: str, repo: str, manifests: list[dict], fetch: bool) -> int:
     blobs = {m["config"]["digest"] for m in manifests}
     blobs |= {layer["digest"] for m in manifests for layer in m.get("layers", [])}
     for digest in sorted(blobs):
         _blob(base, repo, digest, fetch)
-    return top, len(blobs)
+    return len(blobs)
 
 
-def _each(base: str, record: Path, fetch: bool) -> int:
-    """populate (fetch, then write record) or verify (against record)."""
+def walk(base: str, ref: str, fetch: bool) -> tuple[str, list[str], int]:
+    """Request ref's manifests and blobs from base (blobs in full when fetch,
+    else HEAD); returns its top-level digest, every manifest digest walked,
+    and the number of blobs."""
+    repo, reference = split(ref)
+    media, doc, top = _manifest(base, repo, reference)
+    digests, manifests = [top], [doc]
+    if media in INDEXES:
+        digests += _children(doc)
+        manifests = [_manifest(base, repo, d)[1] for d in digests[1:]]
+    return top, digests, _blobs(base, repo, manifests, fetch)
+
+
+def walk_artifact(base: str, repo: str, digest: str, fetch: bool) -> int:
+    """A referrer (a signature, say): one manifest and its blobs."""
+    media, doc, _ = _manifest(base, repo, digest)
+    if media in INDEXES:
+        raise RuntimeError(f"{repo}@{digest}: a referrer that is an index is not supported")
+    return _blobs(base, repo, [doc], fetch)
+
+
+def _hub_token(repo: str) -> str:
+    """Anonymous: Docker Hub's referrers listing is not a pull."""
+    url = ("https://auth.docker.io/token?service=registry.docker.io"
+           f"&scope=repository:{repo}:pull")
+    with urllib.request.urlopen(url, timeout=60) as resp:
+        return json.load(resp)["token"]
+
+
+def hub_referrers(repo: str, digest: str, token: str) -> list[str]:
+    """The manifests Docker Hub lists as referring to repo@digest."""
+    req = urllib.request.Request(f"{HUB}/v2/{repo}/referrers/{digest}", headers={
+        "Authorization": f"Bearer {token}", "Accept": MANIFEST_TYPES[0]})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        if resp.headers.get("Link"):
+            raise RuntimeError(f"{repo}@{digest}: Docker Hub pages its referrers list")
+        return [m["digest"] for m in json.load(resp).get("manifests", [])]
+
+
+def referrers(repo: str, digests: list[str]) -> list[str]:
+    """Every manifest referring to one of digests, or to such a referrer."""
+    token, found, todo = _hub_token(repo), [], list(digests)
+    while todo:
+        for d in hub_referrers(repo, todo.pop(), token):
+            if d not in found and d not in digests:
+                found.append(d)
+                todo.append(d)
+    return sorted(found)
+
+
+def _populate(base: str, ref: str, record: dict) -> str:
+    top, digests, blobs = walk(base, ref, fetch=True)
+    repo = split(ref)[0]
+    extra = [d for d in referrers(repo, digests) if d not in record["referrers"].get(repo, [])]
+    blobs += sum(walk_artifact(base, repo, d, fetch=True) for d in extra)
+    if extra:
+        record["referrers"][repo] = sorted({*record["referrers"].get(repo, []), *extra})
+    record["images"][ref] = top
+    return f"{top}, {blobs} blobs, {len(extra)} referrers"
+
+
+def _verify(base: str, ref: str, record: dict) -> str:
+    top, _, blobs = walk(base, ref, fetch=False)
+    if top != record["images"][ref]:
+        raise RuntimeError(f"served as {top}, recorded as {record['images'][ref]}")
+    return f"{top}, {blobs} blobs"
+
+
+def _each(base: str, path: Path, fetch: bool) -> int:
+    """populate (fetch, then write the record) or verify (against it)."""
     refs = images()
-    recorded = {} if fetch else json.loads(record.read_text())
-    if not fetch and sorted(recorded) != refs:
-        print(f"::error::{record} records {sorted(recorded)}, not the image list {refs}")
+    record = ({"images": {}, "referrers": {}} if fetch else json.loads(path.read_text()))
+    if not fetch and sorted(record["images"]) != refs:
+        print(f"::error::{path} records {sorted(record['images'])}, not the image list {refs}")
         return 1
-    seen, bad = {}, []
+    bad = []
     for ref in refs:
         try:
-            seen[ref], blobs = walk(base, ref, fetch)
-            if not fetch and seen[ref] != recorded[ref]:
-                raise RuntimeError(f"served as {seen[ref]}, recorded as {recorded[ref]}")
-            print(f"{ref}: {seen[ref]}, {blobs} blobs", flush=True)
+            print(f"{ref}: {(_populate if fetch else _verify)(base, ref, record)}", flush=True)
         except (urllib.error.URLError, RuntimeError, KeyError, ValueError) as e:
             bad.append(ref)
             print(f"::error::CI image {ref}: {e}", flush=True)
+    if not fetch:
+        for repo, digests in sorted(record["referrers"].items()):
+            for d in digests:
+                try:
+                    walk_artifact(base, repo, d, fetch=False)
+                except (urllib.error.URLError, RuntimeError, KeyError, ValueError) as e:
+                    bad.append(f"{repo}@{d}")
+                    print(f"::error::CI image referrer {repo}@{d}: {e}", flush=True)
     if bad:
         print(f"{len(bad)} image(s) not served whole by {base}: {', '.join(bad)}",
               file=sys.stderr)
         return 1
     if fetch:
-        record.write_text(json.dumps(seen, indent=1, sort_keys=True) + "\n")
+        path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
     return 0
 
 
 def _requests(text: str) -> list[tuple[str, int, str]]:
-    """(path, status, user agent) of each manifest or blob request logged."""
-    return [(path, int(status), agent) for path, status, agent in ACCESS.findall(text)]
+    """(path, status, user agent or "") of each /v2/ request logged."""
+    found = []
+    for line in text.splitlines():
+        if request := REQUEST.search(line):
+            agent = AGENT.search(line)
+            found.append((request[2], int(request[3]), agent[1] if agent else ""))
+    return found
+
+
+def _daemon(agent: str) -> bool:
+    return bool(agent) and not agent.startswith(OURS)
 
 
 def misses(log: Path) -> int:
     requests = _requests(log.read_text(errors="replace"))
-    daemon = [r for r in requests if not r[2].startswith(OURS)]
+    daemon = [r for r in requests if _daemon(r[2])]
     if not daemon:
         print(f"{log} records no request from a daemon (in the expected format): no pull "
               "reached the mirror, so the miss check cannot vouch for any", file=sys.stderr)
         return 1
+    listings = [r for r in requests if r[1] == 404 and REFERRERS.match(r[0])]
     # Any error answer, not only 404: moby and containerd then try the next
     # endpoint, Docker Hub, and say nothing.
-    missed = sorted({(path, status) for path, status, _ in requests if status >= 400})
+    missed = sorted({(path, status) for path, status, _ in requests
+                     if status >= 400 and not (status == 404 and REFERRERS.match(path))})
     for path, status in missed:
         print(f"::error::The CI image mirror answered {status} for {path}, so the daemon "
               "pulled it from Docker Hub. Name the image in tests/integration/images.py "
               "(or a file scripts/ci-images.py scans).")
-    print(f"{len(requests)} mirror requests ({len(daemon)} from daemons), {len(missed)} failed")
+    print(f"{len(requests)} mirror requests ({len(daemon)} from daemons), {len(missed)} failed; "
+          f"{len(listings)} referrers listings went to Docker Hub (no pulls)")
     return 1 if missed else 0
 
 
-def _docker(*args: str) -> str:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=True,
-                          timeout=600).stdout.strip()
+def _docker(*args: str, stdin: str | None = None) -> str:
+    return subprocess.run(["docker", *args], input=stdin, capture_output=True, text=True,
+                          check=True, timeout=600).stdout.strip()
+
+
+def _served(log: Path, start: int, repo: str) -> bool:
+    """Whether a daemon fetched one of repo's manifests from the mirror since start."""
+    with log.open(errors="replace") as f:
+        f.seek(start)
+        return any(_daemon(agent) and path.startswith(f"/v2/{repo}/manifests/") and status < 300
+                   for path, status, agent in _requests(f.read()))
 
 
 def canary(log: Path, record: Path) -> int:
-    """The daemon pulls through the mirror, and keeps Docker Hub's digests."""
-    recorded = json.loads(record.read_text())
+    """The daemon pulls, and its builder resolves FROM, through the mirror;
+    pulls keep Docker Hub's digests."""
+    recorded = json.loads(record.read_text())["images"]
     bad, ids = [], set()
     for ref in CANARIES:
         start = log.stat().st_size
         _docker("pull", "-q", ref)
-        with log.open(errors="replace") as f:
-            f.seek(start)
-            served = [r for r in _requests(f.read()) if not r[2].startswith(OURS)
-                      and r[0].startswith(f"/v2/{split(ref)[0]}/manifests/") and r[1] < 300]
         image_id, listed = _docker("image", "inspect", "--format",
                                    "{{.Id}} {{json .RepoDigests}}", ref).split(" ", 1)
         ids.add(image_id)
         digests = json.loads(listed) or []
-        if not served:
+        if not _served(log, start, split(ref)[0]):
             bad.append(f"{ref}: the daemon pulled it without asking the mirror")
         if recorded[ref] not in {d.rpartition("@")[2] for d in digests}:
             bad.append(f"{ref}: RepoDigests {digests} lack the recorded {recorded[ref]}")
+    start = log.stat().st_size
+    built = _docker("build", "--pull", "-q", "-",
+                    stdin=f"FROM {CANARIES[0]}\nLABEL ci-image-mirror=canary\n")
+    ids.add(built.splitlines()[-1])
+    if not _served(log, start, split(CANARIES[0])[0]):
+        bad.append(f"docker build --pull FROM {CANARIES[0]}: the builder resolved it "
+                   "without asking the mirror")
     _docker("image", "rm", "-f", *sorted(ids))  # leave the store as the tests expect it
     for line in bad:
         print(f"::error::CI image mirror canary: {line}")

@@ -89,3 +89,15 @@ def write_daemon_json(doc: dict) -> None:
 
 def prior_daemon_json() -> dict:
     return json.loads(PRIOR.read_text())
+
+
+def reapply_ci_mirror() -> None:
+    """CI only: put the mirror keys back into a daemon.json that a product
+    step wrote whole (init-host's fresh-install text), before the daemon
+    restarts on it. A no-op outside CI's mirror. ProcessDaemon.start() keeps
+    failing any other restart that lost them."""
+    if not MIRROR:
+        return
+    prior = prior_daemon_json()
+    keys = {k: prior[k] for k in ("registry-mirrors", "insecure-registries")}
+    write_daemon_json({**json.loads(DAEMON_JSON.read_text()), **keys})
