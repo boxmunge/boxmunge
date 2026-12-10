@@ -233,6 +233,31 @@ for code in 1 2; do
     drop_root
 done
 
+# Probation and an interrupted upgrade refuse before the off-site prompt, so
+# nobody types YES only to be refused.
+for case in probation interrupted force-probation; do
+    new_root a
+    mock_server a 'case "$*" in
+        "userns offsite-needed") echo probed >> "$BOXMUNGE_ROOT/acks"; exit 0 ;;
+    esac'
+    case "$case" in
+        interrupted) echo 0.13.0 > "$BOXMUNGE_ROOT/env-a/upgrade-inflight" ;;
+        *) write_probation 0.12.8 b "$SOON" ;;
+    esac
+    if [[ "$case" == force-probation ]]; then
+        run_shim force-target 0.13.0
+    else
+        run_shim target 0.13.0
+    fi
+    case "$case" in
+        interrupted) expect 1 "was interrupted" "an interrupted upgrade refuses target before the prompt" ;;
+        *) expect 1 "0.12.8 is on probation" "$case refuses before the prompt" ;;
+    esac
+    [[ ! -e "$BOXMUNGE_ROOT/acks" && "$OUT" != *"no terminal for YES"* ]] \
+        && pass "$case never asks for the acknowledgement" || fail "$case asked: $OUT"
+    drop_root
+done
+
 # Supply the terminal reader's one answer; actual /dev/tty IO is isolated
 # because managed sandboxes can deny opening even a controlling PTY.
 ack_answer() {

@@ -14,10 +14,36 @@ userns_ack_refused() {
     die "$1"
 }
 
-# Before detach_from_caller: the caller still has its controlling terminal.
+# userns_prepare_upgrade_ack <target|force> <version> [<flag>]: before
+# detach_from_caller, while the caller still has its controlling terminal.
 userns_prepare_upgrade_ack() {
+    local mode="$1"
+    shift
     ! semver_lt "$1" "$FIRST_REMAP_REQUIRED" || return 0
+    userns_refuse_before_prompt "$1" "$mode"
     userns_prepare_ack "$@"
+}
+
+# userns_refuse_before_prompt <version> <target|force>: what upgrade_to
+# refuses anyway (an interrupted upgrade, a probation), refused before anyone
+# types YES. force-target holds the lock, so it runs the full check. target has
+# not detached and holds no lock: it only reads, and leaves a stale or planted
+# probation to the detached run, which checks again under the lock.
+userns_refuse_before_prompt() {
+    local version="$1" why
+    if [[ "$2" == force ]]; then
+        refuse_during_probation "$version" force
+        return 0
+    fi
+    ! check_interrupted \
+        || die "Not upgrading to $version: an earlier upgrade or rollback was interrupted, and the health timer's check-probation finishes it within minutes. Retry after that."
+    load_active_slot
+    [[ -e "$PROBATION_FILE" || -L "$PROBATION_FILE" ]] || return 0
+    read_probation
+    [[ "$PROB_STATUS" == recorded && "$PROB_PREV_SLOT" != "$ACTIVE_SLOT" ]] || return 0
+    why="it ends $PROB_EXPIRES_AT"
+    [[ "$PROB_EXPIRED" == no ]] || why="it has expired and the health timer promotes it within minutes"
+    die "Not upgrading to $version: $PROB_VERSION is on probation ($why). Retry after the probation ends."
 }
 
 userns_prepare_ack() {
