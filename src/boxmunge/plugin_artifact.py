@@ -12,7 +12,7 @@ import uuid
 import yaml
 
 from boxmunge.bounded_run import run_bounded
-from boxmunge.supply_chain.registry_probe import probe_digest
+from boxmunge.supply_chain.registry_probe import ProbeError, probe_digest
 from boxmunge.supply_chain.refs import parse_image_ref
 from boxmunge.supply_chain.signatures import verify_identity
 
@@ -31,7 +31,15 @@ def inspect(source, version, publisher):
         raise ValueError("Plugin source must be a canonical image repository without a tag. Supply its release with --version.")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
         raise ValueError("Plugin version must name a release, such as 1.2.3. Floating tags are refused.")
-    digest = probe_digest(source + ":" + version)
+    reference = source + ":" + version
+    try:
+        digest = probe_digest(reference)
+    except ProbeError as exc:
+        raise ValueError(
+            f"The registry did not resolve {reference}: {str(exc).rstrip('.')}. Nothing was installed. "
+            f"Check that release {version} of {source} is published under the tag {version}, and that "
+            f"this box can reach that registry (docker buildx imagetools inspect {reference} over SSH), "
+            f"then retry.") from exc
     verify_identity(publisher, parsed.repository, digest)
     image = parsed.by_digest(digest)
     docker("pull", "--quiet", image)
