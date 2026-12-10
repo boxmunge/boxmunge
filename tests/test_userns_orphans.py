@@ -271,3 +271,17 @@ def test_operations_restore_recipe_matches_how_the_archive_is_written(paths, orp
     assert "--file - --directory /data" in remapped
     assert "< /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar" in remapped
     assert "docker run" not in unremapped and "volume inspect" in unremapped
+
+
+def test_orphan_archive_size_counts_toward_the_disk_need(tmp_path, monkeypatch) -> None:
+    from boxmunge.userns import preflight_checks as checks
+    inv = Inventory("overlay2", "", str(tmp_path), "29.0")  # no images to carry
+    monkeypatch.setattr(ar, "archive_bytes", lambda i: 10**9)
+    for free, refused in ((int(1.1 * 10**9) - 1, True), (int(1.1 * 10**9), False)):
+        monkeypatch.setattr(checks.shutil, "disk_usage",
+                            lambda p, free=free: SimpleNamespace(free=free))
+        r = checks.Report()
+        checks.disk(inv, r, tmp_path / "img", archive_dir=tmp_path / "orphans")
+        assert bool(r.refusals) is refused, (free, r.refusals)
+        if refused:
+            assert "1.100 GB needed" in r.refusals[0] and "orphan archives" in r.refusals[0]
