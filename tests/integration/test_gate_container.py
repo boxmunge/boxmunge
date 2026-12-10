@@ -167,3 +167,52 @@ def test_a_project_wildcard_cannot_serve_a_failed_or_removing_plugin_host():
         assert exact and exact[0][0] < wildcard[0][0]
         body = json.dumps(exact[0][1])
         assert '"status_code": 503' in body and "reverse_proxy" not in body
+
+
+CADDYFILE = ("{\n    local_certs\n}\n\n"
+             "import /etc/caddy/ui-sites/*.conf\nimport /etc/caddy/sites/*.conf\n")
+
+
+def _adapt_as_other_user(ui_files, project_files):
+    """`caddy adapt --validate` of the box's Caddyfile shape, run as a user
+    that is neither the files' owner nor in their group (as remapped Caddy
+    reads them): the UI's sites root:root 0755/0644, the project sites
+    beside them. (exit code, the adapted JSON, Caddy's log)."""
+    lines = ["set -e", "mkdir -p /etc/caddy/ui-sites /etc/caddy/sites"]
+    files = {"/etc/caddy/Caddyfile": CADDYFILE,
+             **{f"/etc/caddy/ui-sites/{n}": t for n, t in ui_files.items()},
+             **{f"/etc/caddy/sites/{n}": t for n, t in project_files.items()}}
+    for i, (path, text) in enumerate(files.items()):
+        lines += [f"cat > {path} <<'BOXMUNGE_EOF_{i}'", text.rstrip("\n"), f"BOXMUNGE_EOF_{i}"]
+    lines += ["chown -R root:root /etc/caddy", "chmod 755 /etc/caddy/ui-sites /etc/caddy/sites",
+              "chmod 644 /etc/caddy/Caddyfile", "find /etc/caddy -name '*.conf' -exec chmod 644 {} +",
+              "exec su -s /bin/sh nobody -c 'HOME=/tmp XDG_DATA_HOME=/tmp/data XDG_CONFIG_HOME=/tmp/config "
+              "caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --validate'"]
+    result = subprocess.run(["docker", "run", "--rm", "-i", "--label", "boxmunge-test=ui-sites",
+                             "--network", "none", CADDY, "sh"], input="\n".join(lines) + "\n",
+                            text=True, capture_output=True, timeout=90)
+    return result.returncode, result.stdout, result.stderr
+
+
+def test_the_ui_sites_import_keeps_their_exact_hosts_ahead_of_a_project_wildcard():
+    ui = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64,
+                  {"dash.example.com": "old"})
+    project = {"shop.conf": '*.example.com {\n    respond "project app" 200\n}\n'}
+    code, adapted, log = _adapt_as_other_user({"boxmunge-ui.conf": ui}, project)
+    assert code == 0, log
+    wildcard = _routes_for(adapted, "*.example.com")
+    assert wildcard
+    for host in ("auth.example.com", "ui.example.com", "dash.example.com"):
+        exact = _routes_for(adapted, host)
+        assert exact and exact[0][0] < wildcard[0][0], host
+
+
+def test_an_empty_ui_sites_directory_is_valid_and_a_duplicate_ui_file_is_not():
+    project = {"shop.conf": 'shop.example.com {\n    respond "project app" 200\n}\n'}
+    code, adapted, log = _adapt_as_other_user({}, project)
+    assert code == 0, log
+    assert _routes_for(adapted, "shop.example.com")
+    # Why the move from caddy/sites never leaves both files on disk.
+    ui = generate("auth.example.com", {}, "a" * 64, {})
+    code, _, log = _adapt_as_other_user({"boxmunge-ui.conf": ui}, {"boxmunge-ui.conf": ui})
+    assert code != 0 and "auth.example.com" in log, log

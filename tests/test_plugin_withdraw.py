@@ -6,7 +6,7 @@ from boxmunge import plugin_backend
 from tests.test_plugin_retry_preflight import ENTRY
 
 
-@pytest.mark.parametrize("routed", [True, False])
+@pytest.mark.parametrize("routed", ["ui-sites", "sites", None])
 def test_withdraw_stops_and_unroutes_a_failed_plugin(paths, monkeypatch, routed):
     calls = []
     monkeypatch.setattr(plugin_backend, "docker", lambda *a: calls.append(("docker", *a[:2])))
@@ -18,9 +18,9 @@ def test_withdraw_stops_and_unroutes_a_failed_plugin(paths, monkeypatch, routed)
     runtime = paths.config / "plugin-runtime" / "dashboard"
     runtime.mkdir(parents=True)
     (runtime / "compose.yml").write_text("services: {}\n")
-    if routed:
-        paths.caddy_sites.mkdir(parents=True, exist_ok=True)
-        (paths.caddy_sites / "boxmunge-ui.conf").write_text("# routes\n")
+    if routed:  # root's directory, or deploy's, where an earlier 0.13 build wrote it
+        (paths.caddy / routed).mkdir(parents=True, exist_ok=True)
+        (paths.caddy / routed / "boxmunge-ui.conf").write_text("# routes\n")
     backend = plugin_backend.DockerPluginBackend.__new__(plugin_backend.DockerPluginBackend)
     backend.paths, backend.auth_host, backend.offset = paths, "auth.example.com", 1048576
     entries = {"dashboard": ENTRY, "other": {**ENTRY, "phase": "active", "uid": 62001, "host": "o.example.com"}}

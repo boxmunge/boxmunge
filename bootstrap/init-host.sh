@@ -326,6 +326,11 @@ install -d -m 750 -o root -g "${DEPLOY_USER}" \
 install -d -m 775 -o root -g "${DEPLOY_USER}" \
     "${BOXMUNGE_ROOT}/caddy/sites"
 
+# The UI's sites (the sign-in and plugin dashboard hosts) are root's alone:
+# deploy can neither change nor remove them (boxmunge.ui_sites). Caddy, remapped,
+# reads them as an "other" user through its own read-only bind mount.
+install -d -m 755 -o root -g root "${BOXMUNGE_ROOT}/caddy/ui-sites"
+
 # The Caddy site journal (boxmunge.caddy_journal) is written by deploy-run
 # deploys, which cannot create it inside the root-owned caddy/.
 install -d -m 700 -o "${DEPLOY_USER}" -g "${DEPLOY_USER}" \
@@ -489,6 +494,7 @@ cat > "${BOXMUNGE_ROOT}/caddy/Caddyfile" <<EOF
     local_certs
 }
 
+import /etc/caddy/ui-sites/*.conf
 import /etc/caddy/sites/*.conf
 EOF
 else
@@ -497,6 +503,7 @@ cat > "${BOXMUNGE_ROOT}/caddy/Caddyfile" <<EOF
     cert_issuer acme
 }
 
+import /etc/caddy/ui-sites/*.conf
 import /etc/caddy/sites/*.conf
 EOF
 fi

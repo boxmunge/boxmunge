@@ -19,9 +19,8 @@ def test_caddy_attachments_preserve_original_secrets_and_permissions(paths, monk
     before = path.stat()
     reader = plugin_host._read_caddy
     monkeypatch.setattr(plugin_host, "_read_caddy", lambda p: reader(p, owner=os.getuid()))
-    monkeypatch.setattr(plugin_host, "write", lambda *a, **k: None)
+    monkeypatch.setattr(plugin_host.ui_sites, "publish", lambda *a: None)
     monkeypatch.setattr(plugin_host, "docker", lambda *args: b"{}")
-    monkeypatch.setattr("boxmunge.docker.caddy_reload_locked", lambda *a, **kw: None)
     plugin_host.ingress(paths, "auth.example.com", {"dashboard": {"phase": "active", "host": "ui.example.com"}}, "a" * 64)
     after = path.stat()
     assert stat.S_IMODE(after.st_mode) == 0o640 and after.st_uid == before.st_uid and after.st_gid == before.st_gid

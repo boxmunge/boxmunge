@@ -206,6 +206,13 @@ fi
 # but caddy/ is root:deploy 750, so deploy cannot create it. Idempotent.
 install -d -m 700 -o deploy -g deploy "${BOXMUNGE_ROOT}/caddy/.site-journal"
 
+# The UI's Caddy sites (the sign-in and plugin dashboard hosts) are root's
+# alone, unlike caddy/sites: deploy can neither change nor remove them
+# (boxmunge.ui_sites). Made before refresh_caddy recreates Caddy with its bind
+# mount: dockerd would make a missing source owned by the remapped root.
+# install -d also puts back an existing one's owner and mode. Idempotent.
+install -d -m 755 -o root -g root "${BOXMUNGE_ROOT}/caddy/ui-sites"
+
 # The maintenance dir pause/resume's static 503 page is served from (mounted into Caddy). Idempotent.
 mkdir -p "${BOXMUNGE_ROOT}/caddy/maintenance"
 chown root:deploy "${BOXMUNGE_ROOT}/caddy/maintenance"
