@@ -56,14 +56,14 @@ class DockerPluginBackend:
                                  keep=4096, budget=4096, capture_output=True, text=True,
                                  env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
         except subprocess.TimeoutExpired:
-            raise ImageCheckError(f"Docker daemon not reachable or timed out: docker image inspect {image} "
+            raise ImageCheckError(f"Docker timed out checking the image: docker image inspect {image} "
                                   "took over 60s") from None
         if result.returncode == 0:
             return True
         stderr = (result.stderr or "").strip()
         if "no such image" in stderr.lower():
             return False
-        raise ImageCheckError(f"Docker daemon not reachable or timed out: docker image inspect {image} "
+        raise ImageCheckError(f"Docker could not check the image: docker image inspect {image} "
                               f"exited {result.returncode}: {stderr or '(no stderr)'}")
 
     def default_host(self, block):

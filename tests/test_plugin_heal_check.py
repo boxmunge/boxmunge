@@ -73,7 +73,7 @@ def test_only_a_definite_not_found_means_the_image_is_missing(monkeypatch):
     ({"returncode": 125, "stderr": ""}, "exited 125: (no stderr)"),
 ])
 def test_a_docker_that_cannot_answer_is_not_reported_as_a_missing_image(monkeypatch, kwargs, detail):
-    with pytest.raises(ImageCheckError, match="Docker daemon not reachable or timed out") as raised:
+    with pytest.raises(ImageCheckError, match="Docker (could not check|timed out checking) the image") as raised:
         _inspect(monkeypatch, **kwargs)()
     assert detail in str(raised.value)
 
@@ -88,13 +88,13 @@ def test_a_failed_image_check_skips_that_plugin_and_heals_the_next(manager, monk
     manager.store.write(entries)
     def image_present(image):
         if image.endswith("a" * 64):
-            raise ImageCheckError("Docker daemon not reachable or timed out: Cannot connect")
+            raise ImageCheckError("Docker could not check the image: Cannot connect")
         return True
     monkeypatch.setattr(manager.backend, "image_present", image_present)
     provisioned = []
     monkeypatch.setattr(manager.backend, "provision", lambda name, *args: provisioned.append(name))
     (problem,) = manager.heal()
-    assert problem.startswith("Plugin dashboard was skipped")
-    assert "Docker daemon not reachable or timed out: Cannot connect" in problem
+    assert problem.startswith("Plugin dashboard was skipped: its record or image could not be checked")
+    assert "Docker could not check the image: Cannot connect" in problem
     assert "not on this box" not in problem
     assert provisioned == ["other"]

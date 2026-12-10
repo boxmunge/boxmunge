@@ -155,7 +155,7 @@ class PluginManager:
                 try:
                     problem = record_problem(name, entry, self.backend.image_present)
                 except Exception as exc:  # one plugin's failed check never stops heal for the others
-                    problems.append(f"Plugin {name} was skipped: its image could not be checked "
+                    problems.append(f"Plugin {name} was skipped: its record or image could not be checked "
                                     f"({type(exc).__name__}: {exc}). Retry plugin heal over SSH once Docker answers.")
                     continue
                 if problem:
