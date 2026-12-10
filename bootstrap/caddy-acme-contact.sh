@@ -21,7 +21,8 @@
 #      runs (a reload would keep the remembered email). caddy/.contact-restart-
 #      pending is made before either change and removed once Caddy restarted,
 #      so a restart that failed is tried again, loudly, by every later run.
-# While the Caddyfile or a caddy/sites/*.conf still sets an ACME email
+# While the Caddyfile or a site file (caddy/sites/*.conf, caddy/ui-sites/*.conf)
+# still sets an ACME email
 # (`email`, `tls <address>`), Caddy would register that account again after
 # every removal: the accounts are left, Caddy is not restarted, and a warning
 # names the file. While Caddy holds a ZeroSSL certificate, the email line may
@@ -130,13 +131,14 @@ without_global_email() {
     ' "$1"
 }
 
-# email_set_elsewhere: print the first of the Caddyfile and caddy/sites/*.conf
+# email_set_elsewhere: print the first of the Caddyfile, caddy/ui-sites/*.conf
+# (the UI's, boxmunge.ui_sites) and caddy/sites/*.conf
 # that still sets an ACME email address (an `email` directive, `tls <address>`,
 # a one-line block among them) once the global line is gone; fail if none does.
 # Caddy would register an account for that address again after every removal.
 email_set_elsewhere() {
     local file
-    for file in "${CADDYFILE}" "${ROOT}"/caddy/sites/*.conf; do
+    for file in "${CADDYFILE}" "${ROOT}"/caddy/ui-sites/*.conf "${ROOT}"/caddy/sites/*.conf; do
         [[ -f "${file}" && ! -L "${file}" ]] || continue
         if sed -e 's/^#.*$//' -e 's/[[:space:]]#.*$//' "${file}" | grep -Eq \
                 '(^|[{])[[:space:]]*(email[[:space:]]+[^[:space:]}]|tls[[:space:]]+[^[:space:]}]*@)'; then
@@ -268,7 +270,7 @@ if [[ "${changed}" == true ]]; then
         [[ "${pending}" == true ]] || rm -f "${PENDING}"
         [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" caddy validate
         echo "ERROR: Caddy refused the configuration (see above: the cause may be a site file" \
-             "in caddy/sites/); the previous Caddyfile was put back." \
+             "in caddy/sites/ or caddy/ui-sites/); the previous Caddyfile was put back." \
              "Fix what Caddy names and run install.sh again" >&2
         exit 1
     fi

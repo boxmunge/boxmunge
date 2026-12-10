@@ -176,6 +176,19 @@ def test_an_email_set_elsewhere_leaves_the_accounts_and_never_restarts(tmp_path,
     assert not any(c.startswith("exec boxmunge-caddy rm") for c in box.calls())
 
 
+@pytest.mark.parametrize("tail", [TAIL, "\nimport /etc/caddy/ui-sites/*.conf" + TAIL],
+                         ids=["sites", "with-ui-import"])
+def test_an_email_in_the_ui_sites_also_holds_the_accounts(tmp_path, tail):
+    box = Box(tmp_path, "{\n    cert_issuer acme\n}\n" + tail, OLD_ACCOUNTS, running=True)
+    (tmp_path / "caddy" / "ui-sites").mkdir()
+    named = tmp_path / "caddy" / "ui-sites" / "boxmunge-ui.conf"
+    named.write_text("auth.example.com {\n    tls ops@example.com\n}\n")
+    result = box.run()
+    assert result.returncode == 0, result.stderr
+    assert f"{named} still sets" in result.stderr
+    assert box.accounts() == OLD_ACCOUNTS and _restarts(box) == 0
+
+
 def test_site_text_that_only_mentions_email_does_not_count(tmp_path):
     box = Box(tmp_path, FRESH, OLD_ACCOUNTS, running=True)
     (tmp_path / "caddy" / "sites").mkdir()

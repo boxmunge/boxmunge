@@ -137,7 +137,9 @@ if grep -Eq '^[[:space:]]*(cert_issuer|acme_ca|local_certs)([[:space:]]|$)' "${C
     exit 0
 fi
 current="$(cat "${CADDYFILE}")"
-shape=$'^\\{\n[[:space:]]+email[[:space:]]+[^[:space:]]+\n\\}\n\nimport /etc/caddy/sites/\\*\\.conf$'
+# The UI's import (boxmunge.ui_sites) may come first: a 0.13 box gains it
+# when the UI's sites are first written, whichever of the two ran first.
+shape=$'^\\{\n[[:space:]]+email[[:space:]]+[^[:space:]]+\n\\}\n\n(import /etc/caddy/ui-sites/\\*\\.conf\n)?import /etc/caddy/sites/\\*\\.conf$'
 if ! [[ "${current}" =~ ${shape} ]]; then
     echo "ERROR: ${CADDYFILE} is not the shape install writes, so it was left as it is." \
          "Add '${DIRECTIVE}' to its global options block (the first { ... }), then" \
@@ -166,7 +168,7 @@ if [[ "${rc}" -ne 0 ]]; then
     printf '%s\n' "${current}" > "${CADDYFILE}"
     [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" caddy validate
     echo "ERROR: Caddy refused the configuration (see above: the cause may be a site file" \
-         "in caddy/sites/ rather than cert_issuer); the previous Caddyfile was put back." \
+         "in caddy/sites/ or caddy/ui-sites/ rather than cert_issuer); the previous Caddyfile was put back." \
          "Fix what Caddy names and run install.sh again" >&2
     exit 1
 fi

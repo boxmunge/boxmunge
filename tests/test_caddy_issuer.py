@@ -51,6 +51,25 @@ def test_the_install_caddyfile_gets_the_issuer_in_place_and_caddy_reloads(tmp_pa
     assert _run(env).returncode == 0 and caddyfile.read_text() == WITH_ISSUER
 
 
+def test_the_install_caddyfile_with_the_ui_import_gets_the_issuer(tmp_path) -> None:
+    ui = "import /etc/caddy/ui-sites/*.conf\n"
+    at = INSTALLED.index("import /etc/caddy/sites")
+    caddyfile, env = _box(tmp_path, INSTALLED[:at] + ui + INSTALLED[at:], RUNNING)
+    result = _run(env)
+    assert result.returncode == 0, result.stderr
+    at = WITH_ISSUER.index("import /etc/caddy/sites")
+    assert caddyfile.read_text() == WITH_ISSUER[:at] + ui + WITH_ISSUER[at:]
+
+
+@pytest.mark.parametrize("text", [
+    "{\n    email a@example.com\n}\n\nimport /etc/caddy/sites/*.conf\nimport /etc/caddy/ui-sites/*.conf\n",
+    "{\n    email a@example.com\n}\n\nimport /etc/caddy/ui-sites/*.conf\n",
+], ids=["ui-import-last", "no-project-import"])
+def test_other_import_shapes_are_left_alone_and_reported(tmp_path, text) -> None:
+    caddyfile, env = _box(tmp_path, text, "exit 1\n")
+    assert _run(env).returncode == 3 and caddyfile.read_text() == text
+
+
 @pytest.mark.parametrize("text", [
     WITH_ISSUER,
     "{\n    email a@example.com\n    local_certs\n}\n\nimport /etc/caddy/sites/*.conf\n",
@@ -94,6 +113,9 @@ def test_install_and_bootstrap_write_the_issuer() -> None:
     assert "\n{\n    local_certs\n}\n" in init_host
     assert (REPO / "caddy" / "Caddyfile.template").read_text().startswith(
         "{\n    cert_issuer acme\n}\n")
+    imports = "\nimport /etc/caddy/ui-sites/*.conf\nimport /etc/caddy/sites/*.conf\n"
+    assert init_host.count(imports) == 2
+    assert (REPO / "caddy" / "Caddyfile.template").read_text().endswith(imports)
 
 
 def test_it_holds_the_caddy_config_lock(tmp_path) -> None:
