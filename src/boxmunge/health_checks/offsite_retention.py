@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.config import ConfigError, read_config
+from boxmunge.fs_walk import running_as_root
 from boxmunge.holds.offsite_mirror import MirrorError, read_mirror
 
 if TYPE_CHECKING:
@@ -33,11 +34,12 @@ def check_offsite_retention(paths: BoxPaths) -> HealthCheck:
         return HealthCheck(NAME, "ok", "not assessed: the host config cannot be loaded "
                                        "(host-config reports it)")
     if not config.get("backup_remote"):
+        if not running_as_root():  # the journal is root-only; root's health timer reports it
+            return HealthCheck(NAME, "ok", "no off-site remote is set (the migration backup "
+                               "acknowledgement is checked by root)")
         from boxmunge.userns.journal import JournalError, load_journal
         try:
             journal = load_journal(paths)
-        except PermissionError:
-            return HealthCheck(NAME, "skip", "requires root to check the migration backup acknowledgement")
         except (JournalError, OSError) as exc:
             return HealthCheck(NAME, "warn", f"cannot check the migration backup acknowledgement: {exc}")
         if journal and "offsite-ack" in journal.items:
