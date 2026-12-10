@@ -11,7 +11,7 @@ services:
     pids_limit: 64
     mem_limit: 128m
     cpus: 0.5
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=8m]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=8m"]
     volumes:
       - ./runtime:/config:ro
       - /run/boxmunge/gate:/run/boxmunge/gate:rw
