@@ -588,3 +588,20 @@ def test_the_retry_takes_the_project_with_the_newest_snapshot_first(box) -> None
         adopt_at_upgrade(box, OLD)   # both busy: recorded
     report = retry_pending(box)
     assert report is not None and [p for p, _n, _d in report.adopted] == [Q, P]
+
+
+def test_project_listing_uses_the_open_directory_and_excludes_internal_projects(box, monkeypatch):
+    from boxmunge.paths import BoxPaths, PLUGIN_PROJECT_STAGE, SELF_TEST_PROJECT
+    for name in (PLUGIN_PROJECT_STAGE, SELF_TEST_PROJECT):
+        (box.projects / name).mkdir()
+    monkeypatch.setattr(BoxPaths, "project_entries", lambda self: pytest.fail("path listing used"))
+    fd = os.open(box.projects, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        # Replacing the path must not change the directory whose entries are examined.
+        held = box.projects.with_name("held-projects")
+        box.projects.rename(held)
+        box.projects.mkdir()
+        (box.projects / "replacement").mkdir()
+        assert backup_adopt._project_names(fd) == [P, Q]
+    finally:
+        os.close(fd)
