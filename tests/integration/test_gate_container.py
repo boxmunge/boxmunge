@@ -176,7 +176,7 @@ CADDYFILE = ("{\n    local_certs\n}\n\n"
 def _adapt_as_other_user(ui_files, project_files):
     """`caddy adapt --validate` of the box's Caddyfile shape, run as a user
     that is neither the files' owner nor in their group (as remapped Caddy
-    reads them): the UI's sites root:root 0755/0644, the project sites
+    reads them): the UI's sites root's, 0755/0644, the project sites
     beside them. (exit code, the adapted JSON, Caddy's log)."""
     lines = ["set -e", "mkdir -p /etc/caddy/ui-sites /etc/caddy/sites"]
     files = {"/etc/caddy/Caddyfile": CADDYFILE,
@@ -184,7 +184,7 @@ def _adapt_as_other_user(ui_files, project_files):
              **{f"/etc/caddy/sites/{n}": t for n, t in project_files.items()}}
     for i, (path, text) in enumerate(files.items()):
         lines += [f"cat > {path} <<'BOXMUNGE_EOF_{i}'", text.rstrip("\n"), f"BOXMUNGE_EOF_{i}"]
-    lines += ["chown -R root:root /etc/caddy", "chmod 755 /etc/caddy/ui-sites /etc/caddy/sites",
+    lines += ["chown -R 0 /etc/caddy", "chgrp -R 0 /etc/caddy", "chmod 755 /etc/caddy/ui-sites /etc/caddy/sites",
               "chmod 644 /etc/caddy/Caddyfile", "find /etc/caddy -name '*.conf' -exec chmod 644 {} +",
               "exec su -s /bin/sh nobody -c 'HOME=/tmp XDG_DATA_HOME=/tmp/data XDG_CONFIG_HOME=/tmp/config "
               "caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --validate'"]
