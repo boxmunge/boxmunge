@@ -51,7 +51,9 @@ if tool == 'gh':
     mode = env['GH_MODE']
     if args[:2] == ['release', 'view']:
         if mode == 'absent':
-            print('release not found', file=sys.stderr, end=''); sys.exit(1)
+            print('release not found', file=sys.stderr); sys.exit(1)
+        if mode == 'reworded':
+            print('Release not found for this tag', file=sys.stderr); sys.exit(1)
         if mode == 'error':
             print('HTTP 502: Bad Gateway', file=sys.stderr); sys.exit(1)
         print({'draft': 'true', 'published': 'false', 'odd': 'null'}[mode]); sys.exit(0)
@@ -151,6 +153,8 @@ def test_starter_image_names_its_source_repository():
     ('draft', True, 'resuming it'),
     ('published', False, 'already published; a published release is not re-run'),
     ('error', False, 'could not read the release state'),
+    # Only gh's exact wording counts as absent; anything else fails closed.
+    ('reworded', False, 'could not read the release state'),
     ('odd', False, "unexpected release state 'null'")])
 def test_a_published_release_is_never_re_run_and_errors_fail_closed(tmp_path, gh, ok, message):
     proc, actual, _ = _run(tmp_path, GATE, gh=gh)
@@ -179,7 +183,9 @@ def test_a_new_tag_is_built_pushed_and_signed_at_this_commit(tmp_path, version, 
     # The tag is checked for this commit's signature, then for any of this release's, before any push.
     _assert_release_identity(actual[1], version, tag, sha=True)
     _assert_release_identity(actual[2], version, tag)
-    build = actual[3]
+    assert actual[3] == ['docker', 'buildx', 'create', '--name', 'starter-publish',
+                         '--driver', 'docker-container', '--use']
+    build = actual[4]
     assert build[:3] == ['docker', 'buildx', 'build']
     assert build[build.index('--file') + 1] == 'plugins/dashboard-starter/Dockerfile'
     assert build[-1] == '.' and '--push' in build

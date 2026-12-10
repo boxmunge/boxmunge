@@ -141,6 +141,10 @@ jobs:
                      exit 1 ;;
               *) echo "::error::unexpected release state '$state' for $GITHUB_REF_NAME"; exit 1 ;;
             esac
+          # Only gh's exact "release not found" counts as no release. Any
+          # other wording (an API error, or a future gh that words it
+          # differently) fails closed on purpose: stopping a release is
+          # safe, while treating a published one as absent is not.
           elif [[ "$(cat "$RUNNER_TEMP/release-view.err")" == "release not found" ]]; then
             echo "No release of $GITHUB_REF_NAME yet."
           else
@@ -313,6 +317,9 @@ jobs:
               "moved after that image was published. Not replacing it; inspect the tag and the image."
             exit 1
           else
+            # A docker-container builder reports the pushed manifest's digest
+            # as containerimage.digest; the default docker driver may not.
+            docker buildx create --name starter-publish --driver docker-container --use
             # Shared plugins/*.py COPY sources require the repository root.
             docker buildx build --file plugins/dashboard-starter/Dockerfile \
               --tag "$image:$version" --push \
