@@ -148,15 +148,16 @@ class EventStream:
                            if state["status"] in {"pending", "approved", "failed"}]
                 expiry = now + max(0, min(pending) - time.time()) if pending else start + MAX_DURATION
                 wait = max(0, min(refresh, heartbeat + HEARTBEAT_INTERVAL, start + MAX_DURATION, expiry) - now)
+                app_projects = self.app_events is not None and bool(self.app_events.projects)
                 if self.approval_watch is None:
-                    if self.app_events is not None:
+                    if app_projects:
                         self.app_events.ready.wait(min(wait, 0.02))
                     elif stopping.wait(wait):
                         return
                     changed = False
                 else:
                     # Bound shutdown latency without reading ceremony state on this timer.
-                    changed = self.approval_watch.changed(min(wait, 0.02 if self.app_events is not None else 0.2))
+                    changed = self.approval_watch.changed(min(wait, 0.02 if app_projects else 0.2))
                 now = time.monotonic()
                 if now - start >= MAX_DURATION:
                     yield frame("reconnect", {"reason": "rotation"})

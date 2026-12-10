@@ -47,7 +47,7 @@ class EventParser:
             raw, oversized = bytes(self.line), self.long_line
             self.line.clear()
             self.long_line = False
-            self.after_cr = parts[index + 1] == b"\r" and index + 2 == len(parts) - 1
+            self.after_cr = parts[index + 1] == b"\r" and index + 2 == len(parts) - 1 and parts[-1] == b""
             if oversized:
                 self.bad = True
                 continue
@@ -76,7 +76,8 @@ class EventParser:
     def _finish(self):
         if self.bad:
             return None, None, "event_size_or_fields"
-        if not isinstance(self.name, str) or not NAME.fullmatch(self.name) or not self.data:
+        if (not isinstance(self.name, str) or not NAME.fullmatch(self.name) or
+                self.name in {"dropped", "snapshot"} or not self.data):
             return None, None, "event_name_or_data"
         try:
             value = parse(b"\n".join(self.data).decode("utf-8"))

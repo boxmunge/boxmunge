@@ -17,6 +17,8 @@ RING_AGE = 300.0
 MAX_PROVIDERS = 128
 # Root worker keeps its 256 MiB ceiling; replay cannot consume all of it.
 MAX_RING_BYTES = 64 * 1024 * 1024
+IDLE_GRACE = 30.0
+HEALTHY_SECONDS = 5.0
 
 
 class AppEventHub:
@@ -85,6 +87,7 @@ class AppEventHub:
                     stopping[provider] = True
                     provider.spec = spec
                 provider.subscribers.add(subscriber)
+                provider.cancel_idle_stop()
                 if not provider.running or provider in stopping:
                     starting.append(provider)
             subscriber.projects = set(specs)
@@ -104,7 +107,7 @@ class AppEventHub:
                         stopping.append(provider)
             subscriber.projects = set()
         for provider in stopping:
-            provider.stop(only_unused=True)
+            provider.defer_stop()
 
     def io_loop(self):
         with self.loop_lock:
@@ -151,6 +154,23 @@ class Provider:
         self.floor, self.drops, self.warned = hub.sequence, 0, float("-inf")
         self.running, self.thread, self.connection, self.task = False, None, None, None
         self.stop_event, self.lifecycle = threading.Event(), threading.Lock()
+        self.idle_stop = None
+
+    def cancel_idle_stop(self):
+        def cancel():
+            if self.idle_stop is not None:
+                self.idle_stop.cancel()
+                self.idle_stop = None
+        if self.hub.loop is not None:
+            self.hub.loop.call_soon_threadsafe(cancel)
+
+    def defer_stop(self):
+        def schedule():
+            with self.hub.lock:
+                if not self.subscribers and not self.hub.closed and self.idle_stop is None:
+                    self.idle_stop = self.hub.loop.call_later(IDLE_GRACE, lambda: self.stop(only_unused=True))
+        if self.hub.loop is not None:
+            self.hub.loop.call_soon_threadsafe(schedule)
 
     def trim(self, now, *, reserve=0):
         while self.ring and (len(self.ring) > RING_SIZE - reserve or now - self.ring[0][1] > RING_AGE):
@@ -166,9 +186,6 @@ class Provider:
         raw = frame(f"app.{self.project}.{name}", value, self.hub.identifier(sequence))
         self.trim(now, reserve=1)
         if self.hub.buffered + len(raw) > MAX_RING_BYTES:
-            if not control:
-                self.drop()
-                return
             while self.hub.buffered + len(raw) > MAX_RING_BYTES:
                 candidates = [provider for provider in self.hub.providers.values() if provider.ring]
                 if not candidates:
@@ -186,14 +203,18 @@ class Provider:
         if first:
             for subscriber in self.subscribers:
                 subscriber.ready.set()
-        self.flush_drops()
+        return self.flush_drops()
 
     def flush_drops(self):
         now = self.hub.clock()
         if self.drops and now - self.warned >= 1:
             count, self.drops, self.warned = self.drops, 0, now
             self.publish("dropped", {"project": self.project, "count": count}, control=True)
-            # Counted and throttled; never log an app payload or each event.
+            return count
+
+    def log_drops(self, count):
+        if count:
+            # Called outside the hub lock; never log an app payload or each event.
             log_warning("app-events", f"Dropped {count} app events; inspect the provider's event size, JSON and rate limits.",
                         self.hub.relay.paths, project=self.project)
 
@@ -207,6 +228,7 @@ class Provider:
             self.thread = asyncio.run_coroutine_threadsafe(self._run(), loop)
 
     def stop(self, *, only_unused=False):
+        self.cancel_idle_stop()
         with self.lifecycle:
             with self.hub.lock:
                 if only_unused and self.subscribers:
@@ -228,6 +250,7 @@ class Provider:
         try:
             while not self.stop_event.is_set():
                 connection = None
+                connected_at, delivered = None, False
                 try:
                     connection = await self.hub.relay.open_events(self.project, self.spec)
                     with self.lifecycle:
@@ -236,25 +259,27 @@ class Provider:
                             connection.close()
                             return
                     with self.hub.lock:
-                        for subscriber in self.subscribers:
-                            subscriber.markers.add(self.project)
-                            subscriber.ready.set()
+                        self.publish("snapshot", {"project": self.project, "reload": True, "reason": "connected"}, control=True)
+                    connected_at = self.hub.clock()
                     log_operation("app-events", "App event stream connected.", self.hub.relay.paths, project=self.project)
                     parser = EventParser(self.spec["max_event_bytes"])
                     tokens, previous = float(self.spec["max_rate"]), self.hub.clock()
                     async for chunk in connection.chunks():
                         if self.stop_event.is_set():
                             return
+                        delivered = delivered or bool(chunk)
                         for name, value, refusal in parser.feed(chunk):
+                            dropped = None
                             with self.hub.lock:
                                 now = self.hub.clock()
                                 tokens = min(self.spec["max_rate"], tokens + max(0, now - previous) * self.spec["max_rate"])
                                 previous = now
                                 if refusal or tokens < 1:
-                                    self.drop()
+                                    dropped = self.drop()
                                 else:
                                     tokens -= 1
                                     self.publish(name, value)
+                            self.log_drops(dropped)
                         # Yield the shared loop, bounding a hostile provider's
                         # parse throughput without one thread per provider.
                         await asyncio.sleep(len(chunk) / (2 * 1024**2))
@@ -268,6 +293,8 @@ class Provider:
                         log_operation("app-events", "App event connection ended.", self.hub.relay.paths, project=self.project)
                     with self.lifecycle:
                         self.connection = None
+                if delivered or connected_at is not None and self.hub.clock() - connected_at >= HEALTHY_SECONDS:
+                    backoff = 0.25
                 await asyncio.sleep(backoff)
                 backoff = min(30, backoff * 2)
         finally:
@@ -311,14 +338,14 @@ class Subscription:
         with self.hub.lock:
             self.ready.clear()
             now = self.hub.clock()
-            result, markers, deadlines = [], [], []
+            result, markers, deadlines, warnings = [], [], [], []
             after = self.after
             for name in sorted(self.projects):
                 provider = self.hub.providers.get(name)
                 if provider is None:
                     continue
                 provider.trim(now)
-                provider.flush_drops()
+                warnings.append((provider, provider.flush_drops()))
                 if provider.drops:
                     deadlines.append(provider.warned + 1)
                 if after is None or after < provider.floor:
@@ -330,7 +357,10 @@ class Subscription:
             self.markers.clear()
             self.after = self.hub.sequence
             self.next_due = min(deadlines, default=float("inf"))
-            return markers + [raw for _, raw in sorted(result)]
+            output = markers + [raw for _, raw in sorted(result)]
+        for provider, count in warnings:
+            provider.log_drops(count)
+        return output
 
     def close(self):
         if not self.closed:

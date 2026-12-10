@@ -81,21 +81,21 @@ def send(hub, project, index=1, name="changed"):
     hub.relay.sources[project][-1].queue.put(f"event: {name}\ndata: {{\"index\":{index}}}\n\n".encode())
 
 
-def test_shared_source_filters_projects_and_closes_at_last_subscriber(hub):
+def test_shared_source_filters_projects_and_keeps_last_upstream_for_rotation(hub):
     one = hub.subscribe(lambda: {"shop"})
     two = hub.subscribe(lambda: {"shop", "uptime"})
     try:
-        wait_for(lambda: len(hub.relay.calls) == 2)
+        wait_for(lambda: hub.sequence == 2)
         one.poll(), two.poll()  # initial snapshot markers
         send(hub, "shop")
         send(hub, "uptime")
-        wait_for(lambda: hub.sequence == 2)
+        wait_for(lambda: hub.sequence == 4)
         assert [event[0] for event in messages(one.poll())] == ["app.shop.changed"]
         assert {event[0] for event in messages(two.poll())} == {"app.shop.changed", "app.uptime.changed"}
         one.close()
         assert not hub.relay.sources["shop"][0].closed.is_set()
         two.close()
-        assert all(source.closed.is_set() for sources in hub.relay.sources.values() for source in sources)
+        assert all(not source.closed.is_set() for sources in hub.relay.sources.values() for source in sources)
         assert hub.relay.calls.count("shop") == 1
         assert len(set(hub.relay.thread_ids)) == 1
         assert hub.io_thread.name == "app-events-io"
@@ -109,7 +109,7 @@ def test_grant_removal_blocks_pending_payload_and_closes_source(hub):
     sub.poll()
     wait_for(lambda: "shop" in hub.relay.sources)
     send(hub, "shop")
-    wait_for(lambda: hub.sequence == 1)
+    wait_for(lambda: hub.sequence == 2)
     scope.clear()
     assert sub.poll() == []
     assert hub.relay.sources["shop"][0].closed.is_set()
@@ -120,12 +120,12 @@ def test_resume_keeps_per_project_order_and_fleet_has_a_single_cursor(hub):
     sub = hub.subscribe(lambda: {"shop", "uptime"})
     keep_alive = hub.subscribe(lambda: {"shop", "uptime"})
     sub.poll()
-    wait_for(lambda: len(hub.relay.calls) == 2)
+    wait_for(lambda: hub.sequence == 2)
     sub.poll()  # upstream connection snapshot markers
     for project in ("shop", "uptime"):
         for index in (1, 2, 3):
             send(hub, project, index)
-    wait_for(lambda: hub.sequence == 6)
+    wait_for(lambda: hub.sequence == 8)
     events = messages(sub.poll())
     sub.close()
     resumed = hub.subscribe(lambda: {"shop", "uptime"}, [events[1][2]])
@@ -147,7 +147,7 @@ def test_overflow_and_old_epoch_request_a_snapshot(hub, monkeypatch):
     wait_for(lambda: "shop" in hub.relay.sources)
     for index in range(4):
         send(hub, "shop", index)
-    wait_for(lambda: hub.sequence == 4)
+    wait_for(lambda: hub.sequence == 5)
     assert messages(sub.poll())[0][0] == "app.shop.snapshot"
     sub.close()
     replay = hub.subscribe(lambda: {"shop"}, ["app1." + "a" * 16 + ".1"])
@@ -223,17 +223,18 @@ def test_provider_capacity_refuses_before_any_partial_subscription(hub, monkeypa
         one.close()
 
 
-def test_memory_pressure_counts_drops_and_keeps_existing_stream_open(hub, monkeypatch):
+def test_memory_pressure_retires_old_records_and_keeps_existing_stream_open(hub, monkeypatch):
     monkeypatch.setattr("boxmunge.app_event_hub.MAX_RING_BYTES", 512)
     sub = hub.subscribe(lambda: {"shop"})
     sub.poll()
     wait_for(lambda: "shop" in hub.relay.sources)
     for index in range(5):
         send(hub, "shop", index)
-    wait_for(lambda: hub.providers["shop"].warned > 0)
+    wait_for(lambda: hub.sequence == 6)
     assert hub.buffered <= 512
     assert not hub.relay.sources["shop"][0].closed.is_set()
-    assert any(b"app.shop.dropped" in raw for _, _, raw in hub.providers["shop"].ring)
+    assert hub.providers["shop"].floor > 0
+    assert hub.providers["shop"].drops == 0
     sub.close()
 
 
@@ -333,7 +334,7 @@ def test_signed_app_socket_to_plugin_stream_latency(tmp_path, monkeypatch, capsy
         print(f"Signed Unix app → plugin API: n={len(delays)}, median={statistics.median(delays):.3f}ms, max={max(delays):.3f}ms")
 
 
-def test_idle_api_disconnect_releases_the_last_upstream_immediately(tmp_path, monkeypatch):
+def test_idle_api_disconnect_releases_the_last_upstream_after_grace(tmp_path, monkeypatch):
     import tempfile
     from pathlib import Path
     from boxmunge.api.apid import build_dev_app
@@ -347,6 +348,7 @@ def test_idle_api_disconnect_releases_the_last_upstream_immediately(tmp_path, mo
     # Reuse the real API's current grant callback, with an idle app source.
     app._invoker._app_relay._event_hub = hub = AppEventHub(relay)
     monkeypatch.setattr("boxmunge.api.sse.HEARTBEAT_INTERVAL", 60)
+    monkeypatch.setattr("boxmunge.app_event_hub.IDLE_GRACE", .1)
     with tempfile.TemporaryDirectory(prefix="bm-idle-event-", dir="/tmp") as directory:
         with serving(app, Path(directory) / "api.sock"):
             connection, response = open_stream(Path(directory) / "api.sock", "/v1/events")

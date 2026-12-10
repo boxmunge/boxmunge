@@ -20,7 +20,8 @@ admin:
 
 Apid opens one signed GET per provider while authorized subscribers exist. It
 uses the provider's `project:<name>` principal because that upstream is shared,
-and closes it after the last subscriber leaves. Its contents are available to
+and keeps it open for 30 seconds after the last subscriber leaves. A subscriber
+returning during that grace period reuses the same connection. Its contents are available to
 every plugin authorized to observe this project. Do not personalize this stream
 for an individual plugin. Events are read-only; they cannot request actions.
 
@@ -29,9 +30,12 @@ claiming and the currently published keys. See the
 [signing specification](APP_REQUEST_SIGNING.md). After admission, answer HTTP
 200 with `Content-Type: text/event-stream`. Redirects and compressed responses
 are refused. Send an initial state snapshot on every connection, then updates.
-An admitted stream may outlive the request signature's admission window.
+An admitted stream may outlive the request signature's admission window and
+key removal; keys authenticate admission, and removing a key does not terminate
+an already open event stream.
 
-Each event needs a lowercase name matching `[a-z][a-z0-9_]{0,62}` and JSON data:
+Each event needs a lowercase name matching `[a-z][a-z0-9_]{0,62}` and JSON data.
+The names `snapshot` and `dropped` are reserved for relay markers:
 
 ```text
 event: changed
@@ -91,8 +95,10 @@ for update := range changes {
 }
 ```
 
-All helpers encode complete JSON frames and refuse names or JSON bodies above
-the platform maximum. Your manifest may choose a smaller limit. A write or
+All helpers encode complete JSON frames and refuse reserved or invalid names
+and JSON bodies above 16 KiB. The relay also applies your manifest's
+`max_event_bytes`, which defaults to 4 KiB and may be smaller than the writer's
+limit; match your writer's payloads to that declared limit. A write or
 flush error ends that handler; let apid reconnect. Dev controls fixtures emit
 `changed` examples through the same relay and `/v1/events` output.
 
@@ -123,7 +129,7 @@ Jobs keep their separate numeric resume IDs on their own job stream.
 A fresh connection, an unavailable cursor, an upstream reconnect or a provider
 scope change may emit `app.<project>.snapshot` with `reload: true`. Reload that
 project's paged data. Prefer `state` for the provider's own initial snapshot;
-keep `snapshot` and `dropped` available for recognizing relay markers. Apid
+`snapshot` and `dropped` are reserved for relay markers. Apid
 checks current grants before copying a delivery batch; losing project access
 prevents pending payloads from being delivered. Idle subscriptions reconcile
 provider membership with the existing fleet refresh.
@@ -141,10 +147,10 @@ provider membership with the existing fleet refresh.
 | Drop indication | `app.<project>.dropped` with `count`, at most one counted marker per second; connection continues |
 | Ordering | Preserved within each project; no application ordering guarantee across projects |
 | Resume | Per-project ring of up to 256 records or 5 minutes, whichever is smaller; shared 64 MiB replay memory ceiling |
-| Replay pressure | Drop new payloads with counted markers; control markers may retire old replay records, making older cursors require a snapshot |
+| Replay pressure | Evict the globally oldest replay record, for payloads and control markers alike; older cursors then require a snapshot |
 | Cursor unavailable | Scoped `snapshot` marker requests a paged state reload; the buffer is transient and resets on apid restart |
-| No subscribers | Upstream closes; data generated while disconnected needs a state reload when it reconnects |
-| Upstream reconnect | Backoff starts at 250 ms and grows to 30 s; a state reload marker accompanies a new upstream connection |
+| No subscribers | Upstream stays open for a 30-second reconnect grace period, then closes; data generated while disconnected needs a state reload when it reconnects |
+| Upstream reconnect | Backoff starts at 250 ms and grows to 30 s; resets after receiving bytes or staying connected for at least 5 seconds; a state reload control record accompanies each new upstream connection and replays in cursor order |
 | Host capacity | At most 128 concurrent providers; new over-capacity subscriptions receive 503 without closing existing subscriptions |
 | Host resources | One shared I/O loop, at most four kernel-connect workers; existing systemd memory/task ceilings stay in force |
 

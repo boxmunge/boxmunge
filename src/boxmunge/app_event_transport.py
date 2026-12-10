@@ -62,12 +62,16 @@ class EventConnection:
         try:
             return await asyncio.wait_for(self.reader.read(size), 90)
         except (OSError, TimeoutError) as exc:
+            if self.closed and isinstance(exc, OSError) and not isinstance(exc, TimeoutError):
+                return b""
             raise TransportError("App event stream disconnected or exceeded its 90-second idle deadline.") from exc
 
     async def _line(self):
         try:
             return await asyncio.wait_for(self.reader.readuntil(b"\r\n"), 90)
         except (OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
+            if self.closed and isinstance(exc, (OSError, asyncio.IncompleteReadError)) and not isinstance(exc, TimeoutError):
+                return b""
             raise TransportError("App event stream has invalid or incomplete chunk framing.") from exc
 
     async def chunks(self):
@@ -80,6 +84,8 @@ class EventConnection:
             while not self.closed and (remaining is None or remaining > 0):
                 data = await self._read(4096 if remaining is None else min(4096, remaining))
                 if not data:
+                    if self.closed:
+                        return
                     if remaining:
                         raise TransportError("App event stream ended before its declared length.")
                     return
@@ -96,6 +102,8 @@ class EventConnection:
     async def _chunked(self):
         while not self.closed:
             line = await self._line()
+            if self.closed and not line:
+                return
             size = line[:-2].split(b";", 1)[0].rstrip(b" \t")
             if len(line) > 1024 or not re.fullmatch(rb"[0-9A-Fa-f]{1,16}", size):
                 raise TransportError("App event stream has invalid chunk sizes.")
@@ -104,6 +112,8 @@ class EventConnection:
                 total = 0
                 while True:
                     trailer = await self._line()
+                    if self.closed and not trailer:
+                        return
                     total += len(trailer)
                     if total > HEADER_LIMIT:
                         raise TransportError("App event stream trailers exceed 32 KiB.")
@@ -112,12 +122,16 @@ class EventConnection:
             while remaining:
                 data = await self._read(min(4096, remaining))
                 if not data:
+                    if self.closed:
+                        return
                     raise TransportError("App event stream has an incomplete chunk.")
                 remaining -= len(data)
                 yield data
             try:
                 ending = await asyncio.wait_for(self.reader.readexactly(2), 90)
             except (OSError, TimeoutError, asyncio.IncompleteReadError) as exc:
+                if self.closed and isinstance(exc, (OSError, asyncio.IncompleteReadError)) and not isinstance(exc, TimeoutError):
+                    return
                 raise TransportError("App event stream has an incomplete chunk ending.") from exc
             if ending != b"\r\n":
                 raise TransportError("App event stream has an invalid chunk ending.")
