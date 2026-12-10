@@ -166,6 +166,21 @@ def _stop_at_stdin_eof(stop: _ShutdownRequest, failure: list[OSError]) -> None:
     stop.request()
 
 
+def _require_plugin_identity(parser: argparse.ArgumentParser, uid: int) -> None:
+    """The installed frontend runs as exactly its plugin's mapped host UID:
+    a remap offset (a multiple of 65536, never 0) plus a plugin UID, with
+    the same GID and no supplementary groups (setpriv in the unit)."""
+    from boxmunge.plugin_store import PLUGIN_UIDS
+    if uid < 65536 or uid % 65536 not in PLUGIN_UIDS:
+        parser.error(f"--installed-uid {uid} is not a plugin's mapped host UID "
+                     f"(remap offset + {PLUGIN_UIDS.start}..{PLUGIN_UIDS.stop - 1})")
+    ids = (os.getuid(), os.geteuid(), os.getgid(), os.getegid())
+    if ids != (uid,) * 4 or os.getgroups():
+        parser.error(f"The installed frontend must run as its plugin's dedicated UID and GID {uid} "
+                     f"with no supplementary groups; it runs as uid/euid/gid/egid {ids}, "
+                     f"groups {os.getgroups()}")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="boxmunge-apid",
@@ -220,8 +235,7 @@ def main(argv: list[str] | None = None) -> None:
                 parser.error("Installed mode needs exactly one socket passed by systemd")
             paths = BoxPaths()
             if args.installed_uid is not None:
-                if os.geteuid() != args.installed_uid:
-                    parser.error("The installed frontend must run as its plugin's dedicated UID")
+                _require_plugin_identity(parser, args.installed_uid)
                 from boxmunge.api.frontend import Frontend
                 app = Frontend()
             else:

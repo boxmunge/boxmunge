@@ -28,9 +28,14 @@ class PluginStore(PluginGrants):
             self.write({})
 
 
+# A plugin's UID inside the remapped namespace; its host UID is the box's
+# remap offset (a multiple of 65536) plus this.
+PLUGIN_UIDS = range(62000, 62128)
+
+
 def allocate_uid(entries):
     used = {record["uid"] for record in entries.values()}
-    for uid in range(62000, 62128):
+    for uid in PLUGIN_UIDS:
         if uid not in used:
             return uid
     raise ValueError("All 128 plugin identities are in use. Remove an unused plugin first.")
