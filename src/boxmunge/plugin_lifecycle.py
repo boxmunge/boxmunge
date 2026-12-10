@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audited plugin lifecycle. The backend supplies Docker, DNS and host wiring."""
 import os
+import sys
 from dataclasses import asdict
 
 from boxmunge.api.audit import AuditLog, audit_record
@@ -120,7 +121,10 @@ class PluginManager:
                     raise InstallFailed(retained(name, exc, self._withdraw(name, entries),
                                                  set_up_auth=set_up)) from exc
                 if published:
-                    self._withdraw(name, entries)  # interrupted: best effort, then re-raise
+                    reason = self._withdraw(name, entries)  # interrupted: best effort, then re-raise
+                    if reason is not None:
+                        print(f"WARNING: Plugin {name} could not be stopped after the interruption ({reason}); "
+                              f"run plugin install again or plugin remove {name} over SSH.", file=sys.stderr)
                 raise
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}
@@ -201,6 +205,7 @@ class PluginManager:
             entries = self.store.entries()
             # Heal routes active plugins only; every other registration keeps
             # its host as a held site (an interrupted install shows as failed).
+            rendered = False
             routing = {name: entry if entry["phase"] != "installing" else {**entry, "phase": "failed"}
                        for name, entry in entries.items()}
             for name, entry in entries.items():
@@ -228,6 +233,7 @@ class PluginManager:
                             "role": entry["release"]["role"], "grant": declaration(entry),
                             "routes": {"host": "ui"}}})
                         self.backend.activate(name, entry, routing)
+                        rendered = True
                     outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "succeeded", metadata)
                 except Exception as exc:
                     try:
@@ -235,8 +241,8 @@ class PluginManager:
                     except Exception:
                         pass  # the aggregate report still names this plugin
                     problems.append(f"Plugin {name} could not be healed: {type(exc).__name__}: {str(exc).rstrip('.')}. Retry plugin heal over SSH.")
-            if entries and not any(entry["phase"] == "active" for entry in entries.values()):
-                try:  # no activation writes them: still render held sites and the auth host
+            if entries and not rendered:
+                try:  # no activation wrote them: still render held sites and the auth host
                     self.backend.reroute(routing)
                 except Exception as exc:
                     problems.append(f"The UI routes could not be written: {type(exc).__name__}: {exc}. "
