@@ -1,6 +1,6 @@
 FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
 WORKDIR /app
-COPY plugins/dev_server.py plugins/routes.py plugins/server.py /app/plugins/
+COPY plugins/dev_server.py plugins/routes.py plugins/server.py plugins/dashboard_layouts.py /app/plugins/
 COPY plugins/badge/ /app/plugins/badge/
 COPY plugins/badge/manifest.yml /boxmunge/manifest.yml
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 BOXMUNGE_STARTER=badge

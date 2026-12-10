@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Layout data is bounded, read-only, grant-scoped and never interpreted as markup."""
+import copy
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import threading
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+import pytest
+
+from plugins import dashboard_layouts as layouts
+from plugins import dev_server
+from plugins.routes import post_route
+
+ASSETS = Path(__file__).resolve().parents[1] / 'plugins/dashboard-starter'
+
+
+def example():
+    return {'format': 'boxmunge.layout/1', 'id': 'shop', 'title': 'Shop',
+        'grid': {'columns': 12, 'density': 'compact'}, 'scope': 'project',
+        'panels': [{'id': 'count', 'type': 'stat', 'title': 'Orders', 'at': {'x': 0, 'y': 0, 'w': 4, 'h': 1},
+            'source': {'app': '@scope', 'data': 'summary'}, 'show': 'orders', 'format': 'number',
+            'live': 'app.shop.changed', 'ext': {'vendor': {'marker': '@scope', 'enabled': False, 'value': ''}}}]}
+
+
+def test_q4_shape_and_shipped_layouts_are_valid():
+    assert layouts.validate_layout(example()) == example()
+    records = layouts.load_layouts(ASSETS, ASSETS / 'absent')['layouts']
+    assert {record['id'] for record in records} == {'overview', 'project-ops'}
+    assert all(record['error'] is None for record in records)
+    schema = json.loads((ASSETS / 'layout.schema.json').read_text())
+    assert schema['properties']['format']['const'] == 'boxmunge.layout/1'
+    assert schema['additionalProperties'] is False
+    assert schema['properties']['panels']['items']['additionalProperties'] is False
+
+
+@pytest.mark.parametrize('mutate', [
+    lambda doc: doc.update(url='https://example.com'),
+    lambda doc: doc.update(title='<script>alert(1)</script>'),
+    lambda doc: doc.update(title='ftp://example.com'),
+    lambda doc: doc.update(scope=None),
+    lambda doc: doc['panels'][0].update(ext={'CSS': 'display:none'}),
+    lambda doc: doc['panels'][0].update(ext={'safe': 'url(https://example.com)'}),
+    lambda doc: doc['panels'][0].update(ext={'number': float('inf')}),
+    lambda doc: doc['panels'][0]['at'].update(w=13),
+    lambda doc: doc['panels'].append(copy.deepcopy(doc['panels'][0])),
+    lambda doc: doc['panels'][0].pop('source'),
+])
+def test_layout_refuses_markup_urls_unknown_fields_and_ambiguous_shapes(mutate):
+    document = example()
+    mutate(document)
+    with pytest.raises(ValueError):
+        layouts.validate_layout(document)
+
+
+def test_heading_uses_exactly_one_source_like_other_panels():
+    document = example()
+    document['panels'][0]['type'] = 'heading'
+    document['panels'][0].pop('show')
+    document['panels'][0].pop('format')
+    assert layouts.validate_layout(document) is document
+    del document['panels'][0]['source']
+    with pytest.raises(ValueError, match='exactly one'):
+        layouts.validate_layout(document)
+
+
+def test_override_wins_is_marked_and_ext_and_file_are_preserved(tmp_path):
+    original = json.loads((ASSETS / 'layouts/overview.json').read_text())
+    original['title'] = 'Shop overview'
+    original['panels'][0]['ext'] = {'marker': '@scope', 'unknown': {'values': [True, 5, '']}}
+    path = tmp_path / 'overview.json'
+    raw = json.dumps(original, indent=4).encode()
+    path.write_bytes(raw)
+    before = hashlib.sha256(raw).hexdigest()
+    selected = next(record for record in layouts.load_layouts(ASSETS, tmp_path)['layouts'] if record['id'] == 'overview')
+    assert selected['override'] and selected['document'] == original
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+    assert selected['document']['panels'][0]['ext'] == original['panels'][0]['ext']
+
+
+@pytest.mark.parametrize('raw', ['{"title":"first","title":"second"}', '[' * 2000 + '0' + ']' * 2000, '{"ext":1e999}', 'x' * (256 * 1024 + 1)])
+def test_bad_override_is_visible_without_losing_other_layouts(tmp_path, raw):
+    (tmp_path / 'overview.json').write_text(raw)
+    records = layouts.load_layouts(ASSETS, tmp_path)['layouts']
+    bad = next(record for record in records if record['id'] == 'overview')
+    assert bad['override'] and bad['error'] and bad['document'] is None
+    assert any(record['id'] == 'project-ops' and record['document'] for record in records)
+
+
+def test_linked_override_is_broken_without_following_or_rewriting(tmp_path):
+    target = tmp_path / 'target'
+    raw = json.dumps(example())
+    target.write_text(raw)
+    (tmp_path / 'overview.json').symlink_to(target)
+    record = next(record for record in layouts.load_layouts(ASSETS, tmp_path)['layouts'] if record['id'] == 'overview')
+    assert record['error'] and record['document'] is None
+    assert target.read_text() == raw
+
+
+def test_read_is_bounded_even_if_file_grows_after_stat(tmp_path, monkeypatch):
+    path = tmp_path / 'overview.json'
+    path.write_text('{}')
+    target = path.stat().st_ino
+    original = os.fstat
+    changed = False
+    def stat_then_grow(fd):
+        nonlocal changed
+        value = original(fd)
+        if not changed and value.st_ino == target:
+            changed = True
+            path.write_bytes(b' ' * (256 * 1024 + 10))
+        return value
+    monkeypatch.setattr(layouts.os, 'fstat', stat_then_grow)
+    record = next(record for record in layouts.load_layouts(ASSETS, tmp_path)['layouts'] if record['id'] == 'overview')
+    assert 'exceeds 256 KiB' in record['error']
+
+
+def test_fixed_appearance_and_parameterized_platform_routes():
+    assert post_route('/api/appearance', {'theme': 'fathom', 'mode': 'dark'}, fixture=False) == (
+        '/v1/actions/appearance.set', {'params': {'theme': 'fathom', 'mode': 'dark'}})
+    with pytest.raises(ValueError):
+        post_route('/api/appearance', {'theme': 'fathom', 'mode': 'dark', 'approval_id': 'x'}, fixture=False)
+    params = {'project': 'shop', 'ref': 'v2'}
+    assert post_route('/api/platform-action', {'action': 'project.deploy', 'params': params}, fixture=False) == (
+        '/v1/actions/project.deploy', {'params': params})
+    with pytest.raises(ValueError):
+        post_route('/api/platform-action', {'action': 'anything.execute', 'params': params}, fixture=False)
+
+
+def test_appearance_adapter_forwards_existing_session_proof_without_approval(monkeypatch):
+    sent = []
+    class Response(io.BytesIO):
+        def getheader(self, name, default=''):
+            return 'application/json'
+    class Connection:
+        def __init__(self, path): pass
+        def request(self, method, target, *, body, headers):
+            sent.append((method, target, json.loads(body)))
+        def getresponse(self):
+            return Response(b'{"ok":true,"data":{"theme":"fathom","mode":"dark"}}')
+        def close(self): pass
+    monkeypatch.setattr(dev_server, 'UnixConnection', Connection)
+    target, document = post_route('/api/appearance', {'theme': 'fathom', 'mode': 'dark'}, fixture=False)
+    result = dev_server.request_api('socket', 'POST', target, document=document, proof='existing.session.proof')
+    assert result['data'] == {'theme': 'fathom', 'mode': 'dark'}
+    assert sent == [('POST', '/v1/actions/appearance.set', {'params': {'theme': 'fathom', 'mode': 'dark'}, 'session_proof': 'existing.session.proof'})]
+
+
+def test_browser_app_adapter_preserves_payload_and_does_not_generate_non_app_frames():
+    body = {'api_version': '1.0', 'ok': True, 'data': {'count': 4}}
+    generated = dev_server.browser_app_frame('app.shop.changed', [json.dumps(body).encode()])
+    assert generated.startswith(b'event: app\ndata: ')
+    parsed = json.loads(generated.split(b'data: ', 1)[1])['data']
+    assert parsed == {'project': 'shop', 'stream_event': 'app.shop.changed', 'payload': {'count': 4}}
+    assert not dev_server.browser_app_frame('snapshot', [json.dumps(body).encode()])
+    assert not dev_server.browser_app_frame('app.shop.changed', [b'{"ok":false}'])
+
+
+@pytest.mark.parametrize('script', ['starter_layouts.cjs', 'starter_appearance.cjs', 'starter_events.cjs'])
+def test_starter_browser_contracts(script):
+    result = subprocess.run(['node', 'tests/' + script], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_sse_adapter_delivers_original_named_and_fixed_browser_frames(monkeypatch):
+    raw = b'id: cursor\nevent: app.shop.changed\ndata: {"ok":true,"data":{"count":4}}\n\n'
+    class Response(io.BytesIO):
+        status = 200
+        def getheader(self, name):
+            return 'text/event-stream'
+    class Peer:
+        def settimeout(self, value): pass
+        def dup(self): return self
+        def close(self): pass
+    class Connection:
+        def __init__(self, path):
+            self.sock, self.stream_transport = Peer(), None
+        def request(self, *args, **kwargs): pass
+        def getresponse(self): return Response(raw)
+        def close(self): pass
+    monkeypatch.setattr(dev_server, 'UnixConnection', Connection)
+    handler = object.__new__(dev_server.Handler)
+    handler.server = SimpleNamespace(api_socket='unused', streams=set(), stream_lock=threading.Lock(), closing=threading.Event())
+    handler.headers = SimpleNamespace(get_all=lambda key: None)
+    handler.wfile = io.BytesIO()
+    handler.send_response = lambda *args: None
+    handler.send_header = lambda *args: None
+    handler.end_headers = lambda: None
+    handler._stream(urlsplit('/api/live'))
+    result = handler.wfile.getvalue()
+    assert result.startswith(raw)
+    assert result.count(b'event: app.shop.changed\n') == 1
+    assert result.count(b'event: app\n') == 1
+    assert b'"stream_event": "app.shop.changed"' in result
+    assert b'outside' not in result
+
+
+def test_layout_and_static_routes_use_real_preview_and_local_font_csp(tmp_path):
+    from tests.test_dashboard_starter import preview, fetch
+    with preview(tmp_path) as (socket, server):
+        server.layout_overrides = tmp_path / 'overrides'
+        server.layout_overrides.mkdir()
+        document = json.loads((ASSETS / 'layouts/overview.json').read_text())
+        document['title'] = 'Shop operations'
+        (server.layout_overrides / 'overview.json').write_text(json.dumps(document))
+        status, _, raw = fetch(socket, server, '/api/layouts')
+        assert status == 200
+        record = next(item for item in json.loads(raw)['data']['layouts'] if item['id'] == 'overview')
+        assert record['override'] and record['document']['title'] == 'Shop operations'
+        for target in ('/layout.js', '/panels/stat.js', '/layouts/overview.json', '/layout.schema.json', '/themes.json', '/fonts.css', '/tokens.css', '/icons/ok.svg'):
+            status, headers, raw = fetch(socket, server, target)
+            assert status == 200, (target, raw)
+            csp = dict(headers)['Content-Security-Policy']
+            assert "font-src 'self'" in csp and "img-src 'self'" in csp
+        assert fetch(socket, server, '/panels/../routes.py')[0] == 400
+        assert fetch(socket, server, '/api/layouts?path=/etc/passwd')[0] == 400
+
+
+def test_component_css_has_no_token_blocks_or_reference_sheet_classes():
+    css = (ASSETS / 'style.css').read_text()
+    assert 'data-theme=' not in css
+    assert '--bm-bg:' not in css
+    for value in ('.bm-spec', '.bm-sheet-h', '.bm-swatch', '.bm-preview', '.bm-designwrap'):
+        assert value not in css
+    assert 'prefers-reduced-transparency' in css and 'prefers-reduced-motion' in css
+    html = (ASSETS / 'index.html').read_text()
+    assert 'class="bm"' in html and 'data-theme="graphite" data-mode="dark"' in html
+    assert 'id="confirm-plan" data-protected' in html

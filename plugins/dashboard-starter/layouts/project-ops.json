@@ -1,0 +1,108 @@
+{
+  "format": "boxmunge.layout/1",
+  "id": "project-ops",
+  "title": "Project operations",
+  "scope": "project",
+  "grid": {
+    "columns": 12,
+    "density": "regular"
+  },
+  "panels": [
+    {
+      "id": "release",
+      "type": "table",
+      "title": "Health and release",
+      "at": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 2
+      },
+      "source": {
+        "box": "project.get",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "timeline",
+      "type": "timeline",
+      "title": "Deploy timeline",
+      "at": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 2
+      },
+      "source": {
+        "box": "jobs.list",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "findings",
+      "type": "table",
+      "title": "CVE findings",
+      "at": {
+        "x": 0,
+        "y": 2,
+        "w": 6,
+        "h": 2
+      },
+      "source": {
+        "box": "security.project",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "backups",
+      "type": "table",
+      "title": "Backups",
+      "at": {
+        "x": 6,
+        "y": 2,
+        "w": 6,
+        "h": 2
+      },
+      "source": {
+        "box": "backups.list",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "apps",
+      "type": "app-panels",
+      "title": "App data and actions",
+      "at": {
+        "x": 0,
+        "y": 4,
+        "w": 8,
+        "h": 2
+      },
+      "source": {
+        "box": "app.catalog",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "events",
+      "type": "feed",
+      "title": "Live events",
+      "at": {
+        "x": 8,
+        "y": 4,
+        "w": 4,
+        "h": 2
+      },
+      "source": {
+        "box": "project.get",
+        "project": "@scope"
+      },
+      "live": "snapshot"
+    }
+  ]
+}

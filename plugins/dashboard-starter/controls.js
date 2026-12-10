@@ -17,7 +17,10 @@
 
   function node(tag, text) {
     const value = document.createElement(tag);
-    if (text !== undefined) value.textContent = text;
+    if (text !== undefined) { value.textContent = text; value.dataset.protected = ""; }
+    if (tag === "button") value.className = "bm-btn";
+    if (tag === "textarea") { value.className = "bm-input"; value.dataset.protected = ""; }
+    if (tag === "pre") value.className = "bm-code";
     return value;
   }
   async function request(path, body) {
@@ -29,7 +32,7 @@
   function message(text) { $("action-status").textContent = text; }
   async function execute(call, approvalId) {
     const path = call.action === "app.action" ? "/api/app-action" : "/api/platform-action";
-    const params = call.action === "app.action" ? {...call.params} : {project: call.params.project, action: call.action};
+    const params = call.action === "app.action" ? {...call.params} : {params: call.params, action: call.action};
     const job = await request(path, {...params, ...(approvalId ? {approval_id: approvalId} : {})});
     message(`Job ${job.id} · ${job.state}. Follow its event log below.`);
     window.dispatchEvent(new CustomEvent("boxmunge-job", {detail: job.id}));
@@ -108,6 +111,8 @@
     const section = node("div"); section.append(node("h4", "Platform actions"));
     for (const action of result.data.actions.filter((a) => platform.has(a.name) && projectTier(a, project) === "operate")) {
       const button = node("button", action.name.slice("project.".length)); button.type = "button";
+      button.dataset.risk = action.risk === "low" ? "session" : "passkey";
+      const risk = node("span", button.dataset.risk); risk.className = "bm-btn__risk"; risk.dataset.risk = button.dataset.risk; button.append(risk);
       button.title = action.summary;
       button.addEventListener("click", () => start({action: action.name, params: {project}, risk: action.risk, description: action.summary}));
       section.append(button);
@@ -116,13 +121,14 @@
   }
 
   window.appPanels = async (project, parent, isCurrent) => {
+    const reads = [];
     const block = node("section");
     block.append(node("h3", "App data and actions"), node("p", "Reading the project's declared admin endpoints…"));
     parent.append(block);
     const platformBlock = node("section"); parent.prepend(platformBlock);
     try {
       await config;
-      platformButtons(project, platformBlock).catch((error) => { platformBlock.append(node("p", error.message)); });
+      await platformButtons(project, platformBlock).catch((error) => { platformBlock.append(node("p", error.message)); });
       const response = await fetch(`/api/app-catalog?project=${encodeURIComponent(project)}`, {cache: "no-store"});
       const result = await response.json();
       if (!result.ok) throw new Error(result.error?.message || "App admin endpoints are unavailable.");
@@ -161,7 +167,7 @@
           } catch (error) { panel.append(node("p", error.message)); }
           finally { more.disabled = false; }
         };
-        more.addEventListener("click", load); load();
+        more.addEventListener("click", load); reads.push(load());
       }
       for (const action of result.data.actions) {
         const form = node("div");
@@ -170,6 +176,8 @@
         const schema = JSON.parse(action.params_schema);
         input.value = JSON.stringify(example(schema), null, 2); label.append(input);
         const button = node("button", action.description); button.type = "button";
+        button.dataset.risk = action.risk === "low" ? "session" : "passkey";
+        const risk = node("span", button.dataset.risk); risk.className = "bm-btn__risk"; risk.dataset.risk = button.dataset.risk; button.append(risk);
         button.disabled = !canOperate;
         if (!canOperate) button.title = "This plugin has observe access to this project.";
         button.addEventListener("click", () => {
@@ -182,7 +190,9 @@
         form.append(label, button); block.append(form);
       }
       if (!result.data.data.length && !result.data.actions.length) block.append(node("p", "This project declares no app data or actions."));
+      await Promise.all(reads);
     } catch (error) { if (isCurrent()) block.replaceChildren(node("h3", "App data and actions"), node("p", error.message)); }
   };
+  window.bmStartAction = start;
   window.addEventListener("pagehide", clearPending);
 })();

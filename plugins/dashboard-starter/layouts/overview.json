@@ -1,0 +1,71 @@
+{
+  "format": "boxmunge.layout/1",
+  "id": "overview",
+  "title": "Overview",
+  "grid": {
+    "columns": 12,
+    "density": "regular"
+  },
+  "panels": [
+    {
+      "id": "health",
+      "type": "health-strip",
+      "title": "Box health",
+      "at": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 1
+      },
+      "source": {
+        "box": "health.get"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "projects",
+      "type": "status-grid",
+      "title": "Projects",
+      "at": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 2
+      },
+      "source": {
+        "box": "status.get"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "jobs",
+      "type": "timeline",
+      "title": "Live jobs",
+      "at": {
+        "x": 0,
+        "y": 3,
+        "w": 6,
+        "h": 2
+      },
+      "source": {
+        "box": "jobs.list"
+      },
+      "live": "snapshot"
+    },
+    {
+      "id": "apps",
+      "type": "app-panels",
+      "title": "App data and actions",
+      "at": {
+        "x": 6,
+        "y": 3,
+        "w": 6,
+        "h": 2
+      },
+      "source": {
+        "box": "status.get"
+      },
+      "live": "snapshot"
+    }
+  ]
+}

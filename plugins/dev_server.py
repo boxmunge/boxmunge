@@ -10,8 +10,10 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import os
 import re
 import socket
+import stat
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,8 +22,10 @@ from urllib.parse import urlencode, parse_qs, urlsplit
 
 if __package__:
     from plugins.routes import POST_ROUTES, post_route, query, parse
+    from plugins.dashboard_layouts import load_layouts
 else:
     from routes import POST_ROUTES, post_route, query, parse
+    from dashboard_layouts import load_layouts
 
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -29,6 +33,12 @@ ASSETS = {
     "/controls.js": ("controls.js", "text/javascript; charset=utf-8"),
     "/fixture-approve.js": ("fixture-approve.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
+    "/fonts.css": ("fonts.css", "text/css; charset=utf-8"),
+    "/themes.json": ("themes.json", "application/json"),
+    "/layout.schema.json": ("layout.schema.json", "application/json"),
+    "/layout.js": ("layout.js", "text/javascript; charset=utf-8"),
+    "/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
 }
 ROUTES = {
     "/api/status": ("status.get", ()),
@@ -36,6 +46,7 @@ ROUTES = {
     "/api/jobs": ("jobs.list", ()),
     "/api/project": ("project.get", ("project",)),
     "/api/security": ("security.project", ("project",)),
+    "/api/backups": ("backups.list", ("project",)),
     "/api/events": ("job.events", ("id",)),
 }
 MAX_RESPONSE = 8 * 1024 * 1024
@@ -110,6 +121,17 @@ def route_api(target: str) -> tuple[str, dict]:
     return action, params
 
 
+def browser_app_frame(name, data):
+    """A fixed browser listener for provider-named, already grant-filtered events."""
+    if not re.fullmatch(r"app\.[a-z0-9][a-z0-9-]{0,62}\.[a-z][a-z0-9_]{0,62}", name):
+        return b""
+    value = json.loads(b"\n".join(data))
+    if not isinstance(value, dict) or value.get("ok") is not True:
+        return b""
+    payload = {"project": name.split(".")[1], "stream_event": name, "payload": value["data"]}
+    return b"event: app\ndata: " + json.dumps({"ok": True, "data": payload}).encode() + b"\n\n"
+
+
 class DevServer(ThreadingHTTPServer):
     def __init__(self, port: int, assets: Path, api_socket: Path, *, controls=False, dev_gate_origin=None) -> None:
         self.assets, self.api_socket = assets, api_socket
@@ -180,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/fixture-approve/"):
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
-                         "style-src 'self'; connect-src 'self'; img-src 'self'; "
+                         "style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; "
                          "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
                          "form-action 'none'")
         self.end_headers()
@@ -189,6 +211,28 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, document: dict) -> None:
         self._send(status, json.dumps(document).encode(), "application/json")
 
+    def _asset(self, filename, content_type):
+        parts = filename.split("/")
+        if any(not re.fullmatch(r"[a-zA-Z0-9_.-]+", part) or part in (".", "..") for part in parts):
+            raise ValueError("Invalid static asset name.")
+        directory = os.open(self.server.assets, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            for part in parts[:-1]:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as stream:
+                st = os.fstat(stream.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > MAX_RESPONSE:
+                    raise ValueError("Static assets must be bounded plain files with one link.")
+                body = stream.read(MAX_RESPONSE + 1)
+            if len(body) > MAX_RESPONSE:
+                raise ValueError("Static asset exceeds the response limit.")
+        finally:
+            os.close(directory)
+        self._send(200, body, content_type)
+
     def do_GET(self) -> None:
         if not self._allowed():
             self._json(403, {"ok": False, "error": {"message":
@@ -196,6 +240,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             parsed = urlsplit(self.path)
+            if parsed.path == "/api/layouts":
+                if parsed.query:
+                    raise ValueError("Layouts take no query fields.")
+                overrides = getattr(self.server, "layout_overrides", Path("/data/layouts") if getattr(self.server, "production", False) else self.server.assets / ".local-layouts")
+                self._json(200, {"ok": True, "data": load_layouts(self.server.assets, overrides)})
+                return
+            if parsed.path == "/api/appearance":
+                if parsed.query:
+                    raise ValueError("Appearance takes no query fields.")
+                self._json(200, request_api(self.server.api_socket, "GET", "/v1/appearance"))
+                return
             if parsed.path in ("/api/live", "/api/job-stream"):
                 self._stream(parsed)
                 return
@@ -248,7 +303,12 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path.startswith("/fixture-") and not fixture:
                     raise ValueError("Fixture pages are disabled in installed plugins.")
                 filename, content_type = ASSETS[self.path]
-                self._send(200, (self.server.assets / filename).read_bytes(), content_type)
+                self._asset(filename, content_type)
+                return
+            nested = re.fullmatch(r"/(panels/[a-z-]+\.js|icons/[a-z-]+\.svg|tex/[a-z-]+\.svg|fonts/[a-zA-Z0-9_.-]+\.woff2|layouts/[a-z0-9-]+\.json)", parsed.path)
+            if nested and not parsed.query:
+                extension = nested[1].rsplit(".", 1)[1]
+                self._asset(nested[1], {"js": "text/javascript; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2", "json": "application/json"}[extension])
                 return
             action, params = route_api(self.path)
             document = request_api(self.server.api_socket, "POST", f"/v1/actions/{action}", params)
@@ -302,10 +362,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             started = True
+            app_name, app_data = "", []
             while line := response.readline(MAX_RESPONSE + 1):
                 if len(line) > MAX_RESPONSE:
                     raise UpstreamError("An event exceeded the preview limit; narrow the fixture log.")
                 self.wfile.write(line)
+                if parsed.path == "/api/live":
+                    if line.startswith(b"event:"):
+                        app_name = line[6:].strip().decode("ascii")
+                    elif line.startswith(b"data:") and app_name.startswith("app."):
+                        app_data.append(line[5:].strip())
+                        if sum(map(len, app_data)) > MAX_RESPONSE:
+                            raise UpstreamError("An app frame exceeded the preview limit.")
+                    elif line in (b"\n", b"\r\n"):
+                        if app_data:
+                            self.wfile.write(browser_app_frame(app_name, app_data))
+                        app_name, app_data = "", []
                 self.wfile.flush()
         except (OSError, http.client.HTTPException, UpstreamError):
             if not started:

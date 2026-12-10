@@ -9,7 +9,7 @@ PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 JOB = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
 PLATFORM = {"project.pause", "project.resume", "project.backup", "project.unstage", "project.rescan",
             "project.deploy", "project.stage", "project.promote", "project.rollback", "project.restore"}
-POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end"}
+POST_ROUTES = {"/api/app-action", "/api/platform-action", "/api/approval", "/api/fixture-confirm", "/api/session-end", "/api/appearance"}
 
 
 def query(target, fields, *, optional=()):
@@ -46,6 +46,10 @@ def parse(raw):
 def post_route(path, body, *, fixture):
     if not isinstance(body, dict):
         raise ValueError("Send a JSON object.")
+    if path == "/api/appearance":
+        if set(body) != {"theme", "mode"} or any(not isinstance(value, str) for value in body.values()):
+            raise ValueError("Send the box theme and mode only.")
+        return "/v1/actions/appearance.set", {"params": body}
     if path == "/api/fixture-confirm":
         if not fixture or set(body) != {"approval_id"} or not isinstance(body["approval_id"], str) or not JOB.fullmatch(body["approval_id"]):
             raise ValueError("Fixture approval is unavailable or invalid.")
@@ -58,6 +62,18 @@ def post_route(path, body, *, fixture):
         if not {"action", "params"} <= set(body) or set(body) - {"action", "params", "return_to"} or body["action"] not in PLATFORM | {"app.action", "sessions.end"}:
             raise ValueError("Choose one of this dashboard's declared actions.")
         return "/v1/approvals", body
+    if path == "/api/platform-action" and "params" in body:
+        if not {"action", "params"} <= body.keys() or body.keys() - {"action", "params", "approval_id"} or body["action"] not in PLATFORM:
+            raise ValueError("Choose a declared platform action with its params only.")
+        params = body["params"]
+        if not isinstance(params, dict) or not isinstance(params.get("project"), str) or not PROJECT.fullmatch(params["project"]):
+            raise ValueError("Platform action params need a valid project.")
+        document = {"params": params}
+        if "approval_id" in body:
+            if not isinstance(body["approval_id"], str) or not JOB.fullmatch(body["approval_id"]):
+                raise ValueError("Invalid approval id.")
+            document["approval"] = {"approval_id": body["approval_id"]}
+        return "/v1/actions/" + body["action"], document
     allowed = {"project", "name", "arguments", "approval_id"} if path == "/api/app-action" else {"project", "action", "approval_id"}
     required = allowed - {"approval_id"}
     if not required <= set(body) or set(body) - allowed or not isinstance(body["project"], str) or not PROJECT.fullmatch(body["project"]):
