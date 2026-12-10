@@ -582,8 +582,8 @@ install -d -o root -g root -m 700 "${BOXMUNGE_ROOT}/config/ui-state"
 
 echo "  Installing systemd units"
 echo "========================================================"
-BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_SLOT_UNITS="${BOXMUNGE_ROOT}/env-active/boxmunge-systemd" \
-    FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/systemd-units.sh" "${SCRIPT_DIR}"
+(export BOXMUNGE_ROOT; BOXMUNGE_SLOT_UNITS="${BOXMUNGE_ROOT}/env-active/boxmunge-systemd" \
+    FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/systemd-units.sh" "${SCRIPT_DIR}")
 
 # Sudoers: the root entries deploy may run (the shim's verbs and the backup
 # signer). The rule text lives in the shim (install-sudoers), which checks it
