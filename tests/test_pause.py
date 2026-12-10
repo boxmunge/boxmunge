@@ -96,6 +96,7 @@ class TestRenderMaintenanceCaddyConfig:
             "a.example.com {\n"
             "  handle {\n"
             "    header Retry-After 3600\n"
+            "    header Cache-Control no-store\n"
             "    root * /etc/caddy/maintenance\n"
             "    rewrite * /index.html\n"
             "    @maintenance_body not method GET HEAD\n"

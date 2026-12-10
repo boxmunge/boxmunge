@@ -178,6 +178,8 @@ def render_maintenance_caddy_config(hosts: list[str]) -> str:
         f"{host_block} {{\n"
         f"  handle {{\n"
         f"    header Retry-After 3600\n"
+        # Nothing may keep the page once the project resumes.
+        f"    header Cache-Control no-store\n"
         f"    root * /etc/caddy/maintenance\n"
         f"    rewrite * /index.html\n"
         # file_server only accepts GET/HEAD; keep HEAD's bodyless response.
