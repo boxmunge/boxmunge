@@ -218,9 +218,9 @@ The operator runs `plugin install` over SSH with the image, version, publisher
 issuer and subject. On first installation, `--auth-host` creates the gate's
 host identity. The starter requests `operate: [shop]` and `observe: all`: change
 `shop` to the project whose actions your UI actually runs. Take operate only
-where an action is needed. For example:
+where an action is needed.
 
-The following is a complete plugin release manifest; `project` must equal
+For example, this complete plugin release manifest requests that grant; `project` must equal
 `plugin.name`. If `services` is present, its only allowed value is
 `ui: {port: 8000, internal: true}`.
 

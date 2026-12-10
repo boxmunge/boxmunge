@@ -70,6 +70,11 @@ needed. The project ID stays the same. Old-key signatures remain valid until
 request expiry or removal of that key from the published file; rotation retains
 the previous key for at least 65 seconds. Queued actions pinned to the previous
 key must be requested again after rotation.
+
+**Rotation message pending:** `ui app-keys rotate` still ends with "Rotation
+revokes old requests and queued plans." Until that message is updated, rely on
+the overlap described here: requests signed with the previous key stay valid
+until they expire, and only queued actions pinned to it need requesting again.
 Reload the public file for every request, as the example does. After a timeout,
 inspect the app database and job outcome before requesting another increment.
 

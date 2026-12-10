@@ -580,7 +580,7 @@ The action catalog reports `project_tiers`, `all_tier` when present, and the
 no-project `effective_tier`. Read access never implies permission to use an
 app action shown by `app.catalog`; the starter disables its button on observe
 projects. A plugin with `observe: all` plus `security_view` can show sessions,
-but ending them requires `operate: all` with no observe-only overrides.
+but ending them also requires `operate: all` with no observe-only overrides.
 
  Root-owned registration determines the live
 grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
