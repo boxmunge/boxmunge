@@ -193,9 +193,15 @@ class AppWorkerApiApp(ApiApp):
                             if isinstance(cause, OSError):
                                 raise _RegistryUnreadable(str(exc)) from exc
                             cause = cause.__cause__ or cause.__context__
-                        self._plugin_cache_error = (
-                            "The box is not remapped or its remapping cannot be verified. " + str(exc)
-                            if isinstance(exc, RemapError) else str(exc))
+                        if isinstance(exc, RemapError):
+                            # The journal, subid files, daemon.json and the
+                            # daemon are not in the key: never cache this, so
+                            # a transient Docker failure is retried next time.
+                            self._plugin_cache_key, self._plugin_cache_uids = object(), frozenset()
+                            raise _RegistryUnreadable(
+                                "The box is not remapped or its remapping cannot be verified. "
+                                + str(exc)) from exc
+                        self._plugin_cache_error = str(exc)
                         uids = frozenset()
                     else:
                         self._plugin_cache_error = None

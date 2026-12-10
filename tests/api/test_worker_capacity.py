@@ -390,3 +390,20 @@ def test_unusable_remap_registers_no_plugin_uids_and_logs_once_per_config_versio
             assert worker.request(0, '/v1/local/operator', {})[0] == 200
         paths.config_file.write_text(original)
         assert worker.request(S + 62000, '/v1/local/plugin', {})[0] == 200
+
+
+def test_transient_docker_failure_is_not_cached_as_unremapped(sock_path, paths, monkeypatch):
+    from boxmunge.userns import offset
+    with worker_server(sock_path, paths, monkeypatch, 1) as worker:
+        working, calls = offset.docker_info, []
+        def flaky():
+            calls.append(True)
+            if len(calls) == 1:
+                raise offset.RemapError("cannot ask the Docker daemon whether it is remapped: timed out")
+            return working()
+        monkeypatch.setattr(offset, "docker_info", flaky)
+        status, body = worker.request(S + 62000, "/v1/local/plugin", {})
+        assert status == 503 and "cannot ask the Docker daemon" in body["error"]["message"]
+        worker.wait_count(0)
+        assert worker.request(S + 62000, "/v1/local/plugin", {})[0] == 200
+        assert len(calls) == 2
