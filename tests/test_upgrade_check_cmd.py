@@ -178,39 +178,3 @@ def test_cmd_usage_errors_exit_2(args: list[str]) -> None:
     with pytest.raises(SystemExit) as done:
         cmd_upgrade_check(args)
     assert done.value.code == 2
-
-
-@pytest.mark.parametrize("remapped", [False, True])
-@pytest.mark.parametrize("remote", [False, True])
-def test_0_13_required_migration_item_reports_this_box_backup_and_remap_state(
-        tmp_path, capsys, remapped, remote):
-    paths = _box(tmp_path, version="0.12.8")
-    with paths.config_file.open("a") as f:
-        if remapped:
-            f.write("userns: {name: boxmunge-remap, offset: 1048576}\n")
-        if remote:
-            f.write("backup_remote: offsite:backups\n")
-    verdict = k3()
-    verdict.update(target="0.13.0", installed="0.12.8")
-    verdict["readiness"]["release"] = "0.13.0"
-    verdict["readiness"]["installed"] = "0.12.8"
-    with patch(RUN, return_value=_shim(verdict, 0)):
-        assert run_upgrade_check(paths, "0.13.0", as_json=True) == 0
-    doc = json.loads(capsys.readouterr().out)
-    item = doc["required"][0]
-    text = item["change"]
-    assert item["kind"] == "required"
-    if remapped:
-        assert "already remapped" in text
-    else:
-        for phrase in ("upgrade migrates Docker", "2-3 minutes", "on top of the usual restart",
-                       "busy hosts", "Free space", "orphan archives", "10%"):
-            assert phrase in text
-    if remote:
-        assert "backup_remote is set" in text
-    else:
-        assert "backup_remote is unset" in text
-        if not remapped:
-            assert "YES" in text and "--accept-no-offsite-backup" in text
-        else:
-            assert "No migration acknowledgement is needed" in text

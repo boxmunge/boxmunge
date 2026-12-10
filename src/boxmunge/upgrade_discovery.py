@@ -388,12 +388,6 @@ def discover_update(paths: BoxPaths, mode: str) -> dict[str, Any]:
             return {"action": "error", "endpoint_error": why,
                     "message": f"Cannot use boxmunge.dev ({why}) or GitHub "
                                f"({line(str(gh), _DETAIL_LIMIT)})"}
-    # The 0.13 hop changes the Docker daemon and needs an explicit target,
-    # even if an endpoint or a partial fallback list omits the breaking row.
-    if (mode != "latest" and current.startswith("0.12.") and candidate is not None
-            and tuple(map(int, candidate["version"].split("."))) >= (0, 13, 0)):
-        blocked = {**candidate, "reason": {"breaking_release": "0.13.0"}}
-        candidate = None
     meta = {"current_version": current, "blocked": blocked, "manual": manual, **meta}
     if held:
         meta["held"] = held

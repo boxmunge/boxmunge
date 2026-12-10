@@ -25,7 +25,6 @@ from boxmunge.upgrade_check_result import (
     CheckResult, check_to_json, exit_code, no_verdict_in_time, parse_check, render_check,
 )
 from boxmunge.upgrade_shim import check_command
-from boxmunge.upgrade_userns import migration_item
 from boxmunge.upgrade_target import (
     TargetError, installed_release, is_newer, not_newer, resolve_target,
 )
@@ -64,17 +63,7 @@ def run_upgrade_check(paths: BoxPaths, version: str | None, *, as_json: bool) ->
         print(f"Running the readiness check of {target} against this box; it can take "
               f"several minutes...", file=sys.stderr, flush=True)
     result = _check(paths, target, installed)
-    item = migration_item(paths, target, installed)
-    if as_json:
-        doc = check_to_json(result)
-        if item is not None:
-            doc["required"] = [{"id": item.id, "kind": item.kind, "title": item.title,
-                                "change": item.change, "verify": item.verify}]
-        print(json.dumps(doc))
-    else:
-        print(render_check(result))
-        if item is not None:
-            print(f"\n[required] {item.title}\n  {item.change}\n  Verify: {item.verify}")
+    print(json.dumps(check_to_json(result)) if as_json else render_check(result))
     return exit_code(result)
 
 
