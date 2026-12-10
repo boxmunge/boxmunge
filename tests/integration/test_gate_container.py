@@ -57,11 +57,11 @@ else:
     raise AssertionError('the login page rendered without apid')
 seen = []
 class Stub(BaseHTTPRequestHandler):
-    # Not the built-in default (graphite/dark), so the page proves the stub was read.
     def do_POST(self):
         self.rfile.read(int(self.headers['Content-Length']))
         seen.append(self.path)
         if self.path == '/v1/gate/appearance.get':
+            # Not the built-in default (graphite/dark), so the page proves the stub was read.
             status, doc = 200, {'ok': True, 'data': {'theme': 'phosphor', 'mode': 'light'}}
         else:
             status, doc = 404, {'ok': False, 'error': {'code': 'not_found', 'message': 'stub: ' + self.path}}
