@@ -722,18 +722,23 @@ The default limit is 256 MiB. Operators may raise it at install with
 `--data-limit-mib N` (up to 1048576 MiB); updates keep the previous limit when
 this flag is omitted. Boxmunge uses Docker's portable local volume driver,
 which provides no per-volume hard write quota. Health warns at 80% of allocated
-disk bytes and reports an error at the limit. New plugin API requests and
+disk bytes and continues warning at the limit. New plugin API requests and
 starts then refuse with a message explaining how to free space or raise the
 limit. Each volume also permits at most **100,000 entries**, including files,
 directories, symlinks and the `/data` root; hard-linked names count separately.
-Health warns at 80,000 entries and reports an error above 100,000. Free entries
+Health warns at 80,000 entries and continues warning above 100,000. Free entries
 to recover; raising the byte limit does not raise the entry limit.
+These plugin-controlled limits do not trigger release rollback during probation.
 
 Admission reads cached measurements while four shared background workers
-refresh them every 30 seconds; each measurement is capped at 30 seconds.
+refresh them every 30 seconds. Volume inspection allows two five-second Docker
+calls; the usage helper allows another 30 seconds.
 After an apid restart or watch reset, a request with no sample waits on its own
-handler thread for up to 30 seconds for the first background measurement, then
-refuses if still unmeasured. A sample more than 120 seconds old refuses at once.
+handler thread for up to 40 seconds for the first background measurement, then
+refuses if still unmeasured. A failed measurement wakes these waiters immediately
+and names its cause. Queueing or slow helper cleanup can exhaust the wait even
+when a measurement will eventually succeed. A sample more than 120 seconds old
+refuses at once.
 Requests continue using a valid last successful sample during refresh or
 temporary measurement errors. Many slow, very large volumes can delay other
 plugins' figures past the freshness bound; those plugins refuse requests until

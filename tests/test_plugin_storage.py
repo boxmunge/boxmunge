@@ -20,12 +20,14 @@ ENTRY = {"uid": 62000, "data_limit_bytes": storage.DEFAULT_LIMIT,
 
 @pytest.fixture(autouse=True)
 def isolated_refresher(monkeypatch):
+    initial_wait = getattr(storage, 'FIRST_SAMPLE_SECONDS', None)
     monkeypatch.setattr(storage, "_start_refresher_locked", lambda: None)
     monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", .02)
+    monkeypatch.setattr(storage, "FIRST_SAMPLE_SECONDS", .02, raising=False)
     with storage._guard:
         storage._cache.clear()
         storage._watched.clear()
-    yield
+    yield initial_wait
     with storage._guard:
         storage._cache.clear()
         storage._watched.clear()
@@ -107,8 +109,8 @@ def test_usage_is_cached_briefly_but_fresh_checks_remeasure(docker, monkeypatch)
     assert storage.usage("dashboard", ENTRY, fresh=True) == 8192 * 1024
 
 
-@pytest.mark.parametrize("used,status", [(79, "ok"), (80, "warn"), (99, "warn"), (100, "error")])
-def test_health_warns_at_eighty_percent_and_errors_at_limit(paths, monkeypatch, used, status):
+@pytest.mark.parametrize("used,status", [(79, "ok"), (80, "warn"), (99, "warn"), (100, "warn")])
+def test_health_warns_at_eighty_percent_including_the_limit(paths, monkeypatch, used, status):
     (paths.config / "plugins.yml").touch()
     monkeypatch.setattr(health.PluginStore, "entries", lambda _: {"dashboard": ENTRY})
     monkeypatch.setattr(health, "measurement", lambda *a, **kw: ((ENTRY["data_limit_bytes"] * used + 99) // 100, 1))
@@ -201,12 +203,31 @@ def test_entry_limit_checks_empty_files_independently_of_bytes(docker, monkeypat
         assert storage.require_room("dashboard", ENTRY, fresh=True) == 4096
 
 
-@pytest.mark.parametrize("files,status", [(79_999, "ok"), (80_000, "warn"), (100_000, "warn"), (100_001, "error")])
+@pytest.mark.parametrize("files,status", [(79_999, "ok"), (80_000, "warn"), (100_000, "warn"), (100_001, "warn")])
 def test_health_reports_entry_limit(paths, monkeypatch, files, status):
     (paths.config / "plugins.yml").touch()
     monkeypatch.setattr(health.PluginStore, "entries", lambda _: {"dashboard": ENTRY})
     monkeypatch.setattr(health, "measurement", lambda *a, **kw: (4096, files))
     assert health.check_plugin_storage(paths).status == status
+
+
+@pytest.mark.parametrize('used,files,limit,remedy', [
+    (storage.DEFAULT_LIMIT, 1, str(storage.DEFAULT_LIMIT), 'Raise'),
+    (4096, 100_001, '100000', 'Free'),
+    (storage.DEFAULT_LIMIT, 100_001, '100000', 'Free'),
+])
+def test_full_plugin_warns_without_rollback_and_admission_still_refuses(paths, monkeypatch, used, files, limit, remedy):
+    from boxmunge.commands.health_cmd import HealthReport
+    (paths.config / 'plugins.yml').touch()
+    monkeypatch.setattr(health.PluginStore, 'entries', lambda _: {'dashboard': ENTRY})
+    monkeypatch.setattr(health, 'measurement', lambda *a, **kw: (used, files))
+    monkeypatch.setattr(storage, 'measurement', lambda *a, **kw: (used, files))
+    check = health.check_plugin_storage(paths)
+    assert HealthReport(checks=[check]).exit_code == 1
+    assert check.status == 'warn'
+    assert all(text in check.detail for text in ('dashboard', limit, remedy, 'API and starts refused'))
+    with pytest.raises(ValueError, match='limit'):
+        storage.require_room('dashboard', ENTRY)
 
 
 def test_correct_large_volume_heal_skips_chown_and_short_deadline(docker, monkeypatch):
@@ -398,7 +419,7 @@ def test_supervisor_measurements_do_not_start_persistent_background_watches(dock
 
 
 def test_first_request_waits_for_the_initial_background_measurement(monkeypatch):
-    monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", 1)
+    monkeypatch.setattr(storage, "FIRST_SAMPLE_SECONDS", 1)
     waiting = threading.Event()
     wait = storage._changed.wait
     def signal_wait(timeout):
@@ -418,6 +439,7 @@ def test_first_request_waits_for_the_initial_background_measurement(monkeypatch)
 def test_missing_initial_sample_waits_only_for_the_measurement_bound(monkeypatch):
     import time
     monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", .02)
+    monkeypatch.setattr(storage, "FIRST_SAMPLE_SECONDS", .02, raising=False)
     waits, wait = [], storage._changed.wait
     def counted(timeout):
         waits.append(timeout)
@@ -452,7 +474,7 @@ def short_sock():
 
 def test_initial_measurement_wait_does_not_block_the_accept_thread(paths, monkeypatch, short_sock):
     from tests.api.test_worker_capacity import worker_server
-    monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", 3)
+    monkeypatch.setattr(storage, "FIRST_SAMPLE_SECONDS", 3)
     waiting, threads = threading.Event(), []
     wait = storage._changed.wait
     def signal_wait(timeout):
@@ -479,3 +501,62 @@ def test_initial_measurement_wait_does_not_block_the_accept_thread(paths, monkey
             status, body = first.result(timeout=1)
             assert status == 200 and body["data"]["used"] == 4096
         assert threads and all("process_request_thread" in name for name in threads)
+
+
+@pytest.mark.parametrize('failure,reason', [('docker', 'Cannot inspect plugin data storage'),
+                                           ('missing', 'data volume is missing')])
+def test_first_sample_failure_wakes_waiter_with_its_cause(paths, docker, registered, monkeypatch, failure, reason):
+    storage.ensure("dashboard", ENTRY)
+    storage.invalidate("dashboard")
+    monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", 1)
+    monkeypatch.setattr(storage, "FIRST_SAMPLE_SECONDS", 1, raising=False)
+    original_run, volumes = storage.run, copy.deepcopy(docker[0])
+    token = storage._track("dashboard", ENTRY, paths=paths)
+    if failure == "docker":
+        def offline(*args, **kwargs):
+            raise storage.DockerError("Docker unavailable")
+        monkeypatch.setattr(storage, "run", offline)
+    else:
+        docker[0].clear()
+    class StopWorker(BaseException):
+        pass
+    waiting = threading.Event()
+    real_wait = storage._changed.wait
+    main = threading.current_thread()
+    def wait(timeout):
+        if threading.current_thread() is main:
+            raise StopWorker()
+        waiting.set()
+        return real_wait(timeout)
+    monkeypatch.setattr(storage._changed, "wait", wait)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(storage.require_room, "dashboard", ENTRY, paths=paths)
+        assert waiting.wait(.5)
+        with pytest.raises(StopWorker):
+            storage._refresher()
+        with pytest.raises(ValueError, match=reason) as refused:
+            request.result(timeout=.25)
+    assert "missing or older" not in str(refused.value)
+    assert token not in storage._inflight
+    # Successful retry clears the old error; it cannot explain a later stale sample.
+    monkeypatch.setattr(storage, 'run', original_run)
+    docker[0].update(volumes)
+    assert storage._refresh('dashboard', ENTRY, token) == (4096, 1)
+    assert storage.require_room('dashboard', ENTRY) == 4096
+    measured_at = storage._cache['dashboard'][1]
+    monkeypatch.setattr(storage, 'time', SimpleNamespace(monotonic=lambda: measured_at + 121))
+    with pytest.raises(ValueError, match='missing or older'):
+        storage.require_room('dashboard', ENTRY)
+
+
+def test_initial_wait_covers_both_inspects_and_the_usage_helper(monkeypatch, isolated_refresher):
+    waits = []
+    assert isolated_refresher == 40
+    monkeypatch.setattr(storage, "FIRST_SAMPLE_SECONDS", isolated_refresher)
+    def wait_for(predicate, timeout):
+        waits.append(timeout)
+        return False
+    monkeypatch.setattr(storage._changed, "wait_for", wait_for)
+    with pytest.raises(ValueError, match="measurement is missing"):
+        storage.require_room("dashboard", ENTRY)
+    assert waits == [40]

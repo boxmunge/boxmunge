@@ -24,6 +24,8 @@ FILE_LIMIT = 100_000
 REFRESH_SECONDS = 30
 STALE_SECONDS = 120
 MEASUREMENT_SECONDS = 30
+FIRST_SAMPLE_SECONDS = 40  # two 5 s volume inspections plus the 30 s helper
+REFRESH_WORKERS = 4
 _LABEL = "io.boxmunge.plugin-data"
 _cache, _guard = {}, threading.Lock()
 _locks = [threading.Lock() for _ in range(128)]
@@ -101,7 +103,7 @@ def invalidate(project):
 
 def _start_refresher_locked():
     if not _workers:
-        for number in range(4):
+        for number in range(REFRESH_WORKERS):
             worker = threading.Thread(target=_refresher, name=f"plugin-storage-{number}", daemon=True)
             _workers.append(worker)
             worker.start()
@@ -122,7 +124,8 @@ def _track(project, entry, *, fresh=False, paths=None):
                 if record[0][0] == uid or (len(_watched) >= 128 and old == next(iter(_watched))):
                     _watched.pop(old)
                     _cache.pop(old, None)
-            current = [identity, copy.deepcopy(entry), object(), time.monotonic() + (REFRESH_SECONDS if fresh else 0), paths]
+            # Last refresh failure is scoped to this registration generation.
+            current = [identity, copy.deepcopy(entry), object(), time.monotonic() + (REFRESH_SECONDS if fresh else 0), paths, None]
             _watched[project] = current
             _cache.pop(project, None)
             _changed.notify_all()
@@ -150,6 +153,9 @@ def _refresher():
         try:
             _refresh(project, record[1], token)
         except (ValueError, RuntimeError, OSError) as exc:
+            with _changed:
+                if _watched.get(project) is record:
+                    record[5] = str(exc)
             _log.warning("Plugin %s storage refresh failed: %s", project, exc)
         finally:
             with _changed:
@@ -226,6 +232,7 @@ def _refresh(project, entry, token):
                 return None
             _cache[project] = (token, time.monotonic(), measured)
             current[3] = time.monotonic() + REFRESH_SECONDS
+            current[5] = None
             _changed.notify_all()
         return measured
 
@@ -242,11 +249,16 @@ def measurement(project, entry, *, fresh=False, paths=None):
         if cached is None and not fresh:
             def ready():
                 current = _watched.get(project)
-                return project in _cache or current is None or current[2] is not token
-            _changed.wait_for(ready, timeout=MEASUREMENT_SECONDS)
+                return (project in _cache or current is None or current[2] is not token
+                        or current[5] is not None)
+            _changed.wait_for(ready, timeout=FIRST_SAMPLE_SECONDS)
             cached = _cache.get(project)
         if cached and cached[0] is token and time.monotonic() - cached[1] <= STALE_SECONDS:
             return cached[2]
+        current = _watched.get(project)
+        if current is not None and current[2] is token and current[5] is not None:
+            raise ValueError(f"Plugin {project} data measurement failed: {current[5]} "
+                             "Retry shortly; inspect plugin storage and Docker over SSH if this persists.")
     raise ValueError(f"Plugin {project} data measurement is missing or older than 120 seconds. "
                      "Retry shortly; inspect plugin storage and Docker over SSH if this persists.")
 
