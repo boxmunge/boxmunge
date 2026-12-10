@@ -48,19 +48,32 @@ def signed(digest):
                                     'image': {'docker-manifest-digest': digest}, 'type': 'cosign container image signature'},
                        'optional': {}}]))
 if tool == 'gh':
-    mode = env['GH_MODE']
-    if args[:2] == ['release', 'view']:
-        if mode == 'absent':
-            print('release not found', file=sys.stderr); sys.exit(1)
-        if mode == 'reworded':
-            print('Release not found for this tag', file=sys.stderr); sys.exit(1)
-        if mode == 'error':
-            print('HTTP 502: Bad Gateway', file=sys.stderr); sys.exit(1)
-        print({'draft': 'true', 'published': 'false', 'odd': 'null'}[mode]); sys.exit(0)
-    if args[0] == 'api':
-        if mode == 'error':
-            sys.exit(1)
-        print('\\n'.join(env['GH_TAGS'].split())); sys.exit(0)
+    if env['GH_MODE'] == 'error':
+        print('HTTP 502: Bad Gateway', file=sys.stderr); sys.exit(1)
+    rows = [row.split(':') for row in env['GH_RELEASES'].split()]
+    jq = args[args.index('--jq') + 1]
+    for tag, draft in rows:
+        print(tag + '\\t' + draft if '@tsv' in jq else tag)
+    sys.exit(0)
+if tool == 'curl':
+    url = args[-1]
+    if '/token?' in url:
+        sys.stdin.read()
+        assert '-f' in ''.join(a for a in args if a.startswith('-') and not a.startswith('--'))
+        print(json.dumps({'token': 'registry-token'})); sys.exit(0)
+    registry = env['REGISTRY']
+    auth = pathlib.Path(args[args.index('-H') + 1][1:]).read_text()
+    assert auth == 'Authorization: Bearer registry-token\\n', auth
+    status, headers, body = {
+        'absent': (404, '', {'errors': [{'code': 'MANIFEST_UNKNOWN'}]}),
+        'no-repository': (404, '', {'errors': [{'code': 'NAME_UNKNOWN'}]}),
+        'denied-404': (404, '', {'errors': [{'code': 'DENIED'}]}),
+        'error': (503, '', {'errors': [{'code': 'UNAVAILABLE'}]}),
+        'present': (200, 'Docker-Content-Digest: ' + env['EXISTING_DIGEST'] + '\\r\\n', {}),
+    }[registry]
+    pathlib.Path(args[args.index('-o') + 1]).write_text(json.dumps(body))
+    pathlib.Path(args[args.index('-D') + 1]).write_text('HTTP/2 %d\\r\\n%s\\r\\n' % (status, headers))
+    print(status, end=''); sys.exit(0)
 if tool == 'docker' and args[0] == 'login':
     assert sys.stdin.read().strip() == 'local-token'
     pathlib.Path(config).mkdir(parents=True, exist_ok=True)
@@ -68,15 +81,22 @@ if tool == 'docker' and args[0] == 'login':
 if tool == 'docker' and args[:2] == ['buildx', 'build']:
     pathlib.Path(args[args.index('--metadata-file') + 1]).write_text(
         json.dumps({'containerimage.digest': env['DIGEST']}))
-if tool == 'cosign' and args[0] == 'verify' and args[-1].endswith(':' + env['VERSION']):
-    # The tag an earlier run may have pushed.
+if tool == 'cosign' and args[0] == 'verify' and args[-1].endswith('@' + env['EXISTING_DIGEST']):
+    # The digest the tag already names, from an earlier run.
+    counter = pathlib.Path(env['RUNNER_TEMP'], 'existing-verifies')
+    n = int(counter.read_text()) + 1 if counter.exists() else 1
+    counter.write_text(str(n))
+    if env['VERIFY_ERROR'] == ('first', 'second')[n - 1]:
+        print('Error: getting Rekor public keys: 503 Service Unavailable', file=sys.stderr); sys.exit(1)
     existing = env['EXISTING']
-    if '--certificate-github-workflow-sha' in args:
+    with_sha = '--certificate-github-workflow-sha' in args
+    if with_sha:
         assert args[args.index('--certificate-github-workflow-sha') + 1] == env['GITHUB_SHA']
-        if existing == 'this-commit':
-            signed(env['EXISTING_DIGEST']); sys.exit(0)
-        sys.exit(1)
-    sys.exit(0 if existing == 'other-commit' else 1)
+    if existing == 'this-commit' or (existing == 'other-commit' and not with_sha):
+        signed(env['EXISTING_DIGEST']); sys.exit(0)
+    print('Error: no matching signatures: certificate extension mismatch' if existing == 'other-commit'
+          else 'Error: no signatures found', file=sys.stderr)
+    sys.exit(1)
 if env['FAIL'] and (args[0] == env['FAIL'] or ' '.join(args[:2]) == env['FAIL']):
     sys.exit(1)
 if tool == 'cosign' and args[0] == 'verify':
@@ -84,22 +104,30 @@ if tool == 'cosign' and args[0] == 'verify':
 '''
 
 
-def _run(tmp_path, step, version='0.13.0', *, fail='', existing='', gh='absent', tags='v0.13.0'):
+def _run(tmp_path, step, version='0.13.0', *, fail='', existing='', gh='ok', releases='', registry=None,
+         verify_error=''):
     calls = tmp_path / 'calls.jsonl'
-    calls.unlink(missing_ok=True)
-    for tool in ('docker', 'cosign', 'gh'):
+    for leftover in (calls, tmp_path / 'existing-verifies'):
+        leftover.unlink(missing_ok=True)
+    for tool in ('docker', 'cosign', 'gh', 'curl'):
         path = tmp_path / tool
         path.write_text(_STUB)
         path.chmod(0o755)
+    if registry is None:
+        registry = 'present' if existing else 'absent'
     env = {**os.environ, 'PATH': str(tmp_path) + os.pathsep + os.environ['PATH'],
            'GITHUB_REF_NAME': 'v' + version, 'GITHUB_ACTOR': 'boxmunge', 'RUNNER_TEMP': str(tmp_path),
            'GITHUB_REPOSITORY': 'boxmunge/boxmunge', 'GITHUB_SHA': SHA, 'CALLS': str(calls),
            'DIGEST': DIGEST, 'EXISTING_DIGEST': EXISTING_DIGEST, 'FAIL': fail, 'EXISTING': existing,
-           'VERSION': version, 'TMPDIR': str(tmp_path), 'GH_MODE': gh, 'GH_TAGS': tags}
+           'VERSION': version, 'TMPDIR': str(tmp_path), 'GH_MODE': gh, 'GH_RELEASES': releases,
+           'REGISTRY': registry, 'VERIFY_ERROR': verify_error}
     for name in ('DOCKER_CONFIG', 'REGISTRY_TOKEN', 'GH_TOKEN'):
         env.pop(name, None)
     env.update({k: v.replace('${{ github.token }}', 'local-token') for k, v in step.get('env', {}).items()})
-    proc = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']],
+    # The runner's own shell for a run step without `shell:`: bash -e {0}.
+    script = tmp_path / 'step.sh'
+    script.write_text(step['run'])
+    proc = subprocess.run(['bash', '--noprofile', '--norc', '-e', str(script)],
                           cwd=REPO, capture_output=True, text=True, timeout=30, env=env)
     actual = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
     return proc, [c[:-1] for c in actual], [c[-1] for c in actual]
@@ -148,25 +176,37 @@ def test_starter_image_names_its_source_repository():
     assert 'LABEL org.opencontainers.image.source="https://github.com/boxmunge/boxmunge"\n' in text
 
 
-@pytest.mark.parametrize('gh,ok,message', [
-    ('absent', True, 'No release of v0.13.0 yet'),
-    ('draft', True, 'resuming it'),
-    ('published', False, 'already published; a published release is not re-run'),
-    ('error', False, 'could not read the release state'),
-    # Only gh's exact wording counts as absent; anything else fails closed.
-    ('reworded', False, 'could not read the release state'),
-    ('odd', False, "unexpected release state 'null'")])
-def test_a_published_release_is_never_re_run_and_errors_fail_closed(tmp_path, gh, ok, message):
-    proc, actual, _ = _run(tmp_path, GATE, gh=gh)
+def test_every_new_step_runs_strict():
+    for step in (GATE, SINGLE, STAGE, ANONYMOUS):
+        assert step['run'].startswith('set -euo pipefail\n') and 'shell' not in step
+
+
+@pytest.mark.parametrize('releases,ok,message', [
+    ('', True, 'No release of v0.13.0 yet'),
+    ('v0.12.0:false v0.13.0-rc.1:false', True, 'No release of v0.13.0 yet'),
+    ('v0.13.0:true', True, 'resuming it'),
+    ('v0.13.0:false', False, 'already published; a published release is not re-run'),
+    # A published release beside a stray draft is still published.
+    ('v0.13.0:true v0.13.0:false', False, 'already published'),
+    ('v0.13.0:true v0.13.0:true', False, '2 draft releases have the tag v0.13.0'),
+    ('v0.13.00:false v0.13.0-rc.1:true', True, 'No release of v0.13.0 yet')])
+def test_a_published_release_is_never_re_run(tmp_path, releases, ok, message):
+    proc, actual, _ = _run(tmp_path, GATE, releases=releases)
     assert (proc.returncode == 0) == ok, proc.stderr
     assert message in proc.stdout
-    assert [c[:3] for c in actual] == [['gh', 'release', 'view']]
+    (call,) = actual
+    assert call[:3] == ['gh', 'api', '--paginate'] and call[3] == 'repos/boxmunge/boxmunge/releases'
 
 
-@pytest.mark.parametrize('tags,ok', [('v0.13.0', True), ('v0.12.0 v0.13.0 v0.13.0-rc.1', True),
-                                     ('v0.13.0 v0.13.0', False), ('v0.12.0', False)])
-def test_exactly_one_release_has_the_tag(tmp_path, tags, ok):
-    proc, _, _ = _run(tmp_path, SINGLE, gh='draft', tags=tags)
+def test_a_release_list_error_fails_closed(tmp_path):
+    proc, _, _ = _run(tmp_path, GATE, gh='error')
+    assert proc.returncode != 0 and 'resuming' not in proc.stdout and 'No release' not in proc.stdout
+
+
+@pytest.mark.parametrize('releases,ok', [('v0.13.0:true', True), ('v0.12.0:false v0.13.0:true v0.13.0-rc.1:false', True),
+                                         ('v0.13.0:true v0.13.0:true', False), ('v0.12.0:false', False)])
+def test_exactly_one_release_has_the_tag(tmp_path, releases, ok):
+    proc, _, _ = _run(tmp_path, SINGLE, releases=releases)
     assert (proc.returncode == 0) == ok, proc.stderr
 
 
@@ -174,18 +214,35 @@ def test_listing_releases_fails_closed(tmp_path):
     assert _run(tmp_path, SINGLE, gh='error')[0].returncode != 0
 
 
+def _cmds(actual):
+    return [c[:2] for c in actual]
+
+
+def _assert_tag_resolved(actual, version):
+    token, manifest = [c for c in actual if c[0] == 'curl']
+    assert token[-1] == 'https://ghcr.io/token?service=ghcr.io&scope=repository:boxmunge/dashboard-starter:pull'
+    assert '--config' in token and token[token.index('--config') + 1] == '-'  # credentials on stdin
+    assert manifest[-1] == f'https://ghcr.io/v2/boxmunge/dashboard-starter/manifests/{version}'
+    assert not any('local-token' in arg or 'registry-token' in arg for call in actual for arg in call)
+
+
 @pytest.mark.parametrize('version', ['0.13.0', '0.13.0-rc.1'])
-@pytest.mark.parametrize('existing', ['', 'unsigned'])
+@pytest.mark.parametrize('existing,registry', [('', 'absent'), ('', 'no-repository'), ('unsigned', 'present')])
 @pytest.mark.parametrize('fail', ['', 'buildx build', 'sign', 'verify'])
-def test_a_new_tag_is_built_pushed_and_signed_at_this_commit(tmp_path, version, existing, fail):
-    proc, actual, _ = _run(tmp_path, STAGE, version, fail=fail, existing=existing)
+def test_a_new_tag_is_built_pushed_and_signed_at_this_commit(tmp_path, version, existing, registry, fail):
+    proc, actual, _ = _run(tmp_path, STAGE, version, fail=fail, existing=existing, registry=registry)
     tag = f'{IMAGE}:{version}'
-    # The tag is checked for this commit's signature, then for any of this release's, before any push.
-    _assert_release_identity(actual[1], version, tag, sha=True)
-    _assert_release_identity(actual[2], version, tag)
-    assert actual[3] == ['docker', 'buildx', 'create', '--name', 'starter-publish',
-                         '--driver', 'docker-container', '--use']
-    build = actual[4]
+    _assert_tag_resolved(actual, version)
+    checks = [c for c in actual if c[:2] == ['cosign', 'verify'] and c[-1] == f'{IMAGE}@{EXISTING_DIGEST}']
+    if existing:
+        # The digest the tag names is checked for this commit's signature, then for any of this release's.
+        _assert_release_identity(checks[0], version, f'{IMAGE}@{EXISTING_DIGEST}', sha=True)
+        _assert_release_identity(checks[1], version, f'{IMAGE}@{EXISTING_DIGEST}')
+        assert f'{tag} ({EXISTING_DIGEST}) is unsigned' in proc.stdout
+    assert len(checks) == (2 if existing else 0)
+    create = actual.index(['docker', 'buildx', 'create', '--name', 'starter-publish',
+                           '--driver', 'docker-container', '--use'])
+    build = actual[create + 1]
     assert build[:3] == ['docker', 'buildx', 'build']
     assert build[build.index('--file') + 1] == 'plugins/dashboard-starter/Dockerfile'
     assert build[-1] == '.' and '--push' in build
@@ -208,8 +265,8 @@ def test_a_rerun_reuses_the_image_this_commit_already_signed(tmp_path, version):
     assert proc.returncode == 0, proc.stderr
     assert f'Reusing {IMAGE}@{EXISTING_DIGEST}' in proc.stdout
     # Nothing is built, pushed or signed again.
-    assert [c[:2] for c in actual] == [['docker', 'login'], ['cosign', 'verify']]
-    _assert_release_identity(actual[1], version, f'{IMAGE}:{version}', sha=True)
+    assert _cmds(actual) == [['docker', 'login'], ['curl', '-fsS'], ['curl', '-sS'], ['cosign', 'verify']]
+    _assert_release_identity(actual[-1], version, f'{IMAGE}@{EXISTING_DIGEST}', sha=True)
     assert (tmp_path / 'dashboard-starter.digest').read_text() == EXISTING_DIGEST + '\n'
 
 
@@ -218,8 +275,33 @@ def test_a_tag_signed_at_another_commit_is_refused(tmp_path, version):
     proc, actual, _ = _run(tmp_path, STAGE, version, existing='other-commit')
     assert proc.returncode != 0
     assert f'{IMAGE}:{version} is signed by this release\'s tag at another commit' in proc.stdout
-    assert [c[:2] for c in actual] == [['docker', 'login'], ['cosign', 'verify'], ['cosign', 'verify']]
+    assert _cmds(actual)[-2:] == [['cosign', 'verify'], ['cosign', 'verify']]
+    assert not any(c[:2] == ['docker', 'buildx'] for c in actual)
     assert not (tmp_path / 'dashboard-starter.digest').exists()
+
+
+@pytest.mark.parametrize('existing', ['unsigned', 'other-commit', 'this-commit'])
+@pytest.mark.parametrize('which', ['first', 'second'])
+def test_a_cosign_error_stops_the_job_instead_of_reading_as_unsigned(tmp_path, existing, which):
+    """A Rekor, TUF or registry error is not "unsigned": nothing is built,
+    pushed, signed or replaced, whichever check it hits."""
+    if existing == 'this-commit' and which == 'second':
+        pytest.skip('a match on the first check needs no second')
+    proc, actual, _ = _run(tmp_path, STAGE, existing=existing, verify_error=which)
+    assert proc.returncode != 0
+    assert 'Rekor public keys: 503' in proc.stderr
+    assert f'could not check the signature of {IMAGE}@{EXISTING_DIGEST}' in proc.stdout
+    assert 'is signed by this release' not in proc.stdout and 'Reusing' not in proc.stdout
+    assert not any(c[:2] in (['docker', 'buildx'], ['cosign', 'sign']) for c in actual)
+    assert len([c for c in actual if c[:2] == ['cosign', 'verify']]) == (1 if which == 'first' else 2)
+    assert not (tmp_path / 'dashboard-starter.digest').exists()
+
+
+@pytest.mark.parametrize('registry,message', [('error', 'answered HTTP 503'), ('denied-404', 'unexpected 404')])
+def test_a_registry_error_resolving_the_tag_stops_the_job(tmp_path, registry, message):
+    proc, actual, _ = _run(tmp_path, STAGE, registry=registry)
+    assert proc.returncode != 0 and message in proc.stdout
+    assert not any(c[0] == 'cosign' or c[:2] == ['docker', 'buildx'] for c in actual)
 
 
 @pytest.mark.parametrize('version', ['0.13.0', '0.13.0-rc.1'])

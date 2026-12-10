@@ -130,28 +130,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           # A re-run may resume a draft an earlier run left; it must never
           # touch a published release (re-drafting it would withdraw it from
-          # boxes). Any answer but "no release" or "a draft" stops the job.
-          if state="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --json isDraft --jq .isDraft 2> "$RUNNER_TEMP/release-view.err")"; then
-            case "$state" in
-              true) echo "A draft of $GITHUB_REF_NAME exists from an earlier run; resuming it." ;;
-              false) echo "::error::$GITHUB_REF_NAME is already published; a published release is not re-run."
-                     exit 1 ;;
-              *) echo "::error::unexpected release state '$state' for $GITHUB_REF_NAME"; exit 1 ;;
-            esac
-          # Only gh's exact "release not found" counts as no release. Any
-          # other wording (an API error, or a future gh that words it
-          # differently) fails closed on purpose: stopping a release is
-          # safe, while treating a published one as absent is not.
-          elif [[ "$(cat "$RUNNER_TEMP/release-view.err")" == "release not found" ]]; then
-            echo "No release of $GITHUB_REF_NAME yet."
-          else
-            cat "$RUNNER_TEMP/release-view.err" >&2
-            echo "::error::could not read the release state of $GITHUB_REF_NAME; not continuing."
+          # boxes). Every release is listed (drafts included, every page);
+          # any API error fails the step. One draft or none continues.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | [.tag_name, .draft] | @tsv' \
+            > "$RUNNER_TEMP/releases.tsv"
+          matching="$(awk -F '\t' -v tag="$GITHUB_REF_NAME" '$1 == tag' "$RUNNER_TEMP/releases.tsv")"
+          if grep -q $'\tfalse$' <<< "$matching"; then
+            echo "::error::$GITHUB_REF_NAME is already published; a published release is not re-run."
             exit 1
           fi
+          count="$(grep -c . <<< "$matching" || true)"
+          case "$count" in
+            0) echo "No release of $GITHUB_REF_NAME yet." ;;
+            1) echo "A draft of $GITHUB_REF_NAME exists from an earlier run; resuming it." ;;
+            *) echo "::error::$count draft releases have the tag $GITHUB_REF_NAME; delete the extra drafts by hand, then re-run."
+               exit 1 ;;
+          esac
 
       # The tagged commit supplies release-lint.py (stdlib only) and the starter
       # build context. Nothing from PyPI is installed or run in this job. The
@@ -254,6 +251,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           # A re-run resumes the earlier run's draft; a second release with
           # the same tag (a duplicate draft) would make every later step's
           # view of "the release" ambiguous, so it stops the run instead.
@@ -285,38 +283,98 @@ jobs:
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           # Candidates keep their full semver: vX.Y.Z-rc.N -> X.Y.Z-rc.N.
           version="${GITHUB_REF_NAME#v}"
           [[ "$GITHUB_REF_NAME" == v* && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] \
             || { echo "::error::not a release tag"; exit 1; }
-          image=ghcr.io/boxmunge/dashboard-starter
-          # This release's exact identity; ui enable verifies the same one.
+          repository=boxmunge/dashboard-starter
+          image="ghcr.io/$repository"
+          # This release's exact identity; plugin install verifies the same one.
           verify() {
-            cosign verify \
+            cosign verify --output json \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-identity "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v$version" \
               --certificate-github-workflow-repository boxmunge/boxmunge \
               "$@"
           }
+          # Whether $image@$digest carries a matching signature: returns 0
+          # when it does and 10 when cosign reports no (matching) signature.
+          # Any other cosign error (registry, Rekor, TUF, network) stops the
+          # job: it must never be read as "unsigned" and lead to a rebuild.
+          signature() {
+            local rc=0
+            verify "$@" "$image@$digest" > "$RUNNER_TEMP/verify.json" 2> "$RUNNER_TEMP/verify.err" || rc=$?
+            (( rc == 0 )) && return 0
+            if grep -qiE 'no signatures found|no matching signatures' "$RUNNER_TEMP/verify.err"; then
+              return 10
+            fi
+            cat "$RUNNER_TEMP/verify.err" >&2
+            echo "::error::could not check the signature of $image@$digest (cosign exit $rc); nothing was built or replaced."
+            exit 1
+          }
           export DOCKER_CONFIG="$RUNNER_TEMP/starter-docker"
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # Resolve the tag through the registry API. Only a 404 whose
+          # registry error codes say the tag or repository is unknown means
+          # no tag; any other answer stops the job.
+          printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$REGISTRY_TOKEN" \
+            | curl -fsS --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$repository:pull" \
+            > "$RUNNER_TEMP/registry-token.json"
+          ( umask 077; python3 -c 'import json, sys; print("Authorization: Bearer " + json.load(open(sys.argv[1]))["token"])' \
+              "$RUNNER_TEMP/registry-token.json" > "$RUNNER_TEMP/registry-auth" )
+          status="$(curl -sS -o "$RUNNER_TEMP/tag-body" -D "$RUNNER_TEMP/tag-headers" -w '%{http_code}' \
+            -H @"$RUNNER_TEMP/registry-auth" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/$repository/manifests/$version")"
+          rm -f "$RUNNER_TEMP/registry-auth" "$RUNNER_TEMP/registry-token.json"
+          digest=""
+          case "$status" in
+            200) digest="$(python3 -c '
+          import sys
+          for line in open(sys.argv[1], encoding="latin-1"):
+              name, _, value = line.partition(":")
+              if name.strip().lower() == "docker-content-digest":
+                  print(value.strip())' "$RUNNER_TEMP/tag-headers")"
+                 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+                   || { echo "::error::the registry named no digest for $image:$version"; exit 1; } ;;
+            404) python3 -c '
+          import json, sys
+          codes = {e.get("code") for e in json.load(open(sys.argv[1])).get("errors", [])}
+          sys.exit(0 if codes and codes <= {"MANIFEST_UNKNOWN", "NAME_UNKNOWN"} else 1)' "$RUNNER_TEMP/tag-body" \
+                 || { cat "$RUNNER_TEMP/tag-body" >&2; echo "::error::unexpected 404 for $image:$version"; exit 1; } ;;
+            *) cat "$RUNNER_TEMP/tag-body" >&2
+               echo "::error::the registry answered HTTP $status for $image:$version; nothing was built or replaced."
+               exit 1 ;;
+          esac
           # A re-run reuses the image an earlier run of this release signed
           # at this commit, never rebuilding or re-signing it. One signed for
           # this tag at another commit (the tag was moved) is refused. A tag
           # that is missing or unsigned is built, pushed and signed.
-          if signed="$(verify --certificate-github-workflow-sha "$GITHUB_SHA" "$image:$version" 2> /dev/null)"; then
-            digest="$(python3 -c '
+          build=true
+          if [[ -n "$digest" ]]; then
+            rc=0
+            signature --certificate-github-workflow-sha "$GITHUB_SHA" || rc=$?
+            if (( rc == 0 )); then
+              python3 -c '
           import json, sys
-          digests = {s["critical"]["image"]["docker-manifest-digest"] for s in json.loads(sys.stdin.read())}
-          print(digests.pop() if len(digests) == 1 else "")' <<< "$signed")"
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
-              || { echo "::error::the signed $image:$version names no single digest"; exit 1; }
-            echo "Reusing $image@$digest, already signed by this release at $GITHUB_SHA."
-          elif verify "$image:$version" > /dev/null 2>&1; then
-            echo "::error::$image:$version is signed by this release's tag at another commit; the tag was" \
-              "moved after that image was published. Not replacing it; inspect the tag and the image."
-            exit 1
-          else
+          digests = {s["critical"]["image"]["docker-manifest-digest"] for s in json.load(open(sys.argv[1]))}
+          sys.exit(0 if digests == {sys.argv[2]} else 1)' "$RUNNER_TEMP/verify.json" "$digest" \
+                || { echo "::error::the signature of $image@$digest names another digest"; exit 1; }
+              echo "Reusing $image@$digest, already signed by this release at $GITHUB_SHA."
+              build=false
+            else
+              rc=0
+              signature || rc=$?
+              if (( rc == 0 )); then
+                echo "::error::$image:$version is signed by this release's tag at another commit; the tag was" \
+                  "moved after that image was published. Not replacing it; inspect the tag and the image."
+                exit 1
+              fi
+              echo "$image:$version ($digest) is unsigned; building it again."
+            fi
+          fi
+          if [[ "$build" == true ]]; then
             # A docker-container builder reports the pushed manifest's digest
             # as containerimage.digest; the default docker driver may not.
             docker buildx create --name starter-publish --driver docker-container --use
@@ -329,12 +387,13 @@ jobs:
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
               || { echo "::error::build did not return a sha256 digest"; exit 1; }
             cosign sign --yes "$image@$digest"
-            verify --certificate-github-workflow-sha "$GITHUB_SHA" "$image@$digest"
+            verify --certificate-github-workflow-sha "$GITHUB_SHA" "$image@$digest" > /dev/null
           fi
           printf '%s\n' "$digest" > "$RUNNER_TEMP/dashboard-starter.digest"
 
       - name: Check the dashboard starter pulls anonymously
         run: |
+          set -euo pipefail
           # Boxes pull and verify without credentials. An empty Docker config
           # makes every registry request anonymous, so a private package
           # fails here, before the release is public.
@@ -343,11 +402,11 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no starter digest recorded"; exit 1; }
           DOCKER_CONFIG="$(mktemp -d)"
           export DOCKER_CONFIG
-          cosign verify \
+          cosign verify --output json \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v$version" \
             --certificate-github-workflow-repository boxmunge/boxmunge \
-            "ghcr.io/boxmunge/dashboard-starter@$digest" \
+            "ghcr.io/boxmunge/dashboard-starter@$digest" > /dev/null \
             || { echo "::error::ghcr.io/boxmunge/dashboard-starter@$digest does not pull and verify anonymously." \
                    "Make the package public in its GitHub package settings, then re-run: the re-run reuses" \
                    "the image this run already signed."; exit 1; }

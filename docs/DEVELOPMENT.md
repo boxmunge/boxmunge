@@ -604,11 +604,14 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
 
    Re-running a failed release run resumes it. Runs for one tag never overlap (a
    re-run waits for the one before it). The publish job first refuses a release that is
-   already published: a published release is never re-run, and an error reading its state
-   stops the job too. It then checks exactly one release carries the tag. A starter image
-   this release already signed at the same commit is reused as it is, not rebuilt or
-   re-signed; one signed for the tag at another commit (the tag was moved) is refused; a
-   missing or unsigned one is built, pushed and signed. Never publish a draft by hand while
+   already published, or has more than one draft: a published release is never re-run,
+   and an error listing releases stops the job too. After drafting, it checks exactly one
+   release carries the tag. The starter tag is resolved to its digest first. A digest this
+   release already signed at the same commit is reused as it is, not rebuilt or re-signed;
+   one signed for the tag at another commit (the tag was moved) is refused; a missing tag,
+   or a digest cosign reports as having no (matching) signature, is built, pushed and
+   signed. Any other registry or cosign error stops the job without building or replacing
+   anything. Never publish a draft by hand while
    a run for its tag is in progress or may be re-run. The notes
    are that generated preamble followed by GitHub's generated changelog, the pull requests since
    the previous release. The changelog quotes PR titles, so the workflow turns any marker in it
