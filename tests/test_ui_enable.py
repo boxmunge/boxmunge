@@ -36,6 +36,8 @@ def box(paths, monkeypatch):
                         lambda *a, **kw: writer(*a, **{**kw, "owner": (os.getuid(), os.getgid())}))
     monkeypatch.setattr(ui_config, "read", lambda p: reader(p, owner=os.getuid()))
     monkeypatch.setattr(ui_enable, "PluginStore", lambda p: PluginStore(p, owner=os.getuid()))
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda p: PluginStore(p, owner=os.getuid()).read()
+                        if (p.config / "plugins.yml").exists() else {})
     monkeypatch.setattr(ui_enable, "check_hosts", lambda p, hosts: DnsReport(
         ("203.0.113.10", "2001:db8::10"), "fixture", tuple(HostCheck(h) for h in hosts)))
     paths.audit_log.touch()

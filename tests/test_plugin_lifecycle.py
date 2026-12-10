@@ -55,6 +55,9 @@ class Backend:
     def refresh(self, name, entry):
         self._call("refresh")
 
+    def reroute(self, entries):
+        self._call("reroute")
+
     def withdraw(self, name, entry, entries):
         assert entry["phase"] == "failed"
         self._call("withdraw")

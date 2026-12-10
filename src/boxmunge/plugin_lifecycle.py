@@ -184,7 +184,10 @@ class PluginManager:
         problems = []
         with exclusive_lock(self.paths.config / "plugins.lock"):
             entries = self.store.entries()
-            active = {name: entry for name, entry in entries.items() if entry["phase"] == "active"}
+            # Heal routes active plugins only; every other registration keeps
+            # its host as a held site (an interrupted install shows as failed).
+            routing = {name: entry if entry["phase"] != "installing" else {**entry, "phase": "failed"}
+                       for name, entry in entries.items()}
             for name, entry in entries.items():
                 if entry["phase"] != "active":
                     problems.append(f"Plugin {name} is {entry['phase']}; complete its install or removal over SSH.")
@@ -209,7 +212,7 @@ class PluginManager:
                         self.backend.provision(name, entry, {"plugin": {"name": name, "api": ">=1.0,<2.0",
                             "role": entry["release"]["role"], "grant": declaration(entry),
                             "routes": {"host": "ui"}}})
-                        self.backend.activate(name, entry, active)
+                        self.backend.activate(name, entry, routing)
                     outcome(self.audit, self.paths, "operator:supervisor", "plugin.heal", "succeeded", metadata)
                 except Exception as exc:
                     try:
@@ -217,6 +220,12 @@ class PluginManager:
                     except Exception:
                         pass  # the aggregate report still names this plugin
                     problems.append(f"Plugin {name} could not be healed: {type(exc).__name__}: {str(exc).rstrip('.')}. Retry plugin heal over SSH.")
+            if entries and not any(entry["phase"] == "active" for entry in entries.values()):
+                try:  # no activation writes them: still render held sites and the auth host
+                    self.backend.reroute(routing)
+                except Exception as exc:
+                    problems.append(f"The UI routes could not be written: {type(exc).__name__}: {exc}. "
+                                    "Retry plugin heal over SSH.")
             if problems:
                 from boxmunge.plugin_report import report
                 report(self.paths, problems)

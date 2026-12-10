@@ -251,8 +251,13 @@ class DockerPluginBackend:
         unit = f"boxmunge-apid@{self.offset + entry['uid']}"
         systemctl("disable", "--now", unit + ".socket")
         systemctl("stop", unit + ".service")
+        self.reroute(entries)
+
+    def reroute(self, entries):
+        """Write the gate's host map and the UI's Caddy sites again for
+        `entries` (every registration: routed when installing or active,
+        a held 503 site when failed or removing), if they were ever written."""
         if os.path.lexists(self.paths.caddy_sites / "boxmunge-ui.conf"):
-            # Both list only installing and active plugins.
             token = gate_runtime(self.paths, self.auth_host, entries, self.offset)
             ingress(self.paths, self.auth_host, entries, token)
 
