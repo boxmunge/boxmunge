@@ -21,16 +21,19 @@ def _recommendation(paths, name):
     collision = compose_project_collision(paths, name)
     if collision:
         return f"{collision.message}. {collision.remedy}"
-    return f"Existing project {name} keeps working in the platform namespace. " + rename_recommendation(name)
+    if is_platform_name(name):
+        return f"Existing project {name} keeps working in the platform namespace. " + rename_recommendation(name)
+    return None
 
 def check_registry_drift(paths: BoxPaths) -> HealthCheck:
     """Warn for each registered name left behind by an unfinished removal
     (no project directory, but deploy, scan or health state). A name never
     deployed is just awaiting its first deploy: ok."""
-    names = read_registry(paths).names
+    registry = read_registry(paths)
+    names = registry.names
     recommendations = "; ".join(
-        _recommendation(paths, name)
-        for name in sorted(names) if is_platform_name(name))
+        advice for name in sorted(names | {line.strip() for line in registry.unparsed})
+        if (advice := _recommendation(paths, name)))
     def detail_with_recommendations(detail):
         return detail + ("; " + recommendations if recommendations else "")
     unfinished = unfinished_removals(names, paths)
