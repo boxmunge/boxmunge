@@ -368,15 +368,18 @@ the cache in a volume named like the worker; a new worker removes it.
 The worker runs BuildKit rootless. It is an ordinary container, not privileged,
 in the daemon's user namespace (on a remapped box, the project containers'
 range), as the uid and gid of the system account `boxmunge-build`: no login, no
-home, no subordinate ids, in no other group, made by the install and every
-upgrade (`health` warns, as `build-account`, when it is missing or unusable,
-and builds fail naming the fix). A build step's root is that uid, and its other
-ids are subordinate ids: on a remapped box, every container id but 0 and the
-account's, all inside the box's remapped range, where the account only supplies
-the numbers; otherwise 100000-165535, which no host account uses (`health` warns
-if one does). On a box that does not remap, the worker runs as that account on
-the host, which nobody logs in as (before 0.12.8 it was uid 1000, often the
-first login account). Its uid is a system one, so a project service may run as
+home, in no other group, made by the install and every upgrade (`health` warns,
+as `build-account`, when it is missing or unusable, and builds fail naming the
+fix). A build step's root is that uid, and its other ids are subordinate ids:
+on a remapped box, every container id but 0 and the account's, all inside the
+box's remapped range, where the account only supplies the numbers; otherwise
+the account's own block of 65536 subordinate ids, reserved for it in
+`/etc/subuid` and `/etc/subgid` above 1,000,000, clear of every other account's
+range and id (builds refuse, and `health` warns, if another account's range or
+id comes to overlap it). On a box that does not remap, the worker runs as that
+account on the host, which nobody logs in as. Before 0.12.8 it was uid 1000,
+often the first login account, and steps used 100000-165535, which cloud
+images usually give that same account as its subordinate range. Its uid is a system one, so a project service may run as
 the same number (images often use 999): a number, not an account, which gives
 neither access to the other's files outside Docker. All projects' workers share
 the account.

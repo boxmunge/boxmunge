@@ -8,10 +8,11 @@ import pytest
 
 from boxmunge import build_cache
 from boxmunge import project_builder as builders
+from boxmunge.build_account import BuildIds
 from boxmunge.docker_run import DockerError
 
 WORKER, BUILDER, CACHE = 'boxmunge-build-shop', 'boxmunge-shop', 'boxmunge-build-shop.cache'
-IDS = (990, 991)
+IDS = BuildIds(990, 991, 1048576)
 USER = '990:991'
 OWNER = '990:991:remapped'  # the cache label: the ids, and the daemon remapping them
 
@@ -25,6 +26,7 @@ def _use(monkeypatch, run):
 @pytest.fixture(autouse=True)
 def build_account(monkeypatch):
     monkeypatch.setattr(builders, 'worker_ids', lambda: IDS)
+    monkeypatch.setattr(builders, 'step_ids_problem', lambda steps: None)
 
 
 def done(out='', rc=0, err=''):
@@ -137,13 +139,13 @@ def test_a_missing_worker_is_created_rootless_and_registered(monkeypatch, capsys
     # Remapped: every container id but 0 and the worker's own; otherwise
     # 100000-165535, which no host account uses.
     sub = ({'subuid': 'user:1:989\nuser:991:64545\n', 'subgid': 'user:1:990\nuser:992:64544\n'}
-           if remapped else {'subuid': 'user:100000:65536\n', 'subgid': 'user:100000:65536\n'})
+           if remapped else {'subuid': 'user:1048576:65536\n', 'subgid': 'user:1048576:65536\n'})
     assert {k.split('/etc/')[1]: v for k, v in fake.copied.items() if 'sub' in k} == sub
     assert 'user:x:990:991::/home/user:/bin/sh\n' in fake.copied[f'{WORKER}:/etc/passwd']
     assert 'user:x:991:\n' in fake.copied[f'{WORKER}:/etc/group']
     assert ':1000:' not in fake.copied[f'{WORKER}:/etc/passwd']
     # Its cache volume is made for those ids on this daemon, its root (only) given to them.
-    assert fake.volumes == {CACHE: OWNER if remapped else '990:991:host'}
+    assert fake.volumes == {CACHE: OWNER if remapped else '990:991:host-1048576'}
     chown = next(c for c in fake.calls if c[1] == 'run')
     assert chown[chown.index('--user') + 1] == '0:0' and chown[chown.index('--network') + 1] == 'none'
     assert chown[chown.index('--cap-drop') + 1] == 'ALL' and chown[chown.index('--cap-add') + 1] == 'CHOWN'
@@ -186,7 +188,7 @@ def test_a_worker_from_another_image_or_setup_is_recreated_keeping_its_cache(mon
     assert 'Recreating build worker' in capsys.readouterr().out
 
 
-@pytest.mark.parametrize('owner', ['', '1000:1000:remapped', '990:990:remapped', '990:991:host'])
+@pytest.mark.parametrize('owner', ['', '1000:1000:remapped', '990:990:remapped', '990:991:host-1048576'])
 def test_a_cache_made_for_other_ids_is_dropped_not_chowned(monkeypatch, capsys, owner):
     fake = FakeDocker(spec='0123456789abcdef', builder=REGISTERED, owner=owner)
     _use(monkeypatch, fake)
@@ -242,9 +244,9 @@ def test_a_cache_that_cannot_be_given_to_the_worker_is_not_left_behind(monkeypat
 def test_a_changed_build_account_recreates_the_worker(monkeypatch):
     fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
     _use(monkeypatch, fake)
-    monkeypatch.setattr(builders, 'worker_ids', lambda: (995, 995))
+    monkeypatch.setattr(builders, 'worker_ids', lambda: BuildIds(995, 995, 1048576))
     builders.ensure('shop')
-    assert fake.workers == {WORKER: builders._spec(True, (995, 995))}
+    assert fake.workers == {WORKER: builders._spec(True, BuildIds(995, 995, 1048576))}
     assert fake.volumes == {CACHE: '995:995:remapped'}
 
 
@@ -396,6 +398,8 @@ def test_remove_all_workers_removes_each_worker_and_every_cache(monkeypatch, cap
     calls = []
     def run(cmd, **kwargs):
         calls.append(cmd)
+        if cmd[1] == 'ps' and f'label={builders.CHOWN_LABEL}' in cmd:
+            return done('leaked\n')  # a one-shot a daemon crash left
         if cmd[1] == 'ps':
             assert f'label={builders.WORKER_LABEL}' in cmd
             return done('a\nb\nc\nd\ne\n')
@@ -410,10 +414,14 @@ def test_remove_all_workers_removes_each_worker_and_every_cache(monkeypatch, cap
     assert builders.remove_all_workers() == ['boxmunge-build-shop', 'boxmunge-build-blog',
                                              'boxmunge-build-old']
     assert ['docker', 'rm', '--force', '--', 'boxmunge-build-blog'] in calls
+    # The leaked one-shot goes before any cache, which it would hold.
+    leaked = calls.index(['docker', 'rm', '--force', '--', 'leaked'])
+    assert leaked < min(i for i, c in enumerate(calls) if c[1:3] == ['volume', 'rm'])
     removed = [c[-1] for c in calls if c[1:3] == ['volume', 'rm']]
     assert removed == ['boxmunge-build-gone.cache', 'boxmunge-build-old', 'boxmunge-build-shop.cache']
     assert not any('shop-web-1' in c or 'boxmunge-build-fake' in c for c in calls)
-    assert capsys.readouterr().out.count('which had no worker') == 1
+    out = capsys.readouterr().out
+    assert out.count('which had no worker') == 1 and 'one-shot left behind' in out
 
 
 @pytest.mark.parametrize('name, changes, worker', [
@@ -450,8 +458,39 @@ def test_a_worker_that_cannot_be_created_says_why(monkeypatch, image_present):
     (65534, 'user:1:65533\nuser:65535:1\n'),
 ])
 def test_remapped_steps_get_every_container_id_but_0_and_the_workers(own, text):
-    assert builders._subids(own, True) == text
+    assert builders._subids(own, True, 1048576) == text
     starts = [tuple(map(int, line.split(':')[1:])) for line in text.splitlines()]
     covered = {i for start, count in starts for i in range(start, start + count)}
     assert covered == set(range(1, 65536)) - {own}
-    assert builders._subids(own, False) == 'user:100000:65536\n'
+    # Not remapped: the account's own reserved block, never 100000-165535.
+    assert builders._subids(own, False, 1048576) == 'user:1048576:65536\n'
+
+
+def test_without_a_remap_another_account_in_the_steps_block_fails_the_build(monkeypatch):
+    fake = FakeDocker(remapped=False)
+    _use(monkeypatch, fake)
+    monkeypatch.setattr(builders, 'step_ids_problem', lambda steps: f'/etc/subuid gives debian ids in {steps}')
+    with pytest.raises(DockerError, match='debian ids in 1048576'):
+        builders.ensure('shop')
+    assert 'create' not in fake.verbs()
+
+
+def test_a_remapped_box_ignores_the_steps_block(monkeypatch):
+    fake = FakeDocker(remapped=True)
+    _use(monkeypatch, fake)
+    monkeypatch.setattr(builders, 'step_ids_problem', lambda steps: 'never asked')
+    assert builders.ensure('shop') == BUILDER
+
+
+def test_a_one_shot_a_crash_left_is_removed_before_the_cache_is_touched(monkeypatch):
+    fake = FakeDocker()
+    def run(cmd, **kwargs):
+        if cmd[1] == 'ps' and f'label={builders.CHOWN_LABEL}={CACHE}' in cmd:
+            fake.calls.append(cmd)
+            return done('leaked1\n')
+        return fake(cmd, **kwargs)
+    _use(monkeypatch, run)
+    builders.ensure('shop')
+    rm = ['docker', 'rm', '--force', '--', 'leaked1']
+    assert rm in fake.calls
+    assert fake.calls.index(rm) < next(i for i, c in enumerate(fake.calls) if c[1:3] == ['volume', 'create'])

@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import pytest
 
-from boxmunge.build_cache import cache_name, is_worker_cache, legacy_cache_name, owner_value
+from boxmunge.build_cache import (
+    CHOWN_LABEL, cache_name, is_cache_chown, is_worker_cache, legacy_cache_name, owner_value,
+)
 
 LABEL = {"boxmunge.build-cache": "990:990:host"}
 
@@ -33,5 +35,14 @@ def test_a_cache_is_known_by_its_name_and_labels(doc, cache) -> None:
 def test_names_and_label() -> None:
     assert cache_name("shop") == "boxmunge-build-shop.cache"
     assert legacy_cache_name("shop") == "boxmunge-build-shop"
-    assert owner_value((990, 991), True) == "990:991:remapped"
-    assert owner_value((990, 991), False) == "990:991:host"
+    assert owner_value((990, 991, 1048576), True) == "990:991:remapped"
+    assert owner_value((990, 991, 1048576), False) == "990:991:host-1048576"
+
+
+@pytest.mark.parametrize("labels, one_shot", [
+    ({CHOWN_LABEL: "boxmunge-build-shop.cache"}, True),
+    ({CHOWN_LABEL: "x", "com.docker.compose.project": "shop"}, False),
+    ({}, False), (None, False),
+])
+def test_a_leaked_one_shot_is_known_by_its_label(labels, one_shot) -> None:
+    assert is_cache_chown({"Config": {"Labels": labels}}) is one_shot

@@ -13,8 +13,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from boxmunge.build_account import account_problem, step_ids_problem
+from boxmunge.build_account import account_problem, step_ids_problem, worker_ids
 from boxmunge.commands.health_cmd import HealthCheck
+from boxmunge.paths import BoxPaths
+from boxmunge.userns.offset import boxmunge_claims_remap
 
 PROC_SYS = Path("/proc/sys")
 # (setting, the value that refuses the worker's user namespaces)
@@ -43,15 +45,17 @@ def check_build_userns(proc_sys: Path = PROC_SYS) -> HealthCheck:
     return HealthCheck("build-userns", "ok", "unprivileged user namespaces are allowed for build workers")
 
 
-def check_build_account() -> HealthCheck:
+def check_build_account(paths: BoxPaths) -> HealthCheck:
     """Warn, before a build fails on it, when the build workers' account is
-    missing or unusable. A warning: install.sh noted the step incomplete, and an
-    upgrade's probation must not roll back over it."""
+    missing or unusable, or, on a box that does not remap, when another account
+    or id overlaps the build steps' block. A warning: install.sh noted the step
+    incomplete, and an upgrade's probation must not roll back over it."""
     problem = account_problem()
     if problem:
         return HealthCheck("build-account", "warn", f"every project build will fail: {problem}")
-    problem = step_ids_problem()
-    if problem:
-        return HealthCheck("build-account", "warn",
-                           f"{problem}; give that account another range, or remove it")
+    if not boxmunge_claims_remap(paths):
+        problem = step_ids_problem(worker_ids().steps)
+        if problem:
+            return HealthCheck("build-account", "warn",
+                               f"every project build will fail until this is fixed: {problem}")
     return HealthCheck("build-account", "ok", "build workers run as the boxmunge-build account")

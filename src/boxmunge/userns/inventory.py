@@ -27,7 +27,7 @@ from boxmunge.data_helper import is_anonymous
 from boxmunge.docker import COMPOSE_PROJECT_LABEL, COMPOSE_SERVICE_LABEL
 from boxmunge.docker_run import run as _run
 from boxmunge.paths import BoxPaths
-from boxmunge.build_cache import is_worker_cache
+from boxmunge.build_cache import is_cache_chown, is_worker_cache
 from boxmunge.project_builder import is_worker
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.release import project_data_dirs
@@ -254,13 +254,14 @@ def _containerd(info: dict[str, Any]) -> dict[str, str]:
 
 def _container_docs() -> list[dict[str, Any]]:
     """Every container the daemon holds, stopped ones included, but the
-    project build workers. Neither they nor any build cache volume
+    project build workers and any cache one-shot a crash left
+    (build_cache.is_cache_chown). Neither they nor any build cache volume
     (build_cache.is_worker_cache, its worker there or not) is carried across
     a migration: the migration removes them (project_builder.remove_all_workers)
     and the next build makes them anew."""
     ids = _run(["docker", "ps", "-aq", "--no-trunc"], capture=True).stdout.split()
     docs = _json(["docker", "container", "inspect", *ids]) if ids else []
-    return [d for d in docs if not is_worker(d)]
+    return [d for d in docs if not (is_worker(d) or is_cache_chown(d))]
 
 
 def take_containers(paths: BoxPaths) -> list[ContainerEntry]:

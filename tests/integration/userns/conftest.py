@@ -44,6 +44,24 @@ def ensure_identity() -> int:
     return s
 
 
+@pytest.fixture(scope="session", autouse=True)
+def build_account():
+    """The account every project build runs as, with its reserved block of
+    step ids, as bootstrap/build-worker-user.sh makes it on a real install:
+    any test here that deploys a project with `build:` needs it."""
+    if not IN_DIND:
+        return None
+    from boxmunge.build_account import ACCOUNT, block_to_reserve, worker_ids
+    if subprocess.run(["id", ACCOUNT], capture_output=True).returncode != 0:
+        subprocess.run(["useradd", "--system", "--user-group", "--no-create-home", "--home-dir",
+                        "/nonexistent", "--shell", "/sbin/nologin", ACCOUNT], check=True)
+    start = block_to_reserve()
+    if start is not None:
+        span = f"{start}-{start + 65535}"
+        subprocess.run(["usermod", "--add-subuids", span, "--add-subgids", span, ACCOUNT], check=True)
+    return worker_ids()
+
+
 @pytest.fixture(scope="module")
 def remapped_daemon(tmp_path_factory):
     """Switch dockerd to the boxmunge remap for one module, then back."""

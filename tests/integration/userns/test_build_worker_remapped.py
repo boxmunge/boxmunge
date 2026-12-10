@@ -13,10 +13,8 @@ import json
 import subprocess
 import uuid
 
-import pytest
 
 from boxmunge import project_builder
-from boxmunge.build_account import ACCOUNT, worker_ids
 from boxmunge.build_cache import CACHE_LABEL, cache_name
 from boxmunge.build_local_images import contexts
 from boxmunge.docker_run import run
@@ -30,17 +28,8 @@ def _docker(*args: str) -> str:
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
-@pytest.fixture(scope="module")
-def account():
-    """The account install makes (bootstrap/build-worker-user.sh)."""
-    if subprocess.run(["id", ACCOUNT], capture_output=True).returncode != 0:
-        subprocess.run(["useradd", "--system", "--user-group", "--no-create-home", "--home-dir",
-                        "/nonexistent", "--shell", "/sbin/nologin", ACCOUNT], check=True)
-    return worker_ids()
-
-
-def test_a_remapped_worker_runs_as_the_account_inside_the_range(remapped_daemon, account) -> None:
-    uid, gid = account
+def test_a_remapped_worker_runs_as_the_account_inside_the_range(remapped_daemon, build_account) -> None:
+    uid, gid, _ = build_account
     project = f"bmbw{uuid.uuid4().hex[:8]}"
     tag = f"boxmunge.invalid/{project}/web:test"
     try:

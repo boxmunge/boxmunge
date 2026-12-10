@@ -70,6 +70,12 @@ def _docker(paths, tmp_path, *, worker=False):
                         "Labels": {"com.docker.compose.project": "x",
                                    "boxmunge.build-cache": "1:1:host"},
                         "Mountpoint": str(loose), "Options": None})
+        # A cache's one-shot a daemon crash left behind: not the project's.
+        containers.append({
+            "Id": "o1", "Name": "/eager_turing", "Image": "sha256:buildkit", "State": {"Running": False},
+            "HostConfig": {}, "Mounts": [],
+            "Config": {"Image": "moby/buildkit@sha256:" + "b" * 64,
+                       "Labels": {"boxmunge.build-cache-chown": "boxmunge-build-shop.cache"}}})
         # A project service that sets the worker label is still the project's.
         containers.append({
             "Id": "i1", "Name": "/shop-web-1", "Image": "sha256:img", "State": {"Running": False},
@@ -83,7 +89,7 @@ def _docker(paths, tmp_path, *, worker=False):
             stdout = ""
         r = R()
         if cmd[:3] == ["docker", "ps", "-aq"]:
-            r.stdout = "c1\nw1\ni1\n" if worker else "c1\n"
+            r.stdout = "c1\nw1\no1\ni1\n" if worker else "c1\n"
         elif cmd[:3] == ["docker", "volume", "ls"]:
             r.stdout = "\n".join(v["Name"] for v in volumes)
         elif cmd[:3] == ["docker", "image", "ls"]:

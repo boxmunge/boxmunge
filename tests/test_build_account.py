@@ -15,7 +15,10 @@ GOOD = NS(pw_name="boxmunge-build", pw_uid=990, pw_gid=991, pw_shell="/usr/sbin/
 OWN_GROUP = NS(gr_name="boxmunge-build", gr_gid=991, gr_mem=[])
 
 
-def _box(monkeypatch, tmp_path, user=GOOD, groups=(OWN_GROUP,), others=(), subuid="", subgid=""):
+BLOCK = "boxmunge-build:1048576:65536\n"
+
+
+def _box(monkeypatch, tmp_path, user=GOOD, groups=(OWN_GROUP,), others=(), subuid=BLOCK, subgid=BLOCK):
     users = ([user] if user else []) + list(others)
     def getpwnam(name):
         for u in users:
@@ -35,9 +38,10 @@ def _box(monkeypatch, tmp_path, user=GOOD, groups=(OWN_GROUP,), others=(), subui
 
 
 def test_a_system_account_of_its_own_is_usable(monkeypatch, tmp_path) -> None:
-    _box(monkeypatch, tmp_path, subuid="deploy:200000:65536\n")
-    assert ba.account_problem() is None and ba.step_ids_problem() is None
-    assert ba.worker_ids() == (990, 991)  # its gid, not its uid twice
+    # The first login account's usual range is no longer the build steps'.
+    _box(monkeypatch, tmp_path, subuid="debian:100000:65536\n" + BLOCK, subgid="990:1048576:65536\n")
+    assert ba.account_problem() is None and ba.step_ids_problem(1048576) is None
+    assert ba.worker_ids() == (990, 991, 1048576)  # its gid, not its uid twice
 
 
 @pytest.mark.parametrize("change, says", [
@@ -54,8 +58,17 @@ def test_a_system_account_of_its_own_is_usable(monkeypatch, tmp_path) -> None:
     (dict(groups=(OWN_GROUP, NS(gr_name="docker", gr_gid=998, gr_mem=["boxmunge-build"]))),
      "also in group(s) docker"),
     (dict(user=NS(**{**GOOD.__dict__, "pw_shell": "/bin/bash"})), "login shell /bin/bash"),
-    (dict(subuid="boxmunge-build:300000:65536\n"), "subordinate ids in /etc/subuid"),
-    (dict(subgid="991:300000:65536\n"), "subordinate ids in /etc/subgid"),
+    (dict(subuid="", subgid=""), "no build-step ids reserved"),
+    (dict(subgid=""), "other than one block"),
+    (dict(subgid="boxmunge-build:1114112:65536\n"), "other than one block"),
+    (dict(subuid=BLOCK + "boxmunge-build:1114112:65536\n"), "other than one block"),
+    (dict(subuid="boxmunge-build:100000:65536\n", subgid="boxmunge-build:100000:65536\n"),
+     "other than one block"),
+    (dict(subuid="boxmunge-build:1048576:1000\n", subgid="boxmunge-build:1048576:1000\n"),
+     "other than one block"),
+    # The gid field names a user too: 991 is not the account (L3).
+    (dict(subgid="991:1048576:65536\n"), "other than one block"),
+    (dict(subuid="not a line\n"), "is not 'name:start:count'"),
 ])
 def test_an_unusable_account_is_named_and_fails_the_build(monkeypatch, tmp_path, change, says) -> None:
     _box(monkeypatch, tmp_path, **change)
@@ -64,10 +77,33 @@ def test_an_unusable_account_is_named_and_fails_the_build(monkeypatch, tmp_path,
         ba.worker_ids()
 
 
-@pytest.mark.parametrize("subuid, warns", [
-    ("deploy:100000:65536\n", True), ("x:165535:10\n", True), ("x:99000:1001\n", True),
-    ("x:165536:65536\n", False), ("x:34464:65536\n", False), ("boxmunge-remap:1048576:65536\n", False),
+@pytest.mark.parametrize("subuid, others, warns", [
+    ("deploy:1040000:10000\n", (), True),
+    ("x:1114111:10\n", (), True),
+    ("debian:100000:65536\n", (), False),
+    ("x:1114112:65536\n", (), False),
+    ("", (NS(pw_name="odd", pw_uid=1050000, pw_gid=5, pw_shell="/bin/sh"),), True),
 ])
-def test_another_accounts_ids_over_the_build_steps_are_named(monkeypatch, tmp_path, subuid, warns) -> None:
-    _box(monkeypatch, tmp_path, subuid=subuid)
-    assert (ba.step_ids_problem() is not None) is warns
+def test_another_account_in_the_build_steps_block_is_named(monkeypatch, tmp_path, subuid, others,
+                                                           warns) -> None:
+    _box(monkeypatch, tmp_path, subuid=BLOCK + subuid, others=others)
+    assert (ba.step_ids_problem(1048576) is not None) is warns
+
+
+def test_a_block_is_reserved_only_where_nothing_else_is(monkeypatch, tmp_path) -> None:
+    # The box's remap range, a login account's range, and a host id in the next block.
+    _box(monkeypatch, tmp_path, subuid="boxmunge-remap:1048576:65536\ndebian:100000:65536\n",
+         subgid="boxmunge-remap:1048576:65536\n",
+         others=(NS(pw_name="odd", pw_uid=1114200, pw_gid=5, pw_shell="/bin/sh"),))
+    assert ba.block_to_reserve() == 1179648
+    _box(monkeypatch, tmp_path)
+    assert ba.block_to_reserve() is None  # it holds one: account_problem judges it
+
+
+def test_the_bootstrap_entry_prints_the_block_or_nothing(monkeypatch, tmp_path, capsys) -> None:
+    _box(monkeypatch, tmp_path, subuid="", subgid="")
+    assert ba._main(["--block-to-reserve"]) == 0 and capsys.readouterr().out == "1048576\n"
+    assert ba._main([]) == 1 and "no build-step ids reserved" in capsys.readouterr().err
+    _box(monkeypatch, tmp_path)
+    assert ba._main(["--block-to-reserve"]) == 0 and capsys.readouterr().out == ""
+    assert ba._main([]) == 0

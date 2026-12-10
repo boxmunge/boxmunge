@@ -3,7 +3,7 @@
 (project_builder), and the one rule that tells a build cache from data.
 
 From 0.12.8 the cache is `boxmunge-build-<project>.cache`, labelled
-`boxmunge.build-cache=<uid>:<gid>:<remapped|host>`: the ids it was made for
+`boxmunge.build-cache=<uid>:<gid>:<remapped|host-<step block>>`: the ids it was made for
 and whether the daemon remapped them. Releases before 0.12.8 kept it in a
 volume named like the worker, `boxmunge-build-<project>`, which Docker made
 from the worker's mount, so it has no labels at all. Project names hold no
@@ -24,10 +24,18 @@ from boxmunge.docker_run import DockerError, run
 from boxmunge.paths import InvalidProjectName, validate_project_name, validate_stored_name
 
 CACHE_LABEL = "boxmunge.build-cache"
+# Marks the one-shot container that gives a new cache volume's root to its
+# worker (project_builder), valued with the cache's name.
+CHOWN_LABEL = "boxmunge.build-cache-chown"
 _PREFIX = "boxmunge-build-"
 _SUFFIX = ".cache"
-_COMPOSE_PROJECT = "com.docker.compose.project"
 _NOT_FOUND = ("no such volume", "not found")
+
+
+def _compose_project_label() -> str:
+    # Late: boxmunge.docker imports the builder, which imports this module.
+    from boxmunge.docker import COMPOSE_PROJECT_LABEL
+    return COMPOSE_PROJECT_LABEL
 
 
 def cache_name(project: str) -> str:
@@ -42,9 +50,17 @@ def legacy_cache_name(project: str) -> str:
     return f"{_PREFIX}{project}"
 
 
-def owner_value(ids: tuple[int, int], remapped: bool) -> str:
-    """The CACHE_LABEL value of a cache made for these ids on this daemon."""
-    return f"{ids[0]}:{ids[1]}:{'remapped' if remapped else 'host'}"
+def owner_value(ids: tuple[int, int, int], remapped: bool) -> str:
+    """The CACHE_LABEL value of a cache made for these ids on this daemon:
+    uid, gid, and `remapped`, or `host-<start of the build steps' block>`."""
+    return f"{ids[0]}:{ids[1]}:{'remapped' if remapped else f'host-{ids[2]}'}"
+
+
+def is_cache_chown(doc: dict[str, Any]) -> bool:
+    """Whether a `docker container inspect` document is a cache's one-shot
+    (CHOWN_LABEL), which a daemon crash can leave behind: never project data."""
+    labels = (doc.get("Config") or {}).get("Labels") or {}
+    return CHOWN_LABEL in labels and _compose_project_label() not in labels
 
 
 def _project_of(name: str, suffix: str) -> bool:
@@ -64,7 +80,7 @@ def is_worker_cache(doc: dict[str, Any]) -> bool:
     if doc.get("Driver") != "local":
         return False
     if _project_of(name, _SUFFIX):
-        return CACHE_LABEL in labels and _COMPOSE_PROJECT not in labels
+        return CACHE_LABEL in labels and _compose_project_label() not in labels
     return _project_of(name, "") and not labels
 
 

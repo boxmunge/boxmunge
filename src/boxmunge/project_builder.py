@@ -12,8 +12,9 @@ forbid that. The worker runs as the boxmunge-build account's uid and gid
 that is a host account no one logs in as. A build step's root is that uid
 and its other ids are subordinate ids: on a remapped daemon every other
 container id but 0 and the worker's own, so steps keep ids up to 65534
-(nobody) inside the box's remapped range; otherwise 100000-165535, which no
-host account uses. The cache volume (build_cache) is made for the worker's
+(nobody) inside the box's remapped range; otherwise the account's own
+reserved block (build_account), which no other account's range or id
+overlaps, or the build is refused. The cache volume (build_cache) is made for the worker's
 ids on this daemon and its root given to them; one made for other ids is
 dropped and made again (_ensure_volume). Releases before 0.12.8 kept the
 cache, owned by uid 1000, in a volume named like the worker: a new worker
@@ -34,9 +35,9 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from boxmunge.build_account import worker_ids
+from boxmunge.build_account import STEP_COUNT, BuildIds, step_ids_problem, worker_ids
 from boxmunge.build_cache import (
-    CACHE_LABEL, cache_name, is_worker_cache, legacy_cache_name, owner_value, remove_cache, worker_caches,
+    CACHE_LABEL, CHOWN_LABEL, cache_name, legacy_cache_name, owner_value, remove_cache, worker_caches,
 )
 from boxmunge.docker_run import DockerError, run
 from boxmunge.paths import BoxPaths, validate_project_name
@@ -51,8 +52,6 @@ _STATE_DIR = "/home/user/.local/share/buildkit"
 # directory of its own, and the container's own /tmp.
 _RUNTIME_DIR = "/run/user/1000"
 _TMP_DIR = "/tmp"
-# Marks the one-shot container that gives a new cache volume's root to the worker.
-CHOWN_LABEL = "boxmunge.build-cache-chown"
 _BUILDKITD_FLAGS = (
     # What `build.network: host` and RUN --network=host reach: the worker's
     # own network namespace, as with buildx's own workers.
@@ -85,29 +84,29 @@ def _remapped() -> bool:
     return any(opt.startswith('name=userns') for opt in json.loads(options) or [])
 
 
-def _subids(own: int, remapped: bool) -> str:
+def _subids(own: int, remapped: bool, steps: int) -> str:
     """The worker user's subordinate ids. A remapped container has ids 0-65535
     only, so its build steps get all of them but 0 and the worker's own."""
     if not remapped:
-        return "user:100000:65536\n"
+        return f"user:{steps}:{STEP_COUNT}\n"
     return f"user:1:{own - 1}\nuser:{own + 1}:{65535 - own}\n"
 
 
-def _id_files(ids: tuple[int, int], remapped: bool) -> dict[str, str]:
+def _id_files(ids: BuildIds, remapped: bool) -> dict[str, str]:
     """The worker's /etc files: its user at the build account's ids (newuidmap
     needs the name) and its subordinate ids."""
-    uid, gid = ids
+    uid, gid, steps = ids
     return {"passwd": f"root:x:0:0:root:/root:/bin/sh\nuser:x:{uid}:{gid}::/home/user:/bin/sh\n"
                       f"nobody:x:65534:65534:nobody:/:/sbin/nologin\n",
             "group": f"root:x:0:\nuser:x:{gid}:\nnobody:x:65534:\n",
-            "subuid": _subids(uid, remapped), "subgid": _subids(gid, remapped)}
+            "subuid": _subids(uid, remapped, steps), "subgid": _subids(gid, remapped, steps)}
 
 
-def _owner(ids: tuple[int, int]) -> str:
+def _owner(ids: BuildIds) -> str:
     return f"{ids[0]}:{ids[1]}"
 
 
-def _spec(remapped: bool, ids: tuple[int, int]) -> str:
+def _spec(remapped: bool, ids: BuildIds) -> str:
     """What a worker is made from; a worker made otherwise is recreated."""
     return hashlib.sha256(json.dumps([BUILDKIT_IMAGE, _BUILDKITD_FLAGS, _SECURITY, _STATE_DIR,
                                       _RUNTIME_DIR, _TMP_DIR, _id_files(ids, remapped)]
@@ -146,12 +145,23 @@ def _volume_labels(cache: str) -> dict[str, str] | None:
     return json.loads(state.stdout) or {}
 
 
-def _ensure_volume(cache: str, ids: tuple[int, int], remapped: bool) -> None:
+def _remove_chown_containers(cache: str | None = None) -> list[str]:
+    """Remove one-shots (CHOWN_LABEL) a daemon crash left behind, for one
+    cache or all: one holds its volume, so the volume could not be removed."""
+    label = CHOWN_LABEL if cache is None else f'{CHOWN_LABEL}={cache}'
+    ids = run(['docker', 'ps', '-aq', '--no-trunc', '--filter', f'label={label}'], capture=True).stdout.split()
+    for cid in ids:
+        run(['docker', 'rm', '--force', '--', cid], capture=True)
+    return ids
+
+
+def _ensure_volume(cache: str, ids: BuildIds, remapped: bool) -> None:
     """The worker's cache volume, made for these ids on this daemon, its root
     theirs. Called whenever a worker is (re)created, with none using it. A
     cache made for other ids is dropped, never chowned: its snapshots hold
     build steps' own ids."""
     want = owner_value(ids, remapped)
+    _remove_chown_containers(cache)
     labels = _volume_labels(cache)
     if labels is not None and labels.get(CACHE_LABEL) != want:
         print(f"  Dropping build cache {cache}: it was made for other ids "
@@ -166,7 +176,9 @@ def _ensure_volume(cache: str, ids: tuple[int, int], remapped: bool) -> None:
                               f"with docker volume rm {cache} and retry.")
     try:
         # Its root only, every time: a volume made but never given to the
-        # worker (the run interrupted here) is repaired by the next.
+        # worker (the run interrupted here) is repaired by the next. No
+        # --pull never: on a box without the BuildKit image yet, this is what
+        # pulls it, and _create_worker's message says so when it cannot.
         run(['docker', 'run', '--rm', '--network', 'none', '--user', '0:0', '--cap-drop', 'ALL',
              '--cap-add', 'CHOWN', '--security-opt', 'no-new-privileges',
              '--label', f'{CHOWN_LABEL}={cache}', '--entrypoint', 'chown',
@@ -177,9 +189,9 @@ def _ensure_volume(cache: str, ids: tuple[int, int], remapped: bool) -> None:
         raise
 
 
-def _create_worker(project: str, remapped: bool, ids: tuple[int, int]) -> None:
+def _create_worker(project: str, remapped: bool, ids: BuildIds) -> None:
     worker, cache = worker_name(project), cache_name(project)
-    uid, gid = ids
+    uid, gid, _ = ids
     try:
         _ensure_volume(cache, ids, remapped)
         run(['docker', 'create', '--name', worker, '--label', f'{WORKER_LABEL}={_spec(remapped, ids)}',
@@ -221,7 +233,7 @@ def _remove_legacy_cache(project: str) -> None:
         _warn(project, f"the earlier release's build cache was not removed: {e}")
 
 
-def _ensure_worker(project: str, remapped: bool, ids: tuple[int, int]) -> bool:
+def _ensure_worker(project: str, remapped: bool, ids: BuildIds) -> bool:
     """Create the worker, or recreate it if it differs; True if it was (re)created."""
     worker = worker_name(project)
     spec = _worker_spec(worker)
@@ -267,6 +279,8 @@ def ensure(project: str) -> str:
     """Start the project's worker, creating or updating it as needed; returns the builder name."""
     name, worker = builder_name(project), worker_name(project)
     remapped, ids = _remapped(), worker_ids()
+    if not remapped and (problem := step_ids_problem(ids.steps)):
+        raise DockerError(f"Cannot start build worker {worker}: {problem}.")
     created = _ensure_worker(project, remapped, ids)
     _register(name, worker)
     try:
@@ -346,6 +360,8 @@ def remove_all_workers() -> list[str]:
     workers = [d for d in docs if is_worker(d)]
     for doc in workers:
         run(['docker', 'rm', '--force', '--', doc["Name"].lstrip("/")], capture=True)
+    for cid in _remove_chown_containers():
+        print(f"  Removed {cid[:12]}, a build cache's one-shot left behind.")
     mounted = {m.get("Name") for d in workers for m in d.get("Mounts") or [] if m.get("Type") == "volume"}
     for cache in worker_caches():
         remove_cache(cache)
