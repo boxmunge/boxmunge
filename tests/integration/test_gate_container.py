@@ -26,7 +26,7 @@ def test_gate_image_readonly_and_private(tmp_path):
     runtime = tmp_path / "runtime"
     runtime.mkdir(mode=0o755)
     config = {"auth_host": "auth.example.com", "hosts": {"ui.example.com": "dashboard"},
-              "proof_key_file": "/config/proof", "proxy_token_file": "/config/proxy", "api_socket": "/missing/api.sock"}
+              "proof_key_file": "/config/proof", "proxy_token_file": "/config/proxy", "api_socket": "/run/apid/api.sock"}
     for name, body in (("gate.json", json.dumps(config).encode()), ("proof", b"p" * 32), ("proxy", b"a" * 64)):
         file = runtime / name
         file.write_bytes(body)
@@ -35,13 +35,47 @@ def test_gate_image_readonly_and_private(tmp_path):
         docker("build", "-q", "-t", image, "-f", "gate/Dockerfile", str(Path.cwd()), timeout=120)
         docker("run", "-d", "--name", container, "--network", "none", "--read-only", "--cap-drop", "ALL",
                "--security-opt", "no-new-privileges:true", "--pids-limit", "64", "--memory", "128m",
+               # Only a stub apid's socket; the root filesystem stays read-only.
+               "--tmpfs", "/run/apid:uid=65530,gid=65530,mode=0700,size=64k",
                "--mount", f"type=bind,src={runtime},dst=/config,readonly", image)
-        script = '''import json, os, time, urllib.request
+        script = '''import json, os, socketserver, threading, time, urllib.error, urllib.request
+from http.server import BaseHTTPRequestHandler
+def login():
+    request = urllib.request.Request('http://127.0.0.1:8000/login',
+        headers={'Host': 'auth.example.com', 'X-Gate-Proxy': 'a' * 64})
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=1)
 for attempt in range(40):
     try:
-        request = urllib.request.Request('http://127.0.0.1:8000/login',
-            headers={'Host': 'auth.example.com', 'X-Gate-Proxy': 'a' * 64})
-        response = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=1)
+        login()
+    except urllib.error.HTTPError as error:
+        assert error.code == 503 and b'cannot reach apid' in error.read(), error
+        break
+    except OSError:
+        if attempt == 39: raise
+        time.sleep(.05)
+else:
+    raise AssertionError('the login page rendered without apid')
+class Stub(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers['Content-Length']))
+        assert self.path == '/v1/gate/appearance.get', self.path
+        body = json.dumps({'ok': True, 'data': {'theme': 'graphite', 'mode': 'dark'}}).encode()
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+class UnixHTTP(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    def get_request(self):
+        connection, _ = self.socket.accept()
+        return connection, ('local', 0)
+stub = UnixHTTP('/run/apid/api.sock', Stub)
+threading.Thread(target=stub.serve_forever, daemon=True).start()
+for attempt in range(40):
+    try:
+        response = login()
         break
     except OSError:
         if attempt == 39: raise
