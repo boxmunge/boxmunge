@@ -264,3 +264,31 @@ def test_health_keeps_status_but_does_not_call_a_shared_compose_name_manageable(
     assert "platform Compose project boxmunge-gate" in check.detail
     assert "Do not deploy or stage" in check.detail
     assert "keeps working" not in check.detail and "No rename is required" not in check.detail
+
+
+def test_rollback_rechecks_names_of_an_earlier_release(paths, monkeypatch, capsys):
+    from boxmunge.commands.rollback import run_rollback
+    from boxmunge.intake import IntakeError, validate_release_tree
+    project = "boxmunge-plugin"
+    (paths.state / "projects.txt").write_text(project + "\n")
+    place_bundle(paths, project, V1, files=release(project, "dashboard"))
+    place_bundle(paths, project, V2, files=release(project, "dashboard-next"))
+    with staging_docker_off() as docker:
+        assert deploy.run_deploy(project, paths, ref=V1, no_snapshot=True) == 0
+        assert deploy.run_deploy(project, paths, ref=V2, no_snapshot=True) == 0
+        old_manifest = paths.project_manifest(project).read_bytes()
+        old_site = paths.project_caddy_site(project).read_bytes()
+        target = paths.project_dir(project) / ".releases" / "previous"
+        monkeypatch.setattr("boxmunge.plugin_store.installed", lambda _: {"dashboard": object()})
+        # Rollback uses lenient values, but must produce the same refusal as
+        # strict deploy admission before it changes live files or containers.
+        with pytest.raises(IntakeError) as deploy_refused:
+            validate_release_tree(target, project, paths, "deploy")
+        calls = docker["up"].call_count
+        assert run_rollback(project, paths, yes=True) != 0
+        assert str(deploy_refused.value) in capsys.readouterr().err
+        assert "platform name boxmunge-plugin-dashboard" in str(deploy_refused.value)
+        assert paths.project_manifest(project).read_bytes() == old_manifest
+        assert paths.project_caddy_site(project).read_bytes() == old_site
+        assert docker["up"].call_count == calls
+
