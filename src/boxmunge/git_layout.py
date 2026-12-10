@@ -22,6 +22,7 @@ from typing import Any
 from boxmunge.git_target import LINKED_FILES, GitTarget, links_to_target, recorded_target
 from boxmunge.manifest import CURRENT_SCHEMA_VERSION, ManifestError, load_manifest_as_written
 from boxmunge.paths import BoxPaths
+from boxmunge.project_inventory import project_dirs
 from boxmunge.project_alerts import alert_once, clear_alert
 from boxmunge.state import StateError, read_state
 
@@ -162,9 +163,7 @@ def unlinked_projects(paths: BoxPaths) -> dict[str, str]:
     """Every project with a broken git layout, mapped to layout_problem (or
     to why its manifest could not be read to tell)."""
     found: dict[str, str] = {}
-    if not paths.projects.is_dir():
-        return found
-    for project_dir in sorted(paths.project_entries()):
+    for project_dir in project_dirs(paths):
         manifest_path = project_dir / "manifest.yml"
         if not (manifest_path.exists() or manifest_path.is_symlink()):
             continue

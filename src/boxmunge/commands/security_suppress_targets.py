@@ -20,7 +20,7 @@ from boxmunge.cve.policy import Disposition, Posture
 from boxmunge.cve.policy_types import listing_label
 from boxmunge.cve.scan_state import read_scan_state, stored_enum
 from boxmunge.cve.scanner import Severity
-from boxmunge.project_inventory import Inventory, classify, damaged_detail
+from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dirs
 from boxmunge.manifest import ManifestError
 from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.log import log_error
@@ -96,12 +96,10 @@ def all_currently_quarantining_cves(paths: BoxPaths) -> tuple[list[str], list[st
     descending, then CVE id ascending — matches per-project --current
     ordering for consistent operator UX.
     """
-    if not paths.projects.exists():
-        return [], []
     seen: dict[str, dict[str, Any]] = {}
     left_out: list[str] = []
-    for proj_dir in sorted(paths.project_entries()):
-        if not proj_dir.is_dir() or classify(proj_dir.name, paths) is Inventory.AWAITING:
+    for proj_dir in project_dirs(paths):
+        if classify(proj_dir.name, paths) is Inventory.AWAITING:
             continue
         try:
             if classify(proj_dir.name, paths) is Inventory.DAMAGED:

@@ -20,7 +20,9 @@ from boxmunge.fleet import PROJECT_INPUT_ERRORS, report_project_failure
 from boxmunge.paths import BoxPaths, InvalidProjectName
 from boxmunge.manifest import ManifestError
 from boxmunge.release_txn import open_install_reason
-from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dir_names
+from boxmunge.project_inventory import (
+    Inventory, classify, damaged_detail, project_dir_names, project_dirs,
+)
 from boxmunge.pause import awaiting_deploy, is_paused, pause_incomplete
 from boxmunge.staged_release import SlotError, load_slot
 from boxmunge.state import StateError, read_state
@@ -139,8 +141,7 @@ def collect_status(paths: BoxPaths, *, projects: tuple[str, ...] | None = None) 
 
     if projects is None:
         deployed = project_dir_names(paths)
-        pre_registered = sorted(p.name for p in paths.project_entries()
-                                if p.is_dir() and p.name not in deployed)
+        pre_registered = [p.name for p in project_dirs(paths) if p.name not in deployed]
     else:
         deployed = sorted(p for p in projects if classify(p, paths) is not Inventory.AWAITING)
         pre_registered = sorted(set(projects) - set(deployed))

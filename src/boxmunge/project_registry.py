@@ -21,7 +21,7 @@ from boxmunge.offsite_deleted import forget_deleted
 from boxmunge.fileutil import registry_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
 from boxmunge.paths import SELF_TEST_PROJECT, InvalidProjectName, validate_project_name, validate_storage_project_name
-from boxmunge.project_inventory import known_deployed
+from boxmunge.project_inventory import known_deployed, project_dirs
 from boxmunge.state import StateError
 
 if TYPE_CHECKING:
@@ -84,31 +84,30 @@ def _migration_entries(paths: BoxPaths) -> tuple[set[str], tuple[str, ...]]:
     """The legacy directory scan, shared by persisted and read-only migration."""
     names: set[str] = set()
     invalid: list[str] = []
-    if paths.projects.exists():
-        for d in sorted(paths.project_entries()):
-            try:
-                if _READ_ONLY_REGISTRY.get() is not None and d.is_dir():
-                    try:
-                        (d / "manifest.yml").stat()
-                    except FileNotFoundError:
-                        has_manifest = False
-                    else:
-                        has_manifest = True
-                else:
-                    has_manifest = d.is_dir() and (d / "manifest.yml").exists()
-            except OSError:
-                if _READ_ONLY_REGISTRY.get() is None:
-                    raise
-                # Keep this candidate in the read-only snapshot so readiness
-                # can block on its unreadable controls instead of hiding it.
-                has_manifest = True
-            if has_manifest:
+    for d in project_dirs(paths):
+        try:
+            if _READ_ONLY_REGISTRY.get() is not None:
                 try:
-                    _validate_registered_name(d.name)
-                except InvalidProjectName:
-                    invalid.append(d.name)
-                    continue
-                names.add(d.name)
+                    (d / "manifest.yml").stat()
+                except FileNotFoundError:
+                    has_manifest = False
+                else:
+                    has_manifest = True
+            else:
+                has_manifest = (d / "manifest.yml").exists()
+        except OSError:
+            if _READ_ONLY_REGISTRY.get() is None:
+                raise
+            # Keep this candidate in the read-only snapshot so readiness
+            # can block on its unreadable controls instead of hiding it.
+            has_manifest = True
+        if has_manifest:
+            try:
+                _validate_registered_name(d.name)
+            except InvalidProjectName:
+                invalid.append(d.name)
+                continue
+            names.add(d.name)
     return names, tuple(invalid)
 
 

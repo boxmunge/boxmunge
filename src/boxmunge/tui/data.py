@@ -15,7 +15,7 @@ from boxmunge.cve.autofix_record import read_autofixing, read_records
 from boxmunge.docker_run import DockerError, docker_env
 from boxmunge.manifest import load_manifest, ManifestError
 from boxmunge.paths import BoxPaths
-from boxmunge.project_inventory import Inventory, classify, damaged_detail
+from boxmunge.project_inventory import Inventory, classify, damaged_detail, project_dirs
 from boxmunge.state import StateError, read_state
 
 
@@ -134,13 +134,9 @@ def sort_projects(projects: list[ProjectStatus], key: str,
 
 def load_all_project_status(paths: BoxPaths) -> list[ProjectStatus]:
     """Load status for all registered projects."""
-    projects_dir = paths.projects
-    if not projects_dir.exists():
-        return []
-
     results = []
-    for pdir in sorted(paths.project_entries()):
-        if not pdir.is_dir() or classify(pdir.name, paths) is Inventory.AWAITING:
+    for pdir in project_dirs(paths):
+        if classify(pdir.name, paths) is Inventory.AWAITING:
             continue
 
         name = pdir.name
