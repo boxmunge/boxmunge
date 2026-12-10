@@ -178,6 +178,16 @@ def test_a_file_replaced_during_the_move_is_written_again(paths, box, capsys):
     assert "was replaced while it moved" in capsys.readouterr().err
 
 
+def test_a_link_left_in_deploys_directory_is_refused_and_nothing_moves(paths, box, tmp_path):
+    target = tmp_path / "elsewhere.conf"
+    target.write_text(OLD)
+    ui_sites.legacy(paths).symlink_to(target)
+    with pytest.raises(OSError):
+        ui_sites.publish(paths, NEW)
+    assert ui_sites.legacy(paths).is_symlink() and target.read_text() == OLD
+    assert os.listdir(paths.caddy_ui_sites) == [] and box.seen == []
+
+
 def test_a_copy_left_in_deploys_directory_later_is_removed(paths, box, capsys):
     ui_sites.publish(paths, NEW)
     ui_sites.legacy(paths).write_text(OLD)
