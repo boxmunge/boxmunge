@@ -323,3 +323,36 @@ def test_unreadable_journal_stays_untouched_and_alerts_daily(paths, ready):
     assert paths.userns_journal.read_text() == "{malformed"
     assert "cannot read migration journal" in alerts.call_args.args[2]
     assert not (paths.upgrade_root / "userns-autocommit.json").exists()
+
+
+@pytest.mark.parametrize("ledger_state", ["stale", "restarted"])
+def test_a_stopped_commit_resumes_without_new_coverage(paths, ready, ledger_state):
+    # A reboot of over an hour during the commit leaves a stale or restarted
+    # record; part of the old root is gone, so there is nothing to protect.
+    commits, alerts, _ = ready
+    later = NOW + timedelta(hours=3)
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    if ledger_state == "restarted":
+        doc["first_tick"] = doc["last_tick"] = later.isoformat()
+    ledger.write_private(paths, ledger.LEDGER, doc)
+    j = load_journal(paths)
+    j.items[COMMIT_STARTED] = "100"
+    save_journal(paths, j)
+    assert auto.run_auto(paths, now=later) == 0
+    assert commits == [{"now": later, "alert": False}]
+    assert load_journal(paths).phase == "committed"
+
+
+@pytest.mark.parametrize("ledger_state", ["stale", "restarted"])
+def test_an_applied_migration_with_the_same_record_stays_blocked(paths, ready, ledger_state):
+    commits, alerts, _ = ready
+    later = NOW + timedelta(hours=3)
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    if ledger_state == "restarted":
+        doc["first_tick"] = doc["last_tick"] = later.isoformat()
+    ledger.write_private(paths, ledger.LEDGER, doc)
+    assert auto.run_auto(paths, now=later) == 0
+    assert commits == [] and load_journal(paths).phase == "applied"
+    expected = "covers only since" if ledger_state == "restarted" else "health record stale"
+    assert expected in load_journal(paths).items[auto.BLOCKED_ITEM]
+

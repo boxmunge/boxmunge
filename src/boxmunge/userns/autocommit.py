@@ -119,7 +119,10 @@ def _run(paths, now: datetime) -> int:
         return 0
     if now < applied + SOAK:
         return 0
-    reason = ledger_reason(paths, journal.applied_at, now)
+    # A commit that stopped part-way has deleted part of the old root, so
+    # there is no rollback left to protect: resume it without the coverage.
+    reason = (None if state(journal) is State.COMMITTING
+              else ledger_reason(paths, journal.applied_at, now))
     if not reason:
         reason = "; ".join(fresh_health(paths))
     if reason:
