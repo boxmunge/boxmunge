@@ -82,7 +82,7 @@ def test_each_unreachable_host_is_named(monkeypatch, host, error):
 
 
 @pytest.mark.parametrize('host', OTHER_HOSTS)
-@pytest.mark.parametrize('code', [400, 403, 404, 500])
+@pytest.mark.parametrize('code', [301, 302, 307, 400, 403, 404, 500])
 def test_any_http_answer_proves_a_host_reachable(monkeypatch, host, code):
     fake(monkeypatch, fail=host, error=HTTPError(f'https://{host}/', code, 'fixture', {}, None))
     starter_registry.probe('0.13.0')
@@ -106,3 +106,26 @@ def test_invalid_token_response_refuses_before_manifest(monkeypatch, payload):
     with pytest.raises(starter_registry.RegistryProbeError, match='invalid anonymous token'):
         starter_registry.probe('0.13.0')
     assert not any(r.full_url.startswith('https://ghcr.io/v2/') for r in seen)
+
+
+def test_redirects_are_never_followed():
+    from urllib.request import HTTPRedirectHandler
+    opener = starter_registry.urlopen.__self__
+    redirects = [h for h in opener.handlers if isinstance(h, HTTPRedirectHandler)]
+    assert [type(h) for h in redirects] == [starter_registry._NoRedirect]
+    assert redirects[0].redirect_request(None, None, 302, 'Found', {}, 'https://elsewhere.example/') is None
+
+
+def test_failures_carry_their_kind(monkeypatch):
+    fake(monkeypatch, fail='manifest', error=HTTPError('https://ghcr.io/', 404, 'fixture', {}, None))
+    with pytest.raises(starter_registry.RegistryProbeError) as refused:
+        starter_registry.probe('0.13.0')
+    assert refused.value.unavailable and refused.value.unreachable == ()
+    fake(monkeypatch, fail='rekor.sigstore.dev', error=URLError('blocked'))
+    with pytest.raises(starter_registry.RegistryProbeError) as refused:
+        starter_registry.probe('0.13.0')
+    assert not refused.value.unavailable and refused.value.unreachable == ('rekor.sigstore.dev',)
+    fake(monkeypatch, fail='manifest', error=HTTPError('https://ghcr.io/', 503, 'fixture', {}, None))
+    with pytest.raises(starter_registry.RegistryProbeError) as refused:
+        starter_registry.probe('0.13.0')
+    assert not refused.value.unavailable and refused.value.unreachable == ()

@@ -21,7 +21,8 @@ from tests.test_plugin_lifecycle import Backend
 
 HOST = "auth.example.com"
 PIN = ui_enable.StarterPin("registry.example.com/plugins/dashboard", "1.2.3",
-                          "https://token.actions.githubusercontent.com", "^publisher$", "example/dashboard")
+                          "https://token.actions.githubusercontent.com", "^publisher$", "example/dashboard",
+                          r"^publisher@1\.2\.3$")
 
 
 @pytest.fixture
@@ -140,11 +141,16 @@ def test_missing_package_metadata_has_no_starter(monkeypatch):
 
 
 @pytest.mark.parametrize('configured', [False, True])
-@pytest.mark.parametrize('reason', ["could not reach ghcr.io", "image isn't available (HTTP 401)",
-                                   "image isn't available (HTTP 404)",
-                                   "could not reach rekor.sigstore.dev over HTTPS (timed out)"])
-def test_registry_refusal_preserves_all_state_and_names_the_hosts(
-        box, published, monkeypatch, configured, reason):
+@pytest.mark.parametrize('reason,kind,remedy', [
+    ("could not reach ghcr.io", {'unreachable': ['ghcr.io']}, "Allow HTTPS from this box to ghcr.io,"),
+    ("image isn't available (HTTP 401)", {'unavailable': True}, "isn't published or public"),
+    ("image isn't available (HTTP 404)", {'unavailable': True}, "isn't published or public"),
+    ("could not reach rekor.sigstore.dev over HTTPS (timed out)", {'unreachable': ['rekor.sigstore.dev']},
+     "Allow HTTPS from this box to rekor.sigstore.dev,"),
+    ("ghcr.io returned HTTP 503 for dashboard-starter", {}, "Retry later; the hosts it needs are ghcr.io, "
+     "pkg-containers.githubusercontent.com, rekor.sigstore.dev, tuf-repo-cdn.sigstore.dev")])
+def test_registry_refusal_preserves_all_state_and_names_the_remedy(
+        box, published, monkeypatch, configured, reason, kind, remedy):
     from boxmunge.starter_registry import RegistryProbeError
     if configured:
         ui_config.setup(box, HOST)
@@ -152,15 +158,16 @@ def test_registry_refusal_preserves_all_state_and_names_the_hosts(
     def probe(version):
         calls.append(version)
         assert tree_state(box.root) == before
-        raise RegistryProbeError(reason)
+        raise RegistryProbeError(reason, **kind)
     monkeypatch.setattr(ui_enable, 'probe_starter_registry', probe)
     with pytest.raises(StateError, match='stopped at starter registry') as refused:
         ui_cmd.run(['enable', HOST], box)
     message = str(refused.value)
-    assert reason in message
-    for host in ('ghcr.io', 'pkg-containers.githubusercontent.com', 'rekor.sigstore.dev',
-                 'tuf-repo-cdn.sigstore.dev'):
-        assert host in message
+    assert reason in message and remedy in message
+    # An unpublished or private image is not an egress problem.
+    assert ('Allow HTTPS' in message) == bool(kind.get('unreachable'))
+    if kind.get('unavailable'):
+        assert f'{PIN.image_reference}:{PIN.version}' in message
     assert 'mirror' not in message
     assert calls == [PIN.version]
     assert tree_state(box.root) == before
@@ -251,9 +258,11 @@ def test_rerun_after_a_platform_upgrade_reinstalls_the_starter_at_the_running_ve
         box, published, capsys, monkeypatch, before, after):
     probed = []
     monkeypatch.setattr(ui_enable, 'probe_starter_registry', probed.append)
-    artifact = published[0].artifact
-    monkeypatch.setattr(published[0], 'artifact', lambda *a: {
-        **artifact(*a), 'image': 'ghcr.io/boxmunge/dashboard-starter@sha256:' + 'b' * 64})
+    artifact, verified_with = published[0].artifact, []
+    def signed_artifact(*a):
+        verified_with.append(a[2])
+        return {**artifact(*a), 'image': 'ghcr.io/boxmunge/dashboard-starter@sha256:' + 'b' * 64}
+    monkeypatch.setattr(published[0], 'artifact', signed_artifact)
     def run_at(metadata):
         monkeypatch.setattr('importlib.metadata.version', lambda name: metadata)
         monkeypatch.setattr(ui_enable, 'DASHBOARD_STARTER_PIN', ui_enable._starter_pin())
@@ -274,6 +283,10 @@ def test_rerun_after_a_platform_upgrade_reinstalls_the_starter_at_the_running_ve
         'match_prefix': new.image_reference, 'source_repository': 'boxmunge/boxmunge'}
     assert published[0].calls[0] == 'artifact' and 'activate' in published[0].calls
     assert probed == [old.version, new.version]
+    # Stored: the stable pin. Verified: exactly the running release's signer.
+    assert verified_with == [old.release_identity(), new.release_identity()]
+    assert verified_with[1].subject_regexp == (
+        ui_enable.STARTER_RELEASE_PREFIX + new.version.replace('.', r'\.') + '$')
     assert f'updated from {old.version} to {new.version}' in output
     assert 'already installed' not in output and '#token=' not in output
     # Passkeys enrolled for the auth host keep working: no new enrollment.
@@ -365,3 +378,65 @@ def test_ui_usage_is_true_for_release_and_development_builds():
     assert 'installs the starter published with the running release' in text
     assert 'A development build has no published starter: enable refuses without changing state' in text
     assert 'Rerun it after an upgrade' in text
+
+
+@pytest.mark.parametrize('metadata,version', [('0.13.1', '0.13.1'), ('0.13.0rc2', '0.13.0-rc.2')])
+def test_the_image_must_be_signed_by_exactly_the_running_release(monkeypatch, metadata, version):
+    monkeypatch.setattr('importlib.metadata.version', lambda name: metadata)
+    pin = ui_enable._starter_pin()
+    exact = pin.release_identity()
+    assert (exact.issuer, exact.match_prefix, exact.source_repository) == (
+        pin.publisher_issuer, pin.image_reference, pin.publisher_repository)
+    prefix = 'https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v'
+    assert re.fullmatch(exact.subject_regexp, prefix + version)
+    for other in ('0.13.0', '0.13.0-rc.1', '0.13.10', '0.13.1-rc.1', version + '0', '0x13x1'):
+        if other != version:
+            assert not re.fullmatch(exact.subject_regexp, prefix + other)
+    # The stable stored pin still accepts every one of them.
+    assert re.fullmatch(pin.identity().subject_regexp, prefix + '0.13.0')
+
+
+@pytest.mark.parametrize('signed_tag,accepted', [('v0.13.1', True), ('v0.13.0', False), ('v0.13.1-rc.1', False)])
+def test_an_older_starter_retagged_as_this_release_is_refused(box, published, monkeypatch, signed_tag, accepted):
+    """The real artifact inspection, with registry and signature fixtures: only
+    a digest signed by this release's own run reaches the image pull."""
+    from boxmunge import plugin_artifact
+    from boxmunge.supply_chain.verify import VerifyError
+    monkeypatch.setattr('importlib.metadata.version', lambda name: '0.13.1')
+    monkeypatch.setattr(ui_enable, 'DASHBOARD_STARTER_PIN', ui_enable._starter_pin())
+    monkeypatch.setattr(ui_enable, 'DockerPluginBackend', lambda p: SimpleNamespace(
+        artifact=plugin_artifact.inspect))
+    digest = 'sha256:' + 'c' * 64
+    monkeypatch.setattr(plugin_artifact, 'probe_digest', lambda ref: digest)
+    subject = 'https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/' + signed_tag
+    def verify(identity, repository, seen):
+        assert (repository, seen) == ('ghcr.io/boxmunge/dashboard-starter', digest)
+        if not re.fullmatch(identity.subject_regexp, subject):
+            raise VerifyError(f'signature subject {subject!r} does not match {identity.subject_regexp}')
+    monkeypatch.setattr(plugin_artifact, 'verify_identity', verify)
+    def pulled(*args, **kwargs):
+        raise OSError('fixture stops at the pull')
+    monkeypatch.setattr(plugin_artifact, 'docker', pulled)
+    with pytest.raises(StateError, match='stopped at starter install') as refused:
+        ui_cmd.run(['enable', HOST], box)
+    message = str(refused.value)
+    if accepted:
+        assert 'fixture stops at the pull' in message
+    else:
+        assert 'does not match' in message and 'fixture stops at the pull' not in message
+
+
+def test_a_failed_update_is_retried_as_an_update_without_a_new_link(box, published, capsys):
+    ui_cmd.run(['enable', HOST], box)
+    capsys.readouterr()
+    ceremonies = (box.config / 'ui-state' / 'ui-ceremonies.json').read_bytes()
+    store = PluginStore(box, owner=os.getuid())
+    entries = store.entries()
+    entries['dashboard']['phase'] = 'failed'
+    store.write(entries)
+    ui_cmd.run(['enable', HOST], box)
+    output = capsys.readouterr().out
+    assert store.entries()['dashboard']['phase'] == 'active'
+    assert f'reinstalled at {PIN.version}' in output and 'run ui enroll over SSH' in output
+    assert 'already installed' not in output and '#token=' not in output
+    assert (box.config / 'ui-state' / 'ui-ceremonies.json').read_bytes() == ceremonies

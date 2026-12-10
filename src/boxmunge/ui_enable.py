@@ -27,9 +27,20 @@ class StarterPin:
     publisher_issuer: str
     publisher_subject: str
     publisher_repository: str | None = None
+    # The exact signer of this version's image. The stable publisher_subject
+    # is what the installer stores, so the pin survives upgrades; the image
+    # itself must be signed by this release's own run, so an older genuine
+    # starter retagged as this version is refused.
+    release_subject: str | None = None
 
     def identity(self):
         return Identity(self.publisher_issuer, self.publisher_subject,
+                        self.image_reference, self.publisher_repository)
+
+    def release_identity(self):
+        if self.release_subject is None:
+            raise StateError("The starter pin has no exact release signer; refusing to install.")
+        return Identity(self.publisher_issuer, self.release_subject,
                         self.image_reference, self.publisher_repository)
 
 
@@ -37,8 +48,8 @@ class StarterPin:
 # COSIGN_CERT_IDENTITY_REGEXP. It stays the same across releases, so the
 # installed starter's publisher pin survives a platform upgrade; the version
 # (the running release) selects the image that is installed.
-STARTER_SUBJECT_REGEXP = (r"^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml"
-                          r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$")
+STARTER_RELEASE_PREFIX = r"^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v"
+STARTER_SUBJECT_REGEXP = STARTER_RELEASE_PREFIX + r"[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$"
 
 
 def _starter_pin() -> StarterPin | None:
@@ -48,9 +59,11 @@ def _starter_pin() -> StarterPin | None:
         return None
     if version == FALLBACK_VERSION:
         return None
+    # A release version is digits, dots and -rc.N only: escaping dots is enough.
     return StarterPin("ghcr.io/boxmunge/dashboard-starter", version,
                       "https://token.actions.githubusercontent.com",
-                      STARTER_SUBJECT_REGEXP, "boxmunge/boxmunge")
+                      STARTER_SUBJECT_REGEXP, "boxmunge/boxmunge",
+                      STARTER_RELEASE_PREFIX + version.replace(".", r"\.") + "$")
 
 
 DASHBOARD_STARTER_PIN = _starter_pin()
@@ -106,9 +119,35 @@ def _registry(pin):
     except RegistryProbeError as exc:
         # No mirror route: the release signature binds the image to its
         # ghcr.io repository, and verification checks that repository.
+        remedies = []
+        if exc.unavailable:
+            remedies.append(f"this release's starter image ({pin.image_reference}:{pin.version}) isn't "
+                            "published or public; nothing on this box changes that, so retry later or "
+                            "install a reviewed plugin by hand")
+        if exc.unreachable:
+            remedies.append(f"allow HTTPS from this box to {', '.join(exc.unreachable)}")
+        if not remedies:
+            remedies.append(f"retry later; the hosts it needs are {', '.join(STARTER_HOSTS)}")
+        remedy = "; ".join(remedies)
         raise StateError(f"UI enable stopped at starter registry: {exc}. No change was made. "
-                         f"Allow HTTPS from this box to {', '.join(STARTER_HOSTS)}, "
-                         "then run ui enable again.") from exc
+                         + remedy[0].upper() + remedy[1:] + ", then run ui enable again.") from exc
+
+
+class _ReleaseSignedBackend:
+    """Installs with the stable publisher pin stored, but verifies the image
+    against this release's exact signer."""
+
+    def __init__(self, backend, pin):
+        self._backend, self._pin = backend, pin
+
+    def artifact(self, source, version, publisher):
+        pin = self._pin
+        if (source, version, publisher) != (pin.image_reference, pin.version, pin.identity()):
+            raise StateError("Starter install was asked for another image or publisher than its pin.")
+        return self._backend.artifact(source, version, pin.release_identity())
+
+    def __getattr__(self, name):
+        return getattr(self._backend, name)
 
 
 def _existing(paths, pin):
@@ -117,7 +156,8 @@ def _existing(paths, pin):
         return None
     for name, entry in PluginStore(paths).entries().items():
         release = entry["release"]
-        if (entry["phase"] == "active" and isinstance(release, dict)
+        # A failed entry is the starter too: retrying it is an update, not a first install.
+        if (entry["phase"] in ("active", "failed") and isinstance(release, dict)
                 and release.get("publisher") == asdict(pin.identity())
                 and parse_image_ref(release.get("image", "")).repository == pin.image_reference):
             return {"name": name, **entry}
@@ -149,7 +189,8 @@ def enable(paths, host):
         return _step("starter state", "sudo boxmunge-server plugin list --json", lambda: _existing(paths, pin))
     def current(existing):
         # A starter from an earlier release is reinstalled at this release's version.
-        return existing and existing["release"].get("version") == pin.version
+        return (existing and existing["phase"] == "active"
+                and existing["release"].get("version") == pin.version)
     existing = starter_state()
     if config and current(existing):
         already_enabled(existing)
@@ -175,14 +216,18 @@ def enable(paths, host):
             print(f"Auth host {host} is already configured.")
         from boxmunge.commands.confirm import confirm
         def install():
-            return PluginManager(paths, DockerPluginBackend(paths)).install(
+            backend = _ReleaseSignedBackend(DockerPluginBackend(paths), pin)
+            return PluginManager(paths, backend).install(
                 pin.image_reference, pin.version, pin.identity(), confirm=confirm)
         record = _step("starter install", _install_command(pin), install)
         if config and existing:
             # Passkeys enrolled for this auth host still work: no new link.
-            print(f"Starter {record['name']} updated from {existing['release'].get('version')} to "
-                  f"{pin.version} at https://{record['host']}.")
-            print("For another one-time enrollment link, run ui enroll over SSH.")
+            previous = existing["release"].get("version")
+            change = (f"updated from {previous} to {pin.version}" if previous != pin.version
+                      else f"reinstalled at {pin.version}")
+            print(f"Starter {record['name']} {change} at https://{record['host']}.")
+            print("If no passkey is enrolled yet, or for another one-time enrollment link, "
+                  "run ui enroll over SSH.")
             return
         print(f"Starter {record['name']} installed at https://{record['host']}.")
         from boxmunge.commands.ui_cmd import run
