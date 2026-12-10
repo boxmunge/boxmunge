@@ -26,7 +26,7 @@ def _box(tmp_path: Path, caddyfile: str, docker: str) -> tuple[Path, dict[str, s
     fake = bin_dir / "docker"
     fake.write_text("#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\n" + docker)
     fake.chmod(0o755)
-    env = {**os.environ, "BOXMUNGE_ROOT": str(tmp_path),
+    env = {**os.environ, "BOXMUNGE_ROOT": str(tmp_path), "CADDY_SITES_CHECK": "true",
            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
     return tmp_path / "caddy" / "Caddyfile", env
 
@@ -96,6 +96,17 @@ def test_a_caddyfile_caddy_refuses_is_put_back(tmp_path) -> None:
     assert result.returncode == 1 and caddyfile.read_text() == INSTALLED
     assert "the previous Caddyfile was put back" in result.stderr
     assert "may be a site file" in result.stderr
+
+
+@pytest.mark.parametrize("check", ["false", ""], ids=["refused", "unset"])
+def test_a_site_file_naming_a_reserved_host_stops_the_change_and_the_reload(tmp_path, check) -> None:
+    caddyfile, env = _box(tmp_path, INSTALLED, RUNNING)
+    env["CADDY_SITES_CHECK"] = check
+    result = _run(env)
+    assert result.returncode == 1 and caddyfile.read_text() == INSTALLED
+    calls = (tmp_path / "bin" / "calls").read_text()
+    assert "caddy validate" not in calls and "caddy reload" not in calls
+    assert ("CADDY_SITES_CHECK is not set" if not check else "Caddy was not reloaded") in result.stderr
 
 
 def test_with_caddy_stopped_only_the_file_changes(tmp_path) -> None:

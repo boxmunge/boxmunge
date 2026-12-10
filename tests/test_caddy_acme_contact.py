@@ -64,7 +64,7 @@ class Box:
         (self.bin / "accounts").write_text("".join(f"{a}\n" for a in accounts))
         if running:
             self.flag("running")
-        self.env = {**os.environ, "BOXMUNGE_ROOT": str(tmp_path),
+        self.env = {**os.environ, "BOXMUNGE_ROOT": str(tmp_path), "CADDY_SITES_CHECK": "true",
                     "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
 
     def flag(self, name: str, text: str = "") -> None:
@@ -186,6 +186,15 @@ def test_an_email_in_the_ui_sites_also_holds_the_accounts(tmp_path, tail):
     result = box.run()
     assert result.returncode == 0, result.stderr
     assert f"{named} still sets" in result.stderr
+    assert box.accounts() == OLD_ACCOUNTS and _restarts(box) == 0
+
+
+def test_a_site_file_naming_a_reserved_host_stops_every_change_and_the_restart(tmp_path):
+    box = Box(tmp_path, UPGRADED, OLD_ACCOUNTS, running=True)
+    box.env["CADDY_SITES_CHECK"] = "false"
+    result = box.run()
+    assert result.returncode == 1 and "Caddy was not reloaded or restarted" in result.stderr
+    assert box.caddyfile.read_text() == UPGRADED
     assert box.accounts() == OLD_ACCOUNTS and _restarts(box) == 0
 
 

@@ -328,6 +328,13 @@ refresh_caddy() {
         exit 1
     fi
     docker inspect boxmunge-caddy >/dev/null 2>&1 || return 0
+    # A recreate loads every site file: not while one names a host the
+    # platform reserves (boxmunge caddy_site_guard).
+    if ! "${venv}/bin/boxmunge-server" _caddy-sites-check; then
+        note_incomplete "Caddy was not recreated from the new caddy/compose.yml: a site file names" \
+            "a reserved host (see the ERROR above). Remove it, then: sudo ${CADDY_UP}"
+        return 0
+    fi
     ${CADDY_UP} && return 0
     note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); the" \
         "previous container, if any, keeps running. Start it as supervisor once the cause is" \
@@ -372,9 +379,12 @@ refresh_caddy
 # ZeroSSL certificate keeps serving it (it is listed, alerted 14 days before
 # expiry and shown in caddy-status) rather than losing it mid-upgrade when its
 # DNS or CAA do not yet allow Let's Encrypt.
+# Both steps check the site files before Caddy loads them (sites_check).
+CADDY_SITES_CHECK="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server _caddy-sites-check"
 refresh_caddy_issuer() {
     local rc=0
-    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-issuer.sh" || rc=$?
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" CADDY_SITES_CHECK="${CADDY_SITES_CHECK}" \
+        bash "${SCRIPT_DIR}/bootstrap/caddy-issuer.sh" || rc=$?
     case "${rc}" in
         0) ;;
         3) note_incomplete "${BOXMUNGE_ROOT}/caddy/Caddyfile was not changed (see above): add" \
@@ -384,7 +394,8 @@ refresh_caddy_issuer() {
     esac
 }
 refresh_caddy_issuer
-BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-acme-contact.sh" || note_incomplete "Caddy's email setting (see the ERROR above)"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" CADDY_SITES_CHECK="${CADDY_SITES_CHECK}" \
+    bash "${SCRIPT_DIR}/bootstrap/caddy-acme-contact.sh" || note_incomplete "Caddy's email setting (see the ERROR above)"
 
 # Caddy's trusted proxies and CrowdSec's allowlist follow boxmunge.yml's `cdn`
 # block (a CDN's ranges and visitor header; none unless set) and carry the

@@ -226,3 +226,13 @@ def test_deploys_sites_directory_is_sticky_and_root_s_old_project_files_go_to_de
              "        ! -name boxmunge-ui.conf -user root -exec chown -h deploy:deploy {} +")
     assert sticky in install and sweep in install
     assert install.index(sweep) < install.index(sticky) < install.index("\nrefresh_caddy\n")
+
+
+def test_install_checks_the_site_files_before_caddy_loads_them_itself():
+    install = (REPO / "install.sh").read_text()
+    refresh = install[install.index("refresh_caddy() {"):install.index("\nrefresh_caddy\n")]
+    assert refresh.index("_caddy-sites-check") < refresh.index("${CADDY_UP} && return 0")
+    assert 'CADDY_SITES_CHECK="$(release_venv' in install
+    for script in ("caddy-issuer.sh", "caddy-acme-contact.sh"):
+        call = install.index(f'bootstrap/{script}"')
+        assert 'CADDY_SITES_CHECK="${CADDY_SITES_CHECK}"' in install[call - 200:call]

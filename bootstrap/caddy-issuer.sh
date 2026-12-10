@@ -99,6 +99,24 @@ timed_out() {
     exit 1
 }
 
+# sites_check: refuse (exit 1) while a site file in caddy/sites names a host
+# the platform reserves (boxmunge caddy_site_guard): Caddy sorts such a site
+# ahead of the UI's own. CADDY_SITES_CHECK is the command, which install.sh
+# sets (boxmunge-server _caddy-sites-check).
+sites_check() {
+    if [[ -z "${CADDY_SITES_CHECK:-}" ]]; then
+        echo "ERROR: CADDY_SITES_CHECK is not set, so the site files cannot be checked before" \
+             "Caddy loads them; install.sh runs this script with it" >&2
+        exit 1
+    fi
+    # shellcheck disable=SC2086  # a command and its arguments
+    if ! ${CADDY_SITES_CHECK}; then
+        echo "ERROR: Caddy was not reloaded or restarted, and the Caddyfile was left as it" \
+             "was (see above). Fix the site file and run install.sh again" >&2
+        exit 1
+    fi
+}
+
 caddy_running() {
     local state rc=0
     state="$(capped docker inspect --format '{{.State.Running}}' "${CADDY_CONTAINER}" 2>/dev/null)" \
@@ -153,6 +171,7 @@ updated="$(printf '%s\n' "${current}" | awk -v line="${LINE}" \
 running=false
 if caddy_running; then
     running=true
+    sites_check
 fi
 printf '%s\n' "${updated}" > "${CADDYFILE}"
 echo "  Caddyfile: Let's Encrypt is now the only certificate issuer (cert_issuer acme)"

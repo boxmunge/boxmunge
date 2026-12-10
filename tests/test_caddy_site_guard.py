@@ -111,3 +111,13 @@ def test_a_real_auth_host_is_reserved_for_the_check(box, monkeypatch):  # noqa: 
     assert "sign-in host" in caddy_site_guard.problems(box)[0]
     (box.config / "ui.json").write_text("{not json")
     assert "cannot be checked" in caddy_site_guard.problems(box)[0]
+
+
+def test_the_install_check_command_exits_1_naming_the_file(paths, sites, monkeypatch, capsys):
+    from boxmunge.commands import caddy_sites_check_cmd as cmd
+    monkeypatch.setattr(cmd, "BoxPaths", lambda: paths)
+    cmd.cmd_caddy_sites_check([])                       # nothing to refuse
+    (sites / "zz.conf").write_text("http://auth.example.com {\n}\n")
+    with pytest.raises(SystemExit) as e:
+        cmd.cmd_caddy_sites_check([])
+    assert e.value.code == 1 and "zz.conf has the site address" in capsys.readouterr().err
