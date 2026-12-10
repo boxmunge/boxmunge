@@ -121,6 +121,20 @@ def test_catalog_reports_the_effective_tier_for_each_project(system, paths):
     assert "sessions.end" not in entries and "health.get" not in entries
 
 
+def test_named_scope_project_enumeration_explains_its_recovery(system, paths):
+    invoker, _, _, _, doc = system
+    mixed(paths, doc)
+    with pytest.raises(ActionError) as exc:
+        invoker.invoke("projects.list", {}, PLUGIN)
+    assert exc.value.code is ErrorCode.FORBIDDEN
+    message = str(exc.value)
+    assert "accepts no project parameter" in message
+    assert "project_tiers" in message and "project.get" in message
+    entries = {entry["name"]: entry for entry in invoker.catalog(PLUGIN)}
+    assert set(entries["project.get"]["project_tiers"]) == {"myapp", "other"}
+    assert invoker.invoke("project.get", {"project": "myapp"}, PLUGIN).data["project"] == "myapp"
+
+
 def test_mixed_install_update_and_explicit_override_never_widen_implicitly(manager):
     manager.backend.block["grant"] = {"operate": ["myapp"], "observe": "all"}
     first = install(manager)

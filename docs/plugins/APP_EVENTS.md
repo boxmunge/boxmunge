@@ -53,6 +53,11 @@ such as `: heartbeat` followed by a blank line every 15–30 seconds while idle;
 32 KiB with a two-second admission deadline; chunked framing follows
 [HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1).
 
+JSON nesting is limited to 16 levels for app arguments, replies and event data.
+Object member names must be unique, strings must be valid UTF-8, and numbers
+must be finite. An SDK writer successfully encoding a frame does not guarantee
+relay admission; refused event frames produce a counted `dropped` marker.
+
 ## SDK writers
 
 Python WSGI, after verification:
@@ -74,7 +79,7 @@ Node, after `verifyRequest`, preserving backpressure:
 
 ```js
 import {once} from "node:events";
-import {writeEvent} from "boxmunge-admin";
+import {writeEvent} from "./boxmunge-admin.mjs";
 
 if (!writeEvent(response, "state", await currentState())) await once(response, "drain");
 for await (const update of changes()) {

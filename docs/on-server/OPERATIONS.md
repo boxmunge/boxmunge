@@ -4748,8 +4748,11 @@ Updates take the lower tier per project and cannot widen without `--accept-reque
 containers. It retains `/data`; add `--purge` to delete that volume explicitly.
 Project files and backups remain for inspection in either case. Retained data is bound to its
 original publisher, so changing publisher after removal requires manual inspection and deletion
-of that volume. A failed install stays unadmitted and visible in
-`plugin list`. Retry that install or removal. `sudo boxmunge-server plugin heal` rebuilds host
+of that volume. An install that fails after its pending registration is
+published stays unadmitted and visible in `plugin list`. Earlier validation
+failures create no new registration; fix the reported error and rerun install.
+Retry installation or removal for a listed failed entry.
+`sudo boxmunge-server plugin heal` rebuilds host
 wiring from the root-owned registrations after an interrupted install or platform upgrade.
 
 Plugin updates preserve the operator grant, intersected with the release request. Use

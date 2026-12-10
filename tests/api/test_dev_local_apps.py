@@ -80,6 +80,12 @@ def test_real_local_app_get_and_job_post_verify_fixture_keys_and_change_only_dev
             assert record["state"] == "succeeded", record
             assert json.loads(record["result"]["json"])["count"] == count[0] == 7
             assert received == [("GET", "plugin:dashboard"), ("POST", "plugin:dashboard")]
+            events = [json.loads(line) for line in (
+                paths.jobs_dir / (queued["data"]["id"] + ".events.jsonl")).read_text().splitlines()]
+            assert any(event.get("message") == (
+                "Calling the configured local admin listener; this action may change local app data.")
+                for event in events)
+            assert not any("no real app is changed" in event.get("message", "") for event in events)
         finally:
             app.close()
             server.shutdown()
