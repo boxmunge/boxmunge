@@ -3250,8 +3250,10 @@ Plugins, the UI and app keys need a remapped box. New plugin installations, UI s
 and app-key provisioning or rotation wait until the migration is committed. During
 the 48-hour soak the refusal names the automatic commit time; existing runtime
 services keep working. The migration that 0.12.8 runs, and its rollback, refuse while
-any plugin, UI state or app key exists; remove plugins with `plugin remove`, app keys
-with `ui app-keys remove`, and UI state with `ui teardown` first. Those removals work
+any plugin, UI state or app key exists (the empty `config/ui-state` directory every
+0.13 install makes does not count, so a box back on 0.12 after a failed 0.13 probation
+can still roll back); remove plugins with `plugin remove`, app keys with
+`ui app-keys remove`, and UI state with `ui teardown` on 0.13 first. Those removals work
 on a box that is not remapped yet: `plugin remove` and `plugin grants` then say so and
 use the unshifted ids, once the journal and every remap source agree the box was never
 remapped (or was rolled back). `plugin install`, `plugin heal` and UI setup still
