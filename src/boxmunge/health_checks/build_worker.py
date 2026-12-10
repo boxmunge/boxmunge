@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Health check: the kernel lets each project's rootless build worker make the
-user namespaces its build steps run in (project_builder).
+"""Health checks: the kernel lets each project's rootless build worker make
+the user namespaces its build steps run in (project_builder), and the
+boxmunge-build account the workers run as is usable (build_account).
 
 Debian 13 allows unprivileged user namespaces by default. Ubuntu 23.10 and
 later refuse them to unconfined processes through AppArmor, and some hardened
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from boxmunge.build_account import account_problem
 from boxmunge.commands.health_cmd import HealthCheck
 
 PROC_SYS = Path("/proc/sys")
@@ -39,3 +41,13 @@ def check_build_userns(proc_sys: Path = PROC_SYS) -> HealthCheck:
             f"back in /etc/sysctl.d/ (for example kernel.apparmor_restrict_unprivileged_userns = 0) "
             f"and run `sudo sysctl --system`.")
     return HealthCheck("build-userns", "ok", "unprivileged user namespaces are allowed for build workers")
+
+
+def check_build_account() -> HealthCheck:
+    """Warn, before a build fails on it, when the build workers' account is
+    missing or unusable. A warning: install.sh noted the step incomplete, and an
+    upgrade's probation must not roll back over it."""
+    problem = account_problem()
+    if problem:
+        return HealthCheck("build-account", "warn", f"every project build will fail: {problem}")
+    return HealthCheck("build-account", "ok", "build workers run as the boxmunge-build account")

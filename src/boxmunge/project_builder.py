@@ -34,6 +34,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from boxmunge.build_account import worker_ids
+from boxmunge.build_cache import (
+    CACHE_LABEL, cache_name, is_worker_cache, legacy_cache_name, owner_value, remove_cache, worker_caches,
+)
 from boxmunge.docker_run import DockerError, run
 from boxmunge.paths import BoxPaths, validate_project_name
 
@@ -44,10 +47,11 @@ CACHE_MAX_MB = 5000
 _STATE_DIR = "/home/user/.local/share/buildkit"
 # The image's runtime directory (its XDG_RUNTIME_DIR and BUILDKIT_HOST) and
 # temporary directory belong to its uid 1000: the worker gets a runtime
-# directory of its own, and a temporary one in its cache volume, not in memory.
+# directory of its own, and the container's own /tmp.
 _RUNTIME_DIR = "/run/user/1000"
-_TMP_DIR = f"{_STATE_DIR}/.tmp"
-OWNER_LABEL = "boxmunge.build-owner"
+_TMP_DIR = "/tmp"
+# Marks the one-shot container that gives a new cache volume's root to the worker.
+CHOWN_LABEL = "boxmunge.build-cache-chown"
 _BUILDKITD_FLAGS = (
     # What `build.network: host` and RUN --network=host reach: the worker's
     # own network namespace, as with buildx's own workers.
@@ -75,12 +79,6 @@ def worker_name(project: str) -> str:
     return f"boxmunge-build-{project}"
 
 
-def cache_name(project: str) -> str:
-    """The worker's cache volume."""
-    validate_project_name(project)
-    return f"boxmunge-buildcache-{project}"
-
-
 def _remapped() -> bool:
     options = run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], capture=True).stdout
     return any(opt.startswith('name=userns') for opt in json.loads(options) or [])
@@ -91,7 +89,7 @@ def _subids(own: int, remapped: bool) -> str:
     only, so its build steps get all of them but 0 and the worker's own."""
     if not remapped:
         return "user:100000:65536\n"
-    return f"user:1:{own - 1}\n" + (f"user:{own + 1}:{65535 - own}\n" if own < 65535 else "")
+    return f"user:1:{own - 1}\nuser:{own + 1}:{65535 - own}\n"
 
 
 def _id_files(ids: tuple[int, int], remapped: bool) -> dict[str, str]:
@@ -135,50 +133,59 @@ def _has_image() -> bool:
     return not run(['docker', 'image', 'inspect', '--', BUILDKIT_IMAGE], capture=True, check=False).returncode
 
 
-def _volume_owner(cache: str) -> str | None:
-    """Whom the cache volume was made for ('' if not recorded), or None if it does not exist."""
-    state = run(['docker', 'volume', 'inspect', '--format',
-                 f'{{{{index .Labels "{OWNER_LABEL}"}}}}', cache], capture=True, check=False)
+def _volume_labels(cache: str) -> dict[str, str] | None:
+    """The cache volume's labels, or None if it does not exist."""
+    state = run(['docker', 'volume', 'inspect', '--format', '{{json .Labels}}', cache],
+                capture=True, check=False)
     if state.returncode:
         if _missing(state.stderr):
             return None
         raise DockerError(f"Cannot inspect build cache volume {cache}: {state.stderr}. "
                           f"Check docker volume ls and retry.")
-    return state.stdout.strip()
+    return json.loads(state.stdout) or {}
 
 
-def _ensure_volume(cache: str, ids: tuple[int, int]) -> None:
-    """The worker's cache volume, made for the worker's ids. Called with no
-    worker using it. A cache made for other ids is dropped, never chowned: its
-    snapshots hold build steps' own ids."""
-    owner = _volume_owner(cache)
-    if owner == _owner(ids):
-        return
-    if owner is not None:
-        print(f"  Dropping build cache {cache}: it was made for another user "
+def _ensure_volume(cache: str, ids: tuple[int, int], remapped: bool) -> None:
+    """The worker's cache volume, made for these ids on this daemon, its root
+    theirs. Called whenever a worker is (re)created, with none using it. A
+    cache made for other ids is dropped, never chowned: its snapshots hold
+    build steps' own ids."""
+    want = owner_value(ids, remapped)
+    labels = _volume_labels(cache)
+    if labels is not None and labels.get(CACHE_LABEL) != want:
+        print(f"  Dropping build cache {cache}: it was made for other ids "
               f"(the next build starts with an empty cache).")
-        run(['docker', 'volume', 'rm', '--', cache], capture=True)
-    run(['docker', 'volume', 'create', '--label', f'{OWNER_LABEL}={_owner(ids)}', cache], capture=True)
+        remove_cache(cache)
+        labels = None
+    if labels is None:
+        run(['docker', 'volume', 'create', '--label', f'{CACHE_LABEL}={want}', cache], capture=True)
+        # create hands back a volume of that name unchanged: check it is the one asked for.
+        if (_volume_labels(cache) or {}).get(CACHE_LABEL) != want:
+            raise DockerError(f"Build cache volume {cache} is not the one boxmunge made. Remove it "
+                              f"with docker volume rm {cache} and retry.")
     try:
-        run(['docker', 'run', '--rm', '--network', 'none', '--user', '0:0', '--entrypoint', 'sh',
-             '--mount', f'type=volume,src={cache},dst={_STATE_DIR}', '--', BUILDKIT_IMAGE, '-c',
-             f'mkdir {_TMP_DIR} && chown {_owner(ids)} {_STATE_DIR} {_TMP_DIR} && chmod 700 {_TMP_DIR}'],
-            capture=True)
+        # Its root only, every time: a volume made but never given to the
+        # worker (the run interrupted here) is repaired by the next.
+        run(['docker', 'run', '--rm', '--network', 'none', '--user', '0:0', '--cap-drop', 'ALL',
+             '--cap-add', 'CHOWN', '--security-opt', 'no-new-privileges',
+             '--label', f'{CHOWN_LABEL}={cache}', '--entrypoint', 'chown',
+             '--mount', f'type=volume,src={cache},dst={_STATE_DIR},volume-nocopy',
+             '--', BUILDKIT_IMAGE, _owner(ids), _STATE_DIR], capture=True)
     except DockerError:
-        # Never leave a volume labelled for the worker that it cannot write.
         run(['docker', 'volume', 'rm', '--', cache], capture=True, check=False)
         raise
 
 
-def _create_worker(worker: str, cache: str, remapped: bool, ids: tuple[int, int]) -> None:
+def _create_worker(project: str, remapped: bool, ids: tuple[int, int]) -> None:
+    worker, cache = worker_name(project), cache_name(project)
     uid, gid = ids
     try:
-        _ensure_volume(cache, ids)
+        _ensure_volume(cache, ids, remapped)
         run(['docker', 'create', '--name', worker, '--label', f'{WORKER_LABEL}={_spec(remapped, ids)}',
              '--restart', 'no', '--user', _owner(ids),
              *(arg for opt in _SECURITY for arg in ('--security-opt', opt)),
              '--tmpfs', f'{_RUNTIME_DIR}:uid={uid},gid={gid},mode=0700', '--env', f'TMPDIR={_TMP_DIR}',
-             '--mount', f'type=volume,src={cache},dst={_STATE_DIR}',
+             '--mount', f'type=volume,src={cache},dst={_STATE_DIR},volume-nocopy',
              '--', BUILDKIT_IMAGE, *_BUILDKITD_FLAGS], capture=True)
     except DockerError as e:
         if _has_image():
@@ -199,23 +206,23 @@ def _create_worker(worker: str, cache: str, remapped: bool, ids: tuple[int, int]
         # Never leave a worker that carries the current spec without its ids.
         run(['docker', 'rm', '--force', '--', worker], capture=True, check=False)
         raise
-    _remove_old_cache(worker)
+    _remove_legacy_cache(project)
 
 
-def _remove_old_cache(worker: str) -> None:
-    """Remove the cache a release before 0.12.8 kept in a volume named like the
-    worker. Never raises: a leftover costs disk, not the build."""
-    result = run(['docker', 'volume', 'rm', '--', worker], capture=True, check=False)
-    if not result.returncode:
-        print(f"  Removed {worker}, the build cache of an earlier release (uid 1000's).")
-    elif not _missing(result.stderr):
-        _warn(worker.removeprefix('boxmunge-build-'),
-              f"the earlier release's build cache {worker} was not removed ({result.stderr.strip()}); "
-              f"remove it with docker volume rm {worker}.")
+def _remove_legacy_cache(project: str) -> None:
+    """Remove the cache a release before 0.12.8 kept (uid 1000's), now no
+    worker mounts it. Never raises: a leftover costs disk, not the build."""
+    legacy = legacy_cache_name(project)
+    try:
+        if remove_cache(legacy):
+            print(f"  Removed {legacy}, the build cache of an earlier release.")
+    except DockerError as e:
+        _warn(project, f"the earlier release's build cache was not removed: {e}")
 
 
-def _ensure_worker(worker: str, cache: str, remapped: bool, ids: tuple[int, int]) -> bool:
+def _ensure_worker(project: str, remapped: bool, ids: tuple[int, int]) -> bool:
     """Create the worker, or recreate it if it differs; True if it was (re)created."""
+    worker = worker_name(project)
     spec = _worker_spec(worker)
     if spec == _spec(remapped, ids):
         return False
@@ -224,7 +231,7 @@ def _ensure_worker(worker: str, cache: str, remapped: bool, ids: tuple[int, int]
     else:
         print(f"  Recreating build worker {worker} on this release's BuildKit image and settings.")
         run(['docker', 'rm', '--force', '--', worker], capture=True)
-    _create_worker(worker, cache, remapped, ids)
+    _create_worker(project, remapped, ids)
     return True
 
 
@@ -257,9 +264,9 @@ def _start(name: str, worker: str) -> None:
 
 def ensure(project: str) -> str:
     """Start the project's worker, creating or updating it as needed; returns the builder name."""
-    name, worker, cache = builder_name(project), worker_name(project), cache_name(project)
+    name, worker = builder_name(project), worker_name(project)
     remapped, ids = _remapped(), worker_ids()
-    created = _ensure_worker(worker, cache, remapped, ids)
+    created = _ensure_worker(project, remapped, ids)
     _register(name, worker)
     try:
         _start(name, worker)
@@ -268,7 +275,7 @@ def ensure(project: str) -> str:
             raise
         print(f"  Recreating build worker {worker}: it could not start (its cache is kept).")
         run(['docker', 'rm', '--force', '--', worker], capture=True)
-        _create_worker(worker, cache, remapped, ids)
+        _create_worker(project, remapped, ids)
         _start(name, worker)
     return name
 
@@ -327,34 +334,35 @@ def is_worker(doc: dict) -> bool:
 
 
 def remove_all_workers() -> list[str]:
-    """Remove every project's build worker and its cache volume; the buildx
-    entries stay and reach a new worker at the next build. For the
-    user-namespace migration, whose caller holds every project lock."""
+    """Remove every project's build worker, then every build cache
+    (build_cache.is_worker_cache): this release's, an earlier release's, and
+    one whose worker is gone. The buildx entries stay and reach a new worker
+    at the next build. For the user-namespace migration, whose caller holds
+    every project lock. Returns the workers removed."""
     ids = run(['docker', 'ps', '-aq', '--no-trunc', '--filter', f'label={WORKER_LABEL}'],
               capture=True).stdout.split()
     docs = json.loads(run(['docker', 'container', 'inspect', *ids], capture=True).stdout) if ids else []
     workers = [d for d in docs if is_worker(d)]
     for doc in workers:
-        worker = doc["Name"].lstrip("/")
-        run(['docker', 'rm', '--force', '--', worker], capture=True)
-        # Its cache: this release's, or an earlier release's named like the worker.
-        for cache in [m["Name"] for m in doc.get("Mounts") or [] if m.get("Type") == "volume"]:
-            result = run(['docker', 'volume', 'rm', '--', cache], capture=True, check=False)
-            if result.returncode and not _missing(result.stderr):
-                raise DockerError(f"Cannot remove build cache volume {cache}: {result.stderr}. "
-                                  f"Remove it with docker volume rm and retry.")
+        run(['docker', 'rm', '--force', '--', doc["Name"].lstrip("/")], capture=True)
+    mounted = {m.get("Name") for d in workers for m in d.get("Mounts") or [] if m.get("Type") == "volume"}
+    for cache in worker_caches():
+        remove_cache(cache)
+        if cache not in mounted:
+            print(f"  Removed build cache {cache}, which had no worker.")
     return [d["Name"].lstrip("/") for d in workers]
 
 
 def remove(project: str) -> None:
     """Remove the project's worker, its cache volume (and an earlier release's)
     and this user's builder entry."""
-    name, worker, cache = builder_name(project), worker_name(project), cache_name(project)
+    name, worker = builder_name(project), worker_name(project)
+    cache, legacy = cache_name(project), legacy_cache_name(project)
     for cmd, what in (
             (['docker', 'buildx', 'rm', '--force', name], f"project builder {name}"),
             (['docker', 'rm', '--force', '--', worker], f"build worker {worker}"),
             (['docker', 'volume', 'rm', '--', cache], f"build cache volume {cache}"),
-            (['docker', 'volume', 'rm', '--', worker], f"build cache volume {worker}")):
+            (['docker', 'volume', 'rm', '--', legacy], f"build cache volume {legacy}")):
         result = run(cmd, capture=True, check=False)
         if result.returncode and not _missing(result.stderr):
             raise DockerError(f"Cannot remove {what}: {result.stderr}. Remove it by hand and "

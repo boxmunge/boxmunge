@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import pytest
 
-from boxmunge.health_checks.build_worker import check_build_userns
+from boxmunge.health_checks import build_worker
+from boxmunge.health_checks.build_worker import check_build_account, check_build_userns
 
 
 def _proc(tmp_path, **values):
@@ -26,3 +27,16 @@ def test_a_refusing_kernel_warns_and_names_the_setting(tmp_path, setting, value)
     check = check_build_userns(_proc(tmp_path, **{setting: value}))
     assert check.status == 'warn' and f'{setting} = {value}' in check.detail
     assert 'Debian 13' in check.detail and 'sysctl --system' in check.detail
+
+
+def test_a_usable_build_account_is_fine(monkeypatch):
+    monkeypatch.setattr(build_worker, 'account_problem', lambda: None)
+    assert check_build_account().status == 'ok'
+
+
+def test_a_missing_build_account_warns_never_errors(monkeypatch):
+    monkeypatch.setattr(build_worker, 'account_problem',
+                        lambda: "the build workers' account boxmunge-build does not exist; run install.sh")
+    check = check_build_account()
+    assert check.status == 'warn' and 'every project build will fail' in check.detail
+    assert 'boxmunge-build does not exist' in check.detail
