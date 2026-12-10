@@ -6,6 +6,14 @@ The client works with boxmunge-server 0.10.0 or newer; a feature that needs a
 newer server says which, and the client refuses it on an older server before
 anything is sent.
 
+## 0.6.0
+
+- `server-setup` no longer needs an email address. boxmunge-server 0.12.7
+  and newer run without one: Caddy registers its certificate account with no
+  contact address. `--email` is still accepted, with a warning. It is passed
+  to the installer, which uses it only for releases older than 0.12.7 and
+  ignores it otherwise.
+
 ## 0.5.0
 
 - `server-setup` no longer needs cosign installed. With none on your PATH it

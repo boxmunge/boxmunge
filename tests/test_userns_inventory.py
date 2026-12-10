@@ -59,6 +59,23 @@ def _docker(paths, tmp_path, *, worker=False):
                         "Destination": "/home/user/.local/share/buildkit", "RW": True}]})
         volumes.append({"Name": "boxmunge-build-shop", "Driver": "local", "Labels": None,
                         "Mountpoint": str(loose), "Options": None})
+        # Caches whose worker is gone (pruned): this release's and an earlier one's.
+        volumes.append({"Name": "boxmunge-build-blog.cache", "Driver": "local",
+                        "Labels": {"boxmunge.build-cache": "990:990:host"},
+                        "Mountpoint": str(loose), "Options": None})
+        volumes.append({"Name": "boxmunge-build-old", "Driver": "local", "Labels": None,
+                        "Mountpoint": str(loose), "Options": None})
+        # Named like a cache but not made as one: data, carried.
+        volumes.append({"Name": "boxmunge-build-x.cache", "Driver": "local",
+                        "Labels": {"com.docker.compose.project": "x",
+                                   "boxmunge.build-cache": "1:1:host"},
+                        "Mountpoint": str(loose), "Options": None})
+        # A cache's one-shot a daemon crash left behind: not the project's.
+        containers.append({
+            "Id": "o1", "Name": "/eager_turing", "Image": "sha256:buildkit", "State": {"Running": False},
+            "HostConfig": {}, "Mounts": [],
+            "Config": {"Image": "moby/buildkit@sha256:" + "b" * 64,
+                       "Labels": {"boxmunge.build-cache-chown": "boxmunge-build-shop.cache"}}})
         # A project service that sets the worker label is still the project's.
         containers.append({
             "Id": "i1", "Name": "/shop-web-1", "Image": "sha256:img", "State": {"Running": False},
@@ -72,7 +89,7 @@ def _docker(paths, tmp_path, *, worker=False):
             stdout = ""
         r = R()
         if cmd[:3] == ["docker", "ps", "-aq"]:
-            r.stdout = "c1\nw1\ni1\n" if worker else "c1\n"
+            r.stdout = "c1\nw1\no1\ni1\n" if worker else "c1\n"
         elif cmd[:3] == ["docker", "volume", "ls"]:
             r.stdout = "\n".join(v["Name"] for v in volumes)
         elif cmd[:3] == ["docker", "image", "ls"]:
@@ -219,5 +236,7 @@ def test_build_workers_and_their_caches_are_not_carried(paths, tmp_path, monkeyp
     monkeypatch.setattr(inv_mod, "load_registered_projects", lambda p: {"shop"})
     inv = take_inventory(paths)
     assert [c.name for c in inv.containers] == ["shop-db-1", "shop-web-1"]
-    assert "boxmunge-build-shop" not in {v.name for v in inv.volumes}
+    names = {v.name for v in inv.volumes}
+    assert not names & {"boxmunge-build-shop", "boxmunge-build-blog.cache", "boxmunge-build-old"}
+    assert "boxmunge-build-x.cache" in names
     assert [c.name for c in inv_mod.take_containers(paths)] == ["shop-db-1", "shop-web-1"]

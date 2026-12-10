@@ -14,12 +14,12 @@ import sys
 from datetime import datetime, timezone
 from typing import NoReturn
 
-from boxmunge.commands.argv import Args, parse_args, usage_error
+from boxmunge.commands.argv import Args, parse_args, require_project_name, usage_error
 from boxmunge.commands.confirm import confirm
 from boxmunge.fs_walk import running_as_root
 from boxmunge.holds import actions, report, store
 from boxmunge.holds.model import (
-    HoldError, check_project, check_reason, parse_sources,
+    HoldError, check_reason, parse_sources,
 )
 from boxmunge.paths import BoxPaths
 
@@ -47,7 +47,7 @@ def _start(paths: BoxPaths, parsed: Args) -> int:
         reason = check_reason(" ".join(parsed.positional))
         project = parsed.get("--project")
         if project is not None:
-            check_project(project)
+            require_project_name(COMMAND, project, paths=paths)
         sources = parse_sources(parsed.get("--sources"), project)
         who = actions.operator()
     except HoldError as e:

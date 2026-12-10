@@ -477,15 +477,17 @@ chmod 755 "${BOXMUNGE_ROOT}/bin/boxmunge-apid"
 # shellcheck source=bootstrap/install-ssh.sh
 source "${SCRIPT_DIR}/bootstrap/install-ssh.sh"
 
-# The backup signer's root wrapper, and the signing key on a box without one.
+# The backup signer's root wrapper, and the signing key on a box without one;
+# the system account every project's build worker runs as.
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/backup-signer.sh" \
     || note_incomplete "the backup signer is not ready (see above); backups fail until install.sh runs again"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/build-worker-user.sh" \
+    || note_incomplete "the build workers' account is not ready (see above); project builds fail until install.sh runs again"
 
 # ---------------------------------------------------------------------------
-# Install the boxmunge-upgrade shim (orchestrates auto-updates)
-#
-# The bundle's shim is built self-contained (scripts/build-shim.py). Renamed
-# into place, never copied over the running shim (bootstrap/install-shim.sh).
+# Install the boxmunge-upgrade shim (orchestrates auto-updates): built
+# self-contained (scripts/build-shim.py), renamed into place, never copied over
+# the running shim (bootstrap/install-shim.sh).
 # ---------------------------------------------------------------------------
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/install-shim.sh"
 
@@ -502,8 +504,7 @@ ln -sf "${BOXMUNGE_ROOT}/bin/boxmunge-server" /usr/local/bin/boxmunge-server
 "${BOXMUNGE_ROOT}/bin/boxmunge-upgrade" install-docs "${SCRIPT_DIR}/on-server"
 
 # ---------------------------------------------------------------------------
-# Canary project template (used by `boxmunge self-test`)
-#
+# Canary project template (used by `boxmunge self-test`):
 # self_test_cmd._canary_project_path() looks at /opt/boxmunge/canary first.
 # If we don't ship it, self-test errors with "Canary project not found"
 # on every real install.
@@ -547,7 +548,6 @@ install -d -o root -g root -m 700 "${BOXMUNGE_ROOT}/config/ui-state"
 
 echo "  Installing systemd units"
 echo "========================================================"
-
 BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_SLOT_UNITS="${BOXMUNGE_ROOT}/env-active/boxmunge-systemd" \
     FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/systemd-units.sh" "${SCRIPT_DIR}"
 

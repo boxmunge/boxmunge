@@ -20,6 +20,7 @@ from boxmunge.fleet import report_project_failure
 from boxmunge.log import log_error, log_operation
 from boxmunge.notify import notify
 from boxmunge.paths import InvalidProjectName, validate_project_name
+from boxmunge.project_inventory import project_dirs
 from boxmunge.staged_release import has_slot, manual_teardown
 
 if TYPE_CHECKING:
@@ -56,11 +57,9 @@ def _addressable(name: str, reason: str, paths: BoxPaths) -> bool:
 
 
 def run_staging_teardown_all(paths: BoxPaths, reason: str) -> int:
-    if not paths.projects.exists():
-        return 0
-    for project_dir in sorted(paths.project_entries()):
+    for project_dir in project_dirs(paths):
         name = project_dir.name
-        if (not project_dir.is_dir() or not _addressable(name, reason, paths)
+        if (not _addressable(name, reason, paths)
                 or not has_slot(paths, name)):
             continue
         why = _tear_down(paths, name, reason)

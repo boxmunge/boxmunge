@@ -15,6 +15,11 @@ from tests.stage_helpers import V1, prod_and_stage, staging_docker_off
 DISCARDED_ALERT = "staged release discarded by the platform rollback; re-stage it"
 
 
+@pytest.fixture(autouse=True)
+def _bundle_scratch(tmp_path, monkeypatch):
+    monkeypatch.setattr("boxmunge.bundle.BUNDLE_SCRATCH", tmp_path)
+
+
 def _alerts():
     sent: list[dict] = []
 

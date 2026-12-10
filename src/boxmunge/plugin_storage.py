@@ -42,6 +42,7 @@ def limit(value):
 
 
 def name(project):
+    # No paths: this is the plugin's own name, which install never grandfathers.
     validate_project_name(project)
     # No underscore: cannot equal any ordinary project's <project>_<key>.
     return f"boxmunge-plugin-{project}-data"

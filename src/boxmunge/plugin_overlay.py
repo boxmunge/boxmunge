@@ -11,11 +11,13 @@ GATE_NETWORK = "boxmunge-gate-ingress"
 
 def ingress_network(name: str) -> str:
     """The internal network Caddy shares with plugin `name`'s UI alone."""
+    # No paths: this is the plugin's own name, which install never grandfathers.
     validate_project_name(name)
     return f"boxmunge-plugin-{name}-ingress"
 
 
 def generate(name: str, image: str, uid: int, host_uid: int, *, host=None, data_volume=None) -> dict:
+    # No paths: this is the plugin's own name, which install never grandfathers.
     validate_project_name(name)
     parsed = parse_image_ref(image)
     if not parsed.digest or not 62000 <= uid < 62128 or type(host_uid) is not int or host_uid < uid:
