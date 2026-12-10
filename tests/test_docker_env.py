@@ -44,6 +44,7 @@ NOT_DOCKER = {
     ("log_bounds/host.py", "run", "?"): "systemctl, journalctl and fail2ban-client for the log retention bounds; never talks to Docker",
     ("log_bounds/host.py", "crowdsec_check", "crowdsec"): "crowdsec -t, CrowdSec's own config test; never talks to Docker",
     ("health_checks/jobs_runner.py", "unit_states", "?"): "systemctl show of the jobs units; never talks to Docker",
+    ("userns/autocommit.py", "fresh_health", "?"): "boxmunge-server health --json, the fresh report the automatic commit reads; that process builds its own docker_env() for any Docker call",
     ("api/job_runner.py", "_spawn_worker", "?"): "boxmunge-server _run-job <id>: the job worker, which builds its own docker_env() for any compose call",
     ("as_deploy.py", "run_as_deploy", "?"): "the manifest's pre_deploy hook, and git in the project's repo or the slot's clone",
     ("as_deploy.py", "read_as_deploy", "?"): "git cat-file in the project's repo, its output bounded (git_slot._git_bytes)",

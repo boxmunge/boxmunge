@@ -123,7 +123,11 @@ def _run(paths: BoxPaths, sub: str) -> None:
 
 
 def cmd_userns(args: list[str]) -> None:
-    sub = parse_args("userns", args, min_positional=1, max_positional=1).positional[0]
+    parsed = parse_args("userns", args, flags={"--auto"}, min_positional=1, max_positional=1)
+    sub = parsed.positional[0]
+    automatic = parsed.has("--auto")
+    if automatic and sub != "commit":
+        usage_error("userns", "--auto is only valid with commit")
     if sub not in _SUBCOMMANDS:
         usage_error("userns", f"unknown subcommand {sub!r}")
     if os.geteuid() != 0:
@@ -134,6 +138,9 @@ def cmd_userns(args: list[str]) -> None:
         if sub == "check":
             sys.exit(run_check(paths))
         require_upgrade_lock_held(paths)
+        if automatic:
+            from boxmunge.userns.autocommit import run_auto
+            sys.exit(run_auto(paths))
         from boxmunge.userns.daemon_ctl import ControlError
         try:
             _run(paths, sub)

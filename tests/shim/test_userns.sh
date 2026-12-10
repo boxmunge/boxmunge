@@ -119,4 +119,40 @@ run_shim install-sudoers
     || fail "sudoers mentions userns"
 drop_root
 
+# Auto-commit tries the lock once and defers silently while the box is busy.
+new_root a; recording_server
+run_shim userns-commit --auto
+expect 0 "" "automatic commit runs"
+[[ "$(calls)" == "userns commit --auto locks=yes" ]] && pass "automatic commit inherits the upgrade lock" || fail "auto: $(calls)"
+drop_root
+
+new_root a; recording_server
+PATH="$BUSYLOCK:$PATH" run_shim userns-commit --auto
+expect 0 "" "automatic commit silently defers for another lock holder"
+[[ -z "$(calls)" ]] && pass "busy automatic commit did not reach the core" || fail "busy auto ran: $(calls)"
+drop_root
+
+new_root a; recording_server
+write_probation "1.4.0" "b" "$SOON"
+run_shim userns-commit --auto
+expect 0 "" "automatic commit silently defers during probation"
+[[ -z "$(calls)" ]] && pass "probation automatic commit did not reach the core" || fail "probation auto ran: $(calls)"
+drop_root
+
+for marker in env-a/upgrade-inflight env-b/upgrade-inflight env-a/rollback-inflight env-b/rollback-inflight; do
+    new_root a; recording_server
+    mkdir -p "$BOXMUNGE_ROOT/${marker%/*}"
+    touch "$BOXMUNGE_ROOT/$marker"
+    run_shim userns-commit --auto
+    expect 0 "" "automatic commit defers for $marker"
+    [[ -z "$(calls)" ]] && pass "$marker did not reach the core" || fail "$marker auto ran: $(calls)"
+    drop_root
+done
+
+new_root a
+mock_server a 'echo "unexpected auto failure" >&2; exit 7'
+run_shim userns-commit --auto
+expect 7 "unexpected auto failure" "automatic core failure propagates to systemd"
+drop_root
+
 finish

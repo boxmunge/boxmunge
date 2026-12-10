@@ -247,7 +247,7 @@ def test_uncommitted_after_seven_days_warns_and_reminds(paths, monkeypatch) -> N
     _as_root(monkeypatch)
     sent = []
     monkeypatch.setattr(hc, "notify", lambda p, title, body, **kw: sent.append(kw["priority"]) or True)
-    assert hc.check_docker_userns(paths, now=T0 + timedelta(days=6)).status == "ok"
+    assert hc.check_docker_userns(paths, now=T0 + timedelta(days=6)).status == "warn"
     check = hc.alert_docker_userns(paths, now=T0 + timedelta(days=8))
     assert check.status == "warn" and "userns-commit" in check.detail and sent == [0]
     hc.alert_docker_userns(paths, now=T0 + timedelta(days=8, hours=3))
@@ -284,3 +284,38 @@ def test_a_migration_holding_the_lock_is_running_not_interrupted(paths, monkeypa
     finally:
         os.close(fd)
     assert hc.check_docker_userns(paths).status == "error"  # released, still at switched
+
+
+def test_soak_status_names_automatic_commit_time_even_with_upgrade_lock(paths, monkeypatch):
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+    remap_box(paths, monkeypatch)
+    _caddyfile(paths)
+    save_journal(paths, Journal(FORWARD, "applied", S, applied_at=T0.isoformat()))
+    _as_root(monkeypatch)
+    monkeypatch.setattr(hc, "_lock_held", lambda paths: True)
+    check = hc.check_docker_userns(paths, now=T0 + timedelta(hours=1))
+    assert check.status == "ok"
+    assert f"soaking until {(T0 + timedelta(hours=48)).isoformat()}; commits automatically if healthy" in check.detail
+
+
+def test_past_soak_warns_with_the_blocking_reason(paths, monkeypatch):
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+    remap_box(paths, monkeypatch)
+    _caddyfile(paths)
+    save_journal(paths, Journal(FORWARD, "applied", S, applied_at=T0.isoformat()))
+    _as_root(monkeypatch)
+    check = hc.check_docker_userns(paths, now=T0 + timedelta(hours=49))
+    assert check.status == "warn" and "health record stale or missing" in check.detail
+
+
+def test_internal_health_context_checks_physical_remap_during_commit(paths, monkeypatch):
+    from boxmunge.userns.autocommit import HEALTH_CONTEXT
+    from boxmunge.userns.journal import COMMIT_STARTED, FORWARD, Journal, save_journal
+    remap_box(paths, monkeypatch)
+    _caddyfile(paths)
+    save_journal(paths, Journal(FORWARD, "applied", S, applied_at=T0.isoformat(), items={COMMIT_STARTED: "100"}))
+    _as_root(monkeypatch)
+    monkeypatch.setenv(HEALTH_CONTEXT, "1")
+    assert hc.check_docker_userns(paths, now=T0 + timedelta(hours=49)).status == "ok"
+    monkeypatch.setattr(offset, "docker_info", lambda: {**remapped_info(), "SecurityOptions": []})
+    assert hc.check_docker_userns(paths, now=T0 + timedelta(hours=49)).status == "error"

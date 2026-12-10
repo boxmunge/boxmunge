@@ -199,20 +199,23 @@ def _checked(paths: BoxPaths, j: Journal | None, now: datetime) -> Journal:
 
 
 def commit(paths: BoxPaths, *, now: datetime | None = None,
-           images_dir: Path = IMAGES_DIR) -> Journal:
+           images_dir: Path = IMAGES_DIR, alert: bool = True) -> Journal:
     """Delete the old root, after the soak; alert how it went. A refusal before
     anything is deleted (nothing to commit, still soaking, not healthy) is
-    only the operator's answer, not an alert."""
+    only the operator's answer, not an alert. The automatic caller uses
+    alert=False and owns its daily notification budget."""
     j = _checked(paths, load_journal(paths), now or datetime.now(timezone.utc))
     try:
         j = _commit(paths, j, images_dir)
     except BaseException as e:
-        notify(paths, "userns commit stopped", f"{e}. Run userns-commit again once it is "
-               f"fixed (if it began deleting the old root, there is no rollback any more)",
-               component=COMPONENT, priority=1)
+        if alert:
+            notify(paths, "userns commit stopped", f"{e}. Run userns-commit again once it is "
+                   f"fixed (if it began deleting the old root, there is no rollback any more)",
+                   component=COMPONENT, priority=1)
         raise
-    notify(paths, "userns migration committed", "The old Docker root is deleted; rollback is "
-           "no longer offered.", component=COMPONENT, priority=0)
+    if alert:
+        notify(paths, "userns migration committed", "The old Docker root is deleted; rollback is "
+               "no longer offered.", component=COMPONENT, priority=0)
     return j
 
 

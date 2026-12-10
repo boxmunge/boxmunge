@@ -22,7 +22,7 @@ BOXMUNGE_TIMERS = (
     "boxmunge-backup-sync.timer", "boxmunge-auto-update.timer",
     "boxmunge-maintenance.timer", "boxmunge-kev-watch.timer",
     "boxmunge-audit-rotate.timer", "boxmunge-docker-patch.timer",
-    "boxmunge-log-retention.timer",
+    "boxmunge-log-retention.timer", "boxmunge-userns-commit.timer",
 )
 # The path unit that starts the job runner, enabled with the timers.
 JOBS_PATH_UNIT = "boxmunge-jobs.path"
@@ -237,6 +237,16 @@ def check_systemd_timers() -> HealthCheck:
                 inactive.append(timer)
         except (FileNotFoundError, subprocess.TimeoutExpired):
             inactive.append(timer)
+    try:
+        failed = _run(["systemctl", "show", "--property=ActiveState", "--value",
+                       "boxmunge-userns-commit.service"], timeout=5)
+        if failed.returncode != 0:
+            inactive.append("boxmunge-userns-commit.service (status unavailable)")
+        elif failed.stdout.strip() == "failed":
+            return HealthCheck("timers", "error", "boxmunge-userns-commit.service failed; "
+                               "inspect: sudo journalctl -u boxmunge-userns-commit.service")
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        inactive.append("boxmunge-userns-commit.service (status unavailable)")
     if inactive:
         return HealthCheck(
             "timers", "warn", f"Inactive: {', '.join(inactive)}",

@@ -148,6 +148,7 @@ STARTED_UNITS=(
     boxmunge-kev-watch.timer
     boxmunge-log-retention.timer
     boxmunge-maintenance.timer
+    boxmunge-userns-commit.timer
 )
 changed=()
 for watcher in "${SRC}/"*.timer "${SRC}/"*.path; do

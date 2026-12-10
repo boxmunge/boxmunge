@@ -320,6 +320,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `overlay_users.py` | `_overlay_users` | the generated compose overlay | `projects/<p>/` |
 | `upgrade_state.py` | `_read_json` | `probation.json`, `blocklist.json` | `upgrade-state/` |
 | `upgrade_state.py` | `_read_record` | `blocklist-record.json`, root's record of each version an upgrade blocklisted | `upgrade-root/` |
+| `userns/soak_ledger.py` | `read_private` | root's owner-only 0600 userns records: `userns-soak.json`, check-all's soak health ledger, read by the automatic commit | `upgrade-root/` |
 | `blocklisted_update.py` | `blocklisted_warning` | `blocklisted-update.json`, what auto-update last skipped for the blocklist | `state/` |
 | `blocklisted_update.py` | `_last_alert` | `blocklisted-alert.json`, when that was last alerted | `upgrade-root/` |
 | `health_checks/upgrade_slot.py` | `check_upgrade_slot` | `active-slot` | `upgrade-state/` |

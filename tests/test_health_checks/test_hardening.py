@@ -225,7 +225,25 @@ class TestCheckTimers:
         from pathlib import Path
         mock_run.return_value = MagicMock(returncode=0)
         check_systemd_timers()
-        checked = {c.args[0][-1] for c in mock_run.call_args_list}
+        checked = {c.args[0][-1] for c in mock_run.call_args_list if c.args[0][1] == "is-active"}
         shipped = {p.name for p in (Path(__file__).parents[2] / "systemd").glob("*.timer")}
         assert "boxmunge-auto-update.timer" in shipped
         assert checked == shipped
+
+
+def test_failed_userns_commit_service_makes_timers_an_error(monkeypatch):
+    from boxmunge.health_checks import hardening
+    def run(args, timeout):
+        return MagicMock(returncode=0, stdout="failed\n" if args[1] == "show" else "active\n")
+    monkeypatch.setattr(hardening, "_run", run)
+    check = check_systemd_timers()
+    assert check.status == "error" and "boxmunge-userns-commit.service" in check.detail
+
+
+def test_unreadable_userns_commit_service_status_warns(monkeypatch):
+    from boxmunge.health_checks import hardening
+    def run(args, timeout):
+        return MagicMock(returncode=1 if args[1] == "show" else 0, stdout="")
+    monkeypatch.setattr(hardening, "_run", run)
+    check = check_systemd_timers()
+    assert check.status == "warn" and "status unavailable" in check.detail

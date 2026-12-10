@@ -270,6 +270,7 @@ def _imports_of_the_api(path: Path) -> list[str]:
 
 # Modules outside boxmunge.api that route through it, each added deliberately.
 API_FRONTENDS = frozenset({
+    "userns/autocommit.py",  # records root's automatic commit in the action audit log
     "admin_manifest.py",  # closed app schemas and trusted declared risk
     "app_bridge.py",  # audited signing relay and pinned plans
     "app_event_hub.py",  # root-managed read-only fanout; never invokes app actions

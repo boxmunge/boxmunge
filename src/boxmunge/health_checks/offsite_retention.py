@@ -33,6 +33,17 @@ def check_offsite_retention(paths: BoxPaths) -> HealthCheck:
         return HealthCheck(NAME, "ok", "not assessed: the host config cannot be loaded "
                                        "(host-config reports it)")
     if not config.get("backup_remote"):
+        from boxmunge.userns.journal import JournalError, load_journal
+        try:
+            journal = load_journal(paths)
+        except PermissionError:
+            return HealthCheck(NAME, "skip", "requires root to check the migration backup acknowledgement")
+        except (JournalError, OSError) as exc:
+            return HealthCheck(NAME, "warn", f"cannot check the migration backup acknowledgement: {exc}")
+        if journal and "offsite-ack" in journal.items:
+            return HealthCheck(NAME, "warn", "The userns migration proceeded without an off-site backup. "
+                               "Local backups and the rollback cannot protect against disk loss. "
+                               "Set backup_remote in boxmunge.yml; this warning stays until it is set.")
         return HealthCheck(NAME, "ok", "no off-site remote is set")
     if config["backup_remote_max_age"] is not None:
         try:
