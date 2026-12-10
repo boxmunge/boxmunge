@@ -4698,6 +4698,9 @@ refused; it never rotates keys or changes an enrolled host implicitly. It
 reuses UI setup, signed plugin installation and
 one-time enrollment. A successful rerun reports what is already configured and
 changes nothing; use `ui enroll` for a fresh link.
+It prints the starter's grant and asks you to confirm it before it creates keys
+or changes anything, so run it from a terminal (`ssh -t`; the client adds `-t`
+when it has one). Without one, it stops and nothing is changed.
 
 Releases install `ghcr.io/boxmunge/dashboard-starter:<version>`, where the version
 is the running boxmunge release, including `X.Y.Z-rc.N` candidates. The installer

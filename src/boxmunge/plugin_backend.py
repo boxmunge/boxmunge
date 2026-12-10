@@ -35,11 +35,13 @@ class ImageCheckError(RuntimeError):
 class DockerPluginBackend:
     artifact = staticmethod(inspect)
 
-    def __init__(self, paths, *, defer_gate_restart=False):
+    def __init__(self, paths, *, defer_gate_restart=False, auth_host=None):
+        """`auth_host` is for ui enable, which sets it up only after the
+        starter's grant is confirmed; otherwise it is read from UI setup."""
         if os.geteuid() != 0:
             raise PermissionError("Plugin installation needs sudo boxmunge-server plugin.")
         self.paths = paths
-        self.auth_host = read(paths)["auth_host"]
+        self.auth_host = auth_host if auth_host is not None else read(paths)["auth_host"]
         self.offset = remap_offset(paths)
         self._gate_ready = False
         self.defer_gate_restart = defer_gate_restart

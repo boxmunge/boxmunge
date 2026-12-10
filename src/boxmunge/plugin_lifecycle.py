@@ -15,6 +15,10 @@ from boxmunge.ui_config import validate_host
 from boxmunge.ulid import generate_ulid
 
 
+class GrantNotConfirmed(ValueError):
+    """The operator did not confirm an operate grant; nothing was changed."""
+
+
 class InstallFailed(ValueError):
     """An install failed after its registration was published (see retained)."""
 
@@ -37,7 +41,10 @@ class PluginManager:
         self.audit = AuditLog(paths.audit_log, create=False)
 
     def install(self, source, version, publisher, *, host=None, confirm_all=False,
-                accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None, operate=None, observe=None):
+                accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None, operate=None, observe=None,
+                before_changes=None):
+        """`before_changes`, if given, runs once every check has passed and the
+        grant is confirmed, before the first registration or host change."""
         require_stable_platform(self.paths)
         # Stored: the stable publisher pin. Verified: that pin at this version's tag.
         signer = for_version(publisher, version)
@@ -72,13 +79,15 @@ class PluginManager:
                     raise ValueError("Operate on all projects needs --confirm-all-projects. Review the printed grant before confirming.")
                 has_operate = granted.get("all") == "operate" or "operate" in granted["grant"].values()
                 if has_operate and not confirm_operate and (confirm is None or not confirm("plugin install")):
-                    raise ValueError("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
+                    raise GrantNotConfirmed("Operate grant was not confirmed. Review the printed grant, then rerun with --yes if intended.")
                 ui_host = validate_host(host or (previous["host"] if previous else self.backend.default_host(block)))
                 if any(record["host"] == ui_host for other, record in entries.items() if other != name):
                     raise ValueError("UI host already belongs to another plugin. Choose a different --host.")
                 from boxmunge.platform_names import locked_platform_projects, require_plugin_names
                 require_plugin_names(self.paths, name, installed_plugins=entries)
                 self.backend.preflight(ui_host)
+                if before_changes is not None:
+                    before_changes()
                 uid = previous["uid"] if previous else allocate_uid(entries)
                 with project_lock(name, self.paths):
                     entry = {"revision": generate_ulid(), **granted,
