@@ -127,7 +127,7 @@ def test_custom_plugin_sse_headers_and_project_own_sibling_https(tmp_path, monke
     monkeypatch.setattr(ui_caddy, "GATE_UPSTREAM", f"boxmunge-gate.{gate_net}:8000")
     # Actual production site generators; only disposable network names and
     # the internal certificate authority replace machine-specific settings.
-    ui = ui_caddy.generate("auth.example.test", {"custom-ui.example.test": prefix}, "a" * 64)
+    ui = ui_caddy.generate("auth.example.test", {"custom-ui.example.test": prefix}, "a" * 64, {})
     sites = [generate_caddy_config({"project": project, "hosts": [host], "services": {
         "web": {"port": 8000, "routes": [{"path": "/"}]}}})
         for project, host in ((one, "one.example.test"), (two, "two.example.test"))]

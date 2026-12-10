@@ -531,6 +531,12 @@ Internal: make Caddy and CrowdSec follow the `cdn` block of boxmunge.yml
 proxies, and a CrowdSec allowlist of the CDN's ranges. Run by install.sh, as
 root; run it again after editing the block. Exit 3: the Caddyfile has no
 global options block it can edit.""",
+    "_caddy-sites-check": """\
+Usage: boxmunge _caddy-sites-check
+
+Internal: exit 1, naming the file, while a site file in caddy/sites names the
+UI sign-in host or a plugin's UI host (or what reserves them cannot be read).
+Run by install.sh before it recreates or reloads Caddy itself. Reads only.""",
     "_kev-prime": """\
 Usage: boxmunge _kev-prime
 

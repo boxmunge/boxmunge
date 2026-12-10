@@ -9,6 +9,7 @@ from boxmunge.fileutil import durable_unlink
 from boxmunge.fs_tree import rmtree_nofollow
 from boxmunge.fs_walk import open_dir_path
 from boxmunge.plugin_artifact import docker
+from boxmunge import ui_sites
 from boxmunge.plugin_store import installed
 from boxmunge.paths import PLUGIN_PROJECT_STAGE
 from boxmunge.userns.daemon_ctl import ControlError, _systemctl
@@ -57,11 +58,10 @@ def teardown(paths):
                 raise ControlError("UI units did not stop. Inspect their journals before downgrading.")
         if os.path.lexists(paths.root / "gate" / "compose.yml"):
             docker("compose", "-p", "boxmunge-gate", "-f", str(paths.root / "gate" / "compose.yml"), "down")
-        route = paths.caddy_sites / "boxmunge-ui.conf"
-        if os.path.lexists(route):
-            from boxmunge.docker import caddy_reload
-            durable_unlink(route)
-            caddy_reload(paths.caddy, force=True)
+        from boxmunge.docker import caddy_config_lock, caddy_reload_locked
+        with caddy_config_lock(paths.state):
+            if ui_sites.remove(paths):  # root's directory and any file left in caddy/sites
+                caddy_reload_locked(paths.caddy, force=True)
         for directory in (paths.config / "ui-state", paths.root / "gate" / "runtime",
                           paths.projects / PLUGIN_PROJECT_STAGE):
             if os.path.lexists(directory):

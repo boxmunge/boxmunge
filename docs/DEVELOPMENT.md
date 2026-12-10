@@ -342,6 +342,10 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `app_keys.py` | `_read` | root-owned app verification metadata with owner, mode and size checks | `state/app-public-keys/PROJECT/*.json` |
 | `plugin_ownership.py` | `record` | Root-owned plugin project identity; tested in test_plugin_ownership.py |
 | `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
+| `health_checks/ui_sites.py` | `drift` | the Caddyfile, for the UI sites' import line (root's, not deploy-writable; read the same way all the same) | `caddy/` |
+| `ui_sites.py` | `_read` | the UI's Caddy site file, put back if Caddy rejects the new one (root's, not deploy-writable; read the same way all the same) | `caddy/ui-sites/` |
+| `ui_sites.py` | `_read_with_stat` | a UI site file an earlier build left with the project sites, its content and owner, to put back if Caddy rejects the move (a link or FIFO is refused) | `caddy/sites/` |
+| `ui_sites.py` | `_ensure_import` | the Caddyfile, for its UI sites' import line (root's, not deploy-writable) | `caddy/` |
 | `api/plugin_grants.py` | `read` | root-owned plugin grants, projects and revision | `config/plugins.yml` |
 | `api/app_worker.py` | `_active_plugin_uids` | checked registration and remap descriptors for the capacity UID cache; unchanged versions are not parsed again | `config/plugins.yml`, `config/boxmunge.yml` |
 | `api/appearance.py` | `theme_ids` | bundled, immutable theme id source, bounded and no-follow | `theme_tokens.json` |

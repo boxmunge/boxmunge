@@ -14,6 +14,9 @@ pytestmark = [pytest.mark.integration, skip_no_docker]
 BASE = "python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e"
 
 
+# The Caddy image fresh installs seed (caddy/floor/compose.yml), by digest.
+CADDY = "caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+
 def docker(*args, input=None, timeout=90):
     result = subprocess.run(["docker", *args], input=input, text=True, capture_output=True, timeout=timeout)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -130,8 +133,8 @@ print('gate confinement passed')
 
 
 def test_generated_gate_caddy_config_is_valid():
-    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64)
-    result = docker("run", "--rm", "-i", "--network", "none", "caddy:2-alpine", "caddy", "adapt",
+    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64, {})
+    result = docker("run", "--rm", "-i", "--network", "none", CADDY, "caddy", "adapt",
                     "--config", "/dev/stdin", "--adapter", "caddyfile", "--validate", input=config)
     assert '"apps"' in result
     assert 'Service-Worker' in result and 'Set-Cookie' in result
@@ -153,7 +156,7 @@ def test_a_project_wildcard_cannot_serve_a_failed_or_removing_plugin_host():
     project = '*.example.com {\n    respond "project app" 200\n}\n'
     for held in ({"dash.example.com": "dashboard"}, {}):
         config = project + generate("auth.example.com", {"ui.example.com": "other"}, "a" * 64, held)
-        adapted = docker("run", "--rm", "-i", "--network", "none", "caddy:2-alpine", "caddy", "adapt",
+        adapted = docker("run", "--rm", "-i", "--network", "none", CADDY, "caddy", "adapt",
                          "--config", "/dev/stdin", "--adapter", "caddyfile", "--validate", input=config)
         exact, wildcard = _routes_for(adapted, "dash.example.com"), _routes_for(adapted, "*.example.com")
         assert wildcard
@@ -164,3 +167,80 @@ def test_a_project_wildcard_cannot_serve_a_failed_or_removing_plugin_host():
         assert exact and exact[0][0] < wildcard[0][0]
         body = json.dumps(exact[0][1])
         assert '"status_code": 503' in body and "reverse_proxy" not in body
+
+
+CADDYFILE = ("{\n    local_certs\n}\n\n"
+             "import /etc/caddy/ui-sites/*.conf\nimport /etc/caddy/sites/*.conf\n")
+
+
+def _adapt_as_other_user(ui_files, project_files):
+    """`caddy adapt --validate` of the box's Caddyfile shape, run as a user
+    that is neither the files' owner nor in their group (as remapped Caddy
+    reads them): the UI's sites root's, 0755/0644, the project sites
+    beside them. (exit code, the adapted JSON, Caddy's log)."""
+    lines = ["set -e", "mkdir -p /etc/caddy/ui-sites /etc/caddy/sites"]
+    files = {"/etc/caddy/Caddyfile": CADDYFILE,
+             **{f"/etc/caddy/ui-sites/{n}": t for n, t in ui_files.items()},
+             **{f"/etc/caddy/sites/{n}": t for n, t in project_files.items()}}
+    for i, (path, text) in enumerate(files.items()):
+        lines += [f"cat > {path} <<'BOXMUNGE_EOF_{i}'", text.rstrip("\n"), f"BOXMUNGE_EOF_{i}"]
+    lines += ["chown -R 0 /etc/caddy", "chgrp -R 0 /etc/caddy", "chmod 755 /etc/caddy/ui-sites /etc/caddy/sites",
+              "chmod 644 /etc/caddy/Caddyfile", "find /etc/caddy -name '*.conf' -exec chmod 644 {} +",
+              "exec su -s /bin/sh nobody -c 'HOME=/tmp XDG_DATA_HOME=/tmp/data XDG_CONFIG_HOME=/tmp/config "
+              "caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --validate'"]
+    result = subprocess.run(["docker", "run", "--rm", "-i", "--label", "boxmunge-test=ui-sites",
+                             "--network", "none", CADDY, "sh"], input="\n".join(lines) + "\n",
+                            text=True, capture_output=True, timeout=90)
+    return result.returncode, result.stdout, result.stderr
+
+
+def test_the_ui_sites_import_keeps_their_exact_hosts_ahead_of_a_project_wildcard():
+    ui = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64,
+                  {"dash.example.com": "old"})
+    project = {"shop.conf": '*.example.com {\n    respond "project app" 200\n}\n'}
+    code, adapted, log = _adapt_as_other_user({"boxmunge-ui.conf": ui}, project)
+    assert code == 0, log
+    wildcard = _routes_for(adapted, "*.example.com")
+    assert wildcard
+    for host in ("auth.example.com", "ui.example.com", "dash.example.com"):
+        exact = _routes_for(adapted, host)
+        assert exact and exact[0][0] < wildcard[0][0], host
+
+
+def test_an_empty_ui_sites_directory_is_valid_and_a_duplicate_ui_file_is_not():
+    project = {"shop.conf": 'shop.example.com {\n    respond "project app" 200\n}\n'}
+    code, adapted, log = _adapt_as_other_user({}, project)
+    assert code == 0, log
+    assert _routes_for(adapted, "shop.example.com")
+    # Why the move from caddy/sites never leaves both files on disk.
+    ui = generate("auth.example.com", {}, "a" * 64, {})
+    code, _, log = _adapt_as_other_user({"boxmunge-ui.conf": ui}, {"boxmunge-ui.conf": ui})
+    assert code != 0 and "auth.example.com" in log, log
+
+
+# What a file in deploy's caddy/sites could name, and where Caddy, unguarded,
+# sorts it against the UI's exact sign-in site: "first" takes the sign-in
+# origin, "after" leaves the gate first; the trailing-dot form gets a host
+# matcher of its own ("auth.example.com."), which sorts first but which the
+# sign-in origin's requests do not use. The guard refuses every one.
+RESERVED_FORMS = {
+    "auth.example.com/*": "first", "auth.example.com/login*": "first",
+    "https://auth.example.com": "after", "auth.example.com" ":443": "after",
+    "AUTH.EXAMPLE.COM": "after", "http://auth.example.com": "after",
+    "auth.example.com.": "after",
+}
+
+
+@pytest.mark.parametrize("address", RESERVED_FORMS)
+def test_where_caddy_unguarded_sorts_each_form_of_the_sign_in_host(address):
+    ui = generate("auth.example.com", {}, "a" * 64, {})
+    project = f'{address} {{\n    respond "not the gate" 200\n}}\n'
+    code, adapted, log = _adapt_as_other_user({"boxmunge-ui.conf": ui}, {"zz.conf": project})
+    assert code == 0, log
+    # Caddy may merge both sites into one route; what comes first in the
+    # first route for the host answers.
+    first = json.dumps(_routes_for(adapted, "auth.example.com")[0][1])
+    gate, other = first.find("boxmunge-gate"), first.find("not the gate")
+    assert gate >= 0 or other >= 0, first
+    assert (other >= 0 and (gate < 0 or other < gate)) == (RESERVED_FORMS[address] == "first"), first
+    # The guard refuses every form: test_caddy_site_guard_real.py.

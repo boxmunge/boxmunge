@@ -23,7 +23,7 @@ TOKEN = "a" * 64
 
 
 def test_caddy_reaches_gate_and_plugins_only_by_network_qualified_names() -> None:
-    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN)
+    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN, {})
     upstreams = re.findall(r"(?:reverse_proxy|forward_auth) (\S+)", config)
     assert upstreams and set(upstreams) == {
         GATE_UPSTREAM, GATE_UPSTREAM.replace(":8000", ":8001"), plugin_upstream("dashboard")}

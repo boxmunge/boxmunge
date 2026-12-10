@@ -22,13 +22,13 @@ HELD_RESPONSE = "This dashboard is unavailable: its plugin failed to install or 
 
 
 def generate(auth_host: str, plugins: dict[str, str], proxy_token: str,
-             held: dict[str, str] | None = None) -> str:
+             held: dict[str, str]) -> str:
     """Caddy sites for the auth host and each routed plugin's UI host
     (`plugins`, host -> name), and a static 503 site for each registered
-    plugin that is not routed (`held`: failed or removing). Every host the
+    plugin that is not routed (`held`: failed or removing; required, so no
+    caller can leave a reserved host without its site). Every host the
     platform reserves keeps an exact site, so no project's wildcard site
     can answer for it and receive the gate's host-only session cookie."""
-    held = held or {}
     validate_host(auth_host)
     if not re.fullmatch(r"[0-9a-f]{64}", proxy_token):
         raise ValueError("Gate proxy token must be 32 random bytes encoded as lowercase hex.")

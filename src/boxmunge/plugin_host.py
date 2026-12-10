@@ -14,6 +14,7 @@ from boxmunge.docker import caddy_config_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import open_dir_path, parent_and_name
 from boxmunge.plugin_artifact import docker
+from boxmunge import ui_sites
 from boxmunge.ui_caddy import generate
 
 
@@ -66,8 +67,8 @@ def gate_runtime(paths, auth_host, entries, offset):
 
 
 def ingress(paths, auth_host, entries, token):
-    """Persist Caddy attachments, then attach a running Caddy and reload it."""
-    from boxmunge.docker import caddy_reload_locked
+    """Persist Caddy attachments, then attach a running Caddy and publish the
+    UI's sites to it (ui_sites: root's directory, put back if rejected)."""
     names = [name for name, entry in entries.items() if entry["phase"] in ("installing", "active")]
     from boxmunge.plugin_overlay import GATE_NETWORK, ingress_network
     desired = [GATE_NETWORK, *(ingress_network(name) for name in names)]
@@ -100,8 +101,7 @@ def ingress(paths, auth_host, entries, token):
         routes = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("installing", "active")}
         # A failed or removing plugin still holds its host: a static 503 site.
         held = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("failed", "removing")}
-        write(paths.caddy_sites / "boxmunge-ui.conf", generate(auth_host, routes, token, held), mode=0o644)
-        caddy_reload_locked(paths.caddy, force=True)
+        ui_sites.publish(paths, generate(auth_host, routes, token, held))
 
 
 def _read_caddy(path, *, owner=0):

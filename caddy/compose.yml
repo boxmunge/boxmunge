@@ -12,6 +12,8 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./sites:/etc/caddy/sites:ro
+      # The UI's sites: root's alone (boxmunge.ui_sites).
+      - ./ui-sites:/etc/caddy/ui-sites:ro
       - ./maintenance:/etc/caddy/maintenance:ro
       - caddy_data:/data
       - caddy_config:/config

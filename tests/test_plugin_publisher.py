@@ -248,7 +248,8 @@ def test_heal_refuses_a_record_that_no_longer_describes_a_verified_install(regis
     calls = list(manager.backend.calls)
     (problem,) = manager.heal()
     assert expected in problem and problem.startswith("Plugin dashboard")
-    assert manager.backend.calls == calls  # nothing provisioned or activated
+    # Nothing provisioned or activated; the UI sites are still written (held and auth hosts).
+    assert manager.backend.calls == calls + ["reroute"]
 
 
 def test_heal_names_the_reinstall_when_the_image_is_gone(registry):
@@ -262,7 +263,7 @@ def test_heal_names_the_reinstall_when_the_image_is_gone(registry):
     assert (f"Run `sudo boxmunge-server plugin install {SOURCE} --version 1.2.3 --publisher-issuer {ISSUER} "
             f"--publisher-subject '{RELEASE_PIN.subject_regexp}' --publisher-repository owner/dashboard` over SSH"
             in problem)
-    assert manager.backend.calls == calls
+    assert manager.backend.calls == calls + ["reroute"]
 
 
 @pytest.mark.parametrize("returncode,present", [(0, True), (1, False)])

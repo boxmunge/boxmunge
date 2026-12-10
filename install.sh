@@ -206,6 +206,13 @@ fi
 # but caddy/ is root:deploy 750, so deploy cannot create it. Idempotent.
 install -d -m 700 -o deploy -g deploy "${BOXMUNGE_ROOT}/caddy/.site-journal"
 
+# The UI's Caddy sites (the sign-in and plugin dashboard hosts) are root's
+# alone, unlike caddy/sites: deploy can neither change nor remove them
+# (boxmunge.ui_sites). Made before refresh_caddy recreates Caddy with its bind
+# mount: dockerd would make a missing source owned by the remapped root.
+# install -d also puts back an existing one's owner and mode. Idempotent.
+install -d -m 755 -o root -g root "${BOXMUNGE_ROOT}/caddy/ui-sites"
+
 # The maintenance dir pause/resume's static 503 page is served from (mounted into Caddy). Idempotent.
 mkdir -p "${BOXMUNGE_ROOT}/caddy/maintenance"
 chown root:deploy "${BOXMUNGE_ROOT}/caddy/maintenance"
@@ -230,6 +237,22 @@ note_incomplete() {
     INCOMPLETE="${INCOMPLETE}  - $*"$'\n'
     echo "WARNING: $*" >&2
 }
+
+# caddy/sites stays deploy's to write, with the sticky bit: deploy replaces or
+# removes only files it owns. Root writes every project site file as deploy's
+# (fileutil.atomic_write_*); one an older release left root's is handed to deploy
+# first, so its next deploy can still replace it, and one that cannot be is
+# named. The UI's file, if a pre-release 0.13 build left it there, stays root's
+# until boxmunge moves it to caddy/ui-sites.
+if [[ -d "${BOXMUNGE_ROOT}/caddy/sites" && ! -L "${BOXMUNGE_ROOT}/caddy/sites" ]]; then
+    if ! find -P "${BOXMUNGE_ROOT}/caddy/sites" -maxdepth 1 -type f -name '*.conf' \
+            ! -name boxmunge-ui.conf -user root -exec chown -h deploy:deploy {} +; then
+        note_incomplete "a root-owned site file in ${BOXMUNGE_ROOT}/caddy/sites was not handed to" \
+            "deploy (see above), so that project's next deploy cannot replace it. As supervisor:" \
+            "sudo chown deploy:deploy ${BOXMUNGE_ROOT}/caddy/sites/<project>.conf"
+    fi
+fi
+install -d -m 1775 -o root -g deploy "${BOXMUNGE_ROOT}/caddy/sites"
 
 # rclone config for off-site backup-sync. Mounted read-only into the
 # boxmunge-system container at /config/rclone (a directory mount, so editing
@@ -310,6 +333,13 @@ refresh_caddy() {
         exit 1
     fi
     docker inspect boxmunge-caddy >/dev/null 2>&1 || return 0
+    # A recreate loads every site file: not while one names a host the
+    # platform reserves (boxmunge caddy_site_guard).
+    if ! "${venv}/bin/boxmunge-server" _caddy-sites-check; then
+        note_incomplete "Caddy was not recreated from the new caddy/compose.yml: a site file names" \
+            "a reserved host (see the ERROR above). Remove it, then: sudo ${CADDY_UP}"
+        return 0
+    fi
     ${CADDY_UP} && return 0
     note_incomplete "Caddy was not started from the new caddy/compose.yml (see above); the" \
         "previous container, if any, keeps running. Start it as supervisor once the cause is" \
@@ -354,9 +384,12 @@ refresh_caddy
 # ZeroSSL certificate keeps serving it (it is listed, alerted 14 days before
 # expiry and shown in caddy-status) rather than losing it mid-upgrade when its
 # DNS or CAA do not yet allow Let's Encrypt.
+# Both steps check the site files before Caddy loads them (sites_check).
+CADDY_SITES_CHECK="$(release_venv "${BOXMUNGE_ROOT}" "${FROM_UPGRADE_SHIM}")/bin/boxmunge-server _caddy-sites-check"
 refresh_caddy_issuer() {
     local rc=0
-    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-issuer.sh" || rc=$?
+    BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" CADDY_SITES_CHECK="${CADDY_SITES_CHECK}" \
+        bash "${SCRIPT_DIR}/bootstrap/caddy-issuer.sh" || rc=$?
     case "${rc}" in
         0) ;;
         3) note_incomplete "${BOXMUNGE_ROOT}/caddy/Caddyfile was not changed (see above): add" \
@@ -366,7 +399,8 @@ refresh_caddy_issuer() {
     esac
 }
 refresh_caddy_issuer
-BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" bash "${SCRIPT_DIR}/bootstrap/caddy-acme-contact.sh" || note_incomplete "Caddy's email setting (see the ERROR above)"
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" CADDY_SITES_CHECK="${CADDY_SITES_CHECK}" \
+    bash "${SCRIPT_DIR}/bootstrap/caddy-acme-contact.sh" || note_incomplete "Caddy's email setting (see the ERROR above)"
 
 # Caddy's trusted proxies and CrowdSec's allowlist follow boxmunge.yml's `cdn`
 # block (a CDN's ranges and visitor header; none unless set) and carry the
@@ -548,8 +582,8 @@ install -d -o root -g root -m 700 "${BOXMUNGE_ROOT}/config/ui-state"
 
 echo "  Installing systemd units"
 echo "========================================================"
-BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_SLOT_UNITS="${BOXMUNGE_ROOT}/env-active/boxmunge-systemd" \
-    FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/systemd-units.sh" "${SCRIPT_DIR}"
+(export BOXMUNGE_ROOT; BOXMUNGE_SLOT_UNITS="${BOXMUNGE_ROOT}/env-active/boxmunge-systemd" \
+    FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/systemd-units.sh" "${SCRIPT_DIR}")
 
 # Sudoers: the root entries deploy may run (the shim's verbs and the backup
 # signer). The rule text lives in the shim (install-sudoers), which checks it

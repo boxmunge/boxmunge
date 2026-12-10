@@ -256,6 +256,6 @@ def test_gate_on_a_cdn_trusted_box_forwards_the_resolved_client_address(box):
     cdn_trust.apply(box, allowlist=box.allowlist)
     assert "trusted_proxies_strict" in box.caddyfile.read_text()
     assert "client_ip_headers X-Client-IP" in box.caddyfile.read_text()
-    site = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64)
+    site = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64, {})
     assert site.count("header_up X-Real-IP {client_ip}") == 3
     assert "header_up X-Real-IP {remote_host}" not in site
