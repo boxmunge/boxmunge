@@ -178,3 +178,36 @@ def test_cmd_usage_errors_exit_2(args: list[str]) -> None:
     with pytest.raises(SystemExit) as done:
         cmd_upgrade_check(args)
     assert done.value.code == 2
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+@pytest.mark.parametrize("state", ["local", "remote", "remapped"])
+def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, state) -> None:
+    paths = _box(tmp_path, version="0.12.8")
+    with paths.config_file.open("a") as f:
+        if state == "remote":
+            f.write("backup_remote: archive:box\n")
+        elif state == "remapped":
+            f.write("userns:\n  name: boxmunge-remap\n  offset: 1048576\n")
+    answer = k3(installed="0.12.8", target="0.13.0",
+                readiness={**readiness(release="0.13.0"), "installed": "0.12.8"})
+    with patch(RUN, return_value=_shim(answer, 0)):
+        assert run_upgrade_check(paths, "0.13.0", as_json=as_json) == 0
+    out = capsys.readouterr().out
+    if as_json:
+        item = json.loads(out)["userns"]
+        assert item["kind"] == "required"
+        text = item["message"]
+    else:
+        assert "[required] Docker user-namespace remapping" in out
+        assert out.splitlines()[-1].startswith("Result is PASS")
+        text = out
+    if state == "remapped":
+        assert "already remapped" in text and "2-3 minutes" not in text
+    else:
+        assert "2-3 minutes per site" in text and "three times" in text
+        assert "orphan volume archives" in text and "10% headroom" in text
+        if state == "local":
+            assert "type exactly YES" in text and "--accept-no-offsite-backup" in text
+        else:
+            assert "remote is configured" in text and "type exactly YES" not in text

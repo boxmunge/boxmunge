@@ -28,6 +28,7 @@ from boxmunge.upgrade_shim import check_command
 from boxmunge.upgrade_target import (
     TargetError, installed_release, is_newer, not_newer, resolve_target,
 )
+from boxmunge.userns.upgrade_notice import bridge_notice
 
 COMMAND = "upgrade-check"
 # Over the shim's own worst case: three prerequisites at 60 s, the venv at
@@ -63,7 +64,19 @@ def run_upgrade_check(paths: BoxPaths, version: str | None, *, as_json: bool) ->
         print(f"Running the readiness check of {target} against this box; it can take "
               f"several minutes...", file=sys.stderr, flush=True)
     result = _check(paths, target, installed)
-    print(json.dumps(check_to_json(result)) if as_json else render_check(result))
+    notice = bridge_notice(paths, target)
+    if as_json:
+        doc = check_to_json(result)
+        if notice:
+            doc["userns"] = {"kind": "required", "message": notice}
+        print(json.dumps(doc))
+    else:
+        text = render_check(result)
+        if notice:
+            # Keep the final result line as the last line of the verdict.
+            head, tail = text.rsplit("\n", 1)
+            text = f"{head}\n\n[required] Docker user-namespace remapping: {notice}\n\n{tail}"
+        print(text)
     return exit_code(result)
 
 
