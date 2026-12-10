@@ -5,6 +5,7 @@ import pytest
 from boxmunge import app_keys, fileutil, plugin_backend, ui_config
 from boxmunge.commands import plugin_cmd, ui_app_keys, ui_cmd
 from boxmunge.userns.offset import RemapError
+from boxmunge.userns import requirement
 
 OFFSET = 16 * 65536
 REFUSAL = "This box is not remapped. Run userns-migrate first."
@@ -22,7 +23,7 @@ def unchanged(paths):
 @pytest.mark.parametrize("command", [False, True])
 def test_ui_setup_refuses_remap_before_locks_files_or_services(paths, monkeypatch, command):
     monkeypatch.setattr(ui_config.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(ui_config, "required_offset", refuse)
+    monkeypatch.setattr(requirement, "required_offset", refuse)
     monkeypatch.setattr(ui_config, "exclusive_lock", lambda *a, **kw: pytest.fail("UI lock taken"))
     monkeypatch.setattr(fileutil, "exclusive_lock", lambda *a, **kw: pytest.fail("upgrade lock taken"))
     monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: pytest.fail("service changed"))
@@ -48,7 +49,7 @@ def test_plugin_backend_refuses_before_reading_ui_configuration(paths, monkeypat
 
 def test_plugin_install_refuses_before_upgrade_lock_or_inline_ui_setup(paths, monkeypatch):
     monkeypatch.setattr(plugin_cmd.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(plugin_cmd, "required_offset", refuse, raising=False)
+    monkeypatch.setattr(requirement, "required_offset", refuse)
     monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a, **kw: pytest.fail("upgrade lock taken"))
     monkeypatch.setattr(ui_config, "setup", lambda *a: pytest.fail("inline UI setup started"))
     before = unchanged(paths)
@@ -61,7 +62,7 @@ def test_plugin_install_refuses_before_upgrade_lock_or_inline_ui_setup(paths, mo
 
 def test_app_key_command_refuses_before_upgrade_lock_or_project_reads(paths, monkeypatch):
     monkeypatch.setattr(ui_app_keys.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(ui_app_keys, "required_offset", refuse)
+    monkeypatch.setattr(requirement, "required_offset", refuse)
     monkeypatch.setattr(ui_app_keys, "exclusive_lock", lambda *a, **kw: pytest.fail("upgrade lock taken"))
     monkeypatch.setattr(ui_app_keys, "load_manifest", lambda *a: pytest.fail("project read before guard"))
     before = unchanged(paths)
@@ -96,7 +97,7 @@ def test_app_keys_cannot_override_the_required_offset(paths, monkeypatch, offset
 def test_ui_command_prints_remap_refusal_without_traceback(paths, monkeypatch, capsys):
     monkeypatch.setattr(ui_cmd, "BoxPaths", lambda: paths)
     monkeypatch.setattr(ui_cmd.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(ui_config, "required_offset", refuse)
+    monkeypatch.setattr(requirement, "required_offset", refuse)
     with pytest.raises(SystemExit) as exc:
         ui_cmd.cmd_ui(["setup", "--auth-host", "auth.example.com"])
     assert exc.value.code == 1
@@ -111,8 +112,7 @@ def test_ui_enable_refuses_before_upgrade_lock_or_setup(paths, monkeypatch):
     monkeypatch.setattr(ui_enable, "_auth_host", lambda *a: None)
     monkeypatch.setattr(ui_enable, "_dns", lambda *a: None)
     monkeypatch.setattr(ui_enable, "_existing", lambda *a: None)
-    monkeypatch.setattr(ui_enable, "require_stable_platform", lambda *a: None)
-    monkeypatch.setattr(ui_enable, "required_offset", refuse, raising=False)
+    monkeypatch.setattr(requirement, "required_offset", refuse)
     monkeypatch.setattr(ui_enable, "exclusive_lock", lambda *a: pytest.fail("upgrade lock taken"))
     before = unchanged(paths)
     with pytest.raises(RemapError, match=REFUSAL):

@@ -48,7 +48,7 @@ def test_required_offset_refuses_unremapped_box_with_migration_command(paths, jo
     assert "sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate" in str(exc.value)
 
 
-@pytest.mark.parametrize("journal", [None, Journal(ROLLBACK, "rolled-back", S)])
+@pytest.mark.parametrize("journal", [Journal(ROLLBACK, "rolled-back", S)])
 def test_required_offset_refuses_remap_sources_without_forward_completion(paths, monkeypatch, journal):
     remap_box(paths, monkeypatch)
     if journal is not None:
@@ -82,3 +82,11 @@ def test_required_offset_refuses_journal_with_different_offset(paths, monkeypatc
     save_journal(paths, Journal(FORWARD, "committed", 2 * S))
     with pytest.raises(offset.RemapError, match="journal records offset"):
         offset.required_offset(paths)
+
+
+@pytest.mark.parametrize("journal", [None, Journal(FORWARD, "committed", S, fresh_install=True)])
+def test_required_offset_accepts_recorded_remap_without_migration(paths, monkeypatch, journal):
+    remap_box(paths, monkeypatch)
+    if journal is not None:
+        save_journal(paths, journal)
+    assert offset.required_offset(paths) == S

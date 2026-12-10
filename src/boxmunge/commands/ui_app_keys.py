@@ -38,6 +38,8 @@ def run_app_keys(args, paths):
     if not args or args[0] not in ("provision", "rotate"):
         usage_error("ui", "app-keys needs provision PROJECT, rotate PROJECT, remove PROJECT, or heal")
     parsed = parse_args("ui", args[1:], options={"--uid", "--gid"}, min_positional=1, max_positional=1)
+    from boxmunge.plugin_store import require_stable_platform
+    require_stable_platform(paths)
     offset = required_offset(paths)
     project = parsed.positional[0]
     validate_project_name(project, paths=paths)

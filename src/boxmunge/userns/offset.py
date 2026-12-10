@@ -296,11 +296,10 @@ NOT_REMAPPED = (
 
 
 def required_offset(paths: BoxPaths) -> int:
-    """The verified positive offset for plugins, the UI and app keys.
+    """The verified positive runtime offset, including during the soak.
 
-    These facilities must follow a completed forward migration. Unlike
-    project deployment, they cannot run while migration or rollback has
-    only partly changed the box, or on a box without remapping.
+    Existing plugins and app listeners keep running after a migration is
+    applied. New setup has the stricter require_remap_committed guard.
     """
     from boxmunge.userns.journal import (
         COMMIT_STARTED, FORWARD, ROLLBACK, JournalError, load_journal,
@@ -329,12 +328,12 @@ def required_offset(paths: BoxPaths) -> int:
     offset = remap_offset(paths)
     if offset <= 0:
         raise RemapError(NOT_REMAPPED)
-    if journal is None or journal.direction != FORWARD:
+    if journal is not None and journal.direction != FORWARD:
         raise RemapError(
             "Plugins, the UI and app keys need a completed forward userns migration. "
             f"Run `{shim}userns-migrate` first."
         )
-    if journal.offset != offset:
+    if journal is not None and journal.offset != offset:
         raise RemapError(
             f"user-namespace remapping is inconsistent: the userns journal records offset "
             f"{journal.offset}, but the remap sources record {offset}. "

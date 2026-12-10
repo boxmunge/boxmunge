@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Plugin and app consumers refuse host identities without a finished remap."""
 import re
+import os
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -10,10 +12,10 @@ from boxmunge.api import root_requests
 from boxmunge.app_bridge import AppRelay
 from boxmunge.userns import offset
 from boxmunge.userns.journal import FORWARD, Journal, save_journal
-from tests.userns_helpers import S, ready_box, remap_box
+from tests.userns_helpers import S, ready_box
 
 
-@pytest.fixture(params=["absent", "invalid", "unfinished", "journal_missing"])
+@pytest.fixture(params=["absent", "invalid", "unfinished"])
 def unusable_remap(paths, monkeypatch, request):
     if request.param == "invalid":
         paths.config_file.write_text("userns: {name: boxmunge-remap, offset: 0}\n")
@@ -22,9 +24,6 @@ def unusable_remap(paths, monkeypatch, request):
         ready_box(paths, monkeypatch)
         save_journal(paths, Journal(FORWARD, "switched", S))
         return "forward switched.*userns-migrate"
-    if request.param == "journal_missing":
-        remap_box(paths, monkeypatch)
-        return "completed forward userns migration"
     return "This box is not remapped.*userns-migrate"
 
 
@@ -62,3 +61,51 @@ def test_app_relay_lazy_offset_accepts_a_finished_remap(paths, monkeypatch):
     ready_box(paths, monkeypatch)
     assert AppRelay(paths, None).offset == S
 
+
+
+@pytest.mark.parametrize("phase", ["applied", "committed", None])
+def test_runtime_paths_accept_remapping_during_soak(paths, monkeypatch, phase):
+    ready_box(paths, monkeypatch)
+    if phase is None:
+        paths.userns_journal.unlink()
+    else:
+        save_journal(paths, Journal(FORWARD, phase, S, applied_at="2026-12-10T00:00:00+00:00"))
+    assert AppRelay(paths, None).offset == S
+    monkeypatch.setattr(app_health, "os", SimpleNamespace(geteuid=lambda: 0))
+    monkeypatch.setattr(app_health, "AppKeys", lambda paths: SimpleNamespace(
+        binding=lambda project: {"uid": 1000, "gid": 1000}, socket_dir=lambda project: paths.root))
+    peers = []
+    def connect(path, **kwargs):
+        peers.append(kwargs)
+        return SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(app_health, "connect", connect)
+    manifest = {"services": {"web": {"port": 8000}}, "admin": {"service": "web",
+        "data": {"stats": {"path": "/admin/stats"}}}}
+    assert app_health.listener(paths, "myapp", manifest)["status"] == "ok"
+    assert peers[0]["uid"] == S + 1000
+    from boxmunge.api.app_worker import AppWorkerApiApp
+    from boxmunge.api.plugin_grants import PluginGrants
+    grants = PluginGrants(paths, owner=os.getuid())
+    entry = {"revision": "r1", "grant": {}, "all": "observe",
+             "host": "plugin.example.com", "uid": 62000}
+    grants.path.write_text(json.dumps({"version": 1, "plugins": {"plugin": entry}}))
+    grants.path.chmod(0o600)
+    invoker = SimpleNamespace(paths=paths, _authorization=SimpleNamespace(grants=grants))
+    worker = AppWorkerApiApp(invoker, SimpleNamespace())
+    assert worker._active_plugin_uids() == frozenset({S + 62000})
+
+
+def test_worker_prefilter_reports_missing_remap_record_with_active_grants(paths, monkeypatch):
+    from boxmunge.api.app_worker import AppWorkerApiApp, _RegistryUnreadable
+    from boxmunge.api.plugin_grants import PluginGrants
+    ready_box(paths, monkeypatch)
+    grants = PluginGrants(paths, owner=os.getuid())
+    grants.path.write_text(json.dumps({"version": 1, "plugins": {"plugin": {
+        "revision": "r1", "grant": {}, "all": "observe", "host": "plugin.example.com", "uid": 62000}}}))
+    grants.path.chmod(0o600)
+    paths.config_file.write_text("{}")
+    worker = AppWorkerApiApp(SimpleNamespace(paths=paths,
+        _authorization=SimpleNamespace(grants=grants)), SimpleNamespace())
+    with pytest.raises(_RegistryUnreadable, match="no userns record"):
+        worker._active_plugin_uids()
+    assert worker._plugin_cache_uids == frozenset()

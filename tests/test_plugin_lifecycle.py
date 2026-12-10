@@ -12,6 +12,7 @@ from boxmunge.plugin_manifest import validate
 from boxmunge.plugin_overlay import generate
 from boxmunge.plugin_store import PluginStore
 from boxmunge.supply_chain.verify import Identity
+from tests.userns_helpers import ready_box
 
 IDENTITY = Identity("https://issuer.example.com", "^publisher$", "registry.example.com/plugins/dashboard")
 BLOCK = {'name': 'dashboard', 'api': '>=1.0,<2.0', 'role': 'ui', 'routes': {'host': 'ui'}, 'grant': {'operate': ['myapp']}}
@@ -56,7 +57,8 @@ class Backend:
 
 
 @pytest.fixture
-def manager(paths):
+def manager(paths, monkeypatch):
+    ready_box(paths, monkeypatch)
     paths.audit_log.touch()
     return PluginManager(paths, Backend(), store=PluginStore(paths, owner=os.getuid()))
 
@@ -297,3 +299,14 @@ def test_install_reserves_name_atomically_with_its_provision_check(manager):
     manager.store.write = write
     assert install(manager)["phase"] == "active"
     assert checks == ["provision check", "installing registration"]
+
+
+def test_soak_keeps_plugin_heal_and_remove_available(manager):
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+    from tests.userns_helpers import S
+    install(manager)
+    save_journal(manager.paths, Journal(FORWARD, "applied", S,
+                                       applied_at="2026-12-10T00:00:00+00:00"))
+    assert manager.heal() == []
+    manager.remove("dashboard")
+    assert not manager.store.entries()

@@ -46,3 +46,12 @@ def test_boot_heal_refuses_disagreeing_durable_sources(paths, monkeypatch, boot_
     assert boot_heal == []
     assert paths.audit_log.read_bytes() == b""
 
+
+
+def test_boot_heal_keeps_working_during_remapping_soak(paths, monkeypatch, boot_heal):
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+    ready_box(paths, monkeypatch)
+    save_journal(paths, Journal(FORWARD, "applied", S, applied_at="2026-12-10T00:00:00+00:00"))
+    monkeypatch.setattr(offset, "docker_info", lambda: pytest.fail("boot asked Docker"))
+    ui_app_keys.run_app_keys(["heal"], paths)
+    assert boot_heal == [S]

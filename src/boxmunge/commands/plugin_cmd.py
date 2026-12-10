@@ -9,10 +9,10 @@ from boxmunge.fileutil import exclusive_lock
 from boxmunge.paths import BoxPaths
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import PluginManager
-from boxmunge.plugin_store import PluginStore
+from boxmunge.plugin_store import PluginStore, require_stable_platform
 from boxmunge.plugin_grant_map import describe
 from boxmunge.state import StateError
-from boxmunge.userns.offset import RemapError, required_offset
+from boxmunge.userns.offset import RemapError
 from boxmunge.supply_chain.verify import Identity, VerifyError
 
 
@@ -40,7 +40,7 @@ def run(args, paths):
     if os.geteuid() != 0:
         raise PermissionError("Plugin changes need the supervisor account. Run sudo boxmunge-server plugin " + sub)
     if sub == "install":
-        required_offset(paths)
+        require_stable_platform(paths)
     # Same root-only lock as the upgrade shim: no unit/network change can
     # race a slot swap or a user-namespace migration.
     with exclusive_lock(paths.upgrade_lock):

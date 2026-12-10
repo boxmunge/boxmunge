@@ -12,7 +12,6 @@ from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_store import PluginStore, require_stable_platform
 from boxmunge.state import StateError
-from boxmunge.userns.offset import required_offset
 from boxmunge.supply_chain.verify import Identity, VerifyError
 
 
@@ -119,7 +118,6 @@ def enable(paths, host):
         return
     def stable_platform():
         _step("upgrade readiness", "upgrade status", lambda: require_stable_platform(paths))
-    required_offset(paths)
     # Refuse without even creating the upgrade lock, then repeat under the
     # lock so probation cannot start between this check and activation.
     stable_platform()
