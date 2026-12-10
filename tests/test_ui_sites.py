@@ -205,3 +205,14 @@ def test_caddy_mounts_the_directory_read_only_and_install_makes_it_root_s():
     # Before Caddy first starts (init-host) or is recreated with the mount (install).
     assert init_host.index(line) < init_host.index("docker compose -f")
     assert install.index(line) < install.index("\nrefresh_caddy\n")
+
+
+def test_deploys_sites_directory_is_sticky_and_root_s_old_project_files_go_to_deploy():
+    init_host = (REPO / "bootstrap" / "init-host.sh").read_text()
+    install = (REPO / "install.sh").read_text()
+    assert 'install -d -m 1775 -o root -g "${DEPLOY_USER}" \\\n    "${BOXMUNGE_ROOT}/caddy/sites"' in init_host
+    sticky = 'install -d -m 1775 -o root -g deploy "${BOXMUNGE_ROOT}/caddy/sites"'
+    sweep = ("-maxdepth 1 -type f -name '*.conf' \\\n"
+             "        ! -name boxmunge-ui.conf -user root -exec chown -h deploy:deploy {} +")
+    assert sticky in install and sweep in install
+    assert install.index(sweep) < install.index(sticky) < install.index("\nrefresh_caddy\n")

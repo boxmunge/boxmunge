@@ -213,6 +213,17 @@ install -d -m 700 -o deploy -g deploy "${BOXMUNGE_ROOT}/caddy/.site-journal"
 # install -d also puts back an existing one's owner and mode. Idempotent.
 install -d -m 755 -o root -g root "${BOXMUNGE_ROOT}/caddy/ui-sites"
 
+# caddy/sites stays deploy's to write, with the sticky bit: deploy replaces or
+# removes only files it owns. Root writes every project site file as deploy's
+# (fileutil.atomic_write_*); one an older release left root's is handed to deploy
+# first, so its next deploy can still replace it. The UI's file, if an earlier
+# build left it there, stays root's until boxmunge moves it to caddy/ui-sites.
+if [[ -d "${BOXMUNGE_ROOT}/caddy/sites" && ! -L "${BOXMUNGE_ROOT}/caddy/sites" ]]; then
+    find -P "${BOXMUNGE_ROOT}/caddy/sites" -maxdepth 1 -type f -name '*.conf' \
+        ! -name boxmunge-ui.conf -user root -exec chown -h deploy:deploy {} +
+fi
+install -d -m 1775 -o root -g deploy "${BOXMUNGE_ROOT}/caddy/sites"
+
 # The maintenance dir pause/resume's static 503 page is served from (mounted into Caddy). Idempotent.
 mkdir -p "${BOXMUNGE_ROOT}/caddy/maintenance"
 chown root:deploy "${BOXMUNGE_ROOT}/caddy/maintenance"
