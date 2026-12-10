@@ -78,6 +78,7 @@ updates:
       - "/sample-project/backend"
       - "/tests/integration/fixture_project"
       - "/buildkit"
+      - "/buildkit-release"
       - "/plugins/dashboard-starter"
       - "/plugins/badge"
     schedule:

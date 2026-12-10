@@ -383,10 +383,11 @@ jobs:
           if [[ "$build" == true ]]; then
             # A docker-container builder reports the pushed manifest's digest
             # as containerimage.digest; the default docker driver may not.
-            # Its BuildKit is the build worker's digest-pinned image
-            # (project_builder.BUILDKIT_IMAGE), never a floating tag.
+            # Its BuildKit is the standard image pinned by digest in
+            # buildkit-release/Dockerfile (the build worker's version, not its
+            # rootless variant), never a floating tag.
             docker buildx create --name starter-publish --driver docker-container \
-              --driver-opt image=moby/buildkit@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be --use
+              --driver-opt image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c --use
             # Shared plugins/*.py COPY sources require the repository root.
             docker buildx build --file plugins/dashboard-starter/Dockerfile \
               --tag "$image:$version" --push \

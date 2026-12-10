@@ -244,9 +244,10 @@ def test_a_new_tag_is_built_pushed_and_signed_at_this_commit(tmp_path, version, 
         _assert_release_identity(checks[1], version, f'{IMAGE}@{EXISTING_DIGEST}')
         assert f'{tag} ({EXISTING_DIGEST}) is unsigned' in proc.stdout
     assert len(checks) == (2 if existing else 0)
-    from boxmunge.project_builder import BUILDKIT_IMAGE
+    from tests.test_release_pinning import _release_buildkit_ref
+    release_buildkit = 'moby/buildkit@' + _release_buildkit_ref().split('@', 1)[1]
     create = actual.index(['docker', 'buildx', 'create', '--name', 'starter-publish', '--driver', 'docker-container',
-                           '--driver-opt', 'image=' + BUILDKIT_IMAGE, '--use'])
+                           '--driver-opt', 'image=' + release_buildkit, '--use'])
     build = actual[create + 1]
     assert build[:3] == ['docker', 'buildx', 'build']
     assert build[build.index('--file') + 1] == 'plugins/dashboard-starter/Dockerfile'

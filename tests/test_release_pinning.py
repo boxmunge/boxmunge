@@ -279,22 +279,39 @@ DOCKERFILES_REQUIRING_DIGEST_PIN = [
     REPO / "sample-project" / "backend" / "Dockerfile",
     REPO / "tests" / "integration" / "fixture_project" / "Dockerfile",
     REPO / "buildkit" / "Dockerfile",
+    REPO / "buildkit-release" / "Dockerfile",
     REPO / "plugins" / "dashboard-starter" / "Dockerfile",
     REPO / "plugins" / "badge" / "Dockerfile",
 ]
 
 
-def test_the_release_starter_builder_runs_the_build_workers_pinned_buildkit() -> None:
-    """One BuildKit pin: the release's docker-container builder uses the same
-    digest-pinned image as the build worker, which Dependabot keeps current."""
+def _release_buildkit_ref() -> str:
+    (ref,) = FROM_LINE_RE.findall((REPO / "buildkit-release" / "Dockerfile").read_text())
+    return ref
+
+
+def test_the_release_starter_builder_runs_the_pinned_standard_buildkit() -> None:
+    """The release's docker-container builder runs the standard BuildKit image
+    pinned in buildkit-release/Dockerfile (which Dependabot watches), by digest."""
     import yaml
-    from boxmunge.project_builder import BUILDKIT_IMAGE
     steps = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text())["jobs"]["publish"]["steps"]
     run = next(s for s in steps if s.get("name") == "Publish signed dashboard starter")["run"]
     images = re.findall(r"--driver-opt image=(\S+)", run)
-    assert images == [BUILDKIT_IMAGE]
-    assert re.fullmatch(r"moby/buildkit@sha256:[0-9a-f]{64}", BUILDKIT_IMAGE)
+    ref = _release_buildkit_ref()
+    assert re.fullmatch(r"moby/buildkit:v[0-9.]+@sha256:[0-9a-f]{64}", ref), ref
+    assert images == ["moby/buildkit@" + ref.split("@", 1)[1]]
     assert "docker buildx create" in run and run.count("docker buildx create") == 1
+
+
+def test_the_release_buildkit_is_the_build_workers_version() -> None:
+    """Both BuildKit pins move together: the release builder's standard image
+    and the build worker's rootless one name the same BuildKit version."""
+    (worker,) = FROM_LINE_RE.findall((REPO / "buildkit" / "Dockerfile").read_text())
+    release = _release_buildkit_ref()
+    worker_tag = worker.split("@", 1)[0].split(":", 1)[1]
+    release_tag = release.split("@", 1)[0].split(":", 1)[1]
+    assert worker_tag == release_tag + "-rootless", (worker_tag, release_tag)
+    assert worker.split("@", 1)[1] != release.split("@", 1)[1]
 
 
 def test_dependabot_watches_every_digest_pinned_dockerfile() -> None:
