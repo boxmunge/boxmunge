@@ -109,7 +109,7 @@ def test_limits_are_per_address_and_purpose_with_ipv6_subnets():
 
 
 def test_caddy_strips_incoming_proof_cookies_and_login_queries():
-    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN)
+    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN, {})
     assert "forward_auth boxmunge-gate.boxmunge-gate-ingress:8001" in config
     assert "request_header -X-Boxmunge-Session-Proof" in config
     assert "header_up -Cookie" in config
@@ -161,7 +161,7 @@ def test_missing_login_cookie_never_exchanges_a_code(gate):
 
 
 def test_plugin_response_headers_and_service_workers_are_confined():
-    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN)
+    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, TOKEN, {})
     assert "header Service-Worker script" in config
     assert 'respond @service_worker "Service workers are unavailable on this dashboard." 403' in config
     assert "header_down -Set-Cookie" in config and "header_down -Service-Worker-Allowed" in config
@@ -232,7 +232,7 @@ def test_legacy_html_navigation_and_speculative_requests(gate, extra, status, se
 
 
 def test_custom_plugin_host_streams_without_gate_response_headers():
-    config = generate("auth.example.com", {"custom-ui.example.net": "dashboard"}, TOKEN)
+    config = generate("auth.example.com", {"custom-ui.example.net": "dashboard"}, TOKEN, {})
     assert "custom-ui.example.net {" in config
     plugin = config.split("reverse_proxy boxmunge-plugin-dashboard.", 1)[1]
     assert "flush_interval -1" in plugin and "stream_timeout 0" in plugin and "read_timeout 0" in plugin

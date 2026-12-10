@@ -14,6 +14,9 @@ pytestmark = [pytest.mark.integration, skip_no_docker]
 BASE = "python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e"
 
 
+# The Caddy image fresh installs seed (caddy/floor/compose.yml), by digest.
+CADDY = "caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+
 def docker(*args, input=None, timeout=90):
     result = subprocess.run(["docker", *args], input=input, text=True, capture_output=True, timeout=timeout)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -130,8 +133,8 @@ print('gate confinement passed')
 
 
 def test_generated_gate_caddy_config_is_valid():
-    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64)
-    result = docker("run", "--rm", "-i", "--network", "none", "caddy:2-alpine", "caddy", "adapt",
+    config = generate("auth.example.com", {"ui.example.com": "dashboard"}, "a" * 64, {})
+    result = docker("run", "--rm", "-i", "--network", "none", CADDY, "caddy", "adapt",
                     "--config", "/dev/stdin", "--adapter", "caddyfile", "--validate", input=config)
     assert '"apps"' in result
     assert 'Service-Worker' in result and 'Set-Cookie' in result
@@ -153,7 +156,7 @@ def test_a_project_wildcard_cannot_serve_a_failed_or_removing_plugin_host():
     project = '*.example.com {\n    respond "project app" 200\n}\n'
     for held in ({"dash.example.com": "dashboard"}, {}):
         config = project + generate("auth.example.com", {"ui.example.com": "other"}, "a" * 64, held)
-        adapted = docker("run", "--rm", "-i", "--network", "none", "caddy:2-alpine", "caddy", "adapt",
+        adapted = docker("run", "--rm", "-i", "--network", "none", CADDY, "caddy", "adapt",
                          "--config", "/dev/stdin", "--adapter", "caddyfile", "--validate", input=config)
         exact, wildcard = _routes_for(adapted, "dash.example.com"), _routes_for(adapted, "*.example.com")
         assert wildcard
