@@ -733,11 +733,16 @@ directories, symlinks and the `/data` root; hard-linked names count separately.
 Health warns at 80,000 entries and reports an error above 100,000. Free entries
 to recover; raising the byte limit does not raise the entry limit.
 
-Admission reads cached measurements while a bounded background worker pool
-refreshes them every 30 seconds. Requests continue using the last successful
-measurement during refresh or temporary measurement errors, and refuse when
-it is missing or more than 120 seconds old. Setup and health measure directly.
-Ownership repair changes only entries not already owned by the plugin UID,
+Admission reads cached measurements while four shared background workers
+refresh them every 30 seconds; each measurement is capped at 30 seconds.
+After an apid restart or watch reset, a request with no sample waits on its own
+handler thread for up to 30 seconds for the first background measurement, then
+refuses if still unmeasured. A sample more than 120 seconds old refuses at once.
+Requests continue using a valid last successful sample during refresh or
+temporary measurement errors. Many slow, very large volumes can delay other
+plugins' figures past the freshness bound; those plugins refuse requests until
+the next measurement. Setup and health measure directly.
+Ownership repair changes entries whose owner or group differs from the plugin UID,
 after checking the byte and entry limits. These periodic admission limits
 cannot stop an already running plugin from writing directly to `/data`; they
 are neither hard byte nor inode quotas. Operators must retain host disk and

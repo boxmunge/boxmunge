@@ -85,7 +85,7 @@ def ensure(project, entry):
     # contain a hard link to a different filesystem or any host bind path.
     try:
         run_helper("plugin-data-owner", volume(target, "/data"),
-                   f"find /data -xdev ! -user {uid} -exec chown -h {uid}:{uid} {{}} + && chmod 700 /data", timeout=1800)
+                   rf"find /data -xdev \( ! -user {uid} -o ! -group {uid} \) -exec chown -h {uid}:{uid} {{}} + && chmod 700 /data", timeout=1800)
     except DockerError as exc:
         raise ValueError("Cannot prepare plugin data ownership. Check Docker and retry plugin install over SSH.") from exc
     invalidate(project)
@@ -231,14 +231,20 @@ def _refresh(project, entry, token):
 
 
 def measurement(project, entry, *, fresh=False, paths=None):
-    """Admission reads only cached figures; setup and health may measure directly."""
+    """Handlers may wait for the first cached figure; stale figures refuse at once."""
     token = _track(project, entry, fresh=fresh, paths=paths)
     if fresh:
         measured = _refresh(project, entry, token)
         if measured is not None:
             return measured
-    with _guard:
+    with _changed:
         cached = _cache.get(project)
+        if cached is None and not fresh:
+            def ready():
+                current = _watched.get(project)
+                return project in _cache or current is None or current[2] is not token
+            _changed.wait_for(ready, timeout=MEASUREMENT_SECONDS)
+            cached = _cache.get(project)
         if cached and cached[0] is token and time.monotonic() - cached[1] <= STALE_SECONDS:
             return cached[2]
     raise ValueError(f"Plugin {project} data measurement is missing or older than 120 seconds. "

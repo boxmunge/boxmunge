@@ -21,6 +21,7 @@ ENTRY = {"uid": 62000, "data_limit_bytes": storage.DEFAULT_LIMIT,
 @pytest.fixture(autouse=True)
 def isolated_refresher(monkeypatch):
     monkeypatch.setattr(storage, "_start_refresher_locked", lambda: None)
+    monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", .02)
     with storage._guard:
         storage._cache.clear()
         storage._watched.clear()
@@ -212,7 +213,7 @@ def test_correct_large_volume_heal_skips_chown_and_short_deadline(docker, monkey
     def ownership(label, mounts, script, *, timeout):
         # Simulate a correctly owned volume whose metadata traversal takes 20 s.
         assert timeout > 20
-        assert "! -user 62000 -exec chown -h 62000:62000" in script
+        assert r"\( ! -user 62000 -o ! -group 62000 \) -exec chown -h 62000:62000" in script
     monkeypatch.setattr(storage, "run_helper", ownership)
     storage.ensure("dashboard", ENTRY)
 
@@ -394,3 +395,77 @@ def test_supervisor_measurements_do_not_start_persistent_background_watches(dock
     assert storage.usage("dashboard", ENTRY, fresh=True) == 4096
     assert not starts
     assert storage._watched["dashboard"][4] is None
+
+
+def test_first_request_waits_for_the_initial_background_measurement(monkeypatch):
+    monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", 1)
+    waiting = threading.Event()
+    wait = storage._changed.wait
+    def signal_wait(timeout):
+        waiting.set()
+        return wait(timeout)
+    monkeypatch.setattr(storage._changed, "wait", signal_wait)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(storage.require_room, "dashboard", ENTRY)
+        assert waiting.wait(.5)
+        with storage._changed:
+            token = storage._watched["dashboard"][2]
+            storage._cache["dashboard"] = (token, storage.time.monotonic(), (4096, 1))
+            storage._changed.notify_all()
+        assert request.result(timeout=.5) == 4096
+
+
+def test_missing_initial_sample_waits_only_for_the_measurement_bound(monkeypatch):
+    import time
+    monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", .02)
+    waits, wait = [], storage._changed.wait
+    def counted(timeout):
+        waits.append(timeout)
+        return wait(timeout)
+    monkeypatch.setattr(storage._changed, "wait", counted)
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="measurement is missing or older than 120 seconds"):
+        storage.require_room("dashboard", ENTRY)
+    assert waits and 0 < waits[0] <= .02
+    assert time.monotonic() - started < .5
+
+
+def test_stale_measurement_refuses_without_waiting(docker, monkeypatch):
+    storage.ensure("dashboard", ENTRY)
+    token, measured_at, measured = storage._cache["dashboard"]
+    monkeypatch.setattr(storage.time, "monotonic", lambda: measured_at + 120.001)
+    monkeypatch.setattr(storage._changed, "wait", lambda *a: pytest.fail("stale sample waited"))
+    with pytest.raises(ValueError, match="older than 120 seconds"):
+        storage.require_room("dashboard", ENTRY)
+
+
+def test_initial_measurement_wait_does_not_block_the_accept_thread(paths, monkeypatch):
+    from pathlib import Path
+    from tests.api.test_worker_capacity import worker_server
+    monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", 3)
+    waiting, threads = threading.Event(), []
+    wait = storage._changed.wait
+    def signal_wait(timeout):
+        threads.append(threading.current_thread().name)
+        waiting.set()
+        return wait(timeout)
+    monkeypatch.setattr(storage._changed, "wait", signal_wait)
+    class Requests:
+        def __init__(self, service):
+            pass
+        def call(self, operation, doc, peer):
+            return {"used": storage.require_room("dashboard", ENTRY)} if peer[1] == 62000 else {}
+    with worker_server(Path(".cache/run4f-tmp/initial.sock"), paths, monkeypatch, 1) as worker:
+        monkeypatch.setattr("boxmunge.api.root_requests.RootRequests", Requests)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(worker.request, 62000, "/v1/local/plugin", {})
+            assert waiting.wait(1)
+            assert worker.request(0, "/v1/local/operator", {})[0] == 200
+            assert not first.done()
+            with storage._changed:
+                token = storage._watched["dashboard"][2]
+                storage._cache["dashboard"] = (token, storage.time.monotonic(), (4096, 1))
+                storage._changed.notify_all()
+            status, body = first.result(timeout=1)
+            assert status == 200 and body["data"]["used"] == 4096
+        assert threads and all("process_request_thread" in name for name in threads)
