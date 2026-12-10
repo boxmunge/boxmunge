@@ -35,11 +35,13 @@ class ImageCheckError(RuntimeError):
 class DockerPluginBackend:
     artifact = staticmethod(inspect)
 
-    def __init__(self, paths, *, defer_gate_restart=False):
+    def __init__(self, paths, *, defer_gate_restart=False, auth_host=None):
+        """`auth_host` is for ui enable, which sets it up only after the
+        starter's grant is confirmed; otherwise it is read from UI setup."""
         if os.geteuid() != 0:
             raise PermissionError("Plugin installation needs sudo boxmunge-server plugin.")
         self.paths = paths
-        self.auth_host = read(paths)["auth_host"]
+        self.auth_host = auth_host if auth_host is not None else read(paths)["auth_host"]
         self.offset = remap_offset(paths)
         self._gate_ready = False
         self.defer_gate_restart = defer_gate_restart
@@ -237,6 +239,28 @@ class DockerPluginBackend:
             self._gate_ready = True
         return token
 
+    def withdraw(self, name, entry, entries):
+        """After a failed install (`entries` records it as failed): stop its
+        container and API socket, and render the gate's host map and Caddy
+        routes without it, if the UI routes were ever written: its host then
+        keeps an exact site that answers 503 (ui_caddy). Keeps its
+        registration, project files, data volume and UID for a retry."""
+        runtime = ownership.runtime(self.paths, name)
+        if os.path.lexists(runtime / "compose.yml"):
+            docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
+        unit = f"boxmunge-apid@{self.offset + entry['uid']}"
+        systemctl("disable", "--now", unit + ".socket")
+        systemctl("stop", unit + ".service")
+        self.reroute(entries)
+
+    def reroute(self, entries):
+        """Write the gate's host map and the UI's Caddy sites again for
+        `entries` (every registration: routed when installing or active,
+        a held 503 site when failed or removing), if they were ever written."""
+        if os.path.lexists(self.paths.caddy_sites / "boxmunge-ui.conf"):
+            token = gate_runtime(self.paths, self.auth_host, entries, self.offset)
+            ingress(self.paths, self.auth_host, entries, token)
+
     def refresh(self, name, entry):
         systemctl("try-restart", f"boxmunge-apid@{self.offset + entry['uid']}.service")
 
@@ -280,3 +304,5 @@ class DockerPluginBackend:
         durable_unlink(ownership.marker(self.paths, name))
         if purge and "data_limit_bytes" in entry:
             storage.purge(name, entry)
+        # Fully removed: its host is free again, so drop its held (503) site.
+        ingress(self.paths, self.auth_host, {n: e for n, e in entries.items() if n != name}, token)

@@ -46,3 +46,18 @@ def test_signature_failure_never_pulls_or_creates_the_image(monkeypatch):
     monkeypatch.setattr(plugin_artifact, "docker", lambda *_: pytest.fail("Docker called before signature verified"))
     with pytest.raises(VerifyError, match="wrong publisher"):
         plugin_artifact.inspect("registry.example.com/plugins/dashboard", "1.2.3", IDENTITY)
+
+
+def test_missing_release_tag_is_refused_with_what_to_check(monkeypatch):
+    from boxmunge.supply_chain.registry_probe import ProbeError
+    def missing(ref):
+        raise ProbeError(f"registry probe of {ref} failed (exit 1): ERROR: {ref}: not found")
+    monkeypatch.setattr(plugin_artifact, "probe_digest", missing)
+    monkeypatch.setattr(plugin_artifact, "verify_identity", lambda *_: pytest.fail("verified a missing tag"))
+    monkeypatch.setattr(plugin_artifact, "docker", lambda *_: pytest.fail("Docker called for a missing tag"))
+    with pytest.raises(ValueError) as refused:
+        plugin_artifact.inspect("registry.example.com/plugins/dashboard", "9.9.9", IDENTITY)
+    message = str(refused.value)
+    assert message.startswith("The registry did not resolve registry.example.com/plugins/dashboard:9.9.9: ")
+    assert "not found. Nothing was installed." in message and "published under the tag 9.9.9" in message
+    assert "docker buildx imagetools inspect registry.example.com/plugins/dashboard:9.9.9" in message

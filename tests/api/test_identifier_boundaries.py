@@ -26,6 +26,12 @@ def test_record_paths_require_ulids(paths, identifier):
 def test_frontend_unit_has_no_host_privileges():
     from pathlib import Path
     unit = Path("systemd/boxmunge-apid@.service").read_text()
-    assert "User=%i\n" in unit and "Group=%i\n" in unit
-    assert "CapabilityBoundingSet=\n" in unit
+    # The mapped UID has no account, so systemd cannot resolve it for User=;
+    # setpriv drops to it with nothing kept (tests/integration/
+    # test_apid_units_systemd.py proves this under a real systemd).
+    assert "\nUser=" not in unit and "\nGroup=" not in unit
+    assert ("ExecStart=/usr/bin/setpriv --reuid=%i --regid=%i --clear-groups --inh-caps=-all "
+            "--bounding-set=-all -- /opt/boxmunge/bin/boxmunge-apid --installed-uid %i\n") in unit
+    assert "CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP\n" in unit
+    assert "NoNewPrivileges=yes\n" in unit
     assert "ReadWritePaths=" not in unit

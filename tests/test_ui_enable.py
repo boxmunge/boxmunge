@@ -12,6 +12,7 @@ import pytest
 
 from boxmunge import ui_config, ui_enable
 from boxmunge.commands import ui_cmd
+from boxmunge.commands.confirm import confirm as REAL_CONFIRM
 from boxmunge.dns_preflight import DnsReport, HostCheck
 from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_store import PluginStore
@@ -35,6 +36,8 @@ def box(paths, monkeypatch):
                         lambda *a, **kw: writer(*a, **{**kw, "owner": (os.getuid(), os.getgid())}))
     monkeypatch.setattr(ui_config, "read", lambda p: reader(p, owner=os.getuid()))
     monkeypatch.setattr(ui_enable, "PluginStore", lambda p: PluginStore(p, owner=os.getuid()))
+    monkeypatch.setattr("boxmunge.plugin_store.installed", lambda p: PluginStore(p, owner=os.getuid()).read()
+                        if (p.config / "plugins.yml").exists() else {})
     monkeypatch.setattr(ui_enable, "check_hosts", lambda p, hosts: DnsReport(
         ("203.0.113.10", "2001:db8::10"), "fixture", tuple(HostCheck(h) for h in hosts)))
     paths.audit_log.touch()
@@ -47,10 +50,10 @@ def published(box, monkeypatch):
     # Never use the network in the orchestration tests.
     monkeypatch.setattr(ui_enable, "probe_starter_registry", lambda version: None, raising=False)
     backend = Backend()
-    monkeypatch.setattr(ui_enable, "DockerPluginBackend", lambda p: backend)
+    monkeypatch.setattr(ui_enable, "DockerPluginBackend", lambda p, **kw: backend)
     monkeypatch.setattr(ui_enable, "PluginManager", lambda p, b: PluginManager(
         p, b, store=PluginStore(p, owner=os.getuid())))
-    monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a: True)
+    monkeypatch.setattr("boxmunge.commands.confirm.confirm", lambda *a, **kw: True)
     systemctl = []
     monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: systemctl.append(a))
     return backend, systemctl
@@ -327,7 +330,9 @@ def test_failed_setup_names_manual_setup_without_installing(box, published, monk
     with pytest.raises(StateError, match="stopped at auth host and keys") as refused:
         ui_cmd.run(["enable", HOST], box)
     assert "sudo boxmunge-server ui setup --auth-host " + HOST in str(refused.value)
-    assert published[0].calls == []
+    # Setup runs once the starter's grant is confirmed, before anything is registered.
+    assert published[0].calls == ["artifact", "preflight"]
+    assert PluginStore(box, owner=os.getuid()).entries() == {}
 
 
 def test_failed_enrollment_names_existing_manual_command(box, published, monkeypatch):
@@ -410,7 +415,7 @@ def test_an_older_starter_retagged_as_this_release_is_refused(box, published, mo
     from boxmunge.supply_chain.verify import VerifyError
     monkeypatch.setattr('importlib.metadata.version', lambda name: '0.13.1')
     monkeypatch.setattr(ui_enable, 'DASHBOARD_STARTER_PIN', ui_enable._starter_pin())
-    monkeypatch.setattr(ui_enable, 'DockerPluginBackend', lambda p: SimpleNamespace(
+    monkeypatch.setattr(ui_enable, 'DockerPluginBackend', lambda p, **kw: SimpleNamespace(
         artifact=plugin_artifact.inspect))
     digest = 'sha256:' + 'c' * 64
     monkeypatch.setattr(plugin_artifact, 'probe_digest', lambda ref: digest)
@@ -448,3 +453,38 @@ def test_a_failed_update_is_retried_as_an_update_without_a_new_link(box, publish
     assert f'reinstalled at {PIN.version}' in output and 'run ui enroll over SSH' in output
     assert 'already installed' not in output and '#token=' not in output
     assert (box.config / 'ui-state' / 'ui-ceremonies.json').read_bytes() == ceremonies
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_unconfirmed_starter_grant_stops_before_any_setup(box, published, monkeypatch, capsys, terminal):
+    from boxmunge.commands import confirm
+    monkeypatch.setattr(confirm, "confirm", REAL_CONFIRM)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: terminal))
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    backend, systemctl = published
+    with pytest.raises(StateError) as refused:
+        ui_cmd.run(["enable", HOST], box)
+    assert str(refused.value) == ("UI enable stopped at the starter's operate grant: it was not confirmed. "
+                                  "Nothing was changed.")
+    # Nothing was changed: no UI config, keys, registration or units.
+    assert not (box.config / "ui.json").exists() and not list(box.config.glob("ui-*.key"))
+    assert PluginStore(box, owner=os.getuid()).entries() == {}
+    assert systemctl == [] and backend.calls == ["artifact"]
+    err = capsys.readouterr().err
+    if not terminal:
+        assert "'ui enable' asks" in err and "run ui enable again from a terminal (over SSH, use ssh -t)" in err
+        assert "--yes" not in err
+
+
+def test_messages_that_embed_a_sentence_have_one_full_stop(box, published, monkeypatch):
+    backend, _ = published
+    backend.fail = "provision"  # the injected error is wrapped with its own full stop
+    with pytest.raises(StateError) as stopped:
+        ui_cmd.run(["enable", HOST], box)
+    assert "injected provision. Plugin dashboard" in str(stopped.value)
+    assert ".." not in str(stopped.value)
+    monkeypatch.setattr(ui_enable, "check_hosts", lambda p, hosts: DnsReport((), "fixture", (HostCheck(HOST),)))
+    monkeypatch.setattr(ui_enable, "problem_lines", lambda report: ["auth.example.com: no address."])
+    with pytest.raises(StateError) as dns:
+        ui_enable._dns(box, HOST)
+    assert "stopped at DNS: auth.example.com: no address. " in str(dns.value) and ".." not in str(dns.value)

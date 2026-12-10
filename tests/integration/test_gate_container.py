@@ -136,3 +136,31 @@ def test_generated_gate_caddy_config_is_valid():
     assert '"apps"' in result
     assert 'Service-Worker' in result and 'Set-Cookie' in result
     assert ':8001' in result
+
+
+def _routes_for(adapted, host):
+    """(index, route) of each top-level route of the HTTPS server whose host
+    matcher names `host`, in Caddy's evaluation order."""
+    import json
+    servers = json.loads(adapted)["apps"]["http"]["servers"]
+    [server] = [s for s in servers.values() if ":443" in s["listen"]]
+    return [(i, route) for i, route in enumerate(server["routes"])
+            for match in route.get("match", []) if host in match.get("host", [])]
+
+
+def test_a_project_wildcard_cannot_serve_a_failed_or_removing_plugin_host():
+    import json
+    project = '*.example.com {\n    respond "project app" 200\n}\n'
+    for held in ({"dash.example.com": "dashboard"}, {}):
+        config = project + generate("auth.example.com", {"ui.example.com": "other"}, "a" * 64, held)
+        adapted = docker("run", "--rm", "-i", "--network", "none", "caddy:2-alpine", "caddy", "adapt",
+                         "--config", "/dev/stdin", "--adapter", "caddyfile", "--validate", input=config)
+        exact, wildcard = _routes_for(adapted, "dash.example.com"), _routes_for(adapted, "*.example.com")
+        assert wildcard
+        if not held:
+            assert exact == []  # unheld, the project's wildcard would answer for it
+            continue
+        # Caddy evaluates the held host's exact site first, and it answers 503 itself.
+        assert exact and exact[0][0] < wildcard[0][0]
+        body = json.dumps(exact[0][1])
+        assert '"status_code": 503' in body and "reverse_proxy" not in body

@@ -52,17 +52,23 @@ def run(args, paths):
             identity = Identity(issuer, subject, source, parsed.get("--publisher-repository"))
             from boxmunge.plugin_publisher import for_version
             for_version(identity, version)  # refuse an unbindable pin before any setup
-            if parsed.get("--auth-host"):
+            auth_host, setup = parsed.get("--auth-host"), None
+            if auth_host:
                 from boxmunge import ui_config
                 if os.path.lexists(paths.config / "ui.json"):
                     raise ValueError("The auth host is already configured. Omit --auth-host; use ui auth-host set over SSH to change it.")
-                ui_config.setup(paths, parsed.get("--auth-host"))
-            manager = PluginManager(paths, DockerPluginBackend(paths))
+                ui_config.validate_host(auth_host)
+                # Set up once every check has passed and the grant is confirmed,
+                # so a refusal leaves no UI config or keys behind.
+                def setup():
+                    ui_config.setup(paths, auth_host)
+            manager = PluginManager(paths, DockerPluginBackend(paths, auth_host=auth_host) if auth_host
+                                    else DockerPluginBackend(paths))
             from boxmunge.commands.confirm import confirm
             record = manager.install(source, version, identity, host=parsed.get("--host"),
                                      confirm_all=parsed.has("--confirm-all-projects"),
                                      accept_requested_grant=parsed.has("--accept-requested-grant"),
-                                     confirm_operate=parsed.has("--yes"), confirm=confirm,
+                                     confirm_operate=parsed.has("--yes"), confirm=confirm, before_changes=setup,
                                      security_view=True if parsed.has("--security-view") else None,
                                      operate=scope(parsed.get("--operate")), observe=scope(parsed.get("--observe")),
                                      data_limit_bytes=int(parsed.get("--data-limit-mib")) * 1024**2 if parsed.get("--data-limit-mib") is not None else None)

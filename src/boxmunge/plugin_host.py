@@ -98,7 +98,9 @@ def ingress(paths, auth_host, entries, token):
             if network.startswith("boxmunge-plugin-") and network not in desired:
                 docker("network", "disconnect", network, "boxmunge-caddy")
         routes = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("installing", "active")}
-        write(paths.caddy_sites / "boxmunge-ui.conf", generate(auth_host, routes, token), mode=0o644)
+        # A failed or removing plugin still holds its host: a static 503 site.
+        held = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("failed", "removing")}
+        write(paths.caddy_sites / "boxmunge-ui.conf", generate(auth_host, routes, token, held), mode=0o644)
         caddy_reload_locked(paths.caddy, force=True)
 
 

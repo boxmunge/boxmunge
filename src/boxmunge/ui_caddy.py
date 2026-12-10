@@ -18,14 +18,26 @@ def plugin_upstream(name: str) -> str:
 from boxmunge.ui_config import validate_host
 
 
-def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
+HELD_RESPONSE = "This dashboard is unavailable: its plugin failed to install or is being removed."
+
+
+def generate(auth_host: str, plugins: dict[str, str], proxy_token: str,
+             held: dict[str, str] | None = None) -> str:
+    """Caddy sites for the auth host and each routed plugin's UI host
+    (`plugins`, host -> name), and a static 503 site for each registered
+    plugin that is not routed (`held`: failed or removing). Every host the
+    platform reserves keeps an exact site, so no project's wildcard site
+    can answer for it and receive the gate's host-only session cookie."""
+    held = held or {}
     validate_host(auth_host)
     if not re.fullmatch(r"[0-9a-f]{64}", proxy_token):
         raise ValueError("Gate proxy token must be 32 random bytes encoded as lowercase hex.")
-    if auth_host in plugins or len(plugins) != len(set(plugins.values())):
+    names = [*plugins.values(), *held.values()]
+    if (auth_host in plugins or auth_host in held or set(plugins) & set(held)
+            or len(names) != len(set(names))):
         raise ValueError("Each UI host and plugin needs its own route, separate from the auth host.")
     sites = []
-    for host in [auth_host, *sorted(plugins)]:
+    for host in [auth_host, *sorted({*plugins, *held})]:
         validate_host(host)
         lines = [f"{host} {{", *_access_log_lines()]
         # Login exchange codes must not reach Caddy's persistent access logs.
@@ -36,6 +48,9 @@ def generate(auth_host: str, plugins: dict[str, str], proxy_token: str) -> str:
                       "    handle @gate {", "        request_body {", "            max_size 16KB", "        }", "        reverse_proxy " + GATE_UPSTREAM + " {"]
             lines += _proxy_headers(proxy_token, 12)
             lines += ["        }", "    }", '    respond "Open /login to sign in." 404']
+        elif host in held:
+            validate_project_name(held[host])
+            lines += [f'    respond "{HELD_RESPONSE}" 503']
         else:
             name = plugins[host]
             validate_project_name(name)

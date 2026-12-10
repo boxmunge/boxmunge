@@ -9,7 +9,7 @@ from boxmunge.api.result import ActionError
 from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_lines
 from boxmunge.fileutil import exclusive_lock
 from boxmunge.plugin_backend import DockerPluginBackend
-from boxmunge.plugin_lifecycle import PluginManager
+from boxmunge.plugin_lifecycle import GrantNotConfirmed, PluginManager
 from boxmunge.plugin_store import PluginStore, require_stable_platform
 from boxmunge.release_version import ReleaseVersionError
 from boxmunge.state import StateError
@@ -85,15 +85,27 @@ def _dns(paths, host):
               if records else "Inspect this box's public addresses and create matching A/AAAA records. ")
     problems = problem_lines(report) + [f"{check.host}: {check.skipped or 'address match was skipped'}"
                                         for check in report.hosts if check.skipped or check.proxied]
-    raise StateError("UI enable stopped at DNS: " + "; ".join(problems or ["DNS could not be checked"]) + ". "
+    raise StateError("UI enable stopped at DNS: " + "; ".join(map(_clause, problems or ["DNS could not be checked"])) + ". "
                      + remedy + f"Then retry `sudo boxmunge-server ui enable {host}`.")
+
+
+def _clause(text):
+    """`text` (often an error message, itself a sentence) to embed before a
+    full stop of ours, without its own trailing full stops."""
+    return str(text).rstrip().rstrip(".")
+
+
+class Stopped(StateError):
+    """UI enable stopped at a named step; the message is complete."""
 
 
 def _step(name, command, call):
     try:
         return call()
+    except Stopped:
+        raise
     except (ValueError, OSError, StateError, ActionError, VerifyError) as exc:
-        raise StateError(f"UI enable stopped at {name}: {exc}. Finish by hand: `{command}`.") from exc
+        raise Stopped(f"UI enable stopped at {name}: {_clause(exc)}. Finish by hand: `{command}`.") from exc
 
 
 def _install_command(pin):
@@ -122,7 +134,7 @@ def _registry(pin):
         if not remedies:
             remedies.append(f"retry later; the hosts it needs are {', '.join(STARTER_HOSTS)}")
         remedy = "; ".join(remedies)
-        raise StateError(f"UI enable stopped at starter registry: {exc}. No change was made. "
+        raise StateError(f"UI enable stopped at starter registry: {_clause(exc)}. No change was made. "
                          + remedy[0].upper() + remedy[1:] + ", then run ui enable again.") from exc
 
 
@@ -185,16 +197,26 @@ def enable(paths, host):
             already_enabled(existing)
             return
         stable_platform()
-        if config is None:
+        def setup():
+            # Runs inside install, once the starter's grant is confirmed, so a
+            # refusal or a run without a terminal leaves no keys or ui.json.
             from boxmunge.commands.ui_cmd import setup_locked
             _step("auth host and keys", f"sudo boxmunge-server ui setup --auth-host {host}",
                   lambda: setup_locked(paths, host))
-        else:
+        if config is not None:
             print(f"Auth host {host} is already configured.")
-        from boxmunge.commands.confirm import confirm
+        from boxmunge.commands import confirm
+        def ask(_command):
+            return confirm.confirm("ui enable", retry="run ui enable again from a terminal (over SSH, use ssh -t)")
         def install():
-            return PluginManager(paths, DockerPluginBackend(paths)).install(
-                pin.image_reference, pin.version, pin.identity(), confirm=confirm)
+            backend = DockerPluginBackend(paths) if config is not None else DockerPluginBackend(paths, auth_host=host)
+            try:
+                return PluginManager(paths, backend).install(
+                    pin.image_reference, pin.version, pin.identity(), confirm=ask,
+                    before_changes=setup if config is None else None)
+            except GrantNotConfirmed as exc:
+                raise Stopped("UI enable stopped at the starter's operate grant: it was not confirmed. "
+                              "Nothing was changed.") from exc
         record = _step("starter install", _install_command(pin), install)
         if config and existing:
             # Passkeys enrolled for this auth host still work: no new link.

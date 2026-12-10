@@ -220,3 +220,31 @@ class TestExplicitRef:
             assert run_deploy("myapp", paths, ref="2026-01-01") == 1
         up.assert_not_called()
         assert "No bundle" in capsys.readouterr().err
+
+
+class TestReservedHostRefusal:
+    @pytest.mark.parametrize("yes", [True, False])
+    def test_a_reserved_host_refuses_before_anything_changes(self, paths, two_releases, capsys,
+                                                             monkeypatch, yes) -> None:
+        import json
+        import os
+        from boxmunge import ui_config
+        reader = ui_config.read
+        monkeypatch.setattr(ui_config, "read", lambda p, **kw: reader(p, owner=os.getuid()))
+        (paths.config / "ui.json").write_text(json.dumps({"version": 1, "auth_host": "auth.example.com"}))
+        manifest = find_rollback_target(paths, "myapp").tree / "manifest.yml"
+        manifest.write_text(manifest.read_text().replace("hosts:\n", "hosts:\n  - auth.example.com\n", 1))
+        monkeypatch.setattr("boxmunge.commands.rollback.confirm",
+                            lambda *a: pytest.fail("refused only after the prompt"))
+        hook = patch("boxmunge.commands.rollback.run_pre_deploy_hook",
+                     side_effect=AssertionError("hook ran"))
+        before, state = tree_snapshot(two_releases), read_state(paths.project_deploy_state("myapp"))
+        with _docker() as up, hook:
+            assert run_rollback("myapp", paths, yes=yes) == 1
+        up.assert_not_called()
+        err = capsys.readouterr().err
+        assert "rollback myapp refused: myapp cannot serve auth.example.com" in err
+        assert "Nothing was changed" in err
+        assert tree_snapshot(two_releases) == before
+        assert read_state(paths.project_deploy_state("myapp")) == state
+        assert not list(paths.state.rglob("*txn*"))
