@@ -320,20 +320,29 @@ def test_plugins_ui_and_keys_each_refuse_forward_and_rollback(paths, quiet, dire
     (paths.config / "app-keys" / "demo").write_text("key")
     report = _run(paths, _inv(quiet), direction)
     assert len(report.refusals) == 3
-    assert all("Remove them (plugin remove, ui app-keys remove, ui teardown) first." in r
+    assert all("on that release run plugin remove, ui app-keys remove and ui teardown" in r
                for r in report.refusals)
 
 
 @pytest.mark.parametrize("leftover", [
     "config/ui-admission.key", "config/ui-admission.pub", "config/ui-proof.key",
-    "config/ui-proxy.key", "config/ui-state/", "caddy/sites/boxmunge-ui.conf",
+    "config/ui-proxy.key", "config/ui-state/session", "caddy/sites/boxmunge-ui.conf",
     "gate/runtime/", "projects/.boxmunge-plugin-provision/"])
 def test_a_partial_ui_setup_without_ui_json_refuses(paths, quiet, leftover):
     target = paths.root / leftover.rstrip("/")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.mkdir() if leftover.endswith("/") else target.write_text("x")
     report = _run(paths, _inv(quiet), ROLLBACK)
-    assert any(str(target) in r and "ui teardown" in r for r in report.refusals)
+    named = target.parent if target.parent.name == "ui-state" else target
+    assert any(str(named) in r and "ui teardown" in r for r in report.refusals)
+
+
+@pytest.mark.parametrize("direction", [FORWARD, ROLLBACK])
+def test_the_empty_ui_state_directory_every_013_install_makes_does_not_refuse(paths, quiet, direction):
+    """A box back on 0.12 after a failed 0.13 probation keeps 0.13's empty
+    config/ui-state; its rollback window must stay open."""
+    (paths.config / "ui-state").mkdir(mode=0o700)
+    assert _run(paths, _inv(quiet), direction).ok
 
 
 def test_empty_ui_registries_and_key_directory_do_not_refuse(paths, quiet):
@@ -346,7 +355,7 @@ def test_empty_ui_registries_and_key_directory_do_not_refuse(paths, quiet):
 def test_unfamiliar_or_malformed_plugin_registration_shapes_refuse(paths, quiet, text):
     (paths.config / "plugins.yml").write_text(text)
     report = _run(paths, _inv(quiet))
-    assert not report.ok and "Remove them (plugin remove" in report.text()
+    assert not report.ok and "on that release run plugin remove" in report.text()
 
 
 def test_downtime_estimate_is_a_range(paths, quiet):

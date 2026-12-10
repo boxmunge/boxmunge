@@ -55,25 +55,33 @@ def ui_state(paths: BoxPaths, report: Report) -> None:
     # Everything 0.13's ui teardown removes (boxmunge.ui_state there): a
     # partial setup leaves keys or runtime state without ui.json.
     for leftover in (*(paths.config / name for name in (
-            "ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key",
-            "ui-state")),
+            "ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key")),
             paths.caddy_sites / "boxmunge-ui.conf", paths.root / "gate" / "runtime",
             paths.projects / _PLUGIN_PROJECT_STAGE):
         if os.path.lexists(leftover):
             _refuse(report, str(leftover))
-    keys = paths.config / "app-keys"
-    if os.path.lexists(keys):
-        try:
-            if keys.is_symlink() or not keys.is_dir() or any(keys.iterdir()):
-                _refuse(report, str(keys))
-        except OSError as e:
-            _refuse(report, f"{keys} (cannot inspect: {e})")
+    # 0.13's install makes config/ui-state on every box; empty, it holds no
+    # sessions, like an empty app-keys directory.
+    _refuse_unless_empty_dir(report, paths.config / "ui-state")
+    _refuse_unless_empty_dir(report, paths.config / "app-keys")
+
+
+def _refuse_unless_empty_dir(report: Report, directory: Path) -> None:
+    if not os.path.lexists(directory):
+        return
+    try:
+        if directory.is_symlink() or not directory.is_dir() or any(directory.iterdir()):
+            _refuse(report, str(directory))
+    except OSError as e:
+        _refuse(report, f"{directory} (cannot inspect: {e})")
 
 
 def _refuse(report: Report, what: str) -> None:
     report.refusals.append(
         f"{what} exists; the migration and its rollback run only on a box with no plugins, "
-        "UI or app keys. Remove them (plugin remove, ui app-keys remove, ui teardown) first.")
+        "UI or app keys. Only 0.13 or later makes them, and removes them: on that release run "
+        "plugin remove, ui app-keys remove and ui teardown (upgrade back to it first if this box "
+        "has returned to 0.12), then retry.")
 
 
 def require_no_ui_state(paths: BoxPaths) -> None:
