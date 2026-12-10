@@ -70,6 +70,27 @@ def _sh(box: str, script: str, check: bool = True) -> subprocess.CompletedProces
     return _docker("exec", box, "sh", "-c", script, check=check)
 
 
+def _wait_for_boot(name: str, seconds: int = 90) -> None:
+    """Fail, with what systemd said, unless PID 1 reaches running (or
+    degraded: units this container cannot run) within `seconds`. A boot
+    that cannot happen here (no privileges, no cgroup v2 access) fails the
+    test; it is never skipped. Each probe is bounded: --wait alone blocks
+    for as long as the boot does."""
+    # Until PID 1 is up, systemctl cannot reach it and prints nothing.
+    state = _sh(name, f"end=$(($(date +%s) + {seconds})); while [ $(date +%s) -lt $end ]; do "
+                      "s=$(timeout 5 systemctl is-system-running --wait 2>/dev/null); "
+                      "case $s in running|degraded) echo $s; exit;; esac; sleep 1; done; echo \"${s:-no answer}\"",
+                check=False).stdout.strip()
+    if state in ("running", "degraded"):
+        return
+    logs = _docker("logs", "--tail", "60", name, check=False)
+    journal = _sh(name, "timeout 10 journalctl --no-pager -n 80", check=False)
+    failed = _sh(name, "timeout 10 systemctl --failed --no-pager", check=False)
+    raise AssertionError(f"systemd in the Debian 13 container did not reach running within {seconds}s "
+                         f"(state: {state!r}). docker logs:\n{logs.stdout}{logs.stderr}\n"
+                         f"journal:\n{journal.stdout}{journal.stderr}\nfailed units:\n{failed.stdout}")
+
+
 @pytest.fixture(scope="module")
 def box(tmp_path_factory):
     context = tmp_path_factory.mktemp("systemd-box")
@@ -81,11 +102,7 @@ def box(tmp_path_factory):
     try:
         _docker("run", "-d", "--label", LABEL, "--name", name, "--privileged", "--cgroupns=private",
                 "-v", f"{REPO / 'systemd'}:/units:ro", "-v", f"{context}:/ctx:ro", image)
-        # Until PID 1 is up, systemctl cannot reach it and prints nothing.
-        booted = _sh(name, "for _ in $(seq 90); do s=$(systemctl is-system-running --wait 2>/dev/null); "
-                           "case $s in running|degraded) echo $s; exit;; esac; sleep 1; done; echo $s",
-                     check=False).stdout.strip()
-        assert booted in ("running", "degraded"), f"systemd did not boot: {booted!r}"
+        _wait_for_boot(name)
         _sh(name, "install -D -m 0755 /ctx/boxmunge-apid /opt/boxmunge/bin/boxmunge-apid && "
                   "cp /units/boxmunge-apid@.socket /units/boxmunge-apid@.service /etc/systemd/system/")
         # Record the socket's owner and mode before the unit's own ExecStartPost
