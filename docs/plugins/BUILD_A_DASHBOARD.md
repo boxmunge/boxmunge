@@ -81,7 +81,7 @@ panels. Layout saving and the visual designer arrive in 0.13.x.
 | GET `/api/project?project=…` | `project.get` | Release and lifecycle notes |
 | GET `/api/security?project=…` | `security.project` | CVE findings as plain text |
 | GET `/api/app-catalog?project=…` | `app.catalog` | Named app data and actions, schemas and trusted risk |
-| GET `/api/app-data?project=…&name=…` | `app.data` | A bounded JSON result in a `json` string |
+| GET `/api/app-data?project=…&name=…[&arguments=…][&cursor=…]` | `app.data` | A bounded JSON result in a `json` string; arguments is one JSON object string validated against the declared schema |
 | GET `/api/catalog` | GET `/v1/actions` | Current action definitions and trusted risk |
 | POST `/api/platform-action` | Fixed platform action | Project and action; optional approval_id |
 | POST `/api/app-action` | `app.action` | Project, name, JSON argument string, optional approval_id |
@@ -100,16 +100,32 @@ ignore unfamiliar result fields. Build elements with `textContent`, never
 1. In the app manifest, declare `admin.service` and one named `admin.data`
    endpoint. Choose a simple GET path, a timeout and a response size limit.
    The optional response schema lets apid check the reply.
-2. Run a separate private listener in that service. The Python and Node SDKs
+2. Implement a separate private listener in that service. The Python and Node SDKs
    offer one-line listeners. Verify the exact request bytes and claim the nonce
    in a shared durable store before reading private app data.
-3. Over SSH, provision app keys for the service's numeric UID/GID, then deploy.
+3. Over SSH, provision app keys with explicit `--uid` and `--gid` matching the
+   service's numeric user, then deploy the manifest with its `admin:` block.
    The platform mounts only its socket directory and public verification files.
    See [the sample](../../sample-project/admin/README.md).
 4. Grant the plugin access to this project. Discover its `app.catalog`, then
    fetch the named data through apid. Do not add an arbitrary URL proxy.
 5. Render the result as text. Test no admin block, absent listener, invalid JSON,
    wrong schema, timeout, over-large response and another project's name.
+
+**Bootstrap implementation pending:** the provisioning command currently reads
+the installed manifest and requires its admin declaration. The provision-before-
+deploy order above requires the explicit-UID/GID bootstrap change before first
+use; editing only the source manifest does not meet the current prerequisite.
+<!-- Apply the explicit --uid/--gid provisioning change before removing this notice. -->
+
+Before deploying, check the declaration without Docker from a repository
+environment. For the laptop fixture above, after starting its controls:
+
+```sh
+python -m boxmunge.admin_manifest /tmp/bm-demo/projects/shop/manifest.yml
+```
+
+Use your own manifest path. See the [complete admin field reference](../PLUGIN_API.md#admin-declaration).
 
 ## An uptime panel
 
@@ -168,6 +184,14 @@ measure Internet reachability.
    uses COOP and has no opener result channel. Publish the identical call once with
    `approval_id`, then follow its job through SSE. Show failed or expired states clearly.
 
+In an installed plugin backend, read the gate-injected
+`X-Boxmunge-Session-Proof` request header and forward its value as top-level
+`session_proof` when making that request's apid action, approval or session call.
+Treat it as a short-lived, single-use secret: do not return it to JavaScript,
+log it, cache it or reuse it for another call. The fixture injects this
+automatically, so verify forwarding separately in the installed adapter.
+The supported example is [`request_api` and its handler callers](../../plugins/dev_server.py).
+
 Retrying a published high-risk call returns the same job. It never starts a
 terminal job again. A stale plan requires a new request. An app timeout may
 mean the action already happened: inspect the app and job over SSH before
@@ -180,6 +204,12 @@ Its manifest lives at `/boxmunge/manifest.yml` in the image. A publisher must si
 that exact image. Installation verifies its digest and the operator's chosen
 publisher identity before starting it. No image is published by these examples.
 
+The local build is only a build check. To distribute it, publish an explicit
+`X.Y.Z` registry tag, resolve and keylessly sign that exact image digest, and
+record the signing workflow's issuer, certificate subject and source repository
+for operator inspection. Follow the [publishing example](PUBLISHING.md), then
+the operator's [plugin installation instructions](../on-server/OPERATIONS.md#plugin-installation).
+
 Wait for the platform upgrade to finish its health probation before enabling
 plugins or app admin keys. Remove plugins and app admin opt-ins before a forced
 downgrade to a version that does not support them.
@@ -190,7 +220,13 @@ host identity. The starter requests `operate: [shop]` and `observe: all`: change
 `shop` to the project whose actions your UI actually runs. Take operate only
 where an action is needed. For example:
 
+The following is a complete plugin release manifest; `project` must equal
+`plugin.name`. If `services` is present, its only allowed value is
+`ui: {port: 8000, internal: true}`.
+
 ```yaml
+schema_version: 3
+project: dashboard
 plugin:
   name: dashboard
   api: ">=1.0,<2.0"
@@ -199,6 +235,23 @@ plugin:
   grant:
     operate: [shop]
     observe: all
+services:
+  ui: {port: 8000, internal: true}
+```
+
+Serve HTTP on `0.0.0.0:8000`; the platform assigns a numeric UID and supplies
+`BOXMUNGE_API_SOCKET` and `BOXMUNGE_UI_HOST`. Support the assigned UID without
+requiring an entry in `/etc/passwd`. Keep the root filesystem read-only; write
+persistent data to `/data` and temporary files to the bounded 16 MiB `/tmp`.
+See the [complete starter manifest](../../plugins/dashboard-starter/manifest.yml)
+and [Dockerfile](../../plugins/dashboard-starter/Dockerfile).
+
+Plugin names use 1–63 lowercase letters, digits or hyphens, starting with a
+letter or digit. `caddy`, `system`, `boxmunge`, names beginning `boxmunge-`,
+and names ending `-staging` are reserved. Validate a release without Docker:
+
+```sh
+python -m boxmunge.plugin_manifest plugins/dashboard-starter/manifest.yml
 ```
 
 Use `plugin install ... --operate shop --observe all` to override the request,

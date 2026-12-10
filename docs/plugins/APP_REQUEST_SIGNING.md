@@ -131,6 +131,13 @@ cross-process lock, atomic file replacement, file fsync and directory fsync.
 The Go interface also accepts application-provided stores, including pure-Go
 SQLite implementations.
 
+Python `SQLiteReplay(path, capacity=8192)` and Node
+`sqliteReplay(path, {capacity: 8192})` limit retained nonce and approval claims
+together. Approval claims remain for 24 hours, so size capacity for daily action
+volume plus active nonce claims; a full store refuses new requests. Keep all
+workers on the same durable store and inspect capacity before treating a
+refusal as duplicate delivery.
+
 ## Refusals and conformance
 
 A verifier rejects any violation above, an unknown key, wrong key bytes, changed

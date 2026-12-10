@@ -131,6 +131,14 @@ Failure:
 | `POST /v1/approvals` | yes, installed plugins | Request an approval with a fresh live-session proof |
 | `GET /v1/approvals` | yes | Current states of this plugin’s own approvals for reconnect catch-up |
 | `GET /v1/approvals/<id>` | yes | One of this plugin’s own approval states |
+| `GET /v1/ui` | yes | Gate origin and UI mode |
+| `GET /v1/apps/PROJECT/catalog` | yes, plugins | [Private app catalog](#private-app-bridge) |
+| `GET /v1/apps/PROJECT/data/NAME` | yes, plugins | Private app read with optional `arguments` and `cursor` query fields |
+| `POST /v1/session` | yes, installed plugins | Current session with a fresh gate proof; see [security views](#opt-in-security-views) |
+| `GET /v1/security/sessions` | yes, opted-in plugins | Active sessions |
+| `GET /v1/security/passkeys` | yes, opted-in plugins | Passkey metadata |
+| `GET /v1/security/signins` | yes, opted-in plugins | Paged sign-in outcomes |
+| `GET /v1/security/audit` | yes, opted-in plugins | Paged action log; see [security views](#opt-in-security-views) |
 
 An endpoint that is not served yet answers `404 not_found`. JSON clients can also poll
 `job.events` with `after` set to the last `seq` you saw.
@@ -241,7 +249,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `platform.info` | none | `api_version`, `server_version`, `build`, `min_client_version`, `schema_version`, `hostname` |
 | `appearance.get` | none | `theme`, `mode`: box appearance; observe access without all-project coverage |
 | `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
-| `projects.list` | none | `projects`: registered project names |
+| `projects.list` | none | `projects`: registered project names; requires an all-project default |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
 | `project.get` | `project` | `git_manifest` (a git project's manifest path in its repository, `manifest.yml` unless registered with another; null for a bundle project), `lifecycle` (running, paused, quarantined, monitor_stopped, staged (a staged release, never deployed to production: as `status.get`), pre_registered, registered), `health`, `deploy` with history, `staging` (`active`, and the staged release's `id`, `ref` and `state`: starting, ready or retired; null when nothing is staged), `paused`, `quarantine`, `install` (an install that has not finished: `id`, `source` bundle, staged, rollback or git, `ref`, and `phase`: committed, previous_kept, installed, data_restored, hook_started or switching, or abandoning / abandoned_code while `--abandon` puts the replaced release back; null when none is open), `patches` (every patch autofix applied to the running release, in full: `service`, `base_ref`, `base_digest`, `patched_ref`, `patched_image_id`, `packages` with `before` and `after`, `cves`, `created_at`, `trigger` urgent or nightly), `autofixing` |
 | `project.health` | `project` | Runs the smoke checks now: `exit_code`, `status`, `smoke` |
@@ -259,6 +267,10 @@ The catalog is the authority on parameters and result fields; this table is the 
 | `jobs.list` | `project`?, `limit`? (1-200, default 50) | `jobs`, newest first; `unreadable` (`id`, `problem`), present only when some job record cannot be read |
 | `job.get` | `id` | One job record |
 | `job.events` | `id`, `after`? (default 0) | `events` with `seq` greater than `after` |
+
+`projects.list` needs an all-project default and accepts no `project` parameter.
+With named-only grants, use the names in the catalog's `project_tiers`, or the
+authorized per-project fleet snapshot, then call `project.get` for a chosen name.
 
 `project.health` runs the project's smoke checks inside its containers each time it is called:
 it is an observe action, but not free of side effects, so call it when someone asks rather than
@@ -435,6 +447,11 @@ python3 -m venv .venv
 .venv/bin/boxmunge-apid --dev --root ~/bm-fixture --socket ./api.sock --plugin webui
 ```
 
+Conformance and repository tests also need the development dependencies in
+`requirements-dev.txt`; follow the [contributor setup](../CONTRIBUTING.md#development-setup).
+The [SDK instructions](../sdk/README.md#run-conformance-checks) separate Python-only vectors
+from checks requiring Node and Go.
+
 The fixture is a realistic box: `shop` running with a deploy history and findings, `blog` paused,
 `billing` quarantined for an actively exploited CVE, `wiki` failing its smoke check with a staged release,
 `newapp` registered but never deployed, plus backups, inbox bundles, an operational log, a health
@@ -506,6 +523,8 @@ that normal nightly digest; there is no per-action push or phone approval step.
 publisher. Its closed manifest asks for project-specific observe/operate tiers:
 
 ```yaml
+schema_version: 3
+project: dashboard
 plugin:
   name: dashboard
   api: ">=1.0,<2.0"
@@ -514,7 +533,19 @@ plugin:
   grant:
     operate: [shop]
     observe: all
+services:
+  ui: {port: 8000, internal: true}
 ```
+
+This is a complete plugin release manifest. `project` must equal `plugin.name`;
+the optional `services` block permits only the fixed `ui` value shown above.
+Serve HTTP on `0.0.0.0:8000` as the platform-assigned numeric UID. The platform
+supplies `BOXMUNGE_API_SOCKET` and `BOXMUNGE_UI_HOST`, a read-only root filesystem,
+persistent `/data` and a 16 MiB temporary `/tmp`. Validate locally with
+`python -m boxmunge.plugin_manifest plugins/dashboard-starter/manifest.yml` from
+the [repository development environment](#dev-mode-build-without-a-server).
+See the [starter manifest](../plugins/dashboard-starter/manifest.yml) and the
+[publishing recipe](plugins/PUBLISHING.md) before distributing an image.
 
 Either tier may be omitted; at least one is required. Lists are nonempty and
 unique. A named project under both tiers is an error; only one tier may be `all`.
@@ -548,9 +579,8 @@ need observe on their provider; narrowing access is checked before each batch.
 The action catalog reports `project_tiers`, `all_tier` when present, and the
 no-project `effective_tier`. Read access never implies permission to use an
 app action shown by `app.catalog`; the starter disables its button on observe
-projects. Ending sessions requires the separate `security_view` permission and
-`operate: all` with no observe-only overrides; observe grants can show sessions
-but cannot end them.
+projects. A plugin with `observe: all` plus `security_view` can show sessions,
+but ending them requires `operate: all` with no observe-only overrides.
 
  Root-owned registration determines the live
 grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
@@ -593,7 +623,10 @@ record, including any error; close your EventSource on it. The record is authori
 worker died before writing its last state event. Corrupt sequence gaps/duplicates fail explicitly.
 
 `GET /v1/events` sends `snapshot` messages containing `data.status` (`status.get`), `data.health`
-(`health.get`) and `data.jobs` (`jobs.list`, newest 12). Changed snapshots have a content-hash id.
+(`health.get`) and `data.jobs` (`jobs.list`, newest 12). Changed fleet snapshots
+carry a content-hash ID only when no app-event subscription is attached. With
+app events, only app frames advance the opaque app resume ID; fleet snapshots
+and approval changes do not overwrite it.
 Snapshots are checked every five seconds. Every connection begins with a fresh snapshot; this stream is not a historical event journal,
 and a fleet Last-Event-ID does not request replay. Unchanged snapshots are suppressed.
 
@@ -625,6 +658,14 @@ A routine action needs a fresh, plugin-specific proof from the gate. Apid verifi
 (a message authentication code), expiry, one-use nonce and live session. Proofs last at most
 60 seconds. Using one does not extend the session. Sessions end after 12 idle hours or seven days,
 and removing their passkey revokes them. Audit records name the session used for routine actions.
+
+In an installed plugin backend, read the gate-injected
+`X-Boxmunge-Session-Proof` request header and forward its value as top-level
+`session_proof` when making that request's apid action, approval or session call.
+Treat it as a short-lived, single-use secret: do not return it to JavaScript,
+log it, cache it or reuse it for another call. The fixture injects this
+automatically, so verify forwarding separately in the installed adapter.
+See [`request_api` and its handler callers](../plugins/dev_server.py).
 
 These admission components now support signed plugin jobs. Workers check the signature, current
 grant revision, project scope and active passkey or session. The admission deadline applies
@@ -661,6 +702,47 @@ same vectors. See [SDK instructions](../sdk/README.md) and the optional
 [sample endpoint](../sample-project/admin/README.md). Data timeouts are 100–15000 ms and action timeouts are 100–5000 ms;
 responses 1–1048576 bytes, and arguments at most 16384 bytes. Defaults are 2000 ms
 and 65536 bytes. Redirects, compressed responses and non-JSON replies fail.
+
+JSON nesting is limited to 16 levels for app arguments, replies and event data.
+Object member names must be unique, strings must be valid UTF-8, and numbers
+must be finite. Arguments additionally use integers within JavaScript's exact
+integer range, never floating-point numbers. An SDK writer successfully encoding
+an event frame does not guarantee relay admission; refused frames produce a
+counted `dropped` marker.
+
+### Admin declaration
+
+Admin endpoint names match `[a-z][a-z0-9_]{0,62}`; declare at most 32 data
+endpoints and 32 actions. Named data paths must be distinct from one another,
+as must action paths. Paths are simple absolute paths of at most 256
+characters, with no query, escapes, duplicate slashes or parent-directory steps.
+Action descriptions are printable one-line strings of 1–200 characters.
+Parameter and response schemas use only the subset in [Schemas](#schemas).
+Unknown manifest fields are refused.
+
+| Declaration | Required fields | Optional fields |
+|---|---|---|
+| `admin` | `service` (an existing manifest service) | `socket` (only `admin.sock`), `data`, `actions`, `events` |
+| `admin.data.NAME` | `path` | `timeout_ms`, `max_bytes`, `response_schema`, `params_schema` |
+| `admin.actions.NAME` | `path`, `description`, `params_schema` | `timeout_ms`, `max_bytes`, `response_schema`, `risk`, `summary` |
+| `admin.events` | `path` | `max_event_bytes` (1–16384, default 4096), `max_rate` (1–50 per second, default 10) |
+
+`params_schema` must be a closed object without secret fields. Missing or
+unknown action risk means high; use `risk: low` only for an intended routine
+action. A summary is a printable template of 1–500 characters whose placeholders
+name required parameters. See [parameters and summaries](#declared-parameters-summaries-and-return-paths).
+
+Check a manifest without Docker before shipping it, from the repository
+environment with development dependencies installed. For the fixture created
+in [local testing](plugins/DEV_TESTING.md), after starting its controls:
+
+```sh
+python -m boxmunge.admin_manifest .cache/dev-box/projects/shop/manifest.yml
+```
+
+Replace the path with your app's complete manifest. This checks its admin
+contract and schema subset; deployment still performs the Compose and image
+checks.
 
 A durable claim is written before an action is sent. The same job is never sent
 again, including after a timeout or crash. Inspect job and app state over SSH
