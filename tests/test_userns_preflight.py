@@ -127,12 +127,15 @@ def test_anonymous_data_is_refused_with_adopt_guidance(paths, quiet) -> None:
     assert "boxmunge data adopt shop app:/var/lib/postgresql/data <name>" in text
 
 
-def test_a_dangling_anonymous_volume_holding_data_is_refused(paths, quiet) -> None:
-    inv = _inv(quiet, volumes=[VolumeEntry("b" * 64, "local", {}, {}, str(quiet), False, True,
+def test_a_dangling_anonymous_volume_holding_data_is_archived(paths, quiet) -> None:
+    data = quiet / "volumes" / ("b" * 64) / "_data"
+    data.mkdir(parents=True)
+    (data / "row").write_text("42")
+    inv = _inv(quiet, volumes=[VolumeEntry("b" * 64, "local", {}, {}, str(data), False, True,
                                            True)])
     text = _run(paths, inv).text()
-    assert f"anonymous volume {'b' * 64} holds" in text and "deleted by userns-commit" in text
-    assert f"docker volume rm {'b' * 64}" in text
+    assert "orphan anonymous volume " + "b" * 64 in text
+    assert "will be archived" in text and "REFUSED:" not in text
 
 
 def test_high_ids_in_an_image_are_refused(paths, quiet, monkeypatch) -> None:
@@ -230,9 +233,12 @@ def test_data_no_container_mounts_is_reported(paths, quiet) -> None:
     assert "data/uploads is not mounted" not in text
 
 
-def test_missing_backup_remote_is_refused(paths, quiet) -> None:
+def test_missing_backup_remote_is_a_note(paths, quiet) -> None:
     paths.config_file.write_text("hostname: h\n")
-    assert "backup_remote is not configured" in _run(paths, _inv(quiet)).text()
+    report = _run(paths, _inv(quiet))
+    assert report.ok
+    assert "NOTE: no off-site backup configured" in report.text()
+    assert "--accept-no-offsite-backup" in report.text()
 
 
 def test_undeclared_root_services_are_refused_with_the_line_to_add(paths, quiet,
@@ -272,7 +278,11 @@ def test_tarballs_a_stopped_run_wrote_need_no_new_space(paths, quiet, monkeypatc
     inv = _inv(quiet, images=[ImageEntry("sha256:i", ["x:1"], 1000, True)])
     assert _run(paths, inv).ok  # 3300 needed, 1000 of it written already
     (images_dir / "a.tar").unlink()
-    assert "2500 bytes free, 3300 needed" in _run(paths, inv).text()
+    text = _run(paths, inv).text()
+    assert "GB free on" in text and "GB needed" in text
+    assert "sudo docker image prune -a -f" in text
+    assert "removes images no container uses; pulled or rebuilt when next needed" in text
+    assert text.splitlines()[0].endswith("Nothing was changed.")
 
 
 @pytest.mark.parametrize("direction", [FORWARD, ROLLBACK])
@@ -300,3 +310,109 @@ def test_an_interrupted_upgrade_is_refused(paths, quiet) -> None:
     (paths.root / "env-b" / "upgrade-inflight").write_text("1.5.0")
     text = _run(paths, _inv(quiet)).text()
     assert "an upgrade or its rollback was interrupted" in text and "env-b/upgrade-inflight" in text
+
+
+@pytest.mark.parametrize("direction", [FORWARD, ROLLBACK])
+def test_plugins_ui_and_keys_each_refuse_forward_and_rollback(paths, quiet, direction):
+    (paths.config / "plugins.yml").write_text("version: 1\nplugins:\n  demo: {grants: [read]}\n")
+    (paths.config / "ui.json").write_text("{}")
+    (paths.config / "app-keys").mkdir()
+    (paths.config / "app-keys" / "demo").write_text("key")
+    report = _run(paths, _inv(quiet), direction)
+    assert len(report.refusals) == 3
+    assert all("On 0.12, which has no such commands, the supervisor removes each path" in r
+               for r in report.refusals)
+
+
+@pytest.mark.parametrize("leftover", [
+    "config/ui-admission.key", "config/ui-admission.pub", "config/ui-proof.key",
+    "config/ui-proxy.key", "config/ui-state/session", "caddy/sites/boxmunge-ui.conf",
+    "gate/runtime/", "projects/.boxmunge-plugin-provision/"])
+def test_a_partial_ui_setup_without_ui_json_refuses(paths, quiet, leftover):
+    target = paths.root / leftover.rstrip("/")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.mkdir() if leftover.endswith("/") else target.write_text("x")
+    report = _run(paths, _inv(quiet), ROLLBACK)
+    named = target.parent if target.parent.name == "ui-state" else target
+    assert any(str(named) in r and "ui teardown" in r for r in report.refusals)
+
+
+@pytest.mark.parametrize("direction", [FORWARD, ROLLBACK])
+def test_an_empty_ui_sites_directory_left_by_013_does_not_refuse(paths, quiet, direction):
+    """Every 0.13 install makes caddy/ui-sites; teardown or a failed
+    probation leaves it empty, which must not close the rollback window."""
+    (paths.caddy / "ui-sites").mkdir(parents=True)
+    assert _run(paths, _inv(quiet), direction).ok
+
+
+@pytest.mark.parametrize("name", ["boxmunge-ui.conf", "other.conf"])
+def test_a_file_in_ui_sites_refuses_with_the_removal_remedy(paths, quiet, name):
+    target = paths.caddy / "ui-sites" / name
+    target.parent.mkdir(parents=True)
+    target.write_text("auth.example.com {\n}\n")
+    report = _run(paths, _inv(quiet), ROLLBACK)
+    named = target if name == "boxmunge-ui.conf" else target.parent
+    hits = [r for r in report.refusals if str(named) in r]
+    assert len(hits) == 1, report.refusals
+    assert "sudo rm -r <path>" in hits[0]
+
+
+@pytest.mark.parametrize("direction", [FORWARD, ROLLBACK])
+def test_the_empty_ui_state_directory_every_013_install_makes_does_not_refuse(paths, quiet, direction):
+    """A box back on 0.12 after a failed 0.13 probation keeps 0.13's empty
+    config/ui-state; its rollback window must stay open."""
+    (paths.config / "ui-state").mkdir(mode=0o700)
+    assert _run(paths, _inv(quiet), direction).ok
+
+
+def test_empty_ui_registries_and_key_directory_do_not_refuse(paths, quiet):
+    (paths.config / "plugins.yml").write_text("version: 1\nplugins: {}\n")
+    (paths.config / "app-keys").mkdir()
+    assert _run(paths, _inv(quiet)).ok
+
+
+@pytest.mark.parametrize("text", ["demo: {}\n", "false\n"])
+def test_unfamiliar_or_malformed_plugin_registration_shapes_refuse(paths, quiet, text):
+    (paths.config / "plugins.yml").write_text(text)
+    report = _run(paths, _inv(quiet))
+    assert not report.ok and "removes each path named here by hand" in report.text()
+
+
+def test_downtime_estimate_is_a_range(paths, quiet):
+    inv = _inv(quiet, images=[ImageEntry("sha256:i", ["x:1"], 100000000, True)],
+               containers=[_container(mounts=[MountEntry("bind", str(paths.caddyfile),
+                                                      "/Caddyfile", False, "", "platform")])])
+    assert "estimated downtime: about 42-85 s" in _run(paths, inv).text()
+
+
+def test_rollback_describes_the_restored_caddyfile_mode(paths, quiet):
+    inv = _inv(quiet, containers=[_container(mounts=[MountEntry(
+        "bind", str(paths.caddyfile), "/Caddyfile", False, "", "platform")])])
+    text = _run(paths, inv, ROLLBACK).text()
+    assert "normally 0640" in text and "is made 0644" not in text
+
+
+def test_special_plugin_registration_files_refuse_without_reading(paths, quiet):
+    import os
+    plugins = paths.config / "plugins.yml"
+    os.mkfifo(plugins)
+    report = _run(paths, _inv(quiet))
+    assert not report.ok and "not a regular file" in report.text()
+
+
+@pytest.mark.parametrize("kind", ["symlink", "oversize"])
+def test_plugin_registrations_refuse_links_and_excessive_reads(paths, quiet, monkeypatch,
+                                                             tmp_path, kind):
+    from boxmunge.userns import ui_state
+    plugins = paths.config / "plugins.yml"
+    if kind == "symlink":
+        target = tmp_path / "empty-registrations.yml"
+        target.write_text("plugins: {}\n")
+        plugins.symlink_to(target)
+        needle = "cannot inspect"
+    else:
+        monkeypatch.setattr(ui_state, "_PLUGIN_BYTES", 32)
+        plugins.write_text("#" + "x" * 64)
+        needle = "larger than 32 bytes"
+    report = _run(paths, _inv(quiet))
+    assert not report.ok and needle in report.text()

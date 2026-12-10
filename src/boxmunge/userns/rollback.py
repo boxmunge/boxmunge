@@ -44,6 +44,7 @@ from boxmunge.userns.switch import (
     remove_docker_tree, require_remapped, set_caddyfile_mode,
 )
 from boxmunge.userns.volumes import data_dir, move, recreate
+from boxmunge.userns.ui_state import require_no_ui_state
 
 COMPONENT = "userns-rollback"
 _PLATFORM = frozenset({"caddy", "system"})
@@ -269,6 +270,7 @@ def _reverse(paths: BoxPaths, j: Journal, daemon: DaemonControl, timers: TimerCo
 def rollback(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
              images_dir: Path = IMAGES_DIR) -> Journal:
     """Undo an uncommitted or interrupted migration. Caller: root with upgrade.lock."""
+    require_no_ui_state(paths)
     j = _refuse(load_journal(paths))
     journal = j
 

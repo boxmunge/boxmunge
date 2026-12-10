@@ -68,6 +68,7 @@ ID="https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags
 # records blocklist, report (with the source version), alert and log calls.
 box() {
     new_root a
+    mark_remapped
     echo "$1" > "$BOXMUNGE_ROOT/config/version"
     mock_server a "[[ \"\$1\" != --version ]] || echo \"boxmunge ${2:-$1}\"; exit 0"
     rm "$BOXMUNGE_ROOT/env-a/bin/python"

@@ -46,6 +46,7 @@ touch "$RELEASE/SHA256SUMS.sig" "$RELEASE/SHA256SUMS.cert"
 # The live 1.4.0 slot a: its stash refuses, as for a stray symlink. Its
 # python records every log line, alert, blocklisting and failure report.
 new_root a
+mark_remapped
 echo "1.4.0" > "$BOXMUNGE_ROOT/config/version"
 mock_server a 'if [[ "$1 $2" == "stash create" ]]; then
     echo "ERROR: Cannot stash: these are symlinks: /opt/boxmunge/projects/app/secrets.env" >&2
@@ -76,6 +77,7 @@ drop_root
 # A stash create that succeeds but does not say which stash it made leaves
 # the rollback nothing it can trust: the upgrade stops there too.
 new_root a
+mark_remapped
 echo "1.4.0" > "$BOXMUNGE_ROOT/config/version"
 mock_server a 'if [[ "$1 $2" == "stash create" ]]; then echo "done"; exit 0; fi
 [[ "$1" != --version ]] || echo "boxmunge 1.4.0"; exit 0'
@@ -90,6 +92,7 @@ drop_root
 # A stash create without a 'Stash digest:' line: the shim cannot tell the
 # stash it made from one renamed over the name, so the upgrade stops there.
 new_root a
+mark_remapped
 echo "1.4.0" > "$BOXMUNGE_ROOT/config/version"
 mock_server a 'if [[ "$1 $2" == "stash create" ]]; then
     n=boxmunge-stash-2026-06-01T120000.tar.gz; : > "$BOXMUNGE_ROOT/stashes/$n"; echo "Stash created: $n"; exit 0
@@ -121,6 +124,7 @@ fi
 [[ "$1" != --version ]] || echo "boxmunge 1.4.0"; exit 0'
 for twist in none renamed-over malformed; do
     new_root a
+    mark_remapped
     echo "1.4.0" > "$BOXMUNGE_ROOT/config/version"
     mock_server a "$STASH_WITH_DIGEST"
     rm "$BOXMUNGE_ROOT/env-a/bin/python"

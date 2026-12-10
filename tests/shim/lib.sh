@@ -308,6 +308,16 @@ new_root() {
     chmod 0600 "$BOXMUNGE_ROOT/stashes/$OLD_STASH"
 }
 
+# mark_remapped: fixtures exercising release verification or an automatic
+# upgrade after the bridge already ran must have its committed journal.
+# Keep new_root unremapped so migration/refusal fixtures stay explicit.
+mark_remapped() {
+    [[ -d "$BOXMUNGE_ROOT/upgrade-root" ]] || mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
+    printf '%s\n' '{"version":1,"direction":"forward","phase":"committed","offset":1048576}' \
+        > "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json"
+    chmod 0600 "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json"
+}
+
 # release_notes <dir> <version> [<breaking version>...]: <version>'s
 # upgrade-notes.json in release directory <dir> (format 1; its releases table
 # holds <version>, not breaking, and each breaking one named), and its line
@@ -365,6 +375,10 @@ mock_python() {
 # mock_server <slot> <bash body>: install env-<slot>/bin/boxmunge-server.
 mock_server() {
     local body="$2"
+    [[ "$body" == *offsite-needed* ]] || body='if [[ "$*" == "userns offsite-needed" ]]; then exit 3; fi
+'"$body"
+    [[ "$body" == *"userns check"* ]] || body='if [[ "$*" == "userns check" ]]; then echo "VERDICT: ready"; exit 0; fi
+'"$body"
     [[ "$body" == *"stash create"* ]] || body="$STASH_CREATE
 $body"
     [[ "$body" == *health* ]] || body="$HEALTHY

@@ -3240,9 +3240,9 @@ Everything else warns:
 
 Docker user-namespace remapping is required from 0.13.0. Upgrade an existing box to
 0.12.8 first; its upgrade shim migrates Docker automatically during the upgrade to
-0.13.0, before switching releases. Allow about 2-3 minutes of downtime per site on
+0.13.0, after the upgrade preflight and before the stash and release swap. Allow about 2-3 minutes of downtime per site on
 top of the usual restart (busy hosts up to about 3 minutes). An already remapped box
-needs no migration or additional downtime. Auto-update does not cross into 0.13.x;
+skips it without resetting an existing soak or restarting projects again. Auto-update does not cross into 0.13.x;
 run `upgrade-howto --version 0.13.0`, `upgrade-check --version 0.13.0`, then explicitly
 `upgrade --target 0.13.0`.
 
@@ -3344,14 +3344,17 @@ with a `containerd` socket other than the system one; a containerd image store o
 than dockerd's own or the system one at `/run/containerd/containerd.sock`, or in a namespace other
 than `moby`; an open upgrade probation, an
 interrupted upgrade, an open install transaction, a staged release (promote or unstage it), a 0.10.1
-stage, or a half-applied pause or quarantine; plugin, UI or app-key state; a container boxmunge does not run;
-privileged or host-namespace services; an anonymous volume holding data (adopt it with `data adopt`,
-or copy it out and remove it when no container uses it); an image or data file owned by an id above
+stage, or a half-applied pause or quarantine; plugins, UI configuration or app keys (remove them
+before migrating or rolling back: on 0.13 or later with `plugin remove`, `ui app-keys remove` and
+`ui teardown`; on a box back on 0.12, which has no such commands, the supervisor removes each path
+the refusal names by hand with `sudo rm -r <path>`); a container boxmunge does not run;
+privileged or host-namespace services; an attached anonymous volume holding data (adopt it with
+`data adopt`); an image or data file owned by an id above
 65535; ACLs, file capabilities, immutable files, device nodes, mounts or outside hard links in data;
 a read-only bind that is not world-readable; a compose `user:` above 65535; a service that runs as
 its image's root in a project whose users were never decided (add the `security: {user: ...}` line
 it prints, deploy, then migrate); too little free space for the image tarballs, their import and a
-rollback's tarballs; and a registry that does not answer for an image run by digest: `docker load`
+rollback's tarballs and orphan archives, plus 10%; and a registry that does not answer for an image run by digest: `docker load`
 keeps no digests, so such images are pulled again by digest once their layers are loaded, during the
 downtime. So is the approved digest (`<repository>@sha256:...`, never the tag) of every service the
 bring-up starts, and Caddy's, since every start runs it and none pulls. A paused project's are
@@ -3363,9 +3366,67 @@ since a loaded image there can carry a local digest that identifies nothing. A r
 limits the pull stops the step with `rate limited by <registry>; wait and run the same command
 again`. `NOTE:` lines report the prior store and the estimated downtime.
 
+An anonymous volume with data that no container uses is archived to
+`/opt/boxmunge/upgrade-root/userns-orphans/<id>.tar`, root-only, with numeric owners and
+extended attributes. The archive is verified before the volume is removed; its path is
+printed, journalled and included in the completion alert. Keep these archives until their
+contents are no longer needed.
+
+To get an orphan's data back, first look inside: `sudo tar --list --verbose --numeric-owner
+--file /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar`. The archive holds the volume's
+contents (paths start at `./`) with the numeric owners they had on the unremapped daemon. On a
+remapped box those ids must be shifted by the remap offset (`userns: offset:` in
+`boxmunge.yml`). Let the remapped daemon do it: extract inside a throwaway container, where
+each id N is written as N plus the offset, as the service expects. Do not extract into the
+volume's directory on the host: the files would keep unshifted owners the container cannot
+map. The image is the one the canary is built from (`canary/Dockerfile`), pinned by digest and
+with GNU tar: a box that has run `self-test` has it, and otherwise `docker run` pulls exactly
+that digest. The archive is root-only, so `sudo cat` reads it (a `<` redirect would be opened
+by your own shell, and refused):
+
+```bash
+sudo docker volume create <new-volume>
+sudo cat /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar \
+    | sudo docker run --rm -i --network none -v <new-volume>:/data \
+        python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+        tar --extract --file - --directory /data --numeric-owner --same-owner \
+            --same-permissions --xattrs --xattrs-include='*' --acls
+```
+
+`--xattrs-include='*'` is needed because GNU tar restores only some extended attributes by
+default. Entries owned by an id above 65535 cannot be mapped and fail; tar names them. On a box
+that is not remapped (before the migration, or after `userns-rollback`), the ids need no
+shift: extract on the host into the volume's directory with the same options:
+
+```bash
+sudo docker volume create <new-volume>
+sudo tar --extract --file /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar \
+    --directory "$(sudo docker volume inspect --format '{{.Mountpoint}}' <new-volume>)" \
+    --numeric-owner --same-owner --same-permissions --xattrs --xattrs-include='*' --acls
+```
+
+Then mount the volume where a service needs it, or copy out the files you want. For a
+disk-space refusal, free space on the filesystem the
+report names, or run `sudo docker image prune -a -f`: this removes images no container uses,
+which are pulled or rebuilt when next needed. Then retry.
+
+Without `backup_remote`, the preflight prints a note and the upgrade asks for exactly `YES`
+through the terminal before detaching. Local pre-migration backups and the 48-hour rollback
+do not protect against disk loss. Any other answer aborts. Without a terminal, the supervisor
+can acknowledge explicitly with either command below; deploy cannot use this flag:
+
+```bash
+sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.13.0 --accept-no-offsite-backup
+sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate --accept-no-offsite-backup
+```
+
+The acknowledgement is recorded in the action audit log, operational log and migration
+journal. Its root-only preparation record expires after 24 hours and only applies while
+no off-site remote is configured. No generic confirmation flag substitutes for it.
+
 `userns-migrate` takes every project lock, runs the checks again, saves every image to
 `/var/lib/boxmunge-userns/images/`, backs up every project (`premigrate`, the last two kept), syncs
-the backups off-site when configured and checks the free space again. Downtime starts there: it disables the
+the backups off-site when a remote is configured and checks the free space again. Downtime starts there: it disables the
 boxmunge timers (a reboot does not start them) and stops every container, switches the daemon (the
 stopped daemon's bridge interfaces are deleted, as a reboot would; Docker makes them again), loads
 the images, moves each volume into the remapped root, shifts the owners of volume and bind data by
@@ -3377,6 +3438,11 @@ on its untouched old root, timers included; fix the cause (an edit to `daemon.js
 as it names no `userns-remap`) and run it again; the next attempt makes the pre-migration backups
 afresh.
 
+After the preflight passes, project build workers and their caches are removed. Each project's
+next build creates a new worker and may pull the BuildKit image again (about 250 MB). A migration
+from Docker's containerd image store uses `overlay2` for the remapped daemon; the original store
+is retained until commit for rollback.
+
 From the moment the downtime starts until the box runs again, `/opt/boxmunge/userns-migrating`
 exists, and every command that could change a project (deploy, stage, unstage, promote, rollback,
 restore, pause and resume, recover, security resume and scan, backups, container-update,
@@ -3385,7 +3451,8 @@ timers' commands after a reboot. Every step is journalled in the root-only
 `/opt/boxmunge/upgrade-root/userns-migration.json`. After any failure, kill or power cut, run the
 same command again to resume, or `userns-rollback` to put the box back. `docker-userns` reports a
 running migration as a warning and one stopped part-way as an error naming the command that finishes
-it; no platform upgrade runs until it is finished. The rollback works from what the remapped daemon
+it; a deliberate upgrade to 0.13.0 or later can resume a forward migration before swapping
+the release. Other platform upgrades wait until it is finished. The rollback works from what the remapped daemon
 holds now, so projects, volumes and images created during the soak go back too; it refuses while
 `daemon.json` differs from the one the migration wrote (put your change into the original as well,
 or put the migration's file back), and gives the original back with its mode.
@@ -4028,6 +4095,17 @@ self-test
 ```
 
 ## Upgrading the Platform
+
+An upgrade from the 0.12.8 bridge to 0.13.0 or later first migrates Docker to user-namespace
+remapping, unless the box is already remapped. `upgrade-howto --version X.Y.Z` and
+`upgrade-check --version X.Y.Z` show the required preparation, space need and backup state.
+Run `upgrade --target X.Y.Z` with a terminal for the no-off-site-backup acknowledgement,
+or have the supervisor use `--accept-no-offsite-backup` as described under
+[User-namespace remapping](#user-namespace-remapping). A migration refusal stops before
+the stash and release swap, removes the standby slot and sends an alert; it does not mark
+the release as failed. If new health errors appear after migration, fix them and retry,
+or use `userns-rollback`. A later release rollback keeps the box remapped because the
+upgrade stash was taken after migration.
 
 An upgrade to 0.12 or later starts from 0.11.12 or later: a release refuses to be installed
 over anything older, the upgrade stops at its pre-flight with the box unchanged, and it names

@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from boxmunge.commands.argv import parse_args, usage_error
+from boxmunge.config import ConfigError
 from boxmunge.docker_run import DockerError
 from boxmunge.fileutil import LockError
 from boxmunge.fs_nofollow import open_regular_nofollow
@@ -31,12 +32,18 @@ from boxmunge.userns.preflight import PreflightRefused, Report, preflight
 from boxmunge.userns.shift import ShiftRefused
 from boxmunge.userns.switch import MigrationError, host_ids, switch_interrupted
 from boxmunge.userns.volumes import VolumeError
+from boxmunge.userns.ui_state import ui_state
+from boxmunge.userns.offsite_ack import record_ack, requires_ack
 
-_SUBCOMMANDS = ("check", "migrate", "rollback", "commit")
+_SUBCOMMANDS = ("check", "migrate", "rollback", "commit", "offsite-needed", "offsite-ack")
 _SHIM = "sudo /opt/boxmunge/bin/boxmunge-upgrade"
 # scripts/boxmunge-upgrade.d/state.sh, acquire_lock: the descriptor the shim
 # holds the root-only lock on.
 SHIM_LOCK_FD = 9
+# `userns offsite-needed`: 0 means an acknowledgement is needed. "Not needed"
+# has its own code, which no refusal, error or crash exits with, so nothing
+# but this answer lets the shim skip the prompt (usernsbridge.sh).
+OFFSITE_NOT_NEEDED = 3
 
 
 def _held_on(fd: int, path: Path) -> bool:
@@ -70,6 +77,11 @@ def run_check(paths: BoxPaths) -> int:
     A migration stopped before its switch resumes through phase 0's checks
     (engine._phase0), so those run here as the resume will run them."""
     try:
+        ui_report = Report()
+        ui_state(paths, ui_report)
+        if not ui_report.ok:
+            print(ui_report.text())
+            return 0
         journal = load_journal(paths)
         at, hint = state(journal), finish_hint(journal, _SHIM + " ")
         if at is State.MIGRATING and not journal.reached("switched"):
@@ -88,7 +100,9 @@ def run_check(paths: BoxPaths) -> int:
         else:
             print(f"VERDICT: {hint}")
             return 0
-        report = preflight(paths, inv, direction=FORWARD, offset=s, images_dir=IMAGES_DIR)
+        from boxmunge.userns.steps import done_so_far
+        report = preflight(paths, inv, direction=FORWARD, offset=s, images_dir=IMAGES_DIR,
+                           done=done_so_far(paths, journal if at is State.MIGRATING else None))
         print(f"remap offset: {s}")
     except (JournalError, uo.RemapError, DockerError, DaemonConfigError, OSError,
             ValueError) as e:
@@ -97,14 +111,15 @@ def run_check(paths: BoxPaths) -> int:
     return 0  # a report, never a failed upgrade
 
 
-def _run(paths: BoxPaths, sub: str) -> None:
+def _run(paths: BoxPaths, sub: str, *, upgrade_target: str | None = None) -> None:
     from boxmunge.userns.commit import commit
     from boxmunge.userns.daemon_ctl import SystemdDaemon, SystemdTimers
     from boxmunge.userns.engine import migrate
     from boxmunge.userns.rollback import rollback
     from boxmunge.userns.steps import left_alone
     if sub == "migrate":
-        j = migrate(paths, daemon=SystemdDaemon(), timers=SystemdTimers())
+        j = migrate(paths, daemon=SystemdDaemon(), timers=SystemdTimers(),
+                    upgrade_target=upgrade_target)
         failed = sorted(k for k, v in j.items.items()
                         if k.startswith("project:") and v.startswith("failed"))
         print("Migration applied." + (f" Not healthy, on the maintenance page: {failed}"
@@ -123,11 +138,18 @@ def _run(paths: BoxPaths, sub: str) -> None:
 
 
 def cmd_userns(args: list[str]) -> None:
-    parsed = parse_args("userns", args, flags={"--auto"}, min_positional=1, max_positional=1)
-    sub = parsed.positional[0]
+    if not args:
+        usage_error("userns", "missing required argument")
+    sub = args[0]
+    allowed = ({"--how", "--target"} if sub == "offsite-ack" else
+               {"--upgrade-target"} if sub == "migrate" else set())
+    parsed = parse_args("userns", args[1:], flags={"--auto"}, options=allowed)
     automatic = parsed.has("--auto")
     if automatic and sub != "commit":
         usage_error("userns", "--auto is only valid with commit")
+    if sub == "offsite-ack" and (parsed.get("--how") not in ("typed", "flag")
+                                  or not parsed.get("--target")):
+        usage_error("userns", "offsite-ack needs --how typed|flag and --target VERSION")
     if sub not in _SUBCOMMANDS:
         usage_error("userns", f"unknown subcommand {sub!r}")
     if os.geteuid() != 0:
@@ -135,6 +157,12 @@ def cmd_userns(args: list[str]) -> None:
         sys.exit(1)
     paths = BoxPaths()
     try:
+        if sub == "offsite-needed":
+            sys.exit(0 if requires_ack(paths) else OFFSITE_NOT_NEEDED)
+        if sub == "offsite-ack":
+            record_ack(paths, how=parsed.get("--how"), by=os.environ.get("SUDO_USER") or "root",
+                       target=parsed.get("--target"))
+            return
         if sub == "check":
             sys.exit(run_check(paths))
         require_upgrade_lock_held(paths)
@@ -143,13 +171,13 @@ def cmd_userns(args: list[str]) -> None:
             sys.exit(run_auto(paths))
         from boxmunge.userns.daemon_ctl import ControlError
         try:
-            _run(paths, sub)
+            _run(paths, sub, upgrade_target=parsed.get("--upgrade-target"))
         except ControlError as e:
             raise MigrationError(str(e)) from e
     except PreflightRefused as e:
         print(e.report.text(), file=sys.stderr)
         sys.exit(1)
     except (MigrationError, JournalError, LockError, DockerError, ShiftRefused, VolumeError,
-            ImageError, DaemonConfigError, uo.RemapError, OSError) as e:
+            ImageError, DaemonConfigError, uo.RemapError, ConfigError, OSError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(2 if sub == "offsite-needed" else 1)

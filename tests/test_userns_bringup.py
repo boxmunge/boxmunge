@@ -328,8 +328,12 @@ def test_once_caddy_runs_a_reserved_host_site_file_is_set_aside_before_the_first
         return [("zz.conf", "/etc/caddy/sites/zz.conf serves auth.example.com")] \
             if (p.caddy_sites / "zz.conf").exists() else []
     monkeypatch.setattr(caddy_site_guard, "problems", found)
+    reports = []
+    monkeypatch.setattr(caddy_site_guard, "report", lambda p, level, text: reports.append((level, text)))
     bu.bring_up(paths, _inv(), Journal(FORWARD, "rebuilt", 1048576), lambda: None,
                 component="userns-migrate")
+    assert reports == [("error", reports[0][1])]          # one report through settle, alerted
+    assert reports[0][1].startswith("After the migration started Caddy") and "zz.conf serves" in reports[0][1]
     started, checked = box.index(("platform", "caddy", False)), box.index(("checked",))
     assert started < checked < box.index(("reload",), checked)
     assert list(paths.caddy_sites.glob("zz.conf.refused-*")) and not (paths.caddy_sites / "zz.conf").exists()
@@ -347,6 +351,6 @@ def test_what_cannot_be_set_aside_is_reported_and_the_migration_goes_on(paths, b
     bu.bring_up(paths, _inv(), Journal(FORWARD, "rebuilt", 1048576), lambda: None,
                 component="userns-migrate")
     assert ("platform", "caddy", False) in box
-    assert reports[0][0] == "error" and reports[0][1].startswith(
-        "Caddy started after the migration, but its site files were not all set aside")
+    assert reports[0] == ("warning", reports[0][1])          # the check could not run: a warning
+    assert reports[0][1].startswith("After the migration started Caddy, the site files could not be checked")
     assert "its reload was refused" in reports[1][1]

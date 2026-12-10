@@ -301,6 +301,7 @@ API_FRONTENDS = frozenset({
     "commands/tls_log_cmd.py",  # tls-log: project.tls_log via action_call
     "commands/supply_chain_decide.py",  # supply-chain pin/unpin/approve/...: decisions for the CLI and MCP
     "shell.py",  # refuses `job run` of a supervisor_only action (registry lookup only)
+    "userns/offsite_ack.py",  # migrating without an off-site backup: recorded in the audit log
 })
 
 

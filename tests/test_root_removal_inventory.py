@@ -175,7 +175,15 @@ ANCHORS_ALLOWED: dict[str, tuple[int, str]] = {
     "userns/walk.py:open_parent_nofollow": (1, "/ itself, then every component O_NOFOLLOW"),
 }
 
-COMMANDS_ALLOWED: dict[str, tuple[int, str]] = {}
+COMMANDS_ALLOWED: dict[str, tuple[int, str]] = {
+    "userns/orphans.py:_archive": (1, "GNU tar reads a canonical plain-local orphan's data "
+        "below protected ancestors and writes a new 0600 partial in a checked root-only "
+        "0700 archive directory, under upgrade.lock"),
+    "userns/orphans.py:_checked_archive": (1, "GNU tar only lists an archive in the checked "
+        "root-only 0700 archive directory; opened no-follow and checked root-owned "
+        "regular 0600 before verification"),
+    "userns/orphans.py:gnu_tar_problem": (1, "tar --version only: no path is read or written"),
+}
 
 ARCHIVES_ALLOWED: dict[str, tuple[int, str]] = {
     "commands/bundle_cmd.py:run_bundle": (2, "`boxmunge bundle` writing the caller's own "

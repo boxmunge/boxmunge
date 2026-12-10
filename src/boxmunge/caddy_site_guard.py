@@ -50,6 +50,7 @@ UI_FILE = "boxmunge-ui.conf"   # ui_sites.NAME (ui_sites imports docker, which i
 ROOT_UID = 0
 ADAPT_TIMEOUT = 30
 COMPONENT = "caddy-sites"
+SPANNING = "the site files together serve a reserved host"
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
 _MOUNTS = (("caddy_sites", SITES_MOUNT), ("caddy_ui_sites", "/etc/caddy/ui-sites"))
 
@@ -200,7 +201,7 @@ def problems(paths: BoxPaths) -> list[tuple[str | None, str]]:
             except Unchecked:
                 continue                      # it needs the others (a snippet): not named alone
             found += [(name, f"{SITES_MOUNT}/{name} serves {claim}") for claim in claims]
-        return found or [(None, "the site files together serve a reserved host, which no one of "
+        return found or [(None, SPANNING + ", which no one of "
                                 "them does alone (a snippet or import spans them)")]
     except Unchecked as e:
         return [(None, str(e))]
@@ -222,39 +223,71 @@ def refusal(paths: BoxPaths, found: list[tuple[str | None, str]] | None = None, 
 
 def before_start(paths: BoxPaths, outcome: str) -> None:
     """Before something starts or recreates Caddy outside caddy_reload_locked:
-    set aside each file named as serving a reserved host. Raises Unchecked
-    (with refusal()'s message, starting with `outcome`) when the files could
-    not be checked, or a named file could not be set aside."""
-    found = problems(paths)
-    named = [item for item in found if item[0]]
-    moved = set_aside(paths, named)
-    left = [item for item in found if not item[0] or item[0] not in moved]
+    set aside each file named as serving a reserved host (settle). Raises
+    Unchecked (refusal()'s message, starting with `outcome`, and naming
+    what was already set aside) when anything is left."""
+    moved, left = settle(paths, problems(paths), "Before Caddy was started or recreated")
     if left:
-        raise Unchecked(refusal(paths, left, outcome=outcome))
+        raise Unchecked(refusal(paths, left, outcome=outcome)
+                        + (f". Already set aside: {', '.join(moved)}" if moved else ""))
 
 
-def set_aside(paths: BoxPaths, found: list[tuple[str | None, str]]) -> list[str]:
+def set_aside(paths: BoxPaths, found: list[tuple[str | None, str]]) -> tuple[list[str], dict[str, str]]:
     """Rename each named file out of Caddy's import (`<name>.refused-<id>`,
-    kept for inspection, never replacing anything); the names set aside."""
-    moved = []
+    kept for inspection, never replacing anything). Never raises: (the
+    names set aside, {name: why} for each that was not)."""
     names = sorted({name for name, _ in found if name})
+    moved: list[str] = []
+    failed: dict[str, str] = {}
     if not names:
-        return moved
-    sites = open_dir_path(paths.caddy_sites)
+        return moved, failed
+    try:
+        sites = open_dir_path(paths.caddy_sites)
+    except OSError as e:
+        return moved, {name: f"{paths.caddy_sites} cannot be opened: {e}" for name in names}
     try:
         for name in names:
-            target = f"{name}.refused-{uuid.uuid4().hex[:8]}"
             try:
-                rename_noreplace(sites, name, target)
+                rename_noreplace(sites, name, f"{name}.refused-{uuid.uuid4().hex[:8]}")
             except OSError as e:
-                print(f"WARNING: {paths.caddy_sites / name} could not be set aside ({e}).", file=sys.stderr)
+                failed[name] = str(e)
                 continue
-            print(f"WARNING: set {paths.caddy_sites / name} aside as {target}: it serves a host the "
-                  "platform reserves.", file=sys.stderr)
             moved.append(name)
     finally:
         os.close(sites)
-    return moved
+    return moved, failed
+
+
+def settle(paths: BoxPaths, found: list[tuple[str | None, str]],
+           when: str) -> tuple[list[str], list[tuple[str | None, str]]]:
+    """Set aside each named file in `found` and report it, in one report
+    (printed, logged as an error and alerted) naming what was set aside and
+    what could not be. What no single file is named for is reported too: an
+    error and alert when the files together serve a reserved host, a warning
+    when the check could not run. (the names set aside, what is left)."""
+    named = [item for item in found if item[0]]
+    moved, failed = set_aside(paths, named)
+    why = {name: reason for name, reason in named}
+    parts = []
+    if moved:
+        parts.append("Set aside, so Caddy no longer loads them (each kept as <name>.refused-<id> in "
+                     f"{paths.caddy_sites}): " + "; ".join(why[name] for name in moved))
+    if failed:
+        parts.append("NOT set aside, so Caddy may still load them; remove them as supervisor: "
+                     + "; ".join(f"{why[name]} ({error})" for name, error in sorted(failed.items())))
+    if parts:
+        report(paths, "error", f"{when}, site files in caddy/sites served a host the platform "
+               "reserves. " + ". ".join(parts) + ".")
+    unnamed = [reason for name, reason in found if not name]
+    serving = [reason for reason in unnamed if reason.startswith(SPANNING)]
+    if serving:
+        report(paths, "error", f"{when}: " + "; ".join(serving) + f". Nothing was set aside for this; "
+               f"find the files in {paths.caddy_sites} that import each other and remove them as supervisor.")
+    if len(serving) < len(unnamed):
+        report(paths, "warning", f"{when}, the site files could not be checked: "
+               + "; ".join(reason for reason in unnamed if not reason.startswith(SPANNING))
+               + ". health's reserved-hosts row shows the state.")
+    return moved, [item for item in found if not item[0] or item[0] not in moved]
 
 
 def drop_planted_ui_copy(paths: BoxPaths) -> None:
@@ -278,37 +311,23 @@ def drop_planted_ui_copy(paths: BoxPaths) -> None:
 def after_reload(paths: BoxPaths, reload: Callable[[], None]) -> None:
     """Check again once Caddy has loaded the config: a site file written
     between the check and the load. Caddy is already serving the caller's
-    files, so nothing here fails the caller's operation. Each file named as
-    serving a reserved host is set aside and Caddy reloads without it; what
-    no single file is named for is reported, as is a check that cannot run
-    (a warning) and a reload that fails. Reported in the error log and as
-    an alert."""
+    files, so nothing here fails the caller's operation. Named files are set
+    aside and reported (settle), and Caddy reloads without them; a failure of
+    that reload is reported too."""
     try:
         found = problems(paths)
     except Exception as e:  # never fail a load that already happened
         found = [(None, f"the check could not run ({type(e).__name__}: {e})")]
-    named = [item for item in found if item[0]]
     if not found:
         return
-    if not named:
-        report(paths, "warning", "After Caddy reloaded, the site files could not be checked again "
-                "or no single file serves a reserved host: " + "; ".join(why for _, why in found)
-                + ". Caddy keeps the config it loaded; health's reserved-hosts row shows the state.")
-        return
-    moved = set_aside(paths, named)
-    text = ("A site file in caddy/sites changed while Caddy reloaded and serves a host the platform "
-            "reserves: " + "; ".join(why for _, why in named) + ". ")
+    moved, _ = settle(paths, found, "After Caddy reloaded")
     if not moved:
-        report(paths, "error", text + "It could not be set aside (see above); remove it as supervisor "
-                f"from {paths.caddy_sites} and reload Caddy.")
         return
     try:
         reload()
     except Exception as e:
-        report(paths, "error", text + f"It was set aside ({', '.join(moved)}), but reloading Caddy "
-                f"without it failed ({e}), so Caddy may still serve it: reload Caddy as supervisor.")
-        return
-    report(paths, "error", text + f"It was set aside ({', '.join(moved)}) and Caddy reloaded without it.")
+        report(paths, "error", f"After Caddy reloaded, {', '.join(moved)} were set aside, but reloading "
+               f"Caddy without them failed ({e}), so Caddy may still serve them: reload Caddy as supervisor.")
 
 
 def report(paths: BoxPaths, level: str, text: str) -> None:

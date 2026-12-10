@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Preparation text the bridge adds to a remap-requiring upgrade's guide.
+
+This reads deploy-readable host config only. The root migration preflight
+calculates the actual byte requirement and checks the daemon under its lock.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from boxmunge.config import ConfigError, load_config
+from boxmunge.paths import BoxPaths
+from boxmunge.release_version import semver_precedence
+from boxmunge.userns.marker import SHIM, migration_in_progress
+from boxmunge.userns.offset import RemapError, recorded_offset
+
+FIRST_REMAP_REQUIRED = "0.13.0"
+
+
+@dataclass(frozen=True)
+class Notice:
+    kind: str  # an upgrade-notes kind: "required" (to act on) or "fact"
+    message: str
+
+
+def bridge_notice(paths: BoxPaths, target: str) -> Notice | None:
+    if semver_precedence(target) < semver_precedence(FIRST_REMAP_REQUIRED):
+        return None
+    try:
+        # Before the offset: a migration records it at its switch, long
+        # before the box runs remapped again (marker.py).
+        finish = migration_in_progress(paths)
+        if finish is not None and finish.startswith("userns-migrate"):
+            return Notice("required", (
+                "A Docker user-namespace migration is running or stopped part-way. This "
+                "upgrade resumes a stopped one before the release swap; or finish it first: "
+                f"{SHIM} userns-migrate (to resume), or undo it: {SHIM} userns-rollback."))
+        if finish is not None:
+            return Notice("required", (
+                "A Docker user-namespace rollback is running or stopped part-way, and the "
+                f"upgrade refuses until it is finished: {SHIM} {finish}."))
+        if recorded_offset(paths) is not None:
+            return Notice("fact", "already remapped; nothing to migrate (the usual upgrade "
+                                  "restart only).")
+        remote = load_config(paths).get("backup_remote")
+    except (ConfigError, RemapError, OSError) as e:
+        return Notice("required", (
+            f"The migration preparation state cannot be read: {e}. Fix the host config, "
+            "then run upgrade-check again."))
+    backup = ("An off-site backup remote is configured; fresh pre-migration backups are "
+              "synced there before downtime." if remote else
+              "No off-site backup remote is configured: type exactly YES at the upgrade's "
+              "terminal prompt, or ask the supervisor to run sudo "
+              "/opt/boxmunge/bin/boxmunge-upgrade target " + target +
+              " --accept-no-offsite-backup (headless acknowledgement).")
+    return Notice("required", (
+        "Docker user-namespace migration runs during this upgrade, before the release "
+        "swap. The migration's check prints this box's estimated downtime as a range, "
+        "on top of the usual restart (measured on a small test box: about 95-180 s). "
+        "Free space "
+        "must cover image tarballs, their import and a rollback's tarballs (three times "
+        "the carried image size), plus orphan volume archives, with 10% headroom; the "
+        "migration preflight calculates and checks the byte requirement. " + backup))
