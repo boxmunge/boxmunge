@@ -58,6 +58,7 @@ ELSEWHERE: dict[Site, str] = {
     ("health_checks/upgrade_slot.py", "check_upgrade_slot"): "test_health_checks/test_upgrade_slot.py",
     ("health_checks/platform_files.py", "_sudoers"): "test_health_checks/test_platform_files.py",
     ("crowdsec_online_run.py", "capi_deferred"): "test_crowdsec_online.py",
+    ("caddy_site_guard.py", "_read"): "test_caddy_site_guard.py (a link refused; every site file and import)",
     ("ui_sites.py", "_read"): "test_ui_sites.py (root's caddy/ui-sites; a link in deploy's caddy/sites refused)",
     ("ui_sites.py", "_ensure_import"): "test_ui_sites.py (the Caddyfile, root's)",
     ("health_checks/backup_signing.py", "_sudo_entry"): "test_health_checks/test_backup_signing.py",

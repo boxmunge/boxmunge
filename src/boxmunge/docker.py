@@ -335,21 +335,33 @@ def caddy_reload(caddy_compose_dir: Path, lock_dir: Path, *, force: bool = False
         caddy_reload_locked(caddy_compose_dir, force=force)
 
 
+class ReservedHostSites(CaddyConfigRejected):
+    """A file in caddy/sites names a host the platform reserves
+    (caddy_site_guard): refused before Caddy validates anything; the
+    journaled site files were put back."""
+
+
 def caddy_reload_locked(caddy_compose_dir: Path, *, force: bool = False) -> None:
     """caddy_reload for a caller that already holds caddy_config_lock, which
     must also cover whatever the caller wrote that this reload loads. Never
-    nest: the lock is not re-entrant, so caddy_reload from inside it hangs."""
+    nest: the lock is not re-entrant, so caddy_reload from inside it hangs.
+
+    Refused first (ReservedHostSites) while a file in caddy/sites names a
+    host the platform reserves (caddy_site_guard)."""
+    why = _reserved_host_refusal(caddy_compose_dir)
+    if why:
+        restored, refused = _restore_journal(caddy_compose_dir)
+        raise ReservedHostSites(why + (f" Restored the last accepted site config for: "
+                                       f"{', '.join(restored)}." if restored else "")
+                                + (f" Refused to restore from:\n{refused}" if refused else ""),
+                                restored, refused)
     if not caddy_validate(caddy_compose_dir):
         if not container_running(_CADDY_CONTAINER):
             raise DockerError(
                 "Caddy is not running, so the new site config could not "
                 "be validated or loaded. Start Caddy and run `doctor`."
             )
-        refused = ""
-        try:
-            restored = restore_sites(caddy_compose_dir)
-        except JournalError as e:
-            restored, refused = e.restored, str(e)
+        restored, refused = _restore_journal(caddy_compose_dir)
         raise CaddyConfigRejected(
             "Caddy config validation failed — reload aborted to prevent "
             "downtime. Restored the last accepted site config for: "
@@ -367,6 +379,23 @@ def caddy_reload_locked(caddy_compose_dir: Path, *, force: bool = False) -> None
         _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
               "--config", "/etc/caddy/Caddyfile"],
              cwd=caddy_compose_dir, timeout=_CADDY_RELOAD_TIMEOUT)
+
+
+def _restore_journal(caddy_compose_dir: Path) -> tuple[list[str], str]:
+    try:
+        return restore_sites(caddy_compose_dir), ""
+    except JournalError as e:
+        return e.restored, str(e)
+
+
+def _reserved_host_refusal(caddy_compose_dir: Path) -> str | None:
+    from boxmunge.caddy_site_guard import drop_planted_ui_copy, refusal
+    from boxmunge.paths import BoxPaths
+    paths = BoxPaths(root=caddy_compose_dir.parent)
+    if paths.caddy != caddy_compose_dir:
+        raise ValueError(f"{caddy_compose_dir} is not a box's caddy directory")
+    drop_planted_ui_copy(paths)
+    return refusal(paths)
 
 
 def caddy_validate(caddy_compose_dir: Path) -> bool:
