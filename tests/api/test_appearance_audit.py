@@ -18,4 +18,3 @@ def test_inline_appearance_audit_identifies_the_ui_session(system, paths):
     expected = {**params, '_ui_session': hashlib.sha256(session.encode()).hexdigest()}
     assert [record['params'] for record in records] == [expected, expected]
     assert session not in paths.audit_log.read_text()
-

@@ -167,8 +167,13 @@ def test_starter_browser_contracts(script):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_sse_adapter_delivers_original_named_and_fixed_browser_frames(monkeypatch):
-    raw = b'id: cursor\nevent: app.shop.changed\ndata: {"ok":true,"data":{"count":4}}\n\n'
+@pytest.mark.parametrize('raw', [
+    b'id: cursor\nevent: app.shop.changed\ndata: {"ok":true,"data":{"count":4}}\n\n',
+    b'event: app.shop.changed\ndata: not JSON\n\n',
+    b'event: app.shop.changed\ndata: {"ok":true,"data":"\xff"}\n\n',
+    b'event: app.\xff.changed\ndata: {}\n\n',
+], ids=['valid', 'invalid_json', 'invalid_payload_utf8', 'invalid_event_name'])
+def test_sse_adapter_delivers_frames_or_a_clean_upstream_error(monkeypatch, raw):
     class Response(io.BytesIO):
         status = 200
         def getheader(self, name):
@@ -193,11 +198,17 @@ def test_sse_adapter_delivers_original_named_and_fixed_browser_frames(monkeypatc
     handler.end_headers = lambda: None
     handler._stream(urlsplit('/api/live'))
     result = handler.wfile.getvalue()
-    assert result.startswith(raw)
-    assert result.count(b'event: app.shop.changed\n') == 1
-    assert result.count(b'event: app\n') == 1
-    assert b'"stream_event": "app.shop.changed"' in result
-    assert b'outside' not in result
+    if b'"count":4' in raw:
+        assert result.startswith(raw)
+        assert result.count(b'event: app.shop.changed\n') == 1
+        assert result.count(b'event: app\n') == 1
+        assert b'"stream_event": "app.shop.changed"' in result
+        assert b'outside' not in result
+    else:
+        assert result.count(b'event: api_error\n') == 1
+        assert b'"ok": false' in result and b'disconnected' in result
+        assert b'event: app\n' not in result
+    assert handler.server.streams == set() and handler.close_connection
 
 
 def test_layout_and_static_routes_use_real_preview_and_local_font_csp(tmp_path):
