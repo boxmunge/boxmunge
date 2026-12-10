@@ -324,6 +324,18 @@ def test_plugins_ui_and_keys_each_refuse_forward_and_rollback(paths, quiet, dire
                for r in report.refusals)
 
 
+@pytest.mark.parametrize("leftover", [
+    "config/ui-admission.key", "config/ui-admission.pub", "config/ui-proof.key",
+    "config/ui-proxy.key", "config/ui-state/", "caddy/sites/boxmunge-ui.conf",
+    "gate/runtime/", "projects/.boxmunge-plugin-provision/"])
+def test_a_partial_ui_setup_without_ui_json_refuses(paths, quiet, leftover):
+    target = paths.root / leftover.rstrip("/")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.mkdir() if leftover.endswith("/") else target.write_text("x")
+    report = _run(paths, _inv(quiet), ROLLBACK)
+    assert any(str(target) in r and "ui teardown" in r for r in report.refusals)
+
+
 def test_empty_ui_registries_and_key_directory_do_not_refuse(paths, quiet):
     (paths.config / "plugins.yml").write_text("version: 1\nplugins: {}\n")
     (paths.config / "app-keys").mkdir()

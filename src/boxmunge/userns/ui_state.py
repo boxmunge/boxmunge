@@ -14,6 +14,8 @@ from boxmunge.userns.preflight_checks import Report
 
 
 _PLUGIN_BYTES = 1024 * 1024
+# 0.13's paths.PLUGIN_PROJECT_STAGE, where plugin installs stage a project.
+_PLUGIN_PROJECT_STAGE = ".boxmunge-plugin-provision"
 
 
 def _plugin_registrations(path: Path):
@@ -50,9 +52,15 @@ def ui_state(paths: BoxPaths, report: Report) -> None:
                 _refuse(report, str(plugins))
         except (OSError, ValueError, TypeError, yaml.YAMLError) as e:
             _refuse(report, f"{plugins} (cannot inspect: {e})")
-    ui = paths.config / "ui.json"
-    if os.path.lexists(ui):
-        _refuse(report, str(ui))
+    # Everything 0.13's ui teardown removes (boxmunge.ui_state there): a
+    # partial setup leaves keys or runtime state without ui.json.
+    for leftover in (*(paths.config / name for name in (
+            "ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key",
+            "ui-state")),
+            paths.caddy_sites / "boxmunge-ui.conf", paths.root / "gate" / "runtime",
+            paths.projects / _PLUGIN_PROJECT_STAGE):
+        if os.path.lexists(leftover):
+            _refuse(report, str(leftover))
     keys = paths.config / "app-keys"
     if os.path.lexists(keys):
         try:
