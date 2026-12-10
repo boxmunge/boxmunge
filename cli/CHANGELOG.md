@@ -10,9 +10,9 @@ anything is sent.
 
 - `server-setup` no longer needs an email address. boxmunge-server 0.12.7
   and newer run without one: Caddy registers its certificate account with no
-  contact address. `--email` still works, with a warning, and is passed on
-  only when you install a release older than 0.12.7, whose installer
-  requires it.
+  contact address. `--email` is still accepted, with a warning. It is passed
+  to the installer, which uses it only for releases older than 0.12.7 and
+  ignores it otherwise.
 
 ## 0.5.0
 
