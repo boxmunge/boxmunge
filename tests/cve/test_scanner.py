@@ -912,3 +912,21 @@ def test_one_severity_order_ranks_unknown_lowest_on_trivys_vendor_scale() -> Non
     assert Severity.UNKNOWN.rank < Severity.LOW.rank < Severity.CRITICAL.rank
     parsed = _parse_vendor_severities({"a": 0, "b": 4, "c": 5, "d": "3", "e": None})
     assert parsed == {"a": Severity.UNKNOWN, "b": Severity.CRITICAL}
+
+
+
+def test_every_trivy_run_starts_in_a_fixed_readable_directory(monkeypatch):
+    """trivy reads ./trivy.yaml; an unreadable caller cwd must not fail it."""
+    from boxmunge.cve import scanner
+    seen = []
+
+    def run(cmd, **kwargs):
+        seen.append(kwargs.get("cwd"))
+        raise FileNotFoundError("trivy")
+
+    monkeypatch.setattr(scanner.subprocess, "run", run)
+    scanner.refresh_db()
+    for call in (scanner.trivy_version_key, lambda: scanner.scan_image("img@sha256:" + "a" * 64)):
+        with pytest.raises(scanner.TrivyNotInstalledError):
+            call()
+    assert seen == ["/", "/", "/"]
