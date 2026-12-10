@@ -95,8 +95,11 @@ def _stash_set(paths: BoxPaths) -> list[tuple[Path, str]]:
     if paths.deploy_state.exists():
         for state_file in sorted(paths.deploy_state.iterdir()):
             take(state_file, f"state/deploy/{state_file.name}")
-    # Safety sweep: include every entry, even dangling directory links that
-    # project_dirs() omits, so rollback cannot silently lose an unrestorable link.
+    # Safety sweep over project_entries(): every project entry, dangling
+    # directory links included (project_dirs() omits those), so rollback
+    # cannot silently lose an unrestorable link. The self-test's directory and
+    # the plugin stage are left out: neither is a project, and a plugin
+    # install's stage is transient.
     if paths.projects.exists():
         for project_dir in sorted(paths.project_entries()):
             if project_dir.is_symlink():
