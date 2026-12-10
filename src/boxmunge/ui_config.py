@@ -36,7 +36,7 @@ def read(paths, *, owner=0):
         validate_host(doc["auth_host"])
         return doc
     except (OSError, ValueError, TypeError) as exc:
-        raise StateError(f"Cannot read UI configuration: {exc}. Run sudo boxmunge-server ui setup --auth-host auth.example.com.") from exc
+        raise StateError(f"Cannot read UI configuration: {str(exc).rstrip('.')}. Run sudo boxmunge-server ui setup --auth-host auth.example.com.") from exc
 
 
 def check_setup_caller(paths, host):
@@ -48,11 +48,30 @@ def check_setup_caller(paths, host):
     require_stable_platform(paths)
 
 
+def require_unserved(paths, host):
+    """Refuse an auth host a project serves (exactly or by a wildcard) or a
+    plugin's UI host holds, or when project domains cannot all be read."""
+    from boxmunge.domain_index import collect, lookup, normalise, unreadable_projects
+    from boxmunge.plugin_store import installed
+    index = collect(paths)
+    if unreadable_projects(index):
+        raise StateError("A project domain list cannot be read, so the auth host cannot be checked "
+                         "against project hosts. Run domains over SSH and fix it, then retry.")
+    served = lookup(index, host)
+    if served:
+        raise StateError(f"{host} is served by project {served[0].domain.project} ({served[0].domain.name}). "
+                         f"Choose an auth host no project serves. No change was made.")
+    for name, grant in installed(paths).items():
+        if normalise(grant.host) == normalise(host):
+            raise StateError(f"{host} is plugin {name}'s UI host. Choose a separate auth host. No change was made.")
+
+
 def setup(paths, host):
     check_setup_caller(paths, host)
     with exclusive_lock(paths.config / "ui-setup.lock"):
         if os.path.lexists(paths.config / "ui.json"):
             raise StateError("UI is already configured. Use ui auth-host set to change its passkey host.")
+        require_unserved(paths, host)
         private = Ed25519PrivateKey.generate()
         material = {"ui-admission.key": private.private_bytes(serialization.Encoding.Raw,
             serialization.PrivateFormat.Raw, serialization.NoEncryption()),
@@ -87,6 +106,7 @@ def set_auth_host(paths, host):
         previous = read(paths)
         if previous["auth_host"] == host:
             raise StateError("This auth host is already configured. No change was made.")
+        require_unserved(paths, host)
         if PasskeyStore(paths).listing(Principal.operator("supervisor")):
             raise StateError("Changing the host requires re-enrollment. Remove every key with ui passkeys remove, then retry and run ui enroll.")
         audit = AuditLog(paths.audit_log, create=False)

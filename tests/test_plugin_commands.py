@@ -7,6 +7,7 @@ import pytest
 
 from boxmunge.commands import plugin_cmd
 from tests.test_plugin_lifecycle import install, manager as manager_fixture
+from tests.test_ui_enable import box  # noqa: F401 (pytest fixture, requested by name)
 
 manager = manager_fixture
 
@@ -63,3 +64,37 @@ def test_remove_returns_registered_data_purge_result(manager, has_volume, purge,
     manager.backend.remove = lambda *a, **kw: None
     assert manager.remove("dashboard", purge=purge) is expected
     assert manager.store.entries() == {}
+
+
+@pytest.mark.parametrize("answer", ["no-terminal", "declined", "yes"])
+def test_install_auth_host_is_set_up_only_after_the_grant_is_confirmed(box, monkeypatch, capsys, answer):  # noqa: F811
+    import os
+    import sys
+    from boxmunge.commands import confirm
+    from boxmunge.plugin_lifecycle import GrantNotConfirmed, PluginManager
+    from boxmunge.plugin_store import PluginStore
+    from tests.test_plugin_lifecycle import Backend
+    from tests.test_ui_enable import REAL_CONFIRM
+    monkeypatch.setattr(plugin_cmd, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0}))
+    monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a: nullcontext())
+    seen = {}
+    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda p, **kw: seen.update(kw) or Backend())
+    monkeypatch.setattr(plugin_cmd, "PluginManager", lambda p, b: PluginManager(
+        p, b, store=PluginStore(p, owner=os.getuid())))
+    monkeypatch.setattr("boxmunge.plugin_publisher.for_version", lambda identity, version: identity)
+    monkeypatch.setattr("boxmunge.plugin_lifecycle.for_version", lambda identity, version: identity)
+    monkeypatch.setattr(confirm, "confirm", REAL_CONFIRM)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: answer != "no-terminal"))
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    args = ["install", "registry.example.com/plugins/dashboard", "--version", "1.2.3",
+            "--publisher-issuer", "https://issuer.example.com", "--publisher-subject", "^publisher$",
+            "--auth-host", "auth.example.com"] + (["--yes"] if answer == "yes" else [])
+    if answer == "yes":
+        plugin_cmd.run(args, box)
+        assert (box.config / "ui.json").exists()
+    else:
+        with pytest.raises(GrantNotConfirmed):
+            plugin_cmd.run(args, box)
+        assert not (box.config / "ui.json").exists() and not list(box.config.glob("ui-*.key"))
+        assert PluginStore(box, owner=os.getuid()).entries() == {}
+    assert seen == {"auth_host": "auth.example.com"}

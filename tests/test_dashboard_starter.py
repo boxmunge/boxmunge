@@ -137,7 +137,7 @@ def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path
         ready_dev_box(fixture, monkeypatch)
         app = build_dev_app(fixture.root, "dashboard", controls=True)
         with serving(app, api):
-            assets = Path("plugins/dashboard-starter").resolve()
+            assets = Path(__file__).resolve().parents[1] / "plugins" / "dashboard-starter"
             server = UnixPreview(ui, assets, api)
             server.fixture_controls = True
             thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
@@ -155,7 +155,12 @@ def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path
                 return response.status, result
             try:
                 params = {"project": "shop", "name": "reset", "arguments": '{"amount":1}'}
-                assert call("/api/approval", {"action": "app.action", "params": params}, "https://evil.example")[0] == 403
+                status, refused = call("/api/approval", {"action": "app.action", "params": params}, "https://evil.example")
+                assert status == 403 and "cross-origin actions are refused" in refused["error"]["message"]
+                # A body larger than the socket buffer must still get the refusal, not a reset.
+                status, refused = call("/api/approval", {"action": "app.action", "params": params,
+                                                         "pad": "x" * 60000}, "https://evil.example")
+                assert status == 403 and "cross-origin actions are refused" in refused["error"]["message"]
                 status, response = call("/api/approval", {"action": "app.action", "params": params})
                 assert status == 200, response
                 identifier = response["data"]["approval_id"]
@@ -184,3 +189,70 @@ def test_stream_adapters_allow_at_least_five_minutes_of_idle_body_time():
     from boxmunge.api.local_stream import STREAM_IDLE_TIMEOUT
     assert dev.STREAM_IDLE_TIMEOUT >= 300
     assert STREAM_IDLE_TIMEOUT >= 300
+
+
+@pytest.mark.parametrize("arguments,cursor", [('{"site":"a & b/é"}', "page?2&next"), ('{}', None)])
+def test_data_adapter_forwards_arguments_and_cursor_once(tmp_path, monkeypatch, arguments, cursor):
+    from urllib.parse import parse_qs, urlencode, urlsplit
+    seen = []
+    def request(path, method, target, params=None, **kwargs):
+        seen.append((method, target))
+        return {"ok": True, "data": {"json": "{}"}}
+    with preview(tmp_path) as (path, server):
+        monkeypatch.setattr(dev, "request_api", request)
+        fields = {"project": "shop", "name": "stats", "arguments": arguments}
+        if cursor is not None:
+            fields["cursor"] = cursor
+        status, _, _ = fetch(path, server, "/api/app-data?" + urlencode(fields))
+        assert status == 200
+    assert len(seen) == 1 and seen[0][0] == "GET"
+    target = urlsplit(seen[0][1])
+    assert target.path == "/v1/apps/shop/data/stats"
+    expected = {"arguments": [arguments]}
+    if cursor is not None:
+        expected["cursor"] = [cursor]
+    assert parse_qs(target.query) == expected
+
+
+@pytest.mark.parametrize("production", [False, True])
+@pytest.mark.parametrize("target", ["/api/catalog", "/api/live"])
+def test_unreachable_api_has_mode_specific_recovery(tmp_path, production, target):
+    with preview(tmp_path) as (path, server):
+        server.production = production
+        server.api_socket = path.with_name("absent")
+        status, _, body = fetch(path, server, target)
+        assert status == 502
+        message = json.loads(body)["error"]["message"]
+        if production:
+            assert "plugin list" in message and "plugin heal" in message
+            assert "--dev" not in message and "fixture" not in message
+        else:
+            assert "boxmunge-apid --dev" in message
+
+
+@pytest.mark.parametrize("production", [False, True])
+def test_stream_refusal_keeps_bounded_upstream_reason(tmp_path, production):
+    class RefusingApp:
+        def event_stream(self, target, last_ids):
+            from boxmunge.api.result import ActionError, ErrorCode
+            raise ActionError(ErrorCode.FORBIDDEN, "The plugin has no stream grant. " + "x" * 700)
+    with preview(tmp_path) as (path, server):
+        api = path.with_name("r")
+        server.production, server.api_socket = production, api
+        with serving(RefusingApp(), api):
+            status, _, body = fetch(path, server, "/api/live")
+        assert status == 502
+        message = json.loads(body)["error"]["message"]
+        assert "HTTP 403" in message and "The plugin has no stream grant" in message
+        assert len(message) < 850
+        assert ("plugin heal" in message) == production
+        assert ("--dev" in message) != production
+
+
+@pytest.mark.parametrize("target", ["/api/live", "/api/job-stream?id=" + "01J" + "A" * 23])
+def test_invalid_resume_cursor_names_current_event_stream(tmp_path, target):
+    with preview(tmp_path) as (path, server):
+        status, _, body = fetch(path, server, target, headers={"Last-Event-ID": "wrong"})
+        assert status == 400
+        assert json.loads(body)["error"]["message"] == (
+            "Invalid Last-Event-ID; reopen this event stream without that header.")

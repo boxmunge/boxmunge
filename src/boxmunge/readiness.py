@@ -70,6 +70,8 @@ IMAGE_MISSING = "project.image_missing"
 PLATFORM_ALIAS = "project.platform_alias"
 PLATFORM_NAMESPACE = "project.platform_namespace"
 PLATFORM_COMPOSE = "project.platform_compose"
+RESERVED_HOST = "project.reserved_host"
+RESERVED_HOSTS = "box.reserved_hosts"
 
 # The files a project's rules open by name (Compose reads .env to interpolate).
 _CONTROL_FILES = ("manifest.yml", "compose.yml", "compose.boxmunge.yml", ".env")
@@ -344,6 +346,26 @@ def _settled(paths: BoxPaths, name: str) -> ProjectReadiness | None:
     return None if finding is None else ProjectReadiness(name, (finding,))
 
 
+def _reserved_hosts(paths: BoxPaths, by_name: dict[str, ProjectReadiness]) -> list[Finding]:
+    """A project serving the UI sign-in host or a plugin's UI host: work
+    before its next deploy, which refuses it (reserved_hosts). Records that
+    cannot be read block, as the deploy refuses then too."""
+    from boxmunge.reserved_hosts import existing_claims
+    try:
+        claims = existing_claims(paths)
+    except Exception as e:  # noqa: BLE001 — an unreadable record cannot hide a claim
+        return [_block(RESERVED_HOSTS, _crash("the UI and plugin host records", e),
+                       f"fix what the message names, {_RECHECK}")]
+    for project, host, holder in claims:
+        found = by_name.get(project, ProjectReadiness(project, ()))
+        by_name[project] = ProjectReadiness(project, (*found.findings, _todo(
+            RESERVED_HOST,
+            f"Project {project} serves {host}, {holder.what}; it could take over {holder.serves}",
+            f"remove {host} from its manifest's hosts and proxied_hosts and deploy it, "
+            f"or {holder.remedy}")))
+    return []
+
+
 def _evaluate(paths: BoxPaths) -> Readiness:
     installed = _installed(paths)
     box = (_box_rule(UPGRADE_FLOOR, lambda: _floor(paths, installed))
@@ -387,6 +409,7 @@ def _evaluate(paths: BoxPaths) -> Readiness:
         collision = compose_project_collision(paths, name)
         by_name[name] = ProjectReadiness(name, (*project.findings,
             _block(PLATFORM_COMPOSE, collision.message, collision.remedy)))
+    box += _reserved_hosts(paths, by_name)
     projects = tuple(by_name[name] for name in sorted(by_name))
     return Readiness(release=parse_version_string(get_build_version())[0],
                      installed=installed or FALLBACK_VERSION,

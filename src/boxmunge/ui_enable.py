@@ -6,13 +6,16 @@ import shlex
 
 from boxmunge import ui_config
 from boxmunge.api.result import ActionError
-from boxmunge.dns_preflight import check_hosts, problem_lines
+from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_lines
 from boxmunge.fileutil import exclusive_lock
 from boxmunge.plugin_backend import DockerPluginBackend
-from boxmunge.plugin_lifecycle import PluginManager
+from boxmunge.plugin_lifecycle import GrantNotConfirmed, PluginManager
 from boxmunge.plugin_store import PluginStore, require_stable_platform
+from boxmunge.release_version import ReleaseVersionError
 from boxmunge.state import StateError
+from boxmunge.starter_registry import REACHABLE_HOSTS, RegistryProbeError, probe as probe_starter_registry
 from boxmunge.supply_chain.verify import Identity, VerifyError
+from boxmunge.version import FALLBACK_VERSION, get_release_semver
 
 
 @dataclass(frozen=True)
@@ -30,9 +33,28 @@ class StarterPin:
                         self.image_reference, self.publisher_repository)
 
 
-# Set only when a reviewed, published starter release and its publisher exist.
-# An unset pin never falls back to a local image, guessed name or identity.
-DASHBOARD_STARTER_PIN: StarterPin | None = None
+# Any release tag's release.yml run: the same pin as the upgrade shim's
+# COSIGN_CERT_IDENTITY_REGEXP. It stays the same across releases, so the
+# installed starter's publisher pin survives a platform upgrade; the version
+# (the running release) selects the image, and plugin install verifies it
+# against exactly that release's tag (plugin_publisher.for_version).
+STARTER_SUBJECT_REGEXP = (r"^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml"
+                          r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$")
+
+
+def _starter_pin() -> StarterPin | None:
+    try:
+        version = get_release_semver()
+    except ReleaseVersionError:
+        return None
+    if version == FALLBACK_VERSION:
+        return None
+    return StarterPin("ghcr.io/boxmunge/dashboard-starter", version,
+                      "https://token.actions.githubusercontent.com",
+                      STARTER_SUBJECT_REGEXP, "boxmunge/boxmunge")
+
+
+DASHBOARD_STARTER_PIN = _starter_pin()
 
 
 def _auth_host(paths, host):
@@ -48,6 +70,11 @@ def _auth_host(paths, host):
 
 
 def _dns(paths, host):
+    if box_uses_local_certs(paths):
+        # As for deploys: Caddy's local CA needs no public DNS.
+        print("DNS preflight: not run: this box issues every certificate from Caddy's "
+              "local CA (local_certs in the Caddyfile).")
+        return
     report = check_hosts(paths, [host])
     if report.ready and report.box and report.hosts and all(
             not check.skipped and not check.proxied for check in report.hosts):
@@ -58,15 +85,27 @@ def _dns(paths, host):
               if records else "Inspect this box's public addresses and create matching A/AAAA records. ")
     problems = problem_lines(report) + [f"{check.host}: {check.skipped or 'address match was skipped'}"
                                         for check in report.hosts if check.skipped or check.proxied]
-    raise StateError("UI enable stopped at DNS: " + "; ".join(problems or ["DNS could not be checked"]) + ". "
+    raise StateError("UI enable stopped at DNS: " + "; ".join(map(_clause, problems or ["DNS could not be checked"])) + ". "
                      + remedy + f"Then retry `sudo boxmunge-server ui enable {host}`.")
+
+
+def _clause(text):
+    """`text` (often an error message, itself a sentence) to embed before a
+    full stop of ours, without its own trailing full stops."""
+    return str(text).rstrip().rstrip(".")
+
+
+class Stopped(StateError):
+    """UI enable stopped at a named step; the message is complete."""
 
 
 def _step(name, command, call):
     try:
         return call()
+    except Stopped:
+        raise
     except (ValueError, OSError, StateError, ActionError, VerifyError) as exc:
-        raise StateError(f"UI enable stopped at {name}: {exc}. Finish by hand: `{command}`.") from exc
+        raise Stopped(f"UI enable stopped at {name}: {_clause(exc)}. Finish by hand: `{command}`.") from exc
 
 
 def _install_command(pin):
@@ -76,13 +115,38 @@ def _install_command(pin):
                        *(["--publisher-repository", pin.publisher_repository] if pin.publisher_repository else [])])
 
 
+STARTER_HOSTS = ("ghcr.io", *REACHABLE_HOSTS)
+
+
+def _registry(pin):
+    try:
+        probe_starter_registry(pin.version)
+    except RegistryProbeError as exc:
+        # No mirror route: the release signature binds the image to its
+        # ghcr.io repository, and verification checks that repository.
+        remedies = []
+        if exc.unavailable:
+            remedies.append(f"this release's starter image ({pin.image_reference}:{pin.version}) isn't "
+                            "published or public; nothing on this box changes that, so retry later or "
+                            "install a reviewed plugin by hand")
+        if exc.unreachable:
+            remedies.append(f"allow HTTPS from this box to {', '.join(exc.unreachable)}")
+        if not remedies:
+            remedies.append(f"retry later; the hosts it needs are {', '.join(STARTER_HOSTS)}")
+        remedy = "; ".join(remedies)
+        raise StateError(f"UI enable stopped at starter registry: {_clause(exc)}. No change was made. "
+                         + remedy[0].upper() + remedy[1:] + ", then run ui enable again.") from exc
+
+
 def _existing(paths, pin):
     from boxmunge.supply_chain.refs import parse_image_ref
     if not os.path.lexists(paths.config / "plugins.yml"):
         return None
     for name, entry in PluginStore(paths).entries().items():
         release = entry["release"]
-        if (entry["phase"] == "active" and isinstance(release, dict)
+        # A failed or interrupted (installing) entry is the starter too:
+        # retrying it is an update, not a first install.
+        if (entry["phase"] in ("active", "failed", "installing") and isinstance(release, dict)
                 and release.get("publisher") == asdict(pin.identity())
                 and parse_image_ref(release.get("image", "")).repository == pin.image_reference):
             return {"name": name, **entry}
@@ -103,19 +167,24 @@ def enable(paths, host):
                          "Install a reviewed signed plugin by hand: "
                          "`sudo boxmunge-server plugin install REVIEWED_REPOSITORY "
                          "--version REVIEWED_VERSION --publisher-issuer REVIEWED_ISSUER "
-                         "--publisher-subject '^REVIEWED_SUBJECT$'"
+                         "--publisher-subject '^REVIEWED_SUBJECT$' --publisher-repository boxmunge/boxmunge"
                          + (f" --auth-host {host}" if config is None else "")
                          + "`, then run `ui enroll`.")
     def already_enabled(existing):
-        print(f"Auth host {host} is already configured; starter {existing['name']} is already "
+        print(f"Auth host {host} is already configured; starter {existing['name']} {pin.version} is already "
               f"installed at https://{existing['host']}. No change was made.")
         print("For another one-time enrollment link, run ui enroll over SSH.")
     def starter_state():
         return _step("starter state", "sudo boxmunge-server plugin list --json", lambda: _existing(paths, pin))
+    def current(existing):
+        # A starter from an earlier release is reinstalled at this release's version.
+        return (existing and existing["phase"] == "active"
+                and existing["release"].get("version") == pin.version)
     existing = starter_state()
-    if config and existing:
+    if config and current(existing):
         already_enabled(existing)
         return
+    _registry(pin)
     def stable_platform():
         _step("upgrade readiness", "upgrade status", lambda: require_stable_platform(paths))
     # Refuse without even creating the upgrade lock, then repeat under the
@@ -124,21 +193,40 @@ def enable(paths, host):
     with exclusive_lock(paths.upgrade_lock):
         config = _auth_host(paths, host)
         existing = starter_state()
-        if config and existing:
+        if config and current(existing):
             already_enabled(existing)
             return
         stable_platform()
-        if config is None:
+        def setup():
+            # Runs inside install, once the starter's grant is confirmed, so a
+            # refusal or a run without a terminal leaves no keys or ui.json.
             from boxmunge.commands.ui_cmd import setup_locked
             _step("auth host and keys", f"sudo boxmunge-server ui setup --auth-host {host}",
                   lambda: setup_locked(paths, host))
-        else:
+        if config is not None:
             print(f"Auth host {host} is already configured.")
-        from boxmunge.commands.confirm import confirm
+        from boxmunge.commands import confirm
+        def ask(_command):
+            return confirm.confirm("ui enable", retry="run ui enable again from a terminal (over SSH, use ssh -t)")
         def install():
-            return PluginManager(paths, DockerPluginBackend(paths)).install(
-                pin.image_reference, pin.version, pin.identity(), confirm=confirm)
+            backend = DockerPluginBackend(paths) if config is not None else DockerPluginBackend(paths, auth_host=host)
+            try:
+                return PluginManager(paths, backend).install(
+                    pin.image_reference, pin.version, pin.identity(), confirm=ask,
+                    before_changes=setup if config is None else None)
+            except GrantNotConfirmed as exc:
+                raise Stopped("UI enable stopped at the starter's operate grant: it was not confirmed. "
+                              "Nothing was changed.") from exc
         record = _step("starter install", _install_command(pin), install)
+        if config and existing:
+            # Passkeys enrolled for this auth host still work: no new link.
+            previous = existing["release"].get("version")
+            change = (f"updated from {previous} to {pin.version}" if previous != pin.version
+                      else f"reinstalled at {pin.version}")
+            print(f"Starter {record['name']} {change} at https://{record['host']}.")
+            print("If no passkey is enrolled yet, or for another one-time enrollment link, "
+                  "run ui enroll over SSH.")
+            return
         print(f"Starter {record['name']} installed at https://{record['host']}.")
         from boxmunge.commands.ui_cmd import run
         _step("enrollment", "ui enroll", lambda: run(["enroll"], paths))

@@ -58,6 +58,21 @@ def test_invalid_app_json_has_response_code(paths, keys):
     assert exc.value.code == ErrorCode.APP_BAD_RESPONSE
 
 
+@pytest.mark.parametrize("started", [False, True])
+def test_read_refusal_does_not_claim_a_received_request_was_undelivered(paths, keys, started):
+    paths.project_dir("myapp").mkdir(exist_ok=True)
+    paths.project_manifest("myapp").write_text(yaml.safe_dump(MANIFEST))
+    class Transport:
+        def request(self, *args):
+            raise TransportError("App returned HTTP 403.", code="app_rejected", request_started=started)
+    relay = AppRelay(paths, 0, keys=keys, transport=Transport())
+    with pytest.raises(AppError) as exc:
+        relay.data({"project": "myapp", "name": "stats"}, PLUGIN)
+    assert ("No request was delivered" in str(exc.value)) is (not started)
+    if started:
+        assert "private admin service logs" in str(exc.value)
+
+
 def test_job_projection_leaves_stored_error_compatible():
     stored = {"action": "app.action", "project": "myapp", "params": json.dumps({"name": "erase"}),
               "error": {"code": "app_timeout", "message": "Inspect the app before retrying."}}

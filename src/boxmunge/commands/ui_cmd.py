@@ -74,10 +74,14 @@ def run(args, paths):
         if len(parsed.positional) != 1:
             usage_error("ui", "auth-host set needs one hostname")
         from boxmunge.fileutil import exclusive_lock
-        from boxmunge.plugin_store import heal_installed
+        from boxmunge.plugin_store import heal_installed, installed
         with exclusive_lock(paths.upgrade_lock):
             ui_config.set_auth_host(paths, parsed.positional[0])
-            heal_installed(paths)
+            heal_installed(paths)  # re-renders the UI sites when plugins are registered
+            if not installed(paths):
+                # No plugin: still move the sign-in site off the old host.
+                from boxmunge.plugin_backend import DockerPluginBackend
+                DockerPluginBackend(paths).reroute({})
         print("Auth host changed. Every passkey must be enrolled again with ui enroll.")
     elif args[:1] == ["app-keys"]:
         from boxmunge.commands.ui_app_keys import run_app_keys

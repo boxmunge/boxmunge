@@ -549,6 +549,22 @@ jobs:
           path: reports/
           retention-days: 7
 
+  starter-image:
+    # Builds the dashboard starter exactly as release.yml's publish job does
+    # (its Dockerfile, the repository root as context), so a change that
+    # breaks the image fails here rather than in a release. Build only: no
+    # push, no registry login, no secrets.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the dashboard starter image
+        run: docker buildx build --file plugins/dashboard-starter/Dockerfile .
+
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -570,7 +586,7 @@ jobs:
     # `always()` so a failed or cancelled job fails this check rather than
     # skipping it. Add every new job to `needs`.
     if: always()
-    needs: [lint, unit, locks, cli, version-check, images, integration, userns-dind, dco, arm64]
+    needs: [lint, unit, locks, cli, version-check, images, integration, userns-dind, starter-image, dco, arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

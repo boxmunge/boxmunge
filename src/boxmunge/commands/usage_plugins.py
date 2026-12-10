@@ -33,9 +33,10 @@ wiring from root-owned registrations after an interrupted install or upgrade."""
        sudo boxmunge-server ui auth-host set auth.example.com
 
 Enable the UI explicitly; it stays off until configured. enable checks DNS,
-sets the auth host, installs the release-pinned starter, and prints enrollment.
-This release has no published starter pin: enable refuses without changing state;
-use plugin install with a reviewed version and publisher to finish by hand.
+sets the auth host, installs the starter published with the running release,
+and prints enrollment. Rerun it after an upgrade to move the starter to the
+running release. A development build has no published starter: enable refuses
+without changing state; use plugin install with a reviewed version and publisher.
 Enroll and recover passkeys over SSH. Links expire after ten minutes.
 --wait checks for completion for two minutes. Removing a key revokes its sessions
 and unused approvals. Changing the host requires removing all passkeys first;

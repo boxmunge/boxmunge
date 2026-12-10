@@ -24,6 +24,7 @@ def test_digest_must_be_durable_before_approval(system, monkeypatch):
 
 def test_nightly_digest_is_one_batch_and_failed_delivery_stays_pending(paths, monkeypatch):
     paths.audit_log.touch()
+    (paths.config / "ui.json").write_text("{}")  # approvals only exist with a UI
     notifications = []
     for identifier in ("first", "second"):
         ui_digest.record(paths, {"id": identifier, "payload": {"action": "project.pause",

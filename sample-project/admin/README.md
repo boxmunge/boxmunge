@@ -2,8 +2,11 @@
 
 This optional example adds a signed data read and a counter action. It does not
 change the sample's default public services. Run `app.py` as a separate service
-in your image, install the Python SDK, and give it a durable `/data` directory.
-Use a non-root numeric service user, for example `1000:1000`.
+in your image, install the Python SDK, and mount a durable `/data` directory that
+already exists and is writable by the service's numeric UID/GID, for example
+`1000:1000`. The sample creates `/data/admin.sqlite` there for replay claims,
+its counter and history. It explains the directory/ownership remedy if database
+initialization fails.
 
 Add that service to Compose and to the manifest's `services`. Give it no public
 route. Add this block to the same manifest (replace `admin` with its service name):
@@ -29,11 +32,19 @@ admin:
         additionalProperties: false
 ```
 
-Over SSH, provision its key and mapped socket identity before deploying:
+Use this order: prepare the manifest above locally, provision the key and mapped
+socket identity over SSH with explicit `--uid` and `--gid`, then deploy the app
+with its `admin:` block:
 
 ```sh
 sudo boxmunge-server ui app-keys provision sample --uid 1000 --gid 1000
 ```
+
+**Implementation pending:** this first-admin order needs the CLI bootstrap change
+that permits explicit UID/GID provisioning before a server-side `admin:` block
+exists. The current CLI still loads that block first; changing only the source
+manifest does not satisfy it. Apply that CLI change before using this first-admin
+recipe.
 
 The platform adds the private socket mount, public key mount and environment
 variables. The private signing key is never mounted. `listen_wsgi(app)` starts
@@ -46,8 +57,24 @@ plugin can call low-risk actions while that session is active. A successful
 signature identifies the approved caller; your app must still validate its own
 business rules and use transactions where needed.
 
+The sample logs the verifier's reason in the private admin service before
+returning a bounded refusal. For clock errors, synchronize the host clock; for
+unknown keys, reload `BOXMUNGE_ADMIN_KEYS`; for replay-storage failures, inspect
+the durable store before retrying. Missing keys or an unavailable database
+return 503, separately from malformed requests (400) and refused signatures or
+replay claims (403). Keep these logs private and never log signed headers,
+request bodies or session proofs.
+
 Rotate with `sudo boxmunge-server ui app-keys rotate sample`, then redeploy if
-needed. The project ID stays the same; old signatures and queued plans fail.
+needed. The project ID stays the same. Old-key signatures remain valid until
+request expiry or removal of that key from the published file; rotation retains
+the previous key for at least 65 seconds. Queued actions pinned to the previous
+key must be requested again after rotation.
+
+**Rotation message pending:** `ui app-keys rotate` still ends with "Rotation
+revokes old requests and queued plans." Until that message is updated, rely on
+the overlap described here: requests signed with the previous key stay valid
+until they expire, and only queued actions pinned to it need requesting again.
 Reload the public file for every request, as the example does. After a timeout,
 inspect the app database and job outcome before requesting another increment.
 

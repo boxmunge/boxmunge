@@ -19,7 +19,7 @@ from boxmunge import plugin_ownership as ownership
 from boxmunge import plugin_storage as storage
 from boxmunge.fileutil import durable_rename_dir, registry_lock
 from boxmunge.domain_index import collect, lookup, unreadable_projects
-from boxmunge.dns_preflight import check_hosts, problem_lines
+from boxmunge.dns_preflight import box_uses_local_certs, check_hosts, problem_lines
 from boxmunge.plugin_artifact import docker, inspect
 from boxmunge.plugin_host import gate_runtime, ingress, private_directory, systemctl, write
 from boxmunge.plugin_overlay import generate
@@ -29,19 +29,47 @@ from boxmunge.userns.offset import required_offset
 from boxmunge.userns.requirement import existing_plugin_offset
 
 
+class ImageCheckError(RuntimeError):
+    """Docker could not say whether an image is in this box's store."""
+
+
 class DockerPluginBackend:
     artifact = staticmethod(inspect)
 
-    def __init__(self, paths, *, defer_gate_restart=False, existing_only=False):
+    def __init__(self, paths, *, defer_gate_restart=False, existing_only=False, auth_host=None):
         """existing_only: the caller only changes or removes installed plugins,
-        which an unremapped box may do (requirement.existing_plugin_offset)."""
+        which an unremapped box may do (requirement.existing_plugin_offset).
+        `auth_host` is for ui enable, which sets it up only after the
+        starter's grant is confirmed; otherwise it is read from UI setup."""
         if os.geteuid() != 0:
             raise PermissionError("Plugin installation needs sudo boxmunge-server plugin.")
         self.paths = paths
         self.offset = existing_plugin_offset(paths) if existing_only else required_offset(paths)
-        self.auth_host = read(paths)["auth_host"]
+        self.auth_host = auth_host if auth_host is not None else read(paths)["auth_host"]
         self._gate_ready = False
         self.defer_gate_restart = defer_gate_restart
+
+    def image_present(self, image):
+        """Whether `image` (repository@digest) is in this box's image store.
+
+        False only when Docker answers that it has no such image; raises
+        ImageCheckError when Docker cannot answer (daemon down, timeout, any
+        other error), so a plugin is never called missing on a guess."""
+        from boxmunge.bounded_run import run_bounded
+        try:
+            result = run_bounded(["docker", "image", "inspect", "--format", "{{.Id}}", image], timeout=60,
+                                 keep=4096, budget=4096, capture_output=True, text=True,
+                                 env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
+        except subprocess.TimeoutExpired:
+            raise ImageCheckError(f"Docker timed out checking the image: docker image inspect {image} "
+                                  "took over 60s") from None
+        if result.returncode == 0:
+            return True
+        stderr = (result.stderr or "").strip()
+        if "no such image" in stderr.lower():
+            return False
+        raise ImageCheckError(f"Docker could not check the image: docker image inspect {image} "
+                              f"exited {result.returncode}: {stderr or '(no stderr)'}")
 
     def default_host(self, block):
         return block["routes"]["host"] + "." + load_config(self.paths, reads=("hostname",))["hostname"]
@@ -54,6 +82,11 @@ class DockerPluginBackend:
             raise ValueError("A project domain list cannot be read. Run domains over SSH and fix it before installing a plugin.")
         if lookup(index, host) or lookup(index, self.auth_host):
             raise ValueError("A project already serves this UI or auth host. Choose a separate hostname.")
+        if box_uses_local_certs(self.paths):
+            # As for deploys: Caddy's local CA needs no public DNS.
+            print("DNS preflight: not run: this box issues every certificate from Caddy's "
+                  "local CA (local_certs in the Caddyfile).")
+            return
         report = check_hosts(self.paths, [host, self.auth_host])
         if not report.ready:
             raise ValueError("Plugin DNS is not ready: " + "; ".join(problem_lines(report)) +
@@ -209,6 +242,28 @@ class DockerPluginBackend:
             self._gate_ready = True
         return token
 
+    def withdraw(self, name, entry, entries):
+        """After a failed install (`entries` records it as failed): stop its
+        container and API socket, and render the gate's host map and Caddy
+        routes without it, if the UI routes were ever written: its host then
+        keeps an exact site that answers 503 (ui_caddy). Keeps its
+        registration, project files, data volume and UID for a retry."""
+        runtime = ownership.runtime(self.paths, name)
+        if os.path.lexists(runtime / "compose.yml"):
+            docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
+        unit = f"boxmunge-apid@{self.offset + entry['uid']}"
+        systemctl("disable", "--now", unit + ".socket")
+        systemctl("stop", unit + ".service")
+        self.reroute(entries)
+
+    def reroute(self, entries):
+        """Write the gate's host map and the UI's Caddy sites again for
+        `entries` (every registration: routed when installing or active,
+        a held 503 site when failed or removing), if they were ever written."""
+        if os.path.lexists(self.paths.caddy_sites / "boxmunge-ui.conf"):
+            token = gate_runtime(self.paths, self.auth_host, entries, self.offset)
+            ingress(self.paths, self.auth_host, entries, token)
+
     def refresh(self, name, entry):
         systemctl("try-restart", f"boxmunge-apid@{self.offset + entry['uid']}.service")
 
@@ -252,3 +307,5 @@ class DockerPluginBackend:
         durable_unlink(ownership.marker(self.paths, name))
         if purge and "data_limit_bytes" in entry:
             storage.purge(name, entry)
+        # Fully removed: its host is free again, so drop its held (503) site.
+        ingress(self.paths, self.auth_host, {n: e for n, e in entries.items() if n != name}, token)

@@ -56,7 +56,7 @@ JOB = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 
 
 class UpstreamError(Exception):
-    """The fixture daemon did not return a bounded JSON response."""
+    """The API daemon did not return a bounded JSON response."""
 
 
 class UnixConnection(http.client.HTTPConnection):
@@ -76,7 +76,30 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock = sock
 
 
-def request_api(path: Path, method: str, target: str, params: dict | None = None, *, document=None, proof=None) -> dict:
+def api_remedy(production=False):
+    if production:
+        return ("Over SSH, inspect plugin list, the plugin's API systemd socket and logs; "
+                "run plugin heal after correcting its registration or mount.")
+    return "Start boxmunge-apid --dev with this --socket and retry."
+
+
+def stream_refusal(response):
+    """Retain only a bounded, printable API error message, never an HTML body."""
+    raw = response.read(2049)
+    message = ""
+    if len(raw) <= 2048:
+        try:
+            document = json.loads(raw)
+            error = document.get("error") if isinstance(document, dict) else None
+            reason = error.get("message") if isinstance(error, dict) else None
+            if isinstance(reason, str):
+                message = " " + "".join(c if c.isprintable() else " " for c in reason[:512])
+        except (ValueError, UnicodeError, RecursionError):
+            pass
+    return f"apid refused the event stream (HTTP {response.status}).{message}"
+
+
+def request_api(path: Path, method: str, target: str, params: dict | None = None, *, document=None, proof=None, production=False) -> dict:
     connection = UnixConnection(path)
     try:
         value = document if document is not None else {"params": params} if params is not None else None
@@ -88,17 +111,16 @@ def request_api(path: Path, method: str, target: str, params: dict | None = None
         response = connection.getresponse()
         data = response.read(MAX_RESPONSE + 1)
         if len(data) > MAX_RESPONSE:
-            raise UpstreamError("apid response exceeds 8 MiB; narrow the fixture data")
+            raise UpstreamError("apid response exceeds 8 MiB; narrow the requested data. " + api_remedy(production))
         if response.getheader("Content-Type", "").split(";", 1)[0] != "application/json":
-            raise UpstreamError("apid returned a non-JSON response; restart boxmunge-apid --dev")
+            raise UpstreamError("apid returned a non-JSON response. " + api_remedy(production))
         document = json.loads(data)
         if not isinstance(document, dict) or not isinstance(document.get("ok"), bool):
-            raise UpstreamError("apid returned an invalid envelope; restart boxmunge-apid --dev")
+            raise UpstreamError("apid returned an invalid envelope. " + api_remedy(production))
         return document
     except (OSError, http.client.HTTPException, ValueError) as exc:
-        raise UpstreamError(
-            "Cannot read the fixture API. Start boxmunge-apid --dev with this --socket "
-            f"and retry ({type(exc).__name__}).") from exc
+        description = "Cannot reach the plugin API" if production else "Cannot read the fixture API"
+        raise UpstreamError(f"{description} ({type(exc).__name__}). " + api_remedy(production)) from exc
     finally:
         connection.close()
 
@@ -235,6 +257,10 @@ class Handler(BaseHTTPRequestHandler):
             os.close(directory)
         self._send(200, body, content_type)
 
+    def _request_api(self, method, target, params=None, **kwargs):
+        return request_api(self.server.api_socket, method, target, params,
+                           production=getattr(self.server, "production", False), **kwargs)
+
     def do_GET(self) -> None:
         if not self._allowed():
             self._json(403, {"ok": False, "error": {"message":
@@ -251,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/appearance":
                 if parsed.query:
                     raise ValueError("Appearance takes no query fields.")
-                self._json(200, request_api(self.server.api_socket, "GET", "/v1/appearance"))
+                self._json(200, self._request_api("GET", "/v1/appearance"))
                 return
             if parsed.path in ("/api/live", "/api/job-stream"):
                 self._stream(parsed)
@@ -264,24 +290,24 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/catalog":
                 if parsed.query:
                     raise ValueError("The action catalog takes no query fields.")
-                self._json(200, request_api(self.server.api_socket, "GET", "/v1/actions"))
+                self._json(200, self._request_api("GET", "/v1/actions"))
                 return
             if parsed.path == "/api/approvals":
                 if parsed.query:
                     raise ValueError("Approval catch-up takes no query fields.")
-                self._json(200, request_api(self.server.api_socket, "GET", "/v1/approvals"))
+                self._json(200, self._request_api("GET", "/v1/approvals"))
                 return
             if parsed.path == "/api/session" and not parsed.query:
-                self._json(200, request_api(self.server.api_socket, "POST", "/v1/session", document={},
+                self._json(200, self._request_api("POST", "/v1/session", document={},
                     proof=self.headers.get("X-Boxmunge-Session-Proof")))
                 return
             if parsed.path in {"/api/security/sessions", "/api/security/passkeys", "/api/security/signins", "/api/security/audit"}:
-                self._json(200, request_api(self.server.api_socket, "GET", "/v1" + self.path.removeprefix("/api")))
+                self._json(200, self._request_api("GET", "/v1" + self.path.removeprefix("/api")))
                 return
             if parsed.path == "/api/ui":
                 if not fixture and not getattr(self.server, "production", False):
                     raise ValueError("This preview is observe-only. Enable --dev-controls on apid and --controls on the preview to try synthetic app actions.")
-                document = request_api(self.server.api_socket, "GET", "/v1/ui")
+                document = self._request_api("GET", "/v1/ui")
                 gate_origin = getattr(self.server, "dev_gate_origin", None)
                 if fixture and gate_origin and document.get("ok") and document["data"].get("fixture") is True:
                     document["data"].update(auth_origin=gate_origin, test_gate=True)
@@ -293,12 +319,13 @@ class Handler(BaseHTTPRequestHandler):
                 if parsed.path == "/api/fixture-plan":
                     if not fixture:
                         raise ValueError("Fixture approvals are disabled.")
-                    document = request_api(self.server.api_socket, "GET", "/v1/dev/approval/" + params["approval_id"])
+                    document = self._request_api("GET", "/v1/dev/approval/" + params["approval_id"])
                 else:
                     suffix = "/catalog" if len(fields) == 1 else "/data/" + params["name"]
-                    if "cursor" in params:
-                        suffix += "?" + urlencode({"cursor": params["cursor"]})
-                    document = request_api(self.server.api_socket, "GET", "/v1/apps/" + params["project"] + suffix)
+                    optional = {key: params[key] for key in ("arguments", "cursor") if key in params}
+                    if optional:
+                        suffix += "?" + urlencode(optional)
+                    document = self._request_api("GET", "/v1/apps/" + params["project"] + suffix)
                 self._json(200 if document["ok"] else 502, document)
                 return
             if self.path in ASSETS:
@@ -313,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._asset(nested[1], {"js": "text/javascript; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2", "json": "application/json"}[extension])
                 return
             action, params = route_api(self.path)
-            document = request_api(self.server.api_socket, "POST", f"/v1/actions/{action}", params)
+            document = self._request_api("POST", f"/v1/actions/{action}", params)
             self._json(200 if document["ok"] else 502, document)
         except ValueError as exc:
             self._json(400, {"ok": False, "error": {"message": str(exc)}})
@@ -333,15 +360,16 @@ class Handler(BaseHTTPRequestHandler):
         last = self.headers.get_all("Last-Event-ID")
         pattern = r"0|[1-9][0-9]{0,15}" if parsed.path == "/api/job-stream" else r"app1\.[0-9a-f]{16}\.(?:0|[1-9][0-9]{0,15})|[0-9a-f]{64}"
         if last and (len(last) != 1 or not re.fullmatch(pattern, last[0])):
-            raise ValueError("Invalid Last-Event-ID; reopen the job stream.")
+            raise ValueError("Invalid Last-Event-ID; reopen this event stream without that header.")
         connection = UnixConnection(self.server.api_socket)
         with self.server.stream_lock:
             self.server.streams.add(connection)
         started = False
         response = None
+        production = getattr(self.server, "production", False)
         try:
             if self.server.closing.is_set():
-                raise UpstreamError("Preview is stopping; restart it before reconnecting.")
+                raise UpstreamError("API adapter is stopping; restart it before reconnecting.")
             connection.request("GET", target, headers={"Last-Event-ID": last[0]} if last else {})
             connection.sock.settimeout(15)
             # HTTPConnection drops its socket reference on a close-delimited
@@ -349,12 +377,12 @@ class Handler(BaseHTTPRequestHandler):
             # the response read, even while its file object owns the socket.
             with self.server.stream_lock:
                 if self.server.closing.is_set():
-                    raise UpstreamError("Preview is stopping; restart it before reconnecting.")
+                    raise UpstreamError("API adapter is stopping; restart it before reconnecting.")
                 connection.stream_transport = connection.sock.dup()
             reader_peer = connection.sock
             response = connection.getresponse()
             if response.status != 200 or response.getheader("Content-Type") != "text/event-stream":
-                raise UpstreamError("apid refused the event stream; restart boxmunge-apid --dev and refresh.")
+                raise UpstreamError(stream_refusal(response) + " " + api_remedy(production))
             reader_peer.settimeout(STREAM_IDLE_TIMEOUT)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -367,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
             app_name, app_data = "", []
             while line := response.readline(MAX_RESPONSE + 1):
                 if len(line) > MAX_RESPONSE:
-                    raise UpstreamError("An event exceeded the preview limit; narrow the fixture log.")
+                    raise UpstreamError("An event exceeded the adapter limit; narrow the requested log.")
                 self.wfile.write(line)
                 if parsed.path == "/api/live":
                     if line.startswith(b"event:"):
@@ -375,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif line.startswith(b"data:") and app_name.startswith("app."):
                         app_data.append(line[5:].strip())
                         if sum(map(len, app_data)) > MAX_RESPONSE:
-                            raise UpstreamError("An app frame exceeded the preview limit.")
+                            raise UpstreamError("An app frame exceeded the adapter limit.")
                     elif line in (b"\n", b"\r\n"):
                         if app_data:
                             self.wfile.write(browser_app_frame(app_name, app_data))
@@ -383,10 +411,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
         except (OSError, http.client.HTTPException, UpstreamError, ValueError, RecursionError) as exc:
             if not started:
-                raise UpstreamError("Cannot open the event stream. Start boxmunge-apid --dev and refresh.") from None
+                if isinstance(exc, UpstreamError):
+                    raise
+                raise UpstreamError("Cannot open the event stream. " + api_remedy(production)) from None
             try:
                 message = (f"Invalid app event frame: {exc}" if isinstance(exc, (ValueError, RecursionError))
-                           else "Fixture event stream disconnected; restart boxmunge-apid --dev and refresh.")
+                           else "API event stream disconnected. " + api_remedy(production))
                 body = json.dumps({"ok": False, "error": {"message": message}})
                 self.wfile.write(f"event: api_error\ndata: {body}\n\n".encode())
                 self.wfile.flush()
@@ -402,12 +432,24 @@ class Handler(BaseHTTPRequestHandler):
             connection.close()
             self.close_connection = True
 
+    def _discard_body(self) -> None:
+        """Read a refused request's bounded body first, so the client sees the
+        refusal instead of a reset; anything unbounded closes the connection."""
+        lengths = self.headers.get_all("Content-Length") or []
+        if (self.headers.get("Transfer-Encoding") is None and len(lengths) == 1
+                and re.fullmatch(r"[0-9]{1,5}", lengths[0]) and int(lengths[0]) <= 65536):
+            self.rfile.read(int(lengths[0]))
+        else:
+            self.close_connection = True
+
     def do_POST(self) -> None:
         fixture = getattr(self.server, "fixture_controls", False)
         if self.path not in POST_ROUTES or not (fixture or getattr(self.server, "production", False)):
+            self._discard_body()
             self._json(405, {"ok": False, "error": {"message": "Controls are disabled. Use the explicit fixture controls demo or install the plugin behind the gate."}})
             return
         if not self._allowed() or self.headers.get_all("Origin") != [self.server.origin]:
+            self._discard_body()
             self._json(403, {"ok": False, "error": {"message": "Open this dashboard directly; cross-origin actions are refused."}})
             return
         try:
@@ -423,7 +465,7 @@ class Handler(BaseHTTPRequestHandler):
             proofs = self.headers.get_all("X-Boxmunge-Session-Proof") or []
             if len(proofs) > 1 or proofs and not re.fullmatch(r"[A-Za-z0-9_.-]{1,4096}", proofs[0]):
                 raise ValueError("Invalid login proof. Sign in again.")
-            response = request_api(self.server.api_socket, "POST", target, document=document, proof=proofs[0] if proofs else None)
+            response = self._request_api("POST", target, document=document, proof=proofs[0] if proofs else None)
             if fixture and self.path == "/api/approval" and response.get("ok"):
                 gate_origin = getattr(self.server, "dev_gate_origin", None)
                 response["data"]["approve_url"] = (gate_origin + "/approve/" if gate_origin else "/fixture-approve/") + response["data"]["approval_id"]

@@ -16,7 +16,9 @@ def test_upgrade_with_two_plugins_recreates_gate_once_after_heal(paths, monkeypa
     entries = {name: {"revision": name, "grant": {"myapp": "observe"},
         "host": f"{name}.example.com", "uid": 62000 + index, "phase": "active",
         "data_limit_bytes": 1024 ** 3, "release": {"image": f"example.com/{name}@sha256:" + "a" * 64,
-        "role": "ui", "publisher": {"issuer": "https://issuer.example.com", "subject": "publisher"}}}
+        "version": "1.0.0", "role": "ui", "publisher": {
+            "issuer": "https://issuer.example.com", "subject_regexp": "^publisher$",
+            "match_prefix": f"example.com/{name}", "source_repository": None}}}
         for index, name in enumerate(("dashboard", "badge"))}
     store.write(entries)
     paths.audit_log.touch()
@@ -27,6 +29,8 @@ def test_upgrade_with_two_plugins_recreates_gate_once_after_heal(paths, monkeypa
     monkeypatch.setattr(plugin_backend, "os", SimpleNamespace(geteuid=lambda: 0))
     monkeypatch.setattr(plugin_backend, "read", lambda paths: {"auth_host": "auth.example.com"})
     events = []
+    # The images are on this box; heal checks their records and presence first.
+    monkeypatch.setattr(plugin_backend.DockerPluginBackend, "image_present", lambda self, image: True)
     monkeypatch.setattr(plugin_backend.DockerPluginBackend, "provision",
                         lambda self, name, *args: events.append(("provision", name)))
     monkeypatch.setattr(plugin_backend.DockerPluginBackend, "_runtime", lambda self, name: paths.config)

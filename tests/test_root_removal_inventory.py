@@ -102,7 +102,9 @@ ALLOWED: dict[str, tuple[int, str]] = {
     "api/server.py:prepare_socket_path": (1, _SOCKET),
 }
 
+_MANIFEST_CHECK = ("the author-run manifest checker (python -m boxmunge.plugin_manifest PATH / admin_manifest PATH) opens read-only the one file its caller names on the command line, on the caller's own machine; it writes nothing and never runs from a root service on a deploy-writable path")
 WRITES_ALLOWED: dict[str, tuple[int, str]] = {
+    "manifest_check.py:_read": (1, _MANIFEST_CHECK),
     "api/ui_api.py:UiService._call": (1, "Sessions.touch refreshes a login session, not Path.touch; "
                                        "Sessions._write uses atomic_write_text with refuse_link=True"),
     "build_local_images.py:contexts": (1, "mkdtemp makes unique 0700 disk scratch in the "
@@ -164,6 +166,7 @@ WRITES_ALLOWED: dict[str, tuple[int, str]] = {
 }
 
 ANCHORS_ALLOWED: dict[str, tuple[int, str]] = {
+    "manifest_check.py:_read": (1, _MANIFEST_CHECK),
     "api/audit.py:AuditLog.append": (1, _AUDIT),
     "userns/switch.py:read_daemon_json": (1, _DAEMON_JSON),
     "fs_walk.py:open_dir_path": (2, "the walk's own start, and restart for an absolute link "

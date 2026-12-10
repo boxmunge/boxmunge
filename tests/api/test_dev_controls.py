@@ -49,6 +49,9 @@ def test_dev_apps_approval_job_and_events(tmp_path, monkeypatch):
                 break
             time.sleep(.01)
         assert result["state"] == "succeeded", result
+        events = [json.loads(line) for line in (
+            paths.jobs_dir / (job["id"] + ".events.jsonl")).read_text().splitlines()]
+        assert any(event.get("message") == "Calling the synthetic app; no real app is changed" for event in events)
         assert json.loads(result["result"]["json"])["count"] == (15 if name == "increment" else 0)
         stream = app.event_stream("/v1/jobs/" + job["id"] + "/events", None)
         assert any(b'event: complete' in frame for frame in stream.initial)

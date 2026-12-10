@@ -206,7 +206,9 @@ class AppRelay:
         except TransportError as exc:
             outcome(self.audit, self.paths, principal, "app.relay", "failed", metadata)
             advice = (f" The app may already have acted. Inspect its state and job show {job_id} before asking again."
-                      if exc.may_have_run else " No request was delivered. Check the SDK listener and app socket directory.")
+                      if exc.may_have_run else
+                      " Check the private admin service logs for the refusal reason or response failure." if exc.request_started else
+                      " No request was delivered. Check the SDK listener and app socket directory.")
             raise AppError(ErrorCode(exc.code), project, params["name"], f"{exc}{advice} Run logs {project} over SSH.") from exc
         except (ValueError, UnicodeError, RecursionError) as exc:
             outcome(self.audit, self.paths, principal, "app.relay", "failed", metadata)

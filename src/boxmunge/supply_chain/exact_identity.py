@@ -31,6 +31,7 @@ a reusable workflow, and the source repository is what makes it exact.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from boxmunge.supply_chain.verify import GITHUB_ACTIONS_ISSUER, Identity
 
@@ -47,7 +48,19 @@ _FORMS = (f"a project trust's subject_regexp names one exact identity: either "
           f"{TAG_REF} followed by exactly {TAG_TAIL} before the $ (for example {EXAMPLE})")
 
 
-def _unescaped(literal: str) -> str | None:
+@dataclass(frozen=True)
+class Wording:
+    """How a problem names the identity's owner and fields, in its user's terms."""
+    owner: str        # "a project trust"
+    issuer: str       # the issuer field's name
+    repository: str   # the source repository field's name
+    forms: str        # the accepted subject forms, as one sentence
+
+
+PROJECT_TRUST = Wording("a project trust", "issuer", "source_repository", _FORMS)
+
+
+def unescaped(literal: str) -> str | None:
     """The text a regexp `literal` matches, or None when it is not a literal."""
     out, escaped = [], False
     for ch in literal:
@@ -68,28 +81,30 @@ def _unescaped(literal: str) -> str | None:
     return text if re.fullmatch(literal, text) else None
 
 
-def exact_identity_problem(identity: Identity) -> str | None:
-    """Why `identity` cannot be a project trust's (not one exact signer), or None."""
+def exact_identity_problem(identity: Identity, wording: Wording = PROJECT_TRUST) -> str | None:
+    """Why `identity` does not name one exact signer, or None; worded for a
+    project trust unless `wording` names another owner's fields."""
+    forms = wording.forms
     if not _ISSUER.fullmatch(identity.issuer):
-        return (f"a project trust's issuer is one literal https URL (host and path, no query, "
+        return (f"{wording.owner}'s {wording.issuer} is one literal https URL (host and path, no query, "
                 f"fragment or pattern), got {identity.issuer!r}")
     pattern = identity.subject_regexp
     if not (pattern.startswith("^") and pattern.endswith("$")):
-        return f"{_FORMS}; got {pattern!r}"
+        return f"{forms}; got {pattern!r}"
     body = pattern[1:-1]
     tail = body.endswith(TAG_TAIL)
     literal = body[:-len(TAG_TAIL)] if tail else body
-    text = _unescaped(literal)
+    text = unescaped(literal)
     if text is None or not text:
-        return f"{_FORMS}; got {pattern!r}"
+        return f"{forms}; got {pattern!r}"
     if tail and not text.endswith(TAG_REF):
-        return f"{_FORMS}; the {TAG_TAIL} tail must follow {TAG_REF}; got {pattern!r}"
+        return f"{forms}; the {TAG_TAIL} tail must follow {TAG_REF}; got {pattern!r}"
     if tail and not re.fullmatch(r"https://[^/\s]+/.+" + re.escape(TAG_REF), text):
-        return (f"{_FORMS}; the workflow identity before {TAG_REF} is an https:// URL with "
+        return (f"{forms}; the workflow identity before {TAG_REF} is an https:// URL with "
                 f"a path; got {pattern!r}")
     if identity.issuer == GITHUB_ACTIONS_ISSUER and identity.source_repository is None:
-        return (f"a project trust at {GITHUB_ACTIONS_ISSUER} names the GitHub repository whose "
-                f"workflow signs (source_repository, owner/name): the subject alone is a "
+        return (f"{wording.owner} at {GITHUB_ACTIONS_ISSUER} names the GitHub repository whose "
+                f"workflow signs ({wording.repository}, owner/name): the subject alone is a "
                 f"workflow file, and a reusable workflow's is shared by every repository "
                 f"that calls it")
     return None

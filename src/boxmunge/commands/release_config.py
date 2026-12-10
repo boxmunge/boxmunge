@@ -141,6 +141,11 @@ def generate_release_config(project_name: str, paths: BoxPaths, manifest: dict,
     pins, then record the users (the switch approves the digests). A paused project (awaiting this deploy:
     deploy_handover) keeps its maintenance site until its start has run.
     Raises OSError or ValueError."""
+    from boxmunge.reserved_hosts import refusal, release_hosts
+    reserved = refusal(paths, project_name, release_hosts(manifest))
+    if reserved is not None:
+        # Every path that prepares a release (deploy, promote, rollback) ends here.
+        raise ValueError(reserved)
     if is_paused(project_name, paths):
         if not awaiting_deploy(project_name, paths):
             raise ValueError(f"{project_name} is paused and its pause was not handed to a "

@@ -361,3 +361,17 @@ def test_host_trust_at_github_without_source_repository_warns(paths, cosign, cap
     loose = replace(IDENTITY, source_repository=None)
     assert trust.trust_host(paths, "Example", loose, "everywhere", "operator:supervisor") == 0
     assert "WARNING: this trust names no --source-repository" in capsys.readouterr().err
+
+
+def test_a_project_trust_problem_names_its_own_fields() -> None:
+    """Plugin install words exact-signer problems in its flags; a project
+    trust's stay in its own field names."""
+    from boxmunge.supply_chain.exact_identity import exact_identity_problem
+    from boxmunge.supply_chain.verify import GITHUB_ACTIONS_ISSUER
+    assert exact_identity_problem(Identity("https://issuer.example.com/?q=1", "^ci@example\\.com$", "ghcr.io/o/")
+                                  ).startswith("a project trust's issuer is one literal https URL")
+    assert exact_identity_problem(Identity("https://issuer.example.com", "^ci.*$", "ghcr.io/o/")
+                                  ).startswith("a project trust's subject_regexp names one exact identity")
+    problem = exact_identity_problem(Identity(GITHUB_ACTIONS_ISSUER, "^ci@example\\.com$", "ghcr.io/o/"))
+    assert problem.startswith(f"a project trust at {GITHUB_ACTIONS_ISSUER} names the GitHub repository "
+                              "whose workflow signs (source_repository, owner/name)")
