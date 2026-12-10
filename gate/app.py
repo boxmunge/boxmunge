@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from gate.client import AppearanceUnreadable
 from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, LOGIN_COOKIE, Limits, check_csrf,
                            cookie, proof, read_cookie)
 
@@ -61,13 +62,19 @@ class Gate:
             slots.release()
 
     def appearance(self):
-        value = self._apid("appearance.get", {})
-        return {"theme": value.get("theme", "graphite"), "mode": value.get("mode", "dark")}
+        try:
+            value = self._apid("appearance.get", {})
+        except AppearanceUnreadable:
+            return {"theme": "graphite", "mode": "dark"}
+        return {"theme": value["theme"], "mode": value["mode"]}
 
     def page(self):
         value = self.appearance()
         page = (ASSETS / "index.html").read_text()
-        return page.replace('data-theme="graphite" data-mode="dark"',
+        marker = 'data-theme="graphite" data-mode="dark"'
+        if page.count(marker) != 1:
+            raise ValueError("Gate page needs exactly one appearance marker. Restore gate/static/index.html from this release.")
+        return page.replace(marker,
             'data-theme="' + html.escape(value["theme"], quote=True) + '" data-mode="' +
             html.escape(value["mode"], quote=True) + '"').encode()
 

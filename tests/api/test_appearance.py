@@ -152,3 +152,70 @@ def test_write_fails_closed_when_accepted_audit_cannot_be_written(system, paths,
                        session_proof=make_proof(shared.KEY, session, 'dashboard'))
     assert exc.value.code is ErrorCode.UNAVAILABLE
     assert appearance.read(paths) == {'theme': 'graphite', 'mode': 'dark'}
+
+
+
+@pytest.fixture(params=['malformed', 'wrong_owner'])
+def unreadable_appearance(paths, monkeypatch, request):
+    file = root_state.path(paths, 'appearance.json')
+    root_state.write(file, '{' if request.param == 'malformed' else '{"theme":"fathom","mode":"light"}')
+    if request.param == 'wrong_owner':
+        # Exercise the real checked reader with another UID on this file's
+        # descriptor, without requiring root to chown a test fixture.
+        identity = file.stat()
+        real_fstat = os.fstat
+        def other_owner(fd):
+            value = real_fstat(fd)
+            if (value.st_dev, value.st_ino) == (identity.st_dev, identity.st_ino):
+                fields = list(value)
+                fields[4] = os.getuid() + 1
+                return os.stat_result(fields)
+            return value
+        monkeypatch.setattr(root_state.os, 'fstat', other_owner)
+    return file
+
+
+def assert_appearance_repair(detail, file):
+    assert str(file) in detail
+    assert 'root' in detail and '0600' in detail
+    assert str(file.parent) in detail and '0700' in detail
+    assert 'repair' in detail.lower() and 'supervisor' in detail.lower()
+
+
+def test_unreadable_appearance_errors_but_gate_pages_keep_working(system, paths, sock_path, unreadable_appearance):
+    from gate.app import Gate
+    from gate.client import Apid
+    from boxmunge.api.ui_api import GateApiApp
+    from tests.api.unix_http import call, serving
+    from tests.test_gate import KEY, TOKEN, headers
+    invoker, auth, _ = observe_only(system, paths)
+    with serving(GateApiApp(invoker, UiService(auth)), sock_path):
+        status, result = call(sock_path, 'POST', '/v1/gate/appearance.get', {})
+        assert status == 500 and not result['ok']
+        assert result['error']['details'] == {'reason': 'appearance_unreadable'}
+        assert_appearance_repair(result['error']['message'], unreadable_appearance)
+        gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, Apid(str(sock_path)), KEY, TOKEN)
+        for target in ('/login', '/enroll/pending', '/approve/pending', '/api/context'):
+            status, _, body = gate.handle('GET', target, headers(), b'')
+            assert status == 200
+            if target == '/api/context':
+                assert json.loads(body)['appearance'] == {'theme': 'graphite', 'mode': 'dark'}
+            else:
+                assert b'data-theme="graphite" data-mode="dark"' in body
+    status, result = ApiApp(invoker, PLUGIN, mode='installed').handle('GET', '/v1/appearance', b'')
+    assert status == 500 and result['error']['details'] == {'reason': 'appearance_unreadable'}
+
+
+def test_health_errors_with_repair_details_for_unreadable_appearance(paths, unreadable_appearance):
+    health = check_appearance(paths)
+    assert health.status == 'error'
+    assert_appearance_repair(health.detail, unreadable_appearance)
+
+
+@pytest.mark.usefixtures('docker_down')
+def test_doctor_fails_on_unreadable_appearance(paths, unreadable_appearance, capsys):
+    from boxmunge.commands.doctor import run_doctor
+    assert run_doctor(paths, as_json=True) == 1
+    entry = next(item for item in json.loads(capsys.readouterr().out) if item['name'] == 'Box appearance')
+    assert entry['status'] == 'FAIL'
+    assert_appearance_repair(entry['detail'], unreadable_appearance)

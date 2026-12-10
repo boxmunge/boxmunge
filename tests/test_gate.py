@@ -18,6 +18,8 @@ def gate():
     calls = []
     def apid(operation, params):
         calls.append((operation, params))
+        if operation == "appearance.get":
+            return {"theme": "graphite", "mode": "dark"}
         if operation == "session.check":
             if params["session"] != "sssssssssssssssssssssssssssssssssssssssssss":
                 raise ValueError("Session expired")

@@ -48,6 +48,8 @@ def run_doctor(paths: BoxPaths, as_json: bool = False) -> int:
     appearance = check_appearance(paths)
     if appearance.status == "warn":
         warn("Box appearance", appearance.detail)
+    elif appearance.status == "error":
+        check("Box appearance", False, appearance.detail)
 
     # deploy's sessions, an SFTP subsystem request included, all run the
     # restricted shell (ForceCommand in 00-boxmunge.conf). Asked of sshd

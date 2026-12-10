@@ -5,6 +5,10 @@ import json
 import socket
 
 
+class AppearanceUnreadable(OSError):
+    """Apid explicitly reports unreadable cosmetic state, not an RPC failure."""
+
+
 class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path):
         super().__init__("apid", timeout=5)
@@ -39,6 +43,9 @@ class Apid:
             if response.status != 200 or not doc.get("ok"):
                 error = doc.get("error", {})
                 message = error.get("message", "Apid refused the request. Start again.")
+                if (operation == "appearance.get" and error.get("code") == "failed"
+                        and error.get("details") == {"reason": "appearance_unreadable"}):
+                    raise AppearanceUnreadable(message)
                 if error.get("code") in ("approval_invalid", "forbidden", "invalid_params"):
                     raise ValueError(message)
                 raise OSError(message)

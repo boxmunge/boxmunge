@@ -15,6 +15,18 @@ DEFAULT_MODE = 'dark'
 MODES = ('auto', 'light', 'dark')
 
 
+class AppearanceUnreadable(ActionError):
+    """Only this state failure permits default cosmetics on the gate pages."""
+
+    def __init__(self, file, reason):
+        super().__init__(ErrorCode.FAILED,
+            f'Cannot read box appearance at {file}: {reason}. As supervisor, repair '
+            f'the JSON and ensure {file} is a plain root-owned 0600 file in '
+            f'the root-owned 0700 directory {file.parent}, or move only this '
+            'appearance file aside to reset the preference.',
+            {'reason': 'appearance_unreadable'})
+
+
 def theme_ids():
     source = Path(__file__).resolve().parents[1] / 'theme_tokens.json'
     return tuple(json.loads(read_text_nofollow(source, limit=256 * 1024))['themes'])
@@ -34,20 +46,20 @@ def require_ui(grant):
 
 
 def stored(paths):
+    file = paths.config / 'ui-state' / 'appearance.json'
     try:
-        text = root_state.read(paths.config / 'ui-state' / 'appearance.json', limit=4096)
-    except FileNotFoundError:
-        return {}
-    if text is None:
-        return {}
-    try:
+        text = root_state.read(file, limit=4096)
+        if text is None:
+            return {}
         value = json.loads(text)
         if (not isinstance(value, dict) or set(value) - {'theme', 'mode'}
                 or any(not isinstance(item, str) for item in value.values())):
             raise ValueError('expected theme and mode strings')
         return value
-    except (ValueError, TypeError) as exc:
-        raise StateError(f'Cannot read box appearance: {exc}. Inspect config/ui-state/appearance.json as supervisor.') from exc
+    except FileNotFoundError:
+        return {}
+    except (OSError, StateError, ValueError, TypeError) as exc:
+        raise AppearanceUnreadable(file, exc) from exc
 
 
 def read(paths):

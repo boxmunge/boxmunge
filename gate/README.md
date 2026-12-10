@@ -57,3 +57,8 @@ dark are the defaults; auto follows the device. Appearance controls on the gate 
 override the mode or turn off glass for that browser. Reduced transparency is honoured.
 Only a UI-role plugin with a live login session may change the box preference through
 `appearance.set`; the change is audited and needs no fresh passkey.
+If apid specifically reports unreadable appearance state, these pages use graphite/dark
+for that response so login, enrollment and approval remain available. The preference
+read still fails, and doctor and health report an error with the file path and repair
+instructions (root-owned 0600 file in a root-owned 0700 directory). Other RPC errors and
+missing appearance fields remain errors; the gate never reads the state file itself.

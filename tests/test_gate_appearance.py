@@ -8,6 +8,31 @@ from gate.app import Gate
 from tests.test_gate import KEY, TOKEN, headers
 
 
+@pytest.mark.parametrize('value', [{'theme': 'graphite'}, {'mode': 'dark'}])
+def test_gate_refuses_an_incomplete_appearance_contract(value):
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, lambda *args: value, KEY, TOKEN)
+    with pytest.raises(KeyError):
+        gate.handle('GET', '/login', headers(), b'')
+
+
+def test_gate_refuses_a_template_without_the_appearance_marker(tmp_path, monkeypatch):
+    (tmp_path / 'index.html').write_text('<html><body>Missing appearance marker</body></html>')
+    monkeypatch.setattr('gate.app.ASSETS', tmp_path)
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}},
+                lambda *args: {'theme': 'fathom', 'mode': 'light'}, KEY, TOKEN)
+    with pytest.raises(ValueError, match='appearance marker'):
+        gate.handle('GET', '/login', headers(), b'')
+
+
+@pytest.mark.parametrize('error', [OSError('disconnected'), ValueError('invalid RPC')])
+def test_gate_does_not_hide_unrelated_appearance_errors(error):
+    def failed(*args):
+        raise error
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, failed, KEY, TOKEN)
+    with pytest.raises(type(error), match=str(error)):
+        gate.handle('GET', '/login', headers(), b'')
+
+
 @pytest.mark.parametrize('theme, mode', [('fathom', 'dark'), ('sodium', 'light'), ('phosphor', 'auto')])
 def test_gate_renders_only_root_authoritative_appearance(theme, mode):
     calls = []
