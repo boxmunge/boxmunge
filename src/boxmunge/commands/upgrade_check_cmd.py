@@ -68,14 +68,15 @@ def run_upgrade_check(paths: BoxPaths, version: str | None, *, as_json: bool) ->
     if as_json:
         doc = check_to_json(result)
         if notice:
-            doc["userns"] = {"kind": "required", "message": notice}
+            doc["userns"] = {"kind": notice.kind, "message": notice.message}
         print(json.dumps(doc))
     else:
         text = render_check(result)
         if notice:
             # Keep the final result line as the last line of the verdict.
             head, tail = text.rsplit("\n", 1)
-            text = f"{head}\n\n[required] Docker user-namespace remapping: {notice}\n\n{tail}"
+            text = (f"{head}\n\n[{notice.kind}] Docker user-namespace remapping: "
+                    f"{notice.message}\n\n{tail}")
         print(text)
     return exit_code(result)
 

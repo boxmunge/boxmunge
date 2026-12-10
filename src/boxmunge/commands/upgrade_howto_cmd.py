@@ -74,8 +74,8 @@ def run_upgrade_howto(paths: BoxPaths, version: str | None, *, as_json: bool) ->
                      f"was composed from them; upgrade-check --version {target} still checks "
                      f"this box against {target}", 1)
     if not guide.below_floor and (notice := bridge_notice(paths, target)):
-        item = Entry("0.13.0", "0.13.0-userns-bridge", "box", "before", "required",
-                     "Docker user-namespace remapping", notice,
+        item = Entry("0.13.0", "0.13.0-userns-bridge", "box", "before", notice.kind,
+                     "Docker user-namespace remapping", notice.message,
                      f"Run upgrade-check --version {target}; the upgrade runs the migration "
                      "preflight before changing the daemon.", (), None, ())
         guide = replace(guide, box_before=(*guide.box_before, item))

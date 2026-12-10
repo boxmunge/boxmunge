@@ -181,14 +181,18 @@ def test_cmd_usage_errors_exit_2(args: list[str]) -> None:
 
 
 @pytest.mark.parametrize("as_json", [False, True])
-@pytest.mark.parametrize("state", ["local", "remote", "remapped"])
+@pytest.mark.parametrize("state", ["local", "remote", "remapped", "stopped", "rolling-back"])
 def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, state) -> None:
     paths = _box(tmp_path, version="0.12.8")
     with paths.config_file.open("a") as f:
         if state == "remote":
             f.write("backup_remote: archive:box\n")
-        elif state == "remapped":
+        elif state != "local":  # remapped; or a migration or rollback stopped after its switch
             f.write("userns:\n  name: boxmunge-remap\n  offset: 1048576\n")
+    if state in ("stopped", "rolling-back"):
+        paths.userns_marker.write_text("userns-migrate (to resume) or userns-rollback\n"
+                                       if state == "stopped" else "userns-rollback\n")
+    kind = "fact" if state == "remapped" else "required"
     answer = k3(installed="0.12.8", target="0.13.0",
                 readiness={**readiness(release="0.13.0"), "installed": "0.12.8"})
     with patch(RUN, return_value=_shim(answer, 0)):
@@ -196,14 +200,16 @@ def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, 
     out = capsys.readouterr().out
     if as_json:
         item = json.loads(out)["userns"]
-        assert item["kind"] == "required"
+        assert item["kind"] == kind
         text = item["message"]
     else:
-        assert "[required] Docker user-namespace remapping" in out
+        assert f"[{kind}] Docker user-namespace remapping" in out
         assert out.splitlines()[-1].startswith("Result is PASS")
         text = out
     if state == "remapped":
         assert "already remapped" in text and "2-3 minutes" not in text
+    elif state in ("stopped", "rolling-back"):
+        assert "stopped part-way" in text and "already remapped" not in text
     else:
         assert "2-3 minutes per site" in text and "three times" in text
         assert "orphan volume archives" in text and "10% headroom" in text
