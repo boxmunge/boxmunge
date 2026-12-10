@@ -12,6 +12,7 @@ import json
 import os
 import socket
 import struct
+import sys
 import threading
 from contextlib import ExitStack
 from pathlib import Path
@@ -45,6 +46,14 @@ def _peer_credentials(connection):
     return struct.unpack("iII", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
 
 
+class _RegistryUnreadable(Exception):
+    """Checked registration metadata cannot currently admit plugin peers."""
+
+
+class _WorkerTransportError(ActionError):
+    """The local worker transport failed before a response could be decoded."""
+
+
 class WorkerClient:
     def __init__(self, path=SOCKET):
         self.path = path
@@ -52,9 +61,7 @@ class WorkerClient:
     def relay(self, job_id, *, project, endpoint):
         try:
             return self.run(job_id)
-        except ActionError as exc:
-            if isinstance(exc, AppError) or exc.code is not ErrorCode.FAILED:
-                raise
+        except _WorkerTransportError as exc:
             raise AppError(ErrorCode.APP_UNREACHABLE, project, endpoint, exc.message) from exc
 
     def run(self, job_id):
@@ -76,7 +83,7 @@ class WorkerClient:
                 raise remote_error(error, "App worker API refused the request. Inspect the job and app state over SSH.")
             return doc["data"]
         except (OSError, http.client.HTTPException, ValueError) as exc:
-            raise ActionError(ErrorCode.FAILED, f"Host worker API did not answer: {exc}. The app may already have acted. "
+            raise _WorkerTransportError(ErrorCode.FAILED, f"Host worker API did not answer: {exc}. The app may already have acted. "
                               f"Inspect job show {job_id} and the app's state before trying again.") from exc
         finally:
             connection.close()
@@ -141,6 +148,8 @@ class AppWorkerApiApp(ApiApp):
         self._plugin_connections = self._host_connections = self._deploy_connections = 0
         self._plugin_cache_key, self._plugin_cache_uids = object(), frozenset()
         self._plugin_cache_lock = threading.Lock()
+        self._plugin_cache_error = None
+        self._plugin_error_logged_key = object()
 
     @staticmethod
     def _file_version(fd, owner):
@@ -177,10 +186,37 @@ class AppWorkerApiApp(ApiApp):
                         # Remap metadata is only a capacity prefilter. Normal
                         # handlers still validate the complete daemon mapping.
                         uids = frozenset(offset + grant.uid for grant in grants.values() if grant.phase == "active")
-                    except (OSError, ValueError, StateError, RemapError):
+                    except (OSError, ValueError, StateError, RemapError) as exc:
+                        self._log_registration_error(exc, key)
+                        cause = exc
+                        while cause is not None:
+                            if isinstance(cause, OSError):
+                                raise _RegistryUnreadable(str(exc)) from exc
+                            cause = cause.__cause__ or cause.__context__
+                        self._plugin_cache_error = str(exc)
                         uids = frozenset()
+                    else:
+                        self._plugin_cache_error = None
+                        self._plugin_error_logged_key = object()
                     self._plugin_cache_key, self._plugin_cache_uids = key, uids
+                if self._plugin_cache_error is not None:
+                    raise _RegistryUnreadable(self._plugin_cache_error)
                 return self._plugin_cache_uids
+
+    def _log_registration_error(self, exc, key):
+        if key != self._plugin_error_logged_key:
+            from boxmunge.log import log_error
+            self._plugin_error_logged_key = key
+            message = f"Cannot read plugin capacity registrations: {exc}"
+            try:
+                log_error("apid-worker", message, self._invoker.paths)
+            except OSError:
+                # Descriptor exhaustion can prevent opening the log itself.
+                # stderr is already open; preserve the admission refusal.
+                try:
+                    print(f"apid-worker: {message}", file=sys.stderr)
+                except OSError:
+                    pass
 
     def _plugin_connection_limit(self):
         return len(self._active_plugin_uids()) * PEER_CONNECTIONS
@@ -204,10 +240,13 @@ class AppWorkerApiApp(ApiApp):
             from boxmunge.state import StateError
             try:
                 plugin_uids = self._active_plugin_uids()
-            except (OSError, ValueError, StateError):
-                return None  # An unreadable registration never spends host capacity.
+            except _RegistryUnreadable as exc:
+                raise ActionError(ErrorCode.UNAVAILABLE, "Plugin registrations are unreadable. Retry shortly; inspect plugins.yml over SSH if this persists.") from exc
+            except (OSError, ValueError, StateError) as exc:
+                self._log_registration_error(exc, "metadata-open")
+                raise ActionError(ErrorCode.UNAVAILABLE, "Plugin registrations are unreadable. Retry shortly; inspect plugins.yml over SSH if this persists.") from exc
             if uid not in plugin_uids:
-                return None
+                raise ActionError(ErrorCode.UNAVAILABLE, "This UID is not a registered active plugin. Inspect plugin list over SSH.")
             plugin_limit = len(plugin_uids) * PEER_CONNECTIONS
         with self._short_lock:
             if host:

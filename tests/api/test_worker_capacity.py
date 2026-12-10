@@ -287,3 +287,64 @@ def test_grant_reader_borrows_the_exact_descriptor_and_checks_its_file_kind(path
     finally:
         os.close(pipe_read)
         os.close(pipe_write)
+
+
+@pytest.mark.parametrize("source", ["registry", "offset"])
+def test_temporary_metadata_read_failure_is_retried_and_logged_once(sock_path, paths, monkeypatch, source):
+    import errno
+    from boxmunge.state import StateError
+    from boxmunge.userns.offset import RemapError
+    with worker_server(sock_path, paths, monkeypatch, 1) as worker:
+        grants = worker.app._invoker._authorization.grants
+        calls, logs = [], []
+        original = grants.read if source == "registry" else __import__("boxmunge.userns.offset", fromlist=["recorded_offset"]).recorded_offset
+        def transient(*args, **kwargs):
+            calls.append(True)
+            if len(calls) <= 2:
+                try:
+                    raise OSError(errno.EMFILE, "Too many open files")
+                except OSError as exc:
+                    raise (StateError if source == "registry" else RemapError)("metadata temporarily unreadable") from exc
+            return original(*args, **kwargs)
+        if source == "registry":
+            monkeypatch.setattr(grants, "read", transient)
+        else:
+            monkeypatch.setattr("boxmunge.userns.offset.recorded_offset", transient)
+        monkeypatch.setattr("boxmunge.log.log_error", lambda *args, **kwargs: logs.append(args))
+        messages = []
+        for _ in range(2):
+            status, body = worker.request(62000, "/v1/local/plugin", {})
+            assert status == 503
+            messages.append(body["error"]["message"])
+            worker.wait_count(0)
+        assert worker.request(62000, "/v1/local/plugin", {})[0] == 200
+        assert all("unreadable" in message for message in messages)
+        assert len(calls) == 3
+        assert len(logs) == 1
+        worker.wait_count(0)
+        assert worker.app._plugin_connections == 0
+
+
+def test_unregistered_peer_has_its_own_refusal(sock_path, paths, monkeypatch):
+    with worker_server(sock_path, paths, monkeypatch, 1) as worker:
+        status, body = worker.request(63000, "/v1/local/plugin", {})
+        assert status == 503
+        assert "registered active plugin" in body["error"]["message"]
+        assert "already serving" not in body["error"]["message"]
+        assert not worker.calls
+
+
+def test_registration_logging_failure_does_not_escape_admission(sock_path, paths, monkeypatch, capsys):
+    import errno
+    with worker_server(sock_path, paths, monkeypatch, 1) as worker:
+        def unreadable(**kwargs):
+            raise OSError(errno.EMFILE, "registry descriptors exhausted")
+        def no_log_descriptor(*args, **kwargs):
+            raise OSError(errno.EMFILE, "log descriptors exhausted")
+        monkeypatch.setattr(worker.app._invoker._authorization.grants, "read", unreadable)
+        monkeypatch.setattr("boxmunge.log.log_error", no_log_descriptor)
+        for _ in range(2):
+            status, body = worker.request(62000, "/v1/local/plugin", {})
+            assert status == 503
+            assert "unreadable" in body["error"]["message"]
+        assert capsys.readouterr().err.count("registry descriptors exhausted") == 1

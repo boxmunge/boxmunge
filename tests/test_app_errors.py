@@ -89,3 +89,26 @@ def test_project_health_warns_when_admin_connection_is_refused(paths, monkeypatc
     assert "BOXMUNGE_ADMIN_SOCKET" in result["admin"]["message"]
     assert f"ui app-keys provision {project}" in result["admin"]["message"]
     assert seen[0][1] == {"uid": 101000, "gid": 101000, "timeout": 1}
+
+
+@pytest.mark.parametrize("code", [ErrorCode.FAILED, ErrorCode.UNAVAILABLE, ErrorCode.FORBIDDEN])
+def test_worker_relay_preserves_nontransport_failure_codes(monkeypatch, code):
+    from boxmunge.api.app_worker import WorkerClient
+    from boxmunge.api.result import ActionError
+    client = WorkerClient()
+    error = ActionError(code, "The host worker refused its current state.")
+    def refused(_):
+        raise error
+    monkeypatch.setattr(client, "run", refused)
+    with pytest.raises(ActionError) as exc:
+        client.relay("job", project="myapp", endpoint="reset")
+    assert exc.value is error
+
+
+def test_worker_relay_adds_context_to_transport_failure(tmp_path):
+    from boxmunge.api.app_worker import WorkerClient
+    client = WorkerClient(tmp_path / "absent.sock")
+    with pytest.raises(AppError) as exc:
+        client.relay("job", project="myapp", endpoint="reset")
+    assert exc.value.code is ErrorCode.APP_UNREACHABLE
+    assert exc.value.project == "myapp" and exc.value.endpoint == "reset"

@@ -71,6 +71,8 @@ class PeerStopping:
     """End an idle stream when its peer leaves, without waiting for a heartbeat."""
     def __init__(self, stopping, peer):
         self.stopping, self.peer = stopping, peer
+        self.poller = select.poll()
+        self.poller.register(peer, select.POLLIN | select.POLLHUP | select.POLLERR)
 
     def is_set(self):
         if self.stopping.is_set():
@@ -78,8 +80,8 @@ class PeerStopping:
         try:
             # Streams take no further input and close after their response.
             # EOF or unexpected pipelined bytes both retire this subscriber.
-            return bool(select.select([self.peer], [], [], 0)[0])
-        except (OSError, ValueError):
+            return bool(self.poller.poll(0))
+        except OSError:
             return True
 
     def wait(self, timeout):
@@ -89,9 +91,9 @@ class PeerStopping:
             if remaining <= 0:
                 return False
             try:
-                if select.select([self.peer], [], [], min(remaining, .2))[0]:
+                if self.poller.poll(max(1, int(min(remaining, .2) * 1000))):
                     return True
-            except (OSError, ValueError):
+            except OSError:
                 return True
         return True
 
@@ -530,10 +532,14 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
             self.server_address = self.socket.getsockname()
 
     def process_request(self, request: Any, client_address: Any) -> None:
-        if hasattr(self.app, "acquire_connection"):
-            release = self.app.acquire_connection(request)
-        else:
-            release = self._slots.release if self._slots.acquire(blocking=False) else None
+        try:
+            if hasattr(self.app, "acquire_connection"):
+                release = self.app.acquire_connection(request)
+            else:
+                release = self._slots.release if self._slots.acquire(blocking=False) else None
+        except ActionError as exc:
+            self._refuse_busy(request, exc)
+            return
         if release is None:
             self._refuse_busy(request)
             return
@@ -599,8 +605,8 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
                 raise ServerError(f"{len(self._live)} requests still running "
                                   f"{timeout:g}s after shutdown")
 
-    def _refuse_busy(self, request: Any) -> None:
-        error = ActionError(ErrorCode.UNAVAILABLE,
+    def _refuse_busy(self, request: Any, error=None) -> None:
+        error = error or ActionError(ErrorCode.UNAVAILABLE,
                             f"apid is already serving {self._max_connections} connections; "
                             f"retry shortly.")
         payload = (json.dumps(error_body(error)) + "\n").encode()

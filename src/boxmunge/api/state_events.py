@@ -50,15 +50,18 @@ class _KernelEvents:
         deadline = time.monotonic() + max(0, timeout)
         while self.fd is not None:
             remaining = max(0, deadline - time.monotonic())
-            if not select.select([self.fd], [], [], remaining)[0]:
-                return False
-            root_state._check(self.directory, root_state.OWNER, directory=True)
             if self.queue is not None:
-                events = self.queue.control(None, 8, 0)
+                events = self.queue.control(None, 8, remaining)
+                root_state._check(self.directory, root_state.OWNER, directory=True)
                 invalid = select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE
                 if any(event.fflags & invalid for event in events):
                     raise StateError('The private UI directory changed. Reconnect after inspecting UI services over SSH.')
                 return bool(events)
+            poller = select.poll()
+            poller.register(self.fd, select.POLLIN | select.POLLHUP | select.POLLERR)
+            if not poller.poll(max(0, int(remaining * 1000))):
+                return False
+            root_state._check(self.directory, root_state.OWNER, directory=True)
             try:
                 raw = os.read(self.fd, 64 * 1024)
             except BlockingIOError:
