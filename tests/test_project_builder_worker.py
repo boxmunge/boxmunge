@@ -403,6 +403,8 @@ def test_remove_all_workers_removes_each_worker_and_every_cache(monkeypatch, cap
         if cmd[1] == 'ps':
             assert f'label={builders.WORKER_LABEL}' in cmd
             return done('a\nb\nc\nd\ne\n')
+        if cmd[1:3] == ['container', 'inspect'] and cmd[3:] == ['leaked']:
+            return done(json.dumps([{'Id': 'leaked', 'Config': {'Labels': {builders.CHOWN_LABEL: 'x'}}}]))
         if cmd[1:3] == ['container', 'inspect']:
             return done(json.dumps(docs))
         if cmd[1:3] == ['volume', 'ls']:
@@ -482,15 +484,49 @@ def test_a_remapped_box_ignores_the_steps_block(monkeypatch):
     assert builders.ensure('shop') == BUILDER
 
 
+def _one_shot(cid, **labels):
+    return {'Id': cid, 'Config': {'Labels': {builders.CHOWN_LABEL: CACHE, **labels}}}
+
+
+def _with_leaked(fake, docs):
+    """`fake`, with `docs` as the containers the one-shot label finds."""
+    def run(cmd, **kwargs):
+        if cmd[1] == 'ps' and any(a.startswith(f'label={builders.CHOWN_LABEL}') for a in cmd):
+            fake.calls.append(cmd)
+            return done(''.join(d['Id'] + '\n' for d in docs))
+        if cmd[1:3] == ['container', 'inspect'] and cmd[3:] == [d['Id'] for d in docs]:
+            fake.calls.append(cmd)
+            return done(json.dumps(docs))
+        return fake(cmd, **kwargs)
+    return run
+
+
 def test_a_one_shot_a_crash_left_is_removed_before_the_cache_is_touched(monkeypatch):
     fake = FakeDocker()
-    def run(cmd, **kwargs):
-        if cmd[1] == 'ps' and f'label={builders.CHOWN_LABEL}={CACHE}' in cmd:
-            fake.calls.append(cmd)
-            return done('leaked1\n')
-        return fake(cmd, **kwargs)
-    _use(monkeypatch, run)
+    # A project's own service carrying the label is the project's: never removed.
+    _use(monkeypatch, _with_leaked(fake, [_one_shot('leaked1'),
+                                          _one_shot('shop-web-1', **{'com.docker.compose.project': 'shop'})]))
     builders.ensure('shop')
     rm = ['docker', 'rm', '--force', '--', 'leaked1']
-    assert rm in fake.calls
+    assert rm in fake.calls and ['docker', 'rm', '--force', '--', 'shop-web-1'] not in fake.calls
     assert fake.calls.index(rm) < next(i for i, c in enumerate(fake.calls) if c[1:3] == ['volume', 'create'])
+
+
+def test_project_delete_clears_a_leaked_one_shot_before_the_cache(monkeypatch):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+    _use(monkeypatch, _with_leaked(fake, [_one_shot('leaked1')]))
+    builders.remove('shop')
+    rm = fake.calls.index(['docker', 'rm', '--force', '--', 'leaked1'])
+    assert rm < fake.calls.index(['docker', 'volume', 'rm', '--', CACHE]) and fake.volumes == {}
+
+
+def test_a_failed_chown_keeps_a_warm_cache_that_was_already_the_workers(monkeypatch):
+    """The worker could not start and is recreated: its cache, made for these
+    ids, stays; only a volume this call made is removed (the test above)."""
+    fake = FakeDocker(spec='0123456789abcdef', builder=REGISTERED,
+                      fail={'run --rm': DockerError('no space left on device')})
+    _use(monkeypatch, fake)
+    monkeypatch.setattr(builders, '_has_image', lambda: True)
+    with pytest.raises(DockerError, match='no space'):
+        builders.ensure('shop')
+    assert fake.volumes == {CACHE: OWNER}

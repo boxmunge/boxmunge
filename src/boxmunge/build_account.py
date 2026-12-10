@@ -70,9 +70,10 @@ def _step_block(uid: int) -> tuple[int | None, str | None]:
         return None, (f"the build workers' account {ACCOUNT} has no build-step ids reserved in "
                       f"/etc/subuid and /etc/subgid; {_FIX} to reserve them")
     if not (len(u) == len(g) == 1 and u[0].start == g[0].start
-            and u[0].count == g[0].count == STEP_COUNT and u[0].start >= _STEP_FLOOR):
+            and u[0].count == g[0].count == STEP_COUNT and u[0].start >= _STEP_FLOOR
+            and u[0].start % STEP_COUNT == 0 and u[0].start + STEP_COUNT - 1 <= _MAX_SUBID):
         return None, (f"the build workers' account {ACCOUNT} has subordinate ids other than one "
-                      f"block of {STEP_COUNT} above 1,000,000 at the same start in both files "
+                      f"aligned block of {STEP_COUNT} above 1,000,000 at the same start in both files "
                       f"({u} / {g}); fix /etc/subuid and /etc/subgid by hand, then {_FIX}")
     return u[0].start, None
 

@@ -37,7 +37,8 @@ from contextlib import contextmanager
 
 from boxmunge.build_account import STEP_COUNT, BuildIds, step_ids_problem, worker_ids
 from boxmunge.build_cache import (
-    CACHE_LABEL, CHOWN_LABEL, cache_name, legacy_cache_name, owner_value, remove_cache, worker_caches,
+    CACHE_LABEL, CHOWN_LABEL, cache_name, is_cache_chown, legacy_cache_name, owner_value, remove_cache,
+    worker_caches,
 )
 from boxmunge.docker_run import DockerError, run
 from boxmunge.paths import BoxPaths, validate_project_name
@@ -146,13 +147,16 @@ def _volume_labels(cache: str) -> dict[str, str] | None:
 
 
 def _remove_chown_containers(cache: str | None = None) -> list[str]:
-    """Remove one-shots (CHOWN_LABEL) a daemon crash left behind, for one
-    cache or all: one holds its volume, so the volume could not be removed."""
+    """Remove one-shots (build_cache.is_cache_chown) a daemon crash left
+    behind, for one cache or all: one holds its volume, so the volume could
+    not be removed. A project's own container carrying the label is not one."""
     label = CHOWN_LABEL if cache is None else f'{CHOWN_LABEL}={cache}'
     ids = run(['docker', 'ps', '-aq', '--no-trunc', '--filter', f'label={label}'], capture=True).stdout.split()
-    for cid in ids:
+    docs = json.loads(run(['docker', 'container', 'inspect', *ids], capture=True).stdout) if ids else []
+    leaked = [d["Id"] for d in docs if is_cache_chown(d)]
+    for cid in leaked:
         run(['docker', 'rm', '--force', '--', cid], capture=True)
-    return ids
+    return leaked
 
 
 def _ensure_volume(cache: str, ids: BuildIds, remapped: bool) -> None:
@@ -168,7 +172,8 @@ def _ensure_volume(cache: str, ids: BuildIds, remapped: bool) -> None:
               f"(the next build starts with an empty cache).")
         remove_cache(cache)
         labels = None
-    if labels is None:
+    made = labels is None
+    if made:
         run(['docker', 'volume', 'create', '--label', f'{CACHE_LABEL}={want}', cache], capture=True)
         # create hands back a volume of that name unchanged: check it is the one asked for.
         if (_volume_labels(cache) or {}).get(CACHE_LABEL) != want:
@@ -185,7 +190,10 @@ def _ensure_volume(cache: str, ids: BuildIds, remapped: bool) -> None:
              '--mount', f'type=volume,src={cache},dst={_STATE_DIR},volume-nocopy',
              '--', BUILDKIT_IMAGE, _owner(ids), _STATE_DIR], capture=True)
     except DockerError:
-        run(['docker', 'volume', 'rm', '--', cache], capture=True, check=False)
+        # A volume this call made goes again; a warm cache that was already
+        # the worker's stays (the next build retries the chown).
+        if made:
+            run(['docker', 'volume', 'rm', '--', cache], capture=True, check=False)
         raise
 
 
@@ -375,6 +383,7 @@ def remove(project: str) -> None:
     and this user's builder entry."""
     name, worker = builder_name(project), worker_name(project)
     cache, legacy = cache_name(project), legacy_cache_name(project)
+    _remove_chown_containers(cache)  # a leaked one would hold the cache
     for cmd, what in (
             (['docker', 'buildx', 'rm', '--force', name], f"project builder {name}"),
             (['docker', 'rm', '--force', '--', worker], f"build worker {worker}"),

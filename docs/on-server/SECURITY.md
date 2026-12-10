@@ -379,10 +379,10 @@ range and id (builds refuse, and `health` warns, if another account's range or
 id comes to overlap it). On a box that does not remap, the worker runs as that
 account on the host, which nobody logs in as. Before 0.12.8 it was uid 1000,
 often the first login account, and steps used 100000-165535, which cloud
-images usually give that same account as its subordinate range. Its uid is a system one, so a project service may run as
-the same number (images often use 999): a number, not an account, which gives
-neither access to the other's files outside Docker. All projects' workers share
-the account.
+images usually give that same account as its subordinate range. Its uid is a
+system one, so a project service may run as the same number (images often use
+999): a number, not an account, which gives neither access to the other's files
+outside Docker. All projects' workers share the account.
 Rootless BuildKit gives each build step a user namespace of its own, which
 Docker's default seccomp profile, AppArmor profile and masked `/proc` paths
 forbid, so the worker runs without those three: build steps reach a wider

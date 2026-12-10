@@ -9,8 +9,9 @@
 # but the build workers. Its passwd entry reserves the uid, so no other account
 # is given it; its one block of subordinate ids, above 1,000,000 and clear of
 # every other range and id, is reserved for build steps on a box that does not
-# remap (build_account). An existing account of that name is
-# never changed: this release's own check (python -m boxmunge.build_account,
+# remap (build_account). An existing account of that name is never changed,
+# but for reserving its block when no line of /etc/subuid or /etc/subgid names
+# it: this release's own check (python -m boxmunge.build_account,
 # the rule builds use) must find it usable, or the step fails naming the fix;
 # install.sh then notes it incomplete, and builds fail naming the same.
 set -euo pipefail
