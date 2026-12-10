@@ -140,13 +140,5 @@ def enable(paths, host):
                 pin.image_reference, pin.version, pin.identity(), confirm=confirm)
         record = _step("starter install", _install_command(pin), install)
         print(f"Starter {record['name']} installed at https://{record['host']}.")
-        from boxmunge.api.actions import build_registry
-        from boxmunge.api.ceremonies import Ceremonies
-        from boxmunge.api.plugin_grants import PluginGrants
-        from boxmunge.api.principal import Principal
-        def enroll():
-            service = Ceremonies(paths, host, build_registry(), authorize_resource=PluginGrants(paths).authorize)
-            return service.enrollment(Principal.operator("supervisor"), "passkey")
-        result = _step("enrollment", "ui enroll", enroll)
-        print(f"Open https://{host}/enroll/{result['id']}#token={result['token']}")
-        print("This link expires in ten minutes and works once. Keep it private.")
+        from boxmunge.commands.ui_cmd import run
+        _step("enrollment", "ui enroll", lambda: run(["enroll"], paths))
