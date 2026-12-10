@@ -47,7 +47,8 @@ def test_project_name_is_required(func, tmp_path: Path) -> None:
     run.assert_not_called()
 
 
-@pytest.mark.parametrize("bad", ["", "../x", "Other", "a b", "shop-staging-staging", "caddy-staging"])
+@pytest.mark.parametrize("bad", ["", "../x", "Other", "a b", "shop-staging-staging", "caddy-staging",
+                                 "boxmunge-selftest-staging"])
 def test_invalid_compose_project_name_runs_nothing(bad: str, tmp_path: Path) -> None:
     with patch("boxmunge.docker._run") as run, pytest.raises(ValueError):
         docker.compose_up(tmp_path, project_name=bad)

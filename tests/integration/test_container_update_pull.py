@@ -60,7 +60,12 @@ def test_built_service_with_local_image_name_is_not_pulled(mixed_project):
     plain = subprocess.run(["docker", "compose", "-p", name, "pull"], cwd=project_dir,
                            capture_output=True, text=True, check=False)
     assert plain.returncode != 0
-    assert "pull access denied" in plain.stderr
+    # Docker Hub answers a name it has never had with "pull access denied";
+    # CI's Docker Hub mirror (scripts/ci-images.py, which allows this name's
+    # 404) answers "not found". Either way: no registry has the local name.
+    local = f"{name}-web-local"
+    assert ("pull access denied" in plain.stderr
+            or f"docker.io/library/{local}:latest: not found" in plain.stderr), plain.stderr
 
     target = UpdateTarget(name=name, project_dir=project_dir, compose_files=["compose.yml"],
                           strategy="leave_broken", has_backup=False, cooldown_hours=24)

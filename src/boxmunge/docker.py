@@ -17,6 +17,8 @@ from boxmunge.docker_run import DockerError, run as _run
 from boxmunge.lock_file import LockFile
 from boxmunge.paths import (
     RESERVED_PROJECT_NAMES,
+    SELF_TEST_PROJECT,
+    InvalidProjectName,
     STAGING_SUFFIX,
     validate_storage_project_name,
 )
@@ -51,8 +53,11 @@ class CaddyConfigRejected(DockerError):
 
 
 def check_compose_project_name(name: str) -> None:
-    """Raise ValueError unless `name` is a project name, its staging name,
-    or one of the platform's own stacks (RESERVED_PROJECT_NAMES).
+    """Raise ValueError unless `name` is a stored project's name
+    (validate_storage_project_name: registered platform-prefixed names and
+    the self-test's included), such a project's staging name (never the
+    self-test's: it has no staging copy), or one of the platform's own
+    stacks (RESERVED_PROJECT_NAMES).
 
     Every compose invocation names its project explicitly with `-p`, so a
     compose file's top-level `name:` or the directory name can never
@@ -60,15 +65,22 @@ def check_compose_project_name(name: str) -> None:
     """
     if name in RESERVED_PROJECT_NAMES:
         return
-    base = name
     if isinstance(name, str) and name.endswith(STAGING_SUFFIX):
-        base = name[:-len(STAGING_SUFFIX)]
-    validate_storage_project_name(base)
+        _check_staged_project(name[:-len(STAGING_SUFFIX)])
+        return
+    validate_storage_project_name(name)
+
+
+def _check_staged_project(project: str) -> None:
+    """A stored project may have a staging copy; the self-test never does."""
+    if project == SELF_TEST_PROJECT:
+        raise InvalidProjectName(f"{project!r}: the self-test has no staging copy")
+    validate_storage_project_name(project)
 
 
 def staging_compose_project(project: str) -> str:
     """Return the compose project name of a project's staging copy."""
-    validate_storage_project_name(project)
+    _check_staged_project(project)
     return f"{project}{STAGING_SUFFIX}"
 
 

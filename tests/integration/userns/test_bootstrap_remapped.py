@@ -17,7 +17,8 @@ from boxmunge.paths import BoxPaths
 from boxmunge.userns.journal import load_journal
 from tests.integration.userns.conftest import USERNS_DIND
 from tests.integration.userns.dockerd import (
-    BUSYBOX, DAEMON_JSON, ProcessDaemon, prior_daemon_json, write_daemon_json,
+    BUSYBOX, DAEMON_JSON, ProcessDaemon, prior_daemon_json, reapply_ci_mirror,
+    write_daemon_json,
 )
 
 pytestmark = USERNS_DIND
@@ -94,6 +95,7 @@ def test_fresh_install_is_remapped_and_caddy_works(daemon, tmp_path: Path) -> No
     before = userns('userns_preflight && userns_before_docker && echo "$USERNS_OFFSET"')
     assert before.returncode == 0, before.stderr
     s = int(before.stdout)
+    reapply_ci_mirror()  # init-host wrote its own daemon.json whole
     daemon.stop()  # init-host Step 10: systemctl restart docker
     daemon.start()
     verify = userns(f"userns_verify {s}")
@@ -107,6 +109,7 @@ def test_fresh_install_is_remapped_and_caddy_works(daemon, tmp_path: Path) -> No
     done = userns(f"userns_record {s} && userns_journal_committed {s}", root)
     assert done.returncode == 0, done.stderr
     journal = load_journal(BoxPaths(root=root))  # the migration's reader, as root
+    assert journal is not None
     assert (journal.phase, journal.offset, journal.fresh_install) == ("committed", s, True)
 
     docker("pull", "-q", CADDY)

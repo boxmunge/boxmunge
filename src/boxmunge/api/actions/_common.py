@@ -15,7 +15,7 @@ from boxmunge.cve.autofix_view import autofixing_summary, record_view
 from boxmunge.cve.quarantine import QUARANTINE_TEXT_FIELDS, checked_quarantine_record
 from boxmunge.cve.scan_state import stored_enum
 from boxmunge.cve.scanner import Severity
-from boxmunge.paths import BoxPaths, InvalidProjectName
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
 
 PROJECT_NAME_PATTERN = "[a-z0-9][a-z0-9-]{0,62}"
 PROJECT_PARAM: dict[str, Any] = {
@@ -90,8 +90,10 @@ def autofix_view(paths: BoxPaths, name: str, records: Sequence[PatchRecord],
 
 def project_path(paths: BoxPaths, name: str) -> Path:
     """Where the project's directory is or would be. A reserved or invalid
-    name is invalid_params and is never looked up."""
+    name is invalid_params and is never looked up: the admission rule, so the
+    self-test's project, which paths accept, is refused too."""
     try:
+        validate_project_name(name)
         return paths.project_dir(name)
     except InvalidProjectName as e:
         raise ActionError(ErrorCode.INVALID_PARAMS, str(e)) from e

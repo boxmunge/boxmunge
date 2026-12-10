@@ -12,16 +12,17 @@ surface small. Exactly one of:
     sign <project> <temp-name> <final-name> prints the sidecar for the temp
 
 It trusts nothing from its caller but the names, and checks those: the
-project's name; the temp's name (`.encrypt-<12 hex>.tmp`, as backup's
-mkstemp_beneath makes it); the final name, which must parse as this
-project's snapshot and not exist yet. projects/<p>/backups/ is reached by
-descriptors that follow no link, and the scope `project:<p>` comes from that
-walk, never from an argument. The temp is opened beneath it no-follow and
-non-blocking and must be a regular file with one link, owned by the
-platform owner (the owner of projects/), within backup_signing.max_size; it
-is hashed from that descriptor under a time limit. The signer writes nothing
-but its log line, never reads stdin and takes no lock (the caller holds the
-project's). The caller writes the sidecar.
+project's name (validate_storage_project_name, so the self-test's too); the temp's
+name (`.encrypt-<12 hex>.tmp`, as backup's mkstemp_beneath makes it); the
+final name, which must parse as this project's snapshot and not exist yet.
+projects/<p>/backups/ is reached by descriptors that follow no link, and the
+scope `project:<p>` comes from that walk, never from an argument. The temp
+is opened beneath it no-follow and non-blocking and must be a regular file
+with one link, owned by the platform owner (the owner of projects/), within
+backup_signing.max_size; it is hashed from that descriptor under a time
+limit. The signer writes nothing but its log line, never reads stdin and
+takes no lock (the caller holds the project's). The caller writes the
+sidecar.
 
 Who may ask: euid 0 always (the wrapper runs as root). No SUDO_UID means a
 root caller (root callers drop SUDO_* first: signer_client.root_env).

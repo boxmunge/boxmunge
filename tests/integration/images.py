@@ -13,7 +13,9 @@ it imports from tests.integration, or in a file of tests/integration it names
 fails when a file here names an image-like reference that is in neither
 IMAGES nor NOT_IMAGES, so a new image cannot be left to luck. The remapped
 daemon's modules (userns/) pull their own images after each remap, into the
-store the remapped daemon uses, so they are not scanned.
+store the remapped daemon uses: they declare theirs in USERNS_IMAGES, which
+the same test checks over userns/. CI's Docker Hub mirror holds every image
+named here (scripts/ci-images.py).
 """
 from __future__ import annotations
 
@@ -72,6 +74,24 @@ NOT_IMAGES = frozenset({
     "service:db",                      # network_mode
 })
 
+# What userns/ names: the images its modules pull into the remapped daemon,
+# and the strings shaped like one that are not.
+USERNS_IMAGES = frozenset({
+    "alpine:3.21",
+    "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
+    "caddy:2-alpine",
+    "postgres:16-alpine",
+})
+USERNS_NOT_IMAGES = frozenset({
+    "boxmunge-probe-test:remapped",    # built by the test
+    "boxmunge.invalid/dind/highids:1", "boxmunge.invalid/dind/sweep:1",  # built by the tests
+    "i:03d",                           # an f-string format
+    "no:cacheprovider",                # pytest -p
+    "project:anon", "project:shop",    # expected output
+    "remote:box",                      # an rclone remote
+    "root:deploy",                     # user:group
+})
+
 IMAGE_LIKE = re.compile(
     r"(?<![\w./:-])((?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*"
     r":[A-Za-z0-9][A-Za-z0-9._-]*(?:@sha256:[0-9a-f]{64})?)(?![\w/:.-])")
@@ -87,6 +107,13 @@ def scanned_files() -> list[Path]:
     that are scanned."""
     return sorted(p for p in HERE.rglob("*") if p.is_file() and "userns" not in p.parts
                   and p != HERE / "images.py"
+                  and "__pycache__" not in p.parts
+                  and (p.suffix in SCANNED or p.name.startswith("Dockerfile")))
+
+
+def userns_files() -> list[Path]:
+    """The files of userns/ that are scanned for USERNS_IMAGES."""
+    return sorted(p for p in (HERE / "userns").rglob("*") if p.is_file()
                   and "__pycache__" not in p.parts
                   and (p.suffix in SCANNED or p.name.startswith("Dockerfile")))
 

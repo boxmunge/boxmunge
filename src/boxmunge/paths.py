@@ -97,7 +97,7 @@ def validate_storage_project_name(name: str) -> None:
 
 
 def _checked(name: str) -> str:
-    """Return *name* unchanged after validating it as a project name.
+    """Return *name* unchanged after validate_storage_project_name.
 
     Every BoxPaths method that turns a project name into a path calls this,
     so no caller (CLI, MCP, TUI, timers) can resolve a path outside its

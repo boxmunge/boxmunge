@@ -75,12 +75,27 @@ def test_names_outside_the_pattern_are_invalid(fixture_paths, name) -> None:
     assert error.code is ErrorCode.INVALID_PARAMS
 
 
-@pytest.mark.parametrize("name", ["caddy", "system", "shop-staging"])
+@pytest.mark.parametrize("name", ["caddy", "system", "shop-staging", "boxmunge-selftest"])
 def test_reserved_names_are_invalid_not_looked_up(fixture_paths, name) -> None:
     (fixture_paths.projects / name).mkdir()
     error = _code(fixture_paths, "project.get", {"project": name})
     assert error.code is ErrorCode.INVALID_PARAMS
     assert "reserved" in error.message
+
+
+def test_the_self_tests_project_is_no_projects_while_it_runs(fixture_paths) -> None:
+    """Paths accept the self-test's project (it stores under it), but no
+    action may name it: a job queued on it (existing_project, as the invoker
+    admits jobs) would act on a running self-test."""
+    from boxmunge.api.actions._common import existing_project
+    from boxmunge.paths import SELF_TEST_PROJECT
+    (fixture_paths.projects / SELF_TEST_PROJECT / "backups").mkdir(parents=True)
+    (fixture_paths.projects / SELF_TEST_PROJECT / "manifest.yml").write_text("project: x\n")
+    with pytest.raises(ActionError) as excinfo:
+        existing_project(fixture_paths, SELF_TEST_PROJECT)
+    assert excinfo.value.code is ErrorCode.INVALID_PARAMS and "reserved" in excinfo.value.message
+    error = _code(fixture_paths, "backups.list", {"project": SELF_TEST_PROJECT})
+    assert error.code is ErrorCode.INVALID_PARAMS
 
 
 def test_unknown_project_is_not_found(fixture_paths) -> None:

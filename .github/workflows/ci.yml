@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # CI's Docker Hub images: the registry storage and digest record the
+  # images job caches and the Docker jobs restore (scripts/ci-image-mirror.sh).
+  CI_IMAGE_MIRROR: /home/runner/ci-image-mirror
+
 concurrency:
   # A new push to a pull request cancels its superseded run. A push to main
   # is a group of its own (its run id): one merge never cancels the run of
@@ -55,9 +60,10 @@ jobs:
         # Fails in about a minute, before the full run below; `make check` is
         # this step plus ruff, run before pushing.
         run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m guard -q -n auto
-      - name: Server unit tests (includes pinning, file-length, and DCO-script lints)
+      - name: Remaining server unit tests (guards ran above)
         # One pytest-xdist worker per CPU; the suite is parallel-safe.
-        run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m 'not integration' -q -n auto
+        # The guard step already runs every guard; keep the two sets disjoint.
+        run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m 'not integration and not guard' -q -n auto
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.4'
@@ -135,6 +141,87 @@ jobs:
       - name: Version-check service tests
         run: cd services/version-check && python -m pytest tests -q
 
+  images:
+    # Docker Hub caps CI's pulls, and every Docker job pulled the same images.
+    # This job fetches each image the Docker jobs use (scripts/ci-images.py
+    # list) from Docker Hub once, through a pull-through registry, and caches
+    # that registry's storage under a key of the list and the week. Every
+    # Docker job needs it, restores the entry, and serves it to its daemons as
+    # their Docker Hub mirror: real pulls, with Docker Hub's digests, and
+    # none from Docker Hub. On a hit this job downloads nothing. An entry a
+    # pull request saves serves that pull request only; main's serves all.
+    # Skipped by the Docker jobs' scope rule, as they are.
+    runs-on: ubuntu-latest
+    # A cold fetch takes minutes; a stalled Docker Hub must not hold the run.
+    timeout-minutes: 20
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Can this change affect the Docker tests?
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        # Only a pull request may skip: a push to main runs these tiers in
+        # full. The same paths as the Docker jobs' scope step; the unit test
+        # test_nothing_the_docker_tiers_read_depends_on_a_skippable_path keeps
+        # every listed path out of what these tests read.
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "A push to main runs the Docker tests in full."
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bash scripts/ci-scope.sh --outside "$BASE" cli/ services/version-check/ \
+            docs/DEVELOPMENT.md docs/PLUGIN_API.md README.md CONTRIBUTING.md \
+            CODE_OF_CONDUCT.md SECURITY.md INSTALL.md
+      - name: The cache key of the image list
+        id: key
+        if: steps.scope.outputs.relevant == 'true'
+        run: echo "key=$(python3 scripts/ci-images.py key)" >> "$GITHUB_OUTPUT"
+      - name: Is the image list cached?
+        id: cache
+        if: steps.scope.outputs.relevant == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CI_IMAGE_MIRROR }}/storage
+            ${{ env.CI_IMAGE_MIRROR }}/digests.json
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - name: Start a pull-through registry to Docker Hub (on 127.0.0.1)
+        if: steps.scope.outputs.relevant == 'true' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          # Only the registry gets them (this step starts it in the
+          # background); empty on a fork's pull request: it pulls anonymously.
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          bash scripts/ci-image-mirror.sh install
+          bash scripts/ci-image-mirror.sh serve proxy
+      - name: Fetch every image from Docker Hub once, through it
+        if: steps.scope.outputs.relevant == 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/ci-image-mirror.sh populate
+          bash scripts/ci-image-mirror.sh stop
+          du -sh "$CI_IMAGE_MIRROR/storage"
+      - name: The storage alone serves every image whole, under the recorded digests
+        if: steps.scope.outputs.relevant == 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/ci-image-mirror.sh serve mirror
+          bash scripts/ci-image-mirror.sh verify
+      - name: Cache it
+        if: steps.scope.outputs.relevant == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CI_IMAGE_MIRROR }}/storage
+            ${{ env.CI_IMAGE_MIRROR }}/digests.json
+          key: ${{ steps.key.outputs.key }}
+
   integration:
     # Split into shards of whole test files that run in parallel, one runner
     # (and one Docker daemon) each; tests/shard.py balances them by measured
@@ -146,12 +233,8 @@ jobs:
     # contributor docs. Any other path runs them, including one added later
     # and never listed here. A push to main always runs them.
     name: integration (${{ matrix.shard }}/6)
+    needs: images
     runs-on: ubuntu-latest
-    env:
-      # 'true' when the repository has Docker Hub credentials (a fork's pull
-      # request gets no secrets): pulls then count against that account, not
-      # the runner's shared address. Without them the login step skips.
-      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     strategy:
       # A pull request's first failing shard cancels the rest of this matrix,
       # so the run ends (and `gh run view --log-failed` works) minutes sooner;
@@ -184,18 +267,31 @@ jobs:
           bash scripts/ci-scope.sh --outside "$BASE" cli/ services/version-check/ \
             docs/DEVELOPMENT.md docs/PLUGIN_API.md README.md CONTRIBUTING.md \
             CODE_OF_CONDUCT.md SECURITY.md INSTALL.md
+      - name: Restore CI's Docker Hub images (the images job's cache)
+        if: steps.scope.outputs.relevant == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CI_IMAGE_MIRROR }}/storage
+            ${{ env.CI_IMAGE_MIRROR }}/digests.json
+          key: ${{ needs.images.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Docker pulls docker.io images from them alone
+        if: steps.scope.outputs.relevant == 'true'
+        # canary: a pull by digest and one by tag reach the mirror and keep
+        # Docker Hub's digests (then they are removed again).
+        run: |
+          bash scripts/ci-image-mirror.sh install
+          bash scripts/ci-image-mirror.sh serve mirror
+          bash scripts/ci-image-mirror.sh verify
+          bash scripts/ci-image-mirror.sh use
+          bash scripts/ci-image-mirror.sh canary
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.scope.outputs.relevant == 'true'
         with:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: requirements*.txt
-      - name: Log in to Docker Hub
-        if: steps.scope.outputs.relevant == 'true' && env.DOCKERHUB_LOGIN == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Install age
         if: steps.scope.outputs.relevant == 'true'
         # apt retries a failed mirror download itself.
@@ -239,6 +335,15 @@ jobs:
           python scripts/ci-infra-retry.py reports/junit.xml --
           python -m pytest tests/ --ignore=tests/vm -m "integration and not userns_dind" -q
           --shard ${{ matrix.shard }}/6 --durations=15 --junitxml=reports/junit.xml
+      - name: No test pulled an image the mirror lacks (from Docker Hub)
+        # After a test failure too: a miss may be why it failed.
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        # The mirror's access log goes up with the test report.
+        run: |
+          if [ -f "$RUNNER_TEMP/ci-image-mirror.log" ]; then
+            sudo install -D -m 644 "$RUNNER_TEMP/ci-image-mirror.log" reports/ci-image-mirror.log
+          fi
+          bash scripts/ci-image-mirror.sh misses
       - name: Upload the test report
         # As soon as this shard ends, whether it passed or failed.
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
@@ -324,12 +429,8 @@ jobs:
     # is (the migration crash sweeps one per shard: `shard_by_test`), and is
     # skipped by the same scope rule.
     name: userns-dind (${{ matrix.daemon.label }}, ${{ matrix.shard }}/3)
+    needs: images
     runs-on: ubuntu-24.04
-    env:
-      # 'true' when the repository has Docker Hub credentials (a fork's pull
-      # request gets no secrets): pulls then count against that account, not
-      # the runner's shared address. Without them the login step skips.
-      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     strategy:
       # A pull request's first failing shard cancels the rest of this matrix,
       # so the run ends (and `gh run view --log-failed` works) minutes sooner;
@@ -374,25 +475,53 @@ jobs:
           bash scripts/ci-scope.sh --outside "$BASE" cli/ services/version-check/ \
             docs/DEVELOPMENT.md docs/PLUGIN_API.md README.md CONTRIBUTING.md \
             CODE_OF_CONDUCT.md SECURITY.md INSTALL.md
-      - name: Log in to Docker Hub (run-in-dind.sh hands the login to the dind daemon's client)
-        if: steps.scope.outputs.relevant == 'true' && env.DOCKERHUB_LOGIN == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - name: Restore CI's Docker Hub images (the images job's cache)
+        if: steps.scope.outputs.relevant == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          path: |
+            ${{ env.CI_IMAGE_MIRROR }}/storage
+            ${{ env.CI_IMAGE_MIRROR }}/digests.json
+          key: ${{ needs.images.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Docker pulls docker.io images from them alone
+        if: steps.scope.outputs.relevant == 'true'
+        # canary: a pull by digest and one by tag reach the mirror and keep
+        # Docker Hub's digests (then they are removed again).
+        run: |
+          bash scripts/ci-image-mirror.sh install
+          bash scripts/ci-image-mirror.sh serve mirror
+          bash scripts/ci-image-mirror.sh verify
+          bash scripts/ci-image-mirror.sh use
+          bash scripts/ci-image-mirror.sh canary
       - name: Remapped-daemon tests (privileged dind)
         if: steps.scope.outputs.relevant == 'true'
         # Run once more only on an infrastructure failure, as integration's.
+        # The dind daemons pull through the runner's mirror too (port: that
+        # of scripts/ci-image-mirror.sh), after every remap as well;
+        # run-in-dind.sh runs the canary there on the mounted log and record.
         run: >-
-          mkdir -p "$HOME/.docker" &&
           python3 scripts/ci-infra-retry.py reports/junit.xml --
           docker run --rm --privileged
           -e BOXMUNGE_DIND_PRIOR_STORE=${{ matrix.daemon.prior_store }}
-          -v "$PWD:/src:ro" -v "$PWD/reports:/reports" -v "$HOME/.docker:/run/host-docker:ro"
+          --add-host ci-image-mirror:host-gateway
+          -e BOXMUNGE_DIND_REGISTRY_MIRROR=http://ci-image-mirror:47301
+          -v "$RUNNER_TEMP/ci-image-mirror.log:/run/ci-image-mirror/log:ro"
+          -v "$CI_IMAGE_MIRROR/digests.json:/run/ci-image-mirror/digests.json:ro"
+          -v "$PWD:/src:ro" -v "$PWD/reports:/reports"
           --entrypoint sh "${{ matrix.daemon.image }}"
           /src/tests/integration/userns/run-in-dind.sh
           tests/integration/userns --shard ${{ matrix.shard }}/3 --durations=15
           --junitxml=/reports/junit.xml
+      - name: No test pulled an image the mirror lacks (from Docker Hub)
+        # After a test failure too: a miss may be why it failed.
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        # The mirror's access log goes up with the test report.
+        run: |
+          if [ -f "$RUNNER_TEMP/ci-image-mirror.log" ]; then
+            sudo install -D -m 644 "$RUNNER_TEMP/ci-image-mirror.log" reports/ci-image-mirror.log
+          fi
+          bash scripts/ci-image-mirror.sh misses
       - name: Upload the test report
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -422,7 +551,7 @@ jobs:
     # `always()` so a failed or cancelled job fails this check rather than
     # skipping it. Add every new job to `needs`.
     if: always()
-    needs: [lint, unit, locks, cli, version-check, integration, userns-dind, dco, arm64]
+    needs: [lint, unit, locks, cli, version-check, images, integration, userns-dind, dco, arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

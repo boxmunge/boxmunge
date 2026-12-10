@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from tests.integration.images import (
-    HERE, IMAGES, NOT_IMAGES, image_like, named_by, scanned_files,
+    HERE, IMAGES, NOT_IMAGES, USERNS_IMAGES, USERNS_NOT_IMAGES, image_like, named_by,
+    scanned_files, userns_files,
 )
 
 
@@ -26,6 +27,16 @@ def test_no_declaration_is_stale() -> None:
     named = {ref for path in scanned_files() for ref in image_like(path.read_text())}
     assert IMAGES - named == set() and NOT_IMAGES - named == set()
     assert IMAGES & NOT_IMAGES == set()
+
+
+def test_userns_declares_every_image_like_reference_and_nothing_stale() -> None:
+    """The remapped daemon's modules pull their own images; CI's image mirror
+    (scripts/ci-images.py) holds only what USERNS_IMAGES declares."""
+    named = {ref for path in userns_files() for ref in image_like(path.read_text())}
+    assert named - USERNS_IMAGES - USERNS_NOT_IMAGES == set(), (
+        "name each in USERNS_IMAGES or USERNS_NOT_IMAGES (tests/integration/images.py)")
+    assert USERNS_IMAGES - named == set() and USERNS_NOT_IMAGES - named == set()
+    assert USERNS_IMAGES & USERNS_NOT_IMAGES == set()
 
 
 @pytest.mark.parametrize("module, image", [
