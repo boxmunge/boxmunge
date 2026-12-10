@@ -39,10 +39,15 @@ def read(paths, *, owner=0):
         raise StateError(f"Cannot read UI configuration: {exc}. Run sudo boxmunge-server ui setup --auth-host auth.example.com.") from exc
 
 
-def setup(paths, host):
+def check_setup_caller(host):
+    """Refuse a bad host or a non-root caller before any lock is taken."""
     validate_host(host)
     if os.geteuid() != 0:
         raise StateError("UI setup needs the supervisor account. Run sudo boxmunge-server ui setup --auth-host " + host)
+
+
+def setup(paths, host):
+    check_setup_caller(host)
     from boxmunge.plugin_store import require_stable_platform
     require_stable_platform(paths)
     with exclusive_lock(paths.config / "ui-setup.lock"):

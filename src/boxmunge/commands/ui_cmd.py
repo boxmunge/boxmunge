@@ -49,6 +49,8 @@ def run(args, paths):
         if not parsed.get("--auth-host"):
             usage_error("ui", "setup needs --auth-host auth.example.com")
         from boxmunge.fileutil import exclusive_lock
+        from boxmunge.ui_config import check_setup_caller
+        check_setup_caller(parsed.get("--auth-host"))
         with exclusive_lock(paths.upgrade_lock):
             setup_locked(paths, parsed.get("--auth-host"))
     elif args[0] == "teardown":
