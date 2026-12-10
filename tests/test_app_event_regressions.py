@@ -9,7 +9,9 @@ from boxmunge.app_event_hub import AppEventHub, Provider
 from boxmunge.app_event_parser import EventParser
 from boxmunge.app_event_transport import EventConnection
 from boxmunge.app_transport import TransportError
-from tests.test_app_events import SPEC, hub, messages, wait_for
+from tests.test_app_events import SPEC, hub as hub_fixture, messages, wait_for
+
+hub = hub_fixture
 
 
 @pytest.mark.parametrize("stage", ["line", "trailer", "chunk", "ending", "length"])

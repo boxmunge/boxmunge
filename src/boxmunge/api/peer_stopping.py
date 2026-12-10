@@ -33,4 +33,3 @@ class PeerStopping:
             except OSError:
                 return True
         return True
-
