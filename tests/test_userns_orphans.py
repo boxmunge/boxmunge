@@ -270,10 +270,22 @@ def test_operations_restore_recipe_matches_how_the_archive_is_written(paths, orp
     # sudo, not the caller's shell, opens the root-only archive.
     assert "sudo cat /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar \\\n    | sudo docker run" in remapped
     assert "<" not in remapped.replace("<new-volume>", "").replace("<id>", "")
-    assert "--rm -i --network none --pull never -v <new-volume>:/data" in remapped
+    assert "--rm -i --network none -v <new-volume>:/data" in remapped
     assert "--file - --directory /data" in remapped
-    assert remapped.index("docker pull debian:13-slim") < remapped.index("docker run")
     assert "docker run" not in unremapped and "volume inspect" in unremapped
+
+
+def test_the_restore_recipe_runs_the_canary_image_pinned_by_digest() -> None:
+    """The canary's FROM image (GNU tar, tracked by Dependabot, in CI's mirror)."""
+    import re
+    repo = Path(__file__).parents[1]
+    ref = re.search(r"^FROM (\S+)", (repo / "canary/Dockerfile").read_text(), re.M).group(1)
+    assert re.fullmatch(r"[\w.:/-]+@sha256:[0-9a-f]{64}", ref)
+    doc = (repo / "docs/on-server/OPERATIONS.md").read_text()
+    recipe = doc[doc.index("To get an orphan's data back"):doc.index("For a\ndisk-space refusal")]
+    remapped = next(b for b in recipe.split("```")[1::2] if "docker run" in b)
+    images = re.findall(r"^\s+(\S+@sha256:\S+) \\$", remapped, re.M)
+    assert images == [ref]
 
 
 def test_orphan_archive_size_counts_toward_the_disk_need(tmp_path, monkeypatch) -> None:

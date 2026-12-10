@@ -3334,15 +3334,16 @@ remapped box those ids must be shifted by the remap offset (`userns: offset:` in
 `boxmunge.yml`). Let the remapped daemon do it: extract inside a throwaway container, where
 each id N is written as N plus the offset, as the service expects. Do not extract into the
 volume's directory on the host: the files would keep unshifted owners the container cannot
-map. Any image with GNU tar will do. The archive is root-only, so `sudo cat` reads it (a `<`
-redirect would be opened by your own shell, and refused). Pull the image first if the box does
-not have it; `--pull never` then runs that copy and fetches nothing during the restore:
+map. The image is the one the canary is built from (`canary/Dockerfile`), pinned by digest and
+with GNU tar: a box that has run `self-test` has it, and otherwise `docker run` pulls exactly
+that digest. The archive is root-only, so `sudo cat` reads it (a `<` redirect would be opened
+by your own shell, and refused):
 
 ```bash
-sudo docker pull debian:13-slim
 sudo docker volume create <new-volume>
 sudo cat /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar \
-    | sudo docker run --rm -i --network none --pull never -v <new-volume>:/data debian:13-slim \
+    | sudo docker run --rm -i --network none -v <new-volume>:/data \
+        python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
         tar --extract --file - --directory /data --numeric-owner --same-owner \
             --same-permissions --xattrs --xattrs-include='*' --acls
 ```

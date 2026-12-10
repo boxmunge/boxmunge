@@ -315,12 +315,17 @@ def _orphan_archived(paths: BoxPaths, j, orphan: str, tmp_path: Path) -> None:
     assert os.lstat(tmp_path / "x").st_uid == 0
 
 
+# OPERATIONS.md's restore image, the canary's FROM (test_userns_orphans pins both).
+RESTORE_IMAGE = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+
+
 def _restore_recipe(archive: Path, volume: str) -> str:
     """OPERATIONS.md's restore on a remapped box, exactly as written there
     (without sudo: these tests run as root)."""
     doc = (sb.REPO / "docs" / "on-server" / "OPERATIONS.md").read_text()
     recipe = doc[doc.index("To get an orphan's data back"):]
     block = next(b for b in recipe.split("```")[1::2] if "docker run" in b)
+    assert RESTORE_IMAGE in block
     return (block.removeprefix("bash\n").replace("sudo ", "")
             .replace("/opt/boxmunge/upgrade-root/userns-orphans/<id>.tar", str(archive))
             .replace("<new-volume>", volume))
@@ -340,7 +345,7 @@ def _restored_on_the_remapped_daemon(paths: BoxPaths, j, orphan: str) -> None:
         assert (mount / "x").read_text() == "row\n"
     finally:  # test_3's rollback carries neither
         sb.sh("docker", "volume", "rm", volume, check=False)
-        sb.sh("docker", "image", "rm", "debian:13-slim", check=False)
+        sb.sh("docker", "image", "rm", RESTORE_IMAGE, check=False)
 
 
 def test_3_soak_then_rollback_keeps_everything(box, alerts) -> None:

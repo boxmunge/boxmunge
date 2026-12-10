@@ -184,8 +184,8 @@ def test_bridge_howto_required_migration_preparation(tmp_path, capsys, as_json, 
         assert "refuses until it is finished" in text and "already remapped" not in text
     else:
         assert "during this upgrade, before the release swap" in text
-        assert ("estimated downtime as a range (measured: 104-180 s), on top of the usual "
-                "restart") in text and "per site" not in text
+        assert ("estimated downtime as a range, on top of the usual restart (measured on "
+                "a small test box: about 95-180 s)") in text and "per site" not in text
         assert "three times" in text and "orphan volume archives" in text
         assert "10% headroom" in text
         if state == "local":

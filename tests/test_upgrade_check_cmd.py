@@ -211,7 +211,8 @@ def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, 
     elif state in ("stopped", "rolling-back"):
         assert "stopped part-way" in text and "already remapped" not in text
     else:
-        assert "estimated downtime as a range (measured: 104-180 s)" in text
+        assert "measured on a small test box: about 95-180 s" in text
+        assert "estimated downtime as a range" in text
         assert "per site" not in text and "three times" in text
         assert "orphan volume archives" in text and "10% headroom" in text
         if state == "local":
