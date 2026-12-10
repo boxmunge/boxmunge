@@ -86,11 +86,11 @@ from boxmunge.api.result import ActionError
 try:
     stream = front.event_stream('/v1/events', None)
 except ActionError as error:
-    stream_status = error.http_status
+    stream_status, stream_message = error.http_status, error.message
 else:
-    stream_status = 200
+    stream_status, stream_message = 200, None
     stream.close()
-print(json.dumps({"uid": os.geteuid(), "status": status, "response": response, "private_denied": private_denied, "stream_status": stream_status, "blocked":blocked, "approval_status":approval_status}))
+print(json.dumps({"uid": os.geteuid(), "status": status, "response": response, "private_denied": private_denied, "stream_status": stream_status, "stream_message": stream_message, "blocked":blocked, "approval_status":approval_status}))
 '''
 try:
     results = []
@@ -107,6 +107,7 @@ try:
     actions = {entry["name"]:entry for entry in results[0]["response"]["data"]["actions"]}
     assert actions["project.pause"]["project_tiers"] == {"myapp":"operate", "other":"observe"}, results
     assert [result["stream_status"] for result in results] == [200, 503], results
+    assert results[1]["stream_message"] == unregistered, results
     assert all(result["private_denied"] for result in results), results
     approval = ceremonies._issue("approve", {"principal": "plugin:dashboard", "action": "project.pause",
         "params": {"project": "myapp"}, "plan": {"state": {}}}, 120)
