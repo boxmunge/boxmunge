@@ -74,6 +74,7 @@ USERNS_IMAGES = frozenset({
     "alpine:3.21",
     "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
     "caddy:2-alpine",
+    "debian:13-slim",  # the orphan archive restore recipe (OPERATIONS.md)
     "postgres:16-alpine",
 })
 USERNS_NOT_IMAGES = frozenset({
