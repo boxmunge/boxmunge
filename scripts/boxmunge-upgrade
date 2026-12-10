@@ -180,7 +180,7 @@ applied_alert() {
 # check. <mode> is run (timer and auto), target or force (see check_policy);
 # <class> is the release class discovery gave, if any.
 upgrade_to() {
-    local version="$1" mode="$2" class="${3:-}" USERNS_ARCHIVE_NOTES=""
+    local version="$1" mode="$2" class="${3:-}" USERNS_NOTES=""
     case "$class" in
         ""|feature|breakfix|security) ;;
         *) die "Unknown release class '$(printable "$class")' for $version (expected feature, breakfix or security)" ;;
@@ -381,7 +381,7 @@ write_probation(BoxPaths(), os.environ['BM_VERSION'], os.environ['BM_PREV_SLOT']
     post_install_todo "$version" "$mode"
     local alert
     alert="$(applied_alert "$version" "$mode" "$class")"
-    send_notification "${alert%%$'\t'*}" "${alert#*$'\t'}${USERNS_ARCHIVE_NOTES:+; orphan archives: $USERNS_ARCHIVE_NOTES}"
+    userns_send_applied "${alert%%$'\t'*}" "${alert#*$'\t'}"
     log "Upgrade to $version complete, probation started"
     exit 0
 }

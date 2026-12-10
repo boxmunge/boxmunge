@@ -78,7 +78,7 @@ userns_defer_run() {
 # A box-state refusal is never a release failure. Migration may already have
 # switched the daemon, so do not claim the box is unchanged or roll it back.
 userns_refused() {
-    local version="$1" msg="Not upgrading to $1 ($1 is not blocklisted).${USERNS_ARCHIVE_NOTES:+ Orphan archives: $USERNS_ARCHIVE_NOTES.} $2"
+    local version="$1" msg="Not upgrading to $1 ($1 is not blocklisted).${USERNS_NOTES:+ $USERNS_NOTES.} $2"
     remove_slot "$(standby_slot)"
     bm_log warn upgrade "upgrade stopped at userns migration" "{\"version\": \"$version\"}"
     send_notification "boxmunge upgrade to $version stopped" "$msg" 1
@@ -95,7 +95,7 @@ userns_upgrade_step() {
     case "$state" in
         "forward applied"|"forward committed")
             log "already remapped; nothing to migrate"
-            USERNS_ARCHIVE_NOTES="$(userns_archive_notes)"
+            userns_add_note "$(userns_archive_notes)"
             return 0 ;;
         "forward commit") userns_refused "$version" "userns-commit stopped part-way; finish it: userns-commit" ;;
         ""|"rollback rolled-back"|forward\ *) ;;
@@ -114,7 +114,8 @@ userns_upgrade_step() {
     local rc=0
     out="$("$(active_venv)/bin/boxmunge-server" userns migrate --upgrade-target "$version" 2>&1)" || rc=$?
     log "$out"
-    USERNS_ARCHIVE_NOTES="$(userns_archive_notes)"
+    userns_add_note "$(userns_step_notes "$out")"
+    userns_add_note "$(userns_archive_notes)"
     [[ "$rc" -eq 0 ]] \
         || userns_refused "$version" "$out; migration did not finish; run userns-migrate to resume, or userns-rollback, then re-run the upgrade"
     log "Checking health after the Docker migration..."
@@ -129,6 +130,27 @@ userns_upgrade_step() {
     baseline="$(health_baseline_line)"
 }
 
+# USERNS_NOTES: what the migration reported, for the upgrade's alert (its
+# final checks, CrowdSec, orphan archives).
+userns_add_note() { [[ -z "$1" ]] || USERNS_NOTES+="${USERNS_NOTES:+; }$1"; }
+
+# userns_send_applied <title> <message>: the upgrade's applied alert. After a
+# migration it carries the migration's report, at the priority that report
+# has on its own (steps._final).
+userns_send_applied() {
+    send_notification "$1" "$2${USERNS_NOTES:+; $USERNS_NOTES}" "${USERNS_NOTES:+1}"
+}
+
+# userns_step_notes <migrate output>: the lines it marked for the upgrade's
+# alert (steps.UPGRADE_NOTE), joined.
+userns_step_notes() {
+    local line notes=""
+    while IFS= read -r line; do
+        notes+="${notes:+; }${line#UPGRADE-NOTE: }"
+    done < <(grep '^UPGRADE-NOTE: ' <<<"$1" || true)
+    printf '%s' "$notes"
+}
+
 # Include retained archive paths even after a kill between applied and stash.
 userns_archive_notes() {
     [[ -e "$USERNS_JOURNAL" ]] || return 0
@@ -136,7 +158,8 @@ userns_archive_notes() {
 fd = os.open(os.environ["BM_FILE"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
 with os.fdopen(fd) as f:
     doc = json.load(f)
-print("; ".join(v for k, v in sorted(doc.get("items", {}).items())
-                if k.startswith("orphan:") and v.startswith("archived ")))' \
+paths = [v.split(" ", 1)[1].rsplit(" ", 1)[0] for k, v in sorted(doc.get("items", {}).items())
+         if k.startswith("orphan:") and v.startswith("archived ")]
+print("orphan archives: " + ", ".join(paths) if paths else "")' \
         || die "Cannot read the orphan archive record; inspect userns-migrate --check before retrying."
 }

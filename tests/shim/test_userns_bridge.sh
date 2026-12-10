@@ -15,7 +15,9 @@ bridge_server() {
 printf "%s fd9=%s\n" "$*" "$([[ -e /dev/fd/9 ]] && echo yes || echo no)" >> "$BOXMUNGE_ROOT/calls"
 case "$*" in
     "userns check") echo "${USERNS_TEST_CHECK_OUTPUT-VERDICT: ready}" ;;
-    "userns migrate --upgrade-target "*) [[ -z "${FAIL_MIGRATE:-}" ]] || exit 1 ;;
+    "userns migrate --upgrade-target "*)
+        printf "%s\n" "${MIGRATE_OUT-}"
+        [[ -z "${FAIL_MIGRATE:-}" ]] || exit 1 ;;
 esac'
 }
 step() {
@@ -29,13 +31,24 @@ step() {
         HEALTH_VERDICT="${BRIDGE_HEALTH:-ok old-error}"
     }
     bm_log() { :; }
-    send_notification() { echo alert >> "$BOXMUNGE_ROOT/calls"; }
+    send_notification() { echo alert >> "$BOXMUNGE_ROOT/calls"; printf '%s\n' "$2" >> "$BOXMUNGE_ROOT/alerts"; }
     userns_upgrade_step "${STEP_VERSION:-0.13.0}" "${STEP_MODE:-target}"
     echo "baseline=$baseline" >> "$BOXMUNGE_ROOT/calls"
 }
 run_step() {
     RC=0
     OUT="$(with_shim_functions step 2>&1)" || RC=$?
+}
+# applied: the step, then the upgrade's applied alert as upgrade_to sends it.
+applied() {
+    step
+    send_notification() { printf 'alert %s|%s|%s\n' "$1" "$2" "${3:-}" >> "$BOXMUNGE_ROOT/calls"; }
+    userns_send_applied "boxmunge upgrade applied" "Updated to 0.13.0"
+}
+orphan_journal() {  # orphan_journal <phase> [<upgrade-step>]
+    mkdir -p "$BOXMUNGE_ROOT/upgrade-root"
+    printf '{"version":1,"direction":"forward","phase":"%s","offset":1048576,"items":{"orphan:v1":"archived /x/userns-orphans/v1.tar 10240"%s}}\n' \
+        "$1" "${2:+,\"upgrade-step\":\"$2\"}" > "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json"
 }
 
 new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
@@ -94,6 +107,30 @@ for refusal in preflight migration health invalid invalid-note; do
     fi
     drop_root
 done
+
+# The migration's final checks reach the applied alert, at priority 1.
+new_root a; orphan_journal started 0.13.0; bridge_server
+RC=0
+OUT="$(MIGRATE_OUT=$'Migration applied.\nUPGRADE-NOTE: migration final checks: cve-scan: exit 0, check-all: exit 2, self-test: exit 0\nUPGRADE-NOTE: ERROR: CrowdSec is not reading boxmunge-caddy\'s access log' \
+    with_shim_functions applied 2>&1)" || RC=$?
+expect 0 "Migrating" "a migration with a report completes the step"
+grep -qxF "alert boxmunge upgrade applied|Updated to 0.13.0; migration final checks: cve-scan: exit 0, check-all: exit 2, self-test: exit 0; ERROR: CrowdSec is not reading boxmunge-caddy's access log; orphan archives: /x/userns-orphans/v1.tar|1" "$BOXMUNGE_ROOT/calls" \
+    && pass "final checks, CrowdSec and orphan archives reach the applied alert at priority 1" || fail "applied alert: $(cat "$BOXMUNGE_ROOT/calls")"
+drop_root
+new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+RC=0
+OUT="$(MIGRATE_OUT=$'UPGRADE-NOTE: ERROR: the migration is applied, but its final checks failed: boom. Run check-all, security scan and self-test yourself.' \
+    BRIDGE_HEALTH='failed new-error' with_shim_functions step 2>&1)" || RC=$?
+expect 1 "not blocklisted" "a new health error after a migration with a report refuses"
+[[ "$(cat "$BOXMUNGE_ROOT/alerts")" == *"final checks failed: boom"*"new health errors after migration"* ]] \
+    && pass "the refusal alert names the failed final checks" || fail "refusal alert: $(cat "$BOXMUNGE_ROOT/alerts")"
+drop_root
+new_root a; journal forward applied; bridge_server
+RC=0
+OUT="$(with_shim_functions applied 2>&1)" || RC=$?
+grep -qxF "alert boxmunge upgrade applied|Updated to 0.13.0|" "$BOXMUNGE_ROOT/calls" \
+    && pass "with no migration the applied alert is unchanged" || fail "plain alert: $(cat "$BOXMUNGE_ROOT/calls")"
+drop_root
 
 new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
 STEP_VERSION=0.12.9 run_step

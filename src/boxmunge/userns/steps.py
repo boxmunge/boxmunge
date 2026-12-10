@@ -24,6 +24,9 @@ from boxmunge.userns.preflight_checks import Report, disk
 from boxmunge.userns.switch import MigrationError
 
 COMPONENT = "userns-migrate"
+# An upgrade's migration prints its report on lines with this prefix; the
+# shim carries them into the upgrade's alert (usernsbridge.sh, userns_step_notes).
+UPGRADE_NOTE = "UPGRADE-NOTE: "
 CROWDSEC_LOG = Path("/var/log/crowdsec.log")
 _CADDY = "boxmunge-caddy"
 _CROWDSEC_WAIT = 60
@@ -97,8 +100,8 @@ def _final(paths: BoxPaths, j: Journal, results: dict[str, str], *,
     checks = {"cve-scan": cmd_security_scan([], paths),
               "check-all": run_check_all(paths, read_only=False),
               "self-test": run_self_test(paths)}
-    lines = [f"{p}: {status}" for p, status in sorted(results.items())]
-    lines += [f"{name}: exit {rc}" for name, rc in checks.items()]
+    exits = [f"{name}: exit {rc}" for name, rc in checks.items()]
+    lines = [f"{p}: {status}" for p, status in sorted(results.items())] + exits
     lines += [f"Archived orphan volume: {p}" for p in orphan_paths(j)]
     crowdsec = crowdsec_tails_caddy()
     if crowdsec:
@@ -107,7 +110,12 @@ def _final(paths: BoxPaths, j: Journal, results: dict[str, str], *,
         print(f"ERROR: {crowdsec}", file=sys.stderr)
         lines.append(f"ERROR: {crowdsec}")
     if not notify_result:
-        return  # the upgrade shim alerts after its post-migration health check
+        # The upgrade shim alerts after its post-migration health check, with
+        # these lines (it reads the orphan archives from the journal itself).
+        print(f"{UPGRADE_NOTE}migration final checks: {', '.join(exits)}")
+        if crowdsec:
+            print(f"{UPGRADE_NOTE}ERROR: {crowdsec}")
+        return
     notify(paths, "userns migration applied",
            "\n".join(lines) + "\nSoak for 48 hours, then: sudo /opt/boxmunge/bin/boxmunge-upgrade "
            "userns-commit. To undo: sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback",

@@ -34,7 +34,7 @@ from boxmunge import project_builder
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.userns import offset as uo
 from boxmunge.userns.bringup import bring_up, left_down, quiesce, startable
-from boxmunge.userns.steps import _backups, _final, disk_before_downtime
+from boxmunge.userns.steps import UPGRADE_NOTE, _backups, _final, disk_before_downtime
 from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, daemon_answers
 from boxmunge.userns.durable import NotDurable, barrier
 from boxmunge.userns.images import (
@@ -337,10 +337,13 @@ def migrate(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
         else:
             _final(paths, j, results, notify_result=False)
     except Exception as e:  # the migration is applied; only its report is missing
-        print(f"ERROR: the migration is applied, but its final checks failed: {e}. Run "
-              f"check-all, security scan and self-test yourself.", file=sys.stderr)
+        why = (f"the migration is applied, but its final checks failed: {e}. Run "
+               f"check-all, security scan and self-test yourself.")
+        print(f"ERROR: {why}", file=sys.stderr)
         if upgrade_target is None:
             notify(paths, "userns migration applied; its final checks failed", str(e),
                    component=COMPONENT, priority=1)
+        else:  # for the upgrade's own alert
+            print(f"{UPGRADE_NOTE}ERROR: {' '.join(why.split())}")
     return j
 
