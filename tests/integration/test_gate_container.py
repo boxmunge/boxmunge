@@ -55,12 +55,18 @@ for attempt in range(40):
         time.sleep(.05)
 else:
     raise AssertionError('the login page rendered without apid')
+seen = []
 class Stub(BaseHTTPRequestHandler):
+    # Not the built-in default (graphite/dark), so the page proves the stub was read.
     def do_POST(self):
         self.rfile.read(int(self.headers['Content-Length']))
-        assert self.path == '/v1/gate/appearance.get', self.path
-        body = json.dumps({'ok': True, 'data': {'theme': 'graphite', 'mode': 'dark'}}).encode()
-        self.send_response(200)
+        seen.append(self.path)
+        if self.path == '/v1/gate/appearance.get':
+            status, doc = 200, {'ok': True, 'data': {'theme': 'phosphor', 'mode': 'light'}}
+        else:
+            status, doc = 404, {'ok': False, 'error': {'code': 'not_found', 'message': 'stub: ' + self.path}}
+        body = json.dumps(doc).encode()
+        self.send_response(status)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -77,8 +83,9 @@ for attempt in range(40):
     try:
         response = login()
         break
-    except OSError:
-        if attempt == 39: raise
+    except OSError as error:
+        if attempt == 39:
+            raise AssertionError(f'login never rendered ({error}); the stub apid saw {seen}') from error
         time.sleep(.05)
 assert os.getuid() == 65530
 import importlib.util
@@ -89,7 +96,10 @@ refused = subprocess.run(["python", "-m", "gate", "--dev", "--bind", "127.0.0.1"
 assert refused.returncode != 0 and b"unrecognized arguments" in refused.stderr
 assert 'frame-ancestors' in response.headers['Content-Security-Policy']
 assert '__Host-boxmunge-csrf=' in response.headers['Set-Cookie']
-assert b'gate.js' in response.read()
+page = response.read()
+assert b'gate.js' in page
+assert b'data-theme="phosphor" data-mode="light"' in page, 'the page did not use the stub appearance'
+assert set(seen) == {'/v1/gate/appearance.get'}, seen
 assert response.headers['Cross-Origin-Opener-Policy'] == 'same-origin'
 import http.client
 c = http.client.HTTPConnection('127.0.0.1', 8001, timeout=1)

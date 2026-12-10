@@ -33,7 +33,7 @@ paths.config.chmod(0o750)
 paths.audit_log.touch()
 # The box's recorded remap offset (a multiple of 65536), as setup writes it to
 # boxmunge.yml; the plugin's host uid is that offset plus its registered uid.
-offset = 2 * 65536
+offset = 16 * 65536  # 1048576, the first offset setup allocates
 uid = offset + 62000
 paths.config_file.write_text(yaml.safe_dump({"userns": {"name": "boxmunge-remap", "offset": offset}}))
 paths.config_file.chmod(0o600)

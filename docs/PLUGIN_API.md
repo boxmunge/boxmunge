@@ -94,7 +94,8 @@ HTTP/1.1 with JSON bodies over a unix socket. On a box the socket is
 
 Clients should keep a small connection pool (a handful of sockets, not one per request), and
 retry on `503` or on a connection reset or close, with a short backoff. Every observe action is
-safe to retry.
+safe to retry. The one `503` that retrying cannot fix is "This UID is not a registered active
+plugin": the calling UID has no active registration, so the operator must check `plugin list`.
 
 Any language works. With curl: `curl --unix-socket ./api.sock http://boxmunge/v1/actions`. In
 Node, pass `socketPath` to `http.request`.
@@ -226,7 +227,7 @@ Parameter and result schemas use a small JSON Schema subset: `type`, `properties
 | `app_bad_response` | 502 | App returned invalid HTTP, JSON or schema |
 | `app_rejected` | 502 | App refused the request or relay admission failed |
 | `app_not_declared` | 404 | App endpoint is not declared; read app.catalog |
-| `unavailable` | 503 | A dependency is down (Docker, the audit log), a job action has no runner yet, an upgrade is running (new jobs wait for it), a job could not be queued, or the server has too many connections open; retry shortly |
+| `unavailable` | 503 | A dependency is down (Docker, the audit log), a job action has no runner yet, an upgrade is running (new jobs wait for it), a job could not be queued, or the server has too many connections open; retry shortly. A calling UID that is not an active registered plugin also gets `503`, which does not clear on retry |
 
 A request the HTTP layer cannot parse (an over-long header line, say) gets its HTTP status, such
 as 400 or 431, with the same JSON envelope and code `invalid_params`.
