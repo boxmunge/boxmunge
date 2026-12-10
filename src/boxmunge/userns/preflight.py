@@ -34,6 +34,7 @@ from boxmunge.userns.inventory import Inventory
 from boxmunge.userns.journal import FORWARD
 from boxmunge.userns.preflight_checks import Report
 from boxmunge.userns.shift import Direction
+from boxmunge.userns.ui_state import ui_state as _ui_state
 
 __all__ = ["PreflightRefused", "Report", "preflight"]
 
@@ -85,8 +86,8 @@ def _lifecycle(paths: BoxPaths, inv: Inventory, r: Report, *, forward: bool) -> 
                           f"migrate after that")
     try:
         if forward and not load_config(paths, strict=True).get("backup_remote"):
-            r.refusals.append("backup_remote is not configured; the migration syncs a fresh "
-                              "backup of every project off-site before any downtime")
+            r.notes.append("no off-site backup configured: the migration needs YES typed at "
+                           "the prompt, or --accept-no-offsite-backup")
     except ConfigError as e:
         r.refusals.append(str(e))
     for p in inv.projects:
@@ -160,7 +161,7 @@ def _unmounted_data(paths: BoxPaths, inv: Inventory, r: Report) -> None:
                                f"service's user with boxmunge data chown")
 
 
-def _notes(paths: BoxPaths, inv: Inventory, r: Report) -> None:
+def _notes(paths: BoxPaths, inv: Inventory, r: Report, *, forward: bool) -> None:
     r.notes.append(f"prior store: {inv.driver} ({inv.driver_type or 'graph driver'}) at {inv.root}")
     for p in inv.projects:
         try:
@@ -178,12 +179,17 @@ def _notes(paths: BoxPaths, inv: Inventory, r: Report) -> None:
                            f"stopped); its data is carried like any other")
     _records(paths, inv, r)
     _unmounted_data(paths, inv, r)
-    if any(m.source == str(paths.caddyfile) for c in inv.containers for m in c.mounts):
+    if forward and any(m.source == str(paths.caddyfile) for c in inv.containers for m in c.mounts):
         r.notes.append(f"{paths.caddyfile} is made 0644: Caddy's remapped root reads it "
                        f"through the other bits (userns-rollback puts its mode back)")
+    elif not forward and any(m.source == str(paths.caddyfile)
+                             for c in inv.containers for m in c.mounts):
+        r.notes.append(f"{paths.caddyfile}: userns-rollback restores its original mode "
+                       f"from the journal (normally 0640)")
     carried = sum(i.size for i in inv.images if i.carried)
     estimate = carried / 100e6 + r.files / 20000 + 2 * 15 + 30 * len(inv.projects)
-    r.notes.append(f"estimated downtime: about {int(estimate)} s ({carried // 10**6} MB of images, "
+    r.notes.append(f"estimated downtime: about {int(estimate * 0.7)}-{int(estimate * 1.4)} s "
+                   f"({carried // 10**6} MB of images, "
                    f"{r.files} files to shift, two daemon restarts, {len(inv.projects)} project "
                    f"starts and smokes)")
 
@@ -199,6 +205,7 @@ def preflight(paths: BoxPaths, inv: Inventory, *, direction: str, offset: int,
     problem = compose_version_problem()
     if problem:
         r.refusals.append(problem)
+    _ui_state(paths, r)
     _lifecycle(paths, inv, r, forward=forward)
     checks.containers(inv, r)
     checks.volumes(inv, r, forward=forward)
@@ -218,6 +225,6 @@ def preflight(paths: BoxPaths, inv: Inventory, *, direction: str, offset: int,
         _undeclared_root(paths, r)
         if scan_images:
             checks.images(inv, r)
-    checks.disk(inv, r, images_dir)
-    _notes(paths, inv, r)
+    checks.disk(inv, r, images_dir, archive_dir=paths.upgrade_root / "userns-orphans")
+    _notes(paths, inv, r, forward=forward)
     return r

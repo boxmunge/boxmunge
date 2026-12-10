@@ -141,11 +141,13 @@ def volumes(inv: Inventory, r: Report, *, forward: bool) -> None:
                 f"{m.destination}; a remapped container would start on a new, empty one. "
                 f"Adopt it: boxmunge data adopt {c.compose_project} {c.service}:{m.destination} "
                 f"<name>, add <name>:{m.destination} to the service, and redeploy")
+        elif forward:
+            r.notes.append(f"orphan anonymous volume {v.name} will be archived under "
+                           "upgrade-root/userns-orphans, verified, then removed")
         else:
             r.refusals.append(
                 f"anonymous volume {v.name} holds {dir_size(Path(v.mountpoint))} bytes and no "
-                f"container uses it; it would be left behind and deleted "
-                f"{'by userns-commit' if forward else 'with the remapped root'}. "
+                f"container uses it; it would be left behind and deleted with the remapped root. "
                 f"Copy out what you need (docker run --rm -v {v.name}:/v:ro -v \"$PWD\":/out "
                 f"<image with tar> tar -C /v -cf /out/{v.name[:12]}.tar .), then remove it: "
                 f"docker volume rm {v.name}")
@@ -260,15 +262,27 @@ def _existing(path: Path) -> Path:
     return path
 
 
-def disk(inv: Inventory, r: Report, images_dir: Path) -> None:
+def disk(inv: Inventory, r: Report, images_dir: Path, *, archive_dir: Path | None = None) -> None:
+    from boxmunge.userns.orphans import OrphanError, archive_bytes
+    try:
+        orphan_size = archive_bytes(inv)
+    except OrphanError as e:
+        r.refusals.append(str(e))
+        return
     carried = sum(i.size for i in inv.images if i.carried)
     # The tarballs, the same layers unpacked, and a rollback's own tarballs
     # (written while these still exist), +10%; tarballs an interrupted run
     # already wrote need no new space.
     written = sum(t.stat().st_size for t in images_dir.glob("*.tar")) if images_dir.is_dir() else 0
-    need = max(0, int(1.1 * 3 * carried) - written)
-    free = min(shutil.disk_usage(_existing(images_dir)).free,
-               shutil.disk_usage(_existing(Path(inv.root))).free)
+    need = max(0, int(1.1 * (3 * carried + orphan_size)) - written)
+    locations = [_existing(images_dir), _existing(Path(inv.root))]
+    if archive_dir is not None:
+        locations.append(_existing(archive_dir))
+    free, fs = min((shutil.disk_usage(p).free, str(p)) for p in locations)
     if free < need:
-        r.refusals.append(f"{free} bytes free, {need} needed for the image tarballs, their "
-                          f"import and a rollback's tarballs (+10%)")
+        r.refusals.append(
+            f"{free / 10**9:.3f} GB free on {fs}, {need / 10**9:.3f} GB needed "
+            "(image tarballs, their import, a rollback's tarballs, orphan archives, +10%). "
+            "Free space: sudo docker image prune -a -f (removes images no container uses; "
+            f"pulled or rebuilt when next needed), or free space on {fs}, then retry. "
+            "Nothing was changed.")

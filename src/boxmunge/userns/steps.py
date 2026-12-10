@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 
 from boxmunge.backup import BackupKind
+from boxmunge.config import load_config
+from boxmunge.userns.orphans import orphan_paths
 from boxmunge.notify import notify
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
@@ -45,7 +47,7 @@ def _backups(paths: BoxPaths, inv: Inventory) -> None:
             continue
         if backup_locked(p, paths, kind=BackupKind.PREMIGRATE) != 0:
             raise MigrationError(f"the pre-migration backup of {p} failed; nothing was stopped")
-    if run_backup_sync(paths) != 0:
+    if load_config(paths, strict=True).get("backup_remote") and run_backup_sync(paths) != 0:
         raise MigrationError("backup-sync failed; nothing was stopped")
 
 
@@ -87,7 +89,8 @@ def crowdsec_tails_caddy() -> str | None:
             f"'start tail for container {_CADDY}' within {_CROWDSEC_WAIT}s of its restart")
 
 
-def _final(paths: BoxPaths, j: Journal, results: dict[str, str]) -> None:
+def _final(paths: BoxPaths, j: Journal, results: dict[str, str], *,
+           notify_result: bool = True) -> None:
     from boxmunge.commands.check_all import run_check_all
     from boxmunge.commands.security_actions import cmd_security_scan
     from boxmunge.commands.self_test_cmd import run_self_test
@@ -96,12 +99,15 @@ def _final(paths: BoxPaths, j: Journal, results: dict[str, str]) -> None:
               "self-test": run_self_test(paths)}
     lines = [f"{p}: {status}" for p, status in sorted(results.items())]
     lines += [f"{name}: exit {rc}" for name, rc in checks.items()]
+    lines += [f"Archived orphan volume: {p}" for p in orphan_paths(j)]
     crowdsec = crowdsec_tails_caddy()
     if crowdsec:
         crowdsec = (f"{crowdsec}. Nothing bans attackers on the sites until it does: "
                     f"systemctl restart crowdsec, then read {CROWDSEC_LOG}")
         print(f"ERROR: {crowdsec}", file=sys.stderr)
         lines.append(f"ERROR: {crowdsec}")
+    if not notify_result:
+        return  # the upgrade shim alerts after its post-migration health check
     notify(paths, "userns migration applied",
            "\n".join(lines) + "\nSoak for 48 hours, then: sudo /opt/boxmunge/bin/boxmunge-upgrade "
            "userns-commit. To undo: sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback",

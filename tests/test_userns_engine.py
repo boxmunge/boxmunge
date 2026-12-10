@@ -41,6 +41,7 @@ def flushes(monkeypatch):
 
 @pytest.fixture
 def box(paths, monkeypatch, tmp_path):
+    paths.config_file.write_text("hostname: h\nbackup_remote: remote:box\n")
     calls: list[str] = []
     crash: dict[str, bool] = {}
     inv = Inventory("overlay2", "", str(tmp_path / "docker"), "29.9.0", projects=["shop"])
@@ -51,7 +52,7 @@ def box(paths, monkeypatch, tmp_path):
     monkeypatch.setattr(en, "prior_store", lambda inv: {"driver": "overlay2", "driver_type": "",
                                                         "store_root": "/x", "size": 0})
     monkeypatch.setattr(en, "notify", lambda *a, **kw: True)
-    monkeypatch.setattr(en, "_final", lambda paths, j, results: calls.append("final"))
+    monkeypatch.setattr(en, "_final", lambda paths, j, results, **kw: calls.append("final"))
     monkeypatch.setattr(en, "ensure_prior", lambda *a: calls.append("ensure_prior"))
     monkeypatch.setattr(en, "_ensure_remapped", lambda *a: calls.append("ensure_remapped"))
     monkeypatch.setattr(en, "disk_before_downtime", lambda inv, d: None)
@@ -348,8 +349,8 @@ def test_the_marker_holds_from_the_quiesce_until_the_box_runs_again(paths, box, 
     from boxmunge.userns.marker import migration_in_progress
     seen = {}
     real_prepare, real_quiesce = en._prepare, en.quiesce
-    monkeypatch.setattr(en, "_prepare", lambda *a: (seen.update(prepare=migration_in_progress(
-        paths)), real_prepare(*a)))
+    monkeypatch.setattr(en, "_prepare", lambda *a, **kw: (seen.update(prepare=migration_in_progress(
+        paths)), real_prepare(*a, **kw)))
     monkeypatch.setattr(en, "quiesce", lambda inv: (seen.update(quiesce=migration_in_progress(
         paths)), real_quiesce(inv)))
     crash["_rebuild"] = True
@@ -529,16 +530,102 @@ def test_a_refused_first_scan_journals_no_setid_list(monkeypatch, tmp_path) -> N
     assert str(tree) not in j.setid and scans == [False, False]
 
 
-def test_a_fresh_migration_removes_the_build_workers_first_and_a_resume_does_not(
-        paths, box, monkeypatch) -> None:
-    from boxmunge import project_builder
-    calls, crash = box
-    removed = []
-    monkeypatch.setattr(project_builder, "remove_all_workers",
-                        lambda: removed.append(len(calls)) or ["boxmunge-build-shop"])
+def test_preflight_refusal_preserves_build_workers_and_caches(paths, box, monkeypatch, capsys):
+    monkeypatch.setattr(en, "preflight", lambda *a, **kw: Report(refusals=["disk remedy"]))
+    monkeypatch.setattr(en.project_builder, "remove_all_workers",
+                        lambda: pytest.fail("removed workers before refusal"))
+    with pytest.raises(en.PreflightRefused):
+        _migrate(paths)
+    assert "Removed " not in capsys.readouterr().out
+    assert load_journal(paths) is None
+
+
+def test_prepare_removes_workers_once_after_checks_and_before_backups(paths, monkeypatch):
+    events = []
+    monkeypatch.setattr(en, "consume_ack", lambda *a, **kw: events.append("ack"))
+    monkeypatch.setattr(en.project_builder, "remove_all_workers",
+                        lambda: events.append("workers") or ["worker"])
+    monkeypatch.setattr(en, "archive_orphans", lambda *a: events.append("orphans"))
+    monkeypatch.setattr(en, "create_identity", lambda *a: events.append("identity"))
+    monkeypatch.setattr(en, "_backups", lambda *a: events.append("backups"))
+    j = Journal(FORWARD, "started", S)
+    inv = Inventory("overlay2", "", "/var/lib/docker", "29.9.0")
+    en._prepare(paths, j, inv, lambda: events.append("save"))
+    en._prepare(paths, j, inv, lambda: events.append("save"))
+    assert events.count("workers") == 1
+    assert events.index("ack") < events.index("workers") < events.index("backups")
+    assert j.items["workers-removed"] == "1"
+
+
+def test_upgrade_target_is_recorded_without_new_journal_fields(paths, box):
+    j = en.migrate(paths, daemon=_Daemon(), timers=FakeTimers(), upgrade_target="0.13.0")
+    assert j.items["upgrade-step"] == "0.13.0"
+    assert load_journal(paths).items["upgrade-step"] == "0.13.0"
+
+
+@pytest.mark.parametrize("remote", [None, "remote:box"])
+def test_offsite_sync_only_runs_when_configured(paths, monkeypatch, remote):
+    from boxmunge.userns import steps
+    paths.config_file.write_text("hostname: h\n" + (f"backup_remote: {remote}\n" if remote else ""))
+    synced = []
+    monkeypatch.setattr("boxmunge.commands.backup_sync_cmd.run_backup_sync",
+                        lambda p: synced.append(p) or 0)
+    steps._backups(paths, Inventory("overlay2", "", "/var/lib/docker", "29.9.0"))
+    assert bool(synced) == bool(remote)
+
+
+def test_upgrade_migration_failure_leaves_the_single_alert_to_the_shim(paths, box,
+                                                                     monkeypatch):
+    _, crash = box
+    alerts = []
+    monkeypatch.setattr(en, "notify", lambda *a, **kw: alerts.append(a))
     crash["quiesce"] = True
     with pytest.raises(RuntimeError, match="power cut"):
-        _migrate(paths)
-    assert removed == [0]  # before any step, so the inventory never sees a worker
-    _migrate(paths)
-    assert removed == [0]
+        en.migrate(paths, daemon=_Daemon(), timers=FakeTimers(), upgrade_target="0.13.0")
+    assert alerts == []
+
+
+@pytest.mark.parametrize("phase", ["started", "prepared", "switched"])
+@pytest.mark.parametrize("upgrade_target, earlier_target", [("0.13.0", None),
+                                                          (None, "0.13.0")])
+def test_resume_consumes_new_offsite_ack_before_further_daemon_work(
+        paths, box, monkeypatch, phase, upgrade_target, earlier_target):
+    from boxmunge.userns import offsite_ack
+    calls, _ = box
+    inv = en.take_inventory(paths)
+    # Preparation originally used a remote; it disappeared before the retry.
+    initial_items = {"upgrade-step": earlier_target} if earlier_target else {}
+    save_journal(paths, Journal(FORWARD, phase, S, inventory=inv.to_json(), items=initial_items))
+    paths.config_file.write_text("hostname: h\n")
+    paths.audit_log.touch()
+    monkeypatch.setattr(offsite_ack, "_require_supervisor", lambda how: None)
+    monkeypatch.setattr(offsite_ack, "log_operation", lambda *a, **kw: None)
+    doc = offsite_ack.record_ack(paths, how="flag", by="root", target=upgrade_target or "manual")
+    monkeypatch.setattr(en.project_builder, "remove_all_workers",
+                        lambda: pytest.fail("removed workers on a prepared resume"))
+    if phase == "started":
+        # The fixture stands in for preparation's daemon/backups work. Keep
+        # its acknowledgement consumption real, including the command target.
+        fixture_prepare = en._prepare
+        def prepare(paths, j, inv, save, **kw):
+            offsite_ack.consume_ack(paths, j, save, target=kw["ack_target"])
+            return fixture_prepare(paths, j, inv, save, **kw)
+        monkeypatch.setattr(en, "_prepare", prepare)
+    checked = []
+    original_preflight = en.preflight
+    monkeypatch.setattr(en, "preflight", lambda *a, **kw: (
+        checked.append("preflight"), original_preflight(*a, **kw))[1])
+    hook = "quiesce" if phase != "switched" else "_ensure_remapped"
+    original_step = getattr(en, hook)
+
+    def daemon_work(*args):
+        journal = load_journal(paths)
+        assert journal.items["upgrade-step"] == "0.13.0"
+        assert journal.items["offsite-ack"] == f"{doc['accepted_at']} by=root how=flag"
+        assert not (paths.upgrade_root / offsite_ack.ACK_FILE).exists()
+        assert bool(checked) == (phase != "switched")
+        return original_step(*args)
+    monkeypatch.setattr(en, hook, daemon_work)
+    j = en.migrate(paths, daemon=_Daemon(), timers=FakeTimers(), upgrade_target=upgrade_target)
+    assert j.phase == "applied" and "offsite-ack" in j.items
+    assert ("_prepare" in calls) == (phase == "started")

@@ -65,8 +65,9 @@ def box(tmp_path_factory):
         mb.docker("network", "rm", "boxmunge-proxy", check=False)
 
 
-def _migrate(paths, images) -> None:
-    migrate(paths, daemon=ProcessDaemon(), timers=FakeTimers(), images_dir=images)
+def _migrate(paths, images, *, upgrade_target: str | None = None) -> None:
+    migrate(paths, daemon=ProcessDaemon(), timers=FakeTimers(), images_dir=images,
+            upgrade_target=upgrade_target)
 
 
 def _rollback(paths, images) -> None:
@@ -114,17 +115,22 @@ def rolled_back_once(box):
     return box
 
 
-def _recover(paths, images, before, n: int) -> None:
+def _recover(paths, images, before, n: int, *, upgrade_target: str | None = None) -> None:
     """After a kill: odd kills resume the migration, even ones roll it back."""
     journal = load_journal(paths)
     if journal is None or journal.phase == "rolled-back":
         _as_before(paths, before)  # killed before the migration journalled anything
         return
+    recorded_target = journal.items.get("upgrade-step")
     if n % 2:
-        _migrate(paths, images)
+        _migrate(paths, images, upgrade_target=upgrade_target)
         _migrated(paths, before)
+        if upgrade_target is not None:
+            assert load_journal(paths).items["upgrade-step"] == upgrade_target
     _rollback(paths, images)
     _as_before(paths, before)
+    if recorded_target is not None:
+        assert load_journal(paths).items["upgrade-step"] == recorded_target
 
 
 def test_a_kill_at_any_step_of_the_migration_is_recoverable(rolled_back_once) -> None:
@@ -143,6 +149,34 @@ def test_a_kill_at_any_step_of_the_migration_is_recoverable(rolled_back_once) ->
             raise AssertionError(f"after a kill before change {n} ({labels[n - 1]}): {e}") from e
         print(f"kill {n} ({labels[n - 1]}): recovered in {time.monotonic() - at:.0f}s")
     print(f"swept in {time.monotonic() - started:.0f}s")
+
+
+def test_a_kill_at_any_step_of_the_bridge_upgrade_migration_is_recoverable(
+        rolled_back_once) -> None:
+    """The shim's bridge entry uses the same crash-safe engine before stash/swap.
+
+    Unlike the manual entry above, this records the upgrade target and
+    suppresses the engine's own alert. Alternating resume and rollback
+    proves both exits remain available throughout the bridge migration.
+    """
+    paths, before, images = rolled_back_once
+    target = "0.13.0"
+    labels = count(lambda: _migrate(paths, images, upgrade_target=target))
+    _migrated(paths, before)
+    assert load_journal(paths).items["upgrade-step"] == target
+    _rollback(paths, images)
+    _as_before(paths, before)
+    assert load_journal(paths).items["upgrade-step"] == target
+    points = crash_points(labels)
+    print(f"\nbridge migration: {len(labels)} changes, {len(points)} kill points")
+    for n in points:
+        assert crash_before(n, lambda: _migrate(
+            paths, images, upgrade_target=target)) == 137, (n, labels[n - 1])
+        try:
+            _recover(paths, images, before, n, upgrade_target=target)
+        except BaseException as e:
+            raise AssertionError(f"after a bridge kill before change {n} "
+                                 f"({labels[n - 1]}): {e}") from e
 
 
 def test_a_kill_at_any_step_of_the_rollback_is_recoverable(rolled_back_once) -> None:

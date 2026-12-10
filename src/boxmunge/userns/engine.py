@@ -54,6 +54,9 @@ from boxmunge.userns.switch import (
     to_remapped,
 )
 from boxmunge.userns.volumes import data_dir, move, recreate
+from boxmunge.userns.offsite_ack import consume_ack
+from boxmunge.userns.orphans import archive_orphans
+from boxmunge.userns.ui_state import require_no_ui_state
 
 COMPONENT = "userns-migrate"
 FINISH = "userns-migrate (to resume) or userns-rollback"
@@ -109,14 +112,6 @@ def shift_journalled(j: Journal, tree: Path, direction: Direction, save: Save,
 def _phase0(paths: BoxPaths, j: Journal | None, timers: TimerControl,
             images_dir: Path) -> Journal:
     s = j.offset if j is not None else uo.allocate_offset(uo.ETC, host_ids())
-    if j is None:
-        # Build caches are not carried: a non-remapped worker's ids would not
-        # fit the remapped range, and the next build makes a new worker.
-        removed = project_builder.remove_all_workers()
-        if removed:
-            print(f"  Removed {len(removed)} project build "
-                  f"{'worker' if len(removed) == 1 else 'workers'} and their caches; "
-                  f"each project's next build makes a new one.")
     inv = take_inventory(paths)
     if j is not None and j.inventory:
         inv = inv.with_running_from(Inventory.from_json(j.inventory))
@@ -133,7 +128,19 @@ def _phase0(paths: BoxPaths, j: Journal | None, timers: TimerControl,
     return j
 
 
-def _prepare(paths: BoxPaths, j: Journal, inv: Inventory, save: Save) -> None:
+def _prepare(paths: BoxPaths, j: Journal, inv: Inventory, save: Save, *,
+             ack_target: str | None = None) -> None:
+    consume_ack(paths, j, save, target=ack_target)
+    if "workers-removed" not in j.items:
+        # Phase 0 passed: refusing it must leave workers and caches intact.
+        removed = project_builder.remove_all_workers()
+        j.items["workers-removed"] = str(len(removed))
+        save()
+        if removed:
+            print(f"  Removed {len(removed)} project build "
+                  f"{'worker' if len(removed) == 1 else 'workers'} and their caches; "
+                  f"each project's next build makes a new one.")
+    archive_orphans(paths, inv, j, save)
     create_identity(j.offset)
     _backups(paths, inv)
     j.phase = "prepared"
@@ -244,8 +251,9 @@ def _refuse_rerun(j: Journal | None) -> Journal | None:
 
 
 def migrate(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
-            images_dir: Path = IMAGES_DIR) -> Journal:
+            images_dir: Path = IMAGES_DIR, upgrade_target: str | None = None) -> Journal:
     """Run or resume the migration. Caller: root, holding upgrade.lock."""
+    require_no_ui_state(paths)
     j = _refuse_rerun(load_journal(paths))
     with project_locks(paths, sorted(load_registered_projects(paths))):
         if j is not None and not j.reached("switched"):
@@ -254,6 +262,12 @@ def migrate(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
                 j.daemon_json, j.daemon_json_owner = prior, daemon_json_owner()
             save_journal(paths, j)
         elif j is not None:
+            if upgrade_target is not None:
+                j.items["upgrade-step"] = upgrade_target
+            # A remote may have been removed since preparation. Persist a
+            # new acknowledgement before even restarting the remapped daemon.
+            consume_ack(paths, j, lambda: save_journal(paths, j),
+                        target=upgrade_target or "manual")
             _ensure_remapped(paths, j, daemon)
         if j is None or not j.reached("switched"):
             j = _phase0(paths, j, timers, images_dir)
@@ -264,14 +278,20 @@ def migrate(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
             barrier(paths, journal, images_dir)
             save_journal(paths, journal)
 
+        if upgrade_target is not None:
+            j.items["upgrade-step"] = upgrade_target
+            save()
         inv = Inventory.from_json(j.inventory)
         stopped = False  # the timers, as this run left them
         try:
             j.failed = None
+            if j.reached("prepared") and not j.reached("switched"):
+                # Phase 0 just passed, but preparation will not run again.
+                consume_ack(paths, j, save, target=upgrade_target or "manual")
             if not j.reached("switched"):
                 save_all(inv.images, j, images_dir, save)
                 if not j.reached("prepared"):
-                    _prepare(paths, j, inv, save)
+                    _prepare(paths, j, inv, save, ack_target=upgrade_target or "manual")
                 disk_before_downtime(inv, images_dir)
             # From here until the box runs again: no timer, no project command.
             set_marker(paths, FINISH)
@@ -305,16 +325,22 @@ def migrate(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
                 save_journal(paths, j)
             held = ("The boxmunge timers are stopped, and every project command refuses "
                     "until it is finished. " if stopped else "")
-            notify(paths, "userns migration stopped", f"Stopped after phase {j.phase}: {e}. "
-                   f"{held}Re-run userns-migrate to resume, or userns-rollback.",
-                   component=COMPONENT, priority=1)
+            if upgrade_target is None:
+                notify(paths, "userns migration stopped", f"Stopped after phase {j.phase}: {e}. "
+                       f"{held}Re-run userns-migrate to resume, or userns-rollback.",
+                       component=COMPONENT, priority=1)
             raise
     try:
-        _final(paths, j, results)  # outside the locks: the scan and check-all take them
+        # Outside the locks: the scan and check-all take them.
+        if upgrade_target is None:
+            _final(paths, j, results)
+        else:
+            _final(paths, j, results, notify_result=False)
     except Exception as e:  # the migration is applied; only its report is missing
         print(f"ERROR: the migration is applied, but its final checks failed: {e}. Run "
               f"check-all, security scan and self-test yourself.", file=sys.stderr)
-        notify(paths, "userns migration applied; its final checks failed", str(e),
-               component=COMPONENT, priority=1)
+        if upgrade_target is None:
+            notify(paths, "userns migration applied; its final checks failed", str(e),
+                   component=COMPONENT, priority=1)
     return j
 
