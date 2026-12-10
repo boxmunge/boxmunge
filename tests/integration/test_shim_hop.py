@@ -280,9 +280,10 @@ def test_a_failed_hop_from_the_floor_puts_the_previous_units_back(bundle: Path, 
     assert set(ADDED) <= set(after_install) and not set(RETIRED) & set(after_install), log
     # ...and the rollback put back the previous release's: the added timers
     # disabled and removed, its own timers and paths (and any retired) back
-    # and enabled. 0.12.8's restore knows only .service, .timer and .path
-    # files, leaving new sockets for the installed shim to heal below. Other
-    # additions are gone.
+    # and enabled. This rollback is run by the 0.12.8 shim, which has no
+    # plugin code and leaves 0.13's sockets; rollback and heal retire them
+    # (0.13 shim), so the installed 0.13 shim's heal removes them below.
+    # Other additions are gone.
     old_units = set(facts["UNITS_BEFORE"].split(","))
     unknown_kinds = {u for u in ADDED if u.endswith(".socket")}
     assert set(facts["UNITS"].split(",")) == old_units | unknown_kinds, log

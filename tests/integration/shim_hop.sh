@@ -200,7 +200,7 @@ cp /bundle/boxmunge/systemd/boxmunge-* "$BOXMUNGE_SYSTEMD_DIR/"
 rm "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-apid* "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-app-admin.service \
     "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-gate.service "${BOXMUNGE_SYSTEMD_DIR}"/boxmunge-userns-commit.{service,timer}
 # A pre-existing socket must survive even though the floor shim's snapshot
-# knows only service/timer files. The installer must complete that snapshot.
+# knows only service, timer and path files. The installer must complete that snapshot.
 if [[ "${MODE}" == rollback ]]; then
     printf '[Socket]\nListenStream=/run/boxmunge-legacy.sock\n' > "${BOXMUNGE_SYSTEMD_DIR}/boxmunge-legacy.socket"
 fi
