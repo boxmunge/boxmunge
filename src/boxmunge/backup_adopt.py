@@ -268,7 +268,7 @@ def _adopt_box(paths: BoxPaths, report: AdoptionReport,
     now = utc_now()
     try:
         st = os.fstat(projects_fd)
-        names = _newest_first(record) if record is not None else _project_names(projects_fd)
+        names = _newest_first(record) if record is not None else _project_names(paths, projects_fd)
         for project in names:
             if record is not None and not record[project]["files"]:
                 carried[project] = record[project]   # only its dropped count is left
@@ -354,9 +354,9 @@ def _newest_first(record: dict[str, dict[str, Any]]) -> list[str]:
     return sorted(record, key=lambda p: (-newest(p).timestamp(), p))
 
 
-def _project_names(projects_fd: int) -> list[str]:
+def _project_names(paths: BoxPaths, projects_fd: int) -> list[str]:
     names = []
-    for name in sorted(os.listdir(projects_fd)):
+    for name in sorted(entry.name for entry in paths.project_entries()):
         try:
             validate_storage_project_name(name)
         except InvalidProjectName:
