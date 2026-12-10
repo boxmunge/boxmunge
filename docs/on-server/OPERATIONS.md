@@ -4715,12 +4715,15 @@ included), keeps its host, data and grant, and mints no enrollment link, since
 enrolled passkeys still work. Once the starter matches the running release, a
 rerun changes nothing.
 
-Before changing anything, enable probes anonymous access to the release manifest.
-Allow HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com` for direct
-pulls, alongside the existing signature-verification hosts (`rekor.sigstore.dev`
-and `tuf-repo-cdn.sigstore.dev`; see `SECURITY.md`). A 401 or 404 means the image
-isn't available (it may be private or unpublished), rather than a network failure.
-On any probe failure, no auth host is changed and nothing is installed.
+Before changing anything, enable checks the four hosts the install needs (the
+egress table in `docs/on-server/SECURITY.md`, "Egress"): on `ghcr.io` it fetches an
+anonymous pull token and the release manifest; for
+`pkg-containers.githubusercontent.com` (image layers), `rekor.sigstore.dev` and
+`tuf-repo-cdn.sigstore.dev` it sends an HTTPS `HEAD /`, which passes when the TLS
+certificate verifies and any HTTP status comes back. Each host that fails is named.
+A 401, 403 or 404 from `ghcr.io` means the image isn't available (it may be private
+or unpublished), rather than a network failure. On any probe failure, no auth host
+is changed and nothing is installed.
 The release signature binds the image to its `ghcr.io` repository, so a copy in
 another registry does not verify: a box with restricted egress needs those hosts.
 

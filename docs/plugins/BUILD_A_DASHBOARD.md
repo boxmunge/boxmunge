@@ -186,7 +186,7 @@ running release's version, including `X.Y.Z-rc.N` candidates, and pins the
 `boxmunge/boxmunge` release workflow identity for any release tag; rerun it after
 a platform upgrade to move the starter to the running version. Allow HTTPS to `ghcr.io` and
 `pkg-containers.githubusercontent.com`, plus the signature-verification hosts
-described in `SECURITY.md`. The release signature binds the image to its
+in the egress table of `docs/on-server/SECURITY.md`. The release signature binds the image to its
 `ghcr.io` repository, so a copy in another registry does not verify; the box needs
 those hosts. A 401/404 means the release image isn't available; enable refuses
 before any changes.

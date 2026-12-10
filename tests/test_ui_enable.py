@@ -141,7 +141,8 @@ def test_missing_package_metadata_has_no_starter(monkeypatch):
 
 @pytest.mark.parametrize('configured', [False, True])
 @pytest.mark.parametrize('reason', ["could not reach ghcr.io", "image isn't available (HTTP 401)",
-                                   "image isn't available (HTTP 404)"])
+                                   "image isn't available (HTTP 404)",
+                                   "could not reach rekor.sigstore.dev over HTTPS (timed out)"])
 def test_registry_refusal_preserves_all_state_and_names_the_hosts(
         box, published, monkeypatch, configured, reason):
     from boxmunge.starter_registry import RegistryProbeError
@@ -157,7 +158,9 @@ def test_registry_refusal_preserves_all_state_and_names_the_hosts(
         ui_cmd.run(['enable', HOST], box)
     message = str(refused.value)
     assert reason in message
-    assert 'ghcr.io' in message and 'pkg-containers.githubusercontent.com' in message
+    for host in ('ghcr.io', 'pkg-containers.githubusercontent.com', 'rekor.sigstore.dev',
+                 'tuf-repo-cdn.sigstore.dev'):
+        assert host in message
     assert 'mirror' not in message
     assert calls == [PIN.version]
     assert tree_state(box.root) == before

@@ -13,7 +13,7 @@ from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_store import PluginStore, require_stable_platform
 from boxmunge.release_version import ReleaseVersionError
 from boxmunge.state import StateError
-from boxmunge.starter_registry import RegistryProbeError, probe as probe_starter_registry
+from boxmunge.starter_registry import REACHABLE_HOSTS, RegistryProbeError, probe as probe_starter_registry
 from boxmunge.supply_chain.verify import Identity, VerifyError
 from boxmunge.version import FALLBACK_VERSION, get_release_semver
 
@@ -97,6 +97,9 @@ def _install_command(pin):
                        *(["--publisher-repository", pin.publisher_repository] if pin.publisher_repository else [])])
 
 
+STARTER_HOSTS = ("ghcr.io", *REACHABLE_HOSTS)
+
+
 def _registry(pin):
     try:
         probe_starter_registry(pin.version)
@@ -104,7 +107,7 @@ def _registry(pin):
         # No mirror route: the release signature binds the image to its
         # ghcr.io repository, and verification checks that repository.
         raise StateError(f"UI enable stopped at starter registry: {exc}. No change was made. "
-                         "Allow ghcr.io and pkg-containers.githubusercontent.com from this box, "
+                         f"Allow HTTPS from this box to {', '.join(STARTER_HOSTS)}, "
                          "then run ui enable again.") from exc
 
 

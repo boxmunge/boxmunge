@@ -498,8 +498,10 @@ install and enrollment steps, and a completed rerun makes no changes. After a
 platform upgrade, a rerun reinstalls the starter at the running version.
 
 Allow HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com` for the image,
-plus the existing signature-verification egress described in `SECURITY.md`.
-An unavailable image (401/404) is reported separately from a connection failure;
+plus `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` for its signature (the
+egress table in `docs/on-server/SECURITY.md`). Enable checks all four first and
+names each one it cannot reach. An unavailable image (401/403/404) is reported
+separately from a connection failure;
 either refusal changes nothing. The release signature binds the image to its
 `ghcr.io` repository, so a copy in another registry does not verify.
 
