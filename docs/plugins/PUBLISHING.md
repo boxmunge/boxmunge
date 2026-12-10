@@ -113,12 +113,39 @@ sudo boxmunge-server plugin install ghcr.io/owner/dashboard --version 1.2.4 \
   --publisher-repository owner/dashboard
 ```
 
+Plugin install checks the signature against this pin for the installed
+`--version` only: it replaces the tag pattern with the exact tag (`1.2.4` for
+`--version 1.2.4`), so the image must have been signed by this workflow at that
+tag, and `--version` must be a tag the pattern accepts.
+
+A release-tag pin must end in one of these tag patterns:
+
+| Pin ends in | Accepts versions |
+|---|---|
+| `@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$` | `X.Y.Z` and `X.Y.Z-rc.N`, tagged `vX.Y.Z...` |
+| `@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$` | `X.Y.Z`, tagged `vX.Y.Z` |
+| `@refs/tags/[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$` | `X.Y.Z` and `X.Y.Z-rc.N`, tagged as the version |
+| `@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$` | `X.Y.Z`, tagged as the version |
+
+A pin without the `-rc` group refuses release-candidate versions. Everything
+before `@refs/tags/` must be literal (the `https://` workflow identity with its
+dots escaped), the issuer must be one literal `https://` URL, and with the
+GitHub Actions issuer `--publisher-repository owner/name` is required. Any
+other pattern is refused before anything changes, naming the accepted forms.
+
 Keep the publisher pins exactly as first recorded. Install refuses a
 reinstall whose publisher differs from the installed one, and the plugin's
 `/data` volume belongs to that publisher: removing the plugin to change its pin
-leaves the retained data behind. A pin for one tag (`...@refs/tags/1\.2\.3$`)
-therefore strands every later update; use the release-tag pattern above from
-the first install.
+leaves the retained data behind.
+
+A pin for one tag (`...@refs/tags/1\.2\.3$`) is an exact pin: it is checked as
+written, so it verifies only that release, and a later release cannot be
+installed under it without removing the plugin, which leaves its `/data` behind.
+Use the release-tag pattern from the first install. Other exact pins, such as a
+keyless email or a branch (`...@refs/heads/main$`), are also checked as written,
+but they name no tag: any image that signer ever signed verifies under any
+version, so they give no protection against an older release retagged as a
+newer one.
 
 If you also publish release candidates such as `1.3.0-rc.1`, allow them in both
 places: the workflow guard
@@ -129,8 +156,10 @@ cannot change later.
 
 Installation verifies the resolved release digest before pulling. The release-tag
 pattern is the intended pin: it names exactly one workflow file in one
-repository, and the tag protection on that repository decides what can be
-released. A publisher mismatch is a reason to inspect the signer and pins; never
+repository. Install verifies each image against the workflow at exactly the tag
+of `--version`, so a genuine older release that someone retags as a newer version
+is refused; protecting release tags still decides which commits can be released.
+A publisher mismatch is a reason to inspect the signer and pins; never
 broaden the pin further (another workflow, branch refs, `.*`) to make an
 unexpected signer pass.
 

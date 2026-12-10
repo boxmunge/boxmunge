@@ -54,3 +54,30 @@ def test_candidate_variant_is_identity_valid():
     pin = "^" + re.escape(SUBJECT).replace(r"\/", "/") + subject
     Identity("https://token.actions.githubusercontent.com", pin, "ghcr.io/owner/dashboard", "owner/dashboard")
     assert re.fullmatch(pin, SUBJECT + "1.3.0-rc.1") and re.fullmatch(pin, SUBJECT + "1.3.0")
+
+
+# The release-tag forms plugin install accepts (plugin_publisher.TAG_SUFFIXES).
+SUFFIXES = (r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$", r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$",
+            r"@refs/tags/[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$", r"@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$")
+
+
+def test_the_guide_lists_every_accepted_tag_suffix():
+    for suffix in SUFFIXES:
+        assert f"| `{suffix}` |" in DOC
+
+
+def test_the_taught_pins_bind_to_one_exact_signer_per_version():
+    from boxmunge.supply_chain.exact_identity import exact_identity_problem
+    first, _ = _installs()
+    issuer, subject, repository = (first[first.index(flag) + 1] for flag in (
+        "--publisher-issuer", "--publisher-subject", "--publisher-repository"))
+    rc_pin = "^" + subject[1:].split("@refs/tags/")[0] + SUFFIXES[2]
+    for pin, version in ((subject, "1.2.4"), (rc_pin, "1.3.0-rc.1"), (rc_pin, "1.3.0")):
+        suffix = next(s for s in SUFFIXES if pin.endswith(s))
+        assert re.fullmatch(suffix[len("@refs/tags/"):-1], version)
+        bound = pin[:-len(suffix)] + "@refs/tags/" + re.escape(version) + "$"
+        identity = Identity(issuer, bound, "ghcr.io/owner/dashboard", repository)
+        assert exact_identity_problem(identity) is None
+        assert re.fullmatch(bound, SUBJECT + version)
+    # Without the rc group, a candidate version is not a tag the pin accepts.
+    assert not re.fullmatch(SUFFIXES[3][len("@refs/tags/"):-1], "1.3.0-rc.1")
