@@ -362,10 +362,10 @@ def test_failed_activation_is_stopped_and_unrouted_and_says_so(manager, withdraw
     assert "Its UID, project files and data volume are kept" in message
     if withdraw_fails:
         assert "stopping it failed too (ValueError: Docker compose failed)" in message
-        assert "may still be routed" in message
+        assert "may still reach it" in message
     else:
         assert manager.backend.calls[-1] == "withdraw"
-        assert "its container is stopped and its UI host is no longer routed" in message
+        assert "its container is stopped and its UI host answers 503" in message
 
 
 def test_failure_messages_end_with_one_full_stop(manager):

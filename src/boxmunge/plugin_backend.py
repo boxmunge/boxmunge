@@ -242,7 +242,8 @@ class DockerPluginBackend:
     def withdraw(self, name, entry, entries):
         """After a failed install (`entries` records it as failed): stop its
         container and API socket, and render the gate's host map and Caddy
-        routes without it, if the UI routes were ever written. Keeps its
+        routes without it, if the UI routes were ever written: its host then
+        keeps an exact site that answers 503 (ui_caddy). Keeps its
         registration, project files, data volume and UID for a retry."""
         runtime = ownership.runtime(self.paths, name)
         if os.path.lexists(runtime / "compose.yml"):
@@ -298,3 +299,5 @@ class DockerPluginBackend:
         durable_unlink(ownership.marker(self.paths, name))
         if purge and "data_limit_bytes" in entry:
             storage.purge(name, entry)
+        # Fully removed: its host is free again, so drop its held (503) site.
+        ingress(self.paths, self.auth_host, {n: e for n, e in entries.items() if n != name}, token)

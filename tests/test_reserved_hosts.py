@@ -102,6 +102,8 @@ def test_rollback_and_promote_preparation_refuses_too(box):
 
 
 def test_unrelated_hosts_and_wildcards_pass(box):
+    # A wildcard is allowed: every reserved host keeps an exact Caddy site
+    # (tests/test_ui_held_hosts.py), which Caddy serves before any wildcard.
     _auth(box)
     _plugin(box, "ui.example.com")
     assert reserved_hosts.refusal(box, "shop", ["shop.example.com", "*.example.com"]) is None

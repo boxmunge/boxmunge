@@ -10,7 +10,9 @@ deploy, stage, promote and rollback refuse a release that names one, and
 health and the upgrade check report a project that already does.
 
 Names compare as the domain index compares them (normalise). A wildcard
-project host is no claim here: Caddy serves an exact site before a wildcard.
+project host is no claim here: every reserved host keeps an exact Caddy site,
+a failed or removing plugin's a static 503 (ui_caddy.generate), and Caddy
+serves an exact site before a wildcard.
 Either file existing but unreadable is an error, never "nothing reserved".
 """
 from __future__ import annotations

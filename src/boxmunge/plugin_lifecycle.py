@@ -29,9 +29,9 @@ def retained(name, exc, withdrawn=None):
     plugin stored is lost; removal is explicit. `withdrawn`: why stopping
     the plugin failed, or None when it is stopped and unrouted."""
     cause = str(exc) if isinstance(exc, (ValueError, OSError)) else f"{type(exc).__name__}: {exc}"
-    state = ("its container is stopped and its UI host is no longer routed" if withdrawn is None else
+    state = ("its container is stopped and its UI host answers 503" if withdrawn is None else
              f"stopping it failed too ({withdrawn.rstrip('.')}), so its container may still run and "
-             f"its UI host may still be routed until it is removed")
+             f"its UI host may still reach it until it is removed")
     return (f"{cause.rstrip('.')}. Plugin {name} stays registered as failed and its API refuses "
             f"every call; {state}. Its UID, project files and data volume are kept. Fix the cause, "
             f"then run the same plugin install again, which completes it as an update; or remove it "
