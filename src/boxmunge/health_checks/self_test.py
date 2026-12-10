@@ -17,10 +17,10 @@ def check_self_test(paths: BoxPaths, *, now: datetime | None = None) -> HealthCh
     try:
         modified = datetime.fromtimestamp(marker.stat().st_mtime, timezone.utc)
     except FileNotFoundError:
-        return HealthCheck("self-test", "ok", "no self-test left over")
+        return HealthCheck("self-test", "ok", "no marked self-test left over")
     except OSError as e:
         return HealthCheck("self-test", "warn", f"cannot inspect {marker}: {e}")
-    if (now or datetime.now(timezone.utc)) - modified > timedelta(minutes=10):
+    if (now or datetime.now(timezone.utc)) - modified > timedelta(minutes=30):
         return HealthCheck("self-test", "warn",
                            "a self-test did not finish; run `boxmunge self-test` to clear it")
-    return HealthCheck("self-test", "ok", "self-test started within the last 10 minutes")
+    return HealthCheck("self-test", "ok", "self-test started within the last 30 minutes")

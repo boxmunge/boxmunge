@@ -14,11 +14,11 @@ NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize("age, status, detail", [
-    (None, "ok", "no self-test left over"),
-    (-60, "ok", "self-test started within the last 10 minutes"),
-    (90, "ok", "self-test started within the last 10 minutes"),
-    (600, "ok", "self-test started within the last 10 minutes"),
-    (601, "warn", "a self-test did not finish; run `boxmunge self-test` to clear it"),
+    (None, "ok", "no marked self-test left over"),
+    (-60, "ok", "self-test started within the last 30 minutes"),
+    (90, "ok", "self-test started within the last 30 minutes"),
+    (1800, "ok", "self-test started within the last 30 minutes"),
+    (1801, "warn", "a self-test did not finish; run `boxmunge self-test` to clear it"),
 ])
 def test_marker_age(paths, age, status, detail):
     project = paths.project_dir(SELF_TEST_PROJECT)
