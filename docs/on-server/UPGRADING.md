@@ -1,3 +1,34 @@
+# Upgrading to 0.13.0
+
+Docker user-namespace remapping is required from 0.13.0. Install the **0.12.8 bridge**
+first (`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.12.8`). A 0.12.7 box is
+refused before the 0.13 upgrade changes it, naming that bridge. Auto-update never
+crosses from 0.12.x into 0.13.x automatically.
+
+On 0.12.8 run `upgrade-howto --version 0.13.0`, then
+`upgrade-check --version 0.13.0`. Follow their `[required]` migration item before
+explicitly running `upgrade --target 0.13.0`. The bridge shim migrates Docker during
+the upgrade, before switching releases. Allow about 2-3 minutes of downtime per site
+on top of the usual restart (busy hosts up to about 3 minutes). An already remapped
+box needs no migration or additional downtime.
+
+Free space must cover image tarballs, their import, rollback tarballs and orphan
+archives, plus 10%; the migration preflight reports the actual need. With
+`backup_remote` set, pre-migration backups sync off-site before downtime. Without it,
+local backups and the 48-hour rollback provide no copy against disk loss: type the
+full `YES` at the prompt, or have the supervisor run
+`sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.13.0 --accept-no-offsite-backup`.
+Generic `--yes` does not acknowledge this. Health keeps warning until off-site backup
+is configured.
+
+Health reports the soak deadline. After 48 hours the hourly timer commits
+automatically when its health record and a fresh health check are clean; a blocked
+commit names the reason and alerts daily. Until commit begins, the supervisor can
+run `userns-rollback`. A platform probation rollback to 0.12.8 keeps the box remapped.
+New plugin, UI and app-key setup waits for commit and the end of probation. Fresh
+installations are already remapped and need no migration. See OPERATIONS.md,
+“User-namespace remapping”, for recovery and manual commands.
+
 # Upgrading from 0.9 or 0.10
 
 This page is for you if you run your own boxmunge box and it is still on a 0.9 or 0.10
@@ -331,7 +362,8 @@ deploy> log --tail 60
 - `upgrade-probation -- 0.11.x on probation until <time>`: see "Probation" below.
 - `service-users -- users not decided for ...`, and in `doctor`, `Service users declared` with
   a list of services: see "Redeploy each project" below.
-- `docker-userns -- userns remapping is off`: an optional migration, described in
+- `docker-userns -- userns remapping is off`: migrate through the 0.12.8 bridge before
+  upgrading to 0.13.0, as described in
   OPERATIONS.md ("Migrating an existing box"). It's not needed for this upgrade.
 - `cve-scan -- ... never scanned`: clears after the nightly scan.
 - `alerts -- Pushover is not configured`: boxmunge can't alert you until you set it up
