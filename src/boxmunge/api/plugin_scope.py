@@ -10,8 +10,8 @@ def check(grant: PluginGrant, name: str, params: dict, paths, result_schemas, *,
     if name in {"appearance.get", "appearance.set"}:
         return
     if name == "sessions.end":
-        from boxmunge.api.plugin_grants import require_security
-        require_security(grant)
+        from boxmunge.api.plugin_grants import require_session_end
+        require_session_end(grant)
         return
     if "project" in params and not grant.allows(params["project"]):
         _refuse()

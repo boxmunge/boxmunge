@@ -111,17 +111,17 @@ class AppWorkerService:
         admission = read(self.invoker.paths, record)
         principal, plan, evidence = self.verify(self.invoker.paths, record, admission["plan"], action)
         if action.name == "sessions.end":
-            from boxmunge.api.plugin_grants import require_security
+            from boxmunge.api.plugin_grants import require_session_end
             from boxmunge.api.audit import audit_record
             from boxmunge.api.passkey_audit import outcome
             auth = self.invoker._authorization
-            require_security(auth.grants.authorize(principal, params))
+            require_session_end(auth.grants.authorize(principal, params))
             revalidate(action.name, params, self.invoker.paths, plan, resolver=action.resolve)
             audit = self.invoker._audit
             audit.append(audit_record(principal.id, action.name, "accepted", params=params, job=job_id))
             try:
                 self.relay._claim(job_id, plan["targets"])
-                require_security(auth.grants.authorize(principal, params))
+                require_session_end(auth.grants.authorize(principal, params))
                 auth.sessions.end(params["id"])
             except BaseException:
                 outcome(audit, self.invoker.paths, principal.id, action.name, "failed", params)

@@ -110,8 +110,14 @@ class Invoker:
                 continue
             if action.name == "appearance.set" and (grant is None or (grant.release or {}).get("role", "ui") != "ui"):
                 continue
-            if action.name == "sessions.end" and (grant is None or not grant.security_view):
-                continue
+            if action.name == "sessions.end":
+                if grant is None:
+                    continue
+                from boxmunge.api.plugin_grants import require_session_end
+                try:
+                    require_session_end(grant)
+                except ActionError:
+                    continue
             if grant is None and principal.kind is PrincipalKind.PLUGIN and action.tier is Tier.OPERATE:
                 continue  # an observe-only dev API has no plugin approval verifier
             entry = action.catalog_entry()
@@ -248,6 +254,9 @@ class Invoker:
                 raise ActionError(ErrorCode.INVALID_PARAMS, problem)
             if self._authorization is not None and principal.kind is PrincipalKind.PLUGIN:
                 grant = self._authorization.grants.authorize(principal, params)
+                if action.name == "sessions.end":
+                    from boxmunge.api.plugin_grants import require_session_end
+                    require_session_end(grant)
                 if name != "appearance.set":
                     grant.require(effective_tier(action, params)[0], params.get("project"))
             if name == "appearance.set" and self._authorization is None:

@@ -19,7 +19,7 @@ from boxmunge.api.param_tiers import effective_tier
 from boxmunge.api.ceremonies import Ceremonies
 from boxmunge.api.passkeys import PasskeyStore
 from boxmunge.api.plans import resolution_lock, require_plugin_plan
-from boxmunge.api.plugin_grants import PluginGrants, require_security
+from boxmunge.api.plugin_grants import PluginGrants, require_session_end
 from boxmunge.api.principal import Principal, Tier, refusal
 from boxmunge.api.registry import Action
 from boxmunge.api.result import ActionError, ErrorCode
@@ -61,12 +61,12 @@ class PluginAuthorization:
     def check(self, action: Action, params: dict, principal: Principal,
               approval: dict | None, proof: str | None) -> Authorized:
         grant = self.grants.authorize(principal, params)
+        if action.name == "sessions.end":
+            require_session_end(grant)
         # Appearance is box cosmetics, authorized by UI role and live session;
         # project-tier coverage does not confer or restrict that capability.
         if action.name != "appearance.set":
             grant.require(effective_tier(action, params)[0], params.get("project"))
-        if action.name == "sessions.end":
-            require_security(grant)
         if action.name == "appearance.set":
             from boxmunge.api.appearance import require_ui
             require_ui(grant)
@@ -135,9 +135,10 @@ def verify_worker(paths: BoxPaths, record: dict, plan: dict, action: Action, *,
         if why or action.tier is not Tier.OPERATE or evidence["revision"] != grant.revision:
             raise ValueError(why or "plugin grant changed")
         params = json.loads(record["params"])
-        grants.authorize(principal, params).require(effective_tier(action, params)[0], params.get("project"))
+        current = grants.authorize(principal, params)
         if action.name == "sessions.end":
-            require_security(grant)
+            require_session_end(current)
+        current.require(effective_tier(action, params)[0], params.get("project"))
         require_plugin_plan(action.name)
         risk = action.risk_level(json.loads(record["params"]), paths)
         if evidence["risk"] != risk.value:

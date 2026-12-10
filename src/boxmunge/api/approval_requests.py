@@ -27,10 +27,10 @@ def create(app, body):
     if validate(action.params, doc["params"]):
         raise ActionError(ErrorCode.INVALID_PARAMS, "Approval parameters do not match the action schema.")
     grant = auth.grants.authorize(app._principal, doc["params"])
-    grant.require(action.tier, doc["params"].get("project"))
     if action.name == "sessions.end":
-        from boxmunge.api.plugin_grants import require_security
-        require_security(grant)
+        from boxmunge.api.plugin_grants import require_session_end
+        require_session_end(grant)
+    grant.require(action.tier, doc["params"].get("project"))
     try:
         result = auth.ceremonies.request_approval(app._principal, doc["action"], doc["params"], return_to=doc.get("return_to"),
             authorize=lambda: auth.sessions.consume(doc["session_proof"], app._principal.name, host=grant.host))

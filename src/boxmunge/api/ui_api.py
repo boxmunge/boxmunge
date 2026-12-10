@@ -113,10 +113,10 @@ class UiService:
             principal = self.auth.grants.get(pending["payload"]["principal"].partition(":")[2]).principal
             grant = self.auth.grants.authorize(principal, pending["payload"]["params"])
             action = self.ceremonies.registry.get(pending["payload"]["action"])
-            grant.require(action.tier, pending["payload"]["params"].get("project"))
             if pending["payload"]["action"] == "sessions.end":
-                from boxmunge.api.plugin_grants import require_security
-                require_security(grant)
+                from boxmunge.api.plugin_grants import require_session_end
+                require_session_end(grant)
+            grant.require(action.tier, pending["payload"]["params"].get("project"))
             result = c.complete(p["id"], "approve", p["response"])
             text = plan_text(pending["payload"]["action"], pending["payload"]["params"], pending["payload"]["plan"])
             self.audit.append(audit_record(principal.id, "ui.high_risk_approved", "succeeded",

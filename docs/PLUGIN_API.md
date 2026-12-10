@@ -547,13 +547,9 @@ need observe on their provider; narrowing access is checked before each batch.
 The action catalog reports `project_tiers`, `all_tier` when present, and the
 no-project `effective_tier`. Read access never implies permission to use an
 app action shown by `app.catalog`; the starter disables its button on observe
-projects. Security views remain a separate explicit permission; ending sessions
-also needs the plugin's no-project operate tier. A security dashboard with
-`observe: all` and `security_view` can read security records but cannot end
-sessions, even with operate on a named project. The lowest-tier rule
-also applies here: a separate read permission does not raise action authority. Session
-ending needs all held tiers to be operate; `operate: all` with no observe
-overrides is one way to grant that authority.
+projects. Ending sessions requires the separate `security_view` permission and
+`operate: all` with no observe-only overrides; observe grants can show sessions
+but cannot end them.
 
  Root-owned registration determines the live
 grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`

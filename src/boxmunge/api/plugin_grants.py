@@ -127,3 +127,11 @@ class PluginGrants:
 def require_security(grant):
     if not grant.security_view:
         raise ActionError(ErrorCode.FORBIDDEN, "This plugin needs security_view. The operator must explicitly grant it over SSH.")
+
+
+def require_session_end(grant):
+    require_security(grant)
+    if grant.all_tier is not Tier.OPERATE or any(tier is not Tier.OPERATE for tier in grant.project_tiers.values()):
+        raise ActionError(ErrorCode.FORBIDDEN,
+                          "Ending sessions requires operate: all with no observe-only overrides, plus security_view. "
+                          "Ask the operator to review plugin grants.")
