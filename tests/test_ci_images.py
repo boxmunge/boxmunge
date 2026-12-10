@@ -257,6 +257,24 @@ def test_a_referrers_listing_404_is_no_miss(tmp_path: Path, capsys) -> None:
     assert "1 referrers listings went to Docker Hub" in capsys.readouterr().out
 
 
+def test_readiness_probes_are_no_daemon_requests(tmp_path: Path) -> None:
+    """serve's curl and run-in-dind.sh's wget ask /v2/: no pull, so a log of
+    only those (and verify's) vouches for nothing."""
+    probes = (_line('GET /v2/ HTTP/1.1" 200 2', "curl/8.5.0"),
+              _line('GET /v2/ HTTP/1.1" 200 2', "Wget"))
+    assert ci.misses(_log(tmp_path, OURS, *probes)) == 1
+
+
+@pytest.mark.parametrize("path, listing", [
+    ("/v2/moby/buildkit/referrers/sha256:" + "8" * 64, True),
+    ("/v2/moby/buildkit/referrers/sha256:" + "8" * 64 + "?ns=docker.io", True),
+    ("/v2/library/x/manifests/latest/referrers/sha256:" + "8" * 64, False),
+    ("/v2/library/x/referrers/latest", False),
+])
+def test_only_a_referrers_listing_counts_as_one(path: str, listing: bool) -> None:
+    assert bool(ci.REFERRERS.match(path)) is listing
+
+
 def test_misses_fail_when_no_daemon_asked_the_mirror(tmp_path: Path) -> None:
     """verify's own requests vouch for nothing: a daemon that bypassed the
     mirror leaves only those."""
@@ -277,7 +295,7 @@ class _FakeDocker:
     def __call__(self, *args: str, stdin: str | None = None) -> str:
         if args[:1] == ("build",):
             assert args == ("build", "--pull", "-q", "-") and stdin is not None
-            assert stdin.startswith(f"FROM {ci.CANARIES[0]}\n")
+            assert stdin.startswith(f"FROM {ci.CANARIES[1]}\n")  # the tag
             if not self.bypass_build:
                 with self.log.open("a") as f:
                     f.write(_line('HEAD /v2/library/busybox/manifests/sha256:73 HTTP/1.1" 200 0',
@@ -332,3 +350,62 @@ def test_the_canary_fails_when_the_builder_bypasses_the_mirror(fake_docker, caps
     docker.bypass_build = True
     assert ci.canary(docker.log, record) == 1
     assert "the builder resolved it without asking the mirror" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad", ["sha512:" + "a" * 128, "latest", "sha256:../../x",
+                                 "sha256:" + "A" * 64, None])
+def test_a_digest_from_hub_or_an_index_must_be_sha256(bad) -> None:
+    with pytest.raises(RuntimeError, match="is not a sha256 digest"):
+        ci._digest(bad, "a listing")
+    index = {"manifests": [{"digest": bad, "platform": {"os": "linux", "architecture": "amd64"}}]}
+    with pytest.raises(RuntimeError, match="is not a sha256 digest"):
+        ci._children(index)
+
+
+class _Listing:
+    """A urlopen result for hub_referrers."""
+
+    def __init__(self, body: dict, link: str | None = None):
+        self.body, self.headers = json.dumps(body).encode(), {"Link": link} if link else {}
+
+    def read(self, *_args) -> bytes:
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+
+def test_hub_referrers_refuses_a_bad_digest(monkeypatch) -> None:
+    listing = _Listing({"manifests": [{"digest": "sha256:../manifests/latest"}]})
+    monkeypatch.setattr(ci.urllib.request, "urlopen", lambda req, timeout: listing)
+    with pytest.raises(RuntimeError, match="is not a sha256 digest"):
+        ci.hub_referrers("library/x", "sha256:" + "1" * 64, "token")
+
+
+def test_hub_referrers_fails_on_an_error_status(monkeypatch) -> None:
+    def refuse(req, timeout):
+        raise ci.urllib.error.HTTPError(req.full_url, 500, "boom", {}, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(ci.urllib.request, "urlopen", refuse)
+    with pytest.raises(ci.urllib.error.HTTPError):
+        ci.hub_referrers("library/x", "sha256:" + "1" * 64, "token")
+
+
+def test_populate_fails_when_the_referrers_listing_fails(registry, one_image, monkeypatch,
+                                                         tmp_path, capsys) -> None:
+    def refuse(repo, digest, token):
+        raise ci.urllib.error.HTTPError("u", 503, "unavailable", {}, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(ci, "hub_referrers", refuse)
+    assert ci._each(registry.url, tmp_path / "digests.json", fetch=True) == 1
+    assert "HTTP Error 503" in capsys.readouterr().out
+
+
+def test_referrer_recursion_is_capped(monkeypatch) -> None:
+    def endless(repo, digest, token):
+        return ["sha256:" + hashlib.sha256(digest.encode()).hexdigest()]
+    monkeypatch.setattr(ci, "_hub_token", lambda repo: "token")
+    monkeypatch.setattr(ci, "hub_referrers", endless)
+    with pytest.raises(RuntimeError, match="more than 50 referrers"):
+        ci.referrers("library/x", ["sha256:" + "1" * 64])

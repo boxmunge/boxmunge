@@ -90,6 +90,10 @@ EOF
 
 running() {
     local pid
+    [ -f "${PIDFILE}" ] || {
+        echo "::error::the CI image mirror was never started in this job (no ${PIDFILE})" >&2
+        exit 1
+    }
     pid=$(cat "${PIDFILE}")
     kill -0 "${pid}" 2>/dev/null || {
         echo "::error::the CI image mirror (pid ${pid}) is no longer running:" \

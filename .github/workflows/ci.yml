@@ -326,7 +326,9 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         # The mirror's access log goes up with the test report.
         run: |
-          sudo install -D -m 644 "$RUNNER_TEMP/ci-image-mirror.log" reports/ci-image-mirror.log
+          if [ -f "$RUNNER_TEMP/ci-image-mirror.log" ]; then
+            sudo install -D -m 644 "$RUNNER_TEMP/ci-image-mirror.log" reports/ci-image-mirror.log
+          fi
           bash scripts/ci-image-mirror.sh misses
       - name: Upload the test report
         # As soon as this shard ends, whether it passed or failed.
@@ -502,7 +504,9 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         # The mirror's access log goes up with the test report.
         run: |
-          sudo install -D -m 644 "$RUNNER_TEMP/ci-image-mirror.log" reports/ci-image-mirror.log
+          if [ -f "$RUNNER_TEMP/ci-image-mirror.log" ]; then
+            sudo install -D -m 644 "$RUNNER_TEMP/ci-image-mirror.log" reports/ci-image-mirror.log
+          fi
           bash scripts/ci-image-mirror.sh misses
       - name: Upload the test report
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
