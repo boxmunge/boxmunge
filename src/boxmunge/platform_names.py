@@ -89,15 +89,15 @@ def locked_platform_projects(paths):
     """
     from boxmunge.fileutil import LockError, project_lock
     from boxmunge.project_registry import read_registry
-    try:
-        with ExitStack() as locks:
+    with ExitStack() as locks:
+        try:
             for project in sorted(read_registry(paths).names):
                 if is_platform_name(project):
                     locks.enter_context(project_lock(project, paths))
-            yield
-    except LockError as e:
-        raise ValueError(f"Cannot reserve plugin aliases while a legacy project is busy: {e} "
-                         "Retry plugin install after its current operation finishes.") from e
+        except LockError as e:
+            raise ValueError(f"Cannot reserve plugin aliases while a legacy project is busy: {e} "
+                             "Retry plugin install after its current operation finishes.") from e
+        yield
 
 def require_plugin_names(paths, plugin, *, installed_plugins=None):
     """Check both deployed and actual staged aliases before publishing a UI."""
@@ -113,6 +113,8 @@ def require_plugin_names(paths, plugin, *, installed_plugins=None):
             raise ValueError(f"Project {project} equals the plugin Compose project {plugin}; "
                              "choose another plugin name or migrate the ordinary project first. "
                              + rename_recommendation(project))
+        if not is_platform_name(project):
+            continue  # only this prefix can form boxmunge-plugin-* aliases
         manifests = [(paths.project_manifest(project), False),
                      (release_dir(slot_dir(paths, project)) / "manifest.yml", True)]
         for path, staged in manifests:

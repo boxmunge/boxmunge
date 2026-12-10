@@ -292,3 +292,43 @@ def test_rollback_rechecks_names_of_an_earlier_release(paths, monkeypatch, capsy
         assert paths.project_caddy_site(project).read_bytes() == old_site
         assert docker["up"].call_count == calls
 
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink-loop"])
+def test_unreadable_ordinary_project_does_not_block_plugin_alias_admission(manager, paths, kind):
+    import os
+    project = "shop"
+    (paths.state / "projects.txt").write_text(project + "\n")
+    paths.project_dir(project).mkdir()
+    manifest = paths.project_manifest(project)
+    if kind == "fifo":
+        os.mkfifo(manifest)
+    else:
+        manifest.symlink_to("manifest.yml")
+    assert plugin_tests.install(manager)["phase"] == "active"
+
+
+def test_bare_plugin_project_collision_is_checked_without_opening_its_manifest(manager, paths):
+    import os
+    project = "dashboard"
+    (paths.state / "projects.txt").write_text(project + "\n")
+    paths.project_dir(project).mkdir()
+    os.mkfifo(paths.project_manifest(project))
+    with pytest.raises(ValueError, match="Project dashboard equals the plugin Compose project dashboard"):
+        plugin_tests.install(manager)
+    assert manager.backend.calls == ["artifact"]
+    assert not manager.store.entries()
+
+
+def test_a_lock_error_inside_plugin_admission_is_not_called_a_busy_legacy_project(paths):
+    from boxmunge.fileutil import LockError
+    from boxmunge.platform_names import locked_platform_projects
+    project = legacy_for_plugin(paths)
+    error = LockError("the plugin's own operation failed")
+    with pytest.raises(LockError) as caught:
+        with locked_platform_projects(paths):
+            raise error
+    assert caught.value is error
+    # The legacy lock was still released on the body's error.
+    from boxmunge.fileutil import project_lock
+    with project_lock(project, paths):
+        pass
