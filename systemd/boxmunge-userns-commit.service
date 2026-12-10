@@ -6,6 +6,9 @@ After=docker.service
 Type=oneshot
 User=root
 ExecStart=/opt/boxmunge/bin/boxmunge-upgrade userns-commit --auto
-TimeoutStartSec=30min
+# A commit deletes the old Docker root's images and data, which on a large
+# box with slow disks can take hours. Killed part-way, it is resumed by the
+# next run, so this bound only has to catch a hang, never a big commit.
+TimeoutStartSec=6h
 StandardOutput=journal
 StandardError=journal

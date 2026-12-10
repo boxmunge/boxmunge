@@ -211,6 +211,7 @@ def test_shipped_timer_and_service_contract():
     service = (repo / "systemd/boxmunge-userns-commit.service").read_text()
     assert all(value in timer for value in ("OnCalendar=hourly", "Persistent=true", "RandomizedDelaySec=10m"))
     assert "boxmunge-upgrade userns-commit --auto" in service
+    assert "TimeoutStartSec=6h" in service
 
 
 def test_full_check_all_keeps_coverage_when_resuming_a_commit(paths, ready, monkeypatch):
