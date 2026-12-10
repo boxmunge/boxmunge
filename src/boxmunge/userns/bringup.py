@@ -212,13 +212,8 @@ def _set_aside_reserved_host_sites(paths: BoxPaths) -> None:
     serving a reserved host is set aside before the first reload, which then
     loads the config without it. What cannot be named or checked is reported
     (log, alert) and the migration goes on: Caddy must come back."""
-    from boxmunge.caddy_site_guard import problems, refusal, report, set_aside
-    found = problems(paths)
-    moved = set_aside(paths, [item for item in found if item[0]])
-    left = [item for item in found if not item[0] or item[0] not in moved]
-    if left:
-        report(paths, "error", refusal(paths, left, outcome="Caddy started after the migration, "
-                                       "but its site files were not all set aside"))
+    from boxmunge.caddy_site_guard import problems, settle
+    settle(paths, problems(paths), "After the migration started Caddy")
 
 
 def _changed_since_deploy(paths: BoxPaths, projects: list[str], journal: Journal,
