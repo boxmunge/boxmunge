@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The shared setup gate preserves the soak before any lock or mutation."""
 import os
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
 from boxmunge import app_keys, plugin_store, ui_config, ui_enable
 from boxmunge.commands import plugin_cmd, ui_app_keys, ui_cmd
+from boxmunge.userns import requirement
 from boxmunge.userns.journal import COMMIT_STARTED, FORWARD, Journal, save_journal
 from boxmunge.userns.offset import RemapError
 from tests.userns_helpers import S, remap_box
@@ -52,6 +54,7 @@ def test_new_setup_refuses_before_locks_or_writes(paths, monkeypatch, setup_call
     if remapped:
         remap_box(paths, monkeypatch)
         save_journal(paths, Journal(FORWARD, "applied", S, applied_at="2026-12-10T03:04:05+00:00"))
+        monkeypatch.setattr(requirement, "_now", lambda: datetime(2026, 12, 11, tzinfo=timezone.utc))
     paths.audit_log.touch()
     before = snapshot(paths)
     def no_lock(*args, **kwargs):
@@ -89,3 +92,15 @@ def test_committed_remap_still_obeys_probation(paths, monkeypatch):
     write_probation(paths, "0.13.0", "blue")
     with pytest.raises(ValueError, match="probation"):
         plugin_store.require_stable_platform(paths)
+
+
+def test_soak_past_its_deadline_names_the_commit_not_a_past_time(paths, monkeypatch):
+    remap_box(paths, monkeypatch)
+    save_journal(paths, Journal(FORWARD, "applied", S, applied_at="2026-12-10T03:04:05+00:00"))
+    monkeypatch.setattr(requirement, "_now", lambda: datetime(2026, 12, 13, tzinfo=timezone.utc))
+    with pytest.raises(RemapError) as refused:
+        requirement.require_remap_committed(paths)
+    message = str(refused.value)
+    assert "after 2026-12-12" not in message
+    assert "soak ended at 2026-12-12T03:04:05+00:00" in message
+    assert "boxmunge-upgrade userns-commit" in message

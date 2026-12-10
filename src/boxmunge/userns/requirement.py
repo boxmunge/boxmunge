@@ -29,6 +29,10 @@ def existing_plugin_offset(paths) -> int:
         raise
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def require_remap_committed(paths):
     """Refuse new setup during a soak, preserving its rollback window."""
     required_offset(paths)
@@ -40,13 +44,18 @@ def require_remap_committed(paths):
             applied = datetime.fromisoformat(journal.applied_at or "")
             if applied.tzinfo is None:
                 raise ValueError("missing timezone")
-            deadline = (applied + timedelta(hours=48)).astimezone(timezone.utc).isoformat()
+            deadline = (applied + timedelta(hours=48)).astimezone(timezone.utc)
         except ValueError as exc:
             raise RemapError("Cannot determine when the remapping soak ends. Inspect userns check "
                              "over SSH before installing plugins, enabling the UI or provisioning app keys.") from exc
-        raise RemapError("The userns migration is soaking. Plugins, UI setup and app keys can be "
-                         f"enabled after {deadline}, automatic commit if healthy. "
-                         "Wait for the commit and check health over SSH.")
+        if _now() < deadline:
+            raise RemapError("The userns migration is soaking. Plugins, UI setup and app keys can be "
+                             f"enabled after {deadline.isoformat()}, automatic commit if healthy. "
+                             "Wait for the commit and check health over SSH.")
+        raise RemapError(f"The userns soak ended at {deadline.isoformat()}, but the migration is not "
+                         "committed yet. Plugins, UI setup and app keys wait for the commit. Health's "
+                         "docker-userns row names what holds back the automatic commit; to commit by "
+                         "hand, run: sudo /opt/boxmunge/bin/boxmunge-upgrade userns-commit")
     raise RemapError("Wait for the userns migration to commit before installing plugins, enabling "
                      "the UI or provisioning app keys: "
                      + finish_hint(journal, "sudo /opt/boxmunge/bin/boxmunge-upgrade ") + ".")
