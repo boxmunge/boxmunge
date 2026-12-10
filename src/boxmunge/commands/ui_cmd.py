@@ -25,6 +25,14 @@ def cmd_ui(args):
         sys.exit(1)
 
 
+def setup_locked(paths, host):
+    """Set up keys and the host listener while the caller holds upgrade.lock."""
+    ui_config.setup(paths, host)
+    from boxmunge.plugin_host import systemctl
+    systemctl("enable", "--now", "boxmunge-apid-worker.socket")
+    print("UI keys created. Install the gate, then run ui enroll over SSH.")
+
+
 def run(args, paths):
     if not args:
         usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys, or auth-host.")
@@ -40,10 +48,9 @@ def run(args, paths):
         parsed = parse_args("ui", args[1:], options={"--auth-host"})
         if not parsed.get("--auth-host"):
             usage_error("ui", "setup needs --auth-host auth.example.com")
-        ui_config.setup(paths, parsed.get("--auth-host"))
-        from boxmunge.plugin_host import systemctl
-        systemctl("enable", "--now", "boxmunge-apid-worker.socket")
-        print("UI keys created. Install the gate, then run ui enroll over SSH.")
+        from boxmunge.fileutil import exclusive_lock
+        with exclusive_lock(paths.upgrade_lock):
+            setup_locked(paths, parsed.get("--auth-host"))
     elif args[0] == "teardown":
         parsed = parse_args("ui", args[1:], flags={"--yes"})
         if os.geteuid() != 0:

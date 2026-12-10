@@ -129,9 +129,9 @@ def enable(paths, host):
             return
         stable_platform()
         if config is None:
-            from boxmunge.commands.ui_cmd import run
+            from boxmunge.commands.ui_cmd import setup_locked
             _step("auth host and keys", f"sudo boxmunge-server ui setup --auth-host {host}",
-                  lambda: run(["setup", "--auth-host", host], paths))
+                  lambda: setup_locked(paths, host))
         else:
             print(f"Auth host {host} is already configured.")
         from boxmunge.commands.confirm import confirm

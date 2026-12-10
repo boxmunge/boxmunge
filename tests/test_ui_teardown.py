@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Explicit teardown refuses active grants and stops all UI listeners first."""
 from types import SimpleNamespace
+from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+import threading
 
 import pytest
 
@@ -54,6 +57,38 @@ def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkey
     monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: calls.append(a))
     ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
     assert calls == ["keys", ("enable", "--now", "boxmunge-apid-worker.socket")]
+
+
+def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monkeypatch):
+    from boxmunge.commands import ui_cmd
+    from boxmunge import fileutil
+    from boxmunge.plugin_store import require_stable_platform
+    from boxmunge.upgrade_state import write_probation
+    attempted, calls = threading.Event(), []
+    real_lock = fileutil.exclusive_lock
+    @contextmanager
+    def observed_lock(path):
+        if path == paths.upgrade_lock:
+            attempted.set()
+        with real_lock(path):
+            yield
+    def setup(*args):
+        require_stable_platform(paths)
+        calls.append('keys')
+    monkeypatch.setattr(ui_cmd.ui_config, 'setup', setup)
+    monkeypatch.setattr('boxmunge.plugin_host.systemctl', lambda *a: calls.append(a))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with real_lock(paths.upgrade_lock):
+            monkeypatch.setattr(fileutil, 'exclusive_lock', observed_lock)
+            request = pool.submit(ui_cmd.run, ['setup', '--auth-host', 'auth.example.com'], paths)
+            try:
+                assert attempted.wait(1), 'setup did not acquire upgrade.lock'
+                assert not request.done() and calls == []
+            finally:
+                write_probation(paths, '0.13.0', 'blue')
+        with pytest.raises(ValueError, match='probation'):
+            request.result(timeout=2)
+    assert calls == []
 
 
 @pytest.mark.parametrize("probation", ["active", "unreadable", "empty"])

@@ -2,6 +2,7 @@
 """First-run UI stays inert without a reviewed published starter pin."""
 import os
 from types import SimpleNamespace
+from contextlib import contextmanager
 
 import pytest
 
@@ -88,7 +89,22 @@ def test_different_existing_auth_host_is_not_changed(box, published):
     assert tree_state(box.root) == before and published[0].calls == []
 
 
-def test_fresh_enable_uses_existing_setup_install_and_one_time_enrollment(box, published, capsys):
+def test_fresh_enable_uses_existing_setup_install_and_one_time_enrollment(box, published, capsys, monkeypatch):
+    from boxmunge import fileutil
+    real_lock, attempts, held = fileutil.exclusive_lock, [], []
+    @contextmanager
+    def once(path):
+        assert path not in held, 'nested upgrade lock would deadlock'
+        if path == box.upgrade_lock:
+            attempts.append(path)
+        with real_lock(path):
+            held.append(path)
+            try:
+                yield
+            finally:
+                held.remove(path)
+    monkeypatch.setattr(fileutil, 'exclusive_lock', once)
+    monkeypatch.setattr(ui_enable, 'exclusive_lock', once)
     backend, services = published
     ui_cmd.run(["enable", HOST], box)
     assert ui_config.read(box)["auth_host"] == HOST
@@ -104,6 +120,7 @@ def test_fresh_enable_uses_existing_setup_install_and_one_time_enrollment(box, p
     assert f"Open https://{HOST}/enroll/" in output and "#token=" in output
     assert "expires in ten minutes and works once" in output
     assert (box.config / "ui-state" / "ui-ceremonies.json").is_file()
+    assert attempts == [box.upgrade_lock]
 
 
 def test_successful_rerun_changes_nothing_and_does_not_mint_another_link(box, published, capsys, monkeypatch):
