@@ -103,14 +103,15 @@ def release_hosts(manifest: dict, *, staging: bool = False) -> list[str]:
     return names + ([STAGING_PREFIX + h for h in names] if staging else [])
 
 
-def existing_claims(paths: BoxPaths) -> list[tuple[str, str, Holder]]:
+def existing_claims(paths: BoxPaths, index=None) -> list[tuple[str, str, Holder]]:
     """(project, host, holder) for each host a deployed project serves now
     (production, and staging while its staging site is up) that the
-    platform holds. Raises ReservedHostsUnreadable."""
+    platform holds, from `index` (domain_index.collect) or a fresh one.
+    Raises ReservedHostsUnreadable."""
     from boxmunge.domain_index import collect
     holders = held(paths)
     if not holders:
         return []
     return [(entry.project, domain.name, holders[normalise(domain.name)])
-            for entry in collect(paths) for domain in entry.domains
+            for entry in (collect(paths) if index is None else index) for domain in entry.domains
             if normalise(domain.name) in holders]

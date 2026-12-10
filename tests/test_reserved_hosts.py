@@ -126,8 +126,20 @@ def test_health_warns_about_a_project_already_serving_a_reserved_host(box):
     assert check.status == "warn"
     assert "shop cannot serve shop.example.com: it is this box's passkey sign-in host" in check.detail
     assert "next deploy is refused" in check.detail
+    # An unreadable manifest is said, not passed over as "no project serves".
+    other = box.projects / "garbled"
+    other.mkdir()
+    (other / "manifest.yml").write_text("hosts: [unclosed\n")
+    check = check_reserved_hosts(box)
+    assert check.status == "warn" and "the domains of garbled could not all be read" in check.detail
+    other.joinpath("manifest.yml").unlink()
+    other.rmdir()
+    _auth(box, "other.example.com")
+    assert check_reserved_hosts(box).status == "ok"
+    # Unreadable records warn, never error: an error would roll back a release in probation.
     (box.config / "ui.json").write_text("{")
-    assert check_reserved_hosts(box).status == "error"
+    check = check_reserved_hosts(box)
+    assert check.status == "warn" and "deploys are refused until it can be read" in check.detail
 
 
 def test_upgrade_check_reports_a_project_already_serving_a_reserved_host(tmp_path, monkeypatch):
