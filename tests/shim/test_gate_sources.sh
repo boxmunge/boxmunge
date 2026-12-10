@@ -152,12 +152,25 @@ if args[:2] != ['-I', '-']:
 code = sys.stdin.read()
 sys.argv = ['-', *args[2:]]
 if 'BOXMUNGE_GATE_TRANSFER' in code:
-    real_copy = shutil.copy2
-    def copy(source, target, **kwargs):
-        if Path(source).name == os.environ['BM_GATE_FAIL_LEAF']:
-            raise OSError('injected gate copy failure')
-        return real_copy(source, target, **kwargs)
-    shutil.copy2 = copy
+    fault = os.environ.get('BM_GATE_FAULT', 'copy')
+    if fault == 'copy':
+        real_copy = shutil.copy2
+        def copy(source, target, **kwargs):
+            if Path(source).name == os.environ['BM_GATE_FAIL_LEAF']:
+                raise OSError('injected gate copy failure')
+            return real_copy(source, target, **kwargs)
+        shutil.copy2 = copy
+    elif fault == 'cleanup':
+        def remove(*args, **kwargs):
+            raise PermissionError('injected old tree removal failure')
+        shutil.rmtree = remove
+    elif fault == 'unsupported':
+        import ctypes
+        from types import SimpleNamespace
+        def unsupported(*args):
+            ctypes.set_errno(int(os.environ['BM_GATE_EXCHANGE_ERRNO']))
+            return -1
+        ctypes.CDLL = lambda *a, **kw: SimpleNamespace(renameat2=unsupported, renameatx_np=unsupported)
 exec(compile(code, '<gate-transfer>', 'exec'), {'__name__': '__main__'})
 PY_COPY
 for leaf in security.py proof.key; do
@@ -190,6 +203,91 @@ for missing in client.py static/gate.css; do
         && pass 'validation failure leaves the live gate intact' || fail 'validation failure changed the live gate'
     mv "$BOXMUNGE_ROOT/saved-required" "$BOXMUNGE_ROOT/env-b/boxmunge-gate/$missing"
 done
+# Source exchange changes runtime's directory inode. The restored unit must
+# recreate its gate after that exchange so Docker mounts the new runtime.
+check_gate_restart() {
+    systemctl() {
+        if [[ "$1" == try-restart && "$2" == boxmunge-gate.service ]]; then
+            [[ "$(cat "$BOXMUNGE_ROOT/gate/app.py")" == r4 ]] || return 73
+            current_inode="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$BOXMUNGE_ROOT/gate/runtime")"
+            [[ "$current_inode" != "$runtime_inode" ]] || return 74
+            echo restarted >> "$BOXMUNGE_ROOT/gate-restarts"
+        fi
+        return 0
+    }
+    restore_slot_units b
+}
+runtime_inode="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$BOXMUNGE_ROOT/gate/runtime")"
+with_shim_functions check_gate_restart
+[[ -f "$BOXMUNGE_ROOT/gate-restarts" && "$(wc -l < "$BOXMUNGE_ROOT/gate-restarts")" -eq 1 ]] \
+    && pass 'restored gate unit restarts after the runtime source exchange' || fail 'gate did not restart after source exchange'
+
+# Even an unchanged active seed must sweep abandoned source records; a live
+# source restore also sweeps stages that may still contain runtime keys.
+for abandoned in "$BOXMUNGE_ROOT/.gate.abandoned" "$BOXMUNGE_ROOT/env-a/.boxmunge-gate.abandoned"; do
+    mkdir -p "$abandoned/runtime"
+    echo sensitive-old-key > "$abandoned/runtime/proof.key"
+done
+BOXMUNGE_ROOT="$BOXMUNGE_ROOT" FROM_UPGRADE_SHIM=1 \
+    bash "$REPO_DIR/bootstrap/gate-sources.sh" "$bundle" --record-only
+[[ ! -e "$BOXMUNGE_ROOT/env-a/.boxmunge-gate.abandoned" ]] \
+    && pass 'active seed sweeps stale source record stages' || fail 'active seed retained a stale source stage'
+with_shim_functions restore_slot_gate b
+[[ ! -e "$BOXMUNGE_ROOT/.gate.abandoned" ]] \
+    && pass 'source restoration sweeps stale runtime-key stages' || fail 'source restoration retained old runtime keys'
+external="$(mktemp -d)"
+echo untouched > "$external/sentinel"
+ln -s "$external" "$BOXMUNGE_ROOT/.gate.unsafe"
+if with_shim_functions restore_slot_gate b; then fail 'stage sweep accepted a linked directory'
+else pass 'stage sweep refuses linked directories'; fi
+[[ "$(cat "$external/sentinel")" == untouched ]] \
+    && pass 'stage sweep does not follow a link outside the root' || fail 'stage sweep followed a link'
+rm "$BOXMUNGE_ROOT/.gate.unsafe"
+rm -rf "$external"
+
+# Older development installations need a precise missing-file remedy.
+mv "$BOXMUNGE_ROOT/env-a/boxmunge-gate" "$BOXMUNGE_ROOT/env-a/saved-record"
+mv "$BOXMUNGE_ROOT/gate/client.py" "$BOXMUNGE_ROOT/saved-client"
+mv "$BOXMUNGE_ROOT/gate/static/gate.css" "$BOXMUNGE_ROOT/saved-css"
+RC=0
+OUT="$(BOXMUNGE_ROOT="$BOXMUNGE_ROOT" FROM_UPGRADE_SHIM=1 \
+    bash "$REPO_DIR/bootstrap/gate-sources.sh" "$bundle" --record-only 2>&1)" || RC=$?
+[[ "$RC" -eq 1 && "$OUT" == *'missing: client.py, static/gate.css'* && "$OUT" == *'Reinstall the current complete 0.13 build first, then retry the upgrade'* ]] \
+    && pass 'older active sources name missing files and current-build reinstall remedy' || fail "missing-file remedy is incomplete: $OUT"
+mv "$BOXMUNGE_ROOT/saved-client" "$BOXMUNGE_ROOT/gate/client.py"
+mv "$BOXMUNGE_ROOT/saved-css" "$BOXMUNGE_ROOT/gate/static/gate.css"
+mv "$BOXMUNGE_ROOT/env-a/saved-record" "$BOXMUNGE_ROOT/env-a/boxmunge-gate"
+
+# No destructive fallback is allowed when the filesystem rejects exchange.
+export BM_GATE_FAULT=unsupported
+for error in EINVAL ENOTSUP; do
+    BM_GATE_EXCHANGE_ERRNO="$(python3 -c 'import errno,sys; print(getattr(errno,sys.argv[1]))' "$error")"
+    export BM_GATE_EXCHANGE_ERRNO
+    before="$(gate_fingerprint "$BOXMUNGE_ROOT/gate")"
+    RC=0
+    OUT="$(PATH="$BOXMUNGE_ROOT/failing-bin:$PATH" with_shim_functions restore_slot_gate b 2>&1)" || RC=$?
+    [[ "$RC" -eq 1 && "$OUT" == *'filesystem at '* && "$OUT" == *'does not support atomic directory exchange'* && "$OUT" == *'then retry the upgrade. No fallback was attempted'* ]] \
+        && pass "unsupported exchange $error gives filesystem limit and remedy" || fail "unsupported exchange lacks remedy: $OUT"
+    [[ "$(gate_fingerprint "$BOXMUNGE_ROOT/gate")" == "$before" ]] \
+        && pass "unsupported exchange $error leaves the live gate intact" || fail 'unsupported exchange changed the live gate'
+done
+unset BM_GATE_FAULT
+
+# After publication, cleanup failure is a warning with the sensitive path,
+# not a false rollback failure. The next transfer sweeps the leftover tree.
+export BM_GATE_FAULT=cleanup
+RC=0
+OUT="$(PATH="$BOXMUNGE_ROOT/failing-bin:$PATH" with_shim_functions restore_slot_gate b 2>&1)" || RC=$?
+[[ "$RC" -eq 0 && "$OUT" == *'WARNING: cannot remove old gate tree after successful publication at '* && "$OUT" == *'may contain runtime keys'* && "$OUT" == *'inspect and remove that directory'* ]] \
+    && pass 'old-tree removal failure warns with sensitive directory and remedy' || fail "old-tree cleanup diagnostic is incomplete: $OUT"
+leftovers="$(compgen -G "$BOXMUNGE_ROOT/.gate.*" || true)"
+[[ -n "$leftovers" && -f "$leftovers/runtime/proof.key" ]] \
+    && pass 'cleanup warning identifies the retained runtime-key tree' || fail 'old-tree cleanup did not leave expected fixture'
+unset BM_GATE_FAULT
+with_shim_functions restore_slot_gate b
+[[ -z "$(compgen -G "$BOXMUNGE_ROOT/.gate.*" || true)" ]] \
+    && pass 'next transfer removes the warned old runtime-key tree' || fail 'old runtime-key tree was not swept'
+
 rm -rf "$bundle"
 drop_root
 

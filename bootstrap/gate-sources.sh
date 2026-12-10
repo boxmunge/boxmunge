@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Record each slot's first-party gate sources before replacing the live copy.
-# Runtime keys are never included in a release record or replaced here.
+# Release records exclude runtime keys; live replacement preserves their
+# contents and metadata.
 set -euo pipefail
 bundle="${1:?Usage: gate-sources.sh <bundle>}"
 root="${BOXMUNGE_ROOT:?BOXMUNGE_ROOT is required}"
@@ -41,11 +42,17 @@ def regular(path, *, private_owner=True):
 
 def sources(path):
     directory(path)
-    directory(path / 'static')
     names = {entry.name for entry in path.iterdir()}
-    static_names = {entry.name for entry in (path / 'static').iterdir()}
-    if not required <= names or not assets <= static_names:
-        raise ValueError(f'{path}: incomplete gate source record')
+    static_names = set()
+    if os.path.lexists(path / 'static'):
+        directory(path / 'static')
+        static_names = {entry.name for entry in (path / 'static').iterdir()}
+    missing = sorted(required - names) + ['static/' + name for name in sorted(assets - static_names)]
+    if missing:
+        hint = ('Reinstall the current complete 0.13 build first, then retry the upgrade.'
+                if mode == 'record' and seed else
+                'Restore the selected release\'s complete gate sources, then retry.')
+        raise ValueError(f'{path}: incomplete gate source record; missing: {", ".join(missing)}. {hint}')
     selected = required | {name for name in names if name.endswith('.py')}
     if mode == 'restore' and names != selected | {'static'}:
         raise ValueError(f'{path}: unexpected entries in gate source record')
@@ -91,12 +98,19 @@ def exchange(left, right):
         call, at_cwd, flag = getattr(libc, 'renameatx_np', None), -2, 2
     else:
         call, at_cwd, flag = None, 0, 0
+    def unsupported(error):
+        return OSError(error,
+            f'the filesystem at {right.parent} does not support atomic directory exchange for gate sources. '
+            'As supervisor, move the boxmunge root to a filesystem supporting atomic directory exchange, '
+            'then retry the upgrade. No fallback was attempted', str(right))
     if call is None:
-        raise OSError(errno.ENOTSUP, 'atomic directory exchange is unavailable')
+        raise unsupported(errno.ENOTSUP)
     call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
     call.restype = ctypes.c_int
     if call(at_cwd, os.fsencode(left), at_cwd, os.fsencode(right), flag):
         error = ctypes.get_errno()
+        if error in (errno.ENOTSUP, errno.EINVAL):
+            raise unsupported(error)
         raise OSError(error, os.strerror(error), str(right))
 
 
@@ -110,7 +124,20 @@ def sync_tree(path):
                 os.close(fd)
 
 
+def sweep_stages():
+    # These reserved stage names are root's. rmtree never follows links;
+    # refuse an unexpected owner/type instead of deleting an unrelated tree.
+    for stale in sorted(dest.parent.glob(f'.{dest.name}.*')):
+        directory(stale)
+        try:
+            shutil.rmtree(stale)
+        except OSError as error:
+            raise OSError(f'cannot remove stale gate stage {stale}, which may contain runtime keys. '
+                          'As supervisor, inspect and remove that stage, then retry') from error
+
+
 def transfer():
+    sweep_stages()
     exists = os.path.lexists(dest)
     if exists:
         directory(dest)
@@ -118,6 +145,7 @@ def transfer():
         return  # Only the active slot's original seed is immutable.
     files = sources(src)  # Validate the entire source set before creating scratch.
     stage = Path(tempfile.mkdtemp(prefix=f'.{dest.name}.', dir=dest.parent))
+    published = False
     try:
         (stage / 'static').mkdir(mode=0o755)
         for file in files:
@@ -130,6 +158,7 @@ def transfer():
             exchange(stage, dest)  # The old complete tree moves to stage.
         else:
             os.replace(stage, dest)
+        published = True
         fd = os.open(dest.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             os.fsync(fd)
@@ -137,7 +166,13 @@ def transfer():
             os.close(fd)
     finally:
         if stage.exists():
-            shutil.rmtree(stage)
+            try:
+                shutil.rmtree(stage)
+            except OSError as error:
+                what = 'old gate tree after successful publication' if published else 'failed gate stage'
+                print(f'WARNING: cannot remove {what} at {stage}: {error}. '
+                      'This directory may contain runtime keys. As supervisor, inspect and remove '
+                      'that directory before retrying the upgrade.', file=sys.stderr)
 
 
 try:
