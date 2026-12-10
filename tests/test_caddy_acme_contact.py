@@ -288,7 +288,8 @@ def test_zerossl_certificates_hold_the_accounts_and_the_restart(tmp_path, text, 
     # and the steps come in the order they must be taken.
     assert "\n    example.com\n    shop.example.org\n" in err
     steps = ["1. check", "DNS and CAA", "2. restart Caddy as supervisor: "
-             "sudo docker restart boxmunge-caddy", "3. once", "next install run removes"]
+             "sudo docker restart boxmunge-caddy", "until they expire",
+             "first install run after that removes the old accounts"]
     at = [err.index(s) for s in steps]
     assert at == sorted(at), err
 

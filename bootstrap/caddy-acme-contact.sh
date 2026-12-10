@@ -287,8 +287,9 @@ if [[ "${zerossl}" == true ]]; then
              "stored ACME accounts were left and Caddy was not restarted: a restart replaces" \
              "those certificates with Let's Encrypt ones at once. In this order: 1. check" \
              "each host's DNS and CAA allow Let's Encrypt (promote <project> --dry-run);" \
-             "2. restart Caddy as supervisor: ${RESTART}; 3. once the hosts are on" \
-             "Let's Encrypt, the next install run removes the old accounts"
+             "2. restart Caddy as supervisor: ${RESTART}. Caddy keeps the old ZeroSSL" \
+             "certificate files until they expire and its storage clean-up removes them;" \
+             "the first install run after that removes the old accounts"
         printf '%s\n' "${ZEROSSL_HOSTS}" | sed 's/^/    /'
     } >&2
     exit 0
