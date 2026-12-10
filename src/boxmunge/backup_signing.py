@@ -46,7 +46,7 @@ from typing import Any
 from boxmunge import ssh_signing
 from boxmunge.ssh_signing import Wire, ssh_string
 from boxmunge.backup_signing_config import KEY_PREFIX, raw_public_key
-from boxmunge.paths import InvalidProjectName, validate_project_name
+from boxmunge.paths import InvalidProjectName, validate_stored_name
 
 FORMAT_VERSION = 1
 NAMESPACE = "boxmunge-backup-signature-v1"
@@ -168,7 +168,7 @@ def _scope_ok(scope: Any) -> bool:
     if not isinstance(scope, str) or not scope.startswith("project:"):
         return False
     try:
-        validate_project_name(scope.removeprefix("project:"))
+        validate_stored_name(scope.removeprefix("project:"))
     except InvalidProjectName:
         return False
     return True

@@ -21,8 +21,10 @@ STAGING_SUFFIX = "-staging"
 RESERVED_PROJECT_NAMES: frozenset[str] = frozenset({"caddy", "system"})
 
 # The self-test's canary project. No user project may have this name (the
-# self-test deletes whatever it finds under it), so validate_project_name
-# refuses it; only BoxPaths, which the self-test itself uses, accepts it.
+# self-test deletes whatever it finds under it), so validate_project_name,
+# which admits projects, refuses it. Everything that stores or runs the
+# self-test's project like any other (paths, snapshots and their signatures,
+# compose) checks names with validate_stored_name, which accepts it.
 SELF_TEST_PROJECT = "boxmunge-selftest"
 
 
@@ -63,15 +65,29 @@ def validate_project_name(name: str) -> None:
             f"Choose a name without the suffix."
         )
 
+
+def validate_stored_name(name: str) -> None:
+    """Validate the name of a project whose storage or containers the
+    platform handles: any valid project name, or SELF_TEST_PROJECT. Raises
+    InvalidProjectName.
+
+    The one rule for paths, snapshots and their signatures, and compose
+    projects. Admission (creating, adding, receiving or deploying a project,
+    and a project named on the command line) uses validate_project_name,
+    which refuses the self-test's name.
+    """
+    if name != SELF_TEST_PROJECT:
+        validate_project_name(name)
+
+
 def _checked(name: str) -> str:
-    """Return *name* unchanged after validating it as a project name.
+    """Return *name* unchanged after validate_stored_name.
 
     Every BoxPaths method that turns a project name into a path calls this,
     so no caller (CLI, MCP, TUI, timers) can resolve a path outside its
     project by passing "", ".", ".." or a name containing "/".
     """
-    if name != SELF_TEST_PROJECT:
-        validate_project_name(name)
+    validate_stored_name(name)
     return name
 
 

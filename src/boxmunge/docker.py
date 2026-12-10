@@ -19,6 +19,7 @@ from boxmunge.paths import (
     RESERVED_PROJECT_NAMES,
     STAGING_SUFFIX,
     validate_project_name,
+    validate_stored_name,
 )
 
 _COMPOSE_UP_TIMEOUT = 300
@@ -51,8 +52,9 @@ class CaddyConfigRejected(DockerError):
 
 
 def check_compose_project_name(name: str) -> None:
-    """Raise ValueError unless `name` is a project name, its staging name,
-    or one of the platform's own stacks (RESERVED_PROJECT_NAMES).
+    """Raise ValueError unless `name` is a project name (validate_stored_name:
+    the self-test's own included), its staging name, or one of the
+    platform's own stacks (RESERVED_PROJECT_NAMES).
 
     Every compose invocation names its project explicitly with `-p`, so a
     compose file's top-level `name:` or the directory name can never
@@ -63,7 +65,7 @@ def check_compose_project_name(name: str) -> None:
     base = name
     if isinstance(name, str) and name.endswith(STAGING_SUFFIX):
         base = name[:-len(STAGING_SUFFIX)]
-    validate_project_name(base)
+    validate_stored_name(base)
 
 
 def staging_compose_project(project: str) -> str:

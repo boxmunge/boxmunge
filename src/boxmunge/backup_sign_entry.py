@@ -12,16 +12,17 @@ surface small. Exactly one of:
     sign <project> <temp-name> <final-name> prints the sidecar for the temp
 
 It trusts nothing from its caller but the names, and checks those: the
-project's name; the temp's name (`.encrypt-<12 hex>.tmp`, as backup's
-mkstemp_beneath makes it); the final name, which must parse as this
-project's snapshot and not exist yet. projects/<p>/backups/ is reached by
-descriptors that follow no link, and the scope `project:<p>` comes from that
-walk, never from an argument. The temp is opened beneath it no-follow and
-non-blocking and must be a regular file with one link, owned by the
-platform owner (the owner of projects/), within backup_signing.max_size; it
-is hashed from that descriptor under a time limit. The signer writes nothing
-but its log line, never reads stdin and takes no lock (the caller holds the
-project's). The caller writes the sidecar.
+project's name (validate_stored_name, so the self-test's too); the temp's
+name (`.encrypt-<12 hex>.tmp`, as backup's mkstemp_beneath makes it); the
+final name, which must parse as this project's snapshot and not exist yet.
+projects/<p>/backups/ is reached by descriptors that follow no link, and the
+scope `project:<p>` comes from that walk, never from an argument. The temp
+is opened beneath it no-follow and non-blocking and must be a regular file
+with one link, owned by the platform owner (the owner of projects/), within
+backup_signing.max_size; it is hashed from that descriptor under a time
+limit. The signer writes nothing but its log line, never reads stdin and
+takes no lock (the caller holds the project's). The caller writes the
+sidecar.
 
 Who may ask: euid 0 always (the wrapper runs as root). No SUDO_UID means a
 root caller (root callers drop SUDO_* first: signer_client.root_env).
@@ -68,7 +69,7 @@ from boxmunge.fs_nofollow import NotPlainFileError, open_regular_nofollow
 from boxmunge.fs_tree import lstat_beneath
 from boxmunge.fs_walk import descend, open_dir_path, running_as_root
 from boxmunge.log import log_file_only, log_operation, log_warning
-from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_stored_name
 
 PROG = "boxmunge-backup-sign"
 COMPONENT = "backup-sign"
@@ -207,7 +208,7 @@ def _sign(paths: BoxPaths, names: list[str], projects_fd: int, max_size: int,
           who: Caller) -> bytes:
     project, temp, final = names
     try:
-        validate_project_name(project)
+        validate_stored_name(project)
     except InvalidProjectName:
         raise Refused(SignerExit.REFUSED_INPUT, "bad-project",
                       "the project name is not a valid project name") from None
