@@ -59,3 +59,21 @@ def test_concurrent_health_and_auto_alerts_preserve_both_daily_budgets(paths, mo
     auto._blocked(paths, "another blocking reason", now + timedelta(hours=1))
     health.alert_docker_userns(paths, now=now + timedelta(hours=1))
     assert delivered == ["auto", "health"]
+
+
+def test_alert_writer_gives_up_on_a_lock_another_user_holds(paths, monkeypatch):
+    import fcntl
+    import pytest
+    from boxmunge.fileutil import LockError
+    monkeypatch.setattr(health, "ALERT_LOCK_WAIT", 0.3)
+    paths.state.mkdir(parents=True, exist_ok=True)
+    holder = open(paths.state / "userns-alert.lock", "a")  # deploy can create and lock it
+    try:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        sent = []
+        with pytest.raises(LockError, match="userns-alert.lock was held"):
+            health.alert_once(paths, "autocommit", datetime(2026, 12, 1, tzinfo=timezone.utc),
+                              lambda: sent.append(True) or True)
+        assert sent == []
+    finally:
+        holder.close()

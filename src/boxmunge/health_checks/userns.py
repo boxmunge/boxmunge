@@ -12,16 +12,20 @@ check-all, run by root's health timer, alerts on an error once a day.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import stat
 import sys
+import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
-from boxmunge.fileutil import atomic_write_text, exclusive_lock
+from boxmunge.fileutil import LockError, atomic_write_text
+from boxmunge.lock_file import LockFile
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.log import log_error
 from boxmunge.notify import notify
@@ -40,6 +44,10 @@ REMINDER = "not committed"
 RUNNING = "migration running"
 PROC_LOCKS = "/proc/locks"
 _REMINDER_AFTER = timedelta(days=7)
+# How long an alert writer waits for the other one (check-all and the hourly
+# commit). Its lock is in state/, which deploy can write and lock: root must
+# never wait on deploy without a bound.
+ALERT_LOCK_WAIT = 30.0
 
 
 def _is_root() -> bool:
@@ -196,6 +204,20 @@ def _past_time(value: object, now: datetime) -> bool:
     return when.tzinfo is not None and when <= now
 
 
+@contextmanager
+def _alert_lock(paths: BoxPaths):
+    """The alert ledger's lock, waited for at most ALERT_LOCK_WAIT seconds."""
+    path = paths.state / "userns-alert.lock"
+    with LockFile(path) as lock:
+        deadline = time.monotonic() + ALERT_LOCK_WAIT
+        while not lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
+            if time.monotonic() >= deadline:
+                raise LockError(f"{path} was held for {ALERT_LOCK_WAIT:.0f} seconds; no userns "
+                                f"alert was recorded. Find the holder: sudo lslocks | grep userns-alert")
+            time.sleep(0.2)
+        yield
+
+
 def alert_once(paths: BoxPaths, key: str, now: datetime, send) -> bool:
     """Serialize both writers of the existing alert ledger, including delivery.
 
@@ -203,7 +225,7 @@ def alert_once(paths: BoxPaths, key: str, now: datetime, send) -> bool:
     either from replacing a snapshot that lacks the other's new timestamp.
     The callback keeps notification ownership with the caller.
     """
-    with exclusive_lock(paths.state / "userns-alert.lock"):
+    with _alert_lock(paths):
         alerts = _alert_state(paths, now)
         last = alerts.get(key)
         if last and now - datetime.fromisoformat(last) < _ALERT_INTERVAL:
