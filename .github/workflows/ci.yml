@@ -60,9 +60,10 @@ jobs:
         # Fails in about a minute, before the full run below; `make check` is
         # this step plus ruff, run before pushing.
         run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m guard -q -n auto
-      - name: Server unit tests (includes pinning, file-length, and DCO-script lints)
+      - name: Remaining server unit tests (guards ran above)
         # One pytest-xdist worker per CPU; the suite is parallel-safe.
-        run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m 'not integration' -q -n auto
+        # The guard step already runs every guard; keep the two sets disjoint.
+        run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m 'not integration and not guard' -q -n auto
       - name: Runtime locks are current (release pull requests)
         # Dependabot never regenerates the pyproject-extra locks: a release
         # pull request fails until `make relock` has taken every same-major
