@@ -100,10 +100,7 @@ def ingress(paths, auth_host, entries, token):
         routes = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("installing", "active")}
         # A failed or removing plugin still holds its host: a static 503 site.
         held = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("failed", "removing")}
-        # Journaled as project site files are: a file Caddy rejects is put back
-        # to what it last accepted, so it cannot block every later reload.
-        from boxmunge.caddy_journal import write_site
-        write_site(paths.caddy, paths.caddy_sites / "boxmunge-ui.conf", generate(auth_host, routes, token, held))
+        write(paths.caddy_sites / "boxmunge-ui.conf", generate(auth_host, routes, token, held), mode=0o644)
         caddy_reload_locked(paths.caddy, force=True)
 
 
