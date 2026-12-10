@@ -135,7 +135,7 @@ def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path
         fixture = make_fixture(tmp_path / "fixture")
         app = build_dev_app(fixture.root, "dashboard", controls=True)
         with serving(app, api):
-            assets = Path("plugins/dashboard-starter").resolve()
+            assets = Path(__file__).resolve().parents[1] / "plugins" / "dashboard-starter"
             server = UnixPreview(ui, assets, api)
             server.fixture_controls = True
             thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
