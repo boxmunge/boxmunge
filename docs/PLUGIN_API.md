@@ -488,9 +488,10 @@ for release/image-selecting actions before they can be offered to plugins.
 
 Plugins, the UI and app keys need a remapped box. Run
 `sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` before installing plugins,
-running `ui setup` or provisioning app keys. Migration and rollback refuse while
-any plugin, UI state or app key exists; remove plugins with `plugin remove`, app
-keys with `ui app-keys remove`, and UI state with `ui teardown` first.
+running `ui setup` or provisioning app keys. The migration that 0.12.8 runs, and
+its rollback, refuse while any plugin, UI state or app key exists; remove plugins
+with `plugin remove`, app keys with `ui app-keys remove`, and UI state with
+`ui teardown` first. Removal works on a box that is not remapped yet.
 
 The first-run entry point is `ui enable AUTH_HOST`, over supervisor SSH or
 boxmunge-cli's supervisor transport. It checks DNS and any existing auth host

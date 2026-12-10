@@ -3245,9 +3245,13 @@ run `upgrade-howto --version 0.13.0`, `upgrade-check --version 0.13.0`, then exp
 Plugins, the UI and app keys need a remapped box. New plugin installations, UI setup
 and app-key provisioning or rotation wait until the migration is committed. During
 the 48-hour soak the refusal names the automatic commit time; existing runtime
-services keep working. Migration and rollback refuse while any plugin, UI state or
-app key exists; remove plugins with `plugin remove`, app keys with
-`ui app-keys remove`, and UI state with `ui teardown` first.
+services keep working. The migration that 0.12.8 runs, and its rollback, refuse while
+any plugin, UI state or app key exists; remove plugins with `plugin remove`, app keys
+with `ui app-keys remove`, and UI state with `ui teardown` first. Those removals work
+on a box that is not remapped yet: `plugin remove` and `plugin grants` then say so and
+use the unshifted ids, once the journal and every remap source agree the box was never
+remapped (or was rolled back). `plugin install`, `plugin heal` and UI setup still
+refuse. During the soak nothing new can be set up, so nothing new blocks a rollback.
 
 The migration needs free space for image tarballs, their import, rollback tarballs
 and orphan archives, plus 10%; its preflight reports the actual need. With
