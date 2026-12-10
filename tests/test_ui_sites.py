@@ -226,9 +226,11 @@ def test_deploys_sites_directory_is_sticky_and_root_s_old_project_files_go_to_de
     assert 'install -d -m 1775 -o root -g "${DEPLOY_USER}" \\\n    "${BOXMUNGE_ROOT}/caddy/sites"' in init_host
     sticky = 'install -d -m 1775 -o root -g deploy "${BOXMUNGE_ROOT}/caddy/sites"'
     sweep = ("-maxdepth 1 -type f -name '*.conf' \\\n"
-             "        ! -name boxmunge-ui.conf -user root -exec chown -h deploy:deploy {} +")
+             "            ! -name boxmunge-ui.conf -user root -exec chown -h deploy:deploy {} +; then\n"
+             "        note_incomplete")
     assert sticky in install and sweep in install
-    assert install.index(sweep) < install.index(sticky) < install.index("\nrefresh_caddy\n")
+    assert install.index("note_incomplete() {") < install.index(sweep) < install.index(sticky)
+    assert install.index(sticky) < install.index("\nrefresh_caddy\n")
 
 
 def test_install_checks_the_site_files_before_caddy_loads_them_itself():

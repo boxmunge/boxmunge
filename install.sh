@@ -213,17 +213,6 @@ install -d -m 700 -o deploy -g deploy "${BOXMUNGE_ROOT}/caddy/.site-journal"
 # install -d also puts back an existing one's owner and mode. Idempotent.
 install -d -m 755 -o root -g root "${BOXMUNGE_ROOT}/caddy/ui-sites"
 
-# caddy/sites stays deploy's to write, with the sticky bit: deploy replaces or
-# removes only files it owns. Root writes every project site file as deploy's
-# (fileutil.atomic_write_*); one an older release left root's is handed to deploy
-# first, so its next deploy can still replace it. The UI's file, if an earlier
-# build left it there, stays root's until boxmunge moves it to caddy/ui-sites.
-if [[ -d "${BOXMUNGE_ROOT}/caddy/sites" && ! -L "${BOXMUNGE_ROOT}/caddy/sites" ]]; then
-    find -P "${BOXMUNGE_ROOT}/caddy/sites" -maxdepth 1 -type f -name '*.conf' \
-        ! -name boxmunge-ui.conf -user root -exec chown -h deploy:deploy {} +
-fi
-install -d -m 1775 -o root -g deploy "${BOXMUNGE_ROOT}/caddy/sites"
-
 # The maintenance dir pause/resume's static 503 page is served from (mounted into Caddy). Idempotent.
 mkdir -p "${BOXMUNGE_ROOT}/caddy/maintenance"
 chown root:deploy "${BOXMUNGE_ROOT}/caddy/maintenance"
@@ -248,6 +237,22 @@ note_incomplete() {
     INCOMPLETE="${INCOMPLETE}  - $*"$'\n'
     echo "WARNING: $*" >&2
 }
+
+# caddy/sites stays deploy's to write, with the sticky bit: deploy replaces or
+# removes only files it owns. Root writes every project site file as deploy's
+# (fileutil.atomic_write_*); one an older release left root's is handed to deploy
+# first, so its next deploy can still replace it, and one that cannot be is
+# named. The UI's file, if a pre-release 0.13 build left it there, stays root's
+# until boxmunge moves it to caddy/ui-sites.
+if [[ -d "${BOXMUNGE_ROOT}/caddy/sites" && ! -L "${BOXMUNGE_ROOT}/caddy/sites" ]]; then
+    if ! find -P "${BOXMUNGE_ROOT}/caddy/sites" -maxdepth 1 -type f -name '*.conf' \
+            ! -name boxmunge-ui.conf -user root -exec chown -h deploy:deploy {} +; then
+        note_incomplete "a root-owned site file in ${BOXMUNGE_ROOT}/caddy/sites was not handed to" \
+            "deploy (see above), so that project's next deploy cannot replace it. As supervisor:" \
+            "sudo chown deploy:deploy ${BOXMUNGE_ROOT}/caddy/sites/<project>.conf"
+    fi
+fi
+install -d -m 1775 -o root -g deploy "${BOXMUNGE_ROOT}/caddy/sites"
 
 # rclone config for off-site backup-sync. Mounted read-only into the
 # boxmunge-system container at /config/rclone (a directory mount, so editing
