@@ -348,8 +348,8 @@ def caddy_reload_locked(caddy_compose_dir: Path, *, force: bool = False) -> None
 
     Refused first (ReservedHostSites) while a file in caddy/sites names a
     host the platform reserves (caddy_site_guard). Checked again once Caddy
-    has reloaded: a file changed in between is set aside and Caddy reloaded
-    once more, and the reload still fails."""
+    has loaded the config (caddy_site_guard.after_reload): the load stands,
+    so the caller's own files are never rolled back for that check."""
     paths, found = _site_findings(caddy_compose_dir)
     if found:
         from boxmunge.caddy_site_guard import refusal
@@ -374,13 +374,8 @@ def caddy_reload_locked(caddy_compose_dir: Path, *, force: bool = False) -> None
         )
     commit_sites(caddy_compose_dir)
     _caddy_reload_now(caddy_compose_dir, force)
-    _, found = _site_findings(caddy_compose_dir)
-    if found:
-        from boxmunge.caddy_site_guard import refusal, set_aside
-        if set_aside(paths, found):
-            _caddy_reload_now(caddy_compose_dir, force)
-        raise ReservedHostSites("A site file changed while Caddy reloaded. " + refusal(paths, found)
-                                + " Files named were set aside and Caddy reloaded without them.", [], "")
+    from boxmunge.caddy_site_guard import after_reload
+    after_reload(paths, lambda: _caddy_reload_now(caddy_compose_dir, force))
 
 
 def _caddy_reload_now(caddy_compose_dir: Path, force: bool) -> None:

@@ -139,6 +139,11 @@ def _corpus() -> list[tuple[str, str, str]]:
         ("proxy-to-auth", "a.example.com {\n    reverse_proxy auth.example.com" ":443\n}\n", "allow"),
         ("http-scheme-other", "http://shop.example.com {\n}\n", "allow"),
         ("snippet-arg-other", "(s) {\n    {args[0]} {\n    }\n}\nimport s shop.example.com/*\n", "allow"),
+        # Caddy keeps a non-ASCII host as written (a lookalike of the sign-in
+        # host, say): refused; the punycode form is the ASCII one to write.
+        ("idn-lookalike", "\u0430uth.example.com/* {\n}\n", "refuse"),
+        ("idn-other", "b\u00fccher.example.com {\n}\n", "refuse"),
+        ("idn-punycode", "xn--bcher-kva.example.com {\n}\n", "allow"),
         ("named-matcher-dash", "a.example.com {\n    @d host dash.example.com\n    respond @d x\n}\n",
          "refuse"),
     ]

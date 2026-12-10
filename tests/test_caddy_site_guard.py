@@ -239,7 +239,15 @@ def test_the_reload_refuses_before_validating_and_puts_journaled_sites_back(path
     assert calls == ["validate", "reload"]
 
 
-def test_a_file_changed_while_caddy_reloads_is_set_aside_and_caddy_reloads_again(paths, sites, monkeypatch):
+@pytest.fixture
+def reports(monkeypatch):
+    found = []
+    monkeypatch.setattr(guard, "report", lambda p, level, text: found.append((level, text)))
+    return found
+
+
+def test_a_file_changed_while_caddy_reloads_is_set_aside_and_the_load_stands(paths, sites, monkeypatch,
+                                                                              reports):
     calls = []
 
     def reload(*a, **kw):
@@ -248,10 +256,62 @@ def test_a_file_changed_while_caddy_reloads_is_set_aside_and_caddy_reloads_again
             (paths.caddy_sites / "zz.conf").write_text("auth.example.com\n")
     monkeypatch.setattr(docker, "caddy_validate", lambda d: True)
     monkeypatch.setattr(docker, "_run", reload)
-    with pytest.raises(docker.ReservedHostSites, match="changed while Caddy reloaded"):
-        docker.caddy_reload_locked(paths.caddy)
+    write_site(paths.caddy, paths.caddy_sites / "shop.conf", "shop.example.com new\n")
+    docker.caddy_reload_locked(paths.caddy)          # no CaddyConfigRejected: Caddy runs the files
     assert calls == ["reload", "reload"]
+    assert (paths.caddy_sites / "shop.conf").read_text() == "shop.example.com new\n"
     assert not (paths.caddy_sites / "zz.conf").exists() and list(paths.caddy_sites.glob("zz.conf.refused-*"))
+    assert reports == [("error", reports[0][1])] and "set aside (zz.conf) and Caddy reloaded" in reports[0][1]
+
+
+def test_an_unnamed_finding_after_the_load_is_a_warning_and_nothing_moves(paths, sites, monkeypatch, reports):
+    reloads = []
+    found = iter([[], [(None, "Caddy did not read the site files within 30s")]])
+    monkeypatch.setattr(guard, "problems", lambda p: next(found))
+    monkeypatch.setattr(docker, "caddy_validate", lambda d: True)
+    monkeypatch.setattr(docker, "_run", lambda *a, **kw: reloads.append(1))
+    docker.caddy_reload_locked(paths.caddy)
+    assert reloads == [1] and reports[0][0] == "warning"
+    assert "Caddy keeps the config it loaded" in reports[0][1]
+
+
+def test_a_check_that_raises_after_the_load_is_a_warning(paths, sites, monkeypatch, reports):
+    def boom(p):
+        raise RuntimeError("synthetic")
+    guard.after_reload(paths, lambda: pytest.fail("reloaded"))   # nothing found: nothing reported
+    assert reports == []
+    monkeypatch.setattr(guard, "problems", boom)
+    guard.after_reload(paths, lambda: pytest.fail("reloaded"))
+    assert reports[0][0] == "warning" and "could not run (RuntimeError: synthetic)" in reports[0][1]
+
+
+def test_a_failed_second_reload_is_reported_with_its_context(paths, sites, reports):
+    (paths.caddy_sites / "zz.conf").write_text("auth.example.com\n")
+
+    def fails():
+        raise docker.DockerError("exec failed")
+    guard.after_reload(paths, fails)
+    assert reports[0][0] == "error"
+    assert "reloading Caddy without it failed (exec failed), so Caddy may still serve it" in reports[0][1]
+
+
+def test_the_report_logs_and_alerts_an_error_and_never_raises(paths, monkeypatch, capsys):
+    sent, logged = [], []
+    monkeypatch.setattr("boxmunge.log.log_error", lambda c, t, p: logged.append(("error", c)))
+    monkeypatch.setattr("boxmunge.log.log_warning", lambda c, t, p: logged.append(("warning", c)))
+    monkeypatch.setattr("boxmunge.notify.notify", lambda *a, **kw: sent.append(kw["component"]))
+    guard.report(paths, "error", "x")
+    guard.report(paths, "warning", "y")
+    assert logged == [("error", "caddy-sites"), ("warning", "caddy-sites")] and sent == ["caddy-sites"]
+    monkeypatch.setattr("boxmunge.notify.notify", lambda *a, **kw: 1 / 0)
+    guard.report(paths, "error", "z")
+    assert "could not be logged or sent" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("host", ["аuth.example.com", "dash.exämple.com"])
+def test_a_non_ascii_host_matcher_is_refused(paths, sites, monkeypatch, host):
+    monkeypatch.setattr(guard, "adapt", lambda p, names: _doc(_route(host)))
+    assert "is not ASCII" in guard.problems(paths)[0][1]
 
 
 def test_a_real_auth_host_is_reserved_for_the_check(box, monkeypatch):  # noqa: F811

@@ -33,7 +33,7 @@ import stat
 import subprocess
 import sys
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from boxmunge.docker_run import docker_env
 from boxmunge.domain_index import normalise
@@ -49,6 +49,7 @@ SITES_MOUNT = "/etc/caddy/sites"
 UI_FILE = "boxmunge-ui.conf"   # ui_sites.NAME (ui_sites imports docker, which imports this)
 ROOT_UID = 0
 ADAPT_TIMEOUT = 30
+COMPONENT = "caddy-sites"
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
 _MOUNTS = (("caddy_sites", SITES_MOUNT), ("caddy_ui_sites", "/etc/caddy/ui-sites"))
 
@@ -170,6 +171,9 @@ def _claims(doc: dict[str, Any], reserved: dict) -> list[str]:
     for host in matched_hosts(doc):
         if "{" in host or "}" in host:
             claims.append(f"the host matcher {host!r} holds a placeholder, which cannot be checked")
+        elif not host.isascii():
+            claims.append(f"the host matcher {host!r} is not ASCII; write an international name in "
+                          "its xn-- (punycode) form")
         elif (holder := reserved.get(normalise(host))) is not None:
             claims.append(f"{host}, {holder.what}")
     return claims
@@ -204,15 +208,29 @@ def problems(paths: BoxPaths) -> list[tuple[str | None, str]]:
         return [(None, f"Caddy could not be run to read the site files ({e})")]
 
 
-def refusal(paths: BoxPaths, found: list[tuple[str | None, str]] | None = None) -> str | None:
-    """The whole refusal message, or None."""
+def refusal(paths: BoxPaths, found: list[tuple[str | None, str]] | None = None, *,
+            outcome: str = "Caddy was not reloaded") -> str | None:
+    """The whole message, starting with `outcome` (what was not done), or None."""
     found = problems(paths) if found is None else found
     if not found:
         return None
-    return ("Caddy was not reloaded: a file in caddy/sites/ (deploy's) names a host the platform "
-            "reserves, which Caddy would answer before the UI's own sites, or the files could not "
-            "be checked. " + "; ".join(why for _, why in found)
+    return (f"{outcome}: a file in caddy/sites/ (deploy's) serves a host the platform reserves, "
+            "which Caddy would answer before the UI's own sites, or the files could not be "
+            "checked. " + "; ".join(why for _, why in found)
             + f". Remove that file as supervisor (in {paths.caddy_sites}), then retry")
+
+
+def before_start(paths: BoxPaths, outcome: str) -> None:
+    """Before something starts or recreates Caddy outside caddy_reload_locked:
+    set aside each file named as serving a reserved host. Raises Unchecked
+    (with refusal()'s message, starting with `outcome`) when the files could
+    not be checked, or a named file could not be set aside."""
+    found = problems(paths)
+    named = [item for item in found if item[0]]
+    moved = set_aside(paths, named)
+    left = [item for item in found if not item[0] or item[0] not in moved]
+    if left:
+        raise Unchecked(refusal(paths, left, outcome=outcome))
 
 
 def set_aside(paths: BoxPaths, found: list[tuple[str | None, str]]) -> list[str]:
@@ -255,3 +273,53 @@ def drop_planted_ui_copy(paths: BoxPaths) -> None:
         return
     print(f"WARNING: removed {legacy}: the UI's sites are in {paths.caddy_ui_sites}, and only "
           "deploy writes caddy/sites.", file=sys.stderr)
+
+
+def after_reload(paths: BoxPaths, reload: Callable[[], None]) -> None:
+    """Check again once Caddy has loaded the config: a site file written
+    between the check and the load. Caddy is already serving the caller's
+    files, so nothing here fails the caller's operation. Each file named as
+    serving a reserved host is set aside and Caddy reloads without it; what
+    no single file is named for is reported, as is a check that cannot run
+    (a warning) and a reload that fails. Reported in the error log and as
+    an alert."""
+    try:
+        found = problems(paths)
+    except Exception as e:  # never fail a load that already happened
+        found = [(None, f"the check could not run ({type(e).__name__}: {e})")]
+    named = [item for item in found if item[0]]
+    if not found:
+        return
+    if not named:
+        report(paths, "warning", "After Caddy reloaded, the site files could not be checked again "
+                "or no single file serves a reserved host: " + "; ".join(why for _, why in found)
+                + ". Caddy keeps the config it loaded; health's reserved-hosts row shows the state.")
+        return
+    moved = set_aside(paths, named)
+    text = ("A site file in caddy/sites changed while Caddy reloaded and serves a host the platform "
+            "reserves: " + "; ".join(why for _, why in named) + ". ")
+    if not moved:
+        report(paths, "error", text + "It could not be set aside (see above); remove it as supervisor "
+                f"from {paths.caddy_sites} and reload Caddy.")
+        return
+    try:
+        reload()
+    except Exception as e:
+        report(paths, "error", text + f"It was set aside ({', '.join(moved)}), but reloading Caddy "
+                f"without it failed ({e}), so Caddy may still serve it: reload Caddy as supervisor.")
+        return
+    report(paths, "error", text + f"It was set aside ({', '.join(moved)}) and Caddy reloaded without it.")
+
+
+def report(paths: BoxPaths, level: str, text: str) -> None:
+    """Printed, logged (as `level`), and for an error alerted: never raises."""
+    print(f"{level.upper()}: {text}", file=sys.stderr)
+    try:
+        from boxmunge.log import log_error, log_warning
+        (log_error if level == "error" else log_warning)(COMPONENT, text, paths)
+        if level == "error":
+            from boxmunge.notify import notify
+            notify(paths, "boxmunge: a Caddy site file serves a reserved host", text,
+                   component=COMPONENT, priority=1)
+    except Exception as e:
+        print(f"WARNING: the report could not be logged or sent: {e}", file=sys.stderr)
