@@ -84,7 +84,11 @@ def test_bring_up_routes_healthy_projects_and_keeps_failures_on_maintenance(path
     assert events[:2] == [("platform", "system", False), ("connect",)]
     assert events.index(("platform", "caddy", False)) < events.index(("up", "good", ("app",),
                                                                       True))
-    assert "maintenance" in paths.project_caddy_site("bad").read_text()
+    maintenance = paths.project_caddy_site("bad").read_text()
+    assert "    rewrite * /index.html\n" in maintenance
+    assert "    method @maintenance_body GET\n" in maintenance
+    assert "    header Retry-After 3600\n" in maintenance
+    assert "      status 503\n" in maintenance
     assert not paths.project_caddy_site("held").exists()  # pause's own page stays
     assert len(saved) == 3
 

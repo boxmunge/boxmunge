@@ -76,8 +76,8 @@ def project_dirs(paths: BoxPaths) -> list[Path]:
     That leaves out the self-test's, there only while `self-test` runs, and
     the plugin publication area: neither is a project, so no listing, fleet
     loop or health check counts them. Empty when there is no projects
-    directory."""
-    if not paths.projects.is_dir():
+    directory; a projects/ that is not a directory raises."""
+    if not paths.projects.exists():
         return []
     return sorted(d for d in paths.project_entries() if d.is_dir())
 
