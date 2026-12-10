@@ -25,8 +25,11 @@ def test_a_named_file_is_set_aside_before_caddy_is_recreated(paths, target, monk
     monkeypatch.setattr(caddy_site_guard, "problems", lambda p: (
         [("zz.conf", "/etc/caddy/sites/zz.conf serves auth.example.com")]
         if (p.caddy_sites / "zz.conf").exists() else []))
+    reports = []
+    monkeypatch.setattr(caddy_site_guard, "report", lambda p, level, text: reports.append((level, text)))
     apply.recreate(paths, target)
     assert target.started and not (paths.caddy_sites / "zz.conf").exists()
+    assert reports == [("error", reports[0][1])] and "zz.conf serves" in reports[0][1]
     assert list(paths.caddy_sites.glob("zz.conf.refused-*"))
 
 
