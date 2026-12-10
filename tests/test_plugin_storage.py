@@ -164,7 +164,7 @@ def test_admission_never_runs_a_helper_for_missing_or_stale_measurement(docker, 
     with pytest.raises(ValueError, match="older than 120"):
         storage.require_room("dashboard", ENTRY)
     storage.invalidate("dashboard")
-    with pytest.raises(ValueError, match="missing"):
+    with pytest.raises(ValueError, match="has not been measured yet"):
         storage.require_room("dashboard", ENTRY)
 
 
@@ -298,7 +298,7 @@ def test_missing_sample_schedules_background_refresh_without_helper(paths, docke
     starts = []
     monkeypatch.setattr(storage, "_start_refresher_locked", lambda: starts.append(True))
     monkeypatch.setattr(storage.time, "monotonic", lambda: 17)
-    with pytest.raises(ValueError, match="missing"):
+    with pytest.raises(ValueError, match="has not been measured yet"):
         storage.require_room("dashboard", ENTRY, paths=paths)
     assert starts == [True]
     assert storage._watched["dashboard"][3] == 17
@@ -446,7 +446,7 @@ def test_missing_initial_sample_waits_only_for_the_measurement_bound(monkeypatch
         return wait(timeout)
     monkeypatch.setattr(storage._changed, "wait", counted)
     started = time.monotonic()
-    with pytest.raises(ValueError, match="measurement is missing or older than 120 seconds"):
+    with pytest.raises(ValueError, match="has not been measured yet: the first measurement did not finish within"):
         storage.require_room("dashboard", ENTRY)
     assert waits and 0 < waits[0] <= .02
     assert time.monotonic() - started < .5
@@ -504,7 +504,8 @@ def test_initial_measurement_wait_does_not_block_the_accept_thread(paths, monkey
 
 
 @pytest.mark.parametrize('failure,reason', [('docker', 'Cannot inspect plugin data storage'),
-                                           ('missing', 'data volume is missing')])
+                                           ('missing', 'data volume is missing'),
+                                           ('unexpected', 'unexpected inspect shape')])
 def test_first_sample_failure_wakes_waiter_with_its_cause(paths, docker, registered, monkeypatch, failure, reason):
     storage.ensure("dashboard", ENTRY)
     storage.invalidate("dashboard")
@@ -516,6 +517,10 @@ def test_first_sample_failure_wakes_waiter_with_its_cause(paths, docker, registe
         def offline(*args, **kwargs):
             raise storage.DockerError("Docker unavailable")
         monkeypatch.setattr(storage, "run", offline)
+    elif failure == "unexpected":
+        def malformed(*args, **kwargs):
+            raise KeyError("unexpected inspect shape")
+        monkeypatch.setattr(storage, "run", malformed)
     else:
         docker[0].clear()
     class StopWorker(BaseException):
@@ -536,7 +541,7 @@ def test_first_sample_failure_wakes_waiter_with_its_cause(paths, docker, registe
             storage._refresher()
         with pytest.raises(ValueError, match=reason) as refused:
             request.result(timeout=.25)
-    assert "missing or older" not in str(refused.value)
+    assert "not been measured yet" not in str(refused.value)
     assert token not in storage._inflight
     # Successful retry clears the old error; it cannot explain a later stale sample.
     monkeypatch.setattr(storage, 'run', original_run)
@@ -545,7 +550,7 @@ def test_first_sample_failure_wakes_waiter_with_its_cause(paths, docker, registe
     assert storage.require_room('dashboard', ENTRY) == 4096
     measured_at = storage._cache['dashboard'][1]
     monkeypatch.setattr(storage, 'time', SimpleNamespace(monotonic=lambda: measured_at + 121))
-    with pytest.raises(ValueError, match='missing or older'):
+    with pytest.raises(ValueError, match='measurement is older than 120 seconds'):
         storage.require_room('dashboard', ENTRY)
 
 
@@ -557,6 +562,6 @@ def test_initial_wait_covers_both_inspects_and_the_usage_helper(monkeypatch, iso
         waits.append(timeout)
         return False
     monkeypatch.setattr(storage._changed, "wait_for", wait_for)
-    with pytest.raises(ValueError, match="measurement is missing"):
+    with pytest.raises(ValueError, match="has not been measured yet"):
         storage.require_room("dashboard", ENTRY)
     assert waits == [40]
