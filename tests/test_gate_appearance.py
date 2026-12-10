@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import subprocess
+import http.client
+import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -11,7 +14,8 @@ from tests.test_gate import KEY, TOKEN, headers
 @pytest.mark.parametrize('value', [{'theme': 'graphite'}, {'mode': 'dark'}])
 def test_gate_refuses_an_incomplete_appearance_contract(value):
     gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, lambda *args: value, KEY, TOKEN)
-    with pytest.raises(KeyError):
+    missing = 'mode' if 'theme' in value else 'theme'
+    with pytest.raises(RuntimeError, match=missing):
         gate.handle('GET', '/login', headers(), b'')
 
 
@@ -20,8 +24,35 @@ def test_gate_refuses_a_template_without_the_appearance_marker(tmp_path, monkeyp
     monkeypatch.setattr('gate.app.ASSETS', tmp_path)
     gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}},
                 lambda *args: {'theme': 'fathom', 'mode': 'light'}, KEY, TOKEN)
-    with pytest.raises(ValueError, match='appearance marker'):
+    with pytest.raises(RuntimeError, match='appearance marker'):
         gate.handle('GET', '/login', headers(), b'')
+
+
+@pytest.mark.parametrize('fault', ['theme', 'mode', 'marker'])
+def test_gate_contract_faults_are_clear_server_errors_over_http(fault, tmp_path, monkeypatch):
+    from gate.app import Server
+    value = {'theme': 'fathom', 'mode': 'light'}
+    if fault == 'marker':
+        (tmp_path / 'index.html').write_text('<html>Broken template</html>')
+        monkeypatch.setattr('gate.app.ASSETS', tmp_path)
+    else:
+        del value[fault]
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, lambda *a: value, KEY, TOKEN)
+    with Server(('127.0.0.1', 0), gate) as server:
+        worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .05}, daemon=True)
+        worker.start()
+        client = http.client.HTTPConnection(*server.server_address, timeout=3)
+        try:
+            client.request('GET', '/login', headers=headers())
+            response = client.getresponse()
+            body = json.loads(response.read())
+            assert response.status == 500
+            assert fault in body['error']
+            assert ('Restore' if fault == 'marker' else 'Apid') in body['error']
+        finally:
+            client.close()
+            server.shutdown()
+            worker.join(3)
 
 
 @pytest.mark.parametrize('error', [OSError('disconnected'), ValueError('invalid RPC')])

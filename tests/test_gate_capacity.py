@@ -5,7 +5,7 @@ import json
 import socket
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from types import SimpleNamespace
 
@@ -148,10 +148,72 @@ def test_failed_appearance_refresh_is_not_cached_and_the_next_load_retries(monke
     if isinstance(failure, AppearanceUnreadable):
         assert gate.appearance() == {'theme': 'graphite', 'mode': 'dark'}
     else:
-        with pytest.raises(OSError if isinstance(failure, OSError) else KeyError):
+        with pytest.raises(OSError if isinstance(failure, OSError) else RuntimeError):
             gate.appearance()
     assert gate.appearance() == {'theme': 'sodium', 'mode': 'dark'}
     assert calls == ['appearance.get'] * 3
+
+
+def test_stalled_appearance_leader_does_not_hold_waiters_past_their_timeout(monkeypatch):
+    monkeypatch.setattr('gate.app.APPEARANCE_WAIT_TIMEOUT', .05, raising=False)
+    entered, release, calls = threading.Event(), threading.Event(), []
+    def apid(operation, params):
+        calls.append(operation)
+        entered.set()
+        assert release.wait(10)
+        return {'theme': 'fathom', 'mode': 'light'}
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        leader = pool.submit(gate.appearance)
+        try:
+            assert entered.wait(3)
+            waiters = [pool.submit(gate.handle, 'GET', route, headers(), b'')
+                       for route in ('/login', '/api/context')]
+            for route, waiter in zip(('/login', '/api/context'), waiters):
+                status, _, body = waiter.result(timeout=2)
+                assert status == 200
+                if route == '/login':
+                    assert b'data-theme="graphite" data-mode="dark"' in body
+                else:
+                    assert json.loads(body)['appearance'] == {'theme': 'graphite', 'mode': 'dark'}
+            assert not leader.done() and calls == ['appearance.get']
+        finally:
+            release.set()
+        assert leader.result(timeout=3) == {'theme': 'fathom', 'mode': 'light'}
+    # A timed-out waiter neither clears the leader nor caches its default.
+    assert gate.appearance() == {'theme': 'fathom', 'mode': 'light'}
+    assert calls == ['appearance.get']
+
+
+def test_completed_refresh_socket_timeout_is_not_a_wait_timeout():
+    pending = Future()
+    pending.set_exception(TimeoutError('apid socket timeout'))
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}},
+                lambda *a: pytest.fail('should share the existing result'), KEY, TOKEN)
+    gate._appearance_pending = pending
+    with pytest.raises(TimeoutError, match='apid socket timeout'):
+        gate.appearance()
+
+
+def test_an_immediate_retry_during_failure_publication_starts_a_new_refresh(monkeypatch):
+    published, calls, futures = [], [], []
+    def apid(*args):
+        calls.append('appearance.get')
+        if len(calls) == 1:
+            raise AppearanceUnreadable('state unreadable')
+        return {'theme': 'fathom', 'mode': 'light'}
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
+    def new_future():
+        pending = Future()
+        if not futures:
+            pending.add_done_callback(lambda _: published.append(gate.appearance()))
+        futures.append(pending)
+        return pending
+    monkeypatch.setattr('gate.app.Future', new_future)
+    assert gate.appearance() == {'theme': 'graphite', 'mode': 'dark'}
+    assert published == [{'theme': 'fathom', 'mode': 'light'}]
+    assert gate.appearance() == {'theme': 'fathom', 'mode': 'light'}
+    assert calls == ['appearance.get'] * 2
 
 
 @pytest.mark.parametrize("operation", ["login.start", "session.check"])

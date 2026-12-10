@@ -23,6 +23,8 @@ from gate.security import (CSRF_COOKIE, CSP, SESSION_COOKIE, LOGIN_COOKIE, Limit
 ASSETS = Path(__file__).parent / "static"
 GENERATED_ASSETS = frozenset(json.loads((ASSETS / "assets.json").read_text()))
 APPEARANCE_TTL = 5.0
+APPEARANCE_WAIT_TIMEOUT = 1.0
+DEFAULT_APPEARANCE = {"theme": "graphite", "mode": "dark"}
 
 
 def accepts_html(value):
@@ -42,6 +44,10 @@ def accepts_html(value):
 
 class UpstreamBusy(ValueError):
     """One class of gate traffic has filled its apid allowance."""
+
+
+class GateContractError(RuntimeError):
+    """A server-owned response or template is broken, not the browser request."""
 
 
 class Gate:
@@ -70,7 +76,7 @@ class Gate:
         try:
             return self._cached_appearance()
         except AppearanceUnreadable:
-            return {"theme": "graphite", "mode": "dark"}
+            return dict(DEFAULT_APPEARANCE)
 
     def _cached_appearance(self):
         # Anonymous loads share at most one ceremony allocation, leaving the
@@ -83,29 +89,39 @@ class Gate:
             if refresh:
                 self._appearance_pending = pending = Future()
         if not refresh:
-            return dict(pending.result())
+            try:
+                return dict(pending.result(timeout=APPEARANCE_WAIT_TIMEOUT))
+            except TimeoutError:
+                if pending.done():
+                    # The RPC itself may have failed with a socket TimeoutError.
+                    # Preserve that error instead of treating it as a wait limit.
+                    return dict(pending.result())
+                return dict(DEFAULT_APPEARANCE)  # only this waiter; never cached
         try:
             result = self._apid("appearance.get", {})
-            value = {"theme": result["theme"], "mode": result["mode"]}
+            try:
+                value = {"theme": result["theme"], "mode": result["mode"]}
+            except KeyError as exc:
+                raise GateContractError(f"Apid appearance response is missing field {exc.args[0]!r}. Inspect the apid service and matching gate release.") from exc
         except BaseException as exc:
+            with self._appearance_lock:
+                self._appearance_pending = None
             pending.set_exception(exc)
             raise
         else:
             with self._appearance_lock:
                 self._appearance_value = value
                 self._appearance_until = time.monotonic() + APPEARANCE_TTL
+                self._appearance_pending = None
             pending.set_result(value)
             return dict(value)
-        finally:
-            with self._appearance_lock:
-                self._appearance_pending = None
 
     def page(self):
         value = self.appearance()
         page = (ASSETS / "index.html").read_text()
         marker = 'data-theme="graphite" data-mode="dark"'
         if page.count(marker) != 1:
-            raise ValueError("Gate page needs exactly one appearance marker. Restore gate/static/index.html from this release.")
+            raise GateContractError("Gate page needs exactly one appearance marker. Restore gate/static/index.html from this release.")
         return page.replace(marker,
             'data-theme="' + html.escape(value["theme"], quote=True) + '" data-mode="' +
             html.escape(value["mode"], quote=True) + '"').encode()
@@ -307,6 +323,8 @@ class Handler(BaseHTTPRequestHandler):
             status, headers, payload = self.server.gate.handle(self.command, self.path, self.headers, raw)
         except UpstreamBusy as exc:
             status, headers, payload = 503, {}, json.dumps({"error": str(exc)}).encode()
+        except GateContractError as exc:
+            status, headers, payload = 500, {}, json.dumps({"error": str(exc)}).encode()
         except (ValueError, TypeError, KeyError) as exc:
             status, headers, payload = 400, {}, json.dumps({"error": str(exc)}).encode()
         except OSError:

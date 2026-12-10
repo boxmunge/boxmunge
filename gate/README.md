@@ -59,11 +59,19 @@ Only a UI-role plugin with a live login session may change the box preference th
 `appearance.set`; the change is audited and needs no fresh passkey.
 If apid specifically reports unreadable appearance state, these pages use graphite/dark
 for that response so login, enrollment and approval remain available. The preference
-read still fails, and doctor and health report an error with the file path and repair
+read still fails; doctor reports a failure and health warns with the file path and repair
 instructions (root-owned 0600 file in a root-owned 0700 directory). Other RPC errors and
 missing appearance fields remain errors; the gate never reads the state file itself.
+Unreadable operator preferences do not trigger upgrade rollback. A non-root health
+check skips the private state read; doctor shows INFO and asks for
+`sudo boxmunge-server doctor` instead of reporting damage it could not inspect.
+Missing appearance fields and a missing or duplicated template marker return HTTP 500
+with a message naming the broken contract or marker.
 Successful reads are cached for five seconds, with one in-flight refresh shared by
 concurrent page loads. A refresh uses at most one ceremony slot, preserving the other
 seven and the existing eight forward-auth slots. Failed refreshes, including unreadable
 state, are not cached: the next load retries apid, and defaults apply only to the
 responses receiving that specific state error.
+Each follower waits at most one second for an in-flight refresh (less than the leader's
+five-second socket timeout), then uses graphite/dark for that response only. A timed-out
+follower neither caches the defaults nor clears the leader's pending refresh.
