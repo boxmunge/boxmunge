@@ -320,7 +320,7 @@ def test_plugins_ui_and_keys_each_refuse_forward_and_rollback(paths, quiet, dire
     (paths.config / "app-keys" / "demo").write_text("key")
     report = _run(paths, _inv(quiet), direction)
     assert len(report.refusals) == 3
-    assert all("on that release run plugin remove, ui app-keys remove and ui teardown" in r
+    assert all("On 0.12, which has no such commands, the supervisor removes each path" in r
                for r in report.refusals)
 
 
@@ -355,7 +355,7 @@ def test_empty_ui_registries_and_key_directory_do_not_refuse(paths, quiet):
 def test_unfamiliar_or_malformed_plugin_registration_shapes_refuse(paths, quiet, text):
     (paths.config / "plugins.yml").write_text(text)
     report = _run(paths, _inv(quiet))
-    assert not report.ok and "on that release run plugin remove" in report.text()
+    assert not report.ok and "removes each path named here by hand" in report.text()
 
 
 def test_downtime_estimate_is_a_range(paths, quiet):

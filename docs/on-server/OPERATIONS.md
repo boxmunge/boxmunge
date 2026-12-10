@@ -3300,7 +3300,9 @@ than dockerd's own or the system one at `/run/containerd/containerd.sock`, or in
 than `moby`; an open upgrade probation, an
 interrupted upgrade, an open install transaction, a staged release (promote or unstage it), a 0.10.1
 stage, or a half-applied pause or quarantine; plugins, UI configuration or app keys (remove them
-before migrating or rolling back); a container boxmunge does not run;
+before migrating or rolling back: on 0.13 or later with `plugin remove`, `ui app-keys remove` and
+`ui teardown`; on a box back on 0.12, which has no such commands, the supervisor removes each path
+the refusal names by hand with `sudo rm -r <path>`); a container boxmunge does not run;
 privileged or host-namespace services; an attached anonymous volume holding data (adopt it with
 `data adopt`); an image or data file owned by an id above
 65535; ACLs, file capabilities, immutable files, device nodes, mounts or outside hard links in data;

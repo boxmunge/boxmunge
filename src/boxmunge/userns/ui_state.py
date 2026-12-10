@@ -79,9 +79,9 @@ def _refuse_unless_empty_dir(report: Report, directory: Path) -> None:
 def _refuse(report: Report, what: str) -> None:
     report.refusals.append(
         f"{what} exists; the migration and its rollback run only on a box with no plugins, "
-        "UI or app keys. Only 0.13 or later makes them, and removes them: on that release run "
-        "plugin remove, ui app-keys remove and ui teardown (upgrade back to it first if this box "
-        "has returned to 0.12), then retry.")
+        "UI or app keys. On 0.13 or later, remove them with plugin remove, ui app-keys remove "
+        "and ui teardown. On 0.12, which has no such commands, the supervisor removes each "
+        "path named here by hand (sudo rm -r <path>), then retry.")
 
 
 def require_no_ui_state(paths: BoxPaths) -> None:
