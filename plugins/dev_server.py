@@ -432,12 +432,24 @@ class Handler(BaseHTTPRequestHandler):
             connection.close()
             self.close_connection = True
 
+    def _discard_body(self) -> None:
+        """Read a refused request's bounded body first, so the client sees the
+        refusal instead of a reset; anything unbounded closes the connection."""
+        lengths = self.headers.get_all("Content-Length") or []
+        if (self.headers.get("Transfer-Encoding") is None and len(lengths) == 1
+                and re.fullmatch(r"[0-9]{1,5}", lengths[0]) and int(lengths[0]) <= 65536):
+            self.rfile.read(int(lengths[0]))
+        else:
+            self.close_connection = True
+
     def do_POST(self) -> None:
         fixture = getattr(self.server, "fixture_controls", False)
         if self.path not in POST_ROUTES or not (fixture or getattr(self.server, "production", False)):
+            self._discard_body()
             self._json(405, {"ok": False, "error": {"message": "Controls are disabled. Use the explicit fixture controls demo or install the plugin behind the gate."}})
             return
         if not self._allowed() or self.headers.get_all("Origin") != [self.server.origin]:
+            self._discard_body()
             self._json(403, {"ok": False, "error": {"message": "Open this dashboard directly; cross-origin actions are refused."}})
             return
         try:

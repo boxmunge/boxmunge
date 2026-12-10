@@ -153,7 +153,12 @@ def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path
                 return response.status, result
             try:
                 params = {"project": "shop", "name": "reset", "arguments": '{"amount":1}'}
-                assert call("/api/approval", {"action": "app.action", "params": params}, "https://evil.example")[0] == 403
+                status, refused = call("/api/approval", {"action": "app.action", "params": params}, "https://evil.example")
+                assert status == 403 and "cross-origin actions are refused" in refused["error"]["message"]
+                # A body larger than the socket buffer must still get the refusal, not a reset.
+                status, refused = call("/api/approval", {"action": "app.action", "params": params,
+                                                         "pad": "x" * 60000}, "https://evil.example")
+                assert status == 403 and "cross-origin actions are refused" in refused["error"]["message"]
                 status, response = call("/api/approval", {"action": "app.action", "params": params})
                 assert status == 200, response
                 identifier = response["data"]["approval_id"]
