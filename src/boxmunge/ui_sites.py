@@ -54,6 +54,7 @@ def publish(paths, content):
     """Write the UI's sites as root, reload Caddy, and put the file back as
     Caddy last accepted it if Caddy rejects the new one (re-raised)."""
     _check_directory(paths)
+    _check_sites_directory(paths)
     _require_mount(paths)
     _ensure_import(paths)
     new, old = site(paths), legacy(paths)
@@ -105,6 +106,24 @@ def _check_directory(paths):
         raise ValueError(f"{paths.caddy_ui_sites} must be root's alone (root:root, mode 0755): "
                          f"only root may change the UI's sites. Fix it as supervisor: sudo chown "
                          f"root:root {paths.caddy_ui_sites} && sudo chmod 755 {paths.caddy_ui_sites}")
+
+
+def _check_sites_directory(paths):
+    """caddy/sites root's and sticky (1775): deploy cannot rename over or
+    remove the root-owned file the move puts there, nor a copy root
+    removes or restores."""
+    try:
+        fd = open_dir_path(paths.caddy_sites)
+    except FileNotFoundError:
+        raise ValueError(f"{paths.caddy_sites} is missing. Run install.sh again.") from None
+    try:
+        st = os.fstat(fd)
+    finally:
+        os.close(fd)
+    if st.st_uid != OWNER[0] or stat.S_IMODE(st.st_mode) != 0o1775:
+        raise ValueError(f"{paths.caddy_sites} must be root's with mode 1775 (sticky), so deploy changes "
+                         f"only its own site files. Run install.sh again, or as supervisor: sudo chown "
+                         f"root {paths.caddy_sites} && sudo chmod 1775 {paths.caddy_sites}")
 
 
 def _caddy_mounts():
@@ -225,3 +244,4 @@ def _migrate(paths, content, old_content, old_st):
         _write(site(paths), content)
         print(f"WARNING: {old} was replaced while it moved to {site(paths)}; "
               "the UI's sites were written again.", file=sys.stderr)
+        caddy_reload_locked(paths.caddy, force=True)   # what is on disk is what Caddy runs

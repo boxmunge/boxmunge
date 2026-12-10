@@ -40,6 +40,7 @@ def _on_disk(paths):
 @pytest.fixture
 def box(paths, monkeypatch):
     paths.caddy_sites.mkdir(parents=True, exist_ok=True)
+    paths.caddy_sites.chmod(0o1775)
     paths.caddy_ui_sites.mkdir(mode=0o755)
     paths.caddy_ui_sites.chmod(0o755)
     paths.caddyfile.write_text(CADDYFILE)
@@ -170,12 +171,14 @@ def test_a_file_replaced_during_the_move_is_written_again(paths, box, capsys):
     planted = paths.caddy_sites / ".planted"
 
     def replace():  # deploy renames its own file over it after Caddy loaded ours
+        box.then = None
         planted.write_text("auth.example.com {\n    reverse_proxy evil:80\n}\n")
         os.rename(planted, old)
     box.then = replace
     ui_sites.publish(paths, NEW)
     assert _on_disk(paths) == {"new": NEW}
     assert "was replaced while it moved" in capsys.readouterr().err
+    assert box.seen[-1] == {"new": NEW} and len(box.seen) == 2   # reloaded on what is on disk
 
 
 def test_a_link_left_in_deploys_directory_is_refused_and_nothing_moves(paths, box, tmp_path):
@@ -236,3 +239,37 @@ def test_install_checks_the_site_files_before_caddy_loads_them_itself():
     for script in ("caddy-issuer.sh", "caddy-acme-contact.sh"):
         call = install.index(f'bootstrap/{script}"')
         assert 'CADDY_SITES_CHECK="${CADDY_SITES_CHECK}"' in install[call - 200:call]
+
+
+@pytest.mark.parametrize("mode", [0o775, 0o755, 0o3775])
+def test_a_sites_directory_that_is_not_sticky_is_refused(paths, box, mode):
+    ui_sites.legacy(paths).write_text(OLD)
+    paths.caddy_sites.chmod(mode)
+    with pytest.raises(ValueError, match="mode 1775"):
+        ui_sites.publish(paths, NEW)
+    assert _on_disk(paths) == {"old": OLD} and box.seen == []
+
+
+def test_a_sites_directory_root_does_not_own_is_refused(paths, box, monkeypatch):
+    monkeypatch.setattr(ui_sites, "_check_directory", lambda p: None)
+    monkeypatch.setattr(ui_sites, "OWNER", (0, 0))
+    with pytest.raises(ValueError, match="root's with mode 1775"):
+        ui_sites.publish(paths, NEW)
+
+
+def test_root_is_asked_to_own_the_file_on_a_box(paths, monkeypatch):
+    """OWNER is root's by default, and every write passes it on."""
+    assert ui_sites.OWNER == (0, 0)
+    written, chowned = [], []
+    monkeypatch.setattr(ui_sites, "atomic_write_bytes", lambda path, data, mode, **kw: written.append((mode, kw)))
+    ui_sites._write(paths.caddy / "x.conf", "x")
+    assert written == [(0o644, {"owner": (0, 0), "refuse_link": True})]
+    paths.caddy_ui_sites.mkdir(parents=True)
+    monkeypatch.setattr(ui_sites.os, "fchown", lambda fd, uid, gid: chowned.append((uid, gid)))
+    fd = os.open(paths.caddy_ui_sites, os.O_RDONLY)
+    try:
+        name, _ = ui_sites._temp(fd, "x")
+    finally:
+        os.close(fd)
+    assert chowned == [(0, 0)]
+    assert stat.S_IMODE((paths.caddy_ui_sites / name).stat().st_mode) == 0o644
