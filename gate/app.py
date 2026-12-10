@@ -6,6 +6,7 @@ import hmac
 import html
 import hashlib
 import json
+import logging
 import secrets
 import socket
 import threading
@@ -62,6 +63,7 @@ class Gate:
         self._appearance_lock = threading.Lock()
         self._appearance_value, self._appearance_until = None, 0.0
         self._appearance_pending = None
+        self._appearance_stalled = False
 
     def _apid(self, operation, params):
         slots = self.auth_slots if operation == "session.check" else self.ceremony_slots
@@ -88,6 +90,7 @@ class Gate:
             refresh = pending is None
             if refresh:
                 self._appearance_pending = pending = Future()
+                self._appearance_stalled = False
         if not refresh:
             try:
                 return dict(pending.result(timeout=APPEARANCE_WAIT_TIMEOUT))
@@ -96,13 +99,27 @@ class Gate:
                     # The RPC itself may have failed with a socket TimeoutError.
                     # Preserve that error instead of treating it as a wait limit.
                     return dict(pending.result())
-                return dict(DEFAULT_APPEARANCE)  # only this waiter; never cached
+                with self._appearance_lock:
+                    warn = self._appearance_pending is pending and not self._appearance_stalled
+                    if warn:
+                        self._appearance_stalled = True
+                    value = self._appearance_value
+                if warn:
+                    logging.getLogger(__name__).warning(
+                        "Appearance refresh stalled; serving the last known-good value or initial default.")
+                return dict(value if value is not None else DEFAULT_APPEARANCE)
         try:
             result = self._apid("appearance.get", {})
+            remedy = "Inspect the apid service and matching gate release."
+            if not isinstance(result, dict):
+                raise GateContractError(f"Apid appearance response must be an object. {remedy}")
             try:
                 value = {"theme": result["theme"], "mode": result["mode"]}
             except KeyError as exc:
-                raise GateContractError(f"Apid appearance response is missing field {exc.args[0]!r}. Inspect the apid service and matching gate release.") from exc
+                raise GateContractError(f"Apid appearance response is missing field {exc.args[0]!r}. {remedy}") from exc
+            for field, item in value.items():
+                if not isinstance(item, str):
+                    raise GateContractError(f"Apid appearance field {field!r} must be a string. {remedy}")
         except BaseException as exc:
             with self._appearance_lock:
                 self._appearance_pending = None

@@ -3,6 +3,8 @@ import subprocess
 import http.client
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -28,13 +30,21 @@ def test_gate_refuses_a_template_without_the_appearance_marker(tmp_path, monkeyp
         gate.handle('GET', '/login', headers(), b'')
 
 
-@pytest.mark.parametrize('fault', ['theme', 'mode', 'marker'])
-def test_gate_contract_faults_are_clear_server_errors_over_http(fault, tmp_path, monkeypatch):
+@pytest.mark.parametrize('route, fault', [
+    (route, fault) for route in ('/login', '/api/context')
+    for fault in ('theme', 'mode', 'marker', 'object', 'theme_type', 'mode_type')
+    if fault != 'marker' or route == '/login'
+])
+def test_gate_contract_faults_are_clear_server_errors_over_http(fault, route, tmp_path, monkeypatch):
     from gate.app import Server
     value = {'theme': 'fathom', 'mode': 'light'}
     if fault == 'marker':
         (tmp_path / 'index.html').write_text('<html>Broken template</html>')
         monkeypatch.setattr('gate.app.ASSETS', tmp_path)
+    elif fault == 'object':
+        value = []
+    elif fault.endswith('_type'):
+        value[fault.removesuffix('_type')] = 42
     else:
         del value[fault]
     gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, lambda *a: value, KEY, TOKEN)
@@ -43,16 +53,62 @@ def test_gate_contract_faults_are_clear_server_errors_over_http(fault, tmp_path,
         worker.start()
         client = http.client.HTTPConnection(*server.server_address, timeout=3)
         try:
-            client.request('GET', '/login', headers=headers())
+            client.request('GET', route, headers=headers())
             response = client.getresponse()
             body = json.loads(response.read())
             assert response.status == 500
-            assert fault in body['error']
+            assert fault.removesuffix('_type') in body['error']
             assert ('Restore' if fault == 'marker' else 'Apid') in body['error']
+            if fault != 'marker':
+                assert 'matching gate release' in body['error']
+                assert gate._appearance_value is None
         finally:
             client.close()
             server.shutdown()
             worker.join(3)
+
+
+@pytest.mark.parametrize('cached', [None, {'theme': 'fathom', 'mode': 'light'}])
+def test_stalled_refresh_serves_last_good_or_initial_default_and_warns_once(monkeypatch, caplog, cached):
+    monkeypatch.setattr('gate.app.APPEARANCE_WAIT_TIMEOUT', .01)
+    clock = [100.0]
+    monkeypatch.setattr('gate.app.time', SimpleNamespace(monotonic=lambda: clock[0]))
+    entered, release = threading.Event(), threading.Event()
+    stall = False
+    good = {'theme': 'fathom', 'mode': 'light'}
+    def apid(*args):
+        if stall:
+            entered.set()
+            assert release.wait(3)
+        return good
+    gate = Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN)
+    if cached:
+        assert gate.appearance() == cached
+        clock[0] += 5
+    stall = True
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for turn in range(2):
+            entered.clear()
+            release.clear()
+            leader = pool.submit(gate.appearance)
+            try:
+                assert entered.wait(2)
+                for _ in range(2):
+                    expected = good if cached or turn else {'theme': 'graphite', 'mode': 'dark'}
+                    assert gate.appearance() == expected
+                assert not leader.done()
+                assert gate._appearance_value == (good if cached or turn else None)
+                assert gate._appearance_until <= clock[0]
+                assert gate._appearance_pending is not None
+                warnings = [record for record in caplog.records if record.levelname == 'WARNING']
+                assert len(warnings) == turn + 1
+                assert 'appearance' in warnings[-1].message.lower()
+                assert 'stall' in warnings[-1].message.lower()
+            finally:
+                release.set()
+            assert leader.result(timeout=2) == good
+            assert gate.appearance() == good
+            clock[0] += 5
 
 
 @pytest.mark.parametrize('error', [OSError('disconnected'), ValueError('invalid RPC')])
