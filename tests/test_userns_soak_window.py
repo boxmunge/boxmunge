@@ -97,3 +97,23 @@ def test_a_commit_stopped_part_way_alerts_despite_a_routine_block_today(paths, b
     assert box.call_count == 2
     title, text = box.call_args.args[1:3]
     assert "part-way" in title and "rollback is no longer offered" in text
+
+
+@pytest.mark.parametrize("status", [1, 2])
+def test_only_a_project_error_marks_the_soak_unhealthy(paths, box, monkeypatch, status):
+    from boxmunge.commands import check_all
+    from boxmunge.commands.health_cmd import HealthCheck
+    monkeypatch.setattr(check_all, "running_as_root", lambda: True)
+    monkeypatch.setattr(check_all, "_host_config_usable", lambda paths: True)
+    monkeypatch.setattr(check_all, "_watch_certificates", lambda paths: True)
+    monkeypatch.setattr("boxmunge.health_checks.userns.alert_docker_userns",
+                        lambda paths: HealthCheck("docker-userns", "ok", "remapped"))
+    monkeypatch.setattr("boxmunge.backup_alerts.alert_backups", lambda paths: None)
+    monkeypatch.setattr("boxmunge.health_checks.retention_holds.alert_retention_holds", lambda paths: None)
+    monkeypatch.setattr("boxmunge.backup_adopt.retry_pending", lambda paths: None)
+    paths.projects.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(check_all, "project_dir_names", lambda paths: ["shop"])
+    monkeypatch.setattr(check_all, "_check_project", lambda *a: status)
+    check_all.run_check_all(paths, read_only=False)
+    bad = ledger.read_private(paths, ledger.LEDGER)["last_bad"]
+    assert (bad is not None) == (status == 2)
