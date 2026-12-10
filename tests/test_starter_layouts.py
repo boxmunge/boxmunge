@@ -167,15 +167,39 @@ def test_starter_browser_contracts(script):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize('raw', [
-    b'id: cursor\nevent: app.shop.changed\ndata: {"ok":true,"data":{"count":4}}\n\n',
-    b'event: app.shop.changed\ndata: not JSON\n\n',
-    b'event: app.shop.changed\ndata: {"ok":true,"data":"\xff"}\n\n',
-    b'event: app.\xff.changed\ndata: {}\n\n',
-    b'event: app.shop.changed\ndata: {"ok":true}\n\n',
-    b'event: app.shop.changed\ndata: {"ok":true,"data":' + b'[' * 2000 + b'0' + b']' * 2000 + b'}\n\n',
+@pytest.mark.parametrize('raw, force_recursion', [
+    (b'id: cursor\nevent: app.shop.changed\ndata: {"ok":true,"data":{"count":4}}\n\n', False),
+    (b'event: app.shop.changed\ndata: not JSON\n\n', False),
+    (b'event: app.shop.changed\ndata: {"ok":true,"data":"\xff"}\n\n', False),
+    (b'event: app.\xff.changed\ndata: {}\n\n', False),
+    (b'event: app.shop.changed\ndata: {"ok":true}\n\n', False),
+    (b'event: app.shop.changed\ndata: {"ok":true,"data":0}\n\n', True),
 ], ids=['valid', 'invalid_json', 'invalid_payload_utf8', 'invalid_event_name', 'ok_without_data', 'deep_json'])
-def test_sse_adapter_delivers_frames_or_a_clean_upstream_error(monkeypatch, raw):
+def test_sse_adapter_delivers_frames_or_a_clean_upstream_error(monkeypatch, raw, force_recursion):
+    if force_recursion:
+        def recursive_json(*args, **kwargs):
+            raise RecursionError('JSON parser recursion limit')
+        monkeypatch.setattr(dev_server.json, 'loads', recursive_json)
+    handler = relay_app_stream(monkeypatch, raw)
+    result = handler.wfile.getvalue()
+    if b'"count":4' in raw:
+        assert result.startswith(raw)
+        assert result.count(b'event: app.shop.changed\n') == 1
+        assert result.count(b'event: app\n') == 1
+        assert b'"stream_event": "app.shop.changed"' in result
+        assert b'outside' not in result
+    else:
+        assert result.count(b'event: api_error\n') == 1
+        assert b'"ok": false' in result
+        assert b'Invalid app event frame:' in result
+        if raw == b'event: app.shop.changed\ndata: {"ok":true}\n\n':
+            assert b'app.shop.changed' in result and b'missing data' in result
+            assert b'disconnected' not in result
+        assert b'event: app\n' not in result
+    assert handler.server.streams == set() and handler.close_connection
+
+
+def relay_app_stream(monkeypatch, raw):
     class Response(io.BytesIO):
         status = 200
         def getheader(self, name):
@@ -199,18 +223,20 @@ def test_sse_adapter_delivers_frames_or_a_clean_upstream_error(monkeypatch, raw)
     handler.send_header = lambda *args: None
     handler.end_headers = lambda: None
     handler._stream(urlsplit('/api/live'))
-    result = handler.wfile.getvalue()
-    if b'"count":4' in raw:
-        assert result.startswith(raw)
-        assert result.count(b'event: app.shop.changed\n') == 1
-        assert result.count(b'event: app\n') == 1
-        assert b'"stream_event": "app.shop.changed"' in result
-        assert b'outside' not in result
-    else:
-        assert result.count(b'event: api_error\n') == 1
-        assert b'"ok": false' in result and b'disconnected' in result
-        assert b'event: app\n' not in result
-    assert handler.server.streams == set() and handler.close_connection
+    return handler
+
+
+def test_missing_app_data_names_the_malformed_frame():
+    with pytest.raises(ValueError, match='app.shop.changed.*missing data'):
+        dev_server.browser_app_frame('app.shop.changed', [b'{"ok":true}'])
+
+
+def test_unrelated_relay_key_error_is_not_hidden_as_a_disconnect(monkeypatch):
+    def broken_adapter(*args):
+        raise KeyError('adapter implementation bug')
+    monkeypatch.setattr(dev_server, 'browser_app_frame', broken_adapter)
+    with pytest.raises(KeyError, match='adapter implementation bug'):
+        relay_app_stream(monkeypatch, b'event: app.shop.changed\ndata: {"ok":true,"data":0}\n\n')
 
 
 def test_layout_and_static_routes_use_real_preview_and_local_font_csp(tmp_path):

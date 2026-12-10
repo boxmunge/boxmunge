@@ -128,6 +128,8 @@ def browser_app_frame(name, data):
     value = json.loads(b"\n".join(data))
     if not isinstance(value, dict) or value.get("ok") is not True:
         return b""
+    if "data" not in value:
+        raise ValueError(f"App event frame {name!r} is missing data.")
     payload = {"project": name.split(".")[1], "stream_event": name, "payload": value["data"]}
     return b"event: app\ndata: " + json.dumps({"ok": True, "data": payload}).encode() + b"\n\n"
 
@@ -379,12 +381,13 @@ class Handler(BaseHTTPRequestHandler):
                             self.wfile.write(browser_app_frame(app_name, app_data))
                         app_name, app_data = "", []
                 self.wfile.flush()
-        except (OSError, http.client.HTTPException, UpstreamError, ValueError, KeyError, RecursionError):
+        except (OSError, http.client.HTTPException, UpstreamError, ValueError, RecursionError) as exc:
             if not started:
                 raise UpstreamError("Cannot open the event stream. Start boxmunge-apid --dev and refresh.") from None
             try:
-                body = json.dumps({"ok": False, "error": {"message":
-                    "Fixture event stream disconnected; restart boxmunge-apid --dev and refresh."}})
+                message = (f"Invalid app event frame: {exc}" if isinstance(exc, (ValueError, RecursionError))
+                           else "Fixture event stream disconnected; restart boxmunge-apid --dev and refresh.")
+                body = json.dumps({"ok": False, "error": {"message": message}})
                 self.wfile.write(f"event: api_error\ndata: {body}\n\n".encode())
                 self.wfile.flush()
             except OSError:
