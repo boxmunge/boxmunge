@@ -38,7 +38,7 @@ V1 = "2026-10-13T090000000000"
 
 def _compose(**web) -> str:
     return yaml.safe_dump({"services": {"web": {
-        "image": "nginx",
+        "image": "nginx:1.27-alpine",
         "volumes": ["./appconfig:/etc/app:ro", "./uploads:/uploads"], **web}}})
 
 

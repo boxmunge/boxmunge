@@ -11,15 +11,6 @@ set -eu
 # Alpine packages are not version-pinned, as the integration job's apt
 # packages are not: Alpine offers no practical hash pinning.
 apk add -q python3 py3-pip bash age attr acl e2fsprogs-extra libcap-setcap shadow shadow-subids >/dev/null
-# Docker Hub credentials, when CI logged in (ci.yml mounts the runner's
-# ~/.docker here): root's pulls then count against that account, not the
-# runner's shared address. Only the stored logins: a credential helper the
-# runner names does not exist in here.
-if [ -f /run/host-docker/config.json ]; then
-    mkdir -p /root/.docker
-    python3 -c 'import json, sys; auths = json.load(open(sys.argv[1])).get("auths", {})
-json.dump({"auths": auths}, open("/root/.docker/config.json", "w"))' /run/host-docker/config.json
-fi
 cp -a /src /work
 cd /work
 python3 -m venv /venv
@@ -45,12 +36,15 @@ case "${BOXMUNGE_DIND_PRIOR_STORE:?set by the CI matrix}" in
     overlay2) echo '{"storage-driver": "overlay2", "features": {"containerd-snapshotter": false}}' > /etc/docker/daemon.json ;;
     *) echo "unknown prior store $BOXMUNGE_DIND_PRIOR_STORE" >&2; exit 2 ;;
 esac
-# An operator key the migration must keep, and a way past Docker Hub's pull
-# rate limit on a shared address (BOXMUNGE_DIND_REGISTRY_MIRROR, e.g.
-# https://mirror.gcr.io).
+# Operator keys the migration must keep, and the way past Docker Hub's pull
+# limit: CI's image mirror on the runner (BOXMUNGE_DIND_REGISTRY_MIRROR,
+# scripts/ci-image-mirror.sh), plain HTTP. In daemon.json.prior too, so every
+# daemon a test restarts pulls through it, after each remap as well.
 if [ -n "${BOXMUNGE_DIND_REGISTRY_MIRROR:-}" ]; then
-    python3 -c 'import json, sys; p = "/etc/docker/daemon.json"; d = json.load(open(p))
-d["registry-mirrors"] = [sys.argv[1]]; json.dump(d, open(p, "w"))' "$BOXMUNGE_DIND_REGISTRY_MIRROR"
+    python3 -c 'import json, sys, urllib.parse; p = "/etc/docker/daemon.json"; d = json.load(open(p))
+d["registry-mirrors"] = [sys.argv[1]]
+d["insecure-registries"] = [urllib.parse.urlsplit(sys.argv[1]).netloc]
+json.dump(d, open(p, "w"))' "$BOXMUNGE_DIND_REGISTRY_MIRROR"
 fi
 cp /etc/docker/daemon.json /etc/docker/daemon.json.prior
 dind dockerd >> /var/log/dockerd.log 2>&1 &
@@ -58,6 +52,18 @@ i=0
 until docker info >/dev/null 2>&1; do
     i=$((i + 1)); [ "$i" -lt 60 ] || { tail -50 /var/log/dockerd.log; exit 1; }; sleep 1
 done
+# The mirror must be in use, reachable, and actually serving this daemon's
+# pulls (scripts/ci-images.py canary, on the runner's log and digest record
+# that ci.yml mounts at /run/ci-image-mirror): a daemon that skipped it would
+# pull from Docker Hub without a word. tests/integration/userns/dockerd.py
+# checks the daemon.json part again after every restart.
+if [ -n "${BOXMUNGE_DIND_REGISTRY_MIRROR:-}" ]; then
+    docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -qF "$BOXMUNGE_DIND_REGISTRY_MIRROR" || {
+        echo "dockerd does not list the CI image mirror $BOXMUNGE_DIND_REGISTRY_MIRROR" >&2; exit 1; }
+    wget -qO /dev/null "$BOXMUNGE_DIND_REGISTRY_MIRROR/v2/" || {
+        echo "the CI image mirror $BOXMUNGE_DIND_REGISTRY_MIRROR is unreachable from dind" >&2; exit 1; }
+    python3 scripts/ci-images.py canary /run/ci-image-mirror/log /run/ci-image-mirror/digests.json
+fi
 export BOXMUNGE_REQUIRE_INTEGRATION=1 BOXMUNGE_USERNS_DIND=1
 [ "$#" -gt 0 ] || set -- tests/integration/userns
 status=0
