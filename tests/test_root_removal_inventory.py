@@ -178,6 +178,7 @@ COMMANDS_ALLOWED: dict[str, tuple[int, str]] = {
     "userns/orphans.py:_checked_archive": (1, "GNU tar only lists an archive in the checked "
         "root-only 0700 archive directory; opened no-follow and checked root-owned "
         "regular 0600 before verification"),
+    "userns/orphans.py:gnu_tar_problem": (1, "tar --version only: no path is read or written"),
 }
 
 ARCHIVES_ALLOWED: dict[str, tuple[int, str]] = {

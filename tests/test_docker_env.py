@@ -79,6 +79,7 @@ NOT_DOCKER = {
     ("userns/switch.py", "create_identity", "id"): "asks whether the remap identity exists",
     ("userns/switch.py", "drop_bridges", "ip"): "deletes a stopped daemon's bridge interfaces",
     ("userns/steps.py", "crowdsec_tails_caddy", "systemctl"): "restarts CrowdSec after the switch",
+    ("userns/orphans.py", "gnu_tar_problem", "tar"): "tar --version: is the host's tar GNU tar; never talks to Docker",
     ("version.py", "get_build_version", "git"): "reads the source commit",
 }
 
