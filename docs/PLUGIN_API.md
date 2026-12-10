@@ -122,6 +122,7 @@ Failure:
 | Method and path | Served | Purpose |
 |---|---|---|
 | `GET /v1/actions` | yes | The catalog: every action your grant allows, with schemas |
+| `GET /v1/appearance` | yes | Box appearance, also available as `appearance.get`; no all-project coverage required |
 | `POST /v1/actions/<name>` | yes | Invoke. Body: `{"params": {...}}` |
 | `GET /v1/jobs/<id>` | yes | One job record (same as `job.get`) |
 | `GET /v1/jobs/<id>/events` | yes | Server-sent events for one job; `Last-Event-ID` resumes |
@@ -145,7 +146,8 @@ An endpoint that is not served yet answers `404 not_found`. JSON clients can als
 ```
 
 `mode` is `dev` when the server is serving a fixture box. `job: true` marks an action that runs as
-a job. Every operate action is a job. Invoking one returns HTTP 202, and
+a job. Project operate actions are jobs. The cosmetic `appearance.set` action
+is the inline exception described under "Box appearance". Invoking a job returns HTTP 202, and
 `data` is the job record (`id`, `action`, `state` `"queued"`, timestamps; see "Jobs"). For such an action the
 catalog's `result` schema describes the job record's `result` field once the job succeeds.
 
@@ -236,6 +238,7 @@ The catalog is the authority on parameters and result fields; this table is the 
 | Action | Parameters | Returns |
 |---|---|---|
 | `platform.info` | none | `api_version`, `server_version`, `build`, `min_client_version`, `schema_version`, `hostname` |
+| `appearance.get` | none | `theme`, `mode`: box appearance; observe access without all-project coverage |
 | `status.get` | `project`? | `projects`: one row per project: `status` (ok, failing, critical_stopped, unknown, quarantined, paused, pause_incomplete, awaiting_deploy (paused, handed to the next deploy by `resume --no-start`), staged (a staged release, never deployed to production), pre_registered, error), `last_check`, `deployed_at`, `quarantine` (`cve_id`, `severity`, `explanation`, `quarantined_at`), `patched` (the project runs images autofix patched, so they differ from its release: `since`, `cves`, `packages`), `autofixing` (a patch in progress: `started_at`, `cves`, `downtime`), `supply_chain` (services per protection tier, as `supply_chain.summary` `counts`; null with `supply_chain_error` naming the file when the project's supply-chain records or the host config cannot be read, which changes nothing else in the row) and `error`, null where they do not apply |
 | `projects.list` | none | `projects`: registered project names |
 | `health.get` | none | `healthy`, `exit_code`, `checks` (`name`, `status` ok/warn/error/skip, `detail`) |
@@ -482,7 +485,15 @@ for release/image-selecting actions before they can be offered to plugins.
 
 ### Passkeys and plugin lifecycle
 
-`ui setup --auth-host HOST` provisions root-owned host keys. `ui enroll` creates a
+The first-run entry point is `ui enable AUTH_HOST`, over supervisor SSH or
+boxmunge-cli's supervisor transport. It checks DNS and any existing auth host
+before changing state. This release ships without a published starter pin:
+the command refuses before installation or setup and prints the explicitly
+reviewed `plugin install` route. There is no implicit publisher or image fallback.
+Once a starter is pinned, it wraps the existing setup, plugin install and enrollment
+steps, and a completed rerun makes no changes.
+
+`ui setup --auth-host HOST` is the underlying host-key setup command. `ui enroll` creates a
 short-lived enrollment link over SSH. `ui passkeys list` and `ui passkeys remove`
 are the operator's recovery tools. The gate exposes narrow enrollment, login and
 approval pages. It never gets passkey-store write access or a signing key.
@@ -815,3 +826,45 @@ browser adapter). Root verifies the worker identity, signed admission, current
 permission and credential before changing the private session store. No project
 lock applies to a gate session; the store has its own stable lock. Duplicate
 worker delivery is refused. Ending a session never removes its passkey.
+
+### Box appearance
+
+Apid's root side stores `{theme, mode}` as private box state. The built-in theme
+ids are `graphite` (default), `fathom`, `sodium` and `phosphor`, derived from the
+single shipped token source. Modes are `dark` (default when unset), `light`, and
+`auto`. Auto follows the browser's device colour preference; explicit dark or
+light does not. Each browser can override the mode locally and switch glass off.
+
+Every installed plugin can read `appearance.get` with `{}` or `GET /v1/appearance`
+at observe tier, including a plugin with only named-project coverage. Appearance
+does not disclose project data. Write with:
+
+```text
+POST /v1/actions/appearance.set
+{"params":{"theme":"fathom","mode":"dark"},"session_proof":"<gate proof>"}
+```
+
+Only a plugin with role `ui` may write, using its fresh live-session proof.
+This is an operate-tier, session-only action: it needs no passkey, project scope,
+or all-project grant. The synchronous response is HTTP 200 with the stored
+`{theme, mode}`; it creates no job. Apid checks the UI role, consumes the session
+proof, and records the accepted call and outcome in the usual action audit log.
+Unknown theme ids or modes are refused with the valid values in the message.
+
+The gate reads appearance directly from apid's root side. Plugin headers,
+responses and assets cannot supply its theme. The gate and starter ship their
+own local CSS, fonts and fixed icons, generated from the same built-in tokens.
+If an upgrade leaves an unknown stored theme id, the gate uses graphite and
+doctor and health report the unknown id. The stored value is retained for
+inspection. See [THEMES.md](plugins/THEMES.md) for tokens and the fixed markup.
+
+### Planned: project evidence reports
+
+`security.report_evidence` is **planned, not implemented in 0.13**. A project
+will report evidence about a client address over its own apid socket: signal
+type, count, time window and sanitised context. Each report will be signed and
+bound to its reporting project. Reports will be aggregated; individual reports
+will not be sent on the event stream, which can drop events on overflow.
+Projects will send evidence only and never issue bans. Boxmunge policy will
+decide the response and how far it reaches. No endpoint or action is available
+for this name in 0.13.

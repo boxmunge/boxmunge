@@ -39,7 +39,10 @@ it when a supervising process closes its input.
 | `dashboard-starter/index.html` | Page structure, status region and confirmation dialog |
 | `dashboard-starter/app.js` | Project notes, fleet stream and resumable job events |
 | `dashboard-starter/controls.js` | App panels, action forms, modal and approval popup |
-| `dashboard-starter/style.css` | Shared theme tokens followed by component rules |
+| `dashboard-starter/style.css` | Shared fixed component rules, without theme selectors |
+| `dashboard-starter/tokens.css`, `themes.json` | Generated built-in theme values and ids |
+| `dashboard-starter/layouts/*.json`, `layout.schema.json` | Built-in overview and project-scoped layouts, with their format |
+| `dashboard-starter/panels/` | Fixed panel renderers with declared options and source kinds |
 | `routes.py` | Fixed browser routes and closed request bodies |
 | `dev_server.py` | Bounded socket requests, same-origin checks and SSE forwarding |
 | `server.py` | Installed container listener, behind Caddy and the gate |
@@ -48,9 +51,25 @@ Installed dashboards also offer platform buttons from the action catalog. Their
 risk comes from the registry. The fixture deliberately runs only synthetic app
 actions; it cannot deploy, pause or scan a real project.
 
-The three themes and their light/dark modes are placeholders. Replace tokens
-and component rules in the stylesheet when a design system is ready. Do not
-load plugin assets on the gate's origin.
+The four built-in themes share one markup structure. The default is graphite
+in dark mode; auto follows the device and a browser can override the mode or
+switch glass off. Themes, fonts, fixed icons, protected text markers and public
+states are documented in [THEMES.md](THEMES.md). Do not load plugin assets on
+the gate's origin. Run `python3 scripts/generate-ui-assets.py` after changing the
+canonical `src/boxmunge/theme_tokens.json`; `--check` verifies generated assets.
+
+The starter reads the box preference through `appearance.get` and writes
+`appearance.set` with its current gate session proof. The API permits a UI-role
+plugin to make this cosmetic change without a passkey or all-project coverage.
+The preference is stored by apid, so the gate reads the same value independently.
+Local browser mode and glass overrides stay in that browser.
+
+Screens are rendered from the shipped layout files. A `/data/layouts/<id>.json`
+file overrides the shipped layout with the same id and is marked as different
+from the shipped copy. Loading never rewrites it. Project-scoped layouts show a
+picker containing only granted projects; `@scope` is replaced before the normal
+grant check. Unknown panel types and refused sources remain visible as broken
+panels. Layout saving and the visual designer arrive in 0.13.x.
 
 ## Browser contract
 
@@ -68,6 +87,8 @@ load plugin assets on the gate's origin.
 | POST `/api/app-action` | `app.action` | Project, name, JSON argument string, optional approval_id |
 | POST `/api/approval` | POST `/v1/approvals` | Prepare a high-risk action's pinned plan |
 | GET `/api/ui` | GET `/v1/ui` | The trusted gate origin or explicit fixture mode |
+| GET `/api/appearance` | `appearance.get` | Current box theme and mode |
+| POST `/api/appearance` | `appearance.set` | Store the UI-role plugin's choice with a live-session proof |
 
 Check both HTTP status and `ok`. Parse an app result's `json` string once.
 Show loading, empty, missing and failed states. Unknown enum values mean Other;
