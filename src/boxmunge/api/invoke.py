@@ -143,7 +143,7 @@ class Invoker:
                 # Root-held cosmetics use the same live session verifier, then
                 # the ordinary inline accepted/outcome audit path.
                 try:
-                    self._authorization.check(action, params, principal, approval, session_proof)
+                    authorized = self._authorization.check(action, params, principal, approval, session_proof)
                 except ActionError as exc:
                     self._refusal(principal, name, exc)
                     raise
@@ -169,6 +169,8 @@ class Invoker:
                         self._refusal(principal, name, error)
                         raise error from exc
         safe_params = redact(action.params, params)
+        if name == "appearance.set" and authorized is not None:
+            safe_params = {**safe_params, "_ui_session": authorized.evidence["session"]}
         if action.job and not action.supervisor_only:
             return self._publish(action, params, safe_params, principal)
         audited = action.tier is not Tier.OBSERVE
