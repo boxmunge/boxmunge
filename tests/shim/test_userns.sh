@@ -149,6 +149,20 @@ for marker in env-a/upgrade-inflight env-b/upgrade-inflight env-a/rollback-infli
     drop_root
 done
 
+new_root a; recording_server
+mkdir -p "$BOXMUNGE_ROOT/state/jobs"
+: >> "$BOXMUNGE_ROOT/state/jobs/gate.lock"
+exec 7<"$BOXMUNGE_ROOT/state/jobs/gate.lock"
+python3 -c 'import fcntl; fcntl.flock(7, fcntl.LOCK_SH | fcntl.LOCK_NB)'
+run_shim userns-commit --auto 7<&-
+expect 0 "" "automatic commit skips while jobs run"
+[[ -z "$(calls)" ]] && pass "automatic commit did not run beside jobs" || fail "ran beside jobs: $(calls)"
+exec 7<&-
+run_shim userns-commit --auto
+[[ "$(calls)" == "userns commit --auto locks=yes" ]] && pass "automatic commit runs once jobs finish" \
+    || fail "after jobs: $(calls)"
+drop_root
+
 new_root a
 mock_server a 'echo "unexpected auto failure" >&2; exit 7'
 run_shim userns-commit --auto

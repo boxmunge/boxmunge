@@ -99,7 +99,9 @@ cmd_userns_commit() {
         if [[ -e "$PROBATION_FILE" || -L "$PROBATION_FILE" || -e "$(inflight_marker a)" || -L "$(inflight_marker a)" || -e "$(inflight_marker b)" || -L "$(inflight_marker b)" || -e "$(rollback_marker a)" || -L "$(rollback_marker a)" || -e "$(rollback_marker b)" || -L "$(rollback_marker b)" ]]; then
             return 0
         fi
-        if load_probation; then return 0; fi
+        # As the manual commit, never beside running jobs; skip, not wait: the
+        # timer tries again within the hour.
+        take_jobs_gate skip
         "$(active_venv)/bin/boxmunge-server" userns commit --auto
     elif [[ $# -eq 0 ]]; then
         userns_run commit
