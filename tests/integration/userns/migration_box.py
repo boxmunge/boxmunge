@@ -125,7 +125,7 @@ def stand_ins(monkeypatch) -> None:
     """What this box does not run, stood in for (module docstring)."""
     from boxmunge.userns import bringup, engine
     monkeypatch.setattr(engine, "_backups", lambda paths, inv: None)
-    monkeypatch.setattr(engine, "_final", lambda paths, j, results: None)
+    monkeypatch.setattr(engine, "_final", lambda paths, j, results, **kw: None)
     monkeypatch.setattr(bringup, "compose_up_platform", lambda *a, **kw: None)
     monkeypatch.setattr(bringup, "connect", lambda paths: None)
     monkeypatch.setattr(bringup, "caddy_reload", lambda *a: None)

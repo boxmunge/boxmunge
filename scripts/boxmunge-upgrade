@@ -144,7 +144,7 @@ die_logged() {
 SHIM_LIB_DIR="$(dirname "$SHIM_PATH")/boxmunge-upgrade.d"
 [[ -d "$SHIM_LIB_DIR" ]] \
     || die "This is the unbuilt source shim and $SHIM_LIB_DIR is missing; install a release bundle, whose shim is built"
-for lib in state locks slots probation health release system units userns readiness check gate; do
+for lib in state locks slots probation health release system units userns usernsbridge readiness check gate; do
     # shellcheck source=/dev/null
     source "$SHIM_LIB_DIR/$lib.sh"
 done
@@ -180,7 +180,7 @@ applied_alert() {
 # check. <mode> is run (timer and auto), target or force (see check_policy);
 # <class> is the release class discovery gave, if any.
 upgrade_to() {
-    local version="$1" mode="$2" class="${3:-}"
+    local version="$1" mode="$2" class="${3:-}" USERNS_NOTES=""
     case "$class" in
         ""|feature|breakfix|security) ;;
         *) die "Unknown release class '$(printable "$class")' for $version (expected feature, breakfix or security)" ;;
@@ -190,6 +190,7 @@ upgrade_to() {
     acquire_lock
     check_policy "$version" "$mode"
     refuse_during_probation "$version" "$mode"
+    userns_defer_run "$version" "$mode"
     userns_refuse_mid_migration "$version" "$mode"
     [[ "$mode" != "force" ]] || userns_guard_target "$version"
     cmd_install_sudoers
@@ -296,6 +297,7 @@ upgrade_to() {
             "Pre-flight FAILED: dry-run upgrade"
 
     log "Pre-flight passed"
+    userns_upgrade_step "$version" "$mode"
 
     # 3. STASH (using active/trusted venv)
     log "Creating platform stash..."
@@ -379,7 +381,7 @@ write_probation(BoxPaths(), os.environ['BM_VERSION'], os.environ['BM_PREV_SLOT']
     post_install_todo "$version" "$mode"
     local alert
     alert="$(applied_alert "$version" "$mode" "$class")"
-    send_notification "${alert%%$'\t'*}" "${alert#*$'\t'}"
+    userns_send_applied "${alert%%$'\t'*}" "${alert#*$'\t'}"
     log "Upgrade to $version complete, probation started"
     exit 0
 }
@@ -443,12 +445,13 @@ print("\x1f".join(words), message or "(no message given)", sep="\n")')" \
     esac
 }
 
-# target <version>: reachable by deploy through sudo, so exactly one argument
-# (sudo's `target *` would otherwise let extra words through). Checked
-# before detach_from_caller, so a refusal changes nothing.
+# target <version> [--accept-no-offsite-backup]: validate before detaching.
+# deploy may sudo target, but the acknowledgement flag is supervisor-only.
 check_target_args() {
-    [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade target <version>"
+    [[ $# -eq 1 || ( $# -eq 2 && "$2" == --accept-no-offsite-backup ) ]] \
+        || die "Usage: boxmunge-upgrade target <version> [--accept-no-offsite-backup]"
     require_release "$1" "requested version"
+    [[ $# -eq 1 ]] || userns_check_ack_flag
 }
 
 cmd_target() {
@@ -460,6 +463,9 @@ cmd_target() {
 cmd_force_target() {
     [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade force-target <version>"
     require_release "$1" "requested version"
+    load_active_slot
+    acquire_lock
+    userns_prepare_upgrade_ack force "$1"
     log "Operator-forced upgrade: $1"
     upgrade_to "$1" force
 }
@@ -495,7 +501,7 @@ run_detached() {
 case "${1:-}" in
     run)             shift; cmd_run "$@" ;;
     auto)            [[ $# -eq 1 ]] || die "Usage: boxmunge-upgrade auto"; detach_from_caller auto ;;
-    target)          shift; check_target_args "$@"; detach_from_caller target "$@" ;;
+    target)          shift; check_target_args "$@"; userns_prepare_upgrade_ack target "$@"; detach_from_caller target "$@" ;;
     force-target)    shift; cmd_force_target "$@" ;;
     check-probation) cmd_check_probation ;;
     clear-blocklist) shift; cmd_clear_blocklist "$@" ;;

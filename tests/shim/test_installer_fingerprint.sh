@@ -60,6 +60,7 @@ BUNDLE_HASH="$( (cd "$RELEASE/boxmunge" && find . \( -path ./install.sh -o -path
 # its python records bm_log messages and details.
 box() {
     new_root a
+    mark_remapped
     for name in boxmunge-upgrade boxmunge-sftp; do printf '#!/usr/bin/env bash\necho old\n' > "$BOXMUNGE_ROOT/bin/$name"; done
     echo "1.4.0" > "$BOXMUNGE_ROOT/config/version"
     mock_server a '[[ "$1" != --version ]] || echo "boxmunge 1.4.0"; exit 0'
@@ -69,7 +70,7 @@ echo "a-python: msg=${BM_MSG:-} detail=${BM_DETAIL:-}" >> "$BOXMUNGE_ROOT/calls"
     : > "$BOXMUNGE_ROOT/calls"
 }
 calls() { cat "$BOXMUNGE_ROOT/calls"; }
-root_print() { mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"; echo "$BUNDLE_HASH" > "$BOXMUNGE_ROOT/upgrade-root/installer.sha256"; }
+root_print() { [[ -d "$BOXMUNGE_ROOT/upgrade-root" ]] || mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"; echo "$BUNDLE_HASH" > "$BOXMUNGE_ROOT/upgrade-root/installer.sha256"; }
 
 # --- the fingerprint in upgrade-root/ decides ---------------------------------
 
@@ -120,7 +121,7 @@ exec 5<&-
 drop_root
 
 box
-mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
+[[ -d "$BOXMUNGE_ROOT/upgrade-root" ]] || mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
 echo "0000000000000000000000000000000000000000000000000000000000000000" > "$BOXMUNGE_ROOT/upgrade-root/installer.sha256"
 run_shim target 1.5.0
 expect 0 "running system upgrade" "a different root-only fingerprint runs install.sh"
@@ -163,7 +164,7 @@ drop_root
 # --- upgrade-root/ is root's: anything but a regular file there is refused ----
 
 box
-mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
+[[ -d "$BOXMUNGE_ROOT/upgrade-root" ]] || mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
 ln -s "$BOXMUNGE_ROOT/config/version" "$BOXMUNGE_ROOT/upgrade-root/installer.sha256"
 run_shim target 1.5.0
 expect 1 "installer.sha256 is a symlink" "a link at upgrade-root/installer.sha256 is refused"
@@ -172,7 +173,7 @@ expect 1 "installer.sha256 is a symlink" "a link at upgrade-root/installer.sha25
 drop_root
 
 box
-mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
+[[ -d "$BOXMUNGE_ROOT/upgrade-root" ]] || mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
 mkfifo "$BOXMUNGE_ROOT/upgrade-root/installer.sha256"
 run_shim_unless_blocked "$BOXMUNGE_ROOT/upgrade-root/installer.sha256" target 1.5.0
 expect 1 "non-regular file" "a FIFO at upgrade-root/installer.sha256 is refused, not blocked on"
@@ -204,7 +205,9 @@ expect 0 "" "forget succeeds"
 [[ ! -e "$BOXMUNGE_ROOT/upgrade-root/installer.sha256" ]] && pass "forget removes the fingerprint" || fail "fingerprint left"
 drop_root
 
-box
+# This bootstrap-only case needs an absent upgrade-root so the link is
+# placed at that name, rather than inside a remapped fixture's directory.
+new_root a
 ln -s "$(mktemp -d)" "$BOXMUNGE_ROOT/upgrade-root"
 RC=0
 OUT="$(bash "$FINGERPRINT" record "$RELEASE/boxmunge" 2>&1)" || RC=$?

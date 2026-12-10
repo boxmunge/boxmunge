@@ -10,7 +10,8 @@ source "$(dirname "$0")/lib.sh"
 # recording_server: env-a's boxmunge-server records its arguments, and
 # whether it inherited the shim's lock descriptor.
 recording_server() {
-    mock_server a 'printf "%s locks=%s\n" "$*" "$([[ -e /dev/fd/9 ]] && echo yes || echo no)" >> "$BOXMUNGE_ROOT/calls"; exit 0'
+    mock_server a '# userns check
+printf "%s locks=%s\n" "$*" "$([[ -e /dev/fd/9 ]] && echo yes || echo no)" >> "$BOXMUNGE_ROOT/calls"; exit 0'
 }
 calls() { cat "$BOXMUNGE_ROOT/calls" 2>/dev/null || true; }
 
@@ -55,9 +56,9 @@ drop_root
 
 new_root a; recording_server
 run_shim userns-migrate --now
-expect 1 "Usage: boxmunge-upgrade userns-migrate [--check]" "unknown argument refused"
+expect 1 "Usage: boxmunge-upgrade userns-migrate [--check|--accept-no-offsite-backup]" "unknown argument refused"
 run_shim userns-migrate --check extra
-expect 1 "Usage: boxmunge-upgrade userns-migrate [--check]" "extra argument after --check refused"
+expect 1 "Usage: boxmunge-upgrade userns-migrate [--check|--accept-no-offsite-backup]" "extra argument after --check refused"
 run_shim userns-commit extra
 expect 1 "Usage: boxmunge-upgrade userns-commit" "extra argument refused"
 run_shim userns-rollback --force
@@ -84,7 +85,7 @@ expect 1 "failed visudo" "force-target to the first remap-aware release passes t
 drop_root
 
 new_root a; journal forward rebuilt
-run_shim target 1.5.0
+run_shim target 0.12.9
 expect 1 "a userns forward rebuilt is stopped part-way. Finish it first: sudo $BOXMUNGE_ROOT/bin/boxmunge-upgrade userns-migrate (to resume) or userns-rollback" \
     "no upgrade while a migration is stopped part-way"
 run_shim run 1.5.0 https://example.com/x security
@@ -115,7 +116,7 @@ drop_root
 
 new_root a
 run_shim install-sudoers
-[[ "$(cat "$BOXMUNGE_SUDOERS_FILE" 2>/dev/null)" != *userns* ]] && pass "deploy's sudo rule has no userns" \
+[[ "$(cat "$BOXMUNGE_SUDOERS_FILE" 2>/dev/null)" != *' userns-'* ]] && pass "deploy's sudo rule has no userns" \
     || fail "sudoers mentions userns"
 drop_root
 

@@ -74,3 +74,20 @@ def test_malformed_journals_are_refused(paths, doc) -> None:
     paths.userns_journal.write_text(json.dumps(doc))
     with pytest.raises(JournalError):
         load_journal(paths)
+
+
+def test_bridge_journal_schema_stays_readable_by_the_prior_release(paths):
+    from dataclasses import fields
+    from boxmunge.userns.journal import _validate
+    expected = {"direction", "phase", "offset", "daemon_json", "daemon_json_owner",
+                "prior_store", "inventory", "rollback_inventory", "items", "timers",
+                "image_map", "setid", "caddyfile_mode", "applied_at", "failed", "fresh_install"}
+    assert {f.name for f in fields(Journal)} == expected
+    j = Journal(FORWARD, "applied", S, items={
+        "upgrade-step": "0.13.0", "offsite-ack": "2026-12-10 by=root how=typed",
+        "orphan:" + "a" * 64: "archived /opt/boxmunge/upgrade-root/userns-orphans/a.tar 123",
+        "workers-removed": "2"})
+    save_journal(paths, j)
+    doc = json.loads(paths.userns_journal.read_text())
+    assert set(doc) == expected | {"version"}
+    assert _validate(doc) == j

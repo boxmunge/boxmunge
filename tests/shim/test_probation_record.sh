@@ -57,6 +57,7 @@ expect_refused() {
 # The timer's run is not deferred by it: the run stops loudly, and the next
 # one goes ahead.
 box
+mark_remapped
 forge_probation 9.9.9 b "$SOON"
 run_shim run 1.5.0 https://example.com/x security
 expect_refused "a planted probation before the timer's run"

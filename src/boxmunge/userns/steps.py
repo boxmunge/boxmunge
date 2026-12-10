@@ -12,7 +12,10 @@ import time
 from pathlib import Path
 
 from boxmunge.backup import BackupKind
+from boxmunge.config import load_config
+from boxmunge.userns.orphans import orphan_paths
 from boxmunge.notify import notify
+from boxmunge.userns.marker import migration_in_progress
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
 from boxmunge.pause import read_paused_state
@@ -22,6 +25,9 @@ from boxmunge.userns.preflight_checks import Report, disk
 from boxmunge.userns.switch import MigrationError
 
 COMPONENT = "userns-migrate"
+# An upgrade's migration prints its report on lines with this prefix; the
+# shim carries them into the upgrade's alert (usernsbridge.sh, userns_step_notes).
+UPGRADE_NOTE = "UPGRADE-NOTE: "
 CROWDSEC_LOG = Path("/var/log/crowdsec.log")
 _CADDY = "boxmunge-caddy"
 _CROWDSEC_WAIT = 60
@@ -45,19 +51,44 @@ def _backups(paths: BoxPaths, inv: Inventory) -> None:
             continue
         if backup_locked(p, paths, kind=BackupKind.PREMIGRATE) != 0:
             raise MigrationError(f"the pre-migration backup of {p} failed; nothing was stopped")
-    if run_backup_sync(paths) != 0:
+    if load_config(paths, strict=True).get("backup_remote") and run_backup_sync(paths) != 0:
         raise MigrationError("backup-sync failed; nothing was stopped")
 
 
-def disk_before_downtime(inv: Inventory, images_dir: Path) -> None:
+def done_so_far(paths: BoxPaths, j: Journal | None) -> str:
+    """What a migration refused before its downtime has already done, for
+    the refusal to say instead of claiming nothing changed: an earlier run
+    killed in its downtime left the timers and the projects stopped (its
+    marker says so) until the migration is finished or rolled back."""
+    if j is None:
+        return "Nothing was changed."
+    done = []
+    workers = j.items.get("workers-removed", "0")
+    if workers.isdigit() and int(workers):
+        done.append(f"{workers} project build worker(s) and their caches were removed (each "
+                    f"project's next build makes a new one)")
+    archived = orphan_paths(j)
+    if archived:
+        done.append(f"{len(archived)} orphan volume(s) were archived under "
+                    f"{archived[0].parent} and removed")
+    if j.reached("prepared"):
+        done.append("the pre-migration backups were made")
+    if migration_in_progress(paths) is not None:
+        return ("An earlier run stopped the boxmunge timers and the projects, and they stay "
+                "stopped until userns-migrate finishes or userns-rollback undoes it"
+                + (f"; also {'; '.join(done)}." if done else "."))
+    return "Nothing was stopped" + (f", but {'; '.join(done)}." if done else ".")
+
+
+def disk_before_downtime(paths: BoxPaths, inv: Inventory, images_dir: Path,
+                         j: Journal) -> None:
     """Free space again, once the tarballs and backups are written: the
-    load and a rollback's own tarballs still need room. Refused here, the
-    box has not stopped."""
+    load and a rollback's own tarballs still need room. Refused here, this
+    run has stopped nothing (the refusal says if an earlier one did)."""
     r = Report()
-    disk(inv, r, images_dir)
+    disk(inv, r, images_dir, done=done_so_far(paths, j))
     if r.refusals:
-        raise MigrationError(f"{r.refusals[0]}; free some space, then run userns-migrate "
-                             f"again (nothing was stopped)")
+        raise MigrationError(r.refusals[0])
 
 
 def crowdsec_tails_caddy() -> str | None:
@@ -87,21 +118,30 @@ def crowdsec_tails_caddy() -> str | None:
             f"'start tail for container {_CADDY}' within {_CROWDSEC_WAIT}s of its restart")
 
 
-def _final(paths: BoxPaths, j: Journal, results: dict[str, str]) -> None:
+def _final(paths: BoxPaths, j: Journal, results: dict[str, str], *,
+           notify_result: bool = True) -> None:
     from boxmunge.commands.check_all import run_check_all
     from boxmunge.commands.security_actions import cmd_security_scan
     from boxmunge.commands.self_test_cmd import run_self_test
     checks = {"cve-scan": cmd_security_scan([], paths),
               "check-all": run_check_all(paths, read_only=False),
               "self-test": run_self_test(paths)}
-    lines = [f"{p}: {status}" for p, status in sorted(results.items())]
-    lines += [f"{name}: exit {rc}" for name, rc in checks.items()]
+    exits = [f"{name}: exit {rc}" for name, rc in checks.items()]
+    lines = [f"{p}: {status}" for p, status in sorted(results.items())] + exits
+    lines += [f"Archived orphan volume: {p}" for p in orphan_paths(j)]
     crowdsec = crowdsec_tails_caddy()
     if crowdsec:
         crowdsec = (f"{crowdsec}. Nothing bans attackers on the sites until it does: "
                     f"systemctl restart crowdsec, then read {CROWDSEC_LOG}")
         print(f"ERROR: {crowdsec}", file=sys.stderr)
         lines.append(f"ERROR: {crowdsec}")
+    if not notify_result:
+        # The upgrade shim alerts after its post-migration health check, with
+        # these lines (it reads the orphan archives from the journal itself).
+        print(f"{UPGRADE_NOTE}migration final checks: {', '.join(exits)}")
+        if crowdsec:
+            print(f"{UPGRADE_NOTE}ERROR: {crowdsec}")
+        return
     notify(paths, "userns migration applied",
            "\n".join(lines) + "\nSoak for 48 hours, then: sudo /opt/boxmunge/bin/boxmunge-upgrade "
            "userns-commit. To undo: sudo /opt/boxmunge/bin/boxmunge-upgrade userns-rollback",

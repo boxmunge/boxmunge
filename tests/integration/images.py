@@ -75,6 +75,8 @@ USERNS_IMAGES = frozenset({
     "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
     "caddy:2-alpine",
     "postgres:16-alpine",
+    # the orphan restore recipe (OPERATIONS.md): the canary's FROM
+    "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7",
 })
 USERNS_NOT_IMAGES = frozenset({
     "boxmunge-probe-test:remapped",    # built by the test

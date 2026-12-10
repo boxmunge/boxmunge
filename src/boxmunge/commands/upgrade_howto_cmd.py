@@ -17,13 +17,15 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from dataclasses import replace
 
 from boxmunge.commands.argv import parse_args
 from boxmunge.paths import BoxPaths
 from boxmunge.upgrade_guide import (
     compose_guide, guide_to_json, render_guide, up_to_date_json, up_to_date_text,
 )
-from boxmunge.upgrade_notes import NotesError
+from boxmunge.upgrade_notes import Entry, NotesError
+from boxmunge.userns.upgrade_notice import bridge_notice
 from boxmunge.upgrade_shim import SHIM_VERB, guide_command, stderr_tail, sudo_refusal
 from boxmunge.upgrade_target import (
     TargetError, installed_release, is_newer, not_newer, resolve_target,
@@ -71,6 +73,12 @@ def run_upgrade_howto(paths: BoxPaths, version: str | None, *, as_json: bool) ->
         return _fail(f"the signed upgrade notes of {target} cannot be used: {e}. Nothing "
                      f"was composed from them; upgrade-check --version {target} still checks "
                      f"this box against {target}", 1)
+    if not guide.below_floor and (notice := bridge_notice(paths, target)):
+        item = Entry("0.13.0", "0.13.0-userns-bridge", "box", "before", notice.kind,
+                     "Docker user-namespace remapping", notice.message,
+                     f"Run upgrade-check --version {target}; the upgrade runs the migration "
+                     "preflight before changing the daemon.", (), None, ())
+        guide = replace(guide, box_before=(*guide.box_before, item))
     print(json.dumps(guide_to_json(guide)) if as_json else render_guide(guide))
     return 0
 

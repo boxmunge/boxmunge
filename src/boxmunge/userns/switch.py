@@ -102,6 +102,21 @@ def _checked(cmd: list[str]) -> None:
         raise MigrationError(f"{' '.join(cmd)} failed: {result.stderr.strip()}")
 
 
+def _refuse_foreign_overlap(s: int) -> None:
+    """S was chosen (and journalled) before this runs; another owner, such as
+    an install.sh run in between, may have taken the same block since. Every
+    line counts, whatever its owner."""
+    own = {uo.REMAP_NAME, str(pwd.getpwnam(uo.REMAP_NAME).pw_uid)}
+    taken = [f"{name}: {r.owner}:{r.start}:{r.count}"
+             for name in ("subuid", "subgid") for r in uo.read_subids(uo.ETC / name)
+             if r.owner not in own and r.overlaps(s, uo.RANGE)]
+    if taken:
+        raise MigrationError(
+            f"the journalled range {s}-{s + uo.RANGE - 1} overlaps another owner's subordinate ids "
+            f"({'; '.join(taken)}). Nothing was changed for {uo.REMAP_NAME}. Roll back with "
+            f"userns-rollback, then migrate again so a free range is chosen.")
+
+
 def create_identity(s: int) -> None:
     """boxmunge-remap and its one range S..S+65535 in both subid files."""
     if subprocess.run(["id", uo.REMAP_NAME], capture_output=True, check=False).returncode != 0:
@@ -115,6 +130,7 @@ def create_identity(s: int) -> None:
                              f"{uo.REMAP_NAME}") from None
     uids, gids = uo.remap_ranges(uo.ETC)
     if not uids and not gids:
+        _refuse_foreign_overlap(s)
         for name in ("subuid", "subgid"):  # usermod refuses to add to a missing file
             path = uo.ETC / name
             if not os.path.lexists(path):

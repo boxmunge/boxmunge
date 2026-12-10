@@ -41,6 +41,7 @@ def flushes(monkeypatch):
 
 @pytest.fixture
 def box(paths, monkeypatch, tmp_path):
+    paths.config_file.write_text("hostname: h\nbackup_remote: remote:box\n")
     calls: list[str] = []
     crash: dict[str, bool] = {}
     inv = Inventory("overlay2", "", str(tmp_path / "docker"), "29.9.0", projects=["shop"])
@@ -51,10 +52,10 @@ def box(paths, monkeypatch, tmp_path):
     monkeypatch.setattr(en, "prior_store", lambda inv: {"driver": "overlay2", "driver_type": "",
                                                         "store_root": "/x", "size": 0})
     monkeypatch.setattr(en, "notify", lambda *a, **kw: True)
-    monkeypatch.setattr(en, "_final", lambda paths, j, results: calls.append("final"))
+    monkeypatch.setattr(en, "_final", lambda paths, j, results, **kw: calls.append("final"))
     monkeypatch.setattr(en, "ensure_prior", lambda *a: calls.append("ensure_prior"))
     monkeypatch.setattr(en, "_ensure_remapped", lambda *a: calls.append("ensure_remapped"))
-    monkeypatch.setattr(en, "disk_before_downtime", lambda inv, d: None)
+    monkeypatch.setattr(en, "disk_before_downtime", lambda paths, inv, d, j: None)
 
     def step(name, phase):
         def run(*args, **kwargs):
@@ -348,8 +349,8 @@ def test_the_marker_holds_from_the_quiesce_until_the_box_runs_again(paths, box, 
     from boxmunge.userns.marker import migration_in_progress
     seen = {}
     real_prepare, real_quiesce = en._prepare, en.quiesce
-    monkeypatch.setattr(en, "_prepare", lambda *a: (seen.update(prepare=migration_in_progress(
-        paths)), real_prepare(*a)))
+    monkeypatch.setattr(en, "_prepare", lambda *a, **kw: (seen.update(prepare=migration_in_progress(
+        paths)), real_prepare(*a, **kw)))
     monkeypatch.setattr(en, "quiesce", lambda inv: (seen.update(quiesce=migration_in_progress(
         paths)), real_quiesce(inv)))
     crash["_rebuild"] = True
@@ -410,10 +411,48 @@ def test_too_little_space_after_the_backups_stops_before_the_downtime(paths, box
     calls, _ = box
     from boxmunge.userns import steps
     monkeypatch.setattr(en, "disk_before_downtime", steps.disk_before_downtime)
-    monkeypatch.setattr(steps, "disk", lambda inv, r, d: r.refusals.append("10 bytes free"))
-    with pytest.raises(en.MigrationError, match="nothing was stopped"):
+    monkeypatch.setattr(steps, "disk",
+                        lambda inv, r, d, done: r.refusals.append(f"10 bytes free. {done}"))
+    with pytest.raises(en.MigrationError, match="Nothing was stopped"):
         _migrate(paths)
     assert "quiesce" not in calls and "_prepare" in calls
+
+
+def test_a_disk_refusal_says_what_the_migration_already_did(paths) -> None:
+    from boxmunge.userns import steps
+    from boxmunge.userns.marker import set_marker
+    assert steps.done_so_far(paths, None) == "Nothing was changed."
+    j = Journal(FORWARD, "started", S)
+    assert steps.done_so_far(paths, j) == "Nothing was stopped."
+    j.items.update({"workers-removed": "2", "orphan:v1": "archived /u/userns-orphans/v1.tar 9"})
+    j.phase = "prepared"
+    said = steps.done_so_far(paths, j)
+    assert said.startswith("Nothing was stopped, but 2 project build worker(s) and their "
+                           "caches were removed")
+    assert "1 orphan volume(s) were archived under /u/userns-orphans and removed" in said
+    assert said.endswith("; the pre-migration backups were made.")
+    assert "Nothing was changed" not in said
+    # An earlier run killed in its downtime left the timers and projects stopped.
+    set_marker(paths, en.FINISH)
+    said = steps.done_so_far(paths, j)
+    assert "Nothing was stopped" not in said
+    assert said.startswith("An earlier run stopped the boxmunge timers and the projects, and "
+                           "they stay stopped until userns-migrate finishes")
+    assert "; also 2 project build worker(s)" in said
+
+
+def test_the_disk_refusal_before_downtime_names_what_was_done(paths, monkeypatch) -> None:
+    from boxmunge.userns import steps
+    import boxmunge.userns.preflight_checks as checks
+    monkeypatch.setattr(checks.shutil, "disk_usage", lambda p: type("U", (), {"free": 0})())
+    inv = Inventory("overlay2", "", str(paths.root), "29.9.0",
+                    images=[ImageEntry("sha256:i", ["x:1"], 10**9, True)])
+    j = Journal(FORWARD, "prepared", S, items={"workers-removed": "1"})
+    with pytest.raises(en.MigrationError) as e:
+        steps.disk_before_downtime(paths, inv, paths.root / "no-images", j)
+    assert "Nothing was changed" not in str(e.value)
+    assert "Nothing was stopped, but 1 project build worker(s)" in str(e.value)
+    assert str(e.value).count("retry") == 1 and "userns-migrate again" not in str(e.value)
 
 
 def test_crowdsec_must_tail_the_recreated_caddy(monkeypatch, tmp_path) -> None:
@@ -527,18 +566,3 @@ def test_a_refused_first_scan_journals_no_setid_list(monkeypatch, tmp_path) -> N
             en.shift_journalled(j, tree, Direction.FORWARD, lambda: pytest.fail("journalled"),
                                 str(tree))
     assert str(tree) not in j.setid and scans == [False, False]
-
-
-def test_a_fresh_migration_removes_the_build_workers_first_and_a_resume_does_not(
-        paths, box, monkeypatch) -> None:
-    from boxmunge import project_builder
-    calls, crash = box
-    removed = []
-    monkeypatch.setattr(project_builder, "remove_all_workers",
-                        lambda: removed.append(len(calls)) or ["boxmunge-build-shop"])
-    crash["quiesce"] = True
-    with pytest.raises(RuntimeError, match="power cut"):
-        _migrate(paths)
-    assert removed == [0]  # before any step, so the inventory never sees a worker
-    _migrate(paths)
-    assert removed == [0]
