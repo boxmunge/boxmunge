@@ -84,7 +84,7 @@ func (store *FileReplay) Claim(scope, value string, expires int64) (bool, error)
 				return errors.New("replay storage is not in its canonical format")
 			}
 		}
-		if doc.Version != 1 || doc.Entries == nil || len(doc.Entries) > store.Capacity {
+		if doc.Version != 1 || doc.Entries == nil || len(doc.Entries) > 65536 {
 			return errors.New("invalid replay storage version or capacity")
 		}
 		live, seen := make([]claim, 0, len(doc.Entries)+1), map[[2]string]bool{}

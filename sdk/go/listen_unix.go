@@ -11,12 +11,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sync"
 	"syscall"
 	"time"
 )
-
-var bindMask sync.Mutex
 
 // OpenAdminListener reads BOXMUNGE_ADMIN_SOCKET when path is empty. It refuses
 // a live listener and non-socket entries; a stale socket is removed under a lock.
@@ -26,6 +23,10 @@ func OpenAdminListener(path string) (net.Listener, error) {
 	}
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("set BOXMUNGE_ADMIN_SOCKET to an absolute private socket path")
+	}
+	// The platform gives the app a private parent; bind/chmod is hidden inside it.
+	if err := privateDirectory(filepath.Dir(path)); err != nil {
+		return nil, err
 	}
 	var listener *net.UnixListener
 	err := lockFile(path+".listen.lock", func() error {
@@ -56,11 +57,7 @@ func OpenAdminListener(path string) (net.Listener, error) {
 				return err
 			}
 		}
-		bindMask.Lock()
-		previous := syscall.Umask(0177)
 		listener, err = net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-		syscall.Umask(previous)
-		bindMask.Unlock()
 		if err != nil {
 			return err
 		}

@@ -42,7 +42,7 @@ const directory = mkdtempSync(join(tmpdir(), "bm-key-vectors-"));
 try {
   for (const [index, vector] of vectors.key_files.entries()) {
     const target = join(directory, "keys-" + index), source = target + ".source";
-    writeFileSync(source, JSON.stringify(vector.document) + (vector.kind === "oversize" ? " ".repeat(16385) : ""));
+    writeFileSync(source, (vector.raw ?? JSON.stringify(vector.document)) + (vector.kind === "oversize" ? " ".repeat(16385) : ""));
     if (vector.kind === "symlink") symlinkSync(source, target);
     else if (vector.kind === "hardlink") linkSync(source, target);
     else if (vector.kind === "fifo") execFileSync("mkfifo", [target]);

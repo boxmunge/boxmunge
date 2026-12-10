@@ -78,7 +78,7 @@ func privateDirectory(path string) error {
 	}
 	native, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 || !ok || native.Uid != uint32(os.Geteuid()) {
-		return errors.New("replay directory must belong to this app user with mode 0700")
+		return errors.New("directory must belong to this app user with mode 0700")
 	}
 	return nil
 }

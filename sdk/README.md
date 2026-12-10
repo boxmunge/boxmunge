@@ -33,9 +33,10 @@ Verify the raw request **before app code changes anything**:
 ```python
 from boxmunge_admin import load_project_keys, verify_request, SQLiteReplay
 replay = SQLiteReplay('/data/admin-replay.sqlite')
-config = load_project_keys()  # reads BOXMUNGE_ADMIN_KEYS; reload for key rotation
-identity = verify_request(method, path, body_bytes, header_pairs,
-                          **config, claim_nonce=replay)
+# Run inside the request handler; reload BOXMUNGE_ADMIN_KEYS for key rotation.
+def verified_identity(method, path, body_bytes, header_pairs):
+    return verify_request(method, path, body_bytes, header_pairs,
+                          **load_project_keys(), claim_nonce=replay)
 ```
 
 ```javascript
@@ -123,10 +124,17 @@ serializes updates across processes. Claim data is replaced atomically, with
 file and directory fsync before success. A corrupt, linked, full or unreadable
 store refuses requests. `ReplayStore` is an interface; an app can supply its
 own durable unique-insert implementation, including pure-Go SQLite.
+The file store targets low-volume admin traffic: each claim rewrites the complete
+live set and fsyncs both file and directory; POST makes two claims. Latency and
+throughput depend on the storage and live claim count. Use a transactional
+shared database store for sustained or latency-sensitive traffic. Lowering
+capacity preserves live claims and blocks new claims until enough expire.
 
 ## Run conformance checks
 
-Suite version 2 has `keys`, `rules`, request `cases` and `key_files`. Each request
+Suite version 2 has `keys`, `rules`, request `cases` and `key_files`.
+Key-file cases contain either a `document` to serialize or `raw` JSON text to
+write verbatim; raw cases cover duplicate fields and numeric spellings. Each request
 case has an `expected` array. Apply any matching `attempts` override and keep
 replay state across those attempts. Reset state for the next case. The `claim`
 mode exercises storage refusal, failure and a truthy non-boolean result; Go's
@@ -157,7 +165,12 @@ under the declared `max_bytes` (64 KiB default, 1 MiB maximum).
 
 For a verified admin event request, Python `event_bytes(name, value)` plus
 `SSE_HEADERS`, Node `writeEvent(response, name, value)` and Go
-`admin.WriteEvent(w, name, value)` encode a complete JSON SSE frame. Node returns
+`admin.WriteEvent(w, name, value)` encode a complete JSON SSE frame. The helpers permit up to 16 KiB of JSON,
+but the relay applies the manifest's `max_event_bytes` (4 KiB by default).
+Keep events below that declared limit. Names `snapshot` and `dropped` are
+reserved for relay control records. An open verified stream continues after
+its signing key is removed; key removal is checked on the next request.
+Node returns
 its writable backpressure signal; Go flushes before returning. Always verify
 before starting the response, send an initial state on reconnect, and send
 heartbeat comments while idle. Full examples and relay limits are in

@@ -170,7 +170,7 @@ def test_python_shared_key_files(vector, tmp_path):
     import os
     from boxmunge_admin import load_project_keys
     target = tmp_path / "keys.json"
-    body = json.dumps(vector["document"]).encode()
+    body = vector.get("raw", json.dumps(vector.get("document"))).encode()
     kind = vector.get("kind", "file")
     if kind == "oversize":
         body += b" " * 16385
@@ -185,7 +185,7 @@ def test_python_shared_key_files(vector, tmp_path):
     else:
         target.write_bytes(body)
     if vector["expected"]:
-        assert len(load_project_keys(target)["keys"]) == len(vector["document"]["keys"])
+        assert len(load_project_keys(target)["keys"]) == len(json.loads(body)["keys"])
     else:
         with pytest.raises((ValueError, OSError)):
             load_project_keys(target)
@@ -204,3 +204,16 @@ def test_python_refuses_invalid_clocks_before_claims(clock):
 
 def test_packaged_go_vectors_are_the_official_suite():
     assert Path("sdk/go/testdata/vectors.json").read_bytes() == Path("sdk/vectors.json").read_bytes()
+
+
+def test_vector_generator_reproduces_official_suite(tmp_path):
+    import shutil
+    sandbox = tmp_path / "sdk"
+    sandbox.mkdir()
+    (sandbox / "go").mkdir()
+    shutil.copyfile("sdk/generate_vectors.py", sandbox / "generate_vectors.py")
+    result = subprocess.run([sys.executable, str(sandbox / "generate_vectors.py")],
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert (sandbox / "vectors.json").read_bytes() == Path("sdk/vectors.json").read_bytes()
+    assert (sandbox / "go/testdata/vectors.json").read_bytes() == Path("sdk/vectors.json").read_bytes()

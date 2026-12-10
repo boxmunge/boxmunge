@@ -21,7 +21,7 @@ The project is a canonical lowercase UUID. The document has exactly these three
 fields. `keys` holds one to eight entries with distinct ids. Each entry has
 exactly `id` and `public`. Decode `public` to the raw 32-byte Ed25519 public key.
 Its id is the lowercase SHA-256 hex digest of those bytes. Refuse another
-version, invalid fields, an empty or oversized key set, duplicate ids or a key
+version (including `1.0` or `1e0`), duplicate fields, case-variant field names, invalid fields, an empty or oversized key set, duplicate ids or a key
 whose id does not match its bytes. The file must be a regular file, at most
 16 KiB, without a symbolic link or additional hard link. Apps receive no
 private signing key.
@@ -36,7 +36,9 @@ retained keys on a later provision/rotation; at most eight keys can overlap, so
 rapid rotations can require waiting 65 seconds. Retirement does not reset replay
 claims. SDK key loaders retry an inode unlinked during atomic replacement, while
 still refusing symlinks, multiple hard links and invalid files. Removing a key
-revokes signatures made with it; a key id never changes the project UUID.
+revokes signatures made with it for new requests. Already verified event
+streams continue until disconnected; removing a key does not terminate them.
+A key id never changes the project UUID.
 
 ## Request fields
 

@@ -74,6 +74,40 @@ export async function verifyRequest({method, path, body, headers, audience, keys
   return {project: v.project, principal: v.principal, approval: v.approval === "-" ? null : v.approval, expires};
 }
 
+// JSON.parse alone discards duplicate fields and the spelling of numeric tokens.
+function keyDocument(raw) {
+  const doc = JSON.parse(raw); // Validate the complete JSON grammar first.
+  const tokens = raw.match(/"(?:\\.|[^"\\])*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[{}\[\]:,]/g);
+  let index = 0;
+  function value() {
+    const token = tokens[index++];
+    if (token === "{") {
+      const seen = new Set();
+      while (tokens[index] !== "}") {
+        const key = JSON.parse(tokens[index++]);
+        if (seen.has(key)) throw new Error("Duplicate public key document fields are refused.");
+        seen.add(key);
+        index++; // colon, already checked by JSON.parse
+        value();
+        if (tokens[index] !== ",") break;
+        index++;
+      }
+      index++; // closing brace
+    } else if (token === "[") {
+      while (tokens[index] !== "]") {
+        value();
+        if (tokens[index] !== ",") break;
+        index++;
+      }
+      index++;
+    } else if (/^-?[0-9]/.test(token) && token !== "1") {
+      throw new Error("Public key document version must be the integer 1.");
+    }
+  }
+  value();
+  return doc;
+}
+
 export function loadProjectKeys(path = process.env.BOXMUNGE_ADMIN_KEYS) {
   if (!path) throw new Error("Set BOXMUNGE_ADMIN_KEYS to the platform public key file.");
   let doc;
@@ -83,7 +117,7 @@ export function loadProjectKeys(path = process.env.BOXMUNGE_ADMIN_KEYS) {
       const st = fstatSync(fd);
       if (st.isFile() && st.nlink === 0 && attempt < 2) continue;
       if (!st.isFile() || st.size > 16384 || st.nlink !== 1) throw new Error("Public key file is not a small regular file.");
-      doc = JSON.parse(readFileSync(fd, "utf8"));
+      doc = keyDocument(readFileSync(fd, "utf8"));
       break;
     } finally { closeSync(fd); }
   }
@@ -152,9 +186,11 @@ export async function sqliteReplay(path, {capacity = 8192, clock = () => Date.no
 }
 
 // Return write()'s backpressure signal; await 'drain' when it is false.
+// The relay also enforces manifest max_event_bytes (4096 by default).
+// Names snapshot and dropped are reserved for relay control records.
 export function writeEvent(response, name, value) {
   const match = typeof name === "string" && name.match(/^[a-z][a-z0-9_]{0,62}$/);
-  if (!match || match[0] !== name) throw new TypeError("Invalid app event name.");
+  if (!match || match[0] !== name || name === "dropped" || name === "snapshot") throw new TypeError("Invalid app event name.");
   const body = JSON.stringify(value, (_key, item) => {
     if (typeof item === "number" && !Number.isFinite(item)) throw new TypeError("Events need finite JSON numbers.");
     if (Buffer.from(_key, "utf8").toString("utf8") !== _key || typeof item === "string" && Buffer.from(item, "utf8").toString("utf8") !== item) throw new TypeError("Events need valid UTF-8 strings.");

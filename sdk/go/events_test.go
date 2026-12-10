@@ -22,7 +22,7 @@ func TestWriteEventRejectsNamesSizesAndInvalidJSONBeforeWriting(t *testing.T) {
 	for _, test := range []struct {
 		name  string
 		value any
-	}{{"bad\nevent", true}, {"UPPER", true}, {"ok", strings.Repeat("x", 16384)}, {"ok", math.Inf(1)}} {
+	}{{"dropped", true}, {"snapshot", true}, {"bad\nevent", true}, {"UPPER", true}, {"ok", strings.Repeat("x", 16384)}, {"ok", math.Inf(1)}} {
 		response := httptest.NewRecorder()
 		if err := WriteEvent(response, test.name, test.value); err == nil || response.Body.Len() != 0 {
 			t.Fatal("invalid event was written", test)

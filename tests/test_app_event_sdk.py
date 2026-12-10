@@ -16,7 +16,7 @@ def test_python_event_is_complete_utf8_json_with_stream_headers():
     assert dict(SSE_HEADERS)["Content-Type"] == "text/event-stream"
 
 
-@pytest.mark.parametrize("name,value", [("ok\n", True), ("ok\r\n", True), ("UPPER", True),
+@pytest.mark.parametrize("name,value", [("dropped", True), ("snapshot", True), ("ok\n", True), ("ok\r\n", True), ("UPPER", True),
     ("ok", "x" * 16384), ("ok", float("inf")), ("ok", "\ud800")])
 def test_python_refuses_bad_events_before_writing(name, value):
     with pytest.raises((ValueError, UnicodeError)):
@@ -32,16 +32,16 @@ const response = {headersSent: false, setHeader: (key, value) => {headers[key] =
 assert.equal(writeEvent(response, "changed", {message: "café\\nhello"}), false);
 assert.equal(headers["Content-Type"], "text/event-stream");
 assert.equal(writes[0], 'event: changed\\ndata: {"message":"café\\\\nhello"}\\n\\n');
-for (const [name, value] of [["ok\\n", true], ["ok\\r\\n", true], ["UPPER", true],
+for (const [name, value] of [["dropped", true], ["snapshot", true], ["ok\\n", true], ["ok\\r\\n", true], ["UPPER", true],
   ["ok", "x".repeat(16384)], ["ok", Infinity], ["ok", "\\ud800"]]) {
   assert.throws(() => writeEvent(response, name, value));
 }
 assert.equal(writes.length, 1);
-console.log(JSON.stringify({passed: 7}));
+console.log(JSON.stringify({passed: 9}));
 '''
     result = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {"passed": 7}
+    assert json.loads(result.stdout) == {"passed": 9}
 
 
 def test_wsgi_event_stream_does_not_block_a_data_request():

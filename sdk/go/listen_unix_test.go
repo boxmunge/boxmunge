@@ -172,3 +172,14 @@ func TestAdminListenerUsesEnvironment(t *testing.T) {
 		t.Fatalf("environment socket: %v", err)
 	}
 }
+
+func TestAdminListenerRequiresAPrivateParent(t *testing.T) {
+	directory := socketDirectory(t)
+	if err := os.Chmod(directory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if listener, err := OpenAdminListener(filepath.Join(directory, "admin.sock")); err == nil {
+		listener.Close()
+		t.Fatal("public socket parent accepted")
+	}
+}

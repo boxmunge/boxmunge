@@ -7,8 +7,8 @@ SSE_HEADERS = (("Content-Type", "text/event-stream"), ("Cache-Control", "no-stor
 
 
 def event_bytes(name, value):
-    """Yield these bytes from WSGI/ASGI; send heartbeat comments while idle."""
-    if not isinstance(name, str) or re.fullmatch(r"[a-z][a-z0-9_]{0,62}", name) is None:
+    """Yield bytes from WSGI/ASGI; the relay also caps JSON at max_event_bytes (4096 default)."""
+    if name in ("dropped", "snapshot") or not isinstance(name, str) or re.fullmatch(r"[a-z][a-z0-9_]{0,62}", name) is None:
         raise ValueError("Event names use lowercase letters, digits and underscores, at most 63 characters.")
     body = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
     if len(body) > 16384:

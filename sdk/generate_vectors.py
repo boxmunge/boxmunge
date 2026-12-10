@@ -77,6 +77,8 @@ for name, value in [('empty_header', ''), ('space_header', 'hello world'), ('new
 for method in ('PUT', 'get'):
     case('invalid_method_' + method, 'method_body', request(method=method))
 case('get_body', 'method_body', request(method='GET', body=b'{}', approval=None))
+case('valid_body_boundary', 'method_body', request(body=b'x' * 16384), True)
+case('valid_target_boundary', 'target', request(path='/admin/checks?cursor=' + 'x' * (8192 - len('/admin/checks?cursor='))), True)
 case('large_body', 'method_body', request(body=b'x' * 16385))
 for name, target in [('relative', 'admin'), ('absolute_url', 'https://example.com/admin'),
     ('parent', '/admin/../checks'), ('dot', '/admin/./checks'), ('double_slash', '/admin//checks'),
@@ -116,6 +118,7 @@ for name, signature in [('length', encode(bytes(63))), ('padding', encode(bytes(
     changed = copy.deepcopy(base)
     changed['headers'][-1][1] = signature
     case('signature_' + name, 'signature', changed)
+case('tampered_method', 'signature', {**request(body=b'', approval=None), 'method': 'GET'})
 case('tampered_body', 'signature', {**base, 'body_base64': base64.b64encode(b'{"count":4}').decode()})
 case('tampered_target', 'signature', {**base, 'path': '/admin/another'})
 case('tampered_query', 'signature', {**request(method='GET', path='/admin/checks?cursor=one', body=b'', approval=None), 'path': '/admin/checks?cursor=two'})
@@ -149,6 +152,22 @@ key_case('bad_public_encoding', {**document, 'keys': [{'id': PUBLIC[0]['id'], 'p
 key_case('unknown_entry_field', {**document, 'keys': [{**PUBLIC[0], 'extra': True}]})
 for kind in ('symlink', 'hardlink', 'fifo', 'oversize'):
     key_case(kind, kind=kind)
+
+raw_document = json.dumps(document, separators=(',', ':'))
+files.append({'name': 'raw_valid', 'raw': raw_document, 'expected': True})
+for field in ('version', 'project', 'keys'):
+    files.append({'name': 'raw_case_' + field, 'raw': raw_document.replace('"' + field + '":', '"' + field.upper() + '":'), 'expected': False})
+for field in ('id', 'public'):
+    files.append({'name': 'raw_case_' + field, 'raw': raw_document.replace('"' + field + '":', '"' + field.capitalize() + '":'), 'expected': False})
+for field in ('version', 'project', 'keys'):
+    duplicate = json.dumps(document[field], separators=(',', ':'))
+    files.append({'name': 'raw_duplicate_' + field, 'raw': '{"' + field + '":' + duplicate + ',' + raw_document[1:], 'expected': False})
+for field in ('id', 'public'):
+    replacement = '"' + field + '":' + json.dumps(PUBLIC[0][field]) + ',"' + field + '":'
+    files.append({'name': 'raw_duplicate_' + field, 'raw': raw_document.replace('"' + field + '":', replacement, 1), 'expected': False})
+files.append({'name': 'raw_escaped_duplicate', 'raw': raw_document.replace('"version":1', '"version":1,"\\u0076ersion":1'), 'expected': False})
+for version in ('1.0', '1e0'):
+    files.append({'name': 'raw_version_' + version, 'raw': raw_document.replace('"version":1', '"version":' + version), 'expected': False})
 
 suite = {'version': 2, 'keys': PUBLIC, 'canonical_message_hex': message(base['method'], base['path'],
     base64.b64decode(base['body_base64']), dict(base['headers'])).hex(), 'rules': RULES, 'cases': cases, 'key_files': files}

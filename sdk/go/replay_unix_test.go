@@ -121,3 +121,29 @@ func TestFileReplayRefusesCorruptOrLinkedStorage(t *testing.T) {
 		})
 	}
 }
+
+func TestFileReplayPrunesBeforeApplyingLowerCapacity(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "replay")
+	store, err := NewFileReplay(directory, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Clock = func() time.Time { return time.Unix(1000, 0) }
+	for _, value := range []string{"one", "two", "three"} {
+		if accepted, err := store.Claim("key", value, 1001); err != nil || !accepted {
+			t.Fatalf("initial claim=%v: %v", accepted, err)
+		}
+	}
+	restarted, err := NewFileReplay(directory, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.Clock = func() time.Time { return time.Unix(1000, 0) }
+	if accepted, err := restarted.Claim("key", "full", 1065); err != nil || accepted {
+		t.Fatalf("live claims must still fill the lower capacity: %v %v", accepted, err)
+	}
+	restarted.Clock = func() time.Time { return time.Unix(1002, 0) }
+	if accepted, err := restarted.Claim("key", "fresh", 1065); err != nil || !accepted {
+		t.Fatalf("expired claims should be pruned: %v %v", accepted, err)
+	}
+}

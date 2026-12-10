@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 // SPDX-License-Identifier: Apache-2.0
 package admin
 
@@ -36,6 +38,7 @@ type vectorCase struct {
 type keyCase struct {
 	Name     string          `json:"name"`
 	Document json.RawMessage `json:"document"`
+	Raw      string          `json:"raw"`
 	Kind     string          `json:"kind"`
 	Expected bool            `json:"expected"`
 }
@@ -134,6 +137,9 @@ func TestSharedPublicKeyFiles(t *testing.T) {
 			dir := t.TempDir()
 			path, source := filepath.Join(dir, "keys.json"), filepath.Join(dir, "source.json")
 			body := []byte(vector.Document)
+			if vector.Raw != "" {
+				body = []byte(vector.Raw)
+			}
 			if vector.Kind == "oversize" {
 				body = append(body, make([]byte, 16385)...)
 			}

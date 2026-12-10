@@ -32,36 +32,70 @@ func LoadProjectKeys(path string) (Keys, error) {
 	if err != nil {
 		return Keys{}, err
 	}
-	var doc struct {
-		Version int    `json:"version"`
-		Project string `json:"project"`
-		Keys    []struct {
-			ID     string `json:"id"`
-			Public string `json:"public"`
-		} `json:"keys"`
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&doc); err != nil {
+	doc, err := keyObject(raw, "version", "project", "keys")
+	if err != nil {
 		return Keys{}, err
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return Keys{}, errors.New("invalid trailing public key data")
-	}
-	if doc.Version != 1 || !uuidPattern.MatchString(doc.Project) || len(doc.Keys) < 1 || len(doc.Keys) > 8 {
+	var version int
+	var project string
+	var entries []json.RawMessage
+	if json.Unmarshal(doc["version"], &version) != nil || version != 1 ||
+		json.Unmarshal(doc["project"], &project) != nil || !uuidPattern.MatchString(project) ||
+		json.Unmarshal(doc["keys"], &entries) != nil || len(entries) < 1 || len(entries) > 8 {
 		return Keys{}, errors.New("invalid platform public key document")
 	}
-	result := Keys{Audience: doc.Project, Public: map[string]ed25519.PublicKey{}}
-	for _, entry := range doc.Keys {
-		key, err := rawBase64(entry.Public, ed25519.PublicKeySize)
+	result := Keys{Audience: project, Public: map[string]ed25519.PublicKey{}}
+	for _, rawEntry := range entries {
+		entry, err := keyObject(rawEntry, "id", "public")
+		if err != nil {
+			return Keys{}, err
+		}
+		var id, public string
+		if json.Unmarshal(entry["id"], &id) != nil || json.Unmarshal(entry["public"], &public) != nil {
+			return Keys{}, errors.New("invalid platform public key entry")
+		}
+		key, err := rawBase64(public, ed25519.PublicKeySize)
 		if err != nil {
 			return Keys{}, err
 		}
 		hash := sha256.Sum256(key)
-		if hex.EncodeToString(hash[:]) != entry.ID || result.Public[entry.ID] != nil {
+		if hex.EncodeToString(hash[:]) != id || result.Public[id] != nil {
 			return Keys{}, errors.New("invalid or duplicate public key id")
 		}
-		result.Public[entry.ID] = ed25519.PublicKey(key)
+		result.Public[id] = ed25519.PublicKey(key)
+	}
+	return result, nil
+}
+
+// keyObject keeps exact field names and refuses duplicates before decoding values.
+func keyObject(raw []byte, fields ...string) (map[string]json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil, errors.New("public key fields must be an object")
+	}
+	allowed := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		allowed[field] = true
+	}
+	result := make(map[string]json.RawMessage, len(fields))
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || !allowed[name] || result[name] != nil {
+			return nil, errors.New("unknown or duplicate public key document field")
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		result[name] = value
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF || len(result) != len(fields) {
+		return nil, errors.New("missing fields or trailing public key data")
 	}
 	return result, nil
 }
