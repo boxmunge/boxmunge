@@ -247,3 +247,27 @@ def test_only_expected_local_volume_data_is_read(paths, orphan, field, value):
     with pytest.raises(ar.OrphanError):
         _run(paths, orphan)
     assert not orphan[2]
+
+
+def test_operations_restore_recipe_matches_how_the_archive_is_written(paths, orphan) -> None:
+    """The archive is pax with numeric owners, xattrs and ACLs; the documented
+    restore keeps all three, and on a remapped box extracts inside a container
+    so the daemon shifts the owners."""
+    _run(paths, orphan)
+    create = next(c for c in orphan[2] if "--create" in c)
+    assert {"--numeric-owner", "--xattrs", "--acls", "--format=pax"} <= set(create)
+    assert create[-1] == "."  # paths start at ./, extracted into the volume's root
+    doc = (Path(__file__).parents[1] / "docs/on-server/OPERATIONS.md").read_text()
+    recipe = doc[doc.index("To get an orphan's data back"):]
+    recipe = recipe[:recipe.index("For a\ndisk-space refusal")]
+    extracts = [block for block in recipe.split("```")[1::2] if "--extract" in block]
+    assert len(extracts) == 2
+    for block in extracts:
+        for option in ("--numeric-owner", "--same-owner", "--same-permissions", "--xattrs",
+                       "--xattrs-include='*'", "--acls"):
+            assert option in block, (option, block)
+    remapped, unremapped = extracts
+    assert "docker run --rm -i -v <new-volume>:/data" in remapped
+    assert "--file - --directory /data" in remapped
+    assert "< /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar" in remapped
+    assert "docker run" not in unremapped and "volume inspect" in unremapped

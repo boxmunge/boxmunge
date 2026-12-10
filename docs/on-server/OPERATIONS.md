@@ -3325,7 +3325,39 @@ An anonymous volume with data that no container uses is archived to
 `/opt/boxmunge/upgrade-root/userns-orphans/<id>.tar`, root-only, with numeric owners and
 extended attributes. The archive is verified before the volume is removed; its path is
 printed, journalled and included in the completion alert. Keep these archives until their
-contents are no longer needed. For a disk-space refusal, free space on the filesystem the
+contents are no longer needed.
+
+To get an orphan's data back, first look inside: `sudo tar --list --verbose --numeric-owner
+--file /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar`. The archive holds the volume's
+contents (paths start at `./`) with the numeric owners they had on the unremapped daemon. On a
+remapped box those ids must be shifted by the remap offset (`userns: offset:` in
+`boxmunge.yml`). Let the remapped daemon do it: extract inside a throwaway container, where
+each id N is written as N plus the offset, as the service expects. Do not extract into the
+volume's directory on the host: the files would keep unshifted owners the container cannot
+map. Any image with GNU tar will do; the shell feeds the root-only archive in on stdin:
+
+```bash
+sudo docker volume create <new-volume>
+sudo docker run --rm -i -v <new-volume>:/data debian:13-slim \
+    tar --extract --file - --directory /data --numeric-owner --same-owner \
+        --same-permissions --xattrs --xattrs-include='*' --acls \
+    < /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar
+```
+
+`--xattrs-include='*'` is needed because GNU tar restores only some extended attributes by
+default. Entries owned by an id above 65535 cannot be mapped and fail; tar names them. On a box
+that is not remapped (before the migration, or after `userns-rollback`), the ids need no
+shift: extract on the host into the volume's directory with the same options:
+
+```bash
+sudo docker volume create <new-volume>
+sudo tar --extract --file /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar \
+    --directory "$(sudo docker volume inspect --format '{{.Mountpoint}}' <new-volume>)" \
+    --numeric-owner --same-owner --same-permissions --xattrs --xattrs-include='*' --acls
+```
+
+Then mount the volume where a service needs it, or copy out the files you want. For a
+disk-space refusal, free space on the filesystem the
 report names, or run `sudo docker image prune -a -f`: this removes images no container uses,
 which are pulled or rebuilt when next needed. Then retry.
 
