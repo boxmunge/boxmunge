@@ -73,5 +73,7 @@ seven and the existing eight forward-auth slots. Failed refreshes, including unr
 state, are not cached: the next load retries apid, and defaults apply only to the
 responses receiving that specific state error.
 Each follower waits at most one second for an in-flight refresh (less than the leader's
-five-second socket timeout), then uses graphite/dark for that response only. A timed-out
-follower neither caches the defaults nor clears the leader's pending refresh.
+five-second socket timeout), then serves the last appearance it read successfully, even
+if that has expired; graphite/dark applies only when no read has ever succeeded. Each
+stalled refresh logs one warning. A timed-out follower neither caches nor clears the
+leader's pending refresh.
