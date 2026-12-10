@@ -43,8 +43,9 @@ def test_wrong_ids_or_any_supplementary_group_are_refused(activated, monkeypatch
     assert activated == []
 
 
-def test_the_plugin_identity_serves(activated, monkeypatch):
-    _as(monkeypatch, UID, UID, [])
+@pytest.mark.parametrize("uid", [UID, 16 * 65536 + 62127, 65536 + 62000])  # both ends of the range
+def test_the_plugin_identity_serves(activated, monkeypatch, uid):
+    _as(monkeypatch, uid, uid, [])
     monkeypatch.setattr("boxmunge.api.frontend.Client", lambda: object())
-    apid.main(["--installed-uid", str(UID)])
+    apid.main(["--installed-uid", str(uid)])
     assert len(activated) == 1
