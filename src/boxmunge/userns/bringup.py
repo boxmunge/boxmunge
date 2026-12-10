@@ -16,6 +16,7 @@ restart-policy containers) is stopped again.
 """
 from __future__ import annotations
 
+import sys
 from typing import Callable
 
 from boxmunge import docker_containers
@@ -196,8 +197,20 @@ def _platform(paths: BoxPaths, behind_page: list[str], journal: Journal, prefix:
     for p in behind_page:
         if journal.items.get(f"{prefix}:{p}") != "up":
             _maintenance(paths, p)
+    _set_aside_reserved_host_sites(paths)
     compose_up_platform(paths.caddy, list(COMPOSE_FILES), "caddy", build=False)
     caddy_reload(paths.caddy, paths.state)
+
+
+def _set_aside_reserved_host_sites(paths: BoxPaths) -> None:
+    """Starting Caddy loads every site file, outside caddy_reload_locked's
+    check: a file serving a reserved host is set aside first. Caddy must
+    come back after the migration, so a check that cannot run is a loud
+    warning here, not a stop; health's reserved-hosts row repeats it."""
+    from boxmunge.caddy_site_guard import problems, refusal, set_aside
+    found = problems(paths)
+    if found and not set_aside(paths, found):
+        print(f"WARNING: {refusal(paths, found)}", file=sys.stderr)
 
 
 def _changed_since_deploy(paths: BoxPaths, projects: list[str], journal: Journal,

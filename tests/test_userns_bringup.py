@@ -313,3 +313,31 @@ def test_a_project_whose_files_changed_since_its_deploy_is_left_as_it_was(
                        for e in events), events
         assert not paths.project_caddy_site(p).exists()
     assert ("route", "bad") not in events and results["bad"] == "failed: container exited"
+
+
+def test_a_site_file_serving_a_reserved_host_is_set_aside_before_caddy_starts(
+        paths, box, monkeypatch, capsys) -> None:
+    from boxmunge import caddy_site_guard
+    paths.caddy_sites.mkdir(parents=True, exist_ok=True)
+    (paths.caddy_sites / "zz.conf").write_text("auth.example.com/* {\n}\n")
+
+    def found(p):
+        box.append(("checked",))
+        return [("zz.conf", "/etc/caddy/sites/zz.conf serves auth.example.com")] \
+            if (p.caddy_sites / "zz.conf").exists() else []
+    monkeypatch.setattr(caddy_site_guard, "problems", found)
+    bu.bring_up(paths, _inv(), Journal(FORWARD, "rebuilt", 1048576), lambda: None,
+                component="userns-migrate")
+    assert box.index(("checked",)) < box.index(("platform", "caddy", False))
+    assert list(paths.caddy_sites.glob("zz.conf.refused-*")) and not (paths.caddy_sites / "zz.conf").exists()
+    assert "set" in capsys.readouterr().err
+
+
+def test_a_check_that_cannot_run_still_lets_caddy_start_loudly(paths, box, monkeypatch, capsys) -> None:
+    from boxmunge import caddy_site_guard
+    monkeypatch.setattr(caddy_site_guard, "problems",
+                        lambda p: [(None, "there is no Caddy container, so no Caddy to read the site files with")])
+    bu.bring_up(paths, _inv(), Journal(FORWARD, "rebuilt", 1048576), lambda: None,
+                component="userns-migrate")
+    assert ("platform", "caddy", False) in box
+    assert "WARNING: Caddy was not reloaded" in capsys.readouterr().err
