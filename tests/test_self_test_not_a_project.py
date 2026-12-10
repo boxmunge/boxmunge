@@ -94,3 +94,98 @@ def test_the_dashboard_list_matches_status(tmp_path) -> None:
     from boxmunge.tui.data import load_all_project_status
     paths = _box(tmp_path, with_manifest=True)
     assert [p.name for p in load_all_project_status(paths)] == ["myapp"]
+
+
+def test_security_profiles_lists_only_the_normal_project(tmp_path) -> None:
+    from boxmunge.health_checks.security import check_security_profiles
+    paths = _box(tmp_path, with_manifest=True)
+    for name in ("myapp", SELF_TEST_PROJECT):
+        manifest = paths.project_manifest(name)
+        data = yaml.safe_load(manifest.read_text())
+        data["security"] = {"profile": "off", "reason": "legacy service"}
+        manifest.write_text(yaml.safe_dump(data))
+    check = check_security_profiles(paths)
+    assert check.status == "warn" and "myapp/web: legacy service" in check.detail
+    assert SELF_TEST_PROJECT not in check.detail
+
+
+def test_cve_suppress_targets_list_only_the_normal_projects_findings(tmp_path) -> None:
+    from boxmunge.commands.security_suppress_targets import all_currently_quarantining_cves
+    paths = _box(tmp_path, with_manifest=True)
+    for name, cve in (("myapp", "CVE-2026-1234"), (SELF_TEST_PROJECT, "CVE-2026-5678")):
+        state = paths.project_scan_state(name)
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps({"decisions": [{"findings": [{
+            "cve_id": cve, "disposition": "quarantine", "effective_severity": "High",
+        }]}]}))
+    assert all_currently_quarantining_cves(paths) == (["CVE-2026-1234"], [])
+
+
+def test_unlinked_projects_lists_only_the_normal_project(tmp_path) -> None:
+    from boxmunge.git_layout import unlinked_projects
+    paths = _box(tmp_path, with_manifest=True)
+    for name in ("myapp", SELF_TEST_PROJECT):
+        (paths.project_dir(name) / "repo").mkdir()
+        manifest = paths.project_manifest(name)
+        data = yaml.safe_load(manifest.read_text())
+        data["source"] = "git"
+        manifest.write_text(yaml.safe_dump(data))
+    problems = unlinked_projects(paths)
+    assert list(problems) == ["myapp"]
+    assert "not a link into repo/" in problems["myapp"]
+
+
+def test_upgrade_scan_skips_the_canary_without_reserved_name_advice(tmp_path, capsys) -> None:
+    from boxmunge.commands.upgrade_steps import _project_dirs
+    paths = _box(tmp_path, with_manifest=True)
+    assert [p.name for p in _project_dirs(paths)] == ["myapp"]
+    assert SELF_TEST_PROJECT not in capsys.readouterr().err
+    assert not paths.log_file.exists()
+
+
+def test_staging_teardown_skips_the_canary_without_reserved_name_advice(
+        tmp_path, monkeypatch, capsys) -> None:
+    from boxmunge.commands import staging_teardown_cmd as teardown
+    paths = _box(tmp_path, with_manifest=True)
+    torn_down = []
+    monkeypatch.setattr(teardown, "has_slot", lambda *a: True)
+    monkeypatch.setattr(teardown, "_tear_down",
+                        lambda p, name, reason: torn_down.append(name))
+    monkeypatch.setattr(teardown, "notify", lambda *a, **kw: True)
+    assert teardown.run_staging_teardown_all(paths, "platform-rollback") == 0
+    assert torn_down == ["myapp"]
+    assert SELF_TEST_PROJECT not in capsys.readouterr().err + paths.log_file.read_text()
+
+
+def test_retention_skips_the_canarys_snapshots(tmp_path) -> None:
+    from datetime import datetime, timezone
+
+    from boxmunge.retention.snapshots import collect_local
+    paths = _box(tmp_path, with_manifest=True)
+    for name, stamp in (("myapp", "2026-12-01T020000"),
+                        (SELF_TEST_PROJECT, "2026-11-01T020000")):
+        backups = paths.project_backups(name)
+        backups.mkdir()
+        (backups / f"{name}-{stamp}-abcdef01-manual.tar.gz.age").touch()
+    # Preserve the existing refusal to follow project directory links.
+    (paths.projects / "linked").symlink_to(paths.project_dir("myapp"), target_is_directory=True)
+    [row] = collect_local(paths, None, datetime(2026, 12, 10, tzinfo=timezone.utc))
+    assert row.oldest == row.newest == datetime(2026, 12, 1, 2, tzinfo=timezone.utc)
+
+
+def test_deploy_directories_skip_the_canary(tmp_path) -> None:
+    from boxmunge.deploy_dirs import deploy_dirs
+    paths = _box(tmp_path, with_manifest=True)
+    for name in ("myapp", SELF_TEST_PROJECT):
+        (paths.project_dir(name) / "security").mkdir()
+    (paths.projects / "linked").symlink_to(paths.project_dir("myapp"), target_is_directory=True)
+    assert [p for p in deploy_dirs(paths) if p.is_relative_to(paths.projects)] == [
+        paths.project_dir("myapp") / "security"]
+
+
+def test_missing_projects_is_empty_but_a_file_raises(tmp_path) -> None:
+    paths = BoxPaths(tmp_path)
+    assert project_dirs(paths) == []
+    paths.projects.write_text("not a directory")
+    with pytest.raises(NotADirectoryError):
+        project_dirs(paths)
