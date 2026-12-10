@@ -16,7 +16,7 @@ def test_heal_exit_status_reports_unresolved_plugins(paths, monkeypatch, capsys,
     monkeypatch.setattr(plugin_cmd, "BoxPaths", lambda: paths)
     monkeypatch.setattr(plugin_cmd.os, "geteuid", lambda: 0)
     monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a: nullcontext())
-    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a: object())
+    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: SimpleNamespace(offset=1048576))
     monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a: SimpleNamespace(heal=lambda: problems))
     if problems:
         with pytest.raises(SystemExit) as exc:
@@ -37,7 +37,7 @@ def test_remove_reports_whether_a_registered_volume_was_purged(paths, monkeypatc
         return purged
     monkeypatch.setattr(plugin_cmd.os, "geteuid", lambda: 0)
     monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a: nullcontext())
-    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a: object())
+    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: SimpleNamespace(offset=1048576))
     monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a: SimpleNamespace(remove=remove))
     plugin_cmd.run(["remove", "dashboard", *(["--purge"] if purge else [])], paths)
     assert observed == [("dashboard", {"purge": purge})]
