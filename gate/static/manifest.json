@@ -1,0 +1,81 @@
+{
+  "format": "boxmunge.font-pins/1",
+  "files": [
+    {
+      "file": "Geist.woff2",
+      "sha256": "3626eba547294501c8a4d662c7d9ea3b49734409a4c5a1ccf12fa86429b1687e",
+      "source_url": "https://github.com/vercel/geist-font/releases/download/v1.9.2/geist-font-v1.9.2.zip",
+      "release_tag": "v1.9.2",
+      "archive_path": "geist-font/Geist/webfonts/Geist[wght].woff2",
+      "archive_sha256": "15f066d58dcb99fb10014a49913009fdaf41e464cfb8851a44b44e593c95d3d8",
+      "family": "Geist",
+      "weight": "100 900",
+      "style": "normal",
+      "license": "OFL-Geist.txt"
+    },
+    {
+      "file": "GeistMono.woff2",
+      "sha256": "5d93ee62680bbec1abc5405c2658311f9396f6f9a821ef8551ec463887e600d4",
+      "source_url": "https://github.com/vercel/geist-font/releases/download/v1.9.2/geist-font-v1.9.2.zip",
+      "release_tag": "v1.9.2",
+      "archive_path": "geist-font/GeistMono/webfonts/GeistMono[wght].woff2",
+      "archive_sha256": "15f066d58dcb99fb10014a49913009fdaf41e464cfb8851a44b44e593c95d3d8",
+      "family": "Geist Mono",
+      "weight": "100 900",
+      "style": "normal",
+      "license": "OFL-Geist.txt"
+    },
+    {
+      "file": "OFL-Geist.txt",
+      "sha256": "021caa749f89fecd7c2e40a50499de29e84d2bc19251659b47d499c2fbfffc17",
+      "source_url": "https://github.com/vercel/geist-font/releases/download/v1.9.2/geist-font-v1.9.2.zip",
+      "release_tag": "v1.9.2",
+      "archive_path": "geist-font/OFL.txt",
+      "archive_sha256": "15f066d58dcb99fb10014a49913009fdaf41e464cfb8851a44b44e593c95d3d8"
+    },
+    {
+      "file": "IBMPlexMono-Regular.woff2",
+      "sha256": "ba204497f16b6d334cee9d1e963a831b73e3a56e1d6300a8489d18df7214b350",
+      "source_url": "https://github.com/IBM/plex/releases/download/%40ibm/plex-mono%402.5.0/ibm-plex-mono.zip",
+      "release_tag": "@ibm/plex-mono@2.5.0",
+      "archive_path": "ibm-plex-mono/fonts/complete/woff2/IBMPlexMono-Regular.woff2",
+      "archive_sha256": "6d23f01257663d8cc49a0d64c22ced630b79e0e2a0ac08a0da86e9a38bbc481c",
+      "family": "IBM Plex Mono",
+      "weight": "400",
+      "style": "normal",
+      "license": "OFL-IBMPlexMono.txt"
+    },
+    {
+      "file": "IBMPlexMono-Medium.woff2",
+      "sha256": "33faf307fa6031fb4062276d7320a6d632de890cbb347576fd80cfa01077bc25",
+      "source_url": "https://github.com/IBM/plex/releases/download/%40ibm/plex-mono%402.5.0/ibm-plex-mono.zip",
+      "release_tag": "@ibm/plex-mono@2.5.0",
+      "archive_path": "ibm-plex-mono/fonts/complete/woff2/IBMPlexMono-Medium.woff2",
+      "archive_sha256": "6d23f01257663d8cc49a0d64c22ced630b79e0e2a0ac08a0da86e9a38bbc481c",
+      "family": "IBM Plex Mono",
+      "weight": "500",
+      "style": "normal",
+      "license": "OFL-IBMPlexMono.txt"
+    },
+    {
+      "file": "IBMPlexMono-SemiBold.woff2",
+      "sha256": "6a825b4824c01cbb401e829e5a066a1818411bcb3538b5a5792c5ca9b82343c3",
+      "source_url": "https://github.com/IBM/plex/releases/download/%40ibm/plex-mono%402.5.0/ibm-plex-mono.zip",
+      "release_tag": "@ibm/plex-mono@2.5.0",
+      "archive_path": "ibm-plex-mono/fonts/complete/woff2/IBMPlexMono-SemiBold.woff2",
+      "archive_sha256": "6d23f01257663d8cc49a0d64c22ced630b79e0e2a0ac08a0da86e9a38bbc481c",
+      "family": "IBM Plex Mono",
+      "weight": "600",
+      "style": "normal",
+      "license": "OFL-IBMPlexMono.txt"
+    },
+    {
+      "file": "OFL-IBMPlexMono.txt",
+      "sha256": "91c25c350d3cac39da2736d74f7ba37ef648f5237a4e330a240615bc8d8c4360",
+      "source_url": "https://github.com/IBM/plex/releases/download/%40ibm/plex-mono%402.5.0/ibm-plex-mono.zip",
+      "release_tag": "@ibm/plex-mono@2.5.0",
+      "archive_path": "ibm-plex-mono/fonts/complete/woff2/license.txt",
+      "archive_sha256": "6d23f01257663d8cc49a0d64c22ced630b79e0e2a0ac08a0da86e9a38bbc481c"
+    }
+  ]
+}
