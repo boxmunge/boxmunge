@@ -27,6 +27,8 @@ RestrictAddressFamilies=AF_UNIX
 # Its only peers are the plugin (its socket) and the host API (a Unix socket).
 PrivateNetwork=yes
 SystemCallFilter=@system-service
+# A call outside the filter fails with EPERM instead of killing the process.
+SystemCallErrorNumber=EPERM
 SystemCallArchitectures=native
 RestrictNamespaces=yes
 RestrictRealtime=yes
