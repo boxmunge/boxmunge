@@ -132,6 +132,37 @@ grep -qxF "alert boxmunge upgrade applied|Updated to 0.13.0|" "$BOXMUNGE_ROOT/ca
     && pass "with no migration the applied alert is unchanged" || fail "plain alert: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
 
+# Orphan archives are reported by the upgrade whose migration made them (also
+# after a kill between applied and stash), not by every later upgrade.
+for target in 0.13.0 0.13.1; do
+    new_root a; orphan_journal applied 0.13.0; bridge_server
+    RC=0
+    OUT="$(STEP_VERSION="$target" with_shim_functions applied 2>&1)" || RC=$?
+    if [[ "$target" == 0.13.0 ]]; then
+        want="alert boxmunge upgrade applied|Updated to 0.13.0; orphan archives: /x/userns-orphans/v1.tar|1"
+    else
+        want="alert boxmunge upgrade applied|Updated to 0.13.0|"
+    fi
+    grep -qxF "$want" "$BOXMUNGE_ROOT/calls" \
+        && pass "an applied journal reports orphan archives to $target only if its migration ran for it" \
+        || fail "orphan notes for $target: $(cat "$BOXMUNGE_ROOT/calls")"
+    drop_root
+done
+
+# A journal the step cannot read stops on the box-state refusal path.
+for broken in state archives; do
+    new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
+    case "$broken" in
+        state) echo '{not json' ;;
+        archives) echo '{"version":1,"direction":"forward","phase":"applied","offset":1048576,"items":["x"]}' ;;
+    esac > "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json"
+    run_step
+    expect 1 "the migration journal cannot be read" "an unreadable journal ($broken) is a box-state refusal"
+    [[ ! -d "$BOXMUNGE_ROOT/env-b" && "$(grep -c '^alert$' "$BOXMUNGE_ROOT/calls")" -eq 1 ]] \
+        && pass "an unreadable journal ($broken) removes standby and alerts once" || fail "unreadable $broken: $(cat "$BOXMUNGE_ROOT/calls")"
+    drop_root
+done
+
 new_root a; mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"; bridge_server
 STEP_VERSION=0.12.9 run_step
 [[ "$(cat "$BOXMUNGE_ROOT/calls")" != *userns* ]] && pass "pre-threshold target never migrates" || fail "old target migrated"

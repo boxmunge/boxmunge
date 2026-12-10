@@ -91,11 +91,11 @@ userns_upgrade_step() {
     local version="$1" mode="$2" state out
     ! semver_lt "$version" "$FIRST_REMAP_REQUIRED" || return 0
     [[ "$mode" != run ]] || userns_defer_run "$version" "$mode"
-    state="$(userns_state)"
+    state="$(userns_state)" || userns_refused "$version" "$USERNS_UNREADABLE"
     case "$state" in
         "forward applied"|"forward committed")
             log "already remapped; nothing to migrate"
-            userns_add_note "$(userns_archive_notes)"
+            userns_note_archives "$version"
             return 0 ;;
         "forward commit") userns_refused "$version" "userns-commit stopped part-way; finish it: userns-commit" ;;
         ""|"rollback rolled-back"|forward\ *) ;;
@@ -115,7 +115,7 @@ userns_upgrade_step() {
     out="$("$(active_venv)/bin/boxmunge-server" userns migrate --upgrade-target "$version" 2>&1)" || rc=$?
     log "$out"
     userns_add_note "$(userns_step_notes "$out")"
-    userns_add_note "$(userns_archive_notes)"
+    userns_note_archives "$version"
     [[ "$rc" -eq 0 ]] \
         || userns_refused "$version" "$out; migration did not finish; run userns-migrate to resume, or userns-rollback, then re-run the upgrade"
     log "Checking health after the Docker migration..."
@@ -151,14 +151,27 @@ userns_step_notes() {
     printf '%s' "$notes"
 }
 
-# Include retained archive paths even after a kill between applied and stash.
+USERNS_UNREADABLE="the migration journal cannot be read; inspect it: sudo $BIN_DIR/boxmunge-upgrade userns-migrate --check"
+
+# userns_note_archives <version>: the orphan archives, once: for the upgrade
+# whose migration made them (the journal's upgrade-step), even after a kill
+# between applied and stash, and not on every later upgrade.
+userns_note_archives() {
+    local notes
+    notes="$(userns_archive_notes "$1")" || userns_refused "$1" "$USERNS_UNREADABLE"
+    userns_add_note "$notes"
+}
+
 userns_archive_notes() {
     [[ -e "$USERNS_JOURNAL" ]] || return 0
-    BM_FILE="$USERNS_JOURNAL" python3 -c 'import json, os
+    BM_FILE="$USERNS_JOURNAL" BM_VERSION="$1" python3 -c 'import json, os
 fd = os.open(os.environ["BM_FILE"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
 with os.fdopen(fd) as f:
     doc = json.load(f)
-paths = [v.split(" ", 1)[1].rsplit(" ", 1)[0] for k, v in sorted(doc.get("items", {}).items())
+items = doc.get("items", {})
+if items.get("upgrade-step") != os.environ["BM_VERSION"]:
+    items = {}  # a manual migration alerted them itself, and so did the upgrade that ran it
+paths = [v.split(" ", 1)[1].rsplit(" ", 1)[0] for k, v in sorted(items.items())
          if k.startswith("orphan:") and v.startswith("archived ")]
 print("orphan archives: " + ", ".join(paths) if paths else "")' \
         || die "Cannot read the orphan archive record; inspect userns-migrate --check before retrying."
