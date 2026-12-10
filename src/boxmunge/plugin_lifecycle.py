@@ -89,6 +89,7 @@ class PluginManager:
             return {"name": name, **entry}
 
     def grants(self, name, *, operate=None, observe=None, confirm_all=False, security_view=None):
+        # No paths: this is the plugin's own name, which install never grandfathers.
         validate_project_name(name)
         if security_view is not None and type(security_view) is not bool:
             raise ValueError("security_view must be boolean.")
@@ -119,6 +120,7 @@ class PluginManager:
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.grants", "succeeded", metadata)
 
     def remove(self, name, *, purge=False):
+        # No paths: this is the plugin's own name, which install never grandfathers.
         validate_project_name(name)
         with exclusive_lock(self.paths.config / "plugins.lock"), project_lock(name, self.paths):
             entries = self.store.entries()

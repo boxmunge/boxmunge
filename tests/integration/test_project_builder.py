@@ -54,6 +54,38 @@ def test_project_builders_have_separate_persistent_caches_and_local_images(tmp_p
             subprocess.run(['docker', 'image', 'rm', '-f', *images], capture_output=True)
 
 
+def test_a_worker_runs_as_the_build_account_on_the_host():
+    """Not remapped (the integration job's daemon): the worker's processes are
+    the boxmunge-build account's on the host, never uid 1000, and its cache
+    volume is made for those ids, its root theirs."""
+    from boxmunge.build_account import worker_ids
+    from boxmunge.build_cache import CACHE_LABEL, cache_name
+    uid, gid, steps = worker_ids()
+    project = 'bmbuild' + uuid.uuid4().hex[:10]
+    try:
+        with session(project) as builder, contexts({'base': _BASE}) as (_, exported):
+            # A step's root is the account; its other ids the account's reserved block.
+            tag = f'boxmunge.invalid/{project}/web:ids'
+            run(['docker', 'buildx', 'build', '--load', '--build-context', 'base=' + exported['base'],
+                 '-t', tag, '-'], capture=True, timeout=120, builder=builder,
+                input='FROM base\nRUN cat /proc/self/uid_map > /uid_map\n')
+            uid_map = [line.split() for line in docker('run', '--rm', '--network', 'none', tag,
+                                                        'cat', '/uid_map').splitlines()]
+            docker('image', 'rm', '-f', tag)
+            assert uid_map == [['0', str(uid), '1'], ['1', str(steps), '65536']]
+            doc = json.loads(docker('container', 'inspect', worker_name(project)))[0]
+            assert doc['Config']['User'] == f'{uid}:{gid}'
+            with open(f"/proc/{doc['State']['Pid']}/status", encoding='ascii') as f:
+                status = dict(line.split(':', 1) for line in f if line.startswith(('Uid', 'Gid')))
+            assert set(status['Uid'].split()) == {str(uid)} and set(status['Gid'].split()) == {str(gid)}
+        volume = json.loads(docker('volume', 'inspect', cache_name(project)))[0]
+        assert volume['Labels'][CACHE_LABEL] == f'{uid}:{gid}:host-{steps}'
+        assert docker('run', '--rm', '--network', 'none', '-v', f'{cache_name(project)}:/c:ro',
+                      _BASE, 'stat', '-c', '%u:%g', '/c') == f'{uid}:{gid}'
+    finally:
+        remove(project)
+
+
 def test_compose_and_autofix_build_from_exact_local_images(tmp_path):
     from boxmunge.commands.deploy_build import _compose_build
     from boxmunge.docker import build_image

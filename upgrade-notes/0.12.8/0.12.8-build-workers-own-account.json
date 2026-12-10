@@ -1,0 +1,12 @@
+{
+ "id": "0.12.8-build-workers-own-account",
+ "scope": "box",
+ "when": "after",
+ "kind": "fact",
+ "title": "Project builds run as a system account of their own, not uid 1000",
+ "change": "Each project's BuildKit worker, and its build steps' root, now run as the new system account boxmunge-build (a uid below 1000, no login, no home), not uid 1000. Without user-namespace remapping, uid 1000 is a host account, often the cloud image's first login account, which could reach a running worker; and steps' other ids were 100000-165535, usually that account's own subordinate range. They are now a block of 65536 reserved for boxmunge-build in /etc/subuid and /etc/subgid, above 1,000,000. The upgrade makes the account and the block. Each project's build cache moves to a new volume, boxmunge-build-<project>.cache: each project's first build after the upgrade starts with an empty cache, once, and removes the old volume, boxmunge-build-<project>. A project not rebuilt keeps its old volume (at most 5 GB) until its next build or project-delete. Running images are not touched.",
+ "verify": "getent passwd boxmunge-build shows the account, grep boxmunge-build /etc/subuid /etc/subgid shows one line each with the same start, and health shows build-account OK. After a project's next deploy that builds, as supervisor sudo docker volume ls lists boxmunge-build-<project>.cache and no boxmunge-build-<project>, and sudo docker inspect --format '{{.Config.User}}' boxmunge-build-<project> shows the account's uid and gid, not 1000:1000.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

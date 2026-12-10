@@ -294,10 +294,19 @@ jobs:
           cache-dependency-path: requirements*.txt
       - name: Install age
         if: steps.scope.outputs.relevant == 'true'
-        # apt retries a failed mirror download itself.
-        run: >-
-          sudo apt-get -o Acquire::Retries=3 update &&
-          sudo apt-get -o Acquire::Retries=3 install -y age
+        # The pinned release, as system/Dockerfile installs it (same version
+        # and amd64 sha256), not apt: on runner image 20261207.23.1 some
+        # runners' apt lists lacked the Ubuntu archive ("Unable to locate
+        # package age").
+        run: |
+          set -euo pipefail
+          v=1.3.2
+          f="age-v${v}-linux-amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$f" \
+            "https://github.com/FiloSottile/age/releases/download/v${v}/${f}"
+          echo "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10  $RUNNER_TEMP/$f" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/$f" -C /usr/local/bin --strip-components=1 age/age age/age-keygen
+          age --version
       - name: Install the boxes' cosign (bootstrap/cosign.sh)
         # tests/integration/test_verify_live.py runs the box's pinned cosign
         # at /usr/local/bin/cosign, installed as install.sh installs it.
@@ -323,6 +332,16 @@ jobs:
           else
             echo "this runner's kernel has no AppArmor user-namespace restriction"
           fi
+      - name: Make the build workers' account, as install does
+        if: steps.scope.outputs.relevant == 'true'
+        # Every project build runs its worker as boxmunge-build: the script
+        # install.sh runs, judged by this checkout's own code (env-active is
+        # the job's Python, where boxmunge is installed).
+        run: |
+          mkdir -p "$RUNNER_TEMP/bm-root"
+          ln -sfn "$(python -c 'import sys; print(sys.prefix)')" "$RUNNER_TEMP/bm-root/env-active"
+          sudo BOXMUNGE_ROOT="$RUNNER_TEMP/bm-root" FROM_UPGRADE_SHIM=0 bash bootstrap/build-worker-user.sh
+          getent passwd boxmunge-build
       - name: Integration tests (real Docker)
         if: steps.scope.outputs.relevant == 'true'
         env:

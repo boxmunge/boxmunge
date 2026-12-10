@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from boxmunge.fs_nofollow import mkdir_p_deploy
 from boxmunge.fs_walk import deploy_ids, open_dir_path, running_as_root
+from boxmunge.project_inventory import project_dirs
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
@@ -46,11 +47,7 @@ _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 PROJECT_DIRS = ("security",)
 
 def _project_dir_names(paths: BoxPaths) -> list[str]:
-    try:
-        with os.scandir(paths.projects) as it:
-            return sorted(e.name for e in it if e.is_dir(follow_symlinks=False))
-    except FileNotFoundError:
-        return []
+    return [p.name for p in project_dirs(paths) if not p.is_symlink()]
 
 
 def _targets(paths: BoxPaths) -> list[tuple[Path, str]]:

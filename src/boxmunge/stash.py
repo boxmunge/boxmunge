@@ -95,6 +95,8 @@ def _stash_set(paths: BoxPaths) -> list[tuple[Path, str]]:
     if paths.deploy_state.exists():
         for state_file in sorted(paths.deploy_state.iterdir()):
             take(state_file, f"state/deploy/{state_file.name}")
+    # Safety sweep: include every entry, even dangling directory links that
+    # project_dirs() omits, so rollback cannot silently lose an unrestorable link.
     if paths.projects.exists():
         for project_dir in sorted(paths.project_entries()):
             if project_dir.is_symlink():
