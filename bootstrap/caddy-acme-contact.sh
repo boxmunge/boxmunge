@@ -26,9 +26,10 @@
 # every removal: the accounts are left, Caddy is not restarted, and a warning
 # names the file. While Caddy holds a ZeroSSL certificate, the email line may
 # go but the accounts and the restart wait: a restart would replace those
-# certificates at once, before the operator checked DNS and CAA as
-# caddy-issuer.sh asks; a warning says so, and no restart is marked pending. With Caddy stopped only the file changes; the next install
-# run checks the stored accounts. Until the Caddyfile names a certificate
+# certificates at once, before the operator checked DNS and CAA; a warning
+# lists the hosts and the steps in order, and no restart is marked pending.
+# With Caddy stopped only the file changes; the next install run checks the
+# stored accounts. Until the Caddyfile names a certificate
 # issuer, nothing is done: caddy-issuer.sh finds install's old Caddyfile by its
 # email line, so a run of it that failed still finds it next time.
 #
@@ -162,13 +163,15 @@ PY
 }
 
 # zerossl_held: whether Caddy holds any ZeroSSL certificate (the check
-# caddy-issuer.sh's list_zerossl makes, which also lists the hosts).
+# caddy-issuer.sh's list_zerossl makes); ZEROSSL_HOSTS, the hosts holding one.
+# The warning lists them itself: the issuer step lists them only on some boxes.
+ZEROSSL_HOSTS=""
 zerossl_held() {
-    local hosts rc=0
-    hosts="$(capped docker exec "${CADDY_CONTAINER}" ls \
+    local rc=0
+    ZEROSSL_HOSTS="$(capped docker exec "${CADDY_CONTAINER}" ls \
         /data/caddy/certificates/acme.zerossl.com-v2-dv90 2>/dev/null)" || rc=$?
     [[ "${rc}" -ne "${TIMED_OUT}" ]] || timed_out docker exec "${CADDY_CONTAINER}" ls
-    [[ -n "${hosts}" ]]
+    [[ -n "${ZEROSSL_HOSTS}" ]]
 }
 
 # accounts_failed <why>: the stored accounts are still there (exit 3).
@@ -279,11 +282,16 @@ if where="$(email_set_elsewhere)"; then
     exit 0
 fi
 if [[ "${zerossl}" == true ]]; then
-    echo "WARNING: Caddy still holds ZeroSSL certificates (the issuer step lists their hosts)," \
-         "so its stored ACME accounts were left and Caddy was not restarted. Once those hosts" \
-         "are on Let's Encrypt, the next install run clears the accounts. As the issuer step" \
-         "says: check each host's DNS and CAA allow Let's Encrypt (promote <project> --dry-run)," \
-         "then restart Caddy as supervisor: ${RESTART}" >&2
+    {
+        echo "WARNING: Caddy still holds ZeroSSL certificates for the hosts below, so its" \
+             "stored ACME accounts were left and Caddy was not restarted: a restart replaces" \
+             "those certificates with Let's Encrypt ones at once. In this order: 1. check" \
+             "each host's DNS and CAA allow Let's Encrypt (promote <project> --dry-run);" \
+             "2. restart Caddy as supervisor: ${RESTART}. Caddy keeps the old ZeroSSL" \
+             "certificate files until they expire and its storage clean-up removes them;" \
+             "the first install run after that removes the old accounts"
+        printf '%s\n' "${ZEROSSL_HOSTS}" | sed 's/^/    /'
+    } >&2
     exit 0
 fi
 find_stale

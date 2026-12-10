@@ -50,8 +50,10 @@ def test_canary_web_drops_dangerous_caps() -> None:
     cid = _container_id_for("canary-demo-web")
     info = _inspect(cid)
     cap_drop = info["HostConfig"].get("CapDrop") or []
+    # Docker 29 reports CapDrop as CAP_NET_ADMIN, older releases as NET_ADMIN.
+    dropped = {c.upper().removeprefix("CAP_") for c in cap_drop}
     for cap in ("NET_ADMIN", "SYS_PTRACE", "SYS_MODULE", "NET_RAW"):
-        assert cap in cap_drop, f"{cap} missing from CapDrop {cap_drop!r}"
+        assert cap in dropped, f"{cap} missing from CapDrop {cap_drop!r}"
 
 
 def test_canary_web_has_init_true() -> None:

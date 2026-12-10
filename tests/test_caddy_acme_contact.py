@@ -270,7 +270,7 @@ def test_the_generic_fix_keeps_default_and_certificates(tmp_path):
 @pytest.mark.parametrize("pending", [False, True], ids=["fresh", "pending"])
 def test_zerossl_certificates_hold_the_accounts_and_the_restart(tmp_path, text, pending):
     box = Box(tmp_path, text, OLD_ACCOUNTS, running=True)
-    box.flag("zerossl", "example.com\n")
+    box.flag("zerossl", "example.com\nshop.example.org\n")
     marker = tmp_path / "caddy" / ".contact-restart-pending"
     if pending:
         marker.write_text("")
@@ -282,8 +282,16 @@ def test_zerossl_certificates_hold_the_accounts_and_the_restart(tmp_path, text, 
     assert box.accounts() == OLD_ACCOUNTS and _restarts(box) == 0
     assert marker.exists() == pending                    # never made here, kept if owed
     assert result.stderr.count("WARNING:") == 1
-    assert "ZeroSSL certificates" in result.stderr and "DNS and CAA" in result.stderr
-    assert "sudo docker restart boxmunge-caddy" in result.stderr
+    err = result.stderr
+    assert "ZeroSSL certificates" in err and "issuer step" not in err
+    # The hosts are listed here, whether or not the issuer step listed them,
+    # and the steps come in the order they must be taken.
+    assert "\n    example.com\n    shop.example.org\n" in err
+    steps = ["1. check", "DNS and CAA", "2. restart Caddy as supervisor: "
+             "sudo docker restart boxmunge-caddy", "until they expire",
+             "first install run after that removes the old accounts"]
+    at = [err.index(s) for s in steps]
+    assert at == sorted(at), err
 
     (box.bin / "zerossl").unlink()                       # the hosts are on Let's Encrypt
     again = box.run()
