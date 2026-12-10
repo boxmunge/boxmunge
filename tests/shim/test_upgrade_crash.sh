@@ -196,8 +196,10 @@ expect 0 "probation started" "the fixture upgrade completes"
     && pass "marker is synced before the swap, and the swap before apply" \
     || fail "unexpected sync order: $(grep '^sync' "$BOXMUNGE_ROOT/calls" | tr '\n' ';')"
 proven_intact "baseline"
-[[ "$(grep -E '^a: (health|userns|stash)' "$BOXMUNGE_ROOT/calls" | tr '\n' ';')" == *'a: health --json;'*'a: userns check;'*'a: userns migrate --upgrade-target 1.5.0;'*'a: health --json;a: health --json;'* ]] \
-    && pass "integrated order: baseline, check, migration, post-health and fresh baseline before stash" \
+order="$(grep -E '^a: (health|userns|stash)' "$BOXMUNGE_ROOT/calls" | tr '\n' ';')"
+[[ "$order" == *'a: health --json;'*'a: userns check;'*'a: userns migrate --upgrade-target 1.5.0;a: health --json;'* \
+    && "$order" != *'a: userns migrate --upgrade-target 1.5.0;a: health --json;a: health'* ]] \
+    && pass "integrated order: baseline, check, migration, then one post-migration health run before stash" \
     || fail "integrated order: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
 
