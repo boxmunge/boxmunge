@@ -214,7 +214,7 @@ class AppWorkerApiApp(ApiApp):
                 # Descriptor exhaustion can prevent opening the log itself.
                 # stderr is already open; preserve the admission refusal.
                 try:
-                    print(f"apid-worker: {message}", file=sys.stderr)
+                    sys.stderr.write(f"apid-worker: {message}\n")
                 except OSError:
                     pass
 

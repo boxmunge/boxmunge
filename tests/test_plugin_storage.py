@@ -287,8 +287,9 @@ def registered(paths, monkeypatch):
     import os
     import yaml
     from boxmunge.api import plugin_grants
+    from boxmunge import plugin_store
     checked = plugin_grants.PluginGrants(paths, owner=os.getuid())
-    monkeypatch.setattr(plugin_grants, "PluginGrants", lambda _: checked)
+    monkeypatch.setattr(plugin_store, "installed", lambda _: checked.read())
     doc = {"version": 1, "plugins": {"dashboard": {**copy.deepcopy(ENTRY), "phase": "active",
            "revision": "r1", "grant": {"myapp": "observe"}, "host": "ui.example.com"}}}
     def publish():

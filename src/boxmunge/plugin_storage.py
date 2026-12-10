@@ -161,7 +161,7 @@ def _refresher():
 
 def _reconcile(project, token):
     """Only background admission watches need an active checked registration."""
-    from boxmunge.api.plugin_grants import PluginGrants
+    from boxmunge.plugin_store import installed
     from boxmunge.state import StateError
 
     with _guard:
@@ -172,7 +172,7 @@ def _reconcile(project, token):
     if paths is None:  # explicit supervisor setup/health, without a lasting watch
         return True
     try:
-        grant = PluginGrants(paths).read().get(project)
+        grant = installed(paths).get(project)
     except StateError as exc:
         # Preserve the last successful sample's original age, never renew it
         # from an unverified registration. The normal retry delay still applies.
