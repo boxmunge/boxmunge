@@ -40,11 +40,8 @@ class UnixPreview(dev.DevServer):
 def preview(tmp_path, plugin="dashboard-starter"):
     # The platform test helper keeps AF_UNIX names below macOS's short limit.
     import tempfile
-    with tempfile.TemporaryDirectory(prefix="u-", dir=Path(__file__).resolve().parents[1] / ".cache/tmp") as directory:
-        # Relative names also keep apid's private staging path below the
-        # AF_UNIX limit when this checkout has a long absolute path.
-        sockets = Path(directory).relative_to(Path.cwd())
-        api, ui = sockets / "a", sockets / "u"
+    with tempfile.TemporaryDirectory(prefix="bm-ui-", dir="/tmp") as directory:
+        api, ui = Path(directory) / "a", Path(directory) / "u"
         fixture = make_fixture(tmp_path / "fixture")
         with serving(build_dev_app(fixture.root, "dashboard"), api):
             assets = Path(__file__).resolve().parents[1] / "plugins" / plugin
@@ -133,11 +130,8 @@ def test_control_routes_are_fixed_and_fixture_confirmation_is_local_only():
 def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path):
     import tempfile
     import time
-    with tempfile.TemporaryDirectory(prefix="u-", dir=Path(__file__).resolve().parents[1] / ".cache/tmp") as directory:
-        # Relative names also keep apid's private staging path below the
-        # AF_UNIX limit when this checkout has a long absolute path.
-        sockets = Path(directory).relative_to(Path.cwd())
-        api, ui = sockets / "a", sockets / "u"
+    with tempfile.TemporaryDirectory(prefix="bm-ui-", dir="/tmp") as directory:
+        api, ui = Path(directory) / "a", Path(directory) / "u"
         fixture = make_fixture(tmp_path / "fixture")
         app = build_dev_app(fixture.root, "dashboard", controls=True)
         with serving(app, api):
