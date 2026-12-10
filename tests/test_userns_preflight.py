@@ -338,6 +338,26 @@ def test_a_partial_ui_setup_without_ui_json_refuses(paths, quiet, leftover):
 
 
 @pytest.mark.parametrize("direction", [FORWARD, ROLLBACK])
+def test_an_empty_ui_sites_directory_left_by_013_does_not_refuse(paths, quiet, direction):
+    """Every 0.13 install makes caddy/ui-sites; teardown or a failed
+    probation leaves it empty, which must not close the rollback window."""
+    (paths.caddy / "ui-sites").mkdir(parents=True)
+    assert _run(paths, _inv(quiet), direction).ok
+
+
+@pytest.mark.parametrize("name", ["boxmunge-ui.conf", "other.conf"])
+def test_a_file_in_ui_sites_refuses_with_the_removal_remedy(paths, quiet, name):
+    target = paths.caddy / "ui-sites" / name
+    target.parent.mkdir(parents=True)
+    target.write_text("auth.example.com {\n}\n")
+    report = _run(paths, _inv(quiet), ROLLBACK)
+    named = target if name == "boxmunge-ui.conf" else target.parent
+    hits = [r for r in report.refusals if str(named) in r]
+    assert len(hits) == 1, report.refusals
+    assert "sudo rm -r <path>" in hits[0]
+
+
+@pytest.mark.parametrize("direction", [FORWARD, ROLLBACK])
 def test_the_empty_ui_state_directory_every_013_install_makes_does_not_refuse(paths, quiet, direction):
     """A box back on 0.12 after a failed 0.13 probation keeps 0.13's empty
     config/ui-state; its rollback window must stay open."""
