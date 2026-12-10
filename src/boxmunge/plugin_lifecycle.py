@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audited plugin lifecycle. The backend supplies Docker, DNS and host wiring."""
+import os
 from dataclasses import asdict
 
 from boxmunge.api.audit import AuditLog, audit_record
@@ -124,6 +125,14 @@ class PluginManager:
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}
 
+    def _end_sessions(self, host):
+        """Sign out every browser session on a plugin host being removed."""
+        from boxmunge.api import root_state
+        from boxmunge.api.sessions import Sessions
+        if os.path.lexists(root_state.path(self.paths, "ui-sessions.json")):
+            # Removal needs no proof key: it only deletes session records.
+            Sessions(self.paths, bytes(32), credential_active=lambda _: True).end_host(host)
+
     def _withdraw(self, name, entries):
         """Stop and unroute a plugin whose install failed: None, or why not."""
         try:
@@ -176,6 +185,7 @@ class PluginManager:
             try:
                 entries[name].update(phase="removing", revision=generate_ulid())
                 self.store.write(entries)  # deny all new reads/jobs before teardown
+                self._end_sessions(entries[name]["host"])
                 self.backend.remove(name, entries[name], entries, **({"purge": True} if purge else {}))
                 del entries[name]
                 self.store.write(entries)

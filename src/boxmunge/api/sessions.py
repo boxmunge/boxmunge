@@ -186,6 +186,20 @@ class Sessions:
             del doc["sessions"][identifier]
             self._write(doc)
 
+    def end_host(self, host: str) -> int:
+        """End every browser session and pending login code for `host` (a
+        plugin UI host being removed): once the host is free no other site
+        may collect them, and a reinstall at that host must not revive them.
+        Returns how many sessions ended."""
+        with exclusive_lock(self.lock):
+            doc = self._read()
+            ended = [sid for sid, record in doc["sessions"].items() if record["host"] == host]
+            for sid in ended:
+                del doc["sessions"][sid]
+            doc["codes"] = {k: v for k, v in doc["codes"].items() if v["host"] != host}
+            self._write(doc)
+            return len(ended)
+
     def active_id(self, sid: str, *, host=None) -> None:
         with exclusive_lock(self.lock):
             record = self._active(self._read(), sid)

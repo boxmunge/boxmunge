@@ -401,3 +401,20 @@ def test_an_interrupted_install_is_still_stopped_and_unrouted(manager):
         install(manager)
     assert manager.backend.calls[-1] == "withdraw"
     assert manager.store.entries()["dashboard"]["phase"] == "failed"
+
+
+def test_remove_signs_out_every_session_on_the_plugin_host(manager, paths):
+    from boxmunge.api.sessions import Sessions
+    install(manager)
+    sessions = Sessions(paths, b"k" * 32, credential_active=lambda _: True)
+    mine = sessions.exchange(sessions.issue_code("cred", "ui.example.com", "0" * 64), "ui.example.com", "0" * 64)
+    other = sessions.exchange(sessions.issue_code("cred", "other.example.com", "0" * 64), "other.example.com", "0" * 64)
+    pending = sessions.issue_code("cred", "ui.example.com", "0" * 64)
+    manager.remove("dashboard")
+    hosts = [record["host"] for record in sessions._read()["sessions"].values()]
+    assert hosts == ["other.example.com"]
+    with pytest.raises(Exception):
+        sessions.touch(mine, "ui.example.com")
+    with pytest.raises(Exception):
+        sessions.exchange(pending, "ui.example.com", "0" * 64)
+    assert sessions.touch(other, "other.example.com")
