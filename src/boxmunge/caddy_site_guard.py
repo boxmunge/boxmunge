@@ -4,8 +4,8 @@
 The UI's sites are root's (ui_sites), but Caddy sorts a site with a path
 (`auth.example.com/*`, `auth.example.com/login*`) ahead of the UI's bare
 `auth.example.com` site, wherever each is. A file written as deploy naming
-the sign-in host, or a plugin's UI host, in any form could so take it
-over. Deploys refuse releases naming one (reserved_hosts); this refuses
+the sign-in host, or a plugin's UI host, in any form would so be answered
+instead of the UI's own site. Deploys refuse releases naming one (reserved_hosts); this refuses
 the files themselves: every Caddy reload (docker.caddy_reload_locked, and
 the install steps through `_caddy-sites-check`) stops while one is there,
 and health names it.
@@ -132,7 +132,7 @@ def refusal(paths: BoxPaths) -> str | None:
     found = problems(paths)
     if not found:
         return None
-    return ("Caddy was not reloaded: a file in caddy/sites/ (deploy's) would take a host the "
-            "platform reserves away from the UI's own sites. " + "; ".join(found)
+    return ("Caddy was not reloaded: a file in caddy/sites/ (deploy's) names a host the "
+            "platform reserves, which Caddy would answer before the UI's own sites. " + "; ".join(found)
             + ". Remove that file as supervisor (paths are as Caddy sees them, under "
             f"{paths.caddy_sites}), then retry")

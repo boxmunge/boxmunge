@@ -4,8 +4,8 @@ Caddy reads them, for caddy_site_guard.
 
 Caddy sorts a site whose address carries a path (`auth.example.com/*`)
 ahead of the bare `auth.example.com` site, whatever file each is in. So a
-file in deploy's caddy/sites naming a host the platform reserves could take
-it over from the UI's own sites; the guard refuses any such address, and
+file in deploy's caddy/sites naming a host the platform reserves would be
+answered instead of the UI's own site; the guard refuses any such address, and
 this module finds the addresses:
 
 - the files are lexed as Caddy lexes them (quotes, backquotes, comments,

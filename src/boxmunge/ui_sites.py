@@ -6,8 +6,8 @@ UI's sites (the sign-in host and each plugin's dashboard host, ui_caddy)
 live in caddy/ui-sites instead: root:root 0755, the file root's 0644 (the
 remapped Caddy reads both as an "other" user). Caddy reads the directory
 through its own read-only bind mount (caddy/compose.yml), and the Caddyfile
-imports it before the project sites. So deploy can neither change nor
-remove these sites, nor serve its own origin on the sign-in host.
+imports it before the project sites. So project site files, which deploy
+writes, can neither change nor remove these sites.
 
 publish() writes the file as root, then validates and reloads Caddy; a file
 Caddy rejects is put back to what Caddy last accepted (removed, if there was
