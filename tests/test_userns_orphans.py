@@ -333,3 +333,11 @@ def test_orphans_are_refused_without_gnu_tar(monkeypatch, tmp_path, answer, ok) 
     checks.volumes(Inventory("overlay2", "", str(tmp_path), "29.0", volumes=[attached]),
                    checks.Report(), forward=True)
     assert calls == []
+
+
+def test_a_multi_line_tar_usage_is_quoted_by_its_first_line(monkeypatch) -> None:
+    usage = "tar: unrecognized option '--version'\nBusyBox v1.36.1 multi-call binary.\n\nUsage: tar ...\n"
+    monkeypatch.setattr(ar.subprocess, "run",
+                        lambda cmd, **kw: SimpleNamespace(returncode=1, stdout="", stderr=usage))
+    problem = ar.gnu_tar_problem()
+    assert "unrecognized option '--version'" in problem and "Usage" not in problem

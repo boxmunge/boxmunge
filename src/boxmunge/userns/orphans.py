@@ -42,7 +42,8 @@ def gnu_tar_problem() -> str | None:
     except (OSError, subprocess.TimeoutExpired) as e:
         found = str(e)
     else:
-        found = (out.stdout.splitlines() or [out.stderr.strip()])[0]
+        # busybox prints a multi-line usage on stderr: its first line is enough.
+        found = (out.stdout.splitlines() or out.stderr.strip().splitlines() or [""])[0]
         if out.returncode == 0 and found.startswith("tar (GNU tar)"):
             return None
     return (f"orphan anonymous volumes are archived with GNU tar (numeric owners, xattrs, "
