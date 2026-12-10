@@ -23,7 +23,7 @@ class InstallFailed(ValueError):
     """An install failed after its registration was published (see retained)."""
 
 
-def retained(name, exc, withdrawn=None):
+def retained(name, exc, withdrawn=None, *, set_up_auth=False):
     """What a failed install leaves, and the two ways on. The registration
     keeps its UID and data volume, so a retry is an update and nothing the
     plugin stored is lost; removal is explicit. `withdrawn`: why stopping
@@ -35,7 +35,8 @@ def retained(name, exc, withdrawn=None):
     return (f"{cause.rstrip('.')}. Plugin {name} stays registered as failed and its API refuses "
             f"every call; {state}. Its UID, project files and data volume are kept. Fix the cause, "
             f"then run the same plugin install again, which completes it as an update; or remove it "
-            f"with sudo boxmunge-server plugin remove {name} (add --purge to delete its data volume).")
+            f"with sudo boxmunge-server plugin remove {name} (add --purge to delete its data volume)."
+            + (" The auth host is now set up, so a retried plugin install must not pass --auth-host." if set_up_auth else ""))
 
 
 class PluginManager:
@@ -55,7 +56,7 @@ class PluginManager:
         metadata = {"source": source, "version": version, "host": host}
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
-            entries, name, published = {}, None, False
+            entries, name, published, set_up = {}, None, False, False
             try:
                 self.store.initialize()
                 entries = self.store.entries()
@@ -92,6 +93,7 @@ class PluginManager:
                 self.backend.preflight(ui_host)
                 if before_changes is not None:
                     before_changes()
+                    set_up = True
                 uid = previous["uid"] if previous else allocate_uid(entries)
                 with project_lock(name, self.paths):
                     entry = {"revision": generate_ulid(), **granted,
@@ -114,7 +116,10 @@ class PluginManager:
                     self.store.write(entries)
                 outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "failed", metadata)
                 if published and isinstance(exc, Exception):
-                    raise InstallFailed(retained(name, exc, self._withdraw(name, entries))) from exc
+                    raise InstallFailed(retained(name, exc, self._withdraw(name, entries),
+                                                 set_up_auth=set_up)) from exc
+                if published:
+                    self._withdraw(name, entries)  # interrupted: best effort, then re-raise
                 raise
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}

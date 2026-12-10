@@ -380,3 +380,24 @@ def test_failure_messages_end_with_one_full_stop(manager):
     message = str(failed.value)
     assert message.startswith("disk full. Plugin dashboard") and message.endswith(").")
     assert ".." not in message
+
+
+def test_a_failure_after_auth_setup_says_to_retry_without_auth_host(manager):
+    manager.backend.fail = "provision"
+    with pytest.raises(InstallFailed) as failed:
+        install(manager, before_changes=lambda: None)
+    assert str(failed.value).endswith("a retried plugin install must not pass --auth-host.")
+    manager.backend.fail = "provision"
+    with pytest.raises(InstallFailed) as again:
+        install(manager)
+    assert "--auth-host" not in str(again.value)
+
+
+def test_an_interrupted_install_is_still_stopped_and_unrouted(manager):
+    def interrupt(*args):
+        raise KeyboardInterrupt
+    manager.backend.activate = interrupt
+    with pytest.raises(KeyboardInterrupt):
+        install(manager)
+    assert manager.backend.calls[-1] == "withdraw"
+    assert manager.store.entries()["dashboard"]["phase"] == "failed"
