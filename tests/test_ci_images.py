@@ -1,0 +1,267 @@
+# SPDX-License-Identifier: Apache-2.0
+"""scripts/ci-images.py: the images CI's Docker Hub mirror holds, its fetch
+and check of a registry, and the miss check on the mirror's access log."""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location("ci_images", REPO / "scripts" / "ci-images.py")
+assert _spec is not None and _spec.loader is not None, "cannot load scripts/ci-images.py"
+ci = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ci)
+
+INDEX = "application/vnd.oci.image.index.v1+json"
+MANIFEST = "application/vnd.oci.image.manifest.v1+json"
+
+
+def test_the_list_holds_every_source_and_only_docker_hub_images() -> None:
+    refs = ci.images()
+    declared = ci._images_module()  # the very file the script reads
+    assert declared.IMAGES | declared.USERNS_IMAGES <= set(refs)
+    assert any(r.startswith("docker:29.") and "-dind@sha256:" in r for r in refs)
+    assert any(r.startswith("docker:28.") and "-dind@sha256:" in r for r in refs)
+    assert any(r.startswith("alpine:") and "@sha256:" in r for r in refs)  # system/Dockerfile
+    assert any(r.startswith("moby/buildkit:") for r in refs)              # buildkit/Dockerfile
+    assert any(r.startswith("caddy:2-alpine@sha256:") for r in refs)      # caddy floor
+    assert refs == sorted(set(refs)) and all(ci._on_docker_hub(r) for r in refs)
+
+
+def test_the_key_names_the_list_and_the_week() -> None:
+    assert ci.key().startswith("ci-images-") and "w" in ci.key().rsplit("-", 1)[1]
+
+
+@pytest.mark.parametrize("ref, split", [
+    ("busybox:1.36", ("library/busybox", "1.36")),
+    ("busybox:1.36@sha256:" + "a" * 64, ("library/busybox", "sha256:" + "a" * 64)),
+    ("docker.io/library/caddy:2", ("library/caddy", "2")),
+    ("crowdsecurity/crowdsec:v1.6.8", ("crowdsecurity/crowdsec", "v1.6.8")),
+    ("nginx", ("library/nginx", "latest")),
+])
+def test_split(ref: str, split: tuple[str, str]) -> None:
+    assert ci.split(ref) == split
+
+
+@pytest.mark.parametrize("ref, hub", [("nginx:1", True), ("moby/buildkit:v1", True),
+                                      ("docker.io/x/y:1", True), ("gcr.io/x/y:1", False),
+                                      ("localhost/x:1", False), ("127.0.0.1:5000/x:1", False),
+                                      ("boxmunge.invalid/x/y:1", False)])
+def test_on_docker_hub(ref: str, hub: bool) -> None:
+    assert ci._on_docker_hub(ref) is hub
+
+
+def _blob(text: str) -> tuple[str, bytes]:
+    data = text.encode()
+    return "sha256:" + hashlib.sha256(data).hexdigest(), data
+
+
+class _Registry:
+    """A registry serving one repository, recording each request."""
+
+    def __init__(self, manifests: dict[str, tuple[str, bytes]], blobs: dict[str, bytes]):
+        self.manifests, self.blobs, self.seen = manifests, blobs, []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _serve(self, body: bool) -> None:
+                outer.seen.append((self.command, self.path))
+                kind, _, ref = self.path.removeprefix("/v2/library/x/").partition("/")
+                found = (outer.manifests.get(ref) if kind == "manifests"
+                         else ("application/octet-stream", outer.blobs[ref])
+                         if ref in outer.blobs else None)
+                if found is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", found[0])
+                self.send_header("Content-Length", str(len(found[1])))
+                self.end_headers()
+                if body:
+                    self.wfile.write(found[1])
+
+            def do_GET(self) -> None:  # noqa: N802
+                self._serve(True)
+
+            def do_HEAD(self) -> None:  # noqa: N802
+                self._serve(False)
+
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                del format, args  # quiet: the test reads `seen`
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+@pytest.fixture
+def registry():
+    config, config_data = _blob("config")
+    layer, layer_data = _blob("layer")
+    other, _ = _blob("arm64 layer")
+    image = json.dumps({"mediaType": MANIFEST, "config": {"digest": config},
+                        "layers": [{"digest": layer}]}).encode()
+    image_digest = "sha256:" + hashlib.sha256(image).hexdigest()
+    attest = json.dumps({"mediaType": MANIFEST, "config": {"digest": config},
+                         "layers": []}).encode()
+    attest_digest = "sha256:" + hashlib.sha256(attest).hexdigest()
+    index = json.dumps({"mediaType": INDEX, "manifests": [
+        {"digest": image_digest, "platform": {"os": "linux", "architecture": "amd64"}},
+        {"digest": other, "platform": {"os": "linux", "architecture": "arm64"}},
+        {"digest": attest_digest, "platform": {"os": "unknown", "architecture": "unknown"},
+         "annotations": {"vnd.docker.reference.digest": image_digest,
+                         "vnd.docker.reference.type": "attestation-manifest"}},
+    ]}).encode()
+    reg = _Registry({"1": (INDEX, index), image_digest: (MANIFEST, image),
+                     attest_digest: (MANIFEST, attest)},
+                    {config: config_data, layer: layer_data})
+    yield reg
+    reg.server.shutdown()
+
+
+def _index_digest(registry) -> str:
+    return "sha256:" + hashlib.sha256(registry.manifests["1"][1]).hexdigest()
+
+
+def test_walk_fetches_the_platform_image_and_its_attestation_only(registry) -> None:
+    assert ci.walk(registry.url, "x:1", fetch=True) == (_index_digest(registry), 2)
+    gets = [path for method, path in registry.seen if method == "GET"]
+    assert len([p for p in gets if "/manifests/" in p]) == 3   # index, image, attestation
+    assert len([p for p in gets if "/blobs/" in p]) == 2       # no arm64 blob
+
+
+def test_verify_heads_the_blobs(registry) -> None:
+    ci.walk(registry.url, "x:1", fetch=False)
+    assert {m for m, p in registry.seen if "/blobs/" in p} == {"HEAD"}
+
+
+def test_a_missing_blob_fails(registry) -> None:
+    registry.blobs.clear()
+    with pytest.raises(OSError):
+        ci.walk(registry.url, "x:1", fetch=False)
+
+
+def test_a_digest_the_registry_does_not_serve_fails(registry) -> None:
+    wrong = "sha256:" + "0" * 64
+    registry.manifests[wrong] = registry.manifests["1"]
+    with pytest.raises(RuntimeError, match="the registry served"):
+        ci.walk(registry.url, f"x:1@{wrong}", fetch=False)
+
+
+@pytest.fixture
+def one_image(monkeypatch):
+    monkeypatch.setattr(ci, "images", lambda: ["x:1"])
+
+
+def test_populate_records_the_digest_verify_holds_it(registry, one_image, tmp_path) -> None:
+    record = tmp_path / "digests.json"
+    assert ci._each(registry.url, record, fetch=True) == 0
+    assert json.loads(record.read_text()) == {"x:1": _index_digest(registry)}
+    assert ci._each(registry.url, record, fetch=False) == 0
+
+
+def test_verify_fails_on_a_digest_other_than_recorded(registry, one_image, tmp_path,
+                                                      capsys) -> None:
+    record = tmp_path / "digests.json"
+    record.write_text(json.dumps({"x:1": "sha256:" + "0" * 64}))
+    assert ci._each(registry.url, record, fetch=False) == 1
+    assert "recorded as" in capsys.readouterr().out
+
+
+def test_verify_fails_on_a_record_of_another_list(registry, one_image, tmp_path) -> None:
+    record = tmp_path / "digests.json"
+    record.write_text(json.dumps({"y:1": "sha256:" + "0" * 64}))
+    assert ci._each(registry.url, record, fetch=False) == 1
+
+
+def _line(request: str, agent: str = "docker/29.0 go/go1.24") -> str:
+    return f'172.17.0.2 - - [10/Dec/2026:10:00:00 +0000] "{request} "" "{agent}"\n'
+
+
+def _log(tmp_path: Path, *lines: str) -> Path:
+    path = tmp_path / "access.log"
+    path.write_text("".join(lines))
+    return path
+
+
+SERVED = _line('GET /v2/library/x/manifests/1 HTTP/1.1" 200 12')
+OURS = _line('HEAD /v2/library/x/blobs/sha256:ab HTTP/1.1" 200 0', "Python-urllib/3.12")
+
+
+def test_misses_pass_when_every_request_was_served(tmp_path: Path) -> None:
+    assert ci.misses(_log(tmp_path, OURS, SERVED)) == 0
+
+
+@pytest.mark.parametrize("status", [404, 400, 401, 405, 416, 500, 503])
+def test_misses_count_any_error_answer(tmp_path: Path, capsys, status: int) -> None:
+    log = _log(tmp_path, SERVED, _line(f'HEAD /v2/library/nginx/manifests/latest HTTP/1.1" '
+                                       f'{status} 0'))
+    assert ci.misses(log) == 1
+    assert f"answered {status} for /v2/library/nginx/manifests/latest" in capsys.readouterr().out
+
+
+def test_misses_fail_when_no_daemon_asked_the_mirror(tmp_path: Path) -> None:
+    """verify's own requests vouch for nothing: a daemon that bypassed the
+    mirror leaves only those."""
+    assert ci.misses(_log(tmp_path, OURS)) == 1
+
+
+def test_misses_fail_on_a_log_they_cannot_read(tmp_path: Path) -> None:
+    assert ci.misses(_log(tmp_path)) == 1
+
+
+class _FakeDocker:
+    """The canary's docker seam: a pull logs a mirror request unless bypass."""
+
+    def __init__(self, log: Path, digest: str):
+        self.log, self.digest, self.bypass, self.removed = log, digest, False, []
+
+    def __call__(self, *args: str) -> str:
+        if args[:2] == ("pull", "-q"):
+            if not self.bypass:
+                with self.log.open("a") as f:
+                    f.write(_line('GET /v2/library/busybox/manifests/1.36 HTTP/1.1" 200 9'))
+            return ""
+        if args[:2] == ("image", "inspect"):
+            return f'sha256:1111 ["busybox@{self.digest}"]'
+        if args[:2] == ("image", "rm"):
+            self.removed.extend(args[2:])
+            return ""
+        raise AssertionError(f"unexpected docker {args}")
+
+
+@pytest.fixture
+def fake_docker(tmp_path: Path, monkeypatch):
+    digest = "sha256:" + "a" * 64
+    record = tmp_path / "digests.json"
+    record.write_text(json.dumps(dict.fromkeys(ci.CANARIES, digest)))
+    docker = _FakeDocker(_log(tmp_path, OURS), digest)
+    monkeypatch.setattr(ci, "_docker", docker)
+    return docker, record
+
+
+def test_the_canary_passes_when_the_daemon_pulls_through_the_mirror(fake_docker) -> None:
+    docker, record = fake_docker
+    assert ci.canary(docker.log, record) == 0
+    assert docker.removed == ["-f", "sha256:1111"]  # the store is left as it was
+
+
+def test_the_canary_fails_when_the_daemon_bypasses_the_mirror(fake_docker, capsys) -> None:
+    docker, record = fake_docker
+    docker.bypass = True
+    assert ci.canary(docker.log, record) == 1
+    assert "without asking the mirror" in capsys.readouterr().out
+
+
+def test_the_canary_fails_on_other_digests(fake_docker, capsys) -> None:
+    docker, record = fake_docker
+    docker.digest = "sha256:" + "b" * 64
+    assert ci.canary(docker.log, record) == 1
+    assert "lack the recorded" in capsys.readouterr().out

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -10,6 +11,9 @@ DAEMON_JSON = Path("/etc/docker/daemon.json")
 PRIOR = Path("/etc/docker/daemon.json.prior")
 LOG = Path("/var/log/dockerd.log")
 BUSYBOX = "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+# CI's Docker Hub mirror (run-in-dind.sh): every daemon a test starts must
+# still pull through it, or its pulls go to Docker Hub unseen.
+MIRROR = os.environ.get("BOXMUNGE_DIND_REGISTRY_MIRROR", "")
 
 
 def _wait(ready, what: str, timeout: float = 60) -> None:
@@ -52,6 +56,13 @@ class ProcessDaemon:
             subprocess.Popen(["dind", "dockerd"], stdout=log, stderr=subprocess.STDOUT,
                              start_new_session=True)
         _wait(lambda: _quiet("docker", "info") == 0, "dockerd to answer")
+        if MIRROR:
+            mirrors = subprocess.run(
+                ["docker", "info", "--format", "{{json .RegistryConfig.Mirrors}}"],
+                capture_output=True, text=True, check=True).stdout
+            if MIRROR not in mirrors:
+                raise RuntimeError(f"dockerd restarted without the CI image mirror {MIRROR} "
+                                   f"(mirrors: {mirrors.strip()}): its daemon.json lost it")
 
 
 class FakeTimers:
