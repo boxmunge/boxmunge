@@ -7,6 +7,7 @@ from boxmunge.api.passkey_audit import outcome
 from boxmunge.fileutil import exclusive_lock, project_lock, registry_lock
 from boxmunge.paths import validate_project_name
 from boxmunge.plugin_manifest import release_manifest
+from boxmunge.plugin_publisher import for_version
 from boxmunge.plugin_grant_map import request, registration, intersection, declaration, describe
 from boxmunge.plugin_store import PluginStore, allocate_uid, require_stable_platform
 from boxmunge.ui_config import validate_host
@@ -22,6 +23,8 @@ class PluginManager:
     def install(self, source, version, publisher, *, host=None, confirm_all=False,
                 accept_requested_grant=False, confirm_operate=False, confirm=None, data_limit_bytes=None, security_view=None, operate=None, observe=None):
         require_stable_platform(self.paths)
+        # Stored: the stable publisher pin. Verified: that pin at this version's tag.
+        signer = for_version(publisher, version)
         metadata = {"source": source, "version": version, "host": host}
         with exclusive_lock(self.paths.config / "plugins.lock"):
             self.audit.append(audit_record("operator:supervisor", "plugin.install", "accepted", params=metadata))
@@ -29,7 +32,7 @@ class PluginManager:
             try:
                 self.store.initialize()
                 entries = self.store.entries()
-                artifact = self.backend.artifact(source, version, publisher)
+                artifact = self.backend.artifact(source, version, signer)
                 block = release_manifest(artifact["manifest"])
                 name = block["name"]
                 if artifact["manifest"].get("project") != name:

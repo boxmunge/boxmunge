@@ -27,29 +27,19 @@ class StarterPin:
     publisher_issuer: str
     publisher_subject: str
     publisher_repository: str | None = None
-    # The exact signer of this version's image. The stable publisher_subject
-    # is what the installer stores, so the pin survives upgrades; the image
-    # itself must be signed by this release's own run, so an older genuine
-    # starter retagged as this version is refused.
-    release_subject: str | None = None
 
     def identity(self):
         return Identity(self.publisher_issuer, self.publisher_subject,
-                        self.image_reference, self.publisher_repository)
-
-    def release_identity(self):
-        if self.release_subject is None:
-            raise StateError("The starter pin has no exact release signer; refusing to install.")
-        return Identity(self.publisher_issuer, self.release_subject,
                         self.image_reference, self.publisher_repository)
 
 
 # Any release tag's release.yml run: the same pin as the upgrade shim's
 # COSIGN_CERT_IDENTITY_REGEXP. It stays the same across releases, so the
 # installed starter's publisher pin survives a platform upgrade; the version
-# (the running release) selects the image that is installed.
-STARTER_RELEASE_PREFIX = r"^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v"
-STARTER_SUBJECT_REGEXP = STARTER_RELEASE_PREFIX + r"[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$"
+# (the running release) selects the image, and plugin install verifies it
+# against exactly that release's tag (plugin_publisher.for_version).
+STARTER_SUBJECT_REGEXP = (r"^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml"
+                          r"@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$")
 
 
 def _starter_pin() -> StarterPin | None:
@@ -59,11 +49,9 @@ def _starter_pin() -> StarterPin | None:
         return None
     if version == FALLBACK_VERSION:
         return None
-    # A release version is digits, dots and -rc.N only: escaping dots is enough.
     return StarterPin("ghcr.io/boxmunge/dashboard-starter", version,
                       "https://token.actions.githubusercontent.com",
-                      STARTER_SUBJECT_REGEXP, "boxmunge/boxmunge",
-                      STARTER_RELEASE_PREFIX + version.replace(".", r"\.") + "$")
+                      STARTER_SUBJECT_REGEXP, "boxmunge/boxmunge")
 
 
 DASHBOARD_STARTER_PIN = _starter_pin()
@@ -133,23 +121,6 @@ def _registry(pin):
                          + remedy[0].upper() + remedy[1:] + ", then run ui enable again.") from exc
 
 
-class _ReleaseSignedBackend:
-    """Installs with the stable publisher pin stored, but verifies the image
-    against this release's exact signer."""
-
-    def __init__(self, backend, pin):
-        self._backend, self._pin = backend, pin
-
-    def artifact(self, source, version, publisher):
-        pin = self._pin
-        if (source, version, publisher) != (pin.image_reference, pin.version, pin.identity()):
-            raise StateError("Starter install was asked for another image or publisher than its pin.")
-        return self._backend.artifact(source, version, pin.release_identity())
-
-    def __getattr__(self, name):
-        return getattr(self._backend, name)
-
-
 def _existing(paths, pin):
     from boxmunge.supply_chain.refs import parse_image_ref
     if not os.path.lexists(paths.config / "plugins.yml"):
@@ -216,8 +187,7 @@ def enable(paths, host):
             print(f"Auth host {host} is already configured.")
         from boxmunge.commands.confirm import confirm
         def install():
-            backend = _ReleaseSignedBackend(DockerPluginBackend(paths), pin)
-            return PluginManager(paths, backend).install(
+            return PluginManager(paths, DockerPluginBackend(paths)).install(
                 pin.image_reference, pin.version, pin.identity(), confirm=confirm)
         record = _step("starter install", _install_command(pin), install)
         if config and existing:

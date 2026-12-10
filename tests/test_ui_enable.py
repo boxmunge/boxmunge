@@ -21,8 +21,7 @@ from tests.test_plugin_lifecycle import Backend
 
 HOST = "auth.example.com"
 PIN = ui_enable.StarterPin("registry.example.com/plugins/dashboard", "1.2.3",
-                          "https://token.actions.githubusercontent.com", "^publisher$", "example/dashboard",
-                          r"^publisher@1\.2\.3$")
+                          "https://token.actions.githubusercontent.com", "^publisher$", "example/dashboard")
 
 
 @pytest.fixture
@@ -284,9 +283,11 @@ def test_rerun_after_a_platform_upgrade_reinstalls_the_starter_at_the_running_ve
     assert published[0].calls[0] == 'artifact' and 'activate' in published[0].calls
     assert probed == [old.version, new.version]
     # Stored: the stable pin. Verified: exactly the running release's signer.
-    assert verified_with == [old.release_identity(), new.release_identity()]
-    assert verified_with[1].subject_regexp == (
-        ui_enable.STARTER_RELEASE_PREFIX + new.version.replace('.', r'\.') + '$')
+    prefix = r'^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v'
+    assert [i.subject_regexp for i in verified_with] == [
+        prefix + v.version.replace('.', r'\.') + '$' for v in (old, new)]
+    assert {(i.issuer, i.match_prefix, i.source_repository) for i in verified_with} == {
+        (new.publisher_issuer, new.image_reference, new.publisher_repository)}
     assert f'updated from {old.version} to {new.version}' in output
     assert 'already installed' not in output and '#token=' not in output
     # Passkeys enrolled for the auth host keep working: no new enrollment.
@@ -384,7 +385,8 @@ def test_ui_usage_is_true_for_release_and_development_builds():
 def test_the_image_must_be_signed_by_exactly_the_running_release(monkeypatch, metadata, version):
     monkeypatch.setattr('importlib.metadata.version', lambda name: metadata)
     pin = ui_enable._starter_pin()
-    exact = pin.release_identity()
+    from boxmunge.plugin_publisher import for_version
+    exact = for_version(pin.identity(), pin.version)
     assert (exact.issuer, exact.match_prefix, exact.source_repository) == (
         pin.publisher_issuer, pin.image_reference, pin.publisher_repository)
     prefix = 'https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v'

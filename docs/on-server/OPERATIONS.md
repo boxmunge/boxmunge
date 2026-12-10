@@ -4752,6 +4752,22 @@ enroll a passkey.
 Use `sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z` with
 `--publisher-issuer URL --publisher-subject '^EXPECTED$'`. These flags pin the publisher
 you reviewed. GitHub publishers also need `--publisher-repository owner/repository`.
+
+The subject is recorded as the plugin's publisher and must stay the same for every
+later install of it, so pin the publisher's release workflow at any release tag. The
+subject must then end in one of these tag patterns:
+`@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$`,
+`@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$`,
+`@refs/tags/[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$` or
+`@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$`. Install binds verification to `--version`:
+the image must be signed by that workflow at exactly the tag of the version being
+installed (the pattern replaced by the literal tag), so an older release retagged as
+a newer version is refused, and `--version` must itself be a tag the pattern accepts.
+A subject that is one exact signer (an anchored literal, such as a single tag's
+workflow identity or a keyless email) is verified exactly as given; plugins installed
+with such a pin keep working, but a single-tag pin cannot verify any later release,
+and changing the pin means removing the plugin. Any other pattern is refused before
+anything changes, with the accepted forms. See `docs/plugins/PUBLISHING.md`.
 The signed image must contain `/boxmunge/manifest.yml`. Installation reads it without running
 the image. The image then runs by digest with its own API socket directory and persistent `/data` volume mounted.
 
@@ -4768,11 +4784,9 @@ sudo boxmunge-server plugin install ghcr.io/boxmunge/dashboard-starter \
 
 Use your running release's version in `--version` (a candidate's, for example
 `0.13.0-rc.1`, as it is). Keep the subject exactly as shown: it is the same pin
-`ui enable` stores, so a later `ui enable` can update the starter. A manual
-install checks the signature against that pin alone, which accepts any release's
-starter under this version's tag; prefer `ui enable`, which also requires the
-signature of exactly the running release. Omit `--auth-host` when it is already
-configured. Then run `ui enroll` over SSH.
+`ui enable` stores, so a later `ui enable` can update the starter. Install still
+verifies the image against exactly `refs/tags/v<version>`. Omit `--auth-host` when it
+is already configured. Then run `ui enroll` over SSH.
 
 The default storage admission limit is 256 MiB; raise it with `--data-limit-mib N`.
 The portable local Docker driver has no hard write quota: health warns at 80%, and API requests
