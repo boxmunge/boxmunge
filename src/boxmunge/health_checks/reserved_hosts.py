@@ -6,12 +6,15 @@ release in upgrade probation, and the project keeps working. Deploys refuse
 the host (and refuse while the records cannot be read) regardless."""
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.domain_index import collect, unreadable_projects
-from boxmunge.reserved_hosts import ReservedHostsUnreadable, describe, existing_claims
+from boxmunge.reserved_hosts import ReservedHostsUnreadable, describe, existing_claims, held
 
 
 def check_reserved_hosts(paths):
-    index = collect(paths)
     try:
+        if not held(paths):
+            return HealthCheck(name="reserved-hosts", status="ok",
+                               detail="No UI sign-in host or plugin UI host is set up; nothing is reserved.")
+        index = collect(paths)
         found = existing_claims(paths, index)
     except ReservedHostsUnreadable as e:
         return HealthCheck(name="reserved-hosts", status="warn",

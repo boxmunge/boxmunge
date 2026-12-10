@@ -52,9 +52,11 @@ def require_unserved(paths, host):
     from boxmunge.domain_index import collect, lookup, normalise, unreadable_projects
     from boxmunge.plugin_store import installed
     index = collect(paths)
-    if unreadable_projects(index):
-        raise StateError("A project domain list cannot be read, so the auth host cannot be checked "
-                         "against project hosts. Run domains over SSH and fix it, then retry.")
+    unreadable = unreadable_projects(index)
+    if unreadable:
+        raise StateError(f"The domain list of {', '.join(unreadable)} cannot be read, so the auth host "
+                         f"cannot be checked against project hosts. Run domains over SSH and fix it, then retry. "
+                         f"No change was made.")
     served = lookup(index, host)
     if served:
         raise StateError(f"{host} is served by project {served[0].domain.project} ({served[0].domain.name}). "

@@ -167,3 +167,13 @@ def test_every_registration_phase_claims_its_host(box, phase):
     from tests.test_plugin_retry_preflight import ENTRY
     PluginStore(box, owner=os.getuid()).write({"dashboard": {**ENTRY, "phase": phase}})
     assert "plugin dashboard's UI host" in reserved_hosts.refusal(box, "shop", ["ui.example.com"])
+
+
+def test_health_says_nothing_of_unread_domains_when_nothing_is_reserved(box):
+    from boxmunge.health_checks.reserved_hosts import check_reserved_hosts
+    (box.projects / "garbled").mkdir(parents=True)
+    (box.projects / "garbled" / "manifest.yml").write_text("hosts: [unclosed\n")
+    check = check_reserved_hosts(box)
+    assert check.status == "ok" and "nothing is reserved" in check.detail
+    _auth(box)
+    assert check_reserved_hosts(box).status == "warn"

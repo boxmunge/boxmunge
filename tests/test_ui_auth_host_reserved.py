@@ -36,7 +36,7 @@ def test_setup_refuses_a_plugin_host_and_unreadable_domains(box):  # noqa: F811
     (box.config / "plugins.yml").unlink()
     (box.projects / "garbled").mkdir(parents=True)
     (box.projects / "garbled" / "manifest.yml").write_text("hosts: [unclosed\n")
-    with pytest.raises(StateError, match="domain list cannot be read"):
+    with pytest.raises(StateError, match="domain list of garbled cannot be read"):
         ui_config.setup(box, "auth.example.com")
     assert not (box.config / "ui.json").exists()
 
