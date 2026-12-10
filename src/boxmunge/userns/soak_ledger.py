@@ -12,6 +12,11 @@ from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.userns.journal import JournalError, State, _checked_dir, load_journal, state
 
 LEDGER = "userns-soak.json"
+# Continuous clean coverage an automatic commit needs, as long as the soak.
+COVERAGE = timedelta(hours=48)
+# A longer silence (power off, a stopped timer, a clock jump) restarts it.
+MAX_GAP = timedelta(hours=1)
+MANUAL_COMMIT = "sudo /opt/boxmunge/bin/boxmunge-upgrade userns-commit"
 
 
 def timestamp(value: object) -> datetime:
@@ -51,14 +56,15 @@ def ledger_reason(paths, applied_at: str, now: datetime) -> str | None:
             raise ValueError("unexpected or missing fields")
         if doc["applied_at"] != applied_at:
             raise ValueError("record belongs to another migration")
-        applied, first, last = map(timestamp, (applied_at, doc["first_tick"], doc["last_tick"]))
+        timestamp(applied_at)
+        first, last = timestamp(doc["first_tick"]), timestamp(doc["last_tick"])
         gap = doc["max_gap_s"]
-        if type(gap) not in (int, float) or not 0 <= gap <= 3600:
+        if type(gap) not in (int, float) or not 0 <= gap <= MAX_GAP.total_seconds():
             raise ValueError("coverage gap exceeds one hour or is invalid")
-        if not applied <= first <= last <= now:
+        # Not anchored to applied_at: a clock set back restarts coverage
+        # (record_tick), possibly before the migration's own timestamp.
+        if not first <= last <= now:
             raise ValueError("record timestamps are inconsistent")
-        if first - applied > timedelta(hours=1):
-            raise ValueError("first tick was more than one hour after migration")
         if now - last > timedelta(minutes=15):
             raise ValueError("last tick is older than 15 minutes")
         bad = doc["last_bad"]
@@ -68,12 +74,17 @@ def ledger_reason(paths, applied_at: str, now: datetime) -> str | None:
                     or not all(isinstance(w, str) and w for w in bad["what"])):
                 raise ValueError("last_bad is malformed")
             when = timestamp(bad["at"])
-            if not applied <= when <= last:
+            if not when <= last:
                 raise ValueError("last_bad timestamp is inconsistent")
             if now - when <= timedelta(hours=24):
                 return "unhealthy within the last 24 hours: " + "; ".join(bad["what"])
+        if now - first < COVERAGE:
+            return (f"the health record covers only since {first.isoformat()} (it began late or "
+                    f"restarted after a gap of over an hour); automatic commit waits for 48 hours "
+                    f"of continuous coverage, until {(first + COVERAGE).isoformat()}. To commit "
+                    f"sooner, check health and run: {MANUAL_COMMIT}")
     except (OSError, JournalError, ValueError, TypeError, KeyError) as exc:
-        return f"health record stale or missing: {exc}"
+        return f"health record stale or missing: {exc}. To commit by hand, check health and run: {MANUAL_COMMIT}"
     return None
 
 
@@ -93,10 +104,16 @@ def record_tick(paths, what: list[str], *, now: datetime | None = None) -> None:
             doc = {"version": 1, "applied_at": journal.applied_at, "first_tick": now.isoformat(),
                    "last_tick": now.isoformat(), "max_gap_s": 0, "last_bad": None}
         else:
-            gap = (now - timestamp(doc["last_tick"])).total_seconds()
-            if gap < 0:
-                raise ValueError("the userns soak clock moved backwards")
-            doc["max_gap_s"] = max(doc["max_gap_s"], gap)
+            gap = now - timestamp(doc["last_tick"])
+            if gap < timedelta(0) or gap > MAX_GAP:
+                # Unobserved time, or a clock that moved backwards: coverage
+                # restarts now rather than blocking for ever.
+                doc["first_tick"], doc["max_gap_s"] = now.isoformat(), 0
+                bad = doc.get("last_bad")
+                if isinstance(bad, dict) and timestamp(bad.get("at")) > now:
+                    bad["at"] = now.isoformat()
+            else:
+                doc["max_gap_s"] = max(doc["max_gap_s"], gap.total_seconds())
             doc["last_tick"] = now.isoformat()
         if what:
             doc["last_bad"] = {"at": now.isoformat(), "what": what}

@@ -3381,8 +3381,13 @@ or put the migration's file back), and gives the original back with its mode.
 After a clean 48-hour soak, the hourly `boxmunge-userns-commit.timer` runs
 `boxmunge-upgrade userns-commit --auto`. It checks the five-minute health ledger
 (`upgrade-root/userns-soak.json`), requires a fresh complete health report and no recent errors,
-and waits while probation, an interrupted upgrade or another lock holder is present. A stale
-record or failed check prevents commit, names the reason in health, and alerts at most once a day.
+and waits while probation, an interrupted upgrade, running jobs or another lock holder is present.
+It also needs 48 hours of continuous coverage by that ledger: the ledger starts at the first
+health tick after the migration (on a box migrated by 0.12.8, the first tick under 0.13), and any
+silence of over an hour (the box powered off, the health timer stopped, the clock moved) starts
+the 48 hours again. A stale record, a short coverage window or a failed check prevents commit,
+names the reason in health, and alerts at most once a day. To commit sooner, check `health`, then
+run `sudo /opt/boxmunge/bin/boxmunge-upgrade userns-commit`.
 Unexpected failures leave the service failed and appear in health's `timers` row.
 Manual `userns-commit` remains available. Commit deletes the old root's images and data
 (on the system containerd: everything in the old daemon's `moby` namespace, which it then checks is
@@ -3392,7 +3397,8 @@ while the remapped daemon is not on the old daemon's containerd beside its names
 no rollback once it has begun (a commit stopped part-way is finished by running it again; no upgrade
 runs meanwhile). An applied migration not committed after seven days is a daily warning. While the
 box is remapped, `force-target` refuses releases before 0.11.0. A platform probation
-rollback to 0.12.8 keeps Docker remapped and preserves the soak clock. Docker 29
+rollback to 0.12.8 keeps Docker remapped and keeps the migration's start time; automatic commit
+then needs 48 hours of continuous health coverage after 0.13 is back. Docker 29
 containerd-store migrations use overlay2; build workers re-pull their image (about 250 MB).
 
 ### Alerts not configured

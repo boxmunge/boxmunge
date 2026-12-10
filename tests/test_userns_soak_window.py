@@ -1,0 +1,78 @@
+"""Coverage restarts after a gap or a late start, and then commits."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
+
+import pytest
+
+from boxmunge.userns import autocommit as auto
+from boxmunge.userns import soak_ledger as ledger
+from boxmunge.userns.journal import FORWARD, Journal, load_journal, save_journal
+
+APPLIED = datetime(2026, 12, 1, tzinfo=timezone.utc)
+TICK = timedelta(minutes=5)
+
+
+@pytest.fixture
+def box(paths, monkeypatch):
+    save_journal(paths, Journal(FORWARD, "applied", 1048576, applied_at=APPLIED.isoformat()))
+    monkeypatch.setattr(auto, "fresh_health", lambda paths: [])
+    alerts = Mock(return_value=True)
+    monkeypatch.setattr(auto, "notify", alerts)
+    monkeypatch.setattr(auto, "AuditLog", lambda *a, **kw: Mock())
+
+    def commit(p, **kwargs):
+        j = load_journal(p)
+        j.phase = "committed"
+        save_journal(p, j)
+    monkeypatch.setattr(auto, "commit", commit)
+    return alerts
+
+
+def tick_through(paths, start, end):
+    at = start
+    while at <= end:
+        ledger.record_tick(paths, [], now=at)
+        at += TICK
+    return at - TICK
+
+
+def test_late_first_tick_commits_after_48_hours_of_coverage(paths, box):
+    # The bridge applied the migration; 0.13's check-all first ticks days later.
+    first = APPLIED + timedelta(days=3)
+    last = tick_through(paths, first, first + timedelta(hours=47))
+    auto.run_auto(paths, now=last)
+    assert load_journal(paths).phase == "applied"
+    reason = box.call_args.args[2]
+    assert "covers only since" in reason
+    assert "sudo /opt/boxmunge/bin/boxmunge-upgrade userns-commit" in reason
+    last = tick_through(paths, last + TICK, first + timedelta(hours=48, minutes=5))
+    assert auto.run_auto(paths, now=last) == 0
+    assert load_journal(paths).phase == "committed"
+
+
+def test_a_gap_restarts_the_coverage_window(paths, box):
+    last = tick_through(paths, APPLIED, APPLIED + timedelta(hours=20))
+    resumed = last + timedelta(hours=2)  # powered off
+    ledger.record_tick(paths, [], now=resumed)
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    assert doc["first_tick"] == resumed.isoformat() and doc["max_gap_s"] == 0
+    last = tick_through(paths, resumed + TICK, APPLIED + timedelta(hours=49))
+    assert "covers only since" in auto.blocked_reason(paths, load_journal(paths), last)
+    last = tick_through(paths, last + TICK, resumed + timedelta(hours=48))
+    assert auto.blocked_reason(paths, load_journal(paths), last) is None
+
+
+def test_clock_going_backwards_is_a_gap_not_an_error(paths, box):
+    last = tick_through(paths, APPLIED, APPLIED + timedelta(hours=10))
+    ledger.record_tick(paths, ["docker: stopped"], now=last)
+    earlier = last - timedelta(hours=3)
+    ledger.record_tick(paths, [], now=earlier)
+    ledger.record_tick(paths, [], now=earlier + TICK)
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    assert doc["first_tick"] == earlier.isoformat()
+    assert doc["last_tick"] == (earlier + TICK).isoformat()
+    assert doc["last_bad"]["at"] == earlier.isoformat()
+    reason = ledger.ledger_reason(paths, APPLIED.isoformat(), earlier + TICK)
+    assert "unhealthy within the last 24 hours" in reason

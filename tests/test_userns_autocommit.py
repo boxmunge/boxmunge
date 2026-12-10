@@ -91,7 +91,9 @@ def test_missing_or_stale_coverage_never_commits(paths, ready, change):
         if change == "other": doc["applied_at"] = (START - timedelta(days=2)).isoformat()
         ledger.write_private(paths, ledger.LEDGER, doc)
     auto.run_auto(paths, now=NOW)
-    assert not commits and "health record stale or missing" in alerts.call_args.args[2]
+    expected = "covers only since" if change == "late" else "health record stale or missing"
+    assert not commits and expected in alerts.call_args.args[2]
+    assert "boxmunge-upgrade userns-commit" in alerts.call_args.args[2]
 
 
 @pytest.mark.parametrize("marker", ["probation", "env-a/upgrade-inflight", "env-b/upgrade-inflight",
