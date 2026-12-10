@@ -73,14 +73,14 @@ def run(args, paths):
                                 options={"--operate", "--observe"}, flags={"--confirm-all-projects", "--security-view", "--no-security-view"})
             if parsed.has("--security-view") and parsed.has("--no-security-view"):
                 usage_error("plugin", "Choose --security-view or --no-security-view, not both.")
-            manager = PluginManager(paths, DockerPluginBackend(paths))
+            manager = PluginManager(paths, _existing_backend(paths))
             manager.grants(parsed.positional[0], operate=scope(parsed.get("--operate")), observe=scope(parsed.get("--observe")),
                            confirm_all=parsed.has("--confirm-all-projects"),
                            security_view=True if parsed.has("--security-view") else False if parsed.has("--no-security-view") else None)
             print("Plugin grant updated. Queued jobs and sessions still obey the current project scope.")
         elif sub == "remove":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1, flags={"--purge"})
-            manager = PluginManager(paths, DockerPluginBackend(paths))
+            manager = PluginManager(paths, _existing_backend(paths))
             purged = manager.remove(parsed.positional[0], purge=parsed.has("--purge"))
             print("Plugin removed. Its grant, route, socket and running container are gone. Project files and backups remain for inspection.")
             from boxmunge.plugin_storage import name as volume_name
@@ -101,6 +101,15 @@ def run(args, paths):
             print("Plugin units, mapped identities and private ingress are restored.")
         else:
             usage_error("plugin", "Choose install, list, grants, remove or heal.")
+
+
+def _existing_backend(paths):
+    """grants and remove work on an unremapped box; install and heal do not."""
+    backend = DockerPluginBackend(paths, existing_only=True)
+    if backend.offset == 0:
+        from boxmunge.userns.requirement import UNREMAPPED_CLEANUP
+        print(UNREMAPPED_CLEANUP)
+    return backend
 
 
 def scope(value):

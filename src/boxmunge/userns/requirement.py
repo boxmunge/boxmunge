@@ -2,8 +2,31 @@
 """New UI facilities wait until the remapping rollback window closes."""
 from datetime import datetime, timedelta, timezone
 
-from boxmunge.userns.journal import State, finish_hint, load_journal, state
-from boxmunge.userns.offset import RemapError, required_offset
+from boxmunge.userns.journal import JournalError, State, finish_hint, load_journal, state
+from boxmunge.userns.offset import RemapError, remap_offset, required_offset
+
+UNREMAPPED_CLEANUP = ("Note: this box is not remapped (every remap source agrees); existing "
+                      "plugins are changed with their unshifted ids.")
+
+
+def existing_plugin_offset(paths) -> int:
+    """The offset for changing or removing plugins that already exist.
+
+    New setup needs required_offset. Removing what an unremapped box already
+    has must still work, or nothing could clear the way to the migration: a
+    box with no migration (or one rolled back) whose record, daemon.json and
+    running daemon all agree it is not remapped uses offset 0.
+    """
+    try:
+        return required_offset(paths)
+    except RemapError as refused:
+        try:
+            unmigrated = state(load_journal(paths)) in (State.NONE, State.ROLLED_BACK)
+        except (JournalError, OSError):
+            raise refused from None
+        if unmigrated and remap_offset(paths) == 0:
+            return 0
+        raise
 
 
 def require_remap_committed(paths):

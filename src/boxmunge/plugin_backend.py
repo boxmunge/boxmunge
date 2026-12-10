@@ -26,16 +26,19 @@ from boxmunge.plugin_overlay import generate
 from boxmunge.project_registry import register_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
 from boxmunge.ui_config import read
 from boxmunge.userns.offset import required_offset
+from boxmunge.userns.requirement import existing_plugin_offset
 
 
 class DockerPluginBackend:
     artifact = staticmethod(inspect)
 
-    def __init__(self, paths, *, defer_gate_restart=False):
+    def __init__(self, paths, *, defer_gate_restart=False, existing_only=False):
+        """existing_only: the caller only changes or removes installed plugins,
+        which an unremapped box may do (requirement.existing_plugin_offset)."""
         if os.geteuid() != 0:
             raise PermissionError("Plugin installation needs sudo boxmunge-server plugin.")
         self.paths = paths
-        self.offset = required_offset(paths)
+        self.offset = existing_plugin_offset(paths) if existing_only else required_offset(paths)
         self.auth_host = read(paths)["auth_host"]
         self._gate_ready = False
         self.defer_gate_restart = defer_gate_restart
