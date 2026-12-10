@@ -59,8 +59,9 @@ def teardown(paths):
             docker("compose", "-p", "boxmunge-gate", "-f", str(paths.root / "gate" / "compose.yml"), "down")
         route = paths.caddy_sites / "boxmunge-ui.conf"
         if os.path.lexists(route):
+            from boxmunge.caddy_journal import remove_site
             from boxmunge.docker import caddy_reload
-            durable_unlink(route)
+            remove_site(paths.caddy, route)  # and forget its journal entry
             caddy_reload(paths.caddy, force=True)
         for directory in (paths.config / "ui-state", paths.root / "gate" / "runtime",
                           paths.projects / PLUGIN_PROJECT_STAGE):
