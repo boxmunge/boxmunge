@@ -36,6 +36,7 @@ from boxmunge.pause import render_maintenance_caddy_config
 from boxmunge.redeploy_hint import redeploy_command
 from boxmunge.fleet import report_project_failure
 from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
+from boxmunge.project_inventory import project_dirs
 from boxmunge.security_overlay import services_with_off_profile
 
 
@@ -52,10 +53,8 @@ def _project_dirs(paths: BoxPaths) -> Iterator[Path]:
     would let the upgrade report success over a stale project. The shim
     rolls back instead.
     """
-    if not paths.projects.exists():
-        return
-    for project_dir in sorted(paths.projects.iterdir()):
-        if (project_dir.is_dir() and os.path.lexists(project_dir / "manifest.yml")
+    for project_dir in project_dirs(paths):
+        if (os.path.lexists(project_dir / "manifest.yml")
                 and _addressable(project_dir, paths)):
             yield project_dir
 
