@@ -12,7 +12,7 @@ import pytest
 import yaml
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from boxmunge.admin_manifest import contract
+from boxmunge.admin_manifest import contract, summary
 from boxmunge.api.ceremonies import return_path
 from boxmunge.api.plan_text import describe
 from boxmunge.api.result import ActionError, ErrorCode
@@ -100,7 +100,9 @@ def test_summary_refuses_non_parameter_templates(template):
         contract(manifest)
 
 
-def test_approval_pins_validated_summary_and_own_host_path(system, paths, keys):
+@pytest.mark.parametrize("message,quoted", [("<img src=x>", '"<img src=x>"'),
+    ("bob\u202e\u200b", '"bob\\u202e\\u200b"')])
+def test_approval_pins_validated_summary_and_own_host_path(system, paths, keys, message, quoted):
     invoker, auth, device, _, _ = system
     manifest = copy.deepcopy(MANIFEST)
     manifest["admin"]["actions"]["erase"]["summary"] = "Erase counters for {message}"
@@ -108,12 +110,13 @@ def test_approval_pins_validated_summary_and_own_host_path(system, paths, keys):
     paths.project_deploy_state("myapp").write_text('{"current_ref":"v1"}')
     action = invoker._registry.get("app.action")
     invoker._registry._actions[action.name] = replace(action, resolve=lambda p, paths: resolve(p, paths, keys=keys))
-    params = {"project": "myapp", "name": "erase", "arguments": '{"message":"<img src=x>"}'}
+    params = {"project": "myapp", "name": "erase", "arguments": json.dumps({"message": message}, ensure_ascii=False)}
     result = auth.ceremonies.request_approval(PLUGIN, action.name, params, return_to="/panels?project=myapp#counter")
     payload = auth.ceremonies.pending(result["approval_id"], "approve")["payload"]
     assert payload["return_host"] == "ui.example.com" and payload["return_to"].startswith("/panels")
     text = describe(action.name, params, payload["plan"])
-    assert 'Summary: Erase counters for "<img src=x>"' in text
+    assert "Summary: Erase counters for " + quoted in text
+    assert "\u202e" not in text and "\u200b" not in text
     assert "Description: Erase counters" in text
     from pathlib import Path
     assert '.textContent = options.plan' in Path("gate/static/gate.js").read_text()
@@ -145,3 +148,10 @@ def test_python_key_loader_reopens_unlinked_inode(keys, monkeypatch):
     monkeypatch.setattr(module.os, "fstat", replaced)
     loaded = load_project_keys(keys.public_dir("myapp") / "keys.json")
     assert len(seen) == 2 and loaded["audience"] == keys.public("myapp")["project"]
+
+
+@pytest.mark.parametrize("character", ["\u202e", "\u200b", "\u2028", "\u2029", "\u0085", "\U000e0001"])
+def test_filled_summary_escapes_invisible_values(character):
+    rendered = summary("Value: {message}", SCHEMA, {"message": "café" + character})
+    assert rendered == 'Value: "café' + json.dumps(character)[1:-1] + '"'
+    assert character not in rendered

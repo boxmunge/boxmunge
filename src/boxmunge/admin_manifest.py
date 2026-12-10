@@ -2,6 +2,7 @@
 """Projects explicitly name every app endpoint the platform may call."""
 import json
 import re
+import unicodedata
 from string import Formatter
 
 from boxmunge.api.admission import parse
@@ -94,8 +95,10 @@ def summary(template, schema, values=None):
             if not NAME.fullmatch(field) or field not in schema.get("required", []) or specification or conversion:
                 raise ValueError("Summary placeholders must name required parameters without formatting or attribute access.")
             if values is not None:
-                # JSON quoting makes control characters and embedded lines visible.
-                parts.append(json.dumps(values[field], ensure_ascii=False, separators=(",", ":")))
+                # Escape invisible characters even when JSON permits them literally.
+                value = json.dumps(values[field], ensure_ascii=False, separators=(",", ":"))
+                parts.append("".join(json.dumps(c)[1:-1] if not c.isprintable()
+                                     or unicodedata.category(c) in {"Cf", "Zl", "Zp"} else c for c in value))
     rendered = "".join(parts)
     if len(rendered) > 4096:
         raise ValueError("Filled action summary exceeds 4096 characters. Use shorter parameters.")
