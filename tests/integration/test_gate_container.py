@@ -232,11 +232,7 @@ RESERVED_FORMS = {
 
 
 @pytest.mark.parametrize("address", RESERVED_FORMS)
-def test_a_project_site_naming_the_sign_in_host_is_refused_before_caddy_loads_it(
-        address, tmp_path, monkeypatch):
-    from boxmunge import caddy_site_guard, docker as docker_module
-    from boxmunge.paths import BoxPaths
-    from boxmunge.reserved_hosts import Holder
+def test_where_caddy_unguarded_sorts_each_form_of_the_sign_in_host(address):
     ui = generate("auth.example.com", {}, "a" * 64, {})
     project = f'{address} {{\n    respond "not the gate" 200\n}}\n'
     code, adapted, log = _adapt_as_other_user({"boxmunge-ui.conf": ui}, {"zz.conf": project})
@@ -247,13 +243,4 @@ def test_a_project_site_naming_the_sign_in_host_is_refused_before_caddy_loads_it
     gate, other = first.find("boxmunge-gate"), first.find("not the gate")
     assert gate >= 0 or other >= 0, first
     assert (other >= 0 and (gate < 0 or other < gate)) == (RESERVED_FORMS[address] == "first"), first
-    # The guard: refused before Caddy validates or reloads anything.
-    paths = BoxPaths(root=tmp_path)
-    paths.caddy_sites.mkdir(parents=True)
-    (paths.caddy_sites / "zz.conf").write_text(project)
-    holder = Holder("this box's passkey sign-in host (auth_host in ui.json)", "passkey sign-in", "-")
-    monkeypatch.setattr(caddy_site_guard, "held", lambda p: {"auth.example.com": holder})
-    monkeypatch.setattr(docker_module, "caddy_validate", lambda d: pytest.fail("validated"))
-    monkeypatch.setattr(docker_module, "_run", lambda *a, **kw: pytest.fail("reloaded"))
-    with pytest.raises(docker_module.ReservedHostSites, match="zz.conf has the site address"):
-        docker_module.caddy_reload_locked(paths.caddy)
+    # The guard refuses every form: test_caddy_site_guard_real.py.
