@@ -270,10 +270,14 @@ def overlapping_pairs(names: set[str]) -> list[tuple[str, str]]:
 def check_new_name(name: str, paths: BoxPaths, *, plugin: bool = False) -> None:
     """Raise ValueError if a new project `name` collides with a registered
     one (name_collisions)."""
+    _require_new_name(name, paths, set(read_registry(paths).names), plugin=plugin)
+
+
+def _require_new_name(name: str, paths: BoxPaths, names: set[str], *, plugin: bool) -> None:
     validate_project_name(name)
     if not plugin:
         require_ordinary_project(name, paths)
-    clashes = name_collisions(name, set(read_registry(paths).names))
+    clashes = name_collisions(name, names)
     if clashes:
         raise ValueError(
             f"Project name '{name}' overlaps registered project "
@@ -297,16 +301,33 @@ def add_project(name: str, paths: BoxPaths, *, plugin: bool = False) -> None:
     if not plugin:
         require_ordinary_project(name, paths)
     with registry_lock(paths):
+        _add_project_locked(name, paths, plugin=plugin)
+
+
+def _add_project_locked(name: str, paths: BoxPaths, *, plugin: bool = False,
+                        read: RegistryRead | None = None) -> None:
+    """Register under registry_lock, optionally from its pre-publication read.
+
+    Plugin provision must check ownership and publish its directory under this
+    same lock. An existing ordinary registration cannot be adopted by a plugin.
+    """
+    validate_storage_project_name(name)
+    if not plugin:
+        # Recheck after waiting for a plugin's publication and registration.
+        require_ordinary_project(name, paths)
+    if read is None:
         read = read_registry(paths)
-        if name in read.names:
-            return
-        check_new_name(name, paths, plugin=plugin)
-        try:   # a new project of a deleted one's name: its off-site snapshots are its own
-            forget_deleted(paths, name)
-        except OSError as e:
-            raise ValueError(f"the record that '{name}' was deleted (for off-site expiry) "
-                             f"cannot be removed: {e}") from e
-        _save(_registry_path(paths), {*read.names, name}, read.unparsed)
+    if name in read.names:
+        if plugin:
+            raise ValueError("This name belongs to a registered project. Choose another plugin name.")
+        return
+    _require_new_name(name, paths, set(read.names), plugin=plugin)
+    try:   # a new project of a deleted one's name: its off-site snapshots are its own
+        forget_deleted(paths, name)
+    except OSError as e:
+        raise ValueError(f"the record that '{name}' was deleted (for off-site expiry) "
+                         f"cannot be removed: {e}") from e
+    _save(_registry_path(paths), {*read.names, name}, read.unparsed)
 
 
 def remove_project(name: str, paths: BoxPaths) -> None:

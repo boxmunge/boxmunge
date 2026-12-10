@@ -17,13 +17,13 @@ from boxmunge.fileutil import durable_unlink
 from boxmunge.fs_tree import rmtree_beneath
 from boxmunge import plugin_ownership as ownership
 from boxmunge import plugin_storage as storage
-from boxmunge.fileutil import durable_rename_dir
+from boxmunge.fileutil import durable_rename_dir, registry_lock
 from boxmunge.domain_index import collect, lookup, unreadable_projects
 from boxmunge.dns_preflight import check_hosts, problem_lines
 from boxmunge.plugin_artifact import docker, inspect
 from boxmunge.plugin_host import gate_runtime, ingress, private_directory, systemctl, write
 from boxmunge.plugin_overlay import generate
-from boxmunge.project_registry import add_project, check_new_name, load_registered_projects, remove_project
+from boxmunge.project_registry import _add_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
 from boxmunge.ui_config import read
 from boxmunge.userns.offset import remap_offset
 
@@ -63,9 +63,10 @@ class DockerPluginBackend:
         private_directory(directory)
         return directory
 
-    def check_provision(self, name, entry, manifest):
+    def _check_project(self, name, *, registered=None):
         paths = self.paths
-        registered = name in load_registered_projects(paths)
+        if registered is None:
+            registered = name in load_registered_projects(paths)
         if os.path.lexists(paths.project_dir(name)):
             try:
                 ownership.require(paths, name)
@@ -75,6 +76,9 @@ class DockerPluginBackend:
             raise ValueError("This name belongs to a registered project. Choose another plugin name.")
         else:
             check_new_name(name, paths, plugin=True)
+
+    def check_provision(self, name, entry, manifest):
+        self._check_project(name)
         host_uid = self.offset + entry["uid"]
         for lookup_id in (pwd.getpwuid, grp.getgrgid):
             try:
@@ -94,6 +98,15 @@ class DockerPluginBackend:
             storage.ensure(name, entry)
             data_volume = storage.name(name)
         model = generate(name, entry["release"]["image"], entry["uid"], host_uid, host=entry["host"], data_volume=data_volume)
+        # Keep slow host setup outside this innermost lock. Check ownership
+        # again after waiting, then publish and register as one short operation.
+        with registry_lock(paths):
+            registry = read_registry(paths)
+            self._check_project(name, registered=name in registry.names)
+            self._publish_project(name, manifest, model, runtime, registry)
+
+    def _publish_project(self, name, manifest, model, runtime, registry):
+        paths = self.paths
         parent = open_dir_path(paths.projects, create=True)
         stage, temporary, published = None, None, False
         stage_created, marker_attempted = False, False
@@ -143,7 +156,8 @@ class DockerPluginBackend:
             os.close(parent)
         ownership.require(paths, name)
         write(runtime / "compose.yml", yaml.safe_dump(model))
-        add_project(name, paths, plugin=True)
+        if name not in registry.names:
+            _add_project_locked(name, paths, plugin=True, read=registry)
 
     def _gate_user(self):
         uid = self.offset + 65530

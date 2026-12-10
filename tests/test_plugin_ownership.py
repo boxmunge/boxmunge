@@ -158,3 +158,86 @@ def test_missing_runtime_compose_refuses_to_claim_container_stopped(backend, pat
         backend.remove("dashboard", entry(), {})
     assert ownership.marker(paths, "dashboard").exists()
     assert "dashboard" in load_registered_projects(paths)
+
+
+def test_plugin_registration_cannot_adopt_an_ordinary_registration(paths):
+    add_project("dashboard", paths)
+    before = (paths.state / "projects.txt").read_bytes()
+    with pytest.raises(ValueError, match="belongs to a registered project"):
+        add_project("dashboard", paths, plugin=True)
+    assert (paths.state / "projects.txt").read_bytes() == before
+
+
+def test_provision_rechecks_a_project_added_after_its_initial_check(backend, paths):
+    sentinel = paths.project_dir("dashboard") / "manifest.yml"
+    def ordinary_project_wins():
+        add_project("dashboard", paths)
+        sentinel.parent.mkdir()
+        sentinel.write_text("ordinary project, not a plugin")
+    backend._gate_user = ordinary_project_wins
+    with pytest.raises(ValueError, match="no plugin ownership"):
+        backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    assert sentinel.read_text() == "ordinary project, not a plugin"
+    assert load_registered_projects(paths) == {"dashboard"}
+    assert not ownership.marker(paths, "dashboard").exists()
+    assert not (ownership.runtime(paths, "dashboard") / "compose.yml").exists()
+    # Repeating the failed install cannot reinterpret this project as owned.
+    with pytest.raises(ValueError, match="no plugin ownership"):
+        backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    assert sentinel.read_text() == "ordinary project, not a plugin"
+
+
+def test_waiting_project_add_rechecks_plugin_publication_under_registry_lock(backend, paths, monkeypatch):
+    from contextlib import contextmanager
+    from boxmunge import project_registry
+    original_lock = project_registry.registry_lock
+    @contextmanager
+    def plugin_wins_before_project_add_takes_the_lock(paths):
+        # project-add already passed its outside check, but hasn't locked yet.
+        backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+        with original_lock(paths):
+            yield
+    monkeypatch.setattr(project_registry, "registry_lock", plugin_wins_before_project_add_takes_the_lock)
+    with pytest.raises(ValueError, match="reserved for a plugin"):
+        add_project("dashboard", paths)
+    ownership.require(paths, "dashboard")
+    assert load_registered_projects(paths) == {"dashboard"}
+    assert "plugin:" in paths.project_manifest("dashboard").read_text()
+
+
+def test_provision_holds_registry_lock_until_files_and_registration_are_published(backend, paths, monkeypatch):
+    import fcntl
+    from boxmunge.lock_file import LockFile
+    real = plugin_backend.rename_noreplace
+    def publish_while_locked(*args, **kwargs):
+        with LockFile(paths.state / ".registry.lock") as other:
+            assert not other.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB)
+        real(*args, **kwargs)
+    monkeypatch.setattr(plugin_backend, "rename_noreplace", publish_while_locked)
+    backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    assert load_registered_projects(paths) == {"dashboard"}
+    ownership.require(paths, "dashboard")
+
+
+def test_owned_plugin_can_be_reprovisioned_and_healed(backend, paths):
+    manifest = {"plugin": {"name": "dashboard"}}
+    backend.provision("dashboard", entry(), manifest)
+    record = ownership.record(paths, "dashboard")
+    (ownership.runtime(paths, "dashboard") / "compose.yml").unlink()
+    paths.project_manifest("dashboard").unlink()
+    backend.provision("dashboard", entry(), manifest)
+    assert ownership.record(paths, "dashboard") == record
+    assert paths.project_manifest("dashboard").is_file()
+    assert (ownership.runtime(paths, "dashboard") / "compose.yml").is_file()
+    assert load_registered_projects(paths) == {"dashboard"}
+
+
+def test_provision_rechecks_registration_before_creating_ownership(backend, paths):
+    # An ordinary project may be registered before its first release exists.
+    backend._gate_user = lambda: add_project("dashboard", paths)
+    with pytest.raises(ValueError, match="belongs to a registered project"):
+        backend.provision("dashboard", entry(), {"plugin": {"name": "dashboard"}})
+    assert load_registered_projects(paths) == {"dashboard"}
+    assert not paths.project_dir("dashboard").exists()
+    assert not ownership.marker(paths, "dashboard").exists()
+    assert not (ownership.runtime(paths, "dashboard") / "compose.yml").exists()
