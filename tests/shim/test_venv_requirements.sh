@@ -55,6 +55,7 @@ release() {
 
 installed() {
     new_root a
+    mark_remapped
     echo "1.4.0" > "$BOXMUNGE_ROOT/config/version"
     echo "proven" > "$BOXMUNGE_ROOT/env-a/known-good"
     mock_server a '[[ "$1" != --version ]] || echo "boxmunge 1.4.0"; exit 0'

@@ -1,0 +1,12 @@
+{
+ "id": "0.12.8-remap-before-the-0-13-upgrade",
+ "scope": "box",
+ "when": "after",
+ "kind": "recommended",
+ "title": "The upgrade to 0.13 first moves Docker to user-namespace remapping",
+ "change": "0.13 needs Docker user-namespace remapping; without it, an attended upgrade to 0.13 (upgrade --target 0.13.x) migrates Docker first, with this release; automatic updates wait. Its check prints this box's downtime estimate as a range, beyond the usual restart (measured on a small test box: 95-180 s). To prepare, free space for image tarballs, their import and rollback tarballs, and set backup_remote. Without it, the upgrade asks for exactly YES at its terminal; with no terminal, the supervisor runs sudo /opt/boxmunge/bin/boxmunge-upgrade target 0.13.x --accept-no-offsite-backup (refused for deploy; there is no --yes). A refusal before the downtime leaves the projects as they were and the box on 0.12.8 and does not count against the release. userns-rollback undoes it until committed: automatically after 48 healthy hours on 0.13, or, on 0.12.8, by running userns-commit once the 48 hours have passed. Or migrate earlier: sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate.",
+ "verify": "upgrade-check --version 0.13.0 names the migration as a required step on a box that is not remapped, and says it is already remapped on one that is. As supervisor, sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate --check prints its verdict without changing anything.",
+ "files": [],
+ "superseded_by": null,
+ "refs": []
+}

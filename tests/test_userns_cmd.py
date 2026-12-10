@@ -183,3 +183,78 @@ def test_check_after_an_interrupted_switch_leaves_the_checks_to_the_resume(
     assert "the switch to the remapped daemon was interrupted" in out[0]
     assert out[-1].startswith("VERDICT: a userns migration stopped at quiesced; resume it: "
                               "sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate")
+
+
+@pytest.mark.parametrize("phase", ["started", "rebuilt", "applied", "committed"])
+def test_check_refuses_ui_even_on_resume_or_an_already_applied_box(paths, monkeypatch,
+                                                                 capsys, phase):
+    (paths.config / "ui.json").write_text("{}")
+    save_journal(paths, Journal(FORWARD, phase, S))
+    monkeypatch.setattr(userns_cmd, "take_inventory", lambda p: pytest.fail("inventoried"))
+    assert userns_cmd.run_check(paths) == 0
+    assert "REFUSED:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["migrate", "rollback"])
+def test_ui_refusal_precedes_any_migration_or_rollback_change(paths, monkeypatch, command):
+    from boxmunge.userns import engine, rollback
+    (paths.config / "ui.json").write_text("{}")
+    monkeypatch.setattr(engine, "load_journal", lambda p: pytest.fail("loaded"))
+    monkeypatch.setattr(rollback, "load_journal", lambda p: pytest.fail("loaded"))
+    action = engine.migrate if command == "migrate" else rollback.rollback
+    with pytest.raises(userns_cmd.PreflightRefused, match="ui teardown"):
+        action(paths, daemon=None, timers=None)
+
+
+@pytest.mark.parametrize("needed, code", [(True, 0), (False, 3)])
+def test_offsite_probe_is_root_only_read_only_and_distinguishes_need(paths, monkeypatch,
+                                                                  needed, code):
+    monkeypatch.setattr(userns_cmd.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(userns_cmd, "BoxPaths", lambda: paths)
+    monkeypatch.setattr(userns_cmd, "requires_ack", lambda p: needed)
+    monkeypatch.setattr(userns_cmd, "require_upgrade_lock_held",
+                        lambda p: pytest.fail("probe required lock before detach"))
+    with pytest.raises(SystemExit) as e:
+        userns_cmd.cmd_userns(["offsite-needed"])
+    assert e.value.code == code
+
+
+def test_offsite_probe_errors_cannot_be_mistaken_for_no_ack_needed(paths, monkeypatch):
+    monkeypatch.setattr(userns_cmd.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(userns_cmd, "BoxPaths", lambda: paths)
+    def fail(p):
+        raise userns_cmd.ConfigError("unreadable config")
+    monkeypatch.setattr(userns_cmd, "requires_ack", fail)
+    with pytest.raises(SystemExit) as e:
+        userns_cmd.cmd_userns(["offsite-needed"])
+    assert e.value.code == 2
+
+
+def test_offsite_acceptance_records_before_detach_without_upgrade_lock(paths, monkeypatch):
+    monkeypatch.setattr(userns_cmd.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(userns_cmd, "BoxPaths", lambda: paths)
+    monkeypatch.setenv("SUDO_USER", "deploy")
+    monkeypatch.setattr(userns_cmd, "require_upgrade_lock_held",
+                        lambda p: pytest.fail("acceptance required lock"))
+    recorded = []
+    monkeypatch.setattr(userns_cmd, "record_ack", lambda p, **kw: recorded.append(kw))
+    userns_cmd.cmd_userns(["offsite-ack", "--how", "typed", "--target", "0.13.0"])
+    assert recorded == [{"how": "typed", "by": "deploy", "target": "0.13.0"}]
+
+
+def test_upgrade_migration_still_uses_the_inherited_lock(paths, monkeypatch):
+    monkeypatch.setattr(userns_cmd.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(userns_cmd, "BoxPaths", lambda: paths)
+    seen = []
+    monkeypatch.setattr(userns_cmd, "require_upgrade_lock_held", lambda p: seen.append("lock"))
+    monkeypatch.setattr(userns_cmd, "_run", lambda p, sub, **kw: seen.append((sub, kw)))
+    userns_cmd.cmd_userns(["migrate", "--upgrade-target", "0.13.0"])
+    assert seen == ["lock", ("migrate", {"upgrade_target": "0.13.0"})]
+
+
+@pytest.mark.parametrize("args", [["migrate", "--yes"], ["offsite-ack", "--how", "yes"],
+                                  ["rollback", "--upgrade-target", "0.13.0"]])
+def test_no_generic_yes_or_ack_flag_on_other_commands(args):
+    with pytest.raises(SystemExit) as e:
+        userns_cmd.cmd_userns(args)
+    assert e.value.code == 2

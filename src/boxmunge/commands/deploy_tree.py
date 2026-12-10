@@ -347,6 +347,7 @@ def switch_and_close(project_name: str, paths: BoxPaths, req: TreeDeploy, txn: I
 
 def report_left_open(project_name: str, paths: BoxPaths, txn: InstallTxn, req: TreeDeploy,
                      why: str, rc: int = 1, *, rerun: bool = True) -> int:
+    why = why.rstrip().removesuffix(".")  # DockerError messages end with their own
     options = options_text(project_name, txn, rerun=rerun,
                            rollback_refused=rollback_refused(paths, project_name))
     print(f"ERROR: The install of {req.ref} stopped at {txn.phase}: {why}. This attempt "

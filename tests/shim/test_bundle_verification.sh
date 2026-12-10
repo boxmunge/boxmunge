@@ -72,6 +72,7 @@ release() {
 # records blocklist, report and alert calls.
 box() {
     new_root a
+    mark_remapped
     echo "$1" > "$BOXMUNGE_ROOT/config/version"
     echo "proven" > "$BOXMUNGE_ROOT/env-a/known-good"
     mock_server a "[[ \"\$1\" != --version ]] || echo \"boxmunge $1\"; exit 0"
@@ -189,7 +190,7 @@ rm -rf "$RELEASE"
 # the cosign failure count of the version as it was (an upgrade clears it).
 release good
 box 1.4.0
-mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
+[[ -d "$BOXMUNGE_ROOT/upgrade-root" ]] || mkdir -m 0700 "$BOXMUNGE_ROOT/upgrade-root"
 seed='{"1.5.0": 1}'
 printf '%s' "$seed" > "$BOXMUNGE_ROOT/upgrade-root/cosign-failures.json"
 signed_sums() {  # signed_sums [readonly]: fetch 1.5.0's signed sums into a fresh directory

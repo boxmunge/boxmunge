@@ -66,6 +66,7 @@ touch "$RELEASE/SHA256SUMS.sig" "$RELEASE/SHA256SUMS.cert"
 # records blocklist, report, alert and log calls, with what they carry.
 box() {
     new_root a
+    mark_remapped
     echo "$1" > "$BOXMUNGE_ROOT/config/version"
     echo "proven" > "$BOXMUNGE_ROOT/env-a/known-good"
     mock_server a "[[ \"\$1\" != --version ]] || echo \"boxmunge $1\"; exit 0"

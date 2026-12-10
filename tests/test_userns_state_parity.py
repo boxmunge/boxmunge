@@ -45,8 +45,10 @@ def _id(j: Journal | None) -> str:
 
 def _shim(paths, call: str) -> subprocess.CompletedProcess:
     env = {**os.environ, "UPGRADE_ROOT_DIR": str(paths.upgrade_root),
-           "USERNS_SH": str(USERNS_SH), "BOXMUNGE_ROOT": "/opt/boxmunge"}
-    return subprocess.run(["bash", "-c", f'{_STUBS}source "$USERNS_SH"; {call}'],
+           "USERNS_SH": str(USERNS_SH), "BOXMUNGE_ROOT": "/opt/boxmunge",
+           "STATE_SH": str(USERNS_SH.with_name("state.sh")),
+           "BRIDGE_SH": str(USERNS_SH.with_name("usernsbridge.sh"))}
+    return subprocess.run(["bash", "-c", f'{_STUBS}source "$STATE_SH"; source "$USERNS_SH"; source "$BRIDGE_SH"; {call}'],
                           capture_output=True, text=True, timeout=30, env=env)
 
 
@@ -84,10 +86,13 @@ def test_shim_and_python_agree_on_every_phase(paths, written) -> None:
 
 
 @pytest.mark.parametrize("written", JOURNALS, ids=_id, indirect=True)
-def test_the_shim_upgrades_only_where_python_says_nothing_is_part_way(paths, written) -> None:
-    run = _shim(paths, "userns_refuse_mid_migration 9.9.9 check")
+@pytest.mark.parametrize("target", ["0.12.8", "0.13.0"])
+def test_the_shim_only_allows_partial_migration_when_the_bridge_will_resume_it(
+        paths, written, target) -> None:
+    run = _shim(paths, f"userns_refuse_mid_migration {target} target")
     at = state(written)
-    assert (run.returncode == 0) is (at in UPGRADE_ALLOWED), run.stderr
-    if at not in UPGRADE_ALLOWED:
+    allowed = UPGRADE_ALLOWED | ({State.MIGRATING} if target == "0.13.0" else set())
+    assert (run.returncode == 0) is (at in allowed), run.stderr
+    if at not in allowed:
         named = set(re.findall(r"userns-(?:migrate|rollback|commit)", run.stderr))
         assert named and all(at in _GATES[cmd][1] for cmd in named), run.stderr

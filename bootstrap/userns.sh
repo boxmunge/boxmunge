@@ -75,6 +75,15 @@ userns_allocate() {
         }' || _userns_error "no free block of $USERNS_RANGE subordinate ids above 1,000,000"
 }
 
+# _userns_foreign_overlap <entries> <S>: each entry not boxmunge-remap's
+# (by name or uid) that overlaps S..S+65535; every owner counts.
+_userns_foreign_overlap() {
+    local uid
+    uid="$(awk -F: -v n="$USERNS_NAME" '$1 == n && $3 ~ /^[0-9]+$/ {print $3; exit}' /etc/passwd)"
+    awk -F: -v n="$USERNS_NAME" -v u="$uid" -v s="$2" -v c="$USERNS_RANGE" \
+        '$1 != n && !(u != "" && ($1 "") == (u "")) && ($2 + 0) < (s + c) && (s + 0) < ($2 + $3) {printf "%s ", $0}' <<<"$1"
+}
+
 # userns_identity <S>: the boxmunge-remap user and group, with the one range
 # S..S+65535 in both files.
 userns_identity() {
@@ -88,6 +97,11 @@ userns_identity() {
     local subuid subgid now f
     subuid="$(_userns_subids /etc/subuid)" && subgid="$(_userns_subids /etc/subgid)" || return 1
     if [[ -z "$(_userns_own "$subuid")$(_userns_own "$subgid")" ]]; then
+        local taken
+        taken="$(_userns_foreign_overlap "$subuid" "$1")$(_userns_foreign_overlap "$subgid" "$1")"
+        [[ -z "$taken" ]] \
+            || _userns_error "range $1:$USERNS_RANGE overlaps another owner's subordinate ids:" \
+                "$taken" || return 1
         # Debian 13's passwd package creates neither file, and usermod
         # refuses --add-subuids/--add-subgids without them.
         for f in /etc/subuid /etc/subgid; do

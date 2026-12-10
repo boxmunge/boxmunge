@@ -18,12 +18,12 @@ REAL_PYTHON3="$(command -v python3)"
 REAL_LN="$(command -v ln)"
 mkdir -p "$FIXTURE/bin" "$FIXTURE/release/boxmunge/on-server" "$FIXTURE/venv/bin"
 
-# target runs the upgrade in a child of the shim (detach_from_caller): the
-# shim and its children are killed, the shim first (the stand-in doing it may
-# be one of the children).
-# (ps, not pgrep: macOS pgrep leaves out its own ancestors.)
+# This fixture enters target's internal detached verb directly, so shim.pid
+# names the upgrade process itself across its lock reexec. Only that known
+# process is killed; the synchronous stand-in doing it exits immediately.
+# Caller/relay isolation is exercised separately by test_upgrade_lock.sh.
 kill_shim='shim="$(cat "$BOXMUNGE_ROOT/shim.pid")"
-kill -9 "$shim" $(ps -A -o pid= -o ppid= | awk -v p="$shim" -v me=$$ "\$2 == p && \$1 != me {print \$1}") 2>/dev/null; exit 0'
+kill -9 "$shim" 2>/dev/null; exit 0'
 stub() {  # stub <path> <bash body>
     printf '#!/usr/bin/env bash\n%s\n' "$2" > "$1"
     chmod +x "$1"
@@ -46,7 +46,8 @@ stub "$FIXTURE/venv/bin/pip" 'exit 0'
 stub "$FIXTURE/venv/bin/boxmunge-server" 'case "$1 ${2:-}" in
     "--version "*) echo "boxmunge 1.5.0" ;;
     "upgrade --apply") [[ "${KILL_AT:-}" != apply ]] || { '"$kill_shim"'; }; [[ -z "${FAIL_APPLY:-}" ]] || exit 1 ;;
-    "health "*) [[ "${KILL_AT:-}" != health ]] || { '"$kill_shim"'; }; [[ -z "${FAIL_HEALTH:-}" ]] || exec health-report 2 ;;
+    "health "*) [[ "${KILL_AT:-}" != health ]] || { '"$kill_shim"'; }; [[ -z "${FAIL_HEALTH:-}" ]] || exec health-report 2; exec health-report 0 ;;
+    "userns offsite-needed") exit 3 ;;
 esac
 exit 0'
 stub "$FIXTURE/venv/bin/python" 'if [[ "$1" == "-" ]]; then
@@ -82,6 +83,14 @@ installed() {
     echo "proven" > "$BOXMUNGE_ROOT/env-a/known-good"
     mock_server a 'echo "a: $*" >> "$BOXMUNGE_ROOT/calls"; [[ "$1" != --version ]] || echo "boxmunge 1.4.0"
 case "$1 ${2:-}" in
+    "userns check") echo "VERDICT: ready" ;;
+    "userns migrate")
+        echo "{\"version\":1,\"direction\":\"forward\",\"phase\":\"started\",\"offset\":1048576}" > "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json"
+        [[ "${KILL_AT:-}" != userns-started ]] || { '"$kill_shim"'; }
+        echo "{\"version\":1,\"direction\":\"forward\",\"phase\":\"applied\",\"offset\":1048576,\"applied_at\":\"2026-12-10T00:00:00+00:00\",\"items\":{\"upgrade-step\":\"1.5.0\"}}" > "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json"
+        printf "userns:\n  offset: 1048576\n" > "$BOXMUNGE_ROOT/config/boxmunge.yml"
+        [[ "${KILL_AT:-}" != userns-applied ]] || { '"$kill_shim"'; } ;;
+    "health --json") exec health-report 0 ;;
     "upgrade --apply") [[ "${KILL_AT:-}" != reapply ]] || { '"$kill_shim"'; } ;;
 esac'
     stub "$BOXMUNGE_ROOT/env-a/bin/python.new" 'if [[ "$1" == "-" ]]; then cat >/dev/null; echo "bm_log $BM_MSG" >> "$BOXMUNGE_ROOT/calls"; exit 0; fi
@@ -102,6 +111,11 @@ run_killed() {
     local envs=()
     while [[ "$1" != -- ]]; do envs+=("$1"); shift; done
     shift
+    # Skip the caller relay only in this crash fixture. It would otherwise
+    # make shim.pid name the relay rather than the process being interrupted.
+    if [[ "$1" == target ]]; then
+        set -- _detached "$@"
+    fi
     RC=0
     OUT="$(env "${envs[@]}" bash -c 'echo $$ > "$BOXMUNGE_ROOT/shim.pid"; exec bash "$0" "$@"' "$SHIM" "$@" 2>&1)" || RC=$?
     python3 - "$BOXMUNGE_ROOT/upgrade-root/upgrade.lock" <<'PY'
@@ -138,6 +152,9 @@ expect_rolled_back() {
     run_shim check-probation
     expect 1 "interrupted after the venv swap" "$1: check-probation rolls back the interrupted upgrade"
     proven_intact "$1"
+    [[ "$(cat "$BOXMUNGE_ROOT/upgrade-root/userns-migration.json")" == *'"phase":"applied"'*'"applied_at":"2026-12-10T00:00:00+00:00"'* \
+        && "$(cat "$BOXMUNGE_ROOT/config/boxmunge.yml")" == *"offset: 1048576"* ]] \
+        && pass "$1: recovery keeps remapping and the original soak clock" || fail "$1: remapping changed on recovery"
     [[ "$(live)" == a && "$(cat "$BOXMUNGE_ROOT/upgrade-state/active-slot")" == a ]] \
         && pass "$1: proven release is live again" || fail "$1: live slot is $(live)"
     grep -q "a: stash restore boxmunge-stash-" "$BOXMUNGE_ROOT/calls" && grep -q "a: upgrade --apply" "$BOXMUNGE_ROOT/calls" \
@@ -157,6 +174,15 @@ expect_rolled_back() {
     proven_intact "$1 (after cleanup)"
 }
 
+# Separate slow crash scenarios for bounded local runs. CI's default runs
+# both groups, and their union covers every scenario below.
+CRASH_GROUP="${CRASH_GROUP:-all}"
+case "$CRASH_GROUP" in
+    all|forward|bookkeeping|rollback) ;;
+    *) echo "CRASH_GROUP must be all, forward, bookkeeping or rollback" >&2; exit 1 ;;
+esac
+
+if [[ "$CRASH_GROUP" == all || "$CRASH_GROUP" == forward ]]; then
 # --- baseline: an uninterrupted upgrade ------------------------------------
 
 installed
@@ -170,7 +196,26 @@ expect 0 "probation started" "the fixture upgrade completes"
     && pass "marker is synced before the swap, and the swap before apply" \
     || fail "unexpected sync order: $(grep '^sync' "$BOXMUNGE_ROOT/calls" | tr '\n' ';')"
 proven_intact "baseline"
+order="$(grep -E '^a: (health|userns|stash)' "$BOXMUNGE_ROOT/calls" | tr '\n' ';')"
+[[ "$order" == *'a: health --json;'*'a: userns check;'*'a: userns migrate --upgrade-target 1.5.0;a: health --json;'* \
+    && "$order" != *'a: userns migrate --upgrade-target 1.5.0;a: health --json;a: health'* ]] \
+    && pass "integrated order: baseline, check, migration, then one post-migration health run before stash" \
+    || fail "integrated order: $(cat "$BOXMUNGE_ROOT/calls")"
 drop_root
+
+# The integrated migration runs after the target dry run, before stash.
+# A kill during it resumes; one after applied must not reset the soak clock.
+for point in userns-started userns-applied; do
+    installed
+    upgrade_killed_at "$point"
+    [[ "$RC" -eq 137 && "$(live)" == a ]] && pass "$point: killed before stash/swap" \
+        || fail "$point: rc=$RC live=$(live) $OUT"
+    upgrade_killed_at none
+    expect 0 "probation started" "$point: re-running completes migration and upgrade"
+    [[ "$(grep -c '^a: userns migrate' "$BOXMUNGE_ROOT/calls")" -eq $([[ "$point" == userns-started ]] && echo 2 || echo 1) ]] \
+        && pass "$point: only unfinished migrations run again" || fail "$point: migration was rerun incorrectly"
+    drop_root
+done
 
 # --- killed before the swap: nothing to undo -------------------------------
 
@@ -197,6 +242,9 @@ for point in link1 sync2 apply health probation; do
     drop_root
 done
 
+fi
+
+if [[ "$CRASH_GROUP" == all || "$CRASH_GROUP" == bookkeeping ]]; then
 # --- after a first interruption, the next upgrade proceeds -----------------
 
 installed
@@ -255,6 +303,9 @@ expect 1 "interrupted after the venv swap" "a malformed interruption count does 
 proven_intact "malformed count"
 drop_root
 
+fi
+
+if [[ "$CRASH_GROUP" == all || "$CRASH_GROUP" == rollback ]]; then
 # --- killed inside a rollback: the next check-probation finishes it --------
 # Apply fails, so upgrade_to rolls back; the rollback itself is killed.
 # sync3 is its marker (before the swap back), link2 inside the swap back
@@ -323,6 +374,8 @@ run_shim check-probation
 expect 1 "refusing to guess" "a mismatch without an inflight marker is still refused"
 proven_intact "forged active-slot"
 drop_root
+
+fi
 
 rm -rf "$FIXTURE"
 finish

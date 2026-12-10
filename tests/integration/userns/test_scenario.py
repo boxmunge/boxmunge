@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
+import tarfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -28,7 +30,7 @@ from boxmunge.userns import commit as commit_mod
 from boxmunge.userns import engine, steps
 from boxmunge.userns import offset as uo
 from boxmunge.userns.commit import commit
-from boxmunge.userns.inventory import take_inventory
+from boxmunge.userns.inventory import Inventory, take_inventory
 from boxmunge.userns.journal import FORWARD, load_journal
 from boxmunge.userns.marker import migration_in_progress
 from boxmunge.userns.preflight import preflight
@@ -229,7 +231,7 @@ def test_1_check_reports_exactly_the_planted_problems(box, capsys) -> None:
     assert capsys.readouterr().out.splitlines()[-1] == "VERDICT: ready"
 
 
-def test_2_adopt_first_then_migrate(box, capsys) -> None:
+def test_2_adopt_first_then_migrate(box, capsys, tmp_path) -> None:
     paths, images = box
     assert not _daemon_remapped()
     assert sb.deploy(paths, "anon", sb.anon_files("anon", named=False),
@@ -248,16 +250,14 @@ def test_2_adopt_first_then_migrate(box, capsys) -> None:
                      "2026-10-16T100000000002") == 0
     assert sb.in_container("anon", "keeper", "cat /held/x").strip() == "row"
     # The adopted volume's old anonymous twin holds the data too, and nothing
-    # uses it: it would be deleted by userns-commit, so the check refuses until
-    # the operator has copied out what they need and removed it.
-    report = _check(paths, images)
-    dangling = re.findall(r"anonymous volume (\w+) holds \d+ bytes and no container uses it",
-                          "\n".join(report.refusals))
-    assert not report.ok and len(dangling) == 1, report.text()
-    assert "docker volume rm " + dangling[0] in report.text()
-    sb.sh("docker", "volume", "rm", dangling[0])
+    # uses it: the migration archives it, verifies and journals the archive,
+    # then removes the volume, so the check notes it instead of refusing.
     report = _check(paths, images)
     assert report.ok, report.text()
+    orphans = re.findall(r"orphan anonymous volume (\w+) will be archived under "
+                         r"upgrade-root/userns-orphans, verified, then removed", report.text())
+    assert len(orphans) == 1, report.text()
+    orphan = orphans[0]
 
     shop = paths.project_dir("shop")
     before = sb.owners(shop / "data" / "uploads")
@@ -267,6 +267,7 @@ def test_2_adopt_first_then_migrate(box, capsys) -> None:
     timers = MarkedTimers(paths)
     j = _migrate(paths, images, timers)
     assert j.phase == "applied", (j.failed, j.items)
+    _orphan_archived(paths, j, orphan, tmp_path)
     # the marker was set before the timers stopped, refused a project command
     # (which prints why), and is cleared now the box runs again
     assert timers.at_stop == timers.at_restore == [(engine.FINISH, True)]
@@ -289,6 +290,62 @@ def test_2_adopt_first_then_migrate(box, capsys) -> None:
     snapshots = len(list_snapshots(paths, "shop"))
     assert run_backup("shop", paths) == 0
     assert len(list_snapshots(paths, "shop")) == snapshots + 1
+    _restored_on_the_remapped_daemon(paths, j, orphan)
+
+
+def _orphan_archived(paths: BoxPaths, j, orphan: str, tmp_path: Path) -> None:
+    """Archived root-only, journalled with its size, removed from the old
+    daemon, and restorable with numeric owners (OPERATIONS.md's recipe)."""
+    archive = paths.upgrade_root / "userns-orphans" / f"{orphan}.tar"
+    st = os.lstat(archive)
+    assert stat.S_ISREG(st.st_mode) and st.st_uid == 0 and stat.S_IMODE(st.st_mode) == 0o600
+    assert j.items[f"orphan:{orphan}"] == f"archived {archive} {st.st_size}"
+    old_root = Path(Inventory.from_json(j.inventory).root)
+    assert not (old_root / "volumes" / orphan).exists()
+    listed = subprocess.run(["tar", "--list", "--file", str(archive)], check=True,
+                            capture_output=True, text=True).stdout.split()
+    assert "./x" in listed, listed
+    with tarfile.open(archive) as tar:
+        member = next(m for m in tar.getmembers() if os.path.normpath(m.name) == "x")
+        assert (member.uid, member.gid) == (0, 0)  # busybox's root, unshifted
+    subprocess.run(["tar", "--extract", "--file", str(archive), "--directory", str(tmp_path),
+                    "--numeric-owner", "--same-owner", "--same-permissions", "--xattrs",
+                    "--xattrs-include=*", "--acls"], check=True)
+    assert (tmp_path / "x").read_text() == "row\n"
+    assert os.lstat(tmp_path / "x").st_uid == 0
+
+
+# OPERATIONS.md's restore image, the canary's FROM (test_userns_orphans pins both).
+RESTORE_IMAGE = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+
+
+def _restore_recipe(archive: Path, volume: str) -> str:
+    """OPERATIONS.md's restore on a remapped box, exactly as written there
+    (without sudo: these tests run as root)."""
+    doc = (sb.REPO / "docs" / "on-server" / "OPERATIONS.md").read_text()
+    recipe = doc[doc.index("To get an orphan's data back"):]
+    block = next(b for b in recipe.split("```")[1::2] if "docker run" in b)
+    assert RESTORE_IMAGE in block
+    return (block.removeprefix("bash\n").replace("sudo ", "")
+            .replace("/opt/boxmunge/upgrade-root/userns-orphans/<id>.tar", str(archive))
+            .replace("<new-volume>", volume))
+
+
+def _restored_on_the_remapped_daemon(paths: BoxPaths, j, orphan: str) -> None:
+    """The documented recipe restores the orphan into a new volume, its owner
+    shifted by the offset: busybox's root (0) is host uid S + 0."""
+    archive = paths.upgrade_root / "userns-orphans" / f"{orphan}.tar"
+    volume = "orphan-restore"
+    try:
+        sb.sh("sh", "-ec", _restore_recipe(archive, volume))
+        mount = Path(sb.sh("docker", "volume", "inspect", "-f", "{{.Mountpoint}}",
+                           volume).strip())
+        st = os.lstat(mount / "x")
+        assert (st.st_uid, st.st_gid) == (j.offset, j.offset), (st.st_uid, st.st_gid)
+        assert (mount / "x").read_text() == "row\n"
+    finally:  # test_3's rollback carries neither
+        sb.sh("docker", "volume", "rm", volume, check=False)
+        sb.sh("docker", "image", "rm", RESTORE_IMAGE, check=False)
 
 
 def test_3_soak_then_rollback_keeps_everything(box, alerts) -> None:

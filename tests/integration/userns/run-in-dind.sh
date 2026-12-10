@@ -10,7 +10,9 @@
 set -eu
 # Alpine packages are not version-pinned, as the integration job's apt
 # packages are not: Alpine offers no practical hash pinning.
-apk add -q python3 py3-pip bash age attr acl e2fsprogs-extra libcap-setcap shadow shadow-subids >/dev/null
+# tar: GNU tar, as on a Debian box (the migration archives orphan volumes with
+# its pax, xattr and ACL options, which busybox tar lacks).
+apk add -q python3 py3-pip bash age attr acl e2fsprogs-extra libcap-setcap shadow shadow-subids tar >/dev/null
 cp -a /src /work
 cd /work
 python3 -m venv /venv

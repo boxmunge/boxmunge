@@ -39,6 +39,9 @@ MODE="$1" OLD="$2" WAS="$3"
 NEW="$(/relvenv/bin/pip show boxmunge-server | sed -n 's/^Version: //p')"
 BRIDGE="$(/relvenv/bin/python -c 'from boxmunge.upgrade_floor import BRIDGE_RELEASE; print(BRIDGE_RELEASE)')"
 NEXT=99.0.0  # a release that does not exist
+# One below the first release that migrates the Docker daemon, so `run` gets
+# as far as the download; `run $NEXT` is deferred by the bridge instead.
+NEXT_BELOW=0.12.99
 R=/opt/boxmunge
 mkdir -p /stub/bin /rel /mockvenv/bin
 REALPY="$(command -v python3)" REALSHA="$(command -v sha256sum)"
@@ -226,10 +229,13 @@ if [[ "$MODE" == floor ]]; then
     echo "CLEAR rc=$(shim /tmp/clear.log clear-blocklist "$NEW")"
     box_facts CLEARED_
 else
-    for c in "check-probation" "run $NEXT https://example.com/x feature" "target $NEXT"; do
+    for c in "check-probation" "run $NEXT_BELOW https://example.com/x feature" "target $NEXT" \
+            "run $NEXT https://example.com/x feature"; do
         # shellcheck disable=SC2086  # word-split the subcommand on purpose
         rc="$(shim /tmp/cmd.log $c)"
-        echo "CMD ${c%% *} rc=$rc :: $(tr '\n' ' ' < /tmp/cmd.log | cut -c1-2000)"
+        name="${c%% *}"
+        [[ "$c" != "run $NEXT "* ]] || name=run-bridge
+        echo "CMD $name rc=$rc :: $(tr '\n' ' ' < /tmp/cmd.log | cut -c1-2000)"
     done
     # After the new shim's own commands: the units and the jobs gate as they
     # left them.

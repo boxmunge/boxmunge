@@ -264,6 +264,7 @@ mock_server a 'echo "{\"action\": \"upgrade\", \"version\": \"1.5.0\", \"url\": 
 run_shim auto
 expect 1 "Unknown release class 'urgent' for 1.5.0" "auto refuses an unknown discovered release class"
 mock_server a 'echo "{\"action\": \"upgrade\", \"version\": \"1.5.0\", \"url\": \"x\", \"class\": \"security\"}"'
+mark_remapped
 PATH="$FAILVISUDO:$PATH" run_shim auto
 expect 1 "failed visudo" "auto passes a known release class through to the upgrade"
 run_shim run 1.5.0 https://example.com/x security extra

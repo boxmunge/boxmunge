@@ -248,8 +248,13 @@ def test_old_shim_hop_leaves_a_working_shim(
         assert facts["hop_rc"] == "1", log
         assert facts["LIVE"] == "/opt/boxmunge/env-a" and facts["PROBATION"] == "no", log
         assert facts["VERSION_RECORD"] == f"{installed}+abc1234", log
-        # Upgrades still run: this one gets as far as the (absent) download.
+        # Upgrades still run: one below 0.13 gets as far as the (absent) download.
         assert "Failed to download bundle" in facts["run_out"], log
+        # The auto-update timer defers a release that migrates the Docker daemon.
+        assert facts["run-bridge_rc"] == "0", log
+        assert ("0.13.x migrates the Docker daemon; run upgrade --target by hand"
+                in facts["run-bridge_out"]), log
+        assert "Failed to download bundle" not in facts["run-bridge_out"], log
 
 
 def test_a_failed_hop_from_the_floor_puts_the_previous_units_back(bundle: Path, image: str) -> None:
