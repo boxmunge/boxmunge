@@ -112,7 +112,8 @@ def test_starter_publish_privileges_and_order():
     assert workflow['jobs']['publish']['permissions'] == {
         'contents': 'write', 'id-token': 'write', 'packages': 'write'}
     checkout = next(s for s in steps if s.get('uses', '').startswith('actions/checkout@'))
-    assert checkout['with']['ref'] == '${{ github.ref }}'
+    # The commit the run started for: a moved tag cannot change what is signed.
+    assert checkout['with']['ref'] == '${{ github.sha }}'
     draft = next(i for i, s in enumerate(steps) if s.get('with', {}).get('draft') is True)
     public = next(i for i, s in enumerate(steps) if '--draft=false' in s.get('run', ''))
     assert draft < steps.index(stage) < public

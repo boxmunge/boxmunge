@@ -119,11 +119,13 @@ jobs:
       id-token: write
       packages: write
     steps:
-      # The tagged tree supplies release-lint.py (stdlib only) and the starter
-      # build context. Nothing from PyPI is installed or run in this job.
+      # The tagged commit supplies release-lint.py (stdlib only) and the starter
+      # build context. Nothing from PyPI is installed or run in this job. The
+      # commit the run started for, not the tag's name: a tag moved during the
+      # run must not change what is built and signed.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Download release files
