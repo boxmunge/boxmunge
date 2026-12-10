@@ -883,8 +883,9 @@ Unreadable appearance state fails the read with `failed` and
 naming the file and its repair: a root-owned 0600 file in a root-owned
 0700 directory. Damaged operator preferences do not trigger upgrade rollback.
 When a non-root caller cannot read the private state, health skips the check
-and doctor asks for a root check with an INFO row. Gate pages use graphite/dark for that specific error,
-keeping login, enrollment and approval available without hiding the state error.
+and doctor asks for a root check with an INFO row. Gate pages use graphite/dark
+for that specific error, keeping login, enrollment and approval available
+without hiding the state error.
 
 ### Planned: project evidence reports
 
