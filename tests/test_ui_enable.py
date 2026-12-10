@@ -356,3 +356,12 @@ def test_operations_guide_shows_the_exact_stored_publisher_pin():
     text = (Path(__file__).resolve().parents[1] / 'docs/on-server/OPERATIONS.md').read_text()
     assert f"--publisher-subject '{ui_enable.STARTER_SUBJECT_REGEXP}'" in text
     assert f'`{ui_enable.STARTER_SUBJECT_REGEXP}`' in text
+
+
+def test_ui_usage_is_true_for_release_and_development_builds():
+    from boxmunge.commands.usage_plugins import PLUGIN_USAGE
+    text = ' '.join(PLUGIN_USAGE['ui'].split())
+    assert 'This release has no published starter' not in text
+    assert 'installs the starter published with the running release' in text
+    assert 'A development build has no published starter: enable refuses without changing state' in text
+    assert 'Rerun it after an upgrade' in text
