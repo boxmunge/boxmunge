@@ -18,6 +18,7 @@ Install a signed OCI image with /boxmunge/manifest.yml inside it. Publisher
 flags pin the identity you reviewed. Floating releases are refused. Set up
 ui first, or pass --auth-host on the first install. DNS must point at this box. Plugins get only their own socket mount
 and private ingress, plus a persistent /data volume (256 MiB admission limit by default).
+--security-view grants box-wide session, passkey, sign-in and audit reads, regardless of the project grant.
 Removal keeps /data unless --purge, and keeps project files/backups for inspection; heal restores host
 wiring from root-owned registrations after an interrupted install or upgrade.""",
     "ui": """Usage: sudo boxmunge-server ui enable auth.example.com

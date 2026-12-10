@@ -63,7 +63,6 @@ def test_plugin_identity_carries_no_fixed_tier():
 @pytest.mark.parametrize("action,params", [
     ("project.pause", {"project": "other"}),
     ("project.backup", {"project": "other"}),
-    ("project.pause", {}),
     ("project.pause", {"project": "unlisted"}),
     ("sessions.end", {"id": "a" * 64}),
     ("health.get", {}),
@@ -75,7 +74,7 @@ def test_operate_on_one_project_never_authorizes_another_or_a_global_call(system
     monkeypatch.setattr(auth.sessions, "consume", lambda *a, **k: pytest.fail("refused call consumed a gate proof"))
     with pytest.raises(ActionError) as exc:
         invoker.invoke(action, params, PLUGIN, session_proof=make_proof(KEY, session, "dashboard"))
-    assert exc.value.code in {ErrorCode.FORBIDDEN, ErrorCode.INVALID_PARAMS}
+    assert exc.value.code is ErrorCode.FORBIDDEN
 
 
 @pytest.mark.parametrize("project", ["other", "unlisted"])

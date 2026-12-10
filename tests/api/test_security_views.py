@@ -11,11 +11,11 @@ import yaml
 from boxmunge.api import job_writer
 from boxmunge.api.app_worker import AppWorkerService
 from boxmunge.api.authorization import verify_worker
-from boxmunge.api.result import ActionError
+from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.security_views import log_page
 from boxmunge.api.server import ApiApp
 from boxmunge.api.sessions import digest, make_proof
-from boxmunge.api.webauthn import VerificationError, decode
+from boxmunge.api.webauthn import VerificationError, decode, encode
 from boxmunge.api.worker_identity import WorkerIdentity
 from boxmunge.app_bridge import AppRelay
 from tests.api.test_plugin_authorization import KEY, PLUGIN, system as system_fixture
@@ -145,3 +145,41 @@ def test_registration_refuses_non_boolean_security_permission(system, paths, val
     permission(paths, doc, value)
     with pytest.raises(StateError, match="security_view"):
         auth.grants.read()
+
+
+@pytest.mark.parametrize("offset", [1, 4, 12])
+def test_handmade_midline_log_cursor_is_invalid_params(tmp_path, offset):
+    from boxmunge.api.admission import canonical
+    path = tmp_path / "audit.jsonl"
+    path.write_text('{"action":"other"}\n{"action":"next"}\n')
+    st = path.stat()
+    cursor = encode(canonical([st.st_dev, st.st_ino, offset]).encode())
+    with pytest.raises(ActionError) as error:
+        log_page(path, cursor)
+    assert error.value.code is ErrorCode.INVALID_PARAMS
+    assert "cursor" in str(error.value).lower()
+
+
+def test_handmade_complete_record_cursor_remains_usable(tmp_path):
+    from boxmunge.api.admission import canonical
+    path = tmp_path / "audit.jsonl"
+    first = b'{"action":"first"}\n'
+    path.write_bytes(first + b'{"action":"next"}\n')
+    st = path.stat()
+    cursor = encode(canonical([st.st_dev, st.st_ino, len(first)]).encode())
+    assert log_page(path, cursor)["entries"] == [{"action": "next"}]
+
+
+
+def test_security_permission_exposes_box_wide_records_with_named_project_grant(system, paths):
+    invoker, _, _, _, doc = system
+    entry = doc["plugins"]["dashboard"]
+    entry.update(grant={"myapp": "observe"}, security_view=True)
+    entry.pop("all", None)
+    (paths.config / "plugins.yml").write_text(yaml.safe_dump(doc))
+    with paths.audit_log.open("a") as stream:
+        stream.write('{"action":"project.read","project":"outside-grant"}\n')
+    app = ApiApp(invoker, PLUGIN, mode="installed")
+    status, result = app.handle("GET", "/v1/security/audit", None)
+    assert status == 200
+    assert any(record.get("project") == "outside-grant" for record in result["data"]["entries"])

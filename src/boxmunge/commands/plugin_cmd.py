@@ -78,12 +78,17 @@ def run(args, paths):
         elif sub == "remove":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1, flags={"--purge"})
             manager = PluginManager(paths, DockerPluginBackend(paths))
-            manager.remove(parsed.positional[0], purge=parsed.has("--purge"))
+            purged = manager.remove(parsed.positional[0], purge=parsed.has("--purge"))
             print("Plugin removed. Its grant, route, socket and running container are gone. Project files and backups remain for inspection.")
             from boxmunge.plugin_storage import name as volume_name
             volume = volume_name(parsed.positional[0])
-            print(f"The /data volume {volume} was purged." if parsed.has("--purge") else
-                  f"The persistent /data volume {volume} is retained. Add --purge when removing to delete it.")
+            if purged:
+                print(f"The /data volume {volume} was purged.")
+            elif parsed.has("--purge"):
+                print("No /data volume was registered for this plugin; no data volume was purged.")
+            else:
+                print(f"Any retained /data volume {volume} remains. To delete it after inspection or backup, "
+                      f"run docker volume rm {volume} over SSH.")
         elif sub == "heal":
             parse_args("plugin", args[1:])
             manager = PluginManager(paths, DockerPluginBackend(paths))

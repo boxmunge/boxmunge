@@ -25,6 +25,10 @@ def log_page(path, cursor=None, limit=50, *, signins=False):
                         or value[:2] != [st.st_dev, st.st_ino] or value[2] > st.st_size):
                     raise ValueError("log changed")
                 offset = value[2]
+                if offset:
+                    stream.seek(offset - 1)
+                    if stream.read(1) != b"\n":
+                        raise ValueError("cursor is not at a record boundary")
             except (ValueError, UnicodeError, TypeError) as exc:
                 raise ActionError(ErrorCode.INVALID_PARAMS, "Log cursor is invalid or the log rotated. Start again without cursor.") from exc
         stream.seek(offset)

@@ -121,6 +121,7 @@ class PluginManager:
             entries = self.store.entries()
             if name not in entries:
                 raise ValueError("Plugin is not installed. Use plugin list to find its name.")
+            purged = purge and "data_limit_bytes" in entries[name]
             metadata = {"plugin": name, "purge": purge}
             self.audit.append(audit_record("operator:supervisor", "plugin.remove", "accepted", params=metadata))
             try:
@@ -133,6 +134,7 @@ class PluginManager:
                 outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "failed", metadata)
                 raise
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "succeeded", metadata)
+            return purged
 
     def heal(self):
         problems = []

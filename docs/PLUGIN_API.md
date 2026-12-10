@@ -548,7 +548,12 @@ The action catalog reports `project_tiers`, `all_tier` when present, and the
 no-project `effective_tier`. Read access never implies permission to use an
 app action shown by `app.catalog`; the starter disables its button on observe
 projects. Security views remain a separate explicit permission; ending sessions
-also needs the plugin's no-project operate tier.
+also needs the plugin's no-project operate tier. A security dashboard with
+`observe: all` and `security_view` can read security records but cannot end
+sessions, even with operate on a named project. The lowest-tier rule
+also applies here: a separate read permission does not raise action authority. Session
+ending needs all held tiers to be operate; `operate: all` with no observe
+overrides is one way to grant that authority.
 
  Root-owned registration determines the live
 grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
@@ -797,7 +802,9 @@ return navigation supplies no authorization. The starter sends its current path.
 
 `plugin install ... --security-view` or `plugin grants NAME --operate all
 --confirm-all-projects --security-view` explicitly grants the separate `security_view`
-permission. `plugin list` shows it. Omit it to keep security records private;
+permission. It grants **box-wide** reads of sessions, passkeys, sign-ins and the
+apid audit log, including records for projects outside the plugin's project
+grant. `plugin list` shows it. Omit it to keep security records private;
 `plugin grants ... --no-security-view` revokes it. Updates keep the operator's
 choice. This permission never permits passkey enrollment or removal: those stay
 SSH-only govern commands.
