@@ -54,6 +54,29 @@ def test_project_builders_have_separate_persistent_caches_and_local_images(tmp_p
             subprocess.run(['docker', 'image', 'rm', '-f', *images], capture_output=True)
 
 
+def test_a_worker_runs_as_the_build_account_on_the_host():
+    """Not remapped (the integration job's daemon): the worker's processes are
+    the boxmunge-build account's on the host, never uid 1000, and its cache
+    volume is made for those ids, its root theirs."""
+    from boxmunge.build_account import worker_ids
+    from boxmunge.build_cache import CACHE_LABEL, cache_name
+    uid, gid = worker_ids()
+    project = 'bmbuild' + uuid.uuid4().hex[:10]
+    try:
+        with session(project):
+            doc = json.loads(docker('container', 'inspect', worker_name(project)))[0]
+            assert doc['Config']['User'] == f'{uid}:{gid}'
+            with open(f"/proc/{doc['State']['Pid']}/status", encoding='ascii') as f:
+                status = dict(line.split(':', 1) for line in f if line.startswith(('Uid', 'Gid')))
+            assert set(status['Uid'].split()) == {str(uid)} and set(status['Gid'].split()) == {str(gid)}
+        volume = json.loads(docker('volume', 'inspect', cache_name(project)))[0]
+        assert volume['Labels'][CACHE_LABEL] == f'{uid}:{gid}:host'
+        assert docker('run', '--rm', '--network', 'none', '-v', f'{cache_name(project)}:/c:ro',
+                      _BASE, 'stat', '-c', '%u:%g', '/c') == f'{uid}:{gid}'
+    finally:
+        remove(project)
+
+
 def test_compose_and_autofix_build_from_exact_local_images(tmp_path):
     from boxmunge.commands.deploy_build import _compose_build
     from boxmunge.docker import build_image
