@@ -9,6 +9,13 @@ from boxmunge import project_builder as builders
 from boxmunge.docker_run import DockerError
 
 WORKER, BUILDER = 'boxmunge-build-shop', 'boxmunge-shop'
+IDS = (990, 991)
+OWNER = '990:991'
+
+
+@pytest.fixture(autouse=True)
+def build_account(monkeypatch):
+    monkeypatch.setattr(builders, 'worker_ids', lambda: IDS)
 
 
 def done(out='', rc=0, err=''):
@@ -16,10 +23,12 @@ def done(out='', rc=0, err=''):
 
 
 class FakeDocker:
-    def __init__(self, *, spec=None, builder=None, bootstrap_fails=0, fail=None, remapped=True):
+    def __init__(self, *, spec=None, builder=None, bootstrap_fails=0, fail=None, remapped=True,
+                 owner=OWNER):
         self.remapped = remapped
         self.workers = {} if spec is None else {WORKER: spec}
-        self.volumes = set(self.workers)
+        # volume -> the owner label it was made with ('' for a volume from before 0.12.8)
+        self.volumes = {name: owner for name in self.workers}
         self.builders = {} if builder is None else {BUILDER: builder}
         self.running, self.copied, self.calls = set(), {}, []
         self.bootstrap_fails, self.fail = bootstrap_fails, fail or {}
@@ -40,9 +49,15 @@ class FakeDocker:
                 if name in self.workers:
                     return done(self.workers[name] + '\n')
                 return done(rc=1, err=f'Error: No such container: {name}')
+            case ['volume', 'inspect', '--format', _, name]:
+                if name in self.volumes:
+                    return done(self.volumes[name] + '\n')
+                return done(rc=1, err=f'Error response from daemon: get {name}: no such volume')
+            case ['volume', 'create', '--label', label, name]:
+                self.volumes[name] = label.split('=', 1)[1]
             case ['create', '--name', name, '--label', label, *_]:
+                assert name in self.volumes, 'a worker is created on its own volume'
                 self.workers[name] = label.split('=', 1)[1]
-                self.volumes.add(name)
             case ['cp', src, dst]:
                 self.copied[dst] = Path(src).read_text()
             case ['rm', '--force', name]:
@@ -55,7 +70,7 @@ class FakeDocker:
             case ['volume', 'rm', name]:
                 if name not in self.volumes:
                     return done(rc=1, err=f'Error: No such volume: {name}')
-                self.volumes.discard(name)
+                del self.volumes[name]
             case ['buildx', 'inspect', '--bootstrap', _]:
                 if self.bootstrap_fails:
                     self.bootstrap_fails -= 1
@@ -78,7 +93,7 @@ class FakeDocker:
 
 
 REGISTERED = ('remote', f'docker-container://{WORKER}')
-CURRENT = builders._spec(True)
+CURRENT = builders._spec(True, IDS)
 
 
 @pytest.fixture
@@ -100,11 +115,25 @@ def test_a_missing_worker_is_created_rootless_and_registered(monkeypatch, capsys
     assert create[create.index('--') + 1] == builders.BUILDKIT_IMAGE
     assert f'type=volume,src={WORKER},dst=/home/user/.local/share/buildkit' in create
     assert '--allow-insecure-entitlement=network.host' in create
-    ids = 'user:1:999\nuser:1001:64535\n'
-    # Remapped: every container id but 0 and the worker's own; otherwise the
-    # image's 100000-165535, which no host account uses.
-    assert fake.copied == ({f'{WORKER}:/etc/subuid': ids, f'{WORKER}:/etc/subgid': ids} if remapped else {})
-    assert fake.workers == {WORKER: builders._spec(remapped)}
+    # The build account's ids, never the image's uid 1000.
+    assert create[create.index('--user') + 1] == OWNER
+    assert create[create.index('--tmpfs') + 1] == '/run/user/1000:uid=990,gid=991,mode=0700'
+    assert create[create.index('--env') + 1] == 'TMPDIR=/home/user/.local/share/buildkit/.tmp'
+    # Remapped: every container id but 0 and the worker's own; otherwise
+    # 100000-165535, which no host account uses.
+    sub = ({'subuid': 'user:1:989\nuser:991:64545\n', 'subgid': 'user:1:990\nuser:992:64544\n'}
+           if remapped else {'subuid': 'user:100000:65536\n', 'subgid': 'user:100000:65536\n'})
+    assert {k.split('/etc/')[1]: v for k, v in fake.copied.items() if 'sub' in k} == sub
+    assert 'user:x:990:991::/home/user:/bin/sh\n' in fake.copied[f'{WORKER}:/etc/passwd']
+    assert 'user:x:991:\n' in fake.copied[f'{WORKER}:/etc/group']
+    assert ':1000:' not in fake.copied[f'{WORKER}:/etc/passwd']
+    # Its cache volume is made for those ids, its root given to them.
+    assert fake.volumes == {WORKER: OWNER}
+    chown = next(c for c in fake.calls if c[1] == 'run')
+    assert chown[chown.index('--user') + 1] == '0:0' and 'none' in chown
+    assert 'chown 990:991 /home/user/.local/share/buildkit /home/user/.local/share/buildkit/.tmp' in chown[-1]
+    assert fake.calls.index(chown) < fake.calls.index(create)
+    assert fake.workers == {WORKER: builders._spec(remapped, IDS)}
     assert fake.builders == {BUILDER: REGISTERED}
     assert fake.running == {WORKER}
     assert fake.verbs()[-1] == 'buildx inspect' and '--bootstrap' in fake.calls[-1]
@@ -120,7 +149,7 @@ def test_a_current_worker_is_only_started(monkeypatch):
 
 
 def test_a_daemon_that_starts_remapping_gets_a_new_worker(monkeypatch):
-    fake = FakeDocker(spec=builders._spec(False), builder=REGISTERED, remapped=True)
+    fake = FakeDocker(spec=builders._spec(False, IDS), builder=REGISTERED, remapped=True)
     monkeypatch.setattr(builders, 'run', fake)
     builders.ensure('shop')
     assert fake.workers == {WORKER: CURRENT} and f'{WORKER}:/etc/subuid' in fake.copied
@@ -133,8 +162,52 @@ def test_a_worker_from_another_image_or_setup_is_recreated_keeping_its_cache(mon
     builders.ensure('shop')
     assert fake.workers == {WORKER: CURRENT}
     assert ['docker', 'rm', '--force', '--', WORKER] in fake.calls
-    assert not any(c[1:3] == ['volume', 'rm'] for c in fake.calls)
-    assert 'cache is kept' in capsys.readouterr().out
+    assert not any(c[1:3] == ['volume', 'rm'] or c[1] == 'run' for c in fake.calls)
+    assert 'Recreating build worker' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('owner', ['', '1000:1000', '990:990'])
+def test_a_cache_made_for_other_ids_is_dropped_not_chowned(monkeypatch, capsys, owner):
+    """Every cache from before 0.12.8 has no owner label: each project's first
+    build after the upgrade starts cold, once."""
+    fake = FakeDocker(spec='0123456789abcdef', builder=REGISTERED, owner=owner)
+    monkeypatch.setattr(builders, 'run', fake)
+    builders.ensure('shop')
+    assert ['docker', 'volume', 'rm', '--', WORKER] in fake.calls
+    assert fake.volumes == {WORKER: OWNER} and fake.workers == {WORKER: CURRENT}
+    chown = next(c for c in fake.calls if c[1] == 'run')
+    assert '-R' not in chown[-1]
+    assert 'Dropping the build cache' in capsys.readouterr().out
+
+
+def test_a_cache_that_cannot_be_given_to_the_worker_is_not_left_behind(monkeypatch):
+    fake = FakeDocker(fail={'run --rm': DockerError('no space left on device')})
+    monkeypatch.setattr(builders, 'run', fake)
+    monkeypatch.setattr(builders, '_has_image', lambda: True)
+    with pytest.raises(DockerError, match='no space'):
+        builders.ensure('shop')
+    assert fake.volumes == {} and fake.workers == {}
+
+
+def test_a_changed_build_account_recreates_the_worker(monkeypatch):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+    monkeypatch.setattr(builders, 'run', fake)
+    monkeypatch.setattr(builders, 'worker_ids', lambda: (995, 995))
+    builders.ensure('shop')
+    assert fake.workers == {WORKER: builders._spec(True, (995, 995))}
+    assert fake.volumes == {WORKER: '995:995'}
+
+
+def test_a_missing_build_account_fails_the_build_before_docker_is_touched(monkeypatch):
+    fake = FakeDocker()
+    monkeypatch.setattr(builders, 'run', fake)
+    def missing():
+        raise DockerError('Cannot start a build worker: the build workers\' account '
+                          'boxmunge-build does not exist')
+    monkeypatch.setattr(builders, 'worker_ids', missing)
+    with pytest.raises(DockerError, match='boxmunge-build'):
+        builders.ensure('shop')
+    assert [c[1] for c in fake.calls] in ([], ['info'])
 
 
 @pytest.mark.parametrize('registered', [('docker-container', ''), ('remote', 'docker-container://elsewhere')])
@@ -159,7 +232,8 @@ def test_a_worker_that_cannot_start_is_recreated_once(monkeypatch):
     fake = FakeDocker(spec=CURRENT, builder=REGISTERED, bootstrap_fails=1)
     monkeypatch.setattr(builders, 'run', fake)
     assert builders.ensure('shop') == BUILDER
-    assert fake.verbs().count('create') == 1 and WORKER in fake.volumes
+    assert fake.verbs().count('create') == 1 and fake.volumes == {WORKER: OWNER}
+    assert 'run' not in fake.verbs()
 
 
 def test_a_new_worker_that_cannot_start_fails_the_build(monkeypatch):
@@ -204,7 +278,7 @@ def test_remove_deletes_the_worker_its_cache_and_the_entry(monkeypatch):
     fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
     monkeypatch.setattr(builders, 'run', fake)
     builders.remove('shop')
-    assert fake.workers == {} and fake.volumes == set() and fake.builders == {}
+    assert fake.workers == {} and fake.volumes == {} and fake.builders == {}
 
 
 def test_remove_finishes_when_only_the_worker_exists(monkeypatch):
@@ -213,7 +287,7 @@ def test_remove_finishes_when_only_the_worker_exists(monkeypatch):
     fake = FakeDocker(spec=CURRENT)
     monkeypatch.setattr(builders, 'run', fake)
     builders.remove('shop')
-    assert fake.workers == {} and fake.volumes == set()
+    assert fake.workers == {} and fake.volumes == {}
 
 
 def test_remove_reports_a_real_failure(monkeypatch):

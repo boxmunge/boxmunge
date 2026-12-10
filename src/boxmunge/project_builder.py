@@ -7,11 +7,15 @@ the daemon's user namespace (on a remapped box, the project containers'
 range), with build steps as the worker's own unprivileged user. Rootless
 BuildKit makes a user namespace of its own for build steps, so the worker
 runs without Docker's seccomp, AppArmor and masked-/proc defaults, which
-forbid that. A build step's root is the worker's user (container uid 1000)
+forbid that. The worker runs as the boxmunge-build account's uid and gid
+(build_account), not the image's uid 1000: on a box that does not remap,
+that is a host account no one logs in as. A build step's root is that uid
 and its other ids are subordinate ids: on a remapped daemon every other
-container id but 0, so steps keep ids up to 65534 (nobody) inside the
-box's remapped range; otherwise the image's own 100000-165535, which no
-host account uses. buildx reaches it as a `remote` builder named `boxmunge-<project>`, so
+container id but 0 and the worker's own, so steps keep ids up to 65534
+(nobody) inside the box's remapped range; otherwise 100000-165535, which no
+host account uses. The cache volume's root is the worker's: a volume made
+for another uid is dropped and made again (_ensure_volume).
+buildx reaches it as a `remote` builder named `boxmunge-<project>`, so
 the container, its cache volume and their removal belong to boxmunge, not
 to whichever buildx store (deploy's or root's) registered it first.
 
@@ -26,6 +30,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from boxmunge.build_account import worker_ids
 from boxmunge.docker_run import DockerError, run
 from boxmunge.paths import BoxPaths, validate_project_name
 
@@ -34,9 +39,12 @@ BUILDKIT_IMAGE = "moby/buildkit@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59
 CACHE_RESERVED_MB = 1000
 CACHE_MAX_MB = 5000
 _STATE_DIR = "/home/user/.local/share/buildkit"
-# The worker's user is container uid 1000. A remapped container has ids
-# 0-65535 only, so its build steps get all of them but 0 and 1000.
-_REMAPPED_IDS = "user:1:999\nuser:1001:64535\n"
+# The image's runtime directory (its XDG_RUNTIME_DIR and BUILDKIT_HOST) and
+# temporary directory belong to its uid 1000: the worker gets a runtime
+# directory of its own, and a temporary one in its cache volume, not in memory.
+_RUNTIME_DIR = "/run/user/1000"
+_TMP_DIR = f"{_STATE_DIR}/.tmp"
+OWNER_LABEL = "boxmunge.build-owner"
 _BUILDKITD_FLAGS = (
     # What `build.network: host` and RUN --network=host reach: the worker's
     # own network namespace, as with buildx's own workers.
@@ -69,10 +77,33 @@ def _remapped() -> bool:
     return any(opt.startswith('name=userns') for opt in json.loads(options) or [])
 
 
-def _spec(remapped: bool) -> str:
+def _subids(own: int, remapped: bool) -> str:
+    """The worker user's subordinate ids. A remapped container has ids 0-65535
+    only, so its build steps get all of them but 0 and the worker's own."""
+    if not remapped:
+        return "user:100000:65536\n"
+    return f"user:1:{own - 1}\n" + (f"user:{own + 1}:{65535 - own}\n" if own < 65535 else "")
+
+
+def _id_files(ids: tuple[int, int], remapped: bool) -> dict[str, str]:
+    """The worker's /etc files: its user at the build account's ids (newuidmap
+    needs the name) and its subordinate ids."""
+    uid, gid = ids
+    return {"passwd": f"root:x:0:0:root:/root:/bin/sh\nuser:x:{uid}:{gid}::/home/user:/bin/sh\n"
+                      f"nobody:x:65534:65534:nobody:/:/sbin/nologin\n",
+            "group": f"root:x:0:\nuser:x:{gid}:\nnobody:x:65534:\n",
+            "subuid": _subids(uid, remapped), "subgid": _subids(gid, remapped)}
+
+
+def _owner(ids: tuple[int, int]) -> str:
+    return f"{ids[0]}:{ids[1]}"
+
+
+def _spec(remapped: bool, ids: tuple[int, int]) -> str:
     """What a worker is made from; a worker made otherwise is recreated."""
     return hashlib.sha256(json.dumps([BUILDKIT_IMAGE, _BUILDKITD_FLAGS, _SECURITY, _STATE_DIR,
-                                      _REMAPPED_IDS if remapped else None]).encode()).hexdigest()[:16]
+                                      _RUNTIME_DIR, _TMP_DIR, _id_files(ids, remapped)]
+                                     ).encode()).hexdigest()[:16]
 
 
 def _missing(stderr: str | None) -> bool:
@@ -95,10 +126,49 @@ def _has_image() -> bool:
     return not run(['docker', 'image', 'inspect', '--', BUILDKIT_IMAGE], capture=True, check=False).returncode
 
 
-def _create_worker(worker: str, remapped: bool) -> None:
+def _volume_owner(worker: str) -> str | None:
+    """Whom the worker's cache volume was made for ('' if not recorded), or None if it does not exist."""
+    state = run(['docker', 'volume', 'inspect', '--format',
+                 f'{{{{index .Labels "{OWNER_LABEL}"}}}}', worker], capture=True, check=False)
+    if state.returncode:
+        if _missing(state.stderr):
+            return None
+        raise DockerError(f"Cannot inspect build cache volume {worker}: {state.stderr}. "
+                          f"Check docker volume ls and retry.")
+    return state.stdout.strip()
+
+
+def _ensure_volume(worker: str, ids: tuple[int, int]) -> None:
+    """The worker's cache volume, made for the worker's ids. Called with no
+    worker using it. A cache made for other ids is dropped, never chowned: its
+    snapshots hold build steps' own ids."""
+    owner = _volume_owner(worker)
+    if owner == _owner(ids):
+        return
+    if owner is not None:
+        print(f"  Dropping the build cache of {worker}: it was made for another user "
+              f"(the next build starts with an empty cache).")
+        run(['docker', 'volume', 'rm', '--', worker], capture=True)
+    run(['docker', 'volume', 'create', '--label', f'{OWNER_LABEL}={_owner(ids)}', worker], capture=True)
     try:
-        run(['docker', 'create', '--name', worker, '--label', f'{WORKER_LABEL}={_spec(remapped)}',
-             '--restart', 'no', *(arg for opt in _SECURITY for arg in ('--security-opt', opt)),
+        run(['docker', 'run', '--rm', '--network', 'none', '--user', '0:0', '--entrypoint', 'sh',
+             '--mount', f'type=volume,src={worker},dst={_STATE_DIR}', '--', BUILDKIT_IMAGE, '-c',
+             f'mkdir {_TMP_DIR} && chown {_owner(ids)} {_STATE_DIR} {_TMP_DIR} && chmod 700 {_TMP_DIR}'],
+            capture=True)
+    except DockerError:
+        # Never leave a volume labelled for the worker that it cannot write.
+        run(['docker', 'volume', 'rm', '--', worker], capture=True, check=False)
+        raise
+
+
+def _create_worker(worker: str, remapped: bool, ids: tuple[int, int]) -> None:
+    uid, gid = ids
+    try:
+        _ensure_volume(worker, ids)
+        run(['docker', 'create', '--name', worker, '--label', f'{WORKER_LABEL}={_spec(remapped, ids)}',
+             '--restart', 'no', '--user', _owner(ids),
+             *(arg for opt in _SECURITY for arg in ('--security-opt', opt)),
+             '--tmpfs', f'{_RUNTIME_DIR}:uid={uid},gid={gid},mode=0700', '--env', f'TMPDIR={_TMP_DIR}',
              '--mount', f'type=volume,src={worker},dst={_STATE_DIR}',
              '--', BUILDKIT_IMAGE, *_BUILDKITD_FLAGS], capture=True)
     except DockerError as e:
@@ -108,14 +178,12 @@ def _create_worker(worker: str, remapped: bool) -> None:
             f"Could not create build worker {worker}: the box does not have the BuildKit image "
             f"yet, and a project's first build pulls it (about 250 MB) from Docker Hub "
             f"(registry-1.docker.io). Retry once this box can reach Docker Hub. Docker said:\n{e}") from e
-    if not remapped:
-        return
     try:
-        with tempfile.TemporaryDirectory(prefix='boxmunge-subids-') as tmp:
-            for name in ('subuid', 'subgid'):
+        with tempfile.TemporaryDirectory(prefix='boxmunge-worker-ids-') as tmp:
+            for name, text in _id_files(ids, remapped).items():
                 path = os.path.join(tmp, name)
                 with open(path, 'w', encoding='ascii') as f:
-                    f.write(_REMAPPED_IDS)
+                    f.write(text)
                 os.chmod(path, 0o644)
                 run(['docker', 'cp', path, f'{worker}:/etc/{name}'], capture=True)
     except (DockerError, OSError):
@@ -124,18 +192,17 @@ def _create_worker(worker: str, remapped: bool) -> None:
         raise
 
 
-def _ensure_worker(worker: str, remapped: bool) -> bool:
+def _ensure_worker(worker: str, remapped: bool, ids: tuple[int, int]) -> bool:
     """Create the worker, or recreate it if it differs; True if it was (re)created."""
     spec = _worker_spec(worker)
-    if spec == _spec(remapped):
+    if spec == _spec(remapped, ids):
         return False
     if spec is None:
         print(f"  Creating missing build worker {worker}.")
     else:
-        print(f"  Recreating build worker {worker} on this release's BuildKit image and settings "
-              f"(its cache is kept).")
+        print(f"  Recreating build worker {worker} on this release's BuildKit image and settings.")
         run(['docker', 'rm', '--force', '--', worker], capture=True)
-    _create_worker(worker, remapped)
+    _create_worker(worker, remapped, ids)
     return True
 
 
@@ -169,8 +236,8 @@ def _start(name: str, worker: str) -> None:
 def ensure(project: str) -> str:
     """Start the project's worker, creating or updating it as needed; returns the builder name."""
     name, worker = builder_name(project), worker_name(project)
-    remapped = _remapped()
-    created = _ensure_worker(worker, remapped)
+    remapped, ids = _remapped(), worker_ids()
+    created = _ensure_worker(worker, remapped, ids)
     _register(name, worker)
     try:
         _start(name, worker)
@@ -179,7 +246,7 @@ def ensure(project: str) -> str:
             raise
         print(f"  Recreating build worker {worker}: it could not start (its cache is kept).")
         run(['docker', 'rm', '--force', '--', worker], capture=True)
-        _create_worker(worker, remapped)
+        _create_worker(worker, remapped, ids)
         _start(name, worker)
     return name
 
