@@ -85,6 +85,29 @@ class TestReadPausedState:
 
 
 class TestRenderMaintenanceCaddyConfig:
+    def test_every_path_and_method_uses_the_same_maintenance_response(self) -> None:
+        from boxmunge.pause import render_maintenance_caddy_config
+
+        # No handle matcher and an unconditional rewrite: /healthz, deep
+        # links such as /account/orders/42, and /index.html/ all serve the
+        # same HTML. Non-GET methods must not fall through to a 405; HEAD
+        # keeps its normal bodyless response. The page's CSS is inline.
+        assert render_maintenance_caddy_config(["a.example.com"]) == (
+            "a.example.com {\n"
+            "  handle {\n"
+            "    header Retry-After 3600\n"
+            "    root * /etc/caddy/maintenance\n"
+            "    rewrite * /index.html\n"
+            "    @maintenance_body not method GET HEAD\n"
+            "    method @maintenance_body GET\n"
+            "    file_server {\n"
+            "      status 503\n"
+            "      disable_canonical_uris\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
+
     def test_includes_all_hosts(self) -> None:
         from boxmunge.pause import render_maintenance_caddy_config
         config = render_maintenance_caddy_config(["a.example.com", "b.example.com"])
