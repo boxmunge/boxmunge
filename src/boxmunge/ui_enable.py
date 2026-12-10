@@ -2,6 +2,7 @@
 """First-run UI orchestration using the existing signed plugin lifecycle."""
 from dataclasses import asdict, dataclass
 import os
+import re
 import shlex
 
 from boxmunge import ui_config
@@ -11,8 +12,11 @@ from boxmunge.fileutil import exclusive_lock
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_store import PluginStore, require_stable_platform
+from boxmunge.release_version import ReleaseVersionError
 from boxmunge.state import StateError
+from boxmunge.starter_registry import RegistryProbeError, probe as probe_starter_registry
 from boxmunge.supply_chain.verify import Identity, VerifyError
+from boxmunge.version import FALLBACK_VERSION, get_release_semver
 
 
 @dataclass(frozen=True)
@@ -30,9 +34,22 @@ class StarterPin:
                         self.image_reference, self.publisher_repository)
 
 
-# Set only when a reviewed, published starter release and its publisher exist.
-# An unset pin never falls back to a local image, guessed name or identity.
-DASHBOARD_STARTER_PIN: StarterPin | None = None
+def _starter_pin() -> StarterPin | None:
+    try:
+        version = get_release_semver()
+    except ReleaseVersionError:
+        return None
+    if version == FALLBACK_VERSION:
+        return None
+    subject = "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v" + version
+    # Identity uses an anchored RE2 regexp: escape every literal dot so it
+    # accepts only this release, including its candidate number when present.
+    return StarterPin("ghcr.io/boxmunge/dashboard-starter", version,
+                      "https://token.actions.githubusercontent.com",
+                      "^" + re.escape(subject) + "$", "boxmunge/boxmunge")
+
+
+DASHBOARD_STARTER_PIN = _starter_pin()
 
 
 def _auth_host(paths, host):
@@ -76,6 +93,17 @@ def _install_command(pin):
                        *(["--publisher-repository", pin.publisher_repository] if pin.publisher_repository else [])])
 
 
+def _registry(pin):
+    try:
+        probe_starter_registry(pin.version)
+    except RegistryProbeError as exc:
+        # No mirror route: the release signature binds the image to its
+        # ghcr.io repository, and verification checks that repository.
+        raise StateError(f"UI enable stopped at starter registry: {exc}. No change was made. "
+                         "Allow ghcr.io and pkg-containers.githubusercontent.com from this box, "
+                         "then run ui enable again.") from exc
+
+
 def _existing(paths, pin):
     from boxmunge.supply_chain.refs import parse_image_ref
     if not os.path.lexists(paths.config / "plugins.yml"):
@@ -106,6 +134,7 @@ def enable(paths, host):
                          "--publisher-subject '^REVIEWED_SUBJECT$'"
                          + (f" --auth-host {host}" if config is None else "")
                          + "`, then run `ui enroll`.")
+    _registry(pin)
     def already_enabled(existing):
         print(f"Auth host {host} is already configured; starter {existing['name']} is already "
               f"installed at https://{existing['host']}. No change was made.")

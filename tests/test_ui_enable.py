@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""First-run UI stays inert without a reviewed published starter pin."""
+"""First-run UI installs the running release's signed starter, or stays inert."""
 import os
+import re
+import subprocess
+import sys
 from types import SimpleNamespace
 from contextlib import contextmanager
 
@@ -40,6 +43,8 @@ def box(paths, monkeypatch):
 @pytest.fixture
 def published(box, monkeypatch):
     monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", PIN)
+    # Never use the network in the orchestration tests.
+    monkeypatch.setattr(ui_enable, "probe_starter_registry", lambda version: None, raising=False)
     backend = Backend()
     monkeypatch.setattr(ui_enable, "DockerPluginBackend", lambda p: backend)
     monkeypatch.setattr(ui_enable, "PluginManager", lambda p, b: PluginManager(
@@ -52,7 +57,9 @@ def published(box, monkeypatch):
 
 @pytest.mark.parametrize("configured", [False, True])
 def test_unset_starter_pin_does_not_create_any_state_or_lock(box, monkeypatch, configured):
-    assert ui_enable.DASHBOARD_STARTER_PIN is None
+    monkeypatch.setattr(ui_enable, "DASHBOARD_STARTER_PIN", None)
+    monkeypatch.setattr(ui_enable, 'probe_starter_registry',
+                        lambda _: pytest.fail('unpublished builds must not probe the registry'), raising=False)
     if configured:
         ui_config.setup(box, HOST)
     seen = []
@@ -67,6 +74,95 @@ def test_unset_starter_pin_does_not_create_any_state_or_lock(box, monkeypatch, c
     assert "plugin install REVIEWED_REPOSITORY" in str(refused.value)
     for flag in ("--version", "--publisher-issuer", "--publisher-subject"):
         assert flag in str(refused.value)
+
+
+@pytest.mark.parametrize('metadata,version', [('0.13.0', '0.13.0'), ('0.13.0rc2', '0.13.0-rc.2')])
+def test_starter_pin_comes_from_running_package_and_matches_only_its_release(monkeypatch, metadata, version):
+    monkeypatch.setattr('importlib.metadata.version', lambda name: metadata)
+    pin = ui_enable._starter_pin()
+    assert pin.image_reference == 'ghcr.io/boxmunge/dashboard-starter'
+    assert pin.version == version
+    assert pin.publisher_issuer == 'https://token.actions.githubusercontent.com'
+    assert pin.publisher_repository == 'boxmunge/boxmunge'
+    subject = f'https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v{version}'
+    identity = pin.identity()
+    assert re.fullmatch(identity.subject_regexp, subject)
+    for other in (subject + '/extra', subject.replace('release.yml', 'other.yml'),
+                  subject.replace('boxmunge/boxmunge', 'other/boxmunge'),
+                  subject.replace('refs/tags/', 'refs/heads/'),
+                  subject.replace('v' + version, 'v9.9.9'), subject.replace('.', 'x')):
+        assert not re.fullmatch(identity.subject_regexp, other)
+
+
+@pytest.mark.parametrize('metadata,version', [('0.13.0', '0.13.0'), ('0.13.0rc2', '0.13.0-rc.2')])
+def test_shipped_pin_is_initialized_from_metadata(metadata, version):
+    # A fresh process exercises the shipped constant, rather than just its factory.
+    proc = subprocess.run([sys.executable, '-c', '''
+import sys
+import importlib.metadata
+importlib.metadata.version = lambda name: sys.argv[1]
+from boxmunge.ui_enable import DASHBOARD_STARTER_PIN
+assert DASHBOARD_STARTER_PIN is not None
+assert DASHBOARD_STARTER_PIN.version == sys.argv[2]
+''', metadata, version], capture_output=True, text=True, timeout=20)
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize('metadata', ['0.0.0', '0.13.0.dev1', '0.13.0+local', '0.13.0a1', 'not-a-version'])
+def test_development_versions_have_no_starter_and_refuse_without_writes(box, monkeypatch, metadata):
+    monkeypatch.setattr('importlib.metadata.version', lambda name: metadata)
+    pin = ui_enable._starter_pin()
+    assert pin is None
+    monkeypatch.setattr(ui_enable, 'DASHBOARD_STARTER_PIN', pin)
+    before = tree_state(box.root)
+    with pytest.raises(StateError, match='no published dashboard-starter') as refused:
+        ui_cmd.run(['enable', HOST], box)
+    assert 'plugin install' in str(refused.value)
+    assert tree_state(box.root) == before
+
+
+def test_missing_package_metadata_has_no_starter(monkeypatch):
+    from importlib.metadata import PackageNotFoundError
+    def missing(name):
+        raise PackageNotFoundError(name)
+    monkeypatch.setattr('importlib.metadata.version', missing)
+    assert ui_enable._starter_pin() is None
+
+
+@pytest.mark.parametrize('configured', [False, True])
+@pytest.mark.parametrize('reason', ["could not reach ghcr.io", "image isn't available (HTTP 401)",
+                                   "image isn't available (HTTP 404)"])
+def test_registry_refusal_preserves_all_state_and_names_the_hosts(
+        box, published, monkeypatch, configured, reason):
+    from boxmunge.starter_registry import RegistryProbeError
+    if configured:
+        ui_config.setup(box, HOST)
+    before, calls = tree_state(box.root), []
+    def probe(version):
+        calls.append(version)
+        assert tree_state(box.root) == before
+        raise RegistryProbeError(reason)
+    monkeypatch.setattr(ui_enable, 'probe_starter_registry', probe)
+    with pytest.raises(StateError, match='stopped at starter registry') as refused:
+        ui_cmd.run(['enable', HOST], box)
+    message = str(refused.value)
+    assert reason in message
+    assert 'ghcr.io' in message and 'pkg-containers.githubusercontent.com' in message
+    assert 'mirror' not in message
+    assert calls == [PIN.version]
+    assert tree_state(box.root) == before
+    assert not box.upgrade_lock.exists() and published[0].calls == []
+
+
+def test_registry_probe_runs_once_before_any_changes(box, published, monkeypatch):
+    before, calls = tree_state(box.root), []
+    def probe(version):
+        assert tree_state(box.root) == before
+        calls.append(version)
+    monkeypatch.setattr(ui_enable, 'probe_starter_registry', probe)
+    ui_cmd.run(['enable', HOST], box)
+    assert calls == [PIN.version]
+    assert published[0].calls[0] == 'artifact'
 
 
 def test_dns_mismatch_refuses_before_keys_and_prints_records(box, published, monkeypatch):
