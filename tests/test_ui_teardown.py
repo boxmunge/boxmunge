@@ -54,3 +54,30 @@ def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkey
     monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: calls.append(a))
     ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
     assert calls == ["keys", ("enable", "--now", "boxmunge-apid-worker.socket")]
+
+
+@pytest.mark.parametrize("probation", ["active", "unreadable", "empty"])
+def test_ui_setup_refuses_probation_before_keys_config_or_socket_changes(paths, monkeypatch, probation):
+    from boxmunge.commands import ui_cmd
+    from boxmunge.upgrade_state import write_probation
+    from boxmunge.plugin_store import require_stable_platform
+    monkeypatch.setattr(ui_cmd.os, "geteuid", lambda: 0)
+    paths.audit_log.touch()
+    if probation == "active":
+        write_probation(paths, "0.13.0", "blue")
+    else:
+        paths.probation.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        paths.probation.write_text("[" if probation == "unreadable" else "")
+    with pytest.raises(ValueError) as existing:
+        require_stable_platform(paths)
+    calls, writes = [], []
+    monkeypatch.setattr(ui_cmd.ui_config, "atomic_write_bytes", lambda *a, **kw: writes.append(a))
+    monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: calls.append(a))
+    with pytest.raises(ValueError) as refused:
+        ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
+    assert str(refused.value) == str(existing.value)
+    assert calls == [] and writes == []
+    assert paths.audit_log.read_bytes() == b""
+    assert not (paths.config / "ui-setup.lock").exists()
+    for name in ("ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui.json"):
+        assert not (paths.config / name).exists()

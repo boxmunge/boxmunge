@@ -43,6 +43,8 @@ def setup(paths, host):
     validate_host(host)
     if os.geteuid() != 0:
         raise StateError("UI setup needs the supervisor account. Run sudo boxmunge-server ui setup --auth-host " + host)
+    from boxmunge.plugin_store import require_stable_platform
+    require_stable_platform(paths)
     with exclusive_lock(paths.config / "ui-setup.lock"):
         if os.path.lexists(paths.config / "ui.json"):
             raise StateError("UI is already configured. Use ui auth-host set to change its passkey host.")

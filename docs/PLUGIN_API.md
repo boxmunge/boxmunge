@@ -560,7 +560,7 @@ grant and revision; a plugin cannot edit it. `plugin grants`, `plugin remove`
 and `plugin heal` are SSH-only. The gate and plugins use private ingress
 networks, mapped numeric UIDs, systemd sockets and read-only root filesystems.
 The installer records socket units in upgrade slots and restores their wiring
-after a swap. Units ship inactive. Plugin install and app-key provisioning refuse
+after a swap. Units ship inactive. Plugin install, `ui setup` and app-key provisioning refuse
 while an upgrade is in health probation, so the first opt-in cannot race an
 automatic rollback to a release without these features. Before forcing a
 downgrade below 0.13, run `sudo boxmunge-server plugin remove NAME` for each plugin,
