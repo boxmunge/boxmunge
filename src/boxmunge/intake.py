@@ -171,7 +171,7 @@ def validate_release_tree(
     from boxmunge.platform_names import require_project_names
     try:
         require_project_names(paths, project_name, manifest)
-    except ValueError as e:
+    except (ValueError, StateError) as e:
         raise IntakeError(str(e)) from e
 
     try:

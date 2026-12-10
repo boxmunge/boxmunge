@@ -332,3 +332,19 @@ def test_a_lock_error_inside_plugin_admission_is_not_called_a_busy_legacy_projec
     from boxmunge.fileutil import project_lock
     with project_lock(project, paths):
         pass
+
+
+@pytest.mark.parametrize("lenient", [False, True])
+def test_plugin_registry_read_failure_becomes_an_intake_refusal(paths, monkeypatch, lenient):
+    from boxmunge.intake import IntakeError, validate_release_tree
+    from boxmunge.state import StateError
+    project = "myapp"
+    directory = paths.project_dir(project)
+    directory.mkdir()
+    for name, text in release(project, "web").items():
+        (directory / name).write_text(text)
+    def unreadable(_):
+        raise StateError("Cannot read plugin registrations; repair plugins.yml")
+    monkeypatch.setattr("boxmunge.plugin_store.installed", unreadable)
+    with pytest.raises(IntakeError, match="Cannot read plugin registrations"):
+        validate_release_tree(directory, project, paths, "start", lenient_values=lenient)
