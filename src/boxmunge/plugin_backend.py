@@ -23,7 +23,7 @@ from boxmunge.dns_preflight import check_hosts, problem_lines
 from boxmunge.plugin_artifact import docker, inspect
 from boxmunge.plugin_host import gate_runtime, ingress, private_directory, systemctl, write
 from boxmunge.plugin_overlay import generate
-from boxmunge.project_registry import _add_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
+from boxmunge.project_registry import register_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
 from boxmunge.ui_config import read
 from boxmunge.userns.offset import remap_offset
 
@@ -157,7 +157,7 @@ class DockerPluginBackend:
         ownership.require(paths, name)
         write(runtime / "compose.yml", yaml.safe_dump(model))
         if name not in registry.names:
-            _add_project_locked(name, paths, plugin=True, read=registry)
+            register_project_locked(name, paths, plugin=True, read=registry)
 
     def _gate_user(self):
         uid = self.offset + 65530

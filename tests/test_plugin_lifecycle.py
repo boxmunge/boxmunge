@@ -275,3 +275,25 @@ def test_security_view_is_explicit_kept_on_update_and_can_be_revoked(manager, mo
     assert "security_view" in capsys.readouterr().out
     manager.grants("dashboard", observe=["myapp"], security_view=False)
     assert not manager.store.get("dashboard").security_view
+
+
+def test_install_reserves_name_atomically_with_its_provision_check(manager):
+    import fcntl
+    from boxmunge.lock_file import LockFile
+    checks = []
+    original_check, original_write = manager.backend.check_provision, manager.store.write
+    def assert_locked(stage):
+        with LockFile(manager.paths.state / ".registry.lock") as contender:
+            assert not contender.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB), stage
+        checks.append(stage)
+    def check(*args):
+        assert_locked("provision check")
+        original_check(*args)
+    def write(entries):
+        if entries.get("dashboard", {}).get("phase") == "installing":
+            assert_locked("installing registration")
+        original_write(entries)
+    manager.backend.check_provision = check
+    manager.store.write = write
+    assert install(manager)["phase"] == "active"
+    assert checks == ["provision check", "installing registration"]

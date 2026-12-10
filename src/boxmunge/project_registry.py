@@ -301,10 +301,10 @@ def add_project(name: str, paths: BoxPaths, *, plugin: bool = False) -> None:
     if not plugin:
         require_ordinary_project(name, paths)
     with registry_lock(paths):
-        _add_project_locked(name, paths, plugin=plugin)
+        register_project_locked(name, paths, plugin=plugin)
 
 
-def _add_project_locked(name: str, paths: BoxPaths, *, plugin: bool = False,
+def register_project_locked(name: str, paths: BoxPaths, *, plugin: bool = False,
                         read: RegistryRead | None = None) -> None:
     """Register under registry_lock, optionally from its pre-publication read.
 

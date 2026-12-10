@@ -4,7 +4,7 @@ from dataclasses import asdict
 
 from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
-from boxmunge.fileutil import exclusive_lock, project_lock
+from boxmunge.fileutil import exclusive_lock, project_lock, registry_lock
 from boxmunge.paths import validate_project_name
 from boxmunge.plugin_manifest import release_manifest
 from boxmunge.plugin_grant_map import request, registration, intersection, declaration, describe
@@ -65,7 +65,7 @@ class PluginManager:
                     entry = {"revision": generate_ulid(), **granted,
                         "host": ui_host, "uid": uid, "security_view": security_view, "phase": "installing", "data_limit_bytes": data_limit_bytes,
                         "release": {"image": artifact["image"], "version": version, "publisher": asdict(publisher), "role": block["role"]}}
-                    with locked_platform_projects(self.paths):
+                    with locked_platform_projects(self.paths), registry_lock(self.paths):
                         require_plugin_names(self.paths, name, installed_plugins=entries)
                         self.backend.check_provision(name, entry, artifact["manifest"])
                         entries[name] = entry
