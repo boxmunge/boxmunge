@@ -319,6 +319,16 @@ jobs:
           else
             echo "this runner's kernel has no AppArmor user-namespace restriction"
           fi
+      - name: Make the build workers' account, as install does
+        if: steps.scope.outputs.relevant == 'true'
+        # Every project build runs its worker as boxmunge-build: the script
+        # install.sh runs, judged by this checkout's own code (env-active is
+        # the job's Python, where boxmunge is installed).
+        run: |
+          mkdir -p "$RUNNER_TEMP/bm-root"
+          ln -sfn "$(python -c 'import sys; print(sys.prefix)')" "$RUNNER_TEMP/bm-root/env-active"
+          sudo BOXMUNGE_ROOT="$RUNNER_TEMP/bm-root" FROM_UPGRADE_SHIM=0 bash bootstrap/build-worker-user.sh
+          getent passwd boxmunge-build
       - name: Integration tests (real Docker)
         if: steps.scope.outputs.relevant == 'true'
         env:

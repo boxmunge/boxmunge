@@ -356,21 +356,33 @@ project's start refuses a pinned tag that no longer names the image autofix buil
 (see CVE_POLICY.md, "Patched images").
 
 Each project uses its own BuildKit worker and cache: a container named
-`boxmunge-build-<project>` with a volume of the same name, which buildx reaches
-as the builder `boxmunge-<project>`. It is created on the first build and
-removed, cache included, by `project-delete`. Staging and autofix use the same
-project's worker. A missing or failed worker, or one made from another BuildKit
-image or configuration (after an upgrade), is recreated with a message; its
-cache is kept.
+`boxmunge-build-<project>` with the cache volume `boxmunge-build-<project>.cache`,
+which buildx reaches as the builder `boxmunge-<project>`. It is created on the
+first build and removed, cache included, by `project-delete`. Staging and
+autofix use the same project's worker. A missing or failed worker, or one made
+from another BuildKit image or configuration (after an upgrade), is recreated
+with a message; its cache is kept, unless it was made for other ids (below),
+when it is dropped and the next build starts cold. Releases before 0.12.8 kept
+the cache in a volume named like the worker; a new worker removes it.
 
 The worker runs BuildKit rootless. It is an ordinary container, not privileged,
 in the daemon's user namespace (on a remapped box, the project containers'
-range). A build step's root is the worker's user, container uid 1000, and its
-other ids are subordinate ids: on a remapped box, every container id but 0 and
-1000, all inside the box's remapped range; otherwise 100000-165535, which no
-host account uses. On a box that does not remap, container uid 1000 is host
-uid 1000, often the first login account, so build steps share that account's
-per-user kernel limits (its process count, for example), though not its files.
+range), as the uid and gid of the system account `boxmunge-build`: no login, no
+home, in no other group, made by the install and every upgrade (`health` warns,
+as `build-account`, when it is missing or unusable, and builds fail naming the
+fix). A build step's root is that uid, and its other ids are subordinate ids:
+on a remapped box, every container id but 0 and the account's, all inside the
+box's remapped range, where the account only supplies the numbers; otherwise
+the account's own block of 65536 subordinate ids, reserved for it in
+`/etc/subuid` and `/etc/subgid` above 1,000,000, clear of every other account's
+range and id (builds refuse, and `health` warns, if another account's range or
+id comes to overlap it). On a box that does not remap, the worker runs as that
+account on the host, which nobody logs in as. Before 0.12.8 it was uid 1000,
+often the first login account, and steps used 100000-165535, which cloud
+images usually give that same account as its subordinate range. Its uid is a
+system one, so a project service may run as the same number (images often use
+999): a number, not an account, which gives neither access to the other's files
+outside Docker. All projects' workers share the account.
 Rootless BuildKit gives each build step a user namespace of its own, which
 Docker's default seccomp profile, AppArmor profile and masked `/proc` paths
 forbid, so the worker runs without those three: build steps reach a wider
