@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+import subprocess
 from pathlib import Path
 from typing import Callable
 
@@ -30,6 +31,23 @@ _TIMEOUT = 3600
 
 class OrphanError(MigrationError):
     """An orphan's data cannot safely be archived or removed."""
+
+
+def gnu_tar_problem() -> str | None:
+    """Why `tar` cannot archive orphans (it must be GNU tar: pax with numeric
+    owners, xattrs and ACLs), or None."""
+    try:
+        out = subprocess.run(["tar", "--version"], capture_output=True, text=True,
+                             timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        found = str(e)
+    else:
+        found = (out.stdout.splitlines() or [out.stderr.strip()])[0]
+        if out.returncode == 0 and found.startswith("tar (GNU tar)"):
+            return None
+    return (f"orphan anonymous volumes are archived with GNU tar (numeric owners, xattrs, "
+            f"ACLs), but tar --version gives {found!r}; install GNU tar (apt-get install "
+            f"tar), then retry")
 
 
 def _orphans(inv: Inventory) -> list[VolumeEntry]:

@@ -126,6 +126,7 @@ def namespaces(inv: Inventory, r: Report) -> None:
 
 def volumes(inv: Inventory, r: Report, *, forward: bool) -> None:
     by_volume = {m.name: (c, m) for c in inv.containers for m in c.mounts if m.type == "volume"}
+    orphans = False
     for v in inv.volumes:
         if v.driver != "local" or v.options:
             r.refusals.append(f"volume {v.name}: driver {v.driver!r} with options {v.options}; only "
@@ -142,6 +143,7 @@ def volumes(inv: Inventory, r: Report, *, forward: bool) -> None:
                 f"Adopt it: boxmunge data adopt {c.compose_project} {c.service}:{m.destination} "
                 f"<name>, add <name>:{m.destination} to the service, and redeploy")
         elif forward:
+            orphans = True
             r.notes.append(f"orphan anonymous volume {v.name} will be archived under "
                            "upgrade-root/userns-orphans, verified, then removed")
         else:
@@ -151,6 +153,11 @@ def volumes(inv: Inventory, r: Report, *, forward: bool) -> None:
                 f"Copy out what you need (docker run --rm -v {v.name}:/v:ro -v \"$PWD\":/out "
                 f"<image with tar> tar -C /v -cf /out/{v.name[:12]}.tar .), then remove it: "
                 f"docker volume rm {v.name}")
+    if orphans:
+        from boxmunge.userns.orphans import gnu_tar_problem
+        problem = gnu_tar_problem()
+        if problem:
+            r.refusals.append(problem)
 
 
 def _names(img: ImageEntry) -> str:

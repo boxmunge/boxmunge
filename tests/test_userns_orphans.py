@@ -300,3 +300,36 @@ def test_orphan_archive_size_counts_toward_the_disk_need(tmp_path, monkeypatch) 
         assert bool(r.refusals) is refused, (free, r.refusals)
         if refused:
             assert "1.100 GB needed" in r.refusals[0] and "orphan archives" in r.refusals[0]
+
+
+@pytest.mark.parametrize("answer, ok", [
+    ((0, "tar (GNU tar) 1.35\nCopyright...", ""), True),
+    ((1, "", "tar: unrecognized option '--version'\nBusyBox v1.37.0"), False),
+    ((0, "bsdtar 3.7.2 - libarchive 3.7.2", ""), False),
+    (FileNotFoundError(2, "No such file or directory: 'tar'"), False),
+])
+def test_orphans_are_refused_without_gnu_tar(monkeypatch, tmp_path, answer, ok) -> None:
+    from boxmunge.userns import preflight_checks as checks
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if isinstance(answer, Exception):
+            raise answer
+        rc, out, err = answer
+        return SimpleNamespace(returncode=rc, stdout=out, stderr=err)
+    monkeypatch.setattr(ar.subprocess, "run", run)
+    orphan = VolumeEntry(NAME, "local", {}, {}, str(tmp_path / "_data"), False, True, True)
+    r = checks.Report()
+    checks.volumes(Inventory("overlay2", "", str(tmp_path), "29.0", volumes=[orphan]), r,
+                   forward=True)
+    assert calls == [["tar", "--version"]]
+    assert r.ok is ok, r.refusals
+    if not ok:
+        assert "install GNU tar (apt-get install tar)" in r.refusals[0]
+    # No orphan to archive: tar is not asked.
+    calls.clear()
+    attached = VolumeEntry(NAME, "local", {}, {}, "/x", False, False, True)
+    checks.volumes(Inventory("overlay2", "", str(tmp_path), "29.0", volumes=[attached]),
+                   checks.Report(), forward=True)
+    assert calls == []
