@@ -44,12 +44,12 @@ def _compose(project: str) -> str:
     return yaml.safe_dump({
         "services": {
             "web": {
-                "image": "nginx",
+                "image": "nginx:1.27-alpine",
                 "networks": ["internal"], "configs": ["appconf"],
                 "volumes": ["data:/var/data", "./appconfig:/etc/app:ro",
                             "./site.conf:/etc/site.conf:ro", "./uploads:/uploads"],
             },
-            "db": {"image": "postgres", "networks": ["internal"],
+            "db": {"image": "postgres:16-alpine", "networks": ["internal"],
                    "volumes": ["./dbdata/pg:/var/lib/postgresql/data"]},
         },
         # Explicit own names: allowed by validation, the same as Compose's.

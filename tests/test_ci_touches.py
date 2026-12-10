@@ -4,6 +4,7 @@ whether CI's arm64 job does its work or reports a skip. The job always runs
 (a required check must report); only its steps are conditional."""
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -144,20 +145,23 @@ def test_the_scope_step_fails_on_any_other_exit(tmp_path: Path, rc: int, job: st
 
 
 GATE = "steps.scope.outputs.relevant == 'true'"
+MISS = "steps.cache.outputs.cache-hit != 'true'"
 
 
 def _gated(step: dict) -> bool:
     """A work step runs only when the scope step found the change relevant:
     on the gate alone; the Docker Hub login also only when the credentials
     exist; the test report's upload, which must also run after a failure, on
-    the gate unless cancelled."""
+    the gate unless cancelled, and so does the mirror's miss check; the images
+    job's fetch only on a cache miss."""
     cond = step.get("if", "")
     uses = step.get("uses", "")
     if uses.startswith("docker/login-action@"):
         return cond == f"{GATE} && env.DOCKERHUB_LOGIN == 'true'"
-    if uses.startswith("actions/upload-artifact@"):
+    if uses.startswith("actions/upload-artifact@") or "ci-image-mirror.sh misses" in step.get(
+            "run", ""):
         return cond == f"${{{{ !cancelled() && {GATE} }}}}"
-    return cond == GATE
+    return cond in (GATE, f"{GATE} && {MISS}")
 
 
 def test_the_arm64_job_always_runs_and_gates_its_steps() -> None:
@@ -213,7 +217,7 @@ def test_outside_with_an_unknown_base_does_the_work(repo: Path) -> None:
     assert _outside(repo, ZERO).returncode == 0
 
 
-@pytest.mark.parametrize("job", ["integration", "userns-dind"])
+@pytest.mark.parametrize("job", ["images", "integration", "userns-dind"])
 def test_the_docker_jobs_always_run_and_gate_their_steps(job: str) -> None:
     ci = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())
     spec = ci["jobs"][job]
@@ -229,7 +233,7 @@ def test_the_docker_jobs_always_run_and_gate_their_steps(job: str) -> None:
     assert work and all(_gated(s) for s in work)
 
 
-@pytest.mark.parametrize("job", ["integration", "userns-dind"])
+@pytest.mark.parametrize("job", ["images", "integration", "userns-dind"])
 @pytest.mark.parametrize("touches_rc", [0, 1, 2])
 def test_a_push_to_main_runs_the_docker_tiers_in_full(tmp_path: Path, job: str,
                                                       touches_rc: int) -> None:
@@ -237,6 +241,37 @@ def test_a_push_to_main_runs_the_docker_tiers_in_full(tmp_path: Path, job: str,
     proc = _scope(touches_rc, tmp_path, job, event="push")
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.endswith("relevant=true\n")
+
+
+def _cache_steps(steps: list[dict], action: str) -> list[dict]:
+    return [s for s in steps if s.get("uses", "").startswith(f"actions/cache/{action}@")]
+
+
+def test_the_docker_jobs_restore_the_images_job_cache_or_fail() -> None:
+    """Every Docker job but arm64 runs after the images job and restores the
+    very entry it saved (same key, same paths), failing on a miss rather than
+    pulling from Docker Hub; only the images job fetches, only on a miss."""
+    jobs = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
+    lookup, = _cache_steps(jobs["images"]["steps"], "restore")
+    save, = _cache_steps(jobs["images"]["steps"], "save")
+    assert lookup["with"]["lookup-only"] is True and save["if"] == f"{GATE} && {MISS}"
+    assert lookup["with"]["key"] == save["with"]["key"] == "${{ steps.key.outputs.key }}"
+    assert jobs["images"]["outputs"]["key"] == "${{ steps.key.outputs.key }}"
+    secret_steps = [s for s in jobs["images"]["steps"] if "secrets." in json.dumps(s)]
+    assert [s["run"].split() for s in secret_steps] == [
+        ["bash", "scripts/ci-image-mirror.sh", "install",
+         "bash", "scripts/ci-image-mirror.sh", "serve", "proxy"]]
+    for job in ("integration", "userns-dind"):
+        assert jobs[job]["needs"] == "images" and "env" not in jobs[job]
+        restore, = _cache_steps(jobs[job]["steps"], "restore")
+        assert restore["with"] == {"path": save["with"]["path"],
+                                   "key": "${{ needs.images.outputs.key }}",
+                                   "fail-on-cache-miss": True}
+        runs = [s.get("run", "") for s in jobs[job]["steps"]]
+        assert any("ci-image-mirror.sh use" in r and "ci-image-mirror.sh canary" in r
+                   for r in runs)
+        assert "ci-image-mirror.sh misses" in runs[-2]  # before the report's upload
+        assert all("login-action" not in s.get("uses", "") for s in jobs[job]["steps"])
 
 
 # Where a file the Docker tiers read names a skippable path, and why that is
