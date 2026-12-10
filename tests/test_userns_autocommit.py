@@ -87,7 +87,7 @@ def test_missing_or_stale_coverage_never_commits(paths, ready, change):
         if change == "late": doc["first_tick"] = (START + timedelta(hours=2)).isoformat()
         if change == "gap": doc["max_gap_s"] = 3601
         if change == "stale": doc["last_tick"] = (NOW - timedelta(minutes=16)).isoformat()
-        if change == "future": doc["last_tick"] = (NOW + timedelta(minutes=1)).isoformat()
+        if change == "future": doc["last_tick"] = (NOW + timedelta(minutes=6)).isoformat()
         if change == "other": doc["applied_at"] = (START - timedelta(days=2)).isoformat()
         ledger.write_private(paths, ledger.LEDGER, doc)
     auto.run_auto(paths, now=NOW)
@@ -356,3 +356,16 @@ def test_an_applied_migration_with_the_same_record_stays_blocked(paths, ready, l
     expected = "covers only since" if ledger_state == "restarted" else "health record stale"
     assert expected in load_journal(paths).items[auto.BLOCKED_ITEM]
 
+
+def test_a_busy_alert_lock_still_keeps_the_reason_and_logs(paths, ready, monkeypatch):
+    from boxmunge.fileutil import LockError
+    from boxmunge.health_checks import userns as hc
+    commits, alerts, _ = ready
+    def busy(*args, **kw):
+        raise LockError("userns-alert.lock is busy")
+    monkeypatch.setattr(hc, "alert_once", busy)
+    monkeypatch.setattr(auto, "fresh_health", lambda paths: ["docker: unavailable"])
+    assert auto.run_auto(paths, now=NOW) == 0
+    assert load_journal(paths).items[auto.BLOCKED_ITEM] == "docker: unavailable"
+    assert not commits and not alerts.called
+    assert "alert not sent: userns-alert.lock is busy" in paths.log_file.read_text()

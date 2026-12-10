@@ -76,6 +76,11 @@ def _journal_check(paths: BoxPaths, now: datetime) -> HealthCheck | None:
         except ValueError as exc:
             return HealthCheck(NAME, "error", f"cannot read migration soak time: {exc}")
         until = applied + SOAK
+        from boxmunge.userns.soak_ledger import coverage_start
+        started = coverage_start(paths, str(j.applied_at))
+        if started is not None:
+            # Coverage that restarted after a gap needs its own 48 hours.
+            until = max(until, started + SOAK)
         if now < until:
             return HealthCheck(NAME, "ok", f"remapped; soaking until {until.isoformat()}; "
                                "commits automatically if healthy")

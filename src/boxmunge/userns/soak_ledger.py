@@ -16,6 +16,8 @@ LEDGER = "userns-soak.json"
 COVERAGE = timedelta(hours=48)
 # A longer silence (power off, a stopped timer, a clock jump) restarts it.
 MAX_GAP = timedelta(hours=1)
+# A backwards clock step this small is an adjustment, not lost coverage.
+CLOCK_SLACK = timedelta(minutes=5)
 MANUAL_COMMIT = "sudo /opt/boxmunge/bin/boxmunge-upgrade userns-commit"
 
 
@@ -63,7 +65,7 @@ def ledger_reason(paths, applied_at: str, now: datetime) -> str | None:
             raise ValueError("coverage gap exceeds one hour or is invalid")
         # Not anchored to applied_at: a clock set back restarts coverage
         # (record_tick), possibly before the migration's own timestamp.
-        if not first <= last <= now:
+        if not first <= last <= now + CLOCK_SLACK:
             raise ValueError("record timestamps are inconsistent")
         if now - last > timedelta(minutes=15):
             raise ValueError("last tick is older than 15 minutes")
@@ -88,14 +90,29 @@ def ledger_reason(paths, applied_at: str, now: datetime) -> str | None:
     return None
 
 
+def coverage_start(paths, applied_at: str) -> datetime | None:
+    """When the current health coverage began, or None when the ledger is
+    missing, unreadable here (it is root's) or for another migration."""
+    try:
+        doc = read_private(paths, LEDGER)
+        if doc.get("applied_at") != applied_at:
+            return None
+        return timestamp(doc["first_tick"])
+    except (OSError, JournalError, ValueError, TypeError, KeyError):
+        return None
+
+
 def record_tick(paths, what: list[str], *, now: datetime | None = None) -> None:
     """Append one tick, only while applied. Never replace an unreadable record."""
-    now = now or datetime.now(timezone.utc)
+    given = now
     journal = load_journal(paths)
     if state(journal) not in (State.APPLIED, State.COMMITTING):
         return
     _checked_dir(paths, create=True)
     with exclusive_lock(paths.upgrade_root / "userns-soak.lock"):
+        # Read the clock under the lock: two check-alls at once must not
+        # record an earlier tick after a later one.
+        now = given or datetime.now(timezone.utc)
         try:
             doc = read_private(paths, LEDGER)
         except FileNotFoundError:
@@ -105,6 +122,10 @@ def record_tick(paths, what: list[str], *, now: datetime | None = None) -> None:
                    "last_tick": now.isoformat(), "max_gap_s": 0, "last_bad": None}
         else:
             gap = now - timestamp(doc["last_tick"])
+            if timedelta(0) > gap >= -CLOCK_SLACK:
+                # A step back of a few minutes (a clock adjustment) is not a
+                # gap in coverage: keep the later tick.
+                now, gap = timestamp(doc["last_tick"]), timedelta(0)
             if gap < timedelta(0) or gap > MAX_GAP:
                 # Unobserved time, or a clock that moved backwards: coverage
                 # restarts now rather than blocking for ever.

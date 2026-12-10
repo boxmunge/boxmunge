@@ -319,3 +319,19 @@ def test_internal_health_context_checks_physical_remap_during_commit(paths, monk
     assert hc.check_docker_userns(paths, now=T0 + timedelta(hours=49)).status == "ok"
     monkeypatch.setattr(offset, "docker_info", lambda: {**remapped_info(), "SecurityOptions": []})
     assert hc.check_docker_userns(paths, now=T0 + timedelta(hours=49)).status == "error"
+
+
+def test_soak_status_shows_the_later_time_after_coverage_restarted(paths, monkeypatch):
+    from boxmunge.userns import soak_ledger as ledger
+    from boxmunge.userns.journal import FORWARD, Journal, save_journal
+    remap_box(paths, monkeypatch)
+    _caddyfile(paths)
+    save_journal(paths, Journal(FORWARD, "applied", S, applied_at=T0.isoformat()))
+    restarted = T0 + timedelta(hours=20)  # a power-off restarted coverage
+    ledger.write_private(paths, ledger.LEDGER, {
+        "version": 1, "applied_at": T0.isoformat(), "first_tick": restarted.isoformat(),
+        "last_tick": (T0 + timedelta(hours=47)).isoformat(), "max_gap_s": 300, "last_bad": None})
+    _as_root(monkeypatch)
+    check = hc.check_docker_userns(paths, now=T0 + timedelta(hours=47))
+    assert check.status == "ok"
+    assert f"soaking until {(restarted + timedelta(hours=48)).isoformat()}" in check.detail

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.docker_run import DockerError
+from boxmunge.fileutil import LockError
 from boxmunge.log import log_error, log_operation
 from boxmunge.notify import notify
 from boxmunge.userns.commit import SOAK, commit
@@ -95,11 +96,18 @@ def _blocked(paths, reason: str, now: datetime, *, alert_key: str = BLOCKED_ALER
     except (OSError, JournalError) as exc:
         log_error(COMPONENT, f"Cannot record the automatic commit reason in the journal: {exc}", paths)
         latest = None
-    alert_once(paths, alert_key, now,
-               lambda: notify(paths, title, reason, component=COMPONENT, priority=1))
+    # The journal first: a busy alert lock must not lose the reason.
     if latest is not None:
         latest.items[BLOCKED_ITEM] = reason
-        save_journal(paths, latest)
+        try:
+            save_journal(paths, latest)
+        except (OSError, JournalError) as exc:
+            log_error(COMPONENT, f"Cannot record the automatic commit reason in the journal: {exc}", paths)
+    try:
+        alert_once(paths, alert_key, now,
+                   lambda: notify(paths, title, reason, component=COMPONENT, priority=1))
+    except LockError as exc:
+        log_error(COMPONENT, f"Automatic commit alert not sent: {exc}", paths)
 
 
 def _run(paths, now: datetime) -> int:

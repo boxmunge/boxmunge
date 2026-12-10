@@ -117,3 +117,50 @@ def test_only_a_project_error_marks_the_soak_unhealthy(paths, box, monkeypatch, 
     check_all.run_check_all(paths, read_only=False)
     bad = ledger.read_private(paths, ledger.LEDGER)["last_bad"]
     assert (bad is not None) == (status == 2)
+
+
+def test_a_small_backwards_clock_step_keeps_coverage(paths, box):
+    last = tick_through(paths, APPLIED, APPLIED + timedelta(hours=48, minutes=5))
+    before = ledger.read_private(paths, ledger.LEDGER)
+    stepped = last - timedelta(minutes=2)
+    ledger.record_tick(paths, [], now=stepped)
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    assert doc["first_tick"] == before["first_tick"] == APPLIED.isoformat()
+    assert ledger.timestamp(doc["last_tick"]) >= last
+    assert ledger.ledger_reason(paths, APPLIED.isoformat(), stepped) is None
+    ledger.record_tick(paths, [], now=stepped + TICK)
+    assert ledger.read_private(paths, ledger.LEDGER)["first_tick"] == APPLIED.isoformat()
+
+
+def test_a_larger_backwards_clock_step_restarts_coverage(paths, box):
+    last = tick_through(paths, APPLIED, APPLIED + timedelta(hours=48, minutes=5))
+    stepped = last - timedelta(minutes=10)
+    ledger.record_tick(paths, [], now=stepped)
+    doc = ledger.read_private(paths, ledger.LEDGER)
+    assert doc["first_tick"] == doc["last_tick"] == stepped.isoformat()
+    assert "covers only since" in ledger.ledger_reason(paths, APPLIED.isoformat(), stepped)
+
+
+def test_the_tick_reads_the_clock_under_the_ledger_lock(paths, box, monkeypatch):
+    from contextlib import contextmanager
+    events = []
+    real_lock = ledger.exclusive_lock
+
+    @contextmanager
+    def lock(path):
+        with real_lock(path):
+            events.append("locked")
+            yield
+        events.append("unlocked")
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            events.append("clock")
+            return APPLIED + TICK
+
+    monkeypatch.setattr(ledger, "exclusive_lock", lock)
+    monkeypatch.setattr(ledger, "datetime", Clock)
+    ledger.record_tick(paths, [])
+    assert events == ["locked", "clock", "unlocked"]
+    assert ledger.read_private(paths, ledger.LEDGER)["last_tick"] == (APPLIED + TICK).isoformat()
