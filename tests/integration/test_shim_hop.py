@@ -19,23 +19,26 @@ bundle's shim must be one self-contained file; the new shim, once installed,
 must wait for the old shim's upgrade and honour the probation it starts. A
 hop whose apply fails after the swap is rolled back by the old shim, which
 must take away the units this release added and put back the ones it
-retired: that is why the floor is at least 0.11.11, the first shim that does
-(0.11.12 is the floor because 0.11.11's readiness check is broken).
+retired. The floor is 0.12.8: its shim also migrates Docker user namespaces
+before the slot switch to 0.13, which the hop's box, already remapped (as
+the 0.12.8 shim's `userns-migrate` leaves one), passes through: the shim
+asks the live release whether an off-site backup acknowledgement is needed
+and finds nothing left to migrate.
 
-The old shims in old_shims/ are released files. Below the floor: v0.11.10
-(the shim of the release before the floor) and v0.11.0, each tag's
+The old shims in old_shims/ are released files. Below the floor: v0.11.12
+(the previous floor and bridge release) extracted from its published release
+bundle (its SHA256SUMS checked); v0.11.10 and v0.11.0, each tag's
 `scripts/build-shim.py` output; v0.10.1; v0.10.0 (byte for byte the shim
 every release from v0.9.2 to v0.10.0 shipped, so also that of a box on
 v0.9.16); v0.9.1 (the shim of every release from v0.7.0 to v0.9.1, whose
 import test reads `boxmunge.__version__`); and v0.6.3 (the same import test,
-and it never runs install.sh). At the floor: v0.11.12, extracted from the
+and it never runs install.sh). At the floor: v0.12.8, extracted from the
 published release bundle (its SHA256SUMS checked), the shim of the floor and
 bridge release, which every box below the floor arrives with.
 
-The bridge release here is a stand-in that ships the real v0.11.12 shim: its
-own pre-flight is not run. A box below 0.11.0 told to install it is refused
-by the real 0.11.12 in turn, which names 0.11.6 (tests/test_upgrade_floor.py
-of that release).
+The bridge release here is a stand-in that ships the real v0.12.8 shim: its
+own pre-flight is not run, so a box below 0.12.8's own floor (0.11.11) is
+not refused by it here.
 
 The image has sudo, so each sudo rule a shim writes is checked by the real
 visudo.
@@ -61,7 +64,7 @@ REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 BASE = "python:3.13-slim"
 # The release under test: this tree, numbered as the release it becomes.
-NEW = "0.12.0"
+NEW = "0.13.0"
 # deploy's sudo rule as this release's shim writes it (sudoers_rule).
 SHIM = "/opt/boxmunge/bin/boxmunge-upgrade"
 SIGNER = "/opt/boxmunge/bin/boxmunge-backup-sign"
@@ -146,6 +149,7 @@ def test_bundle_ships_one_self_contained_shim(bundle: Path) -> None:
 
 
 @pytest.mark.parametrize(("old_shim", "installed", "stopped_at"), [
+    ("boxmunge-upgrade-v0.11.12", "0.11.12", "dry-run upgrade"),
     ("boxmunge-upgrade-v0.11.10", "0.11.10", "dry-run upgrade"),
     ("boxmunge-upgrade-v0.11.0", "0.11.0", "dry-run upgrade"),
     ("boxmunge-upgrade-v0.10.1", "0.10.1", "dry-run upgrade"),
@@ -185,20 +189,15 @@ def test_below_the_floor_the_release_is_refused_and_the_bridge_release_still_ins
     assert facts["clear_rc"] == "0" and facts["CLEARED_BLOCKLIST"] == "none", log
 
 
-FLOOR_SHIM = ("boxmunge-upgrade-v0.11.12", "0.11.12")
-# The units this release adds, and the timers it retires (shim_hop.sh's box
-# starts with the previous release's).
+FLOOR_SHIM = ("boxmunge-upgrade-v0.12.8", "0.12.8")
+# The units this release adds to 0.12.8's, and the ones it retires (none);
+# shim_hop.sh's box starts with 0.12.8's.
 ADDED = ("boxmunge-apid-gate.service", "boxmunge-apid-gate.socket",
          "boxmunge-apid-worker.service", "boxmunge-apid-worker.socket",
          "boxmunge-apid@.service", "boxmunge-apid@.socket",
          "boxmunge-app-admin.service", "boxmunge-gate.service",
-         "boxmunge-audit-rotate.service", "boxmunge-audit-rotate.timer",
-         "boxmunge-autofix.service", "boxmunge-docker-patch.service",
-         "boxmunge-docker-patch.timer", "boxmunge-jobs.path", "boxmunge-jobs.service",
-         "boxmunge-kev-watch.service", "boxmunge-kev-watch.timer",
-         "boxmunge-log-retention.service", "boxmunge-log-retention.timer",
-         "boxmunge-maintenance.service", "boxmunge-maintenance.timer")
-RETIRED = ("boxmunge-container-update.timer", "boxmunge-cve-scan.timer")
+         "boxmunge-userns-commit.service", "boxmunge-userns-commit.timer")
+RETIRED: tuple[str, ...] = ()
 
 
 @pytest.mark.parametrize("mode", ["ok", "fail"])
@@ -209,18 +208,21 @@ def test_old_shim_hop_leaves_a_working_shim(
     log = facts["log"]
     assert "Pre-flight FAILED" not in log, log
     assert "Dry-run complete. Nothing was written." in log, log
-    assert facts["SHIM_IS"] == "boxmunge-upgrade", log
+    # The box is already remapped: the 0.12.8 shim's userns step, run for a
+    # target of 0.13 or later, has nothing to migrate.
+    assert "already remapped; nothing to migrate" in log, log
     # What a missing library looks like: the source loader's refusal, or a
     # function that was never defined.
     assert "unbuilt source shim" not in log and "command not found" not in log, log
     assert facts["check-probation_rc"] == "0", log
-    # 0.11.12 had no jobs gate: the new shim made it, deploy's, as install does.
+    # 0.12.8's install made the jobs gate, deploy's; the hop leaves it so.
     assert facts["JOBS_GATE"] == "deploy:deploy:750,deploy:deploy:660", log
     # install.sh, run by the shim, leaves the previous release (the rollback
     # target) alone: nothing installed into it.
     assert facts["ENV_A_PIP_CALLS"] == "0", log
     if mode == "ok":
         assert facts["hop_rc"] == "0", log
+        assert facts["SHIM_IS"] == "boxmunge-upgrade", log
         # Mid-hop, the old shim holds the upgrade lock; the new shim it
         # installed must not start a second upgrade or act on probation.
         assert facts["during_target_rc"] == "1", log
@@ -232,8 +234,10 @@ def test_old_shim_hop_leaves_a_working_shim(
         assert facts["VERSION_BEFORE_APPLY"] == f"{installed}+abc1234", log
         assert facts["VERSION_RECORD"] == f"{NEW}+abc1234", log
         # The new shim honours the probation the old one started.
-        assert facts["run_rc"] == "0" and "is on probation" in facts["run_out"], log
+        assert facts["run-next_rc"] == "0" and "is on probation" in facts["run-next_out"], log
         assert facts["target_rc"] == "1" and "is on probation" in facts["target_out"], log
+        # A release below the one now live is a downgrade, refused first.
+        assert facts["run_rc"] == "1" and "Refusing to downgrade" in facts["run_out"], log
         # install.sh had the new shim write deploy's rule, through visudo:
         # nothing else in it.
         after = [line for line in facts["sudoers_after_hop"].splitlines()
@@ -244,21 +248,24 @@ def test_old_shim_hop_leaves_a_working_shim(
         assert "restoring them" not in facts["check-probation_out"], log
         assert facts["UNITS_AFTER_COMMANDS"] == facts["UNITS"], log
     else:
-        # install.sh failed: the upgrade stops before the swap.
+        # install.sh failed: the upgrade stops before the swap, and the 0.12.8
+        # shim puts itself back, so the next attempt runs the installed
+        # release's shim, not an unproven new one.
         assert facts["hop_rc"] == "1", log
+        assert facts["SHIM_IS"] == old_shim, log
         assert facts["LIVE"] == "/opt/boxmunge/env-a" and facts["PROBATION"] == "no", log
         assert facts["VERSION_RECORD"] == f"{installed}+abc1234", log
         # Upgrades still run: one below 0.13 gets as far as the (absent) download.
         assert "Failed to download bundle" in facts["run_out"], log
-        # The auto-update timer defers a release that migrates the Docker daemon.
-        assert facts["run-bridge_rc"] == "0", log
-        assert ("0.13.x migrates the Docker daemon; run upgrade --target by hand"
-                in facts["run-bridge_out"]), log
-        assert "Failed to download bundle" not in facts["run-bridge_out"], log
+        # So does one of 0.13 or later: the box is remapped, so the timer has
+        # no daemon migration to defer (an unremapped box's deferral is
+        # tests/shim/test_userns_bridge.sh's).
+        assert "Failed to download bundle" in facts["run-next_out"], log
+        assert "migrates the Docker daemon" not in facts["run-next_out"], log
 
 
 def test_a_failed_hop_from_the_floor_puts_the_previous_units_back(bundle: Path, image: str) -> None:
-    """The apply fails after the swap: the 0.11.12 shim that started the
+    """The apply fails after the swap: the 0.12.8 shim that started the
     upgrade rolls it back, and with it the units this release's install.sh
     put in place."""
     old_shim, installed = FLOOR_SHIM
@@ -272,19 +279,21 @@ def test_a_failed_hop_from_the_floor_puts_the_previous_units_back(bundle: Path, 
     after_install = facts["UNITS_AFTER_INSTALL_SH"].split(",")
     assert set(ADDED) <= set(after_install) and not set(RETIRED) & set(after_install), log
     # ...and the rollback put back the previous release's: the added timers
-    # disabled and removed, the retired ones back and enabled. 0.11.12's
-    # restore knows only .service and .timer files, leaving new paths and
-    # sockets for the installed shim to heal below. Other additions are gone.
+    # disabled and removed, its own timers and paths (and any retired) back
+    # and enabled. 0.12.8's restore knows only .service, .timer and .path
+    # files, leaving new sockets for the installed shim to heal below. Other
+    # additions are gone.
     old_units = set(facts["UNITS_BEFORE"].split(","))
-    unknown_kinds = {u for u in ADDED if u.endswith((".path", ".socket"))}
+    unknown_kinds = {u for u in ADDED if u.endswith(".socket")}
     assert set(facts["UNITS"].split(",")) == old_units | unknown_kinds, log
-    assert set(facts["DISABLED"].split(",")) == {u for u in ADDED if u.endswith(".timer")}, log
-    assert set(RETIRED) <= set(facts["ENABLED"].split(",")), log
+    assert set(facts["DISABLED"].split(",")) == {u for u in ADDED if u.endswith((".timer", ".path"))}, log
+    old_watchers = {u for u in old_units if u.endswith((".timer", ".path"))}
+    assert old_watchers | set(RETIRED) <= set(facts["ENABLED"].split(",")), log
     # ...which the new shim, on disk since before the swap, removes at its
     # first check-probation: the live slot's record does not have it.
     assert facts["SHIM_IS"] == "boxmunge-upgrade", log
     assert facts["check-probation_rc"] == "0", log
-    assert "Removed boxmunge-jobs.path: the release on slot a does not ship it" in \
+    assert "Removed boxmunge-apid-gate.socket: the release on slot a does not ship it" in \
         facts["check-probation_out"], log
     assert facts["UNITS_AFTER_COMMANDS"] == facts["UNITS_BEFORE"], log
     assert "boxmunge-legacy.socket" in old_units, log
