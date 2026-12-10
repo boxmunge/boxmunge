@@ -216,3 +216,44 @@ def test_an_empty_ui_sites_directory_is_valid_and_a_duplicate_ui_file_is_not():
     ui = generate("auth.example.com", {}, "a" * 64, {})
     code, _, log = _adapt_as_other_user({"boxmunge-ui.conf": ui}, {"boxmunge-ui.conf": ui})
     assert code != 0 and "auth.example.com" in log, log
+
+
+# What a file in deploy's caddy/sites could name, and where Caddy, unguarded,
+# sorts it against the UI's exact sign-in site: "first" takes the sign-in
+# origin, "after" leaves the gate first; the trailing-dot form gets a host
+# matcher of its own ("auth.example.com."), which sorts first but which the
+# sign-in origin's requests do not use. The guard refuses every one.
+RESERVED_FORMS = {
+    "auth.example.com/*": "first", "auth.example.com/login*": "first",
+    "https://auth.example.com": "after", "auth.example.com" ":443": "after",
+    "AUTH.EXAMPLE.COM": "after", "http://auth.example.com": "after",
+    "auth.example.com.": "after",
+}
+
+
+@pytest.mark.parametrize("address", RESERVED_FORMS)
+def test_a_project_site_naming_the_sign_in_host_is_refused_before_caddy_loads_it(
+        address, tmp_path, monkeypatch):
+    from boxmunge import caddy_site_guard, docker as docker_module
+    from boxmunge.paths import BoxPaths
+    from boxmunge.reserved_hosts import Holder
+    ui = generate("auth.example.com", {}, "a" * 64, {})
+    project = f'{address} {{\n    respond "not the gate" 200\n}}\n'
+    code, adapted, log = _adapt_as_other_user({"boxmunge-ui.conf": ui}, {"zz.conf": project})
+    assert code == 0, log
+    # Caddy may merge both sites into one route; what comes first in the
+    # first route for the host answers.
+    first = json.dumps(_routes_for(adapted, "auth.example.com")[0][1])
+    gate, other = first.find("boxmunge-gate"), first.find("not the gate")
+    assert gate >= 0 or other >= 0, first
+    assert (other >= 0 and (gate < 0 or other < gate)) == (RESERVED_FORMS[address] == "first"), first
+    # The guard: refused before Caddy validates or reloads anything.
+    paths = BoxPaths(root=tmp_path)
+    paths.caddy_sites.mkdir(parents=True)
+    (paths.caddy_sites / "zz.conf").write_text(project)
+    holder = Holder("this box's passkey sign-in host (auth_host in ui.json)", "passkey sign-in", "-")
+    monkeypatch.setattr(caddy_site_guard, "held", lambda p: {"auth.example.com": holder})
+    monkeypatch.setattr(docker_module, "caddy_validate", lambda d: pytest.fail("validated"))
+    monkeypatch.setattr(docker_module, "_run", lambda *a, **kw: pytest.fail("reloaded"))
+    with pytest.raises(docker_module.ReservedHostSites, match="zz.conf has the site address"):
+        docker_module.caddy_reload_locked(paths.caddy)
