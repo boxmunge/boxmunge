@@ -196,9 +196,11 @@ def _notes(paths: BoxPaths, inv: Inventory, r: Report, *, forward: bool) -> None
 
 def preflight(paths: BoxPaths, inv: Inventory, *, direction: str, offset: int,
               images_dir: Path, scan_images: bool = True,
-              extra_binds: list[str] | None = None) -> Report:
+              extra_binds: list[str] | None = None,
+              done: str = "Nothing was changed.") -> Report:
     """`extra_binds`: bind data a rollback also unshifts (the forward
-    inventory's, which the remapped daemon may no longer mount)."""
+    inventory's, which the remapped daemon may no longer mount). `done`:
+    what a resumed migration has already done, for a refusal to say."""
     r = Report()
     forward = direction == FORWARD
     checks.docker_version(inv, r)
@@ -225,6 +227,7 @@ def preflight(paths: BoxPaths, inv: Inventory, *, direction: str, offset: int,
         _undeclared_root(paths, r)
         if scan_images:
             checks.images(inv, r)
-    checks.disk(inv, r, images_dir, archive_dir=paths.upgrade_root / "userns-orphans")
+    checks.disk(inv, r, images_dir, archive_dir=paths.upgrade_root / "userns-orphans",
+                done=done)
     _notes(paths, inv, r, forward=forward)
     return r

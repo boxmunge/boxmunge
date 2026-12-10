@@ -54,15 +54,33 @@ def _backups(paths: BoxPaths, inv: Inventory) -> None:
         raise MigrationError("backup-sync failed; nothing was stopped")
 
 
-def disk_before_downtime(inv: Inventory, images_dir: Path) -> None:
+def done_so_far(j: Journal | None) -> str:
+    """What a migration refused before its downtime has already done, for
+    the refusal to say instead of claiming nothing changed."""
+    if j is None:
+        return "Nothing was changed."
+    done = []
+    workers = j.items.get("workers-removed", "0")
+    if workers.isdigit() and int(workers):
+        done.append(f"{workers} project build worker(s) and their caches were removed (each "
+                    f"project's next build makes a new one)")
+    archived = orphan_paths(j)
+    if archived:
+        done.append(f"{len(archived)} orphan volume(s) were archived under "
+                    f"{archived[0].parent} and removed")
+    if j.reached("prepared"):
+        done.append("the pre-migration backups were made")
+    return "Nothing was stopped" + (f", but {'; '.join(done)}." if done else ".")
+
+
+def disk_before_downtime(inv: Inventory, images_dir: Path, j: Journal) -> None:
     """Free space again, once the tarballs and backups are written: the
     load and a rollback's own tarballs still need room. Refused here, the
     box has not stopped."""
     r = Report()
-    disk(inv, r, images_dir)
+    disk(inv, r, images_dir, done=done_so_far(j))
     if r.refusals:
-        raise MigrationError(f"{r.refusals[0]}; free some space, then run userns-migrate "
-                             f"again (nothing was stopped)")
+        raise MigrationError(f"{r.refusals[0]} Then run userns-migrate again.")
 
 
 def crowdsec_tails_caddy() -> str | None:

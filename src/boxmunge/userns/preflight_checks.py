@@ -262,7 +262,9 @@ def _existing(path: Path) -> Path:
     return path
 
 
-def disk(inv: Inventory, r: Report, images_dir: Path, *, archive_dir: Path | None = None) -> None:
+def disk(inv: Inventory, r: Report, images_dir: Path, *, archive_dir: Path | None = None,
+         done: str = "Nothing was changed.") -> None:
+    """`done`: what the migration has already done (steps.done_so_far)."""
     from boxmunge.userns.orphans import OrphanError, archive_bytes
     try:
         orphan_size = archive_bytes(inv)
@@ -284,5 +286,4 @@ def disk(inv: Inventory, r: Report, images_dir: Path, *, archive_dir: Path | Non
             f"{free / 10**9:.3f} GB free on {fs}, {need / 10**9:.3f} GB needed "
             "(image tarballs, their import, a rollback's tarballs, orphan archives, +10%). "
             "Free space: sudo docker image prune -a -f (removes images no container uses; "
-            f"pulled or rebuilt when next needed), or free space on {fs}, then retry. "
-            "Nothing was changed.")
+            f"pulled or rebuilt when next needed), or free space on {fs}, then retry. {done}")

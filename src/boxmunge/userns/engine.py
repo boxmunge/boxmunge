@@ -34,7 +34,9 @@ from boxmunge import project_builder
 from boxmunge.project_registry import load_registered_projects
 from boxmunge.userns import offset as uo
 from boxmunge.userns.bringup import bring_up, left_down, quiesce, startable
-from boxmunge.userns.steps import UPGRADE_NOTE, _backups, _final, disk_before_downtime
+from boxmunge.userns.steps import (
+    UPGRADE_NOTE, _backups, _final, disk_before_downtime, done_so_far,
+)
 from boxmunge.userns.daemon_ctl import DaemonControl, TimerControl, daemon_answers
 from boxmunge.userns.durable import NotDurable, barrier
 from boxmunge.userns.images import (
@@ -115,7 +117,8 @@ def _phase0(paths: BoxPaths, j: Journal | None, timers: TimerControl,
     inv = take_inventory(paths)
     if j is not None and j.inventory:
         inv = inv.with_running_from(Inventory.from_json(j.inventory))
-    report = preflight(paths, inv, direction=FORWARD, offset=s, images_dir=images_dir)
+    report = preflight(paths, inv, direction=FORWARD, offset=s, images_dir=images_dir,
+                       done=done_so_far(j))
     print(report.text())
     if not report.ok:
         raise PreflightRefused(report)
@@ -292,7 +295,7 @@ def migrate(paths: BoxPaths, *, daemon: DaemonControl, timers: TimerControl,
                 save_all(inv.images, j, images_dir, save)
                 if not j.reached("prepared"):
                     _prepare(paths, j, inv, save, ack_target=upgrade_target or "manual")
-                disk_before_downtime(inv, images_dir)
+                disk_before_downtime(inv, images_dir, j)
             # From here until the box runs again: no timer, no project command.
             set_marker(paths, FINISH)
             timers.stop_all()

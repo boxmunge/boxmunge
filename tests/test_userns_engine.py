@@ -55,7 +55,7 @@ def box(paths, monkeypatch, tmp_path):
     monkeypatch.setattr(en, "_final", lambda paths, j, results, **kw: calls.append("final"))
     monkeypatch.setattr(en, "ensure_prior", lambda *a: calls.append("ensure_prior"))
     monkeypatch.setattr(en, "_ensure_remapped", lambda *a: calls.append("ensure_remapped"))
-    monkeypatch.setattr(en, "disk_before_downtime", lambda inv, d: None)
+    monkeypatch.setattr(en, "disk_before_downtime", lambda inv, d, j: None)
 
     def step(name, phase):
         def run(*args, **kwargs):
@@ -411,10 +411,40 @@ def test_too_little_space_after_the_backups_stops_before_the_downtime(paths, box
     calls, _ = box
     from boxmunge.userns import steps
     monkeypatch.setattr(en, "disk_before_downtime", steps.disk_before_downtime)
-    monkeypatch.setattr(steps, "disk", lambda inv, r, d: r.refusals.append("10 bytes free"))
-    with pytest.raises(en.MigrationError, match="nothing was stopped"):
+    monkeypatch.setattr(steps, "disk",
+                        lambda inv, r, d, done: r.refusals.append(f"10 bytes free. {done}"))
+    with pytest.raises(en.MigrationError, match="Nothing was stopped"):
         _migrate(paths)
     assert "quiesce" not in calls and "_prepare" in calls
+
+
+def test_a_disk_refusal_says_what_the_migration_already_did(paths) -> None:
+    from boxmunge.userns import steps
+    assert steps.done_so_far(None) == "Nothing was changed."
+    j = Journal(FORWARD, "started", S)
+    assert steps.done_so_far(j) == "Nothing was stopped."
+    j.items.update({"workers-removed": "2", "orphan:v1": "archived /u/userns-orphans/v1.tar 9"})
+    j.phase = "prepared"
+    said = steps.done_so_far(j)
+    assert said.startswith("Nothing was stopped, but 2 project build worker(s) and their "
+                           "caches were removed")
+    assert "1 orphan volume(s) were archived under /u/userns-orphans and removed" in said
+    assert said.endswith("; the pre-migration backups were made.")
+    assert "Nothing was changed" not in said
+
+
+def test_the_disk_refusal_before_downtime_names_what_was_done(paths, monkeypatch) -> None:
+    from boxmunge.userns import steps
+    import boxmunge.userns.preflight_checks as checks
+    monkeypatch.setattr(checks.shutil, "disk_usage", lambda p: type("U", (), {"free": 0})())
+    inv = Inventory("overlay2", "", str(paths.root), "29.9.0",
+                    images=[ImageEntry("sha256:i", ["x:1"], 10**9, True)])
+    j = Journal(FORWARD, "prepared", S, items={"workers-removed": "1"})
+    with pytest.raises(en.MigrationError) as e:
+        steps.disk_before_downtime(inv, paths.root / "no-images", j)
+    assert "Nothing was changed" not in str(e.value)
+    assert "Nothing was stopped, but 1 project build worker(s)" in str(e.value)
+    assert str(e.value).endswith("Then run userns-migrate again.")
 
 
 def test_crowdsec_must_tail_the_recreated_caddy(monkeypatch, tmp_path) -> None:
@@ -661,3 +691,17 @@ def test_upgrade_final_checks_failing_is_printed_for_the_upgrade_alert(paths, bo
     assert ("UPGRADE-NOTE: ERROR: the migration is applied, but its final checks failed: "
             "scan crashed. Run check-all, security scan and self-test yourself.") in out
     assert alerts == []
+
+
+def test_a_resumed_preflight_says_what_the_migration_already_did(paths, box, monkeypatch):
+    _, crash = box
+    crash["quiesce"] = True
+    with pytest.raises(RuntimeError):
+        _migrate(paths)
+    j = load_journal(paths)
+    j.phase, j.items["workers-removed"] = "started", "3"
+    save_journal(paths, j)
+    seen = []
+    monkeypatch.setattr(en, "preflight", lambda *a, **kw: seen.append(kw["done"]) or Report())
+    _migrate(paths)
+    assert seen and seen[0].startswith("Nothing was stopped, but 3 project build worker(s)")
