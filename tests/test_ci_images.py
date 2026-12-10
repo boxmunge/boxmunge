@@ -409,3 +409,64 @@ def test_referrer_recursion_is_capped(monkeypatch) -> None:
     monkeypatch.setattr(ci, "hub_referrers", endless)
     with pytest.raises(RuntimeError, match="more than 50 referrers"):
         ci.referrers("library/x", ["sha256:" + "1" * 64])
+
+
+LOCAL = 'GET /v2/library/myapp-42e04510-web-local/manifests/latest?ns=docker.io HTTP/1.1" 404 0'
+
+
+def test_a_deliberate_miss_is_counted_not_failed(tmp_path: Path, capsys) -> None:
+    assert ci.misses(_log(tmp_path, SERVED, _line(LOCAL))) == 0
+    assert "1 deliberate misses" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("request_line", [
+    LOCAL.replace('" 404', '" 500'),                                     # 404 only
+    LOCAL.replace("myapp-42e04510", "myapp-notahex1"),                   # exact names only
+    LOCAL.replace("manifests/latest", "blobs/sha256:" + "a" * 64),       # manifests only
+    LOCAL.replace("myapp-42e04510-web-local", "myapp-42e04510-web-local2"),
+])
+def test_anything_near_a_deliberate_miss_still_fails(tmp_path: Path, request_line: str) -> None:
+    assert ci.misses(_log(tmp_path, SERVED, _line(request_line))) == 1
+
+
+@pytest.mark.parametrize("pattern, test_file", list(ci.DELIBERATE.items()))
+def test_each_deliberate_miss_names_the_test_that_makes_it(pattern, test_file: str) -> None:
+    text = (REPO / test_file).read_text()
+    assert 'f"myapp-{uuid.uuid4().hex[:8]}"' in text and '-web-local"' in text
+    assert pattern.match("/v2/library/myapp-0123abcd-web-local/manifests/latest")
+
+
+def test_a_dash_agent_is_no_daemon(tmp_path: Path) -> None:
+    assert ci.misses(_log(tmp_path, OURS, _line('GET /v2/library/x/manifests/1 HTTP/1.1" 200 1',
+                                                "-"))) == 1
+
+
+@pytest.mark.parametrize("path, pull", [
+    ("/v2/library/x/manifests/1", True), ("/v2/moby/buildkit/blobs/sha256:ab", True),
+    ("/v2/", False), ("/v2/_catalog", False), ("/v2/../x/manifests/1", False),
+])
+def test_only_repository_manifest_and_blob_paths_are_pulls(path: str, pull: bool) -> None:
+    assert bool(ci.PULL.match(path)) is pull
+
+
+@pytest.mark.parametrize("record", [
+    {"images": {"x:1": "sha512:" + "a" * 128}, "referrers": {}},
+    {"images": {"x:1": "sha256:" + "a" * 64}, "referrers": {"library/x": ["latest"]}},
+    {"images": {"x:1": "sha256:" + "a" * 64}, "referrers": {"library/x": "sha256:"}},
+    {"images": ["x:1"], "referrers": {}},
+    {},
+])
+def test_verify_refuses_a_malformed_record(registry, one_image, tmp_path, capsys,
+                                           record: dict) -> None:
+    path = tmp_path / "digests.json"
+    path.write_text(json.dumps(record))
+    assert ci._each(registry.url, path, fetch=False) == 1
+    assert "::error::CI image record:" in capsys.readouterr().out
+
+
+def test_a_wrongly_typed_manifest_field_is_an_error_line(registry, one_image, tmp_path,
+                                                         capsys) -> None:
+    registry.manifests["1"] = (MANIFEST, json.dumps(
+        {"mediaType": MANIFEST, "config": "not an object", "layers": []}).encode())
+    assert ci._each(registry.url, tmp_path / "digests.json", fetch=True) == 1
+    assert "::error::CI image x:1:" in capsys.readouterr().out

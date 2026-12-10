@@ -70,7 +70,16 @@ REFERRERS = re.compile(rf"^/v2/{_COMPONENT}(?:/{_COMPONENT})*/referrers/sha256:[
                        r"(\?\S*)?$")
 # What only a pull asks for: a daemon request proves a daemon used the mirror
 # only on these paths (not on a /v2/ readiness probe).
-PULL = re.compile(r"^/v2/\S+/(?:manifests|blobs)/")
+PULL = re.compile(rf"^/v2/{_COMPONENT}(?:/{_COMPONENT})*/(?:manifests|blobs)/")
+# Images tests ask Docker Hub for on purpose, knowing none exists: the
+# mirror's 404 for the manifest is the answer they test (the daemon may then
+# ask Docker Hub too, and get no image either). Exact names, manifests only,
+# 404 only, each with the test that uses it (tests/test_ci_images.py checks).
+DELIBERATE = {
+    # A built service's local image name: a plain `compose pull` fails on it.
+    re.compile(r"^/v2/library/myapp-[0-9a-f]{8}-web-local/manifests/latest(\?\S*)?$"):
+        "tests/integration/test_container_update_pull.py",
+}
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 MAX_REFERRERS = 50  # per repository; far more means something is wrong
 # A digest-pinned and a tag image, both small, both in the list.
@@ -261,10 +270,35 @@ def _verify(base: str, ref: str, record: dict) -> str:
     return f"{top}, {blobs} blobs"
 
 
+def load_record(path: Path) -> dict:
+    """digests.json, checked: every digest in it ends up in a URL."""
+    record = json.loads(path.read_text())
+    images_, referrers_ = record.get("images"), record.get("referrers")
+    if not (isinstance(images_, dict) and isinstance(referrers_, dict)):
+        raise RuntimeError(f"{path}: not a record of images and referrers")
+    for ref, digest in images_.items():
+        _digest(digest, f"{path}: {ref}")
+    for repo, digests in referrers_.items():
+        if not isinstance(digests, list):
+            raise RuntimeError(f"{path}: the referrers of {repo} are not a list")
+        for digest in digests:
+            _digest(digest, f"{path}: a referrer of {repo}")
+    return record
+
+
+# A manifest of the wrong shape (a field of another type) is an error line too.
+FAILURES = (urllib.error.URLError, RuntimeError, KeyError, ValueError, TypeError,
+            AttributeError)
+
+
 def _each(base: str, path: Path, fetch: bool) -> int:
     """populate (fetch, then write the record) or verify (against it)."""
     refs = images()
-    record = ({"images": {}, "referrers": {}} if fetch else json.loads(path.read_text()))
+    try:
+        record = {"images": {}, "referrers": {}} if fetch else load_record(path)
+    except (OSError, ValueError, RuntimeError) as e:
+        print(f"::error::CI image record: {e}")
+        return 1
     if not fetch and sorted(record["images"]) != refs:
         print(f"::error::{path} records {sorted(record['images'])}, not the image list {refs}")
         return 1
@@ -272,7 +306,7 @@ def _each(base: str, path: Path, fetch: bool) -> int:
     for ref in refs:
         try:
             print(f"{ref}: {(_populate if fetch else _verify)(base, ref, record)}", flush=True)
-        except (urllib.error.URLError, RuntimeError, KeyError, ValueError) as e:
+        except FAILURES as e:
             bad.append(ref)
             print(f"::error::CI image {ref}: {e}", flush=True)
     if not fetch:
@@ -280,7 +314,7 @@ def _each(base: str, path: Path, fetch: bool) -> int:
             for d in digests:
                 try:
                     walk_artifact(base, repo, d, fetch=False)
-                except (urllib.error.URLError, RuntimeError, KeyError, ValueError) as e:
+                except FAILURES as e:
                     bad.append(f"{repo}@{d}")
                     print(f"::error::CI image referrer {repo}@{d}: {e}", flush=True)
     if bad:
@@ -303,8 +337,9 @@ def _requests(text: str) -> list[tuple[str, int, str]]:
 
 
 def _daemon(path: str, agent: str) -> bool:
-    """A daemon's pull request: a manifest or blob, from an agent not ours."""
-    return bool(PULL.match(path)) and bool(agent) and not agent.startswith(OURS)
+    """A daemon's pull request: a manifest or blob, from an agent not ours
+    ("-" is Combined Log Format's none)."""
+    return bool(PULL.match(path)) and agent not in ("", "-") and not agent.startswith(OURS)
 
 
 def misses(log: Path) -> int:
@@ -315,10 +350,11 @@ def misses(log: Path) -> int:
               "reached the mirror, so the miss check cannot vouch for any", file=sys.stderr)
         return 1
     listings = [r for r in requests if r[1] == 404 and REFERRERS.match(r[0])]
+    deliberate = [r for r in requests if r[1] == 404 and any(p.match(r[0]) for p in DELIBERATE)]
     # Any error answer, not only 404: moby and containerd then try the next
     # endpoint, Docker Hub, and say nothing.
-    missed = sorted({(path, status) for path, status, _ in requests
-                     if status >= 400 and not (status == 404 and REFERRERS.match(path))})
+    missed = sorted({(path, status) for path, status, _ in requests if status >= 400}
+                    - {(path, status) for path, status, _ in listings + deliberate})
     for path, status in missed:
         print(f"::error::The CI image mirror answered {status} for {path}, so the daemon "
               "pulled it from Docker Hub. An image: name it in tests/integration/images.py "
@@ -326,7 +362,8 @@ def misses(log: Path) -> int:
               "added since the images job ran: refresh the mirror (change scripts/ci-images.py "
               "or wait for next week's key).")
     print(f"{len(requests)} mirror requests ({len(daemon)} from daemons), {len(missed)} failed; "
-          f"{len(listings)} referrers listings went to Docker Hub (no pulls)")
+          f"{len(listings)} referrers listings went to Docker Hub (no pulls); "
+          f"{len(deliberate)} deliberate misses (tests asking for images that exist nowhere)")
     return 1 if missed else 0
 
 
@@ -347,7 +384,7 @@ def _served(log: Path, start: int, repo: str) -> bool:
 def canary(log: Path, record: Path) -> int:
     """The daemon pulls, and its builder resolves FROM, through the mirror;
     pulls keep Docker Hub's digests."""
-    recorded = json.loads(record.read_text())["images"]
+    recorded = load_record(record)["images"]
     bad, ids = [], set()
     # First, and by tag: --pull must then resolve it at a registry (a pinned
     # digest already in the store may be answered locally).
