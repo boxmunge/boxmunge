@@ -8,7 +8,7 @@ import pytest
 from boxmunge.api.audit import AuditError
 from boxmunge.api.result import ActionError
 from boxmunge.paths import InvalidProjectName, validate_project_name
-from boxmunge.plugin_lifecycle import PluginManager
+from boxmunge.plugin_lifecycle import InstallFailed, PluginManager
 from boxmunge.plugin_manifest import validate
 from boxmunge.plugin_overlay import generate
 from boxmunge.plugin_store import PluginStore
@@ -121,12 +121,18 @@ def test_plugin_operations_do_not_grandfather_registered_project_names(manager, 
 @pytest.mark.parametrize("step", ["artifact", "preflight", "check_provision", "provision", "activate", "refresh"])
 def test_failed_install_never_leaves_an_active_grant(manager, step):
     manager.backend.fail = step
-    with pytest.raises(OSError, match="injected"):
+    with pytest.raises((OSError, ValueError), match="injected") as failed:
         install(manager)
     if "dashboard" in manager.store.entries():
         assert manager.store.entries()["dashboard"]["phase"] == "failed"
+        # The message says what stays and how to go on.
+        assert isinstance(failed.value, InstallFailed) and isinstance(failed.value.__cause__, OSError)
+        assert str(failed.value).startswith(f"injected {step}. Plugin dashboard stays registered as failed")
+        assert "plugin install again" in str(failed.value) and "plugin remove dashboard" in str(failed.value)
         with pytest.raises(ActionError, match="not active"):
             manager.store.get("dashboard")
+    else:
+        assert type(failed.value) is OSError
     manager.backend.fail = None
     assert install(manager)["phase"] == "active"
 

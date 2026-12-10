@@ -15,6 +15,21 @@ from boxmunge.ui_config import validate_host
 from boxmunge.ulid import generate_ulid
 
 
+class InstallFailed(ValueError):
+    """An install failed after its registration was published (see retained)."""
+
+
+def retained(name, exc):
+    """What a failed install leaves, and the two ways on. The registration
+    keeps its UID and data volume and the gate stays up, so a retry is an
+    update and nothing the plugin stored is lost; removal is explicit."""
+    cause = str(exc) if isinstance(exc, (ValueError, OSError)) else f"{type(exc).__name__}: {exc}"
+    return (f"{cause.rstrip('.')}. Plugin {name} stays registered as failed: its project files, "
+            f"data volume and the UI gate are kept and it serves nothing. Fix the cause, then run "
+            f"the same plugin install again, which completes it as an update; or remove it with "
+            f"sudo boxmunge-server plugin remove {name} (add --purge to delete its data volume).")
+
+
 class PluginManager:
     def __init__(self, paths, backend, *, store=None):
         self.paths, self.backend = paths, backend
@@ -80,11 +95,13 @@ class PluginManager:
                     entry["phase"] = "active"
                     self.store.write(entries)
                     self.backend.refresh(name, entry)
-            except BaseException:
+            except BaseException as exc:
                 if published:
                     entries[name]["phase"] = "failed"
                     self.store.write(entries)
                 outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "failed", metadata)
+                if published and isinstance(exc, Exception):
+                    raise InstallFailed(retained(name, exc)) from exc
                 raise
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}
