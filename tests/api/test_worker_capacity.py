@@ -145,7 +145,16 @@ def test_worker_tasksmax_reserves_full_plugin_and_stream_capacity():
         12 * app_worker.PEER_CONNECTIONS + app_worker.HOST_CONNECTIONS) + app_worker.TASK_HEADROOM
     assert twelve_plugins == 656
     assert required == 1584
+    # Four refresh threads and four concurrent Docker CLIs, allowing 32
+    # tasks and 64 MiB per CLI in addition to the server's existing budget.
+    refresh_workers = 4
+    required += refresh_workers * (1 + 32)
     assert tasks >= required
+    memory = int(next(line.split('=', 1)[1].removesuffix('M') for line in unit.splitlines()
+                      if line.startswith('MemoryMax=')))
+    assert memory >= 256 + refresh_workers * 64
+    from boxmunge import plugin_storage
+    assert plugin_storage.REFRESH_WORKERS == refresh_workers
     limit = int(next(line.split('=', 1)[1] for line in unit.splitlines() if line.startswith('LimitNOFILE=')))
     descriptors = app_worker.MAX_STREAMS + app_worker.MAX_PLUGIN_CONNECTIONS + app_worker.HOST_CONNECTIONS + app_worker.LISTENER_FDS + app_worker.FD_HEADROOM
     assert descriptors == 2058
