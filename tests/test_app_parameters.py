@@ -19,6 +19,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.webauthn import VerificationError
 from boxmunge.app_bridge import AppRelay, resolve
 from tests.test_app_bridge import MANIFEST, SCHEMA, keys as keys_fixture
+from tests.userns_helpers import S
 from tests.api.test_plugin_authorization import PLUGIN, system as system_fixture
 
 keys, system = keys_fixture, system_fixture
@@ -43,15 +44,15 @@ def test_publish_before_use_and_overlap_starts_after_publication(keys, monkeypat
             seen.append(new)
         return original(path, raw, **kwargs)
     monkeypatch.setattr(module, "atomic_write_bytes", write)
-    keys.provision("myapp", 1000, 0, 0, rotate=True)
+    keys.provision("myapp", 1000, 0, S, rotate=True)
     assert keys.binding("myapp")["key_id"] == seen[0]
     retained = keys._read(keys.private_path("myapp").with_suffix(".retained.json"))
     assert retained[old] == now[0] + 65
     monkeypatch.setattr(module, "atomic_write_bytes", original)
     now[0] += 64
-    assert old in {k["id"] for k in keys.provision("myapp", 1000, 0, 0)["keys"]}
+    assert old in {k["id"] for k in keys.provision("myapp", 1000, 0, S)["keys"]}
     now[0] += 2
-    assert old not in {k["id"] for k in keys.provision("myapp", 1000, 0, 0)["keys"]}
+    assert old not in {k["id"] for k in keys.provision("myapp", 1000, 0, S)["keys"]}
 
 
 def test_interrupted_rotation_keeps_old_signer_usable(keys, monkeypatch):
@@ -63,7 +64,7 @@ def test_interrupted_rotation_keeps_old_signer_usable(keys, monkeypatch):
         return original(path, *args, **kwargs)
     monkeypatch.setattr(module, "atomic_write_bytes", interrupted)
     with pytest.raises(OSError):
-        keys.provision("myapp", 1000, 0, 0, rotate=True)
+        keys.provision("myapp", 1000, 0, S, rotate=True)
     assert identity(keys.signer("myapp")) == keys.binding("myapp")["key_id"] == old
     assert len(keys.public("myapp")["keys"]) == 2
 
@@ -79,7 +80,7 @@ def test_data_parameters_are_validated_before_any_app_request(paths, keys, argum
     def request(path, uid, gid, method, target, body, headers, timeout, cap):
         seen.append(parse_qs(urlsplit(target).query))
         return b'{}'
-    relay = AppRelay(paths, 0, keys=keys, transport=SimpleNamespace(request=request))
+    relay = AppRelay(paths, S, keys=keys, transport=SimpleNamespace(request=request))
     params = {"project": "myapp", "name": "stats", "arguments": arguments, "cursor": "a+/ &é"}
     if accepted:
         relay.data(params, PLUGIN)

@@ -20,6 +20,7 @@ from boxmunge.fs_walk import open_dir_path
 from boxmunge.manifest import ManifestError, load_manifest
 from boxmunge.release import live_ref
 from boxmunge.state import StateError
+from boxmunge.userns.offset import RemapError
 
 
 def definition(paths, project):
@@ -71,7 +72,7 @@ def relay_errors(function):
             return function(self, params, *args, **kwargs)
         except AppError as exc:
             raise AppError(exc.code, project, name, exc.message) from exc
-        except (OSError, StateError) as exc:
+        except (OSError, StateError, RemapError) as exc:
             raise AppError(ErrorCode.APP_UNREACHABLE, project, name,
                            f"The private app listener is unavailable: {exc}. Inspect logs {project} over SSH.") from exc
     return wrapped
@@ -120,8 +121,8 @@ class AppRelay:
     @property
     def offset(self):
         if self._offset is None:
-            from boxmunge.userns.offset import remap_offset
-            self._offset = remap_offset(self.paths)
+            from boxmunge.userns.offset import required_offset
+            self._offset = required_offset(self.paths)
         return self._offset
 
     @relay_errors

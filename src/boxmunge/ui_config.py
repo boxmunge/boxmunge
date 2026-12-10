@@ -39,11 +39,13 @@ def read(paths, *, owner=0):
         raise StateError(f"Cannot read UI configuration: {str(exc).rstrip('.')}. Run sudo boxmunge-server ui setup --auth-host auth.example.com.") from exc
 
 
-def check_setup_caller(host):
-    """Refuse a bad host or a non-root caller before any lock is taken."""
+def check_setup_caller(paths, host):
+    """Refuse an unready box or caller before any lock is taken."""
     validate_host(host)
     if os.geteuid() != 0:
         raise StateError("UI setup needs the supervisor account. Run sudo boxmunge-server ui setup --auth-host " + host)
+    from boxmunge.plugin_store import require_stable_platform
+    require_stable_platform(paths)
 
 
 def require_unserved(paths, host):
@@ -67,9 +69,7 @@ def require_unserved(paths, host):
 
 
 def setup(paths, host):
-    check_setup_caller(host)
-    from boxmunge.plugin_store import require_stable_platform
-    require_stable_platform(paths)
+    check_setup_caller(paths, host)
     with exclusive_lock(paths.config / "ui-setup.lock"):
         if os.path.lexists(paths.config / "ui.json"):
             raise StateError("UI is already configured. Use ui auth-host set to change its passkey host.")

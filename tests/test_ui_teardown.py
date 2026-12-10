@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Explicit teardown refuses active grants and stops all UI listeners first."""
 from types import SimpleNamespace
+import os
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 import threading
@@ -8,6 +9,7 @@ import threading
 import pytest
 
 from boxmunge import ui_teardown
+from tests.userns_helpers import ready_box
 
 
 def test_teardown_requires_plugin_and_app_key_removal(paths, monkeypatch):
@@ -69,9 +71,11 @@ def test_teardown_removes_the_ui_sites_from_both_places_and_reloads_caddy(paths,
 
 
 def test_ui_setup_enables_the_local_host_api_before_ssh_enrollment(paths, monkeypatch, capsys):
+    ready_box(paths, monkeypatch)
     from boxmunge.commands import ui_cmd
     calls = []
-    monkeypatch.setattr(ui_cmd.os, "geteuid", lambda: 0)
+    for module in (ui_cmd, ui_cmd.ui_config):
+        monkeypatch.setattr(module, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0}))
     monkeypatch.setattr(ui_cmd.ui_config, "setup", lambda *a: calls.append("keys"))
     monkeypatch.setattr("boxmunge.plugin_host.systemctl", lambda *a: calls.append(a))
     ui_cmd.run(["setup", "--auth-host", "auth.example.com"], paths)
@@ -90,6 +94,7 @@ def test_non_root_setup_refuses_before_waiting_on_the_upgrade_lock(paths, monkey
 
 
 def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monkeypatch, capsys):
+    ready_box(paths, monkeypatch)
     from boxmunge.commands import ui_cmd
     from boxmunge import fileutil
     from boxmunge.plugin_store import require_stable_platform
@@ -105,7 +110,8 @@ def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monk
     def setup(*args):
         require_stable_platform(paths)
         calls.append('keys')
-    monkeypatch.setattr(ui_cmd.os, 'geteuid', lambda: 0)
+    for module in (ui_cmd, ui_cmd.ui_config):
+        monkeypatch.setattr(module, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0}))
     monkeypatch.setattr(ui_cmd.ui_config, 'setup', setup)
     monkeypatch.setattr('boxmunge.plugin_host.systemctl', lambda *a: calls.append(a))
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -125,10 +131,12 @@ def test_setup_waits_for_upgrade_and_checks_probation_before_changes(paths, monk
 
 @pytest.mark.parametrize("probation", ["active", "unreadable", "empty"])
 def test_ui_setup_refuses_probation_before_keys_config_or_socket_changes(paths, monkeypatch, probation):
+    ready_box(paths, monkeypatch)
     from boxmunge.commands import ui_cmd
     from boxmunge.upgrade_state import write_probation
     from boxmunge.plugin_store import require_stable_platform
-    monkeypatch.setattr(ui_cmd.os, "geteuid", lambda: 0)
+    for module in (ui_cmd, ui_cmd.ui_config):
+        monkeypatch.setattr(module, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0}))
     paths.audit_log.touch()
     if probation == "active":
         write_probation(paths, "0.13.0", "blue")

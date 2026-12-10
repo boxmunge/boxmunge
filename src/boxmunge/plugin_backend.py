@@ -26,7 +26,8 @@ from boxmunge.plugin_overlay import generate
 from boxmunge.project_registry import register_project_locked, check_new_name, load_registered_projects, read_registry, remove_project
 from boxmunge import ui_sites
 from boxmunge.ui_config import read
-from boxmunge.userns.offset import remap_offset
+from boxmunge.userns.offset import required_offset
+from boxmunge.userns.requirement import existing_plugin_offset
 
 
 class ImageCheckError(RuntimeError):
@@ -36,14 +37,16 @@ class ImageCheckError(RuntimeError):
 class DockerPluginBackend:
     artifact = staticmethod(inspect)
 
-    def __init__(self, paths, *, defer_gate_restart=False, auth_host=None):
-        """`auth_host` is for ui enable, which sets it up only after the
+    def __init__(self, paths, *, defer_gate_restart=False, existing_only=False, auth_host=None):
+        """existing_only: the caller only changes or removes installed plugins,
+        which an unremapped box may do (requirement.existing_plugin_offset).
+        `auth_host` is for ui enable, which sets it up only after the
         starter's grant is confirmed; otherwise it is read from UI setup."""
         if os.geteuid() != 0:
             raise PermissionError("Plugin installation needs sudo boxmunge-server plugin.")
         self.paths = paths
+        self.offset = existing_plugin_offset(paths) if existing_only else required_offset(paths)
         self.auth_host = auth_host if auth_host is not None else read(paths)["auth_host"]
-        self.offset = remap_offset(paths)
         self._gate_ready = False
         self.defer_gate_restart = defer_gate_restart
 

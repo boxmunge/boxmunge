@@ -7,11 +7,10 @@ from boxmunge.api.audit import AuditLog, audit_record
 from boxmunge.api.passkey_audit import outcome
 from boxmunge.fileutil import durable_unlink
 from boxmunge.fs_tree import rmtree_nofollow
-from boxmunge.fs_walk import open_dir_path
 from boxmunge.plugin_artifact import docker
 from boxmunge import ui_sites
 from boxmunge.plugin_store import installed
-from boxmunge.paths import PLUGIN_PROJECT_STAGE
+from boxmunge import ui_state
 from boxmunge.userns.daemon_ctl import ControlError, _systemctl
 
 
@@ -20,16 +19,8 @@ def teardown(paths):
         raise PermissionError("UI teardown needs the supervisor account.")
     if installed(paths):
         raise ValueError("Remove every plugin with sudo boxmunge-server plugin remove NAME first.")
-    try:
-        fd = open_dir_path(paths.config / "app-keys")
-    except FileNotFoundError:
-        pass
-    else:
-        try:
-            if os.listdir(fd):
-                raise ValueError("Remove each app key with sudo boxmunge-server ui app-keys remove PROJECT first.")
-        finally:
-            os.close(fd)
+    if ui_state.app_key_names(paths):
+        raise ValueError("Remove each app key with sudo boxmunge-server ui app-keys remove PROJECT first.")
     audit = AuditLog(paths.audit_log, create=False)
     audit.append(audit_record("operator:supervisor", "ui.teardown", "accepted", params={}))
     try:
@@ -62,13 +53,12 @@ def teardown(paths):
         with caddy_config_lock(paths.state):
             if ui_sites.remove(paths):  # root's directory and any file left in caddy/sites
                 caddy_reload_locked(paths.caddy, force=True)
-        for directory in (paths.config / "ui-state", paths.root / "gate" / "runtime",
-                          paths.projects / PLUGIN_PROJECT_STAGE):
+        for directory in ui_state.directories(paths):
             if os.path.lexists(directory):
                 rmtree_nofollow(directory)
-        for name in ("ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key", "plugins.yml"):
+        for path in ui_state.files(paths):
             try:
-                durable_unlink(paths.config / name)
+                durable_unlink(path)
             except FileNotFoundError:
                 pass
     except BaseException:

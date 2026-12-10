@@ -13,6 +13,7 @@ from plugins import dev_server as dev
 from boxmunge.api.apid import build_dev_app
 from boxmunge.api.dev.fixture import make_fixture
 from tests.api.unix_http import UnixHTTPConnection, serving
+from tests.userns_helpers import ready_dev_box
 
 
 @pytest.mark.parametrize("target", ["/api/actions/project.deploy", "/api/project?project=../other",
@@ -127,12 +128,13 @@ def test_control_routes_are_fixed_and_fixture_confirmation_is_local_only():
         "/v1/actions/app.action", {"params": {"project": "shop", "name": "increment", "arguments": "{}"}})
 
 
-def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path):
+def test_fixture_control_adapter_runs_real_job_and_refuses_cross_origin(tmp_path, monkeypatch):
     import tempfile
     import time
     with tempfile.TemporaryDirectory(prefix="bm-ui-", dir="/tmp") as directory:
         api, ui = Path(directory) / "a", Path(directory) / "u"
         fixture = make_fixture(tmp_path / "fixture")
+        ready_dev_box(fixture, monkeypatch)
         app = build_dev_app(fixture.root, "dashboard", controls=True)
         with serving(app, api):
             assets = Path(__file__).resolve().parents[1] / "plugins" / "dashboard-starter"

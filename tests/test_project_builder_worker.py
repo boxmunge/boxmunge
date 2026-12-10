@@ -73,8 +73,10 @@ class FakeDocker:
             case ['create', '--name', name, '--label', label, *_]:
                 assert f'{name}.cache' in self.volumes and f'src={name}.cache,' in ' '.join(cmd)
                 self.workers[name] = label.split('=', 1)[1]
-            case ['run', '--rm', *_]:
-                assert any(v.endswith('.cache') for v in self.volumes)
+            case ['run', '--rm', *rest]:
+                mount = next(a for a in rest if a.startswith('type=volume,src='))
+                cache = mount.split('src=', 1)[1].split(',', 1)[0]
+                assert cache.endswith('.cache') and cache in self.volumes, cache
             case ['cp', src, dst]:
                 self.copied[dst] = Path(src).read_text()
             case ['rm', '--force', name]:

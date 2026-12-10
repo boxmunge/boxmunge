@@ -155,7 +155,7 @@ def test_operator_cli_accepts_the_two_tiers_and_prints_each_project(manager, mon
     from types import SimpleNamespace
     monkeypatch.setattr(plugin_cmd, "os", SimpleNamespace(geteuid=lambda: 0))
     monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a, **k: manager)
-    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a: None)
+    monkeypatch.setattr(plugin_cmd, "DockerPluginBackend", lambda *a, **kw: SimpleNamespace(offset=1048576))
     plugin_cmd.run(["grants", "dashboard", "--operate", "myapp", "--observe", "all", "--security-view"], manager.paths)
     grant = manager.store.get("dashboard")
     assert grant.tier_for("myapp") is Tier.OPERATE and grant.tier_for("other") is Tier.OBSERVE and grant.security_view

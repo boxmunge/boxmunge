@@ -9,16 +9,17 @@ from boxmunge.fileutil import exclusive_lock
 from boxmunge.paths import BoxPaths
 from boxmunge.plugin_backend import DockerPluginBackend
 from boxmunge.plugin_lifecycle import PluginManager
-from boxmunge.plugin_store import PluginStore
+from boxmunge.plugin_store import PluginStore, require_stable_platform
 from boxmunge.plugin_grant_map import describe
 from boxmunge.state import StateError
+from boxmunge.userns.offset import RemapError
 from boxmunge.supply_chain.verify import Identity, VerifyError
 
 
 def cmd_plugin(args):
     try:
         run(args, BoxPaths())
-    except (ValueError, OSError, StateError, VerifyError) as exc:
+    except (ValueError, OSError, StateError, VerifyError, RemapError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
 
@@ -38,6 +39,8 @@ def run(args, paths):
         usage_error("plugin", "Choose install, list, grants, remove or heal.")
     if os.geteuid() != 0:
         raise PermissionError("Plugin changes need the supervisor account. Run sudo boxmunge-server plugin " + sub)
+    if sub == "install":
+        require_stable_platform(paths)
     # Same root-only lock as the upgrade shim: no unit/network change can
     # race a slot swap or a user-namespace migration.
     with exclusive_lock(paths.upgrade_lock):
@@ -78,14 +81,14 @@ def run(args, paths):
                                 options={"--operate", "--observe"}, flags={"--confirm-all-projects", "--security-view", "--no-security-view"})
             if parsed.has("--security-view") and parsed.has("--no-security-view"):
                 usage_error("plugin", "Choose --security-view or --no-security-view, not both.")
-            manager = PluginManager(paths, DockerPluginBackend(paths))
+            manager = PluginManager(paths, _existing_backend(paths))
             manager.grants(parsed.positional[0], operate=scope(parsed.get("--operate")), observe=scope(parsed.get("--observe")),
                            confirm_all=parsed.has("--confirm-all-projects"),
                            security_view=True if parsed.has("--security-view") else False if parsed.has("--no-security-view") else None)
             print("Plugin grant updated. Queued jobs and sessions still obey the current project scope.")
         elif sub == "remove":
             parsed = parse_args("plugin", args[1:], min_positional=1, max_positional=1, flags={"--purge"})
-            manager = PluginManager(paths, DockerPluginBackend(paths))
+            manager = PluginManager(paths, _existing_backend(paths))
             purged = manager.remove(parsed.positional[0], purge=parsed.has("--purge"))
             print("Plugin removed. Its grant, route, socket and running container are gone. Project files and backups remain for inspection.")
             from boxmunge.plugin_storage import name as volume_name
@@ -106,6 +109,15 @@ def run(args, paths):
             print("Plugin units, mapped identities and private ingress are restored.")
         else:
             usage_error("plugin", "Choose install, list, grants, remove or heal.")
+
+
+def _existing_backend(paths):
+    """grants and remove work on an unremapped box; install and heal do not."""
+    backend = DockerPluginBackend(paths, existing_only=True)
+    if backend.offset == 0:
+        from boxmunge.userns.requirement import UNREMAPPED_CLEANUP
+        print(UNREMAPPED_CLEANUP)
+    return backend
 
 
 def scope(value):

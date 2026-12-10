@@ -143,7 +143,10 @@ def cmd_userns(args: list[str]) -> None:
     sub = args[0]
     allowed = ({"--how", "--target"} if sub == "offsite-ack" else
                {"--upgrade-target"} if sub == "migrate" else set())
-    parsed = parse_args("userns", args[1:], options=allowed)
+    parsed = parse_args("userns", args[1:], flags={"--auto"}, options=allowed)
+    automatic = parsed.has("--auto")
+    if automatic and sub != "commit":
+        usage_error("userns", "--auto is only valid with commit")
     if sub == "offsite-ack" and (parsed.get("--how") not in ("typed", "flag")
                                   or not parsed.get("--target")):
         usage_error("userns", "offsite-ack needs --how typed|flag and --target VERSION")
@@ -163,6 +166,9 @@ def cmd_userns(args: list[str]) -> None:
         if sub == "check":
             sys.exit(run_check(paths))
         require_upgrade_lock_held(paths)
+        if automatic:
+            from boxmunge.userns.autocommit import run_auto
+            sys.exit(run_auto(paths))
         from boxmunge.userns.daemon_ctl import ControlError
         try:
             _run(paths, sub, upgrade_target=parsed.get("--upgrade-target"))

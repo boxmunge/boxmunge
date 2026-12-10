@@ -57,8 +57,10 @@ def test_auth_host_set_refuses_a_served_host_and_rerenders_without_plugins(box, 
     assert ui_config.read(box)["auth_host"] == "login.example.com" and rerouted == [{}, "gate recreated"]
 
 
-def test_heal_with_no_active_plugin_still_writes_held_sites(paths):
+def test_heal_with_no_active_plugin_still_writes_held_sites(paths, monkeypatch):
     from boxmunge.plugin_lifecycle import PluginManager
+    from tests.userns_helpers import ready_box
+    ready_box(paths, monkeypatch)  # plugins need a box remapped as recorded
     paths.audit_log.touch()
     backend = Backend()
     manager = PluginManager(paths, backend, store=PluginStore(paths, owner=os.getuid()))

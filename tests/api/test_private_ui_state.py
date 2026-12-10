@@ -14,6 +14,7 @@ from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.api.root_requests import RootRequests
 from boxmunge.state import StateError
 from tests.api import test_plugin_authorization as shared
+from tests.userns_helpers import S, ready_box
 
 system = shared.system
 approved = shared.approved
@@ -58,20 +59,20 @@ def test_expired_signed_admissions_are_refused(system, paths):
                       grants=auth.grants, public_key=auth.key.public_key(), sessions=auth.sessions)
 
 
-def test_host_derives_the_plugin_from_the_peer(system, monkeypatch):
+def test_host_derives_the_plugin_from_the_peer(system, paths, monkeypatch):
     invoker, _, _, _, _ = system
     service = Mock(invoker=invoker)
     requests = RootRequests(service)
-    monkeypatch.setattr("boxmunge.api.root_requests.remap_offset", lambda _: 165536)
+    ready_box(paths, monkeypatch)
     doc = {"method": "GET", "target": "/v1/actions", "body": base64.b64encode(b"").decode()}
-    reply = requests.call("plugin", doc, (1, 227536, 1))
+    reply = requests.call("plugin", doc, (1, S + 62000, 1))
     assert reply["response"]["data"]["principal"] == "plugin:dashboard"
-    for uid in (0, 62000, 227537):
+    for uid in (0, 62000, S + 62001):
         with pytest.raises(ActionError) as exc:
             requests.call("plugin", doc, (1, uid, 1))
         assert exc.value.code is ErrorCode.FORBIDDEN
     with pytest.raises(ActionError):
-        requests.call("plugin", {**doc, "principal": "operator:ssh"}, (1, 227536, 1))
+        requests.call("plugin", {**doc, "principal": "operator:ssh"}, (1, S + 62000, 1))
 
 
 def test_local_operation_names_are_fixed(system):

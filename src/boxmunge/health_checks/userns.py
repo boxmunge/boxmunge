@@ -12,16 +12,20 @@ check-all, run by root's health timer, alerts on an error once a day.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import stat
 import sys
+import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
-from boxmunge.fileutil import atomic_write_text
+from boxmunge.fileutil import LockError, atomic_write_text
+from boxmunge.lock_file import LockFile
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.log import log_error
 from boxmunge.notify import notify
@@ -40,6 +44,10 @@ REMINDER = "not committed"
 RUNNING = "migration running"
 PROC_LOCKS = "/proc/locks"
 _REMINDER_AFTER = timedelta(days=7)
+# How long an alert writer waits for the other one (check-all and the hourly
+# commit). Its lock is in state/, which deploy can write and lock: root must
+# never wait on deploy without a bound.
+ALERT_LOCK_WAIT = 30.0
 
 
 def _is_root() -> bool:
@@ -57,18 +65,34 @@ def _journal_check(paths: BoxPaths, now: datetime) -> HealthCheck | None:
     at = state(j)
     if at in (State.NONE, State.COMMITTED, State.ROLLED_BACK):
         return None
-    if _lock_held(paths):  # the migration holds upgrade.lock: it is running, not stopped
+    from boxmunge.userns.autocommit import HEALTH_CONTEXT, blocked_reason
+    automatic_check = os.environ.get(HEALTH_CONTEXT) == "1"
+    if at is State.APPLIED or (at is State.COMMITTING and automatic_check):
+        try:
+            applied = datetime.fromisoformat(str(j.applied_at))
+            if applied.tzinfo is None:
+                raise ValueError("applied_at has no timezone")
+        except ValueError as exc:
+            return HealthCheck(NAME, "error", f"cannot read migration soak time: {exc}")
+        from boxmunge.userns.soak_ledger import commit_due
+        until = commit_due(paths, str(j.applied_at), applied)  # restarted coverage needs its own 48 hours
+        if now < until:
+            return HealthCheck(NAME, "ok", f"remapped; soaking until {until.isoformat()}; "
+                               "commits automatically if healthy")
+        if not automatic_check:
+            reason = blocked_reason(paths, j, now)
+            if now - applied > _REMINDER_AFTER:
+                return HealthCheck(NAME, "warn", f"{REMINDER}: migration applied on {applied:%Y-%m-%d}; "
+                                   f"automatic commit blocked: {reason or 'waiting for the timer'}. "
+                                   f"Commit it ({_SHIM} userns-commit) or roll it back ({_SHIM} userns-rollback)")
+            if reason:
+                return HealthCheck(NAME, "warn", f"automatic commit blocked: {reason}")
+        return HealthCheck(NAME, "ok", "remapped; soak complete; commits automatically if healthy")
+    if _lock_held(paths):  # an in-progress migration may temporarily disagree with its sources
         return HealthCheck(NAME, "warn", f"{RUNNING}: the userns {j.direction} is at "
                            f"{j.phase}; projects are on the maintenance page until it ends")
     if at is State.COMMITTING:
         return HealthCheck(NAME, "error", finish_hint(j, f"{_SHIM} "))
-    if at is State.APPLIED:
-        applied = datetime.fromisoformat(str(j.applied_at))
-        if now - applied > _REMINDER_AFTER:
-            return HealthCheck(NAME, "warn", f"{REMINDER}: the userns migration was applied on "
-                               f"{applied:%Y-%m-%d}. Commit it ({_SHIM} userns-commit) or roll "
-                               f"it back ({_SHIM} userns-rollback)")
-        return None
     finish = (f"Resume: {_SHIM} userns-migrate, or roll back: {_SHIM} userns-rollback"
               if at is State.MIGRATING else f"Finish it: {_SHIM} userns-rollback")
     return HealthCheck(NAME, "error",
@@ -180,6 +204,39 @@ def _past_time(value: object, now: datetime) -> bool:
     return when.tzinfo is not None and when <= now
 
 
+@contextmanager
+def _alert_lock(paths: BoxPaths):
+    """The alert ledger's lock, waited for at most ALERT_LOCK_WAIT seconds."""
+    path = paths.state / "userns-alert.lock"
+    with LockFile(path) as lock:
+        deadline = time.monotonic() + ALERT_LOCK_WAIT
+        while not lock.acquire(fcntl.LOCK_EX | fcntl.LOCK_NB):
+            if time.monotonic() >= deadline:
+                raise LockError(f"{path} was held for {ALERT_LOCK_WAIT:.0f} seconds; no userns "
+                                f"alert was recorded. Find the holder: sudo lslocks | grep userns-alert")
+            time.sleep(0.2)
+        yield
+
+
+def alert_once(paths: BoxPaths, key: str, now: datetime, send) -> bool:
+    """Serialize both writers of the existing alert ledger, including delivery.
+
+    check-all and the hourly commit can run together. A shared lock keeps
+    either from replacing a snapshot that lacks the other's new timestamp.
+    The callback keeps notification ownership with the caller.
+    """
+    with _alert_lock(paths):
+        alerts = _alert_state(paths, now)
+        last = alerts.get(key)
+        if last and now - datetime.fromisoformat(last) < _ALERT_INTERVAL:
+            return False
+        if not send():
+            return False
+        alerts[key] = now.isoformat()
+        atomic_write_text(paths.state / "userns-alert.json", json.dumps(alerts) + "\n")
+        return True
+
+
 def alert_docker_userns(paths: BoxPaths, *, now: datetime | None = None) -> HealthCheck:
     """Run the check; send a priority-1 alert for an error, and a priority-0
     one for the reminder to commit, once a day per cause. An alert that was
@@ -190,13 +247,8 @@ def alert_docker_userns(paths: BoxPaths, *, now: datetime | None = None) -> Heal
     if check.status != "error" and not reminder:
         return check
     key = hashlib.sha256(check.detail.encode()).hexdigest()[:16]
-    state = _alert_state(paths, now)
-    last = state.get(key)
-    if last and now - datetime.fromisoformat(last) < _ALERT_INTERVAL:
-        return check
     title = ("Commit or roll back the userns migration" if reminder
              else "Docker user-namespace remapping is broken")
-    if notify(paths, title, check.detail, component="health", priority=0 if reminder else 1):
-        state[key] = now.isoformat()
-        atomic_write_text(paths.state / "userns-alert.json", json.dumps(state) + "\n")
+    alert_once(paths, key, now,
+               lambda: notify(paths, title, check.detail, component="health", priority=0 if reminder else 1))
     return check

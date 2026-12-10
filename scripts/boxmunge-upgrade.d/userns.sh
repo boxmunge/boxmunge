@@ -100,7 +100,23 @@ cmd_userns_migrate() {
 }
 
 cmd_userns_rollback() { [[ $# -eq 0 ]] || die "Usage: boxmunge-upgrade userns-rollback"; userns_run rollback; }
-cmd_userns_commit() { [[ $# -eq 0 ]] || die "Usage: boxmunge-upgrade userns-commit"; userns_run commit; }
+cmd_userns_commit() {
+    if [[ "$#:${1:-}" == "1:--auto" ]]; then
+        load_active_slot
+        acquire_lock try || return 0
+        if [[ -e "$PROBATION_FILE" || -L "$PROBATION_FILE" || -e "$(inflight_marker a)" || -L "$(inflight_marker a)" || -e "$(inflight_marker b)" || -L "$(inflight_marker b)" || -e "$(rollback_marker a)" || -L "$(rollback_marker a)" || -e "$(rollback_marker b)" || -L "$(rollback_marker b)" ]]; then
+            return 0
+        fi
+        # As the manual commit, never beside running jobs; skip, not wait: the
+        # timer tries again within the hour.
+        take_jobs_gate skip
+        "$(active_venv)/bin/boxmunge-server" userns commit --auto
+    elif [[ $# -eq 0 ]]; then
+        userns_run commit
+    else
+        die "Usage: boxmunge-upgrade userns-commit [--auto]"
+    fi
+}
 
 # A release without the UI must never inherit active UI identities or units.
 plugins_guard_target() {

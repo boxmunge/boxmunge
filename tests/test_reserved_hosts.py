@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.userns_helpers import ready_box
 from boxmunge import plugin_store, reserved_hosts, ui_config
 from boxmunge.commands.deploy import run_deploy
 from boxmunge.dns_preflight import dns_pending, release_ready
@@ -26,6 +27,7 @@ def box(paths, monkeypatch):
     reader = ui_config.read
     monkeypatch.setattr(ui_config, "read", lambda p, **kw: reader(p, owner=os.getuid()))
     monkeypatch.setattr(plugin_store, "PluginStore", lambda p, **kw: PluginStore(p, owner=os.getuid()))
+    ready_box(paths, monkeypatch)  # plugins need a box remapped as recorded
     paths.audit_log.touch()
     return paths
 

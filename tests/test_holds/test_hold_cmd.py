@@ -114,7 +114,7 @@ def test_start_refuses_unregistered_namespace_and_self_test_projects(
     if registered:
         (box.state / "projects.txt").write_text(name + "\n")
     assert _run(["start", "complaint", "--project", name]) == 2
-    assert "reserved" in capsys.readouterr().err
+    assert "not a project a hold can name" in capsys.readouterr().err
     assert not store.record_path(box).exists()
     assert box.audit_log.read_text() == "" and box.applied == []
 
@@ -174,3 +174,13 @@ def test_the_deploy_shell_cannot_run_hold(args, capsys) -> None:
     assert "hold" not in ALLOWED_COMMANDS
     assert run_command("hold", args) == 1
     assert "Unknown command 'hold'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("project", ["system", "caddy", "myapp-staging"])
+def test_reserved_project_has_a_hold_specific_remedy(box, capsys, project):
+    assert _run(["start", "retain", "--project", project]) == 2
+    err = capsys.readouterr().err
+    assert "existing project's name from project-list" in err
+    assert "omit --project for a box-wide hold" in err
+    assert "Choose another name" not in err
+    assert not _audit(box) and box.applied == []

@@ -14,6 +14,7 @@ from boxmunge.app_bridge import AppRelay
 from boxmunge.app_transport import TransportError
 from boxmunge.commands.check import collect_check
 from tests.test_app_bridge import MANIFEST, keys as keys_fixture
+from tests.userns_helpers import S, ready_box
 from tests.api.test_plugin_authorization import PLUGIN
 
 keys = keys_fixture
@@ -26,7 +27,7 @@ def test_relay_failure_has_display_context(paths, keys, code):
     class Transport:
         def request(self, *args):
             raise TransportError("The listener refused this request.", code=code)
-    relay = AppRelay(paths, 0, keys=keys, transport=Transport())
+    relay = AppRelay(paths, S, keys=keys, transport=Transport())
     with pytest.raises(AppError) as exc:
         relay.data({"project": "myapp", "name": "stats"}, PLUGIN)
     body = exc.value.to_dict()
@@ -38,7 +39,7 @@ def test_relay_failure_has_display_context(paths, keys, code):
 def test_absent_endpoint_and_key_file_have_context(paths, keys):
     paths.project_dir("myapp").mkdir(exist_ok=True)
     paths.project_manifest("myapp").write_text(yaml.safe_dump(MANIFEST))
-    relay = AppRelay(paths, 0, keys=keys)
+    relay = AppRelay(paths, S, keys=keys)
     for name, code in (("absent", "app_not_declared"), ("stats", "app_unreachable")):
         if name == "stats":
             keys.public_dir("myapp").joinpath("keys.json").unlink()
@@ -51,7 +52,7 @@ def test_absent_endpoint_and_key_file_have_context(paths, keys):
 def test_invalid_app_json_has_response_code(paths, keys):
     paths.project_dir("myapp").mkdir(exist_ok=True)
     paths.project_manifest("myapp").write_text(yaml.safe_dump(MANIFEST))
-    relay = AppRelay(paths, 0, keys=keys, transport=SimpleNamespace(request=lambda *a: b'{"broken":'))
+    relay = AppRelay(paths, S, keys=keys, transport=SimpleNamespace(request=lambda *a: b'{"broken":'))
     with pytest.raises(AppError) as exc:
         relay.data({"project": "myapp", "name": "stats"}, PLUGIN)
     assert exc.value.code == ErrorCode.APP_BAD_RESPONSE
@@ -86,6 +87,7 @@ def test_job_projection_leaves_stored_error_compatible():
 @pytest.mark.parametrize("project", ["myapp", "boxmunge-web"])
 def test_project_health_warns_when_admin_connection_is_refused(paths, monkeypatch, project):
     from boxmunge import app_health
+    ready_box(paths, monkeypatch)
     (paths.state / "projects.txt").write_text(project + "\n")
     paths.project_dir(project).mkdir(exist_ok=True)
     paths.project_manifest(project).write_text(yaml.safe_dump(MANIFEST))
@@ -93,7 +95,7 @@ def test_project_health_warns_when_admin_connection_is_refused(paths, monkeypatc
     monkeypatch.setattr(app_health.os, "geteuid", lambda: 0)
     monkeypatch.setattr(app_health, "AppKeys", lambda p: SimpleNamespace(
         binding=lambda p: {"uid": 1000, "gid": 1000}, socket_dir=lambda p: paths.root))
-    monkeypatch.setattr("boxmunge.userns.offset.remap_offset", lambda p: 100000)
+    monkeypatch.setattr("boxmunge.userns.offset.required_offset", lambda p: S)
     seen = []
     def refused(path, **kwargs):
         seen.append((path, kwargs))
@@ -103,7 +105,7 @@ def test_project_health_warns_when_admin_connection_is_refused(paths, monkeypatc
     assert result["status"] == "warning" and result["exit_code"] == 1
     assert "BOXMUNGE_ADMIN_SOCKET" in result["admin"]["message"]
     assert f"ui app-keys provision {project}" in result["admin"]["message"]
-    assert seen[0][1] == {"uid": 101000, "gid": 101000, "timeout": 1}
+    assert seen[0][1] == {"uid": S + 1000, "gid": S + 1000, "timeout": 1}
 
 
 @pytest.mark.parametrize("code", [ErrorCode.FAILED, ErrorCode.UNAVAILABLE, ErrorCode.FORBIDDEN])

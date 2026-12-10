@@ -78,7 +78,9 @@ from boxmunge.fileutil import LockError, project_lock
 from boxmunge.fs_tree import lstat_beneath
 from boxmunge.fs_walk import descend, open_dir_path, running_as_root
 from boxmunge.log import log_error, log_operation, log_warning
-from boxmunge.paths import BoxPaths, InvalidProjectName, validate_storage_project_name
+from boxmunge.paths import (
+    BoxPaths, InvalidProjectName, PLUGIN_PROJECT_STAGE, SELF_TEST_PROJECT, validate_storage_project_name,
+)
 from boxmunge.release_version import ReleaseVersionError, semver_precedence
 from boxmunge.root_record import RecordError, read_json, write_json
 from boxmunge.version import parse_version_string
@@ -268,7 +270,7 @@ def _adopt_box(paths: BoxPaths, report: AdoptionReport,
     now = utc_now()
     try:
         st = os.fstat(projects_fd)
-        names = _newest_first(record) if record is not None else _project_names(paths, projects_fd)
+        names = _newest_first(record) if record is not None else _project_names(projects_fd)
         for project in names:
             if record is not None and not record[project]["files"]:
                 carried[project] = record[project]   # only its dropped count is left
@@ -354,9 +356,11 @@ def _newest_first(record: dict[str, dict[str, Any]]) -> list[str]:
     return sorted(record, key=lambda p: (-newest(p).timestamp(), p))
 
 
-def _project_names(paths: BoxPaths, projects_fd: int) -> list[str]:
+def _project_names(projects_fd: int) -> list[str]:
     names = []
-    for name in sorted(entry.name for entry in paths.project_entries()):
+    for name in sorted(os.listdir(projects_fd)):
+        if name in (PLUGIN_PROJECT_STAGE, SELF_TEST_PROJECT):
+            continue
         try:
             validate_storage_project_name(name)
         except InvalidProjectName:

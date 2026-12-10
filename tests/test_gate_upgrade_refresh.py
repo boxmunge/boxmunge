@@ -7,9 +7,11 @@ from boxmunge import platform_services, plugin_backend, plugin_lifecycle, plugin
 from boxmunge.commands import upgrade_cmd
 from boxmunge.platform_services import restart as restart_services
 from boxmunge.plugin_store import PluginStore
+from tests.userns_helpers import ready_box
 
 
 def test_upgrade_with_two_plugins_recreates_gate_once_after_heal(paths, monkeypatch, fake_timers):
+    ready_box(paths, monkeypatch)
     store = PluginStore(paths, owner=os.getuid())
     entries = {name: {"revision": name, "grant": {"myapp": "observe"},
         "host": f"{name}.example.com", "uid": 62000 + index, "phase": "active",
@@ -26,7 +28,6 @@ def test_upgrade_with_two_plugins_recreates_gate_once_after_heal(paths, monkeypa
     # installed-registration check, heal loop, activation and refresh are real.
     monkeypatch.setattr(plugin_backend, "os", SimpleNamespace(geteuid=lambda: 0))
     monkeypatch.setattr(plugin_backend, "read", lambda paths: {"auth_host": "auth.example.com"})
-    monkeypatch.setattr(plugin_backend, "remap_offset", lambda paths: 165536)
     events = []
     # The images are on this box; heal checks their records and presence first.
     monkeypatch.setattr(plugin_backend.DockerPluginBackend, "image_present", lambda self, image: True)

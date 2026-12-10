@@ -157,8 +157,13 @@ def enable(paths, host):
     ui_config.validate_host(host)
     if os.geteuid() != 0:
         raise StateError("UI enable needs the supervisor account. Run sudo boxmunge-server ui enable " + host)
+    def stable_platform():
+        _step("upgrade readiness", "upgrade status", lambda: require_stable_platform(paths))
     # Everything before the pin check is read-only: even lock/audit files must
-    # stay absent when this release has no published starter.
+    # stay absent when this release has no published starter. The platform
+    # check (remapping committed, no probation) comes first, so an unremapped
+    # or soaking box refuses before any network probe.
+    stable_platform()
     config = _auth_host(paths, host)
     _dns(paths, host)
     pin = DASHBOARD_STARTER_PIN
@@ -185,11 +190,8 @@ def enable(paths, host):
         already_enabled(existing)
         return
     _registry(pin)
-    def stable_platform():
-        _step("upgrade readiness", "upgrade status", lambda: require_stable_platform(paths))
-    # Refuse without even creating the upgrade lock, then repeat under the
-    # lock so probation cannot start between this check and activation.
-    stable_platform()
+    # Repeat under the lock so probation cannot start between the first check
+    # and activation.
     with exclusive_lock(paths.upgrade_lock):
         config = _auth_host(paths, host)
         existing = starter_state()

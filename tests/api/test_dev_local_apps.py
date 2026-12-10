@@ -15,6 +15,7 @@ import yaml
 from boxmunge.api import apid
 from boxmunge.api.dev.fixture import make_fixture
 from boxmunge.api.dev.local_apps import connector
+from tests.userns_helpers import ready_dev_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sdk/python"))
 from boxmunge_admin import SQLiteReplay, load_project_keys, verify_request  # noqa: E402
@@ -29,7 +30,7 @@ def test_local_app_flag_never_applies_to_installed_modes(mode):
     assert error.value.code == 2
 
 
-def test_real_local_app_get_and_job_post_verify_fixture_keys_and_change_only_dev_data(tmp_path):
+def test_real_local_app_get_and_job_post_verify_fixture_keys_and_change_only_dev_data(tmp_path, monkeypatch):
     paths = make_fixture(tmp_path / "fixture")
     manifest = yaml.safe_load(paths.project_manifest("shop").read_text())
     manifest["admin"] = {"service": next(iter(manifest["services"])),
@@ -45,6 +46,7 @@ def test_real_local_app_get_and_job_post_verify_fixture_keys_and_change_only_dev
         os.chmod(root, 0o700)
         os.chown(root, os.getuid(), os.getgid())
         admin_path = root / "admin.sock"
+        ready_dev_box(paths, monkeypatch)
         app = apid.build_dev_app(paths.root, "dashboard", dev_apps=["shop=" + str(admin_path)])
         relay = app._invoker._app_relay
         public = relay.keys.public_dir("shop") / "keys.json"

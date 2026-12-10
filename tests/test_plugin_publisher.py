@@ -10,6 +10,7 @@ import tarfile
 import pytest
 import yaml
 
+from tests.userns_helpers import ready_box
 from boxmunge import plugin_artifact
 from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_publisher import TAG_PATTERNS, TAG_SUFFIXES, for_version, is_exact, tag_pattern
@@ -132,6 +133,7 @@ class InspectingBackend(Backend):
 @pytest.fixture
 def registry(paths, monkeypatch):
     """tag -> (digest, the tag its signature names); verify matches like cosign."""
+    ready_box(paths, monkeypatch)  # plugins need a box remapped as recorded
     tags, verified = {}, []
     monkeypatch.setattr(plugin_artifact, "probe_digest", lambda ref: tags[ref.rsplit(":", 1)[1]][0])
     def verify(identity, repository, digest):
@@ -223,7 +225,11 @@ def test_heal_reruns_the_installed_digest_without_verifying_again(registry, monk
 def test_the_install_command_refuses_an_unbindable_pin_before_any_setup(paths, monkeypatch):
     from contextlib import nullcontext
     from boxmunge.commands import plugin_cmd
-    monkeypatch.setattr(plugin_cmd.os, "geteuid", lambda: 0)
+    ready_box(paths, monkeypatch)  # past the remap requirement, to the pin check
+    # Root for the command only: the journal check keeps the real euid.
+    import os as real_os
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr(plugin_cmd, "os", NS(**{**vars(real_os), "geteuid": lambda: 0}))
     monkeypatch.setattr(plugin_cmd, "exclusive_lock", lambda *a: nullcontext())
     monkeypatch.setattr(plugin_cmd, "PluginManager", lambda *a: pytest.fail("install was reached"))
     monkeypatch.setattr("boxmunge.ui_config.setup", lambda *a: pytest.fail("auth host was set up"))

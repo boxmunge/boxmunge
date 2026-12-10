@@ -122,7 +122,7 @@ def test_session_end_needs_signed_approval_current_permission_and_worker_identit
     job_writer.claim(paths, job["id"], WorkerIdentity("boot-1", os.getpid(), 777), datetime.now(timezone.utc))
     def verify(p, record, plan, action):
         return verify_worker(p, record, plan, action, grants=auth.grants, public_key=auth.key.public_key(), sessions=auth.sessions)
-    relay = AppRelay(paths, 0, keys=SimpleNamespace())
+    relay = AppRelay(paths, 16 * 65536, keys=SimpleNamespace())
     service = AppWorkerService(invoker, relay, os.getuid(), proc=proc, verify=verify)
     with pytest.raises(ActionError):
         service.run(job["id"], (os.getpid()+1, os.getuid(), os.getgid()))

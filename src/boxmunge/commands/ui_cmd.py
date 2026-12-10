@@ -14,13 +14,14 @@ from boxmunge.api.result import ActionError
 from boxmunge.commands.argv import parse_args, usage_error
 from boxmunge.paths import BoxPaths
 from boxmunge.state import StateError
+from boxmunge.userns.offset import RemapError
 from boxmunge import ui_config
 
 
 def cmd_ui(args):
     try:
         run(args, BoxPaths())
-    except (ValueError, OSError, StateError, ActionError) as exc:
+    except (ValueError, OSError, StateError, ActionError, RemapError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
 
@@ -50,7 +51,7 @@ def run(args, paths):
             usage_error("ui", "setup needs --auth-host auth.example.com")
         from boxmunge.fileutil import exclusive_lock
         from boxmunge.ui_config import check_setup_caller
-        check_setup_caller(parsed.get("--auth-host"))
+        check_setup_caller(paths, parsed.get("--auth-host"))
         def waiting():
             print("Waiting for the running upgrade to finish...", flush=True)
         with exclusive_lock(paths.upgrade_lock, on_wait=waiting):

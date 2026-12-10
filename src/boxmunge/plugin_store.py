@@ -62,6 +62,8 @@ def require_stable_platform(paths):
     mounts. Units ship inert; keeping first activation out of probation
     avoids introducing those features before automatic rollback is over.
     """
+    from boxmunge.userns.requirement import require_remap_committed
+    require_remap_committed(paths)
     from boxmunge.upgrade_state import UpgradeStateError, read_probation
     try:
         probation = read_probation(paths)

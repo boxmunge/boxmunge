@@ -11,6 +11,7 @@ from boxmunge.admin_manifest import contract
 from boxmunge.api.result import ActionError
 from boxmunge.app_bridge import AppRelay
 from tests.test_app_bridge import MANIFEST, keys as keys_fixture
+from tests.userns_helpers import S, ready_dev_box
 from tests.api.test_plugin_authorization import PLUGIN
 
 
@@ -33,7 +34,7 @@ def test_cursor_is_opaque_and_signed_verbatim(paths, keys, cursor):
                            keys={public["keys"][0]["id"]: decode(public["keys"][0]["public"], 32)},
                            claim_nonce=lambda *a: True)
             return json.dumps({"items": [1, 2], "next_cursor": cursor}).encode()
-    relay = AppRelay(paths, 0, keys=keys, transport=Transport())
+    relay = AppRelay(paths, S, keys=keys, transport=Transport())
     result = relay.data({"project": "myapp", "name": "stats", "cursor": cursor}, PLUGIN)
     assert result["next_cursor"] == cursor and json.loads(result["json"])["items"] == [1, 2]
     assert calls == ["/admin/stats?" + urlencode({"cursor": cursor})]
@@ -47,7 +48,7 @@ def test_invalid_cursor_is_refused_before_contacting_the_app(paths, keys, cursor
         def request(self, *a):
             pytest.fail("invalid cursor reached the app")
     with pytest.raises(ActionError) as error:
-        AppRelay(paths, 0, keys=keys, transport=Transport()).data(
+        AppRelay(paths, S, keys=keys, transport=Transport()).data(
             {"project": "myapp", "name": "stats", "cursor": cursor}, PLUGIN)
     assert error.value.code.value == "invalid_params"
 
@@ -60,7 +61,7 @@ def test_invalid_next_cursor_is_an_app_response_error(paths, keys, value):
         def request(self, *a):
             return json.dumps({"next_cursor": value}).encode()
     with pytest.raises(ActionError, match="pagination cursor"):
-        AppRelay(paths, 0, keys=keys, transport=Transport()).data({"project": "myapp", "name": "stats"}, PLUGIN)
+        AppRelay(paths, S, keys=keys, transport=Transport()).data({"project": "myapp", "name": "stats"}, PLUGIN)
 
 
 def test_one_mebibyte_is_allowed_but_default_stays_64_kib():
@@ -83,6 +84,7 @@ def test_browser_adapter_round_trips_opaque_pages(tmp_path, monkeypatch):
     import tempfile
     import threading
     fixture = make_fixture(tmp_path / "fixture")
+    ready_dev_box(fixture, monkeypatch)
     app = build_dev_app(fixture.root, "dashboard", controls=True)
     class Relay:
         def data(self, params, principal):
@@ -164,6 +166,6 @@ def test_declared_long_deadline_reaches_the_app_transport(paths, keys):
         def request(self, path, uid, gid, method, target, body, headers, timeout, cap):
             calls.append(timeout)
             return b'{"complete":true}'
-    result = AppRelay(paths, 0, keys=keys, transport=Transport()).data({"project": "myapp", "name": "stats"}, PLUGIN)
+    result = AppRelay(paths, S, keys=keys, transport=Transport()).data({"project": "myapp", "name": "stats"}, PLUGIN)
     assert json.loads(result["json"])["complete"] is True
     assert calls == [15000]

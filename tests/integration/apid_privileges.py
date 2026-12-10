@@ -23,6 +23,7 @@ from boxmunge.api.server import UnixHTTPServer
 from boxmunge.api.sessions import Sessions
 from boxmunge.paths import BoxPaths
 import boxmunge.api.root_requests as root_requests
+import boxmunge.userns.offset as userns_offset
 
 root = Path("/tmp/boxmunge-peer-test")
 paths = BoxPaths(root)
@@ -40,7 +41,8 @@ paths.config_file.chmod(0o600)
 (paths.config / "plugins.yml").write_text(yaml.safe_dump({"version": 1, "plugins": {
     "dashboard": {'revision': 'one', 'host': 'ui.example.com', 'uid': 62000, 'grant': {'myapp': 'operate', 'other': 'observe'}}}}))
 (paths.config / "plugins.yml").chmod(0o600)
-root_requests.remap_offset = lambda _: offset
+root_requests.required_offset = lambda _: offset
+userns_offset.required_offset = lambda _: offset
 registry = build_registry()
 grants = PluginGrants(paths)
 ceremonies = Ceremonies(paths, "auth.example.com", registry, authorize_resource=grants.authorize)
