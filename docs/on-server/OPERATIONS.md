@@ -3233,6 +3233,12 @@ Everything else warns:
 
 ### User-namespace remapping
 
+Plugins, the UI and app keys need a remapped box. Run
+`sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` before installing plugins,
+running `ui setup` or provisioning app keys. Migration and rollback refuse while
+any plugin, UI state or app key exists; remove plugins with `plugin remove`, app
+keys with `ui app-keys remove`, and UI state with `ui teardown` first.
+
 When Docker remaps user namespaces, container uid N is host uid S+N, where S is the start of the
 `boxmunge-remap` user's one range of 65536 ids in `/etc/subuid` and `/etc/subgid`. A container's
 root is then an unprivileged host user. The box records S in `/opt/boxmunge/config/boxmunge.yml`:

@@ -486,6 +486,12 @@ for release/image-selecting actions before they can be offered to plugins.
 
 ### Passkeys and plugin lifecycle
 
+Plugins, the UI and app keys need a remapped box. Run
+`sudo /opt/boxmunge/bin/boxmunge-upgrade userns-migrate` before installing plugins,
+running `ui setup` or provisioning app keys. Migration and rollback refuse while
+any plugin, UI state or app key exists; remove plugins with `plugin remove`, app
+keys with `ui app-keys remove`, and UI state with `ui teardown` first.
+
 The first-run entry point is `ui enable AUTH_HOST`, over supervisor SSH or
 boxmunge-cli's supervisor transport. It checks DNS and any existing auth host
 before changing state. This release ships without a published starter pin:
