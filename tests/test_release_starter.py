@@ -59,6 +59,8 @@ if tool == 'curl':
     url = args[-1]
     if '/token?' in url:
         sys.stdin.read()
+        if env['REGISTRY'] == 'token-refused':
+            print('curl: (22) The requested URL returned error: 403', file=sys.stderr); sys.exit(22)
         assert '-f' in ''.join(a for a in args if a.startswith('-') and not a.startswith('--'))
         print(json.dumps({'token': 'registry-token'})); sys.exit(0)
     registry = env['REGISTRY']
@@ -222,6 +224,8 @@ def _assert_tag_resolved(actual, version):
     token, manifest = [c for c in actual if c[0] == 'curl']
     assert token[-1] == 'https://ghcr.io/token?service=ghcr.io&scope=repository:boxmunge/dashboard-starter:pull'
     assert '--config' in token and token[token.index('--config') + 1] == '-'  # credentials on stdin
+    for call in (token, manifest):  # bounded and retried
+        assert call[call.index('--max-time') + 1] == '30' and call[call.index('--retry') + 1] == '3'
     assert manifest[-1] == f'https://ghcr.io/v2/boxmunge/dashboard-starter/manifests/{version}'
     assert not any('local-token' in arg or 'registry-token' in arg for call in actual for arg in call)
 
@@ -240,8 +244,9 @@ def test_a_new_tag_is_built_pushed_and_signed_at_this_commit(tmp_path, version, 
         _assert_release_identity(checks[1], version, f'{IMAGE}@{EXISTING_DIGEST}')
         assert f'{tag} ({EXISTING_DIGEST}) is unsigned' in proc.stdout
     assert len(checks) == (2 if existing else 0)
-    create = actual.index(['docker', 'buildx', 'create', '--name', 'starter-publish',
-                           '--driver', 'docker-container', '--use'])
+    from boxmunge.project_builder import BUILDKIT_IMAGE
+    create = actual.index(['docker', 'buildx', 'create', '--name', 'starter-publish', '--driver', 'docker-container',
+                           '--driver-opt', 'image=' + BUILDKIT_IMAGE, '--use'])
     build = actual[create + 1]
     assert build[:3] == ['docker', 'buildx', 'build']
     assert build[build.index('--file') + 1] == 'plugins/dashboard-starter/Dockerfile'
@@ -297,11 +302,15 @@ def test_a_cosign_error_stops_the_job_instead_of_reading_as_unsigned(tmp_path, e
     assert not (tmp_path / 'dashboard-starter.digest').exists()
 
 
-@pytest.mark.parametrize('registry,message', [('error', 'answered HTTP 503'), ('denied-404', 'unexpected 404')])
+@pytest.mark.parametrize('registry,message', [('error', 'answered HTTP 503'), ('denied-404', 'unexpected 404'),
+                                              ('token-refused', 'refused or failed a pull token')])
 def test_a_registry_error_resolving_the_tag_stops_the_job(tmp_path, registry, message):
     proc, actual, _ = _run(tmp_path, STAGE, registry=registry)
     assert proc.returncode != 0 and message in proc.stdout
     assert not any(c[0] == 'cosign' or c[:2] == ['docker', 'buildx'] for c in actual)
+    if registry != 'denied-404':
+        # A package that doesn't exist yet is created by hand first; never treated as absent.
+        assert 'one-time package setup' in proc.stdout
 
 
 @pytest.mark.parametrize('version', ['0.13.0', '0.13.0-rc.1'])

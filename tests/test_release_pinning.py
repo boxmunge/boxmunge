@@ -284,6 +284,19 @@ DOCKERFILES_REQUIRING_DIGEST_PIN = [
 ]
 
 
+def test_the_release_starter_builder_runs_the_build_workers_pinned_buildkit() -> None:
+    """One BuildKit pin: the release's docker-container builder uses the same
+    digest-pinned image as the build worker, which Dependabot keeps current."""
+    import yaml
+    from boxmunge.project_builder import BUILDKIT_IMAGE
+    steps = yaml.safe_load((REPO / ".github/workflows/release.yml").read_text())["jobs"]["publish"]["steps"]
+    run = next(s for s in steps if s.get("name") == "Publish signed dashboard starter")["run"]
+    images = re.findall(r"--driver-opt image=(\S+)", run)
+    assert images == [BUILDKIT_IMAGE]
+    assert re.fullmatch(r"moby/buildkit@sha256:[0-9a-f]{64}", BUILDKIT_IMAGE)
+    assert "docker buildx create" in run and run.count("docker buildx create") == 1
+
+
 def test_dependabot_watches_every_digest_pinned_dockerfile() -> None:
     (docker,) = [u for u in _dependabot_updates() if u["package-ecosystem"] == "docker"]
     watched = {REPO / d.lstrip("/") / "Dockerfile" for d in docker["directories"]}

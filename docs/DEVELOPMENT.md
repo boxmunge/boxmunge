@@ -647,7 +647,13 @@ hand instead. So mark honestly. A breaking release marked `false` would be insta
 unattended, and a fix marked `breaking` stops reaching older lines automatically.
 The full trust chain is in `docs/on-server/TRUST_MODEL.md`.
 
-One-time package setup: `ghcr.io/boxmunge/dashboard-starter` must be public so boxes can
+One-time package setup: create `ghcr.io/boxmunge/dashboard-starter` before the first
+release that publishes it. The release job never creates it and never treats a refused
+registry answer as "no image yet": on a package that doesn't exist, its token request or
+tag lookup fails the job with an `::error::` pointing here. To create it, push any small
+placeholder image to that name once with your own token, then in the package settings
+link it to the `boxmunge/boxmunge` repository, give that repository's Actions write
+access, and make the package public. The package must be public so boxes can
 pull it anonymously. If the run stops at the anonymous pull check, make the package public
 and re-run. The re-run reuses the image this run already signed. A release that has been
 published is never re-run.

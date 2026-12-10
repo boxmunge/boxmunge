@@ -318,12 +318,17 @@ jobs:
           # Resolve the tag through the registry API. Only a 404 whose
           # registry error codes say the tag or repository is unknown means
           # no tag; any other answer stops the job.
+          # Bounded, retried registry calls: a stalled registry fails the job.
           printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$REGISTRY_TOKEN" \
-            | curl -fsS --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$repository:pull" \
-            > "$RUNNER_TEMP/registry-token.json"
+            | curl -fsS --max-time 30 --retry 3 --config - \
+              "https://ghcr.io/token?service=ghcr.io&scope=repository:$repository:pull" \
+            > "$RUNNER_TEMP/registry-token.json" \
+            || { echo "::error::ghcr.io refused or failed a pull token for $repository; nothing was built." \
+                   "On the package's first publish, create it first (docs/DEVELOPMENT.md, one-time package setup)."
+                 exit 1; }
           ( umask 077; python3 -c 'import json, sys; print("Authorization: Bearer " + json.load(open(sys.argv[1]))["token"])' \
               "$RUNNER_TEMP/registry-token.json" > "$RUNNER_TEMP/registry-auth" )
-          status="$(curl -sS -o "$RUNNER_TEMP/tag-body" -D "$RUNNER_TEMP/tag-headers" -w '%{http_code}' \
+          status="$(curl -sS --max-time 30 --retry 3 -o "$RUNNER_TEMP/tag-body" -D "$RUNNER_TEMP/tag-headers" -w '%{http_code}' \
             -H @"$RUNNER_TEMP/registry-auth" \
             -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
             "https://ghcr.io/v2/$repository/manifests/$version")"
@@ -344,7 +349,8 @@ jobs:
           sys.exit(0 if codes and codes <= {"MANIFEST_UNKNOWN", "NAME_UNKNOWN"} else 1)' "$RUNNER_TEMP/tag-body" \
                  || { cat "$RUNNER_TEMP/tag-body" >&2; echo "::error::unexpected 404 for $image:$version"; exit 1; } ;;
             *) cat "$RUNNER_TEMP/tag-body" >&2
-               echo "::error::the registry answered HTTP $status for $image:$version; nothing was built or replaced."
+               echo "::error::the registry answered HTTP $status for $image:$version; nothing was built or replaced." \
+                 "If the package does not exist yet, create it first (docs/DEVELOPMENT.md, one-time package setup)."
                exit 1 ;;
           esac
           # A re-run reuses the image an earlier run of this release signed
@@ -377,7 +383,10 @@ jobs:
           if [[ "$build" == true ]]; then
             # A docker-container builder reports the pushed manifest's digest
             # as containerimage.digest; the default docker driver may not.
-            docker buildx create --name starter-publish --driver docker-container --use
+            # Its BuildKit is the build worker's digest-pinned image
+            # (project_builder.BUILDKIT_IMAGE), never a floating tag.
+            docker buildx create --name starter-publish --driver docker-container \
+              --driver-opt image=moby/buildkit@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be --use
             # Shared plugins/*.py COPY sources require the repository root.
             docker buildx build --file plugins/dashboard-starter/Dockerfile \
               --tag "$image:$version" --push \
