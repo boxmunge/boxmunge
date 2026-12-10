@@ -347,11 +347,14 @@ def caddy_reload_locked(caddy_compose_dir: Path, *, force: bool = False) -> None
     nest: the lock is not re-entrant, so caddy_reload from inside it hangs.
 
     Refused first (ReservedHostSites) while a file in caddy/sites names a
-    host the platform reserves (caddy_site_guard)."""
-    why = _reserved_host_refusal(caddy_compose_dir)
-    if why:
+    host the platform reserves (caddy_site_guard). Checked again once Caddy
+    has reloaded: a file changed in between is set aside and Caddy reloaded
+    once more, and the reload still fails."""
+    paths, found = _site_findings(caddy_compose_dir)
+    if found:
+        from boxmunge.caddy_site_guard import refusal
         restored, refused = _restore_journal(caddy_compose_dir)
-        raise ReservedHostSites(why + (f" Restored the last accepted site config for: "
+        raise ReservedHostSites(refusal(paths, found) + (f" Restored the last accepted site config for: "
                                        f"{', '.join(restored)}." if restored else "")
                                 + (f" Refused to restore from:\n{refused}" if refused else ""),
                                 restored, refused)
@@ -370,6 +373,17 @@ def caddy_reload_locked(caddy_compose_dir: Path, *, force: bool = False) -> None
             restored, refused,
         )
     commit_sites(caddy_compose_dir)
+    _caddy_reload_now(caddy_compose_dir, force)
+    _, found = _site_findings(caddy_compose_dir)
+    if found:
+        from boxmunge.caddy_site_guard import refusal, set_aside
+        if set_aside(paths, found):
+            _caddy_reload_now(caddy_compose_dir, force)
+        raise ReservedHostSites("A site file changed while Caddy reloaded. " + refusal(paths, found)
+                                + " Files named were set aside and Caddy reloaded without them.", [], "")
+
+
+def _caddy_reload_now(caddy_compose_dir: Path, force: bool) -> None:
     # Literal argvs: the Caddy compose lint checks every word.
     if force:
         _run(["docker", "compose", "exec", "caddy", "caddy", "reload",
@@ -388,14 +402,15 @@ def _restore_journal(caddy_compose_dir: Path) -> tuple[list[str], str]:
         return e.restored, str(e)
 
 
-def _reserved_host_refusal(caddy_compose_dir: Path) -> str | None:
-    from boxmunge.caddy_site_guard import drop_planted_ui_copy, refusal
+def _site_findings(caddy_compose_dir: Path):
+    """(the box's paths, caddy_site_guard.problems) for this caddy dir."""
+    from boxmunge.caddy_site_guard import drop_planted_ui_copy, problems
     from boxmunge.paths import BoxPaths
     paths = BoxPaths(root=caddy_compose_dir.parent)
     if paths.caddy != caddy_compose_dir:
         raise ValueError(f"{caddy_compose_dir} is not a box's caddy directory")
     drop_planted_ui_copy(paths)
-    return refusal(paths)
+    return paths, problems(paths)
 
 
 def caddy_validate(caddy_compose_dir: Path) -> bool:

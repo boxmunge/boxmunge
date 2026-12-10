@@ -3,66 +3,57 @@
 
 The UI's sites are root's (ui_sites), but Caddy sorts a site with a path
 (`auth.example.com/*`, `auth.example.com/login*`) ahead of the UI's bare
-`auth.example.com` site, wherever each is. A file written as deploy naming
-the sign-in host, or a plugin's UI host, in any form would so be answered
-instead of the UI's own site. Deploys refuse releases naming one (reserved_hosts); this refuses
-the files themselves: every Caddy reload (docker.caddy_reload_locked, and
-the install steps through `_caddy-sites-check`) stops while one is there,
+`auth.example.com` site, wherever each is, so a project site file naming
+the sign-in host or a plugin's UI host would be answered instead of the
+UI's own site. Deploys refuse releases naming one (reserved_hosts); this
+refuses the files themselves: every Caddy reload (docker.caddy_reload_locked,
+and install's steps through `_caddy-sites-check`) stops while one is there,
 and health names it.
 
-An address is checked by its host (caddy_site_hosts.host_of: no scheme,
-port or path, lowercase, no trailing dot) against reserved_hosts.held:
-the sign-in host and every plugin's UI host in any phase. A ui.json or
-plugins.yml that cannot be read, or a site file that cannot be read as
-Caddy reads it, refuses too.
+Caddy itself reads the files, so nothing here can read them differently:
+`caddy adapt` runs on a Caddyfile that imports only the project site files,
+in the running boxmunge-caddy container (its own binary, mounts and
+environment) or, when it is stopped, in a throwaway container of the image
+it runs (no network, read-only, bounded in time, memory and processes).
+Every host matcher in the adapted routes, at any depth and with any path,
+is compared (lowercase, without a trailing dot) with reserved_hosts.held:
+the sign-in host and every plugin's UI host in any phase. Refused too: a
+ui.json or plugins.yml that cannot be read, a site file name Caddy's import
+could not be written for, an entry that is not a regular file, a
+placeholder in a host matcher, and an adapt that fails, times out, or
+cannot run at all (no Caddy container and so no image to run it from:
+nothing could load the files then either).
 """
 from __future__ import annotations
 
-import fnmatch
+import json
 import os
-import posixpath
+import re
 import stat
+import subprocess
 import sys
-from typing import TYPE_CHECKING
+import uuid
+from typing import TYPE_CHECKING, Any
 
-from boxmunge.caddy_journal import MAX_SITE_BYTES
-from boxmunge.caddy_site_hosts import Unverifiable, addresses, expand, host_of, lex
 from boxmunge.domain_index import normalise
-from boxmunge.fs_nofollow import read_text_nofollow, unlink_nofollow
+from boxmunge.fs_nofollow import unlink_nofollow
+from boxmunge.fs_walk import open_dir_path, rename_noreplace
 from boxmunge.reserved_hosts import ReservedHostsUnreadable, held
 
 if TYPE_CHECKING:
     from boxmunge.paths import BoxPaths
 
+CONTAINER = "boxmunge-caddy"
 SITES_MOUNT = "/etc/caddy/sites"
-UI_SITES_MOUNT = "/etc/caddy/ui-sites"
 UI_FILE = "boxmunge-ui.conf"   # ui_sites.NAME (ui_sites imports docker, which imports this)
 ROOT_UID = 0
+ADAPT_TIMEOUT = 30
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf")
+_MOUNTS = (("caddy_sites", SITES_MOUNT), ("caddy_ui_sites", "/etc/caddy/ui-sites"))
 
 
-def _read(path) -> str:
-    try:
-        return read_text_nofollow(path, limit=MAX_SITE_BYTES)
-    except (OSError, UnicodeDecodeError) as e:
-        raise Unverifiable(f"{path} cannot be read as Caddy reads it ({e}); a link, a FIFO, an "
-                           "extra hard link and a file over 1 MiB are refused") from e
-
-
-def _loader(paths: BoxPaths):
-    """Reads the files an import names, from the two directories Caddy
-    mounts them from; an import of anything else cannot be checked."""
-    dirs = {SITES_MOUNT: paths.caddy_sites, UI_SITES_MOUNT: paths.caddy_ui_sites}
-
-    def load(pattern: str, origin: str) -> list[tuple[str, str]]:
-        container = posixpath.normpath(posixpath.join(posixpath.dirname(origin), pattern))
-        directory, name = posixpath.split(container)
-        if directory not in dirs:
-            raise Unverifiable(f"{origin} imports {pattern}, outside {SITES_MOUNT} and "
-                               f"{UI_SITES_MOUNT}, which cannot be checked")
-        host = dirs[directory]
-        names = sorted(n for n in os.listdir(host) if fnmatch.fnmatchcase(n, name)) if host.is_dir() else []
-        return [(f"{directory}/{n}", _read(host / n)) for n in names]
-    return load
+class Unchecked(Exception):
+    """The site files could not be checked; why."""
 
 
 def _root_ui_file_not_moved_yet(paths: BoxPaths) -> bool:
@@ -79,13 +70,172 @@ def _root_ui_file_not_moved_yet(paths: BoxPaths) -> bool:
 
 
 def site_files(paths: BoxPaths) -> list[str]:
-    """What the Caddyfile's `import /etc/caddy/sites/*.conf` loads, in order,
-    but the UI's own root-owned file while it is still there."""
+    """What the Caddyfile's `import /etc/caddy/sites/*.conf` loads, in its
+    order, but the UI's own root-owned file while it is still there.
+    Raises Unchecked for an entry Caddy would load that is not a plain
+    regular file with a name an import line can carry."""
     if not paths.caddy_sites.is_dir():
         return []
     skip = UI_FILE if _root_ui_file_not_moved_yet(paths) else None
-    return sorted(n for n in os.listdir(paths.caddy_sites)
-                  if fnmatch.fnmatchcase(n, "*.conf") and n != skip)
+    names = sorted(n for n in os.listdir(paths.caddy_sites) if n.endswith(".conf") and n != skip)
+    for name in names:
+        if not _SAFE_NAME.fullmatch(name):
+            raise Unchecked(f"{paths.caddy_sites / name}: a site file name boxmunge does not write")
+        if not stat.S_ISREG(os.lstat(paths.caddy_sites / name).st_mode):
+            raise Unchecked(f"{paths.caddy_sites / name} is not a regular file")
+    return names
+
+
+def caddyfile_for(names: list[str]) -> str:
+    """A Caddyfile importing only these project site files, in order."""
+    return "".join(f"import {SITES_MOUNT}/{name}\n" for name in names)
+
+
+def _running() -> bool:
+    result = subprocess.run(["docker", "inspect", "--format", "{{.State.Running}}", CONTAINER],
+                            capture_output=True, text=True, timeout=ADAPT_TIMEOUT)
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
+def _image() -> str:
+    """The image the Caddy container runs, by ID: always present locally
+    while the container exists."""
+    result = subprocess.run(["docker", "inspect", "--format", "{{.Image}}", CONTAINER],
+                            capture_output=True, text=True, timeout=ADAPT_TIMEOUT)
+    image = result.stdout.strip()
+    if result.returncode or not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise Unchecked("there is no Caddy container, so no Caddy to read the site files with")
+    return image
+
+
+def _command(paths: BoxPaths) -> tuple[list[str], str | None]:
+    """(argv for `caddy adapt` reading the Caddyfile from stdin, the name of
+    a throwaway container to remove on a timeout)."""
+    adapt = ["caddy", "adapt", "--config", "/dev/stdin", "--adapter", "caddyfile"]
+    if _running():
+        return ["docker", "exec", "-i", CONTAINER, *adapt], None
+    name = f"boxmunge-caddy-sites-check-{uuid.uuid4().hex[:12]}"
+    mounts = [arg for attr, target in _MOUNTS if getattr(paths, attr).is_dir()
+              for arg in ("-v", f"{getattr(paths, attr)}:{target}:ro")]
+    return (["docker", "run", "--rm", "-i", "--name", name, "--label", "boxmunge.check=caddy-sites",
+             "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL",
+             "--security-opt", "no-new-privileges:true", "--memory", "256m", "--pids-limit", "64",
+             "--cpus", "1", "--tmpfs", "/tmp:size=16m", "-e", "HOME=/tmp", "-e", "XDG_DATA_HOME=/tmp",
+             "-e", "XDG_CONFIG_HOME=/tmp", *mounts, _image(), *adapt], name)
+
+
+def adapt(paths: BoxPaths, names: list[str]) -> dict[str, Any]:
+    """Caddy's own JSON for those site files. Raises Unchecked."""
+    argv, throwaway = _command(paths)
+    try:
+        result = subprocess.run(argv, input=caddyfile_for(names), capture_output=True, text=True,
+                                timeout=ADAPT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        if throwaway:
+            subprocess.run(["docker", "rm", "-f", throwaway], capture_output=True, timeout=ADAPT_TIMEOUT)
+        raise Unchecked(f"Caddy did not read the site files within {ADAPT_TIMEOUT}s") from None
+    if result.returncode:
+        last = (result.stderr.strip().splitlines() or ["(no output)"])[-1][:500]
+        raise Unchecked(f"Caddy could not read the site files: {last}")
+    try:
+        doc = json.loads(result.stdout)
+    except ValueError as e:
+        raise Unchecked(f"Caddy's adapted config is not JSON ({e})") from e
+    if not isinstance(doc, dict):
+        raise Unchecked("Caddy's adapted config is not an object")
+    return doc
+
+
+def matched_hosts(node: Any) -> list[str]:
+    """Every host in every route's host matcher, at any depth (subroutes,
+    named matchers) of an adapted config."""
+    found: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "match" and isinstance(value, list):
+                for matcher_set in value:
+                    hosts = matcher_set.get("host") if isinstance(matcher_set, dict) else None
+                    if isinstance(hosts, list):
+                        found += [h for h in hosts if isinstance(h, str)]
+            found += matched_hosts(value)
+    elif isinstance(node, list):
+        for item in node:
+            found += matched_hosts(item)
+    return found
+
+
+def _claims(doc: dict[str, Any], reserved: dict) -> list[str]:
+    claims = []
+    for host in matched_hosts(doc):
+        if "{" in host or "}" in host:
+            claims.append(f"the host matcher {host!r} holds a placeholder, which cannot be checked")
+        elif (holder := reserved.get(normalise(host))) is not None:
+            claims.append(f"{host}, {holder.what}")
+    return claims
+
+
+def problems(paths: BoxPaths) -> list[tuple[str | None, str]]:
+    """Why Caddy must not load caddy/sites as it is: (the site file, or
+    None when no single file is to blame, and why). Empty when fine."""
+    try:
+        reserved = held(paths)
+    except ReservedHostsUnreadable as e:
+        return [(None, f"{str(e).rstrip('.')}, so the site files cannot be checked against them")]
+    if not reserved:
+        return []
+    try:
+        names = site_files(paths)
+        if not names or not _claims(adapt(paths, names), reserved):
+            return []
+        # Only when something is found: each file alone, to name it.
+        found = []
+        for name in names:
+            try:
+                claims = _claims(adapt(paths, [name]), reserved)
+            except Unchecked:
+                continue                      # it needs the others (a snippet): not named alone
+            found += [(name, f"{SITES_MOUNT}/{name} serves {claim}") for claim in claims]
+        return found or [(None, "the site files together serve a reserved host, which no one of "
+                                "them does alone (a snippet or import spans them)")]
+    except Unchecked as e:
+        return [(None, str(e))]
+    except (OSError, subprocess.SubprocessError) as e:
+        return [(None, f"Caddy could not be run to read the site files ({e})")]
+
+
+def refusal(paths: BoxPaths, found: list[tuple[str | None, str]] | None = None) -> str | None:
+    """The whole refusal message, or None."""
+    found = problems(paths) if found is None else found
+    if not found:
+        return None
+    return ("Caddy was not reloaded: a file in caddy/sites/ (deploy's) names a host the platform "
+            "reserves, which Caddy would answer before the UI's own sites, or the files could not "
+            "be checked. " + "; ".join(why for _, why in found)
+            + f". Remove that file as supervisor (in {paths.caddy_sites}), then retry")
+
+
+def set_aside(paths: BoxPaths, found: list[tuple[str | None, str]]) -> list[str]:
+    """Rename each named file out of Caddy's import (`<name>.refused-<id>`,
+    kept for inspection, never replacing anything); the names set aside."""
+    moved = []
+    names = sorted({name for name, _ in found if name})
+    if not names:
+        return moved
+    sites = open_dir_path(paths.caddy_sites)
+    try:
+        for name in names:
+            target = f"{name}.refused-{uuid.uuid4().hex[:8]}"
+            try:
+                rename_noreplace(sites, name, target)
+            except OSError as e:
+                print(f"WARNING: {paths.caddy_sites / name} could not be set aside ({e}).", file=sys.stderr)
+                continue
+            print(f"WARNING: set {paths.caddy_sites / name} aside as {target}: it serves a host the "
+                  "platform reserves.", file=sys.stderr)
+            moved.append(name)
+    finally:
+        os.close(sites)
+    return moved
 
 
 def drop_planted_ui_copy(paths: BoxPaths) -> None:
@@ -104,35 +254,3 @@ def drop_planted_ui_copy(paths: BoxPaths) -> None:
         return
     print(f"WARNING: removed {legacy}: the UI's sites are in {paths.caddy_ui_sites}, and only "
           "deploy writes caddy/sites.", file=sys.stderr)
-
-
-def problems(paths: BoxPaths) -> list[str]:
-    """Why Caddy must not load caddy/sites as it is: each address naming a
-    reserved host, or what could not be checked. Empty when fine."""
-    try:
-        reserved = held(paths)
-    except ReservedHostsUnreadable as e:
-        return [f"{str(e).rstrip('.')}, so the site files cannot be checked against them"]
-    if not reserved:
-        return []
-    load = _loader(paths)
-    try:
-        tokens = [t for name in site_files(paths)
-                  for t in lex(_read(paths.caddy_sites / name), f"{SITES_MOUNT}/{name}")]
-        found = addresses(expand(tokens, load))
-        return [f"{token.origin} has the site address {token.text}, for {holder.what}"
-                for token in found
-                if (holder := reserved.get(normalise(host_of(token.text)))) is not None]
-    except Unverifiable as e:
-        return [str(e)]
-
-
-def refusal(paths: BoxPaths) -> str | None:
-    """The whole refusal message, or None."""
-    found = problems(paths)
-    if not found:
-        return None
-    return ("Caddy was not reloaded: a file in caddy/sites/ (deploy's) names a host the "
-            "platform reserves, which Caddy would answer before the UI's own sites. " + "; ".join(found)
-            + ". Remove that file as supervisor (paths are as Caddy sees them, under "
-            f"{paths.caddy_sites}), then retry")

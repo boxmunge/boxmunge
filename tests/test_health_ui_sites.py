@@ -59,9 +59,11 @@ def test_the_reserved_hosts_row_names_a_site_file_taking_a_reserved_host(paths, 
     holder = Holder("this box's passkey sign-in host (auth_host in ui.json)", "passkey sign-in", "-")
     monkeypatch.setattr(reserved_row, "held", lambda p: {"auth.example.com": holder})
     monkeypatch.setattr("boxmunge.caddy_site_guard.held", lambda p: {"auth.example.com": holder})
+    from tests.test_caddy_site_guard import FakeCaddy
+    monkeypatch.setattr("boxmunge.caddy_site_guard.adapt", FakeCaddy(paths))
     monkeypatch.setattr(reserved_row, "existing_claims", lambda p, index: [])
     paths.caddy_sites.mkdir(parents=True, exist_ok=True)
-    (paths.caddy_sites / "zz.conf").write_text("auth.example.com/login* {\n}\n")
+    (paths.caddy_sites / "zz.conf").write_text("auth.example.com\n")
     check = reserved_row.check_reserved_hosts(paths)
     assert check.status == "warn"
     assert "every Caddy reload is refused" in check.detail and "zz.conf" in check.detail
@@ -71,3 +73,16 @@ def test_caddy_status_lists_the_ui_sites(drifted):
     from boxmunge.commands.caddy_status import _sites
     sites, unreadable = _sites(drifted)
     assert {"site": "ui-sites/boxmunge-ui", "first_line": "auth.example.com {"} in sites and not unreadable
+
+
+def test_both_rows_only_warn_even_when_their_check_raises(paths, monkeypatch):
+    def boom(*a, **kw):
+        raise RuntimeError("synthetic")
+    monkeypatch.setattr(row, "drift", boom)
+    assert row.check_ui_sites(paths).status == "warn"
+    holder = Holder("this box's passkey sign-in host (auth_host in ui.json)", "passkey sign-in", "-")
+    monkeypatch.setattr(reserved_row, "held", lambda p: {"auth.example.com": holder})
+    monkeypatch.setattr(reserved_row, "existing_claims", lambda p, index: [])
+    monkeypatch.setattr(reserved_row, "site_file_claims", boom)
+    check = reserved_row.check_reserved_hosts(paths)
+    assert check.status == "warn" and "could not be checked (RuntimeError" in check.detail

@@ -67,7 +67,11 @@ def _mount(paths):
 
 
 def check_ui_sites(paths):
-    found = drift(paths)
+    try:
+        found = drift(paths)
+    except Exception as e:  # warn-only: an error would roll back a release in probation
+        return HealthCheck(name=NAME, status="warn",
+                           detail=f"The UI's Caddy sites could not be checked: {type(e).__name__}: {e}.")
     if not found:
         return HealthCheck(name=NAME, status="ok", detail="The UI's Caddy sites are root's, and caddy/sites is sticky.")
     return HealthCheck(name=NAME, status="warn", detail="; ".join(found) + ".")

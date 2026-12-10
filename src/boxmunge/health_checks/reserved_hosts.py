@@ -24,12 +24,15 @@ def check_reserved_hosts(paths):
     details = [describe(project, host, holder) for project, host, holder in found]
     if found:
         details[-1] += ". Until then, that project's next deploy is refused"
-    files = site_file_claims(paths)
+    try:
+        files = site_file_claims(paths)
+    except Exception as e:  # warn-only, as every problem here
+        files = [(None, f"they could not be checked ({type(e).__name__}: {e})")]
     if files:
-        details.append("a site file in caddy/sites (deploy's) names a reserved host, which Caddy "
-                       "would answer before the UI's own sites, and every Caddy reload is refused "
-                       "until it is removed as supervisor: "
-                       + "; ".join(files))
+        details.append("the site files in caddy/sites (deploy's) name a reserved host, which Caddy "
+                       "would answer before the UI's own sites, or could not be checked, and every "
+                       "Caddy reload is refused until that is fixed: "
+                       + "; ".join(why for _, why in files))
     if unknown:
         details.append(f"the domains of {', '.join(unknown)} could not all be read, so they were not "
                        f"checked; run domains over SSH")
