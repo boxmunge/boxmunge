@@ -700,11 +700,12 @@ Signatures are checked on the way past the cooldown, not on a deploy. A digest a
 
 **How a signature is checked.** The box's pinned cosign (`/usr/local/bin/cosign`, hash-pinned by `bootstrap/cosign.sh`) runs `cosign verify` with the issuer and subject regexp against `<repository>@<digest>`, never a tag. boxmunge then reads cosign's output and checks again that every signature listed is for that repository and digest, from that issuer, with a subject the regexp matches in full and, when the trust names one, from its GitHub source repository. A GitLab CI identity has no such pin here: a GitLab subject names the project's pipeline config (`ci_config_ref_uri`), and an included shared config is not told apart from the project's own, so trust such an identity only when the config it names is the publisher's own. cosign runs with a fixed environment and `SIGSTORE_NO_CACHE=true`, in a fresh, empty home directory made for that one check and deleted after it. No sigstore trust state is kept on disk for anyone to rewrite: the trust anchor is the root embedded in the hash-pinned binary, and every check refreshes the trusted metadata from the sigstore TUF repository.
 
-**Egress.** A check reaches three places, which the box's firewall or proxy must allow (the standard `HTTPS_PROXY`/`NO_PROXY` variables are passed to cosign):
+**Egress.** A check reaches these places, which the box's firewall or proxy must allow (the standard `HTTPS_PROXY`/`NO_PROXY` variables are passed to cosign):
 
 | Host | Why |
 |---|---|
 | the image's registry (`ghcr.io`, `gcr.io`, ...) | the signature is stored beside the image |
+| `pkg-containers.githubusercontent.com` | where `ghcr.io` redirects image and signature layer downloads |
 | `rekor.sigstore.dev` | the transparency log entry of the signature |
 | `tuf-repo-cdn.sigstore.dev` | the sigstore trust root and keys (TUF) |
 

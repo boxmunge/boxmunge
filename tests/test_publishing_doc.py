@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The publishing guide teaches one publisher pin that survives every update."""
+import re
+import shlex
+from pathlib import Path
+
+import yaml
+
+from boxmunge.supply_chain.verify import Identity
+
+DOC = (Path(__file__).resolve().parents[1] / "docs/plugins/PUBLISHING.md").read_text()
+SUBJECT = "https://github.com/owner/dashboard/.github/workflows/publish-plugin.yml@refs/tags/"
+
+
+def _blocks(language):
+    return re.findall(rf"```{language}\n(.*?)```", DOC, re.S)
+
+
+def _installs():
+    commands = [shlex.split(block.replace("\\\n", " ")) for block in _blocks("sh")]
+    return [c for c in commands if c[:4] == ["sudo", "boxmunge-server", "plugin", "install"]]
+
+
+def test_first_install_and_update_record_the_same_stable_pin():
+    first, update = _installs()
+    pins = [{flag: c[c.index(flag) + 1] for flag in ("--publisher-issuer", "--publisher-subject",
+                                                    "--publisher-repository")} for c in (first, update)]
+    assert pins[0] == pins[1]
+    assert first[first.index("--version") + 1] != update[update.index("--version") + 1]
+    assert "--auth-host" in first and "--auth-host" not in update
+    subject = pins[0]["--publisher-subject"]
+    Identity(pins[0]["--publisher-issuer"], subject, first[4], pins[0]["--publisher-repository"])
+    for tag in ("1.2.3", "1.2.4", "10.0.0"):
+        assert re.fullmatch(subject, SUBJECT + tag)
+    for other in (SUBJECT + "1.2", SUBJECT + "1.2.3-rc.1", SUBJECT + "latest",
+                  SUBJECT.replace("refs/tags/", "refs/heads/") + "1.2.3",
+                  SUBJECT.replace("publish-plugin.yml", "other.yml") + "1.2.3",
+                  SUBJECT.replace("owner/dashboard", "other/dashboard") + "1.2.3"):
+        assert not re.fullmatch(subject, other)
+    # The documented table row is the pin the commands use.
+    assert f"| `{subject}` |" in DOC
+
+
+def test_workflow_guard_and_build_driver_match_the_pin():
+    (workflow,) = _blocks("yaml")
+    run = yaml.safe_load(workflow)["jobs"]["publish"]["steps"][-1]["run"]
+    guard = re.search(r'\[\[ "\$GITHUB_REF_NAME" =~ (\S+) \]\]', run).group(1)
+    assert guard == r"^[0-9]+\.[0-9]+\.[0-9]+$"
+    assert run.index("--driver docker-container") < run.index("docker buildx build --push")
+
+
+def test_candidate_variant_is_identity_valid():
+    subject = re.search(r"which then ends\n`@refs/tags/(\S+)`", DOC).group(1)
+    pin = "^" + re.escape(SUBJECT).replace(r"\/", "/") + subject
+    Identity("https://token.actions.githubusercontent.com", pin, "ghcr.io/owner/dashboard", "owner/dashboard")
+    assert re.fullmatch(pin, SUBJECT + "1.3.0-rc.1") and re.fullmatch(pin, SUBJECT + "1.3.0")
