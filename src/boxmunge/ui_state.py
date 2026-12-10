@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""UI state that teardown removes and user-namespace changes must precede."""
+"""UI state removed by teardown."""
 import os
 
 from boxmunge.fs_walk import open_dir_path
@@ -20,13 +20,8 @@ def directories(paths):
             paths.projects / PLUGIN_PROJECT_STAGE)
 
 
-def present(paths):
-    """Existing UI paths, including dangling symlinks and partial setup."""
-    return tuple(path for path in (*files(paths), *directories(paths)) if os.path.lexists(path))
-
-
 def app_key_names(paths):
-    """Every entry blocks teardown or migration, including partial keys."""
+    """Every entry blocks teardown, including partial keys."""
     directory = paths.config / "app-keys"
     try:
         fd = open_dir_path(directory)
