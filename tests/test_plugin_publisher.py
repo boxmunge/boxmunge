@@ -67,11 +67,49 @@ def test_a_pattern_that_cannot_be_bound_is_refused(subject):
 
 
 @pytest.mark.parametrize("subject", [
-    "^" + PREFIX + r"@refs/tags/1\.2\.3$", r"^keyless@distroless\.iam\.gserviceaccount\.com$", "^publisher$",
-    "^" + PREFIX + "@refs/heads/main$"])
-def test_an_exact_pin_is_verified_as_stored(subject):
+    r"^keyless@distroless\.iam\.gserviceaccount\.com$", "^publisher$", "^" + PREFIX + "@refs/heads/main$"])
+def test_an_email_or_branch_pin_is_verified_as_stored_for_any_version(subject):
+    # No tag binding: these pins accept anything their signer signed (documented).
     stored = Identity(ISSUER, subject, SOURCE, "owner/dashboard")
-    assert is_exact(subject) and for_version(stored, "9.9.9") == stored
+    assert is_exact(subject) and for_version(stored, "9.9.9") == for_version(stored, "1.0.0") == stored
+
+
+@pytest.mark.parametrize("tag,version", [("1.2.3", "1.2.3"), ("v1.2.3", "1.2.3"), ("1.3.0-rc.1", "1.3.0-rc.1")])
+def test_a_single_tag_pin_verifies_its_own_release_as_stored(tag, version):
+    stored = Identity(ISSUER, "^" + PREFIX + "@refs/tags/" + re.escape(tag) + "$", SOURCE, "owner/dashboard")
+    assert for_version(stored, version) == stored
+
+
+@pytest.mark.parametrize("version", ["1.2.4", "1.3.0-rc.1", "2.0.0"])
+def test_updating_a_single_tag_pin_to_another_version_is_refused_with_the_remedy(version):
+    stored = Identity(ISSUER, "^" + PREFIX + r"@refs/tags/1\.2\.3$", SOURCE, "owner/dashboard")
+    with pytest.raises(ValueError) as refused:
+        for_version(stored, version)
+    message = str(refused.value)
+    assert f"names only the tag 1.2.3, so it cannot verify version {version}" in message
+    assert "remove the plugin" in message and "release-tag pattern pin" in message
+    assert "/data" in message and "PUBLISHING.md" in message
+
+
+@pytest.mark.parametrize("identity,reason", [
+    # A release-tag pin whose workflow part is a pattern names no one workflow.
+    (Identity(ISSUER, r"^https://github\.com/.+/\.github/workflows/x\.yml" + TAG_SUFFIXES[2], SOURCE,
+              "owner/dashboard"), "subject_regexp names one exact identity"),
+    (Identity(ISSUER, r"^https://github\.com/[a-z]+/dashboard" + TAG_SUFFIXES[3], SOURCE, "owner/dashboard"),
+     "subject_regexp names one exact identity"),
+    # The issuer must be one literal https URL.
+    (Identity("https://issuer.example.com/?q=1", "^publisher$", SOURCE), "issuer is one literal https URL"),
+    (Identity("https://issuer.example.com#frag", "^" + PREFIX + TAG_SUFFIXES[3], SOURCE),
+     "issuer is one literal https URL"),
+    # GitHub's issuer needs the signing repository.
+    (Identity(ISSUER, "^" + PREFIX + TAG_SUFFIXES[3], SOURCE), "source_repository"),
+    (Identity(ISSUER, "^publisher$", SOURCE), "source_repository")])
+def test_the_verified_identity_must_name_one_exact_signer(identity, reason):
+    with pytest.raises(ValueError) as refused:
+        for_version(identity, "1.2.3")
+    message = str(refused.value)
+    assert message.startswith("The publisher pin does not name one exact signer for version 1.2.3")
+    assert reason in message and "PUBLISHING.md" in message
 
 
 @pytest.mark.parametrize("subject", [r"^a\d$", "^a.b$", "^a+$", "a$", "^a", r"^a\$"])

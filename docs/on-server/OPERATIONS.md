@@ -4767,11 +4767,18 @@ subject must then end in one of these tag patterns:
 the image must be signed by that workflow at exactly the tag of the version being
 installed (the pattern replaced by the literal tag), so an older release retagged as
 a newer version is refused, and `--version` must itself be a tag the pattern accepts.
-A subject that is one exact signer (an anchored literal, such as a single tag's
-workflow identity or a keyless email) is verified exactly as given; plugins installed
-with such a pin keep working, but a single-tag pin cannot verify any later release,
-and changing the pin means removing the plugin. Any other pattern is refused before
-anything changes, with the accepted forms. See `docs/plugins/PUBLISHING.md`.
+Everything before `@refs/tags/` must be literal, the issuer must be one literal
+`https://` URL, and the GitHub Actions issuer also needs `--publisher-repository`.
+
+A subject that is one exact signer (an anchored literal) is verified exactly as given.
+A single-tag pin (`...@refs/tags/1\.2\.3$`) verifies only that release: installing
+any other version under it is refused up front, naming the remedy (remove the plugin,
+deal with its retained `/data`, which stays bound to the old pin, and install again
+with a release-tag pattern). A keyless email or branch pin (`...@refs/heads/main$`)
+names no tag, so anything that signer ever signed verifies under any `--version`: it
+does not stop an older release retagged as a newer one. Prefer a release-tag pattern.
+Any other pattern is refused before anything changes, with the accepted forms. See
+`docs/plugins/PUBLISHING.md`.
 The signed image must contain `/boxmunge/manifest.yml`. Installation reads it without running
 the image. The image then runs by digest with its own API socket directory and persistent `/data` volume mounted.
 

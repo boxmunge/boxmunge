@@ -11,13 +11,22 @@ refused, since its signature names the older tag.
 A pin is one of:
 - a release-tag pin, whose subject regexp ends in one of TAG_SUFFIXES; its
   verification identity has that suffix replaced by the literal tag; or
-- an exact pin (an anchored literal with no pattern), verified as stored:
-  it names one signer and one tag, so it has no rollback route. Pins made
-  before release-tag binding existed are exact.
+- an exact pin (an anchored literal with no pattern), verified as stored.
+  A single-tag pin (`...@refs/tags/1\.2\.3$`) verifies that one release
+  only, so it has no rollback route, and installing any other version under
+  it is refused up front. An email or branch pin names no tag: anything that
+  signer ever signed verifies under any version, so it does not stop an
+  older release retagged as a newer one.
 Any other pattern is refused: it could not be bound to one release.
+
+Whatever the form, the identity verified must name one exact signer
+(supply_chain.exact_identity): a literal subject, a literal https issuer,
+and the signing repository for GitHub's issuer.
 """
 import re
 from dataclasses import replace
+
+from boxmunge.supply_chain.exact_identity import _unescaped, exact_identity_problem
 
 # The release-tag patterns a pin may end with, each then anchored with `$`.
 # The first is boxmunge's own release form (scripts/boxmunge-upgrade.d/release.sh);
@@ -29,7 +38,6 @@ TAG_PATTERNS = (
     r"[0-9]+\.[0-9]+\.[0-9]+",
 )
 TAG_SUFFIXES = tuple("@refs/tags/" + pattern + "$" for pattern in TAG_PATTERNS)
-_META = set(".^$*+?()[]{}|\\")
 
 
 def tag_pattern(subject_regexp):
@@ -42,19 +50,9 @@ def tag_pattern(subject_regexp):
 
 def is_exact(subject_regexp):
     """An anchored literal: every metacharacter between ^ and $ is escaped."""
-    if not (subject_regexp.startswith("^") and subject_regexp.endswith("$")):
+    if not (len(subject_regexp) > 2 and subject_regexp.startswith("^") and subject_regexp.endswith("$")):
         return False
-    body, i = subject_regexp[1:-1], 0
-    while i < len(body):
-        if body[i] == "\\":
-            if i + 1 >= len(body) or body[i + 1].isalnum():
-                return False  # \d, \w and the like are classes, not literals
-            i += 2
-            continue
-        if body[i] in _META:
-            return False
-        i += 1
-    return True
+    return bool(_unescaped(subject_regexp[1:-1]))
 
 
 def for_version(publisher, version):
@@ -66,10 +64,31 @@ def for_version(publisher, version):
             raise ValueError(f"Plugin version {version} is not a release tag its publisher pin accepts "
                              f"(`{pattern}`). Install a version the publisher released under that pattern.")
         prefix = publisher.subject_regexp[:-len("@refs/tags/" + pattern + "$")]
-        return replace(publisher, subject_regexp=prefix + "@refs/tags/" + re.escape(tag) + "$")
-    if is_exact(publisher.subject_regexp):
-        return publisher
-    raise ValueError(
-        "The publisher subject must be one exact signer, or end in a release-tag pattern so each install "
-        "is bound to its --version: " + ", ".join(f"`{suffix}`" for suffix in TAG_SUFFIXES)
-        + ". See docs/plugins/PUBLISHING.md.")
+        bound = replace(publisher, subject_regexp=prefix + "@refs/tags/" + re.escape(tag) + "$")
+    elif is_exact(publisher.subject_regexp):
+        _single_tag_matches(publisher.subject_regexp, version)
+        bound = publisher
+    else:
+        raise ValueError(
+            "The publisher subject must be one exact signer, or end in a release-tag pattern so each install "
+            "is bound to its --version: " + ", ".join(f"`{suffix}`" for suffix in TAG_SUFFIXES)
+            + ". See docs/plugins/PUBLISHING.md.")
+    problem = exact_identity_problem(bound)
+    if problem is not None:
+        raise ValueError(f"The publisher pin does not name one exact signer for version {version}: {problem}. "
+                         "See docs/plugins/PUBLISHING.md.")
+    return bound
+
+
+def _single_tag_matches(subject_regexp, version):
+    """A single-tag pin can verify only its own release: refuse any other up front."""
+    text = _unescaped(subject_regexp[1:-1])
+    if "@refs/tags/" not in text:
+        return  # an email or branch pin: no tag to compare
+    tag = text.rsplit("@refs/tags/", 1)[1]
+    if tag not in (version, "v" + version):
+        raise ValueError(
+            f"This plugin's publisher pin names only the tag {tag}, so it cannot verify version {version}. "
+            "To update, remove the plugin, then install it with a release-tag pattern pin "
+            "(docs/plugins/PUBLISHING.md). Its /data volume stays bound to the old pin: back it up, "
+            "then purge it (plugin remove --purge) or remove it by hand before installing.")
