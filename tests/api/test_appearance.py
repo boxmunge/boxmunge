@@ -206,9 +206,11 @@ def test_unreadable_appearance_errors_but_gate_pages_keep_working(system, paths,
     assert status == 500 and result['error']['details'] == {'reason': 'appearance_unreadable'}
 
 
-def test_health_errors_with_repair_details_for_unreadable_appearance(paths, unreadable_appearance):
+def test_health_warns_with_repair_details_without_triggering_rollback(paths, unreadable_appearance):
+    from boxmunge.commands.health_cmd import HealthReport
     health = check_appearance(paths)
-    assert health.status == 'error'
+    assert health.status == 'warn'
+    assert HealthReport([health]).exit_code == 1
     assert_appearance_repair(health.detail, unreadable_appearance)
 
 
@@ -219,3 +221,56 @@ def test_doctor_fails_on_unreadable_appearance(paths, unreadable_appearance, cap
     entry = next(item for item in json.loads(capsys.readouterr().out) if item['name'] == 'Box appearance')
     assert entry['status'] == 'FAIL'
     assert_appearance_repair(entry['detail'], unreadable_appearance)
+
+
+@pytest.mark.usefixtures('docker_down')
+def test_non_root_permission_denial_is_skipped_and_doctor_still_passes(paths, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from boxmunge.commands import doctor, health_cmd
+    from boxmunge.api.root_state import read as read_state
+    # All unrelated probes describe a healthy box. Neither command is mocked;
+    # the real appearance reader encounters the deploy user's permission denial.
+    paths.config_file.write_text('hostname: box.example.com\n')
+    root_state.write(root_state.path(paths, 'appearance.json'), '{"theme":"fathom","mode":"light"}')
+    monkeypatch.setattr(os, 'geteuid', lambda: 1000)
+    def denied(file, **kwargs):
+        if file.name == 'appearance.json':
+            raise PermissionError(13, 'Permission denied', str(file))
+        return read_state(file, **kwargs)
+    monkeypatch.setattr(root_state, 'read', denied)
+    monkeypatch.setattr(health_cmd, '_checks', lambda p: [
+        ('docker', lambda: health_cmd.HealthCheck('docker', 'ok', 'Running')),
+        ('appearance', lambda: check_appearance(p))])
+    assert health_cmd.run_health(paths, as_json=True) == 0
+    report = json.loads(capsys.readouterr().out)
+    entry = next(item for item in report['checks'] if item['name'] == 'appearance')
+    assert entry['status'] == 'skip' and 'needs root' in entry['detail']
+    monkeypatch.setattr(doctor.shutil, 'which', lambda _: '/usr/bin/docker')
+    monkeypatch.setattr('boxmunge.compose_version.compose_version_problem', lambda: None)
+    monkeypatch.setattr('boxmunge.engine_version.engine_version_problem', lambda: None)
+    monkeypatch.setattr('boxmunge.system_container.connect', lambda _: None)
+    monkeypatch.setattr('boxmunge.system_container.stale_image', lambda _: None)
+    monkeypatch.setattr('boxmunge.compose_inventory.running_inventory',
+                        lambda _: SimpleNamespace(is_running=lambda *a: True))
+    monkeypatch.setattr('boxmunge.commands.mcp_serve_cmd.mcp_import_error', lambda: None)
+    monkeypatch.setattr('boxmunge.health_checks.userns.check_docker_userns',
+                        lambda _: health_cmd.HealthCheck('docker-userns', 'ok', 'Remapped'))
+    monkeypatch.setattr(doctor.subprocess, 'run',
+                        lambda *a, **k: SimpleNamespace(returncode=0, stdout='active\n', stderr=''))
+    assert doctor.run_doctor(paths, as_json=True) == 0
+    rows = json.loads(capsys.readouterr().out)
+    entry = next(item for item in rows if item['name'] == 'Box appearance')
+    assert entry['status'] == 'INFO' and 'needs root' in entry['detail']
+    assert 'sudo boxmunge-server doctor' in entry['detail']
+
+
+def test_root_permission_denial_remains_a_repairable_state_warning(paths, monkeypatch):
+    monkeypatch.setattr(os, 'geteuid', lambda: 0)
+    def denied(*args, **kwargs):
+        raise PermissionError(13, 'Permission denied')
+    monkeypatch.setattr(root_state, 'read', denied)
+    with pytest.raises(appearance.AppearanceUnreadable):
+        appearance.read(paths)
+    health = check_appearance(paths)
+    assert health.status == 'warn'
+    assert_appearance_repair(health.detail, paths.config / 'ui-state' / 'appearance.json')

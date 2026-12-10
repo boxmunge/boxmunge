@@ -858,9 +858,11 @@ If an upgrade leaves an unknown stored theme id, the gate uses graphite and
 doctor and health report the unknown id. The stored value is retained for
 inspection. See [THEMES.md](plugins/THEMES.md) for tokens and the fixed markup.
 Unreadable appearance state fails the read with `failed` and
-`details: {"reason":"appearance_unreadable"}`. Doctor and health report an
-error naming the file and its repair: a root-owned 0600 file in a root-owned
-0700 directory. Gate pages alone use graphite/dark for that specific error,
+`details: {"reason":"appearance_unreadable"}`. Doctor fails and health warns,
+naming the file and its repair: a root-owned 0600 file in a root-owned
+0700 directory. Damaged operator preferences do not trigger upgrade rollback.
+When a non-root caller cannot read the private state, health skips the check
+and doctor asks for a root check with an INFO row. Gate pages use graphite/dark for that specific error,
 keeping login, enrollment and approval available without hiding the state error.
 
 ### Planned: project evidence reports

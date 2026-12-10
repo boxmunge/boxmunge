@@ -2,6 +2,7 @@
 """Root-held cosmetic preferences; the gate trusts only this box state."""
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from boxmunge.api import root_state
@@ -59,6 +60,8 @@ def stored(paths):
     except FileNotFoundError:
         return {}
     except (OSError, StateError, ValueError, TypeError) as exc:
+        if isinstance(exc, PermissionError) and os.geteuid() != 0:
+            raise
         raise AppearanceUnreadable(file, exc) from exc
 
 
