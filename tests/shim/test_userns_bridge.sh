@@ -239,6 +239,7 @@ for case in probation interrupted force-probation; do
     new_root a
     mock_server a 'case "$*" in
         "userns offsite-needed") echo probed >> "$BOXMUNGE_ROOT/acks"; exit 0 ;;
+        "userns offsite-ack "*) echo ack >> "$BOXMUNGE_ROOT/acks" ;;
     esac'
     case "$case" in
         interrupted) echo 0.13.0 > "$BOXMUNGE_ROOT/env-a/upgrade-inflight" ;;
@@ -253,7 +254,8 @@ for case in probation interrupted force-probation; do
         interrupted) expect 1 "was interrupted" "an interrupted upgrade refuses target before the prompt" ;;
         *) expect 1 "0.12.8 is on probation" "$case refuses before the prompt" ;;
     esac
-    [[ ! -e "$BOXMUNGE_ROOT/acks" && "$OUT" != *"no terminal for YES"* ]] \
+    # The read-only probe runs first: only a box that needs YES checks early.
+    [[ "$(cat "$BOXMUNGE_ROOT/acks")" == probed && "$OUT" != *"no terminal for YES"* ]] \
         && pass "$case never asks for the acknowledgement" || fail "$case asked: $OUT"
     drop_root
 done

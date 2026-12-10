@@ -20,32 +20,27 @@ userns_prepare_upgrade_ack() {
     local mode="$1"
     shift
     ! semver_lt "$1" "$FIRST_REMAP_REQUIRED" || return 0
-    userns_refuse_before_prompt "$1" "$mode"
-    userns_prepare_ack "$@"
+    userns_prepare_ack "$1" "${2:-}" "$mode"
 }
 
-# userns_refuse_before_prompt <version> <target|force>: what upgrade_to
-# refuses anyway (an interrupted upgrade, a probation), refused before anyone
-# types YES. force-target holds the lock, so it runs the full check. target has
-# not detached and holds no lock: it only reads, and leaves a stale or planted
-# probation to the detached run, which checks again under the lock.
-userns_refuse_before_prompt() {
-    local version="$1" why
-    if [[ "$2" == force ]]; then
-        refuse_during_probation "$version" force
-        return 0
+# userns_refuse_before_ack <version> <target|force>: what upgrade_to refuses
+# anyway (an interrupted upgrade, a probation), refused before anyone types
+# YES. force-target holds the lock. target has not detached and holds none, so
+# it calls refuse_during_probation only once a read shows that it refuses
+# without removing anything: a stale or unrecorded probation is left to the
+# detached run, under the lock.
+userns_refuse_before_ack() {
+    if [[ "$2" != force ]] && ! work_interrupted; then
+        [[ -e "$PROBATION_FILE" || -L "$PROBATION_FILE" ]] || return 0
+        read_probation
+        [[ "$PROB_STATUS" == recorded && "$PROB_PREV_SLOT" != "$ACTIVE_SLOT" ]] || return 0
     fi
-    ! check_interrupted \
-        || die "Not upgrading to $version: an earlier upgrade or rollback was interrupted, and the health timer's check-probation finishes it within minutes. Retry after that."
-    load_active_slot
-    [[ -e "$PROBATION_FILE" || -L "$PROBATION_FILE" ]] || return 0
-    read_probation
-    [[ "$PROB_STATUS" == recorded && "$PROB_PREV_SLOT" != "$ACTIVE_SLOT" ]] || return 0
-    why="it ends $PROB_EXPIRES_AT"
-    [[ "$PROB_EXPIRED" == no ]] || why="it has expired and the health timer promotes it within minutes"
-    die "Not upgrading to $version: $PROB_VERSION is on probation ($why). Retry after the probation ends."
+    refuse_during_probation "$1" "$2"
 }
 
+# userns_prepare_ack <target> [<flag>] [<target|force>]: the off-site backup
+# acknowledgement, when one is needed; an upgrade (the third argument) first
+# refuses what it would refuse after it.
 userns_prepare_ack() {
     local target="$1" flag="${2:-}" rc=0 how=typed answer
     load_active_slot
@@ -57,6 +52,7 @@ userns_prepare_ack() {
         0) ;;
         *) userns_ack_refused "Cannot check the off-site backup state; run userns-migrate --check and fix it before retrying." ;;
     esac
+    [[ -z "${3:-}" ]] || userns_refuse_before_ack "$target" "$3"
     if [[ "$flag" == --accept-no-offsite-backup ]]; then
         userns_check_ack_flag
         how=flag
