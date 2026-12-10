@@ -35,6 +35,19 @@ RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq 
 STOPSIGNAL SIGRTMIN+3
 CMD ["/lib/systemd/systemd"]
 """
+# A stand-in for the host API's worker socket (root's, 0666), as installed.
+HOST_API = """import os, socket
+path = "/run/boxmunge/app-worker/api.sock"
+os.makedirs(os.path.dirname(path), exist_ok=True)
+listener = socket.socket(socket.AF_UNIX)
+listener.bind(path)
+os.chmod(path, 0o666)
+listener.listen(8)
+while True:
+    conn, _ = listener.accept()
+    conn.sendall(b"host-api")
+    conn.close()
+"""
 # The stub refuses to serve unless systemd passed it exactly its one socket.
 STUB = """#!/usr/bin/python3
 import os, socket, sys
@@ -44,7 +57,12 @@ listener = socket.socket(fileno=3)
 while True:
     conn, _ = listener.accept()
     with conn:
-        conn.sendall(f"{os.getuid()} {os.getgid()} {sys.argv[1:]}".encode())
+        # As the real frontend does, reach the host API over its Unix socket.
+        host = socket.socket(socket.AF_UNIX)
+        host.connect("/run/boxmunge/app-worker/api.sock")
+        answer = host.recv(100).decode()
+        host.close()
+        conn.sendall(f"{os.getuid()} {os.getgid()} {sys.argv[1:]} {answer}".encode())
 """
 CONNECT = """import os, socket, sys
 uid = int(sys.argv[1])
@@ -103,6 +121,7 @@ def box(tmp_path_factory):
         _docker("run", "-d", "--label", LABEL, "--name", name, "--privileged", "--cgroupns=private",
                 "-v", f"{REPO / 'systemd'}:/units:ro", "-v", f"{context}:/ctx:ro", image)
         _wait_for_boot(name)
+        _docker("exec", "-d", name, "python3", "-c", HOST_API)
         _sh(name, "install -D -m 0755 /ctx/boxmunge-apid /opt/boxmunge/bin/boxmunge-apid && "
                   "cp /units/boxmunge-apid@.socket /units/boxmunge-apid@.service /etc/systemd/system/")
         # Record the socket's owner and mode before the unit's own ExecStartPost
@@ -141,7 +160,8 @@ def test_socket_is_root_only_until_handed_to_the_plugin_uid(box):
 
 def test_apid_runs_as_the_plugin_uid_with_nothing_else(box):
     name, _ = box
-    assert _connect(name, UID) == f"{UID} {UID} ['--installed-uid', '{UID}']"
+    # It reaches the host API through the unit's network and address-family limits.
+    assert _connect(name, UID) == f"{UID} {UID} ['--installed-uid', '{UID}'] host-api"
     unit = f"boxmunge-apid@{UID}.service"
     pid = _sh(name, f"systemctl show -p MainPID --value {unit}").stdout.strip()
     assert pid not in ("", "0"), _sh(name, f"systemctl status --no-pager {unit}", check=False).stdout
