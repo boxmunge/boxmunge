@@ -600,9 +600,16 @@ runtime lock also pins (click, idna, pygments): nothing installs them in one pip
    builds and pushes `ghcr.io/boxmunge/dashboard-starter:<version>` from the tagged tree,
    signs its digest, verifies the exact release identity, and checks with no credentials
    that the image pulls and verifies anonymously, as a box does, before publishing the
-   release. A re-run never replaces a starter tag this release already signed; a tag left
-   unsigned by an earlier, failed run is rebuilt and signed.
-   Any failure, including signing, leaves the release a draft. The notes
+   release. Any failure, including signing, leaves the release a draft.
+
+   Re-running a failed release run resumes it. Runs for one tag never overlap (a
+   re-run waits for the one before it). The publish job first refuses a release that is
+   already published: a published release is never re-run, and an error reading its state
+   stops the job too. It then checks exactly one release carries the tag. A starter image
+   this release already signed at the same commit is reused as it is, not rebuilt or
+   re-signed; one signed for the tag at another commit (the tag was moved) is refused; a
+   missing or unsigned one is built, pushed and signed. Never publish a draft by hand while
+   a run for its tag is in progress or may be re-run. The notes
    are that generated preamble followed by GitHub's generated changelog, the pull requests since
    the previous release. The changelog quotes PR titles, so the workflow turns any marker in it
    into plain text (`[held]` becomes `(held)`) first: a PR title cannot reclassify a release or
@@ -638,10 +645,9 @@ unattended, and a fix marked `breaking` stops reaching older lines automatically
 The full trust chain is in `docs/on-server/TRUST_MODEL.md`.
 
 One-time package setup: `ghcr.io/boxmunge/dashboard-starter` must be public so boxes can
-pull it anonymously. If the first release's run stops at the anonymous pull check because
-the new package is private, make it public in its GitHub package settings, delete the
-package version that run pushed (the release is still a draft, so no box has it), and
-re-run the workflow.
+pull it anonymously. If the run stops at the anonymous pull check, make the package public
+and re-run. The re-run reuses the image this run already signed. A release that has been
+published is never re-run.
 
 The client is published to PyPI by `.github/workflows/publish-cli.yml` on a `cli-v*` tag, using
 PyPI Trusted Publishing, so no API token exists anywhere.

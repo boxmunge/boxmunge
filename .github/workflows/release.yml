@@ -35,6 +35,12 @@ on:
 permissions:
   contents: read
 
+# One run per tag at a time: a re-run waits for the run before it, and never
+# cancels it half-way through publishing.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -120,6 +126,29 @@ jobs:
       id-token: write
       packages: write
     steps:
+      - name: A published release is never re-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A re-run may resume a draft an earlier run left; it must never
+          # touch a published release (re-drafting it would withdraw it from
+          # boxes). Any answer but "no release" or "a draft" stops the job.
+          if state="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --json isDraft --jq .isDraft 2> "$RUNNER_TEMP/release-view.err")"; then
+            case "$state" in
+              true) echo "A draft of $GITHUB_REF_NAME exists from an earlier run; resuming it." ;;
+              false) echo "::error::$GITHUB_REF_NAME is already published; a published release is not re-run."
+                     exit 1 ;;
+              *) echo "::error::unexpected release state '$state' for $GITHUB_REF_NAME"; exit 1 ;;
+            esac
+          elif [[ "$(cat "$RUNNER_TEMP/release-view.err")" == "release not found" ]]; then
+            echo "No release of $GITHUB_REF_NAME yet."
+          else
+            cat "$RUNNER_TEMP/release-view.err" >&2
+            echo "::error::could not read the release state of $GITHUB_REF_NAME; not continuing."
+            exit 1
+          fi
+
       # The tagged commit supplies release-lint.py (stdlib only) and the starter
       # build context. Nothing from PyPI is installed or run in this job. The
       # commit the run started for, not the tag's name: a tag moved during the
@@ -217,6 +246,19 @@ jobs:
           # fallback never offers (and verify checks it is one).
           prerelease: ${{ needs.build.outputs.prerelease }}
 
+      - name: Exactly one release has this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A re-run resumes the earlier run's draft; a second release with
+          # the same tag (a duplicate draft) would make every later step's
+          # view of "the release" ambiguous, so it stops the run instead.
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
+          count="$(grep -cxF -- "$GITHUB_REF_NAME" <<< "$tags" || true)"
+          [[ "$count" == 1 ]] || {
+            echo "::error::$count releases have the tag $GITHUB_REF_NAME; delete the extra drafts by hand, then re-run."
+            exit 1; }
+
       - name: Verify the draft classifies as releases.json says
         env:
           GH_TOKEN: ${{ github.token }}
@@ -244,35 +286,44 @@ jobs:
           [[ "$GITHUB_REF_NAME" == v* && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] \
             || { echo "::error::not a release tag"; exit 1; }
           image=ghcr.io/boxmunge/dashboard-starter
-          # This release's exact identity; ui enable accepts any release tag's.
+          # This release's exact identity; ui enable verifies the same one.
           verify() {
             cosign verify \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-identity "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v$version" \
               --certificate-github-workflow-repository boxmunge/boxmunge \
-              "$1"
+              "$@"
           }
           export DOCKER_CONFIG="$RUNNER_TEMP/starter-docker"
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          # A re-run never replaces a tag this release already signed. A tag
-          # that is missing, unsigned or signed by anything else (an earlier
-          # run stopped before signing) is built, pushed and signed afresh.
-          if verify "$image:$version" > /dev/null 2>&1; then
-            echo "::error::$image:$version is already pushed and signed by this release; it is not replaced." \
-              "If an earlier run stopped after signing, the release is still a draft and no box has" \
-              "installed it: delete that package version on GitHub, then re-run."
+          # A re-run reuses the image an earlier run of this release signed
+          # at this commit, never rebuilding or re-signing it. One signed for
+          # this tag at another commit (the tag was moved) is refused. A tag
+          # that is missing or unsigned is built, pushed and signed.
+          if signed="$(verify --certificate-github-workflow-sha "$GITHUB_SHA" "$image:$version" 2> /dev/null)"; then
+            digest="$(python3 -c '
+          import json, sys
+          digests = {s["critical"]["image"]["docker-manifest-digest"] for s in json.loads(sys.stdin.read())}
+          print(digests.pop() if len(digests) == 1 else "")' <<< "$signed")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+              || { echo "::error::the signed $image:$version names no single digest"; exit 1; }
+            echo "Reusing $image@$digest, already signed by this release at $GITHUB_SHA."
+          elif verify "$image:$version" > /dev/null 2>&1; then
+            echo "::error::$image:$version is signed by this release's tag at another commit; the tag was" \
+              "moved after that image was published. Not replacing it; inspect the tag and the image."
             exit 1
+          else
+            # Shared plugins/*.py COPY sources require the repository root.
+            docker buildx build --file plugins/dashboard-starter/Dockerfile \
+              --tag "$image:$version" --push \
+              --metadata-file "$RUNNER_TEMP/dashboard-starter.json" .
+            digest="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' \
+              "$RUNNER_TEMP/dashboard-starter.json")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+              || { echo "::error::build did not return a sha256 digest"; exit 1; }
+            cosign sign --yes "$image@$digest"
+            verify --certificate-github-workflow-sha "$GITHUB_SHA" "$image@$digest"
           fi
-          # Shared plugins/*.py COPY sources require the repository root.
-          docker buildx build --file plugins/dashboard-starter/Dockerfile \
-            --tag "$image:$version" --push \
-            --metadata-file "$RUNNER_TEMP/dashboard-starter.json" .
-          digest="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' \
-            "$RUNNER_TEMP/dashboard-starter.json")"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
-            || { echo "::error::build did not return a sha256 digest"; exit 1; }
-          cosign sign --yes "$image@$digest"
-          verify "$image@$digest"
           printf '%s\n' "$digest" > "$RUNNER_TEMP/dashboard-starter.digest"
 
       - name: Check the dashboard starter pulls anonymously
@@ -291,7 +342,8 @@ jobs:
             --certificate-github-workflow-repository boxmunge/boxmunge \
             "ghcr.io/boxmunge/dashboard-starter@$digest" \
             || { echo "::error::ghcr.io/boxmunge/dashboard-starter@$digest does not pull and verify anonymously." \
-                   "Make the package public in its GitHub package settings, delete this version, then re-run."; exit 1; }
+                   "Make the package public in its GitHub package settings, then re-run: the re-run reuses" \
+                   "the image this run already signed."; exit 1; }
 
       - name: Publish the release
         env:
