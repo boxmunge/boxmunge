@@ -4,6 +4,7 @@
 Every problem here is a warning, never an error: an error would roll back a
 release in upgrade probation, and the project keeps working. Deploys refuse
 the host (and refuse while the records cannot be read) regardless."""
+from boxmunge.caddy_site_guard import problems as site_file_claims
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.domain_index import collect, unreadable_projects
 from boxmunge.reserved_hosts import ReservedHostsUnreadable, describe, existing_claims, held
@@ -23,6 +24,11 @@ def check_reserved_hosts(paths):
     details = [describe(project, host, holder) for project, host, holder in found]
     if found:
         details[-1] += ". Until then, that project's next deploy is refused"
+    files = site_file_claims(paths)
+    if files:
+        details.append("a site file in caddy/sites (deploy's) would take a reserved host from the UI's "
+                       "own sites, and every Caddy reload is refused until it is removed as supervisor: "
+                       + "; ".join(files))
     if unknown:
         details.append(f"the domains of {', '.join(unknown)} could not all be read, so they were not "
                        f"checked; run domains over SSH")

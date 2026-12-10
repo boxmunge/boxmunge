@@ -343,6 +343,7 @@ Everything in the first table is deploy-writable. The cap is `fs_nofollow.READ_L
 | `plugin_ownership.py` | `record` | Root-owned plugin project identity; tested in test_plugin_ownership.py |
 | `plugin_host.py` | `_read_caddy` | preserve Caddy settings while changing private plugin network attachments | `caddy/compose.yml` |
 | `caddy_site_guard.py` | `_read` | every site file Caddy loads and each file one imports, for an address naming a reserved host, before every reload (a link, FIFO or extra hard link refused). Cap: 1 MiB | `caddy/sites/`, `caddy/ui-sites/` |
+| `health_checks/ui_sites.py` | `drift` | the Caddyfile, for the UI sites' import line (root's, not deploy-writable; read the same way all the same) | `caddy/` |
 | `ui_sites.py` | `_read` | the UI's Caddy site file, put back if Caddy rejects the new one (root's, not deploy-writable; read the same way all the same) | `caddy/ui-sites/` |
 | `ui_sites.py` | `_read_with_stat` | a UI site file an earlier build left with the project sites, its content and owner, to put back if Caddy rejects the move (a link or FIFO is refused) | `caddy/sites/` |
 | `ui_sites.py` | `_ensure_import` | the Caddyfile, for its UI sites' import line (root's, not deploy-writable) | `caddy/` |
