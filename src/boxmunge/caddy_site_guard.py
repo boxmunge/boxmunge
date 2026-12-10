@@ -35,6 +35,7 @@ import sys
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from boxmunge.docker_run import docker_env
 from boxmunge.domain_index import normalise
 from boxmunge.fs_nofollow import unlink_nofollow
 from boxmunge.fs_walk import open_dir_path, rename_noreplace
@@ -93,7 +94,7 @@ def caddyfile_for(names: list[str]) -> str:
 
 def _running() -> bool:
     result = subprocess.run(["docker", "inspect", "--format", "{{.State.Running}}", CONTAINER],
-                            capture_output=True, text=True, timeout=ADAPT_TIMEOUT)
+                            capture_output=True, env=docker_env(), text=True, timeout=ADAPT_TIMEOUT)
     return result.returncode == 0 and result.stdout.strip() == "true"
 
 
@@ -101,7 +102,7 @@ def _image() -> str:
     """The image the Caddy container runs, by ID: always present locally
     while the container exists."""
     result = subprocess.run(["docker", "inspect", "--format", "{{.Image}}", CONTAINER],
-                            capture_output=True, text=True, timeout=ADAPT_TIMEOUT)
+                            capture_output=True, env=docker_env(), text=True, timeout=ADAPT_TIMEOUT)
     image = result.stdout.strip()
     if result.returncode or not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise Unchecked("there is no Caddy container, so no Caddy to read the site files with")
@@ -128,11 +129,11 @@ def adapt(paths: BoxPaths, names: list[str]) -> dict[str, Any]:
     """Caddy's own JSON for those site files. Raises Unchecked."""
     argv, throwaway = _command(paths)
     try:
-        result = subprocess.run(argv, input=caddyfile_for(names), capture_output=True, text=True,
+        result = subprocess.run(argv, input=caddyfile_for(names), capture_output=True, env=docker_env(), text=True,
                                 timeout=ADAPT_TIMEOUT)
     except subprocess.TimeoutExpired:
         if throwaway:
-            subprocess.run(["docker", "rm", "-f", throwaway], capture_output=True, timeout=ADAPT_TIMEOUT)
+            subprocess.run(["docker", "rm", "-f", throwaway], capture_output=True, env=docker_env(), timeout=ADAPT_TIMEOUT)
         raise Unchecked(f"Caddy did not read the site files within {ADAPT_TIMEOUT}s") from None
     if result.returncode:
         last = (result.stderr.strip().splitlines() or ["(no output)"])[-1][:500]
