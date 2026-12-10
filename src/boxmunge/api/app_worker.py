@@ -9,9 +9,11 @@ apid, so apid re-resolves under the same lock without trying to acquire it.
 import fcntl
 import http.client
 import json
+import os
 import socket
 import struct
 import threading
+from contextlib import ExitStack
 from pathlib import Path
 
 from boxmunge.api.admission import parse, read
@@ -32,6 +34,9 @@ ROOT_CONNECTIONS = 2
 MAX_STREAMS = 128 * 4
 # Main loop, shutdown, shared state notifications and transient timer teardown.
 TASK_HEADROOM = 32
+# Connection sockets plus app relays, private-state reads and transient I/O.
+FD_HEADROOM = 1024
+LISTENER_FDS = 2  # systemd activation descriptor and the server's duplicate
 
 SOCKET = Path("/run/boxmunge/app-worker/api.sock")
 
@@ -134,15 +139,51 @@ class AppWorkerApiApp(ApiApp):
         self._stream_peers, self._stream_lock = {}, threading.Lock()
         self._short_peers, self._short_lock = {}, threading.Lock()
         self._plugin_connections = self._host_connections = self._deploy_connections = 0
+        self._plugin_cache_key, self._plugin_cache_uids = object(), frozenset()
+        self._plugin_cache_lock = threading.Lock()
 
-    def _plugin_connection_limit(self):
+    @staticmethod
+    def _file_version(fd, owner):
+        from boxmunge.state import StateError
+        st = os.fstat(fd)
+        if st.st_uid != owner or st.st_mode & 0o022:
+            raise StateError("Plugin capacity metadata must be supervisor-owned and not writable by group or others.")
+        return st.st_ino, st.st_mtime_ns, st.st_size
+
+    def _active_plugin_uids(self):
+        from boxmunge.fs_nofollow import open_regular_nofollow
+        from boxmunge.state import StateError
+        from boxmunge.userns.offset import RemapError, recorded_offset
         auth = self._invoker._authorization
         if auth is None:
-            return 0
-        # The checked root-owned registry changes when plugins are installed or
-        # removed. No Docker probes or peer authorization run on the accept loop.
-        count = sum(grant.phase == "active" for grant in auth.grants.read().values())
-        return min(count, MAX_PLUGINS) * PEER_CONNECTIONS
+            return frozenset()
+        with ExitStack() as opened:
+            fd = open_regular_nofollow(auth.grants.path, os.O_RDONLY)
+            opened.callback(os.close, fd)
+            registry = self._file_version(fd, auth.grants.owner)
+            try:
+                config_fd = open_regular_nofollow(self._invoker.paths.config_file, os.O_RDONLY)
+            except FileNotFoundError:
+                config = None
+            else:
+                opened.callback(os.close, config_fd)
+                config = self._file_version(config_fd, auth.grants.owner)
+            key = registry, config
+            with self._plugin_cache_lock:
+                if key != self._plugin_cache_key:
+                    try:
+                        grants = auth.grants.read(fd=fd)
+                        offset = recorded_offset(self._invoker.paths) or 0
+                        # Remap metadata is only a capacity prefilter. Normal
+                        # handlers still validate the complete daemon mapping.
+                        uids = frozenset(offset + grant.uid for grant in grants.values() if grant.phase == "active")
+                    except (OSError, ValueError, StateError, RemapError):
+                        uids = frozenset()
+                    self._plugin_cache_key, self._plugin_cache_uids = key, uids
+                return self._plugin_cache_uids
+
+    def _plugin_connection_limit(self):
+        return len(self._active_plugin_uids()) * PEER_CONNECTIONS
 
     def acquire_connection(self, connection):
         """Reserve before starting a thread, using only kernel peer credentials.
@@ -162,9 +203,12 @@ class AppWorkerApiApp(ApiApp):
         if not host:
             from boxmunge.state import StateError
             try:
-                plugin_limit = self._plugin_connection_limit()
+                plugin_uids = self._active_plugin_uids()
             except (OSError, ValueError, StateError):
                 return None  # An unreadable registration never spends host capacity.
+            if uid not in plugin_uids:
+                return None
+            plugin_limit = len(plugin_uids) * PEER_CONNECTIONS
         with self._short_lock:
             if host:
                 if (self._host_connections >= HOST_CONNECTIONS or

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
 
 import yaml
@@ -54,11 +55,14 @@ class PluginGrants:
     def __init__(self, paths: BoxPaths, *, owner: int = 0) -> None:
         self.path, self.owner = paths.config / "plugins.yml", owner
 
-    def read(self) -> dict[str, PluginGrant]:
+    def read(self, *, fd=None) -> dict[str, PluginGrant]:
+        """Read a checked file, optionally borrowing the cache's opened descriptor."""
         try:
-            fd = open_regular_nofollow(self.path, os.O_RDONLY)
-            with os.fdopen(fd, "r") as stream:
+            opened = open_regular_nofollow(self.path, os.O_RDONLY) if fd is None else os.dup(fd)
+            with os.fdopen(opened, "r") as stream:
                 st = os.fstat(stream.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                    raise ValueError("registrations must be a plain regular file with one link")
                 if st.st_uid != self.owner or st.st_mode & 0o022:
                     raise ValueError("registrations must be root-owned and not writable by group or others")
                 text = stream.read(128 * 1024 + 1)

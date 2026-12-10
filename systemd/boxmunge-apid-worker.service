@@ -23,5 +23,7 @@ MemoryMax=256M
 # 512 streams + 2 * (128 plugins * 4 requests + 8 host) + 32 headroom.
 # Twelve plugins need 656 tasks; this also covers the supported maximum.
 TasksMax=1664
+# 512 streams + 512 plugin requests + 8 host requests + listeners and I/O.
+LimitNOFILE=4096
 Restart=on-failure
 TimeoutStopSec=10
