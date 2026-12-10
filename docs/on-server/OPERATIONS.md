@@ -4690,17 +4690,26 @@ the restricted deploy account any additional authority.
 host uses its manifest's existing default (`ui.<box-hostname>`); both need DNS
 pointing only at this box. Enable checks the authentication host first and gives
 the A/AAAA records to create if it is wrong. An existing different auth host is
-refused; it never rotates keys or changes an enrolled host implicitly. With a
-published starter pin, it reuses UI setup, signed plugin installation and
+refused; it never rotates keys or changes an enrolled host implicitly. It
+reuses UI setup, signed plugin installation and
 one-time enrollment. A successful rerun reports what is already configured and
 changes nothing; use `ui enroll` for a fresh link.
 
-**This release has no published dashboard-starter pin.** `ui enable` completes
-its read-only DNS/auth-host checks, then refuses without creating keys, lock
-files, routes or services. It says `no published dashboard-starter is pinned for
-this release`. Until a reviewed signed starter is published and pinned, install
-a signed plugin using the manual publisher-pinned `plugin install` command below
-(with `--auth-host auth.example.com` on first setup), then run `ui enroll`.
+Releases install `ghcr.io/boxmunge/dashboard-starter:<version>`, where the version
+is the running boxmunge release, including `X.Y.Z-rc.N` candidates. The installer
+resolves the tag, verifies its digest against this repository's `release.yml`
+identity at exactly `refs/tags/v<version>`, and runs only that digest.
+Development versions have no starter pin: enable refuses without creating keys,
+lock files, routes or services and gives the manual `plugin install` route.
+
+Before changing anything, enable probes anonymous access to the release manifest.
+Allow HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com` for direct
+pulls, alongside the existing signature-verification hosts (`rekor.sigstore.dev`
+and `tuf-repo-cdn.sigstore.dev`; see `SECURITY.md`). A 401 or 404 means the image
+isn't available (it may be private or unpublished), rather than a network failure.
+On any probe failure, no auth host is changed and nothing is installed.
+The release signature binds the image to its `ghcr.io` repository, so a copy in
+another registry does not verify: a box with restricted egress needs those hosts.
 
 ## UI passkeys
 
@@ -4718,14 +4727,31 @@ The new host needs valid DNS and HTTPS before browser enrollment can work.
 
 `plugin list --json` shows each project's tier, the optional all-project default,
 security_view permission and install state. Changes need the
-supervisor account. For first setup, use `ui enable` as described above; while the
-published starter pin is unavailable, supply `--auth-host auth.example.com` on
-your manual publisher-pinned install, then enroll a passkey.
+supervisor account. For first setup, use `ui enable` as described above, or supply
+`--auth-host auth.example.com` on your manual publisher-pinned install, then
+enroll a passkey.
 Use `sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z` with
 `--publisher-issuer URL --publisher-subject '^EXPECTED$'`. These flags pin the publisher
 you reviewed. GitHub publishers also need `--publisher-repository owner/repository`.
 The signed image must contain `/boxmunge/manifest.yml`. Installation reads it without running
 the image. The image then runs by digest with its own API socket directory and persistent `/data` volume mounted.
+
+For example, the release's own starter, installed by hand:
+
+```sh
+sudo boxmunge-server plugin install ghcr.io/boxmunge/dashboard-starter \
+  --version 0.13.0 \
+  --publisher-issuer https://token.actions.githubusercontent.com \
+  --publisher-subject '^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v0\.13\.0$' \
+  --publisher-repository boxmunge/boxmunge \
+  --auth-host auth.example.com
+```
+
+Use your running release's version in both `--version` and the exact, anchored
+subject (escape its dots). A candidate uses, for example, `--version 0.13.0-rc.1`
+and a subject ending in `v0\.13\.0-rc\.1$`. Omit `--auth-host` when it is already
+configured. Then run `ui enroll` over SSH.
+
 The default storage admission limit is 256 MiB; raise it with `--data-limit-mib N`.
 The portable local Docker driver has no hard write quota: health warns at 80%, and API requests
 and starts refuse at the limit. An already running plugin can still write files; keep host disk headroom.

@@ -180,6 +180,16 @@ Its manifest lives at `/boxmunge/manifest.yml` in the image. A publisher must si
 that exact image. Installation verifies its digest and the operator's chosen
 publisher identity before starting it. No image is published by these examples.
 
+For the shipped starter, releases publish
+`ghcr.io/boxmunge/dashboard-starter:<version>`; `ui enable AUTH_HOST` selects the
+running release's version, including `X.Y.Z-rc.N` candidates, and pins the exact
+`boxmunge/boxmunge` release workflow identity. Allow HTTPS to `ghcr.io` and
+`pkg-containers.githubusercontent.com`, plus the signature-verification hosts
+described in `SECURITY.md`. The release signature binds the image to its
+`ghcr.io` repository, so a copy in another registry does not verify; the box needs
+those hosts. A 401/404 means the release image isn't available; enable refuses
+before any changes.
+
 Wait for the platform upgrade to finish its health probation before enabling
 plugins or app admin keys. Remove plugins and app admin opt-ins before a forced
 downgrade to a version that does not support them.
