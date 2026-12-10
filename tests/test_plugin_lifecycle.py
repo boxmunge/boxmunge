@@ -7,6 +7,7 @@ import pytest
 
 from boxmunge.api.audit import AuditError
 from boxmunge.api.result import ActionError
+from boxmunge.paths import InvalidProjectName, validate_project_name
 from boxmunge.plugin_lifecycle import PluginManager
 from boxmunge.plugin_manifest import validate
 from boxmunge.plugin_overlay import generate
@@ -79,6 +80,40 @@ def test_install_grant_change_remove_and_heal(manager):
     assert not manager.store.entries()
     assert manager.backend.calls == ["artifact", "preflight", "check_provision", "provision", "activate", "refresh",
         "provision", "activate", "refresh", "remove"]
+
+
+def test_registered_namespace_project_cannot_be_installed_as_a_plugin(manager, paths, monkeypatch):
+    name = "boxmunge-web"
+    (paths.state / "projects.txt").write_text(name + "\n")
+    validate_project_name(name, paths=paths)
+    manager.backend.block["name"] = name
+    original = manager.backend.artifact
+    def artifact(*args):
+        result = original(*args)
+        result["manifest"]["project"] = name
+        return result
+    monkeypatch.setattr(manager.backend, "artifact", artifact)
+    with pytest.raises(InvalidProjectName, match="reserved"):
+        install(manager)
+    assert manager.backend.calls == ["artifact"]
+    assert manager.store.entries() == {}
+
+
+@pytest.mark.parametrize("operation", ["grants", "remove", "storage", "network", "overlay"])
+def test_plugin_operations_do_not_grandfather_registered_project_names(manager, paths, operation):
+    from boxmunge.plugin_overlay import ingress_network
+    from boxmunge.plugin_storage import name as volume_name
+    name = "boxmunge-web"
+    (paths.state / "projects.txt").write_text(name + "\n")
+    validate_project_name(name, paths=paths)
+    calls = {"grants": lambda: manager.grants(name, observe=["myapp"]),
+             "remove": lambda: manager.remove(name), "storage": lambda: volume_name(name),
+             "network": lambda: ingress_network(name),
+             "overlay": lambda: generate(name, IMAGE, 62000, 227536)}
+    with pytest.raises(InvalidProjectName, match="reserved"):
+        calls[operation]()
+    assert manager.backend.calls == []
+    assert not manager.store.path.exists()
 
 
 @pytest.mark.parametrize("step", ["artifact", "preflight", "check_provision", "provision", "activate", "refresh"])

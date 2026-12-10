@@ -95,6 +95,30 @@ def test_a_project_hold_says_what_it_keeps(box, capsys) -> None:
     assert set(doc["holds"][0]["partly"]) == {"containers", "caddy"}
 
 
+def test_start_accepts_a_registered_namespace_project(box) -> None:
+    name = "boxmunge-web"
+    (box.state / "projects.txt").write_text(name + "\n")
+    box.project_dir(name).mkdir()
+    assert _run(["start", "complaint", "--project", name]) == 0
+    (hold,) = store.load(box)
+    assert hold.project == name
+    assert box.applied == [True]
+
+
+@pytest.mark.parametrize("name,registered", [
+    ("boxmunge-new", False), ("boxmunge-selftest", False), ("boxmunge-selftest", True),
+])
+def test_start_refuses_unregistered_namespace_and_self_test_projects(
+        box, capsys, name, registered) -> None:
+    box.project_dir(name).mkdir()
+    if registered:
+        (box.state / "projects.txt").write_text(name + "\n")
+    assert _run(["start", "complaint", "--project", name]) == 2
+    assert "not a project a hold can name" in capsys.readouterr().err
+    assert not store.record_path(box).exists()
+    assert box.audit_log.read_text() == "" and box.applied == []
+
+
 def test_a_box_hold_on_the_journal_names_neither_containers_nor_projects(box,
                                                                          capsys) -> None:
     assert _run(["start", "incident", "--sources", "journal"]) == 0

@@ -22,6 +22,7 @@ from boxmunge.backup_sign_entry import Refused, SignerExit
 from boxmunge.backup_signing import parse_sidecar, parse_statement, verify
 from boxmunge.backup_signing_key import ensure, read_record, trusted_keys
 from boxmunge.fileutil import project_lock
+from boxmunge.paths import SELF_TEST_PROJECT
 from boxmunge.root_record import read_json, write_json
 
 P, Q = "myapp", "other"
@@ -79,6 +80,20 @@ def test_the_upgrade_from_a_release_before_signing_adopts_each_snapshot(box) -> 
     assert stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid()
     assert sorted(os.listdir(box.project_backups(P))) == sorted([SNAP, LEGACY, SNAP + ".sig",
                                                                  LEGACY + ".sig"])
+    assert not box.adopt_pending.exists()
+
+
+def test_upgrade_skips_self_test_but_adopts_registered_namespace_snapshot(box) -> None:
+    legacy = "boxmunge-web"
+    (box.state / "projects.txt").write_text(legacy + "\n" + SELF_TEST_PROJECT + "\n")
+    snapshots = {}
+    for project in (legacy, SELF_TEST_PROJECT):
+        box.project_backups(project).mkdir(parents=True)
+        snapshots[project] = _snap(box, SNAP.replace(P, project), project=project)
+    lines = adopt_at_upgrade(box, OLD)
+    assert not _sig(snapshots[SELF_TEST_PROJECT]).exists()
+    assert _statement(box, snapshots[legacy]).scope == f"project:{legacy}"
+    assert f"Adopted 1 snapshot(s): {legacy} 1" in _text(lines)
     assert not box.adopt_pending.exists()
 
 

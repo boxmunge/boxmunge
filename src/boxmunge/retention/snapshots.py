@@ -6,14 +6,12 @@ from datetime import datetime, timedelta
 
 from boxmunge.backup import AHEAD_SLACK, SNAPSHOT_RETENTION, BackupKind, dated_snapshots
 from boxmunge.paths import BoxPaths, InvalidProjectName
+from boxmunge.project_inventory import project_dirs
 from boxmunge.retention.rows import OWNER_BOXMUNGE, Row
 
 
 def _projects(paths: BoxPaths) -> list[str]:
-    try:
-        names = sorted(p.name for p in paths.project_entries() if p.is_dir() and not p.is_symlink())
-    except FileNotFoundError:
-        return []
+    names = [p.name for p in project_dirs(paths) if not p.is_symlink()]
     valid = []
     for name in names:
         try:

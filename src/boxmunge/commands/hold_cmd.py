@@ -19,9 +19,9 @@ from boxmunge.commands.confirm import confirm
 from boxmunge.fs_walk import running_as_root
 from boxmunge.holds import actions, report, store
 from boxmunge.holds.model import (
-    HoldError, check_project, check_reason, parse_sources,
+    HoldError, check_reason, parse_sources,
 )
-from boxmunge.paths import BoxPaths, RESERVED_PROJECT_NAMES, STAGING_SUFFIX
+from boxmunge.paths import BoxPaths, InvalidProjectName, validate_project_name
 
 COMMAND = "hold"
 _MAX_WORDS = 300
@@ -47,11 +47,13 @@ def _start(paths: BoxPaths, parsed: Args) -> int:
         reason = check_reason(" ".join(parsed.positional))
         project = parsed.get("--project")
         if project is not None:
-            if project in RESERVED_PROJECT_NAMES or project.endswith(STAGING_SUFFIX):
-                raise HoldError("This name belongs to a platform service or staging copy. "
-                                "Use the existing project's name from project-list, or omit "
-                                "--project for a box-wide hold.")
-            check_project(project)
+            try:
+                validate_project_name(project, paths=paths)
+            except InvalidProjectName:
+                raise HoldError(f"--project {project!r} is not a project a hold can name: it belongs to "
+                                "a platform service, a staging copy or no registered project. Use the "
+                                "existing project's name from project-list, or omit --project for a "
+                                "box-wide hold.") from None
         sources = parse_sources(parsed.get("--sources"), project)
         who = actions.operator()
     except HoldError as e:
