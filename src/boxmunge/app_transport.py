@@ -46,7 +46,8 @@ class UnixTransport:
                                                                 "Accept": "application/json", "Connection": "close"})
             response = connection.getresponse()
             if not 200 <= response.status < 300:
-                raise TransportError(f"App returned HTTP {response.status}; redirects are refused.", code="app_rejected", may_have_run=method == "POST", request_started=True)
+                raise TransportError(f"App returned HTTP {response.status}"
+                                     + ("; redirects are refused." if 300 <= response.status < 400 else "."), code="app_rejected", may_have_run=method == "POST", request_started=True)
             types = response.headers.get_all("Content-Type", [])
             if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
                 raise TransportError("App must return one application/json Content-Type.", code="app_bad_response", may_have_run=method == "POST", request_started=True)
