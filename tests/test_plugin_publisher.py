@@ -40,7 +40,7 @@ def test_each_documented_form_binds_to_exactly_its_version(suffix, version, tag)
     bound = for_version(stored, version)
     assert (bound.issuer, bound.match_prefix, bound.source_repository) == (
         stored.issuer, stored.match_prefix, stored.source_repository)
-    assert bound.subject_regexp == "^" + PREFIX + "@refs/tags/" + tag.replace(".", r"\.") + "$"
+    assert bound.subject_regexp == "^" + PREFIX + "@refs/tags/" + re.escape(tag) + "$"
     assert re.fullmatch(bound.subject_regexp, WORKFLOW + tag)
     for other in ("0.13.0", "1.2.4", "1.2.3-rc.1", "v1.2.3", "1.2.30", "1x2x3"):
         if other != tag:
@@ -146,7 +146,7 @@ def test_a_candidate_updates_to_its_final_release_under_one_stored_pin(registry)
     assert entry["release"]["image"].endswith(digest(3))
     # Stored: the stable pin, unchanged. Verified: each version's own tag.
     assert entry["release"]["publisher"]["subject_regexp"] == RELEASE_PIN.subject_regexp
-    assert verified == ["^" + PREFIX + r"@refs/tags/1\.3\.0-rc\.1$", "^" + PREFIX + r"@refs/tags/1\.3\.0$"]
+    assert verified == ["^" + PREFIX + r"@refs/tags/1\.3\.0\-rc\.1$", "^" + PREFIX + r"@refs/tags/1\.3\.0$"]
 
 
 def test_an_unbindable_pin_is_refused_before_any_state(registry, paths):

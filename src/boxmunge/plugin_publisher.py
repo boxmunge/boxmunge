@@ -66,7 +66,7 @@ def for_version(publisher, version):
             raise ValueError(f"Plugin version {version} is not a release tag its publisher pin accepts "
                              f"(`{pattern}`). Install a version the publisher released under that pattern.")
         prefix = publisher.subject_regexp[:-len("@refs/tags/" + pattern + "$")]
-        return replace(publisher, subject_regexp=prefix + "@refs/tags/" + tag.replace(".", r"\.") + "$")
+        return replace(publisher, subject_regexp=prefix + "@refs/tags/" + re.escape(tag) + "$")
     if is_exact(publisher.subject_regexp):
         return publisher
     raise ValueError(

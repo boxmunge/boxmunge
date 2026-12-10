@@ -127,8 +127,9 @@ def _existing(paths, pin):
         return None
     for name, entry in PluginStore(paths).entries().items():
         release = entry["release"]
-        # A failed entry is the starter too: retrying it is an update, not a first install.
-        if (entry["phase"] in ("active", "failed") and isinstance(release, dict)
+        # A failed or interrupted (installing) entry is the starter too:
+        # retrying it is an update, not a first install.
+        if (entry["phase"] in ("active", "failed", "installing") and isinstance(release, dict)
                 and release.get("publisher") == asdict(pin.identity())
                 and parse_image_ref(release.get("image", "")).repository == pin.image_reference):
             return {"name": name, **entry}

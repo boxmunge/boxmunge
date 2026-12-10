@@ -114,7 +114,9 @@ importlib.metadata.version = lambda name: sys.argv[1]
 from boxmunge.ui_enable import DASHBOARD_STARTER_PIN
 assert DASHBOARD_STARTER_PIN is not None
 assert DASHBOARD_STARTER_PIN.version == sys.argv[2]
-''', metadata, version], capture_output=True, text=True, timeout=20)
+''', metadata, version], capture_output=True, text=True, timeout=20,
+                          # The tree under test, not whichever checkout the venv installs.
+                          env={**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1] / 'src')})
     assert proc.returncode == 0, proc.stderr
 
 
@@ -285,7 +287,7 @@ def test_rerun_after_a_platform_upgrade_reinstalls_the_starter_at_the_running_ve
     # Stored: the stable pin. Verified: exactly the running release's signer.
     prefix = r'^https://github\.com/boxmunge/boxmunge/\.github/workflows/release\.yml@refs/tags/v'
     assert [i.subject_regexp for i in verified_with] == [
-        prefix + v.version.replace('.', r'\.') + '$' for v in (old, new)]
+        prefix + re.escape(v.version) + '$' for v in (old, new)]
     assert {(i.issuer, i.match_prefix, i.source_repository) for i in verified_with} == {
         (new.publisher_issuer, new.image_reference, new.publisher_repository)}
     assert f'updated from {old.version} to {new.version}' in output
@@ -428,13 +430,15 @@ def test_an_older_starter_retagged_as_this_release_is_refused(box, published, mo
         assert 'does not match' in message and 'fixture stops at the pull' not in message
 
 
-def test_a_failed_update_is_retried_as_an_update_without_a_new_link(box, published, capsys):
+@pytest.mark.parametrize('phase', ['failed', 'installing'])
+def test_a_failed_update_is_retried_as_an_update_without_a_new_link(box, published, capsys, phase):
     ui_cmd.run(['enable', HOST], box)
     capsys.readouterr()
     ceremonies = (box.config / 'ui-state' / 'ui-ceremonies.json').read_bytes()
     store = PluginStore(box, owner=os.getuid())
     entries = store.entries()
-    entries['dashboard']['phase'] = 'failed'
+    # failed: an install step failed; installing: the process died mid-install.
+    entries['dashboard']['phase'] = phase
     store.write(entries)
     ui_cmd.run(['enable', HOST], box)
     output = capsys.readouterr().out
