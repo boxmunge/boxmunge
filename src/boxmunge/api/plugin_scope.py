@@ -26,6 +26,10 @@ def check(grant: PluginGrant, name: str, params: dict, paths, result_schemas, *,
         if record is None or not grant.allows(record["project"]):
             _refuse()
     if grant.all_tier is None and "project" not in params and name not in {"job.get", "job.events"}:
+        if name == "projects.list":
+            raise ActionError(ErrorCode.FORBIDDEN,
+                              "projects.list needs an all-project default and accepts no project parameter. "
+                              "Use the catalog's project_tiers or the authorized fleet snapshot, then call project.get for a chosen name.")
         raise ActionError(ErrorCode.FORBIDDEN,
                           "This box-wide read needs all-project coverage. Choose an explicit project in the plugin's grant.")
 
