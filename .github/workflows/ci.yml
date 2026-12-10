@@ -58,13 +58,14 @@ jobs:
       - name: Server unit tests (includes pinning, file-length, and DCO-script lints)
         # One pytest-xdist worker per CPU; the suite is parallel-safe.
         run: python -m pytest tests/ --ignore=tests/integration --ignore=tests/vm -m 'not integration' -q -n auto
-      - name: Go app SDK (when Go is available)
+      - name: Go app SDK
         run: |
           if command -v go >/dev/null 2>&1; then
             go version
             GOTOOLCHAIN=local go -C sdk/go test ./...
           else
-            echo "Go is unavailable on this runner; the standalone SDK tests were skipped."
+            echo "Go is required for the standalone SDK tests." >&2
+            exit 1
           fi
       - name: Runtime locks are current (release pull requests)
         # Dependabot never regenerates the pyproject-extra locks: a release
