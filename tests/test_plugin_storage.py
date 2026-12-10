@@ -158,7 +158,11 @@ def test_admission_never_runs_a_helper_for_missing_or_stale_measurement(docker, 
     def forbidden(*a, **kw):
         pytest.fail("admission started a helper")
     monkeypatch.setattr(storage, "helper_output", forbidden)
-    token, measured_at, measured = storage._cache["dashboard"]
+    # An exact sample time: with the real clock's reading, (t + 120) - t can
+    # round above 120 and fail the boundary check on its own.
+    token, _, measured = storage._cache["dashboard"]
+    measured_at = 1000.0
+    storage._cache["dashboard"] = (token, measured_at, measured)
     monkeypatch.setattr(storage.time, "monotonic", lambda: measured_at + 120)
     assert storage.require_room("dashboard", ENTRY) == 4096
     monkeypatch.setattr(storage.time, "monotonic", lambda: measured_at + 120.001)
