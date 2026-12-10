@@ -55,6 +55,10 @@ class Backend:
     def refresh(self, name, entry):
         self._call("refresh")
 
+    def withdraw(self, name, entry, entries):
+        assert entry["phase"] == "failed"
+        self._call("withdraw")
+
     def remove(self, name, entry, entries):
         assert entry["phase"] == "removing"
         self._call("remove")
@@ -342,3 +346,34 @@ def test_install_reserves_name_atomically_with_its_provision_check(manager):
     manager.store.write = write
     assert install(manager)["phase"] == "active"
     assert checks == ["provision check", "installing registration"]
+
+
+@pytest.mark.parametrize("withdraw_fails", [False, True])
+def test_failed_activation_is_stopped_and_unrouted_and_says_so(manager, withdraw_fails):
+    manager.backend.fail = "activate"
+    if withdraw_fails:
+        def withdraw(*args):
+            raise ValueError("Docker compose failed.")
+        manager.backend.withdraw = withdraw
+    with pytest.raises(InstallFailed) as failed:
+        install(manager)
+    message = str(failed.value)
+    assert manager.store.entries()["dashboard"]["phase"] == "failed"
+    assert "Its UID, project files and data volume are kept" in message
+    if withdraw_fails:
+        assert "stopping it failed too (ValueError: Docker compose failed)" in message
+        assert "may still be routed" in message
+    else:
+        assert manager.backend.calls[-1] == "withdraw"
+        assert "its container is stopped and its UI host is no longer routed" in message
+
+
+def test_failure_messages_end_with_one_full_stop(manager):
+    def fail(*args):
+        raise OSError("disk full.")
+    manager.backend.activate = fail
+    with pytest.raises(InstallFailed) as failed:
+        install(manager)
+    message = str(failed.value)
+    assert message.startswith("disk full. Plugin dashboard") and message.endswith(").")
+    assert ".." not in message

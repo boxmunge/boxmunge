@@ -23,15 +23,19 @@ class InstallFailed(ValueError):
     """An install failed after its registration was published (see retained)."""
 
 
-def retained(name, exc):
+def retained(name, exc, withdrawn=None):
     """What a failed install leaves, and the two ways on. The registration
-    keeps its UID and data volume and the gate stays up, so a retry is an
-    update and nothing the plugin stored is lost; removal is explicit."""
+    keeps its UID and data volume, so a retry is an update and nothing the
+    plugin stored is lost; removal is explicit. `withdrawn`: why stopping
+    the plugin failed, or None when it is stopped and unrouted."""
     cause = str(exc) if isinstance(exc, (ValueError, OSError)) else f"{type(exc).__name__}: {exc}"
-    return (f"{cause.rstrip('.')}. Plugin {name} stays registered as failed: its project files, "
-            f"data volume and the UI gate are kept and it serves nothing. Fix the cause, then run "
-            f"the same plugin install again, which completes it as an update; or remove it with "
-            f"sudo boxmunge-server plugin remove {name} (add --purge to delete its data volume).")
+    state = ("its container is stopped and its UI host is no longer routed" if withdrawn is None else
+             f"stopping it failed too ({withdrawn.rstrip('.')}), so its container may still run and "
+             f"its UI host may still be routed until it is removed")
+    return (f"{cause.rstrip('.')}. Plugin {name} stays registered as failed and its API refuses "
+            f"every call; {state}. Its UID, project files and data volume are kept. Fix the cause, "
+            f"then run the same plugin install again, which completes it as an update; or remove it "
+            f"with sudo boxmunge-server plugin remove {name} (add --purge to delete its data volume).")
 
 
 class PluginManager:
@@ -110,10 +114,18 @@ class PluginManager:
                     self.store.write(entries)
                 outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "failed", metadata)
                 if published and isinstance(exc, Exception):
-                    raise InstallFailed(retained(name, exc)) from exc
+                    raise InstallFailed(retained(name, exc, self._withdraw(name, entries))) from exc
                 raise
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.install", "succeeded", metadata)
             return {"name": name, **entry}
+
+    def _withdraw(self, name, entries):
+        """Stop and unroute a plugin whose install failed: None, or why not."""
+        try:
+            self.backend.withdraw(name, entries[name], entries)
+        except Exception as exc:  # reported in the install's error, which names the way out
+            return f"{type(exc).__name__}: {exc}"
+        return None
 
     def grants(self, name, *, operate=None, observe=None, confirm_all=False, security_view=None):
         # No paths: this is the plugin's own name, which install never grandfathers.

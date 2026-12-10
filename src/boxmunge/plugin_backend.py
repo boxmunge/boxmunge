@@ -239,6 +239,22 @@ class DockerPluginBackend:
             self._gate_ready = True
         return token
 
+    def withdraw(self, name, entry, entries):
+        """After a failed install (`entries` records it as failed): stop its
+        container and API socket, and render the gate's host map and Caddy
+        routes without it, if the UI routes were ever written. Keeps its
+        registration, project files, data volume and UID for a retry."""
+        runtime = ownership.runtime(self.paths, name)
+        if os.path.lexists(runtime / "compose.yml"):
+            docker("compose", "-p", name, "-f", str(runtime / "compose.yml"), "down")
+        unit = f"boxmunge-apid@{self.offset + entry['uid']}"
+        systemctl("disable", "--now", unit + ".socket")
+        systemctl("stop", unit + ".service")
+        if os.path.lexists(self.paths.caddy_sites / "boxmunge-ui.conf"):
+            # Both list only installing and active plugins.
+            token = gate_runtime(self.paths, self.auth_host, entries, self.offset)
+            ingress(self.paths, self.auth_host, entries, token)
+
     def refresh(self, name, entry):
         systemctl("try-restart", f"boxmunge-apid@{self.offset + entry['uid']}.service")
 
