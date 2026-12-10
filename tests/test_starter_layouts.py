@@ -172,7 +172,9 @@ def test_starter_browser_contracts(script):
     b'event: app.shop.changed\ndata: not JSON\n\n',
     b'event: app.shop.changed\ndata: {"ok":true,"data":"\xff"}\n\n',
     b'event: app.\xff.changed\ndata: {}\n\n',
-], ids=['valid', 'invalid_json', 'invalid_payload_utf8', 'invalid_event_name'])
+    b'event: app.shop.changed\ndata: {"ok":true}\n\n',
+    b'event: app.shop.changed\ndata: {"ok":true,"data":' + b'[' * 2000 + b'0' + b']' * 2000 + b'}\n\n',
+], ids=['valid', 'invalid_json', 'invalid_payload_utf8', 'invalid_event_name', 'ok_without_data', 'deep_json'])
 def test_sse_adapter_delivers_frames_or_a_clean_upstream_error(monkeypatch, raw):
     class Response(io.BytesIO):
         status = 200

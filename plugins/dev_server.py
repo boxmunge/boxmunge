@@ -379,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
                             self.wfile.write(browser_app_frame(app_name, app_data))
                         app_name, app_data = "", []
                 self.wfile.flush()
-        except (OSError, http.client.HTTPException, UpstreamError, ValueError):
+        except (OSError, http.client.HTTPException, UpstreamError, ValueError, KeyError, RecursionError):
             if not started:
                 raise UpstreamError("Cannot open the event stream. Start boxmunge-apid --dev and refresh.") from None
             try:
