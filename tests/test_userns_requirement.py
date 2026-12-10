@@ -104,3 +104,19 @@ def test_soak_past_its_deadline_names_the_commit_not_a_past_time(paths, monkeypa
     assert "after 2026-12-12" not in message
     assert "soak ended at 2026-12-12T03:04:05+00:00" in message
     assert "boxmunge-upgrade userns-commit" in message
+
+
+def test_refusal_after_a_coverage_restart_names_the_time_health_shows(paths, monkeypatch):
+    from datetime import timedelta
+    from boxmunge.userns import soak_ledger as ledger
+    remap_box(paths, monkeypatch)
+    applied = datetime(2026, 12, 10, 3, tzinfo=timezone.utc)
+    restarted = applied + timedelta(hours=20)
+    save_journal(paths, Journal(FORWARD, "applied", S, applied_at=applied.isoformat()))
+    ledger.write_private(paths, ledger.LEDGER, {
+        "version": 1, "applied_at": applied.isoformat(), "first_tick": restarted.isoformat(),
+        "last_tick": restarted.isoformat(), "max_gap_s": 0, "last_bad": None})
+    monkeypatch.setattr(requirement, "_now", lambda: applied + timedelta(hours=30))
+    with pytest.raises(RemapError) as refused:
+        requirement.require_remap_committed(paths)
+    assert f"after {(restarted + timedelta(hours=48)).isoformat()}" in str(refused.value)

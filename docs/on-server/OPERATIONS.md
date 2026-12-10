@@ -3253,7 +3253,9 @@ services keep working. The migration that 0.12.8 runs, and its rollback, refuse 
 any plugin, UI state or app key exists (the empty `config/ui-state` directory every
 0.13 install makes does not count, so a box back on 0.12 after a failed 0.13 probation
 can still roll back); remove plugins with `plugin remove`, app keys with
-`ui app-keys remove`, and UI state with `ui teardown` on 0.13 first. Those removals work
+`ui app-keys remove`, and UI state with `ui teardown` on 0.13 or later first (a box back on
+0.12 has no such commands: the supervisor removes each path the refusal names with
+`sudo rm -r <path>`). Those removals work
 on a box that is not remapped yet: `plugin remove` and `plugin grants` then say so and
 use the unshifted ids, once the journal and every remap source agree the box was never
 remapped (or was rolled back). `plugin install`, `plugin heal` and UI setup still

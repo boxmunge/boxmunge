@@ -102,6 +102,14 @@ def coverage_start(paths, applied_at: str) -> datetime | None:
         return None
 
 
+def commit_due(paths, applied_at: str, applied: datetime) -> datetime:
+    """When the automatic commit is due: the soak after the migration, or after
+    the current coverage began if that restarted later."""
+    from boxmunge.userns.commit import SOAK
+    started = coverage_start(paths, applied_at)
+    return applied + SOAK if started is None else max(applied + SOAK, started + SOAK)
+
+
 def record_tick(paths, what: list[str], *, now: datetime | None = None) -> None:
     """Append one tick, only while applied. Never replace an unreadable record."""
     given = now

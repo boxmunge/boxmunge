@@ -164,3 +164,22 @@ def test_the_tick_reads_the_clock_under_the_ledger_lock(paths, box, monkeypatch)
     ledger.record_tick(paths, [])
     assert events == ["locked", "clock", "unlocked"]
     assert ledger.read_private(paths, ledger.LEDGER)["last_tick"] == (APPLIED + TICK).isoformat()
+
+
+def _edge_record(paths, now, last):
+    first = now - timedelta(hours=49)
+    ledger.write_private(paths, ledger.LEDGER, {
+        "version": 1, "applied_at": APPLIED.isoformat(), "first_tick": first.isoformat(),
+        "last_tick": last.isoformat(), "max_gap_s": 0, "last_bad": None})
+
+
+def test_a_last_tick_exactly_one_slack_ahead_is_accepted(paths):
+    now = APPLIED + timedelta(hours=50)
+    _edge_record(paths, now, now + ledger.CLOCK_SLACK)
+    assert ledger.ledger_reason(paths, APPLIED.isoformat(), now) is None
+
+
+def test_a_last_tick_one_second_past_the_slack_is_inconsistent(paths):
+    now = APPLIED + timedelta(hours=50)
+    _edge_record(paths, now, now + ledger.CLOCK_SLACK + timedelta(seconds=1))
+    assert "inconsistent" in ledger.ledger_reason(paths, APPLIED.isoformat(), now)

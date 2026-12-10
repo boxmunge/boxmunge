@@ -65,7 +65,6 @@ def _journal_check(paths: BoxPaths, now: datetime) -> HealthCheck | None:
     at = state(j)
     if at in (State.NONE, State.COMMITTED, State.ROLLED_BACK):
         return None
-    from boxmunge.userns.commit import SOAK
     from boxmunge.userns.autocommit import HEALTH_CONTEXT, blocked_reason
     automatic_check = os.environ.get(HEALTH_CONTEXT) == "1"
     if at is State.APPLIED or (at is State.COMMITTING and automatic_check):
@@ -75,12 +74,8 @@ def _journal_check(paths: BoxPaths, now: datetime) -> HealthCheck | None:
                 raise ValueError("applied_at has no timezone")
         except ValueError as exc:
             return HealthCheck(NAME, "error", f"cannot read migration soak time: {exc}")
-        until = applied + SOAK
-        from boxmunge.userns.soak_ledger import coverage_start
-        started = coverage_start(paths, str(j.applied_at))
-        if started is not None:
-            # Coverage that restarted after a gap needs its own 48 hours.
-            until = max(until, started + SOAK)
+        from boxmunge.userns.soak_ledger import commit_due
+        until = commit_due(paths, str(j.applied_at), applied)  # restarted coverage needs its own 48 hours
         if now < until:
             return HealthCheck(NAME, "ok", f"remapped; soaking until {until.isoformat()}; "
                                "commits automatically if healthy")

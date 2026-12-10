@@ -16,7 +16,8 @@ def test_setup_docs_explain_remapping_and_removal_order(document, section):
         assert command in content
     # 0.12.8 has no removal commands, and 0.13 always leaves an empty ui-state.
     assert '`config/ui-state`' in content and 'does not count' in content
-    assert '`ui teardown` on 0.13 first' in content
+    assert '`ui teardown` on 0.13 or later first'
+    assert 'sudo rm -r <path>' in content in content
 
 
 

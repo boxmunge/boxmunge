@@ -369,3 +369,14 @@ def test_a_busy_alert_lock_still_keeps_the_reason_and_logs(paths, ready, monkeyp
     assert load_journal(paths).items[auto.BLOCKED_ITEM] == "docker: unavailable"
     assert not commits and not alerts.called
     assert "alert not sent: userns-alert.lock is busy" in paths.log_file.read_text()
+
+
+def test_a_failed_journal_save_is_logged_and_the_alert_still_goes_once(paths, ready, monkeypatch):
+    _, alerts, _ = ready
+    def broken(*args, **kw):
+        raise OSError("read-only file system")
+    monkeypatch.setattr(auto, "save_journal", broken)
+    auto._blocked(paths, "docker: unavailable", NOW)
+    assert alerts.call_count == 1
+    assert "Cannot record the automatic commit reason in the journal: read-only file system" \
+        in paths.log_file.read_text()

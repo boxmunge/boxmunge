@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """New UI facilities wait until the remapping rollback window closes."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from boxmunge.userns.journal import JournalError, State, finish_hint, load_journal, state
 from boxmunge.userns.offset import RemapError, remap_offset, required_offset
@@ -44,7 +44,8 @@ def require_remap_committed(paths):
             applied = datetime.fromisoformat(journal.applied_at or "")
             if applied.tzinfo is None:
                 raise ValueError("missing timezone")
-            deadline = (applied + timedelta(hours=48)).astimezone(timezone.utc)
+            from boxmunge.userns.soak_ledger import commit_due
+            deadline = commit_due(paths, journal.applied_at, applied).astimezone(timezone.utc)
         except ValueError as exc:
             raise RemapError("Cannot determine when the remapping soak ends. Inspect userns check "
                              "over SSH before installing plugins, enabling the UI or provisioning app keys.") from exc

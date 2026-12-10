@@ -491,7 +491,9 @@ Plugins, the UI and app keys need a remapped box. Run
 running `ui setup` or provisioning app keys. The migration that 0.12.8 runs, and
 its rollback, refuse while any plugin, UI state or app key exists (an empty
 `config/ui-state` directory does not count); remove plugins with `plugin remove`,
-app keys with `ui app-keys remove`, and UI state with `ui teardown` on 0.13 first.
+app keys with `ui app-keys remove`, and UI state with `ui teardown` on 0.13 or later
+first (a box back on 0.12 has no such commands: the supervisor removes each path the
+refusal names with `sudo rm -r <path>`).
 Removal works on a box that is not remapped yet.
 
 The first-run entry point is `ui enable AUTH_HOST`, over supervisor SSH or
