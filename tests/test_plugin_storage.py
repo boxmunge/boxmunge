@@ -439,8 +439,18 @@ def test_stale_measurement_refuses_without_waiting(docker, monkeypatch):
         storage.require_room("dashboard", ENTRY)
 
 
-def test_initial_measurement_wait_does_not_block_the_accept_thread(paths, monkeypatch):
+@pytest.fixture
+def short_sock():
+    """A socket path short enough for AF_UNIX (104 bytes on macOS)."""
+    import shutil
+    import tempfile
     from pathlib import Path
+    directory = Path(tempfile.mkdtemp(prefix="bm-", dir="/tmp"))
+    yield directory / "api.sock"
+    shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_initial_measurement_wait_does_not_block_the_accept_thread(paths, monkeypatch, short_sock):
     from tests.api.test_worker_capacity import worker_server
     monkeypatch.setattr(storage, "MEASUREMENT_SECONDS", 3)
     waiting, threads = threading.Event(), []
@@ -455,7 +465,7 @@ def test_initial_measurement_wait_does_not_block_the_accept_thread(paths, monkey
             pass
         def call(self, operation, doc, peer):
             return {"used": storage.require_room("dashboard", ENTRY)} if peer[1] == 62000 else {}
-    with worker_server(Path(".cache/run4f-tmp/initial.sock"), paths, monkeypatch, 1) as worker:
+    with worker_server(short_sock, paths, monkeypatch, 1) as worker:
         monkeypatch.setattr("boxmunge.api.root_requests.RootRequests", Requests)
         with ThreadPoolExecutor(max_workers=1) as pool:
             first = pool.submit(worker.request, 62000, "/v1/local/plugin", {})
