@@ -442,3 +442,16 @@ def test_a_worker_that_cannot_be_created_says_why(monkeypatch, image_present):
     message = str(raised.value)
     assert 'context deadline exceeded' in message  # Docker's own error stays visible
     assert ('first build pulls it' in message) is (not image_present)
+
+
+@pytest.mark.parametrize('own, text', [
+    (2, 'user:1:1\nuser:3:65533\n'),
+    (990, 'user:1:989\nuser:991:64545\n'),
+    (65534, 'user:1:65533\nuser:65535:1\n'),
+])
+def test_remapped_steps_get_every_container_id_but_0_and_the_workers(own, text):
+    assert builders._subids(own, True) == text
+    starts = [tuple(map(int, line.split(':')[1:])) for line in text.splitlines()]
+    covered = {i for start, count in starts for i in range(start, start + count)}
+    assert covered == set(range(1, 65536)) - {own}
+    assert builders._subids(own, False) == 'user:100000:65536\n'
