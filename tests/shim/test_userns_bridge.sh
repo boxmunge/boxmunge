@@ -269,6 +269,23 @@ for case in probation interrupted force-probation; do
     drop_root
 done
 
+# A running upgrade (the lock held, its in-flight marker present) is reported
+# as one, not as an interrupted upgrade, before the prompt.
+new_root a
+mock_server a 'case "$*" in
+    "userns offsite-needed") exit 0 ;;
+esac'
+echo 0.13.0 > "$BOXMUNGE_ROOT/env-a/upgrade-inflight"
+mkdir -m 700 "$BOXMUNGE_ROOT/upgrade-root"
+exec 7<>"$BOXMUNGE_ROOT/upgrade-root/upgrade.lock"
+flock -n 7 || fail "could not take the lock for the test"
+run_shim target 0.13.0
+expect 1 "Another upgrade is in progress" "a held lock is reported as a running upgrade"
+[[ "$OUT" != *interrupted* && "$OUT" != *"no terminal for YES"* ]] \
+    && pass "a running upgrade is not called interrupted, and no YES is asked" || fail "held lock: $OUT"
+exec 7>&-
+drop_root
+
 # target refuses from its one unlocked read: a probation record the locked
 # path would rewrite (the clock went back) is left as it was.
 new_root a

@@ -30,6 +30,9 @@ userns_prepare_upgrade_ack() {
 # is left to the detached run, under the lock.
 userns_refuse_before_ack() {
     local why
+    # A running upgrade holds the lock and its in-flight marker, which would
+    # read as an interrupted one: say what acquire_lock would.
+    [[ "$2" == force ]] || ! userns_lock_held || die "Another upgrade is in progress"
     if [[ "$2" == force ]] || work_interrupted; then
         refuse_during_probation "$1" "$2"
         return 0
@@ -48,6 +51,15 @@ userns_refuse_before_ack() {
     fi
     bm_log warn upgrade "upgrade deferred: probation active" "{\"version\": \"$1\", \"mode\": \"$2\"}"
     die "Not upgrading to $1: $why. Retry after the probation ends."
+}
+
+# userns_lock_held: another run holds upgrade.lock (a probe that never blocks,
+# for target before it detaches; acquire_lock takes it after).
+userns_lock_held() {
+    refuse_symlink "$UPGRADE_ROOT_DIR"
+    refuse_symlink "$LOCK_FILE"
+    [[ -e "$LOCK_FILE" ]] || return 1
+    ! ( exec 6<"$LOCK_FILE" && flock -n 6 )
 }
 
 # userns_prepare_ack <target> [<flag>] [<target|force>]: the off-site backup
