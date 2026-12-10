@@ -90,3 +90,57 @@ def test_checker_bad_input_has_an_actionable_error(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(sys, "argv", ["checker", str(path)])
     assert main(release_manifest, "plugin release manifest") == 1
     assert "ERROR:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("check,document,location", [
+    (release_manifest, PLUGIN, ("plugin",)), (contract, MANIFEST, ("admin",))])
+def test_unknown_field_names_are_escaped_capped_and_bounded(check, document, location):
+    doc = copy.deepcopy(document)
+    entry = doc
+    for key in location:
+        entry = entry[key]
+    hostile = "a\x1b]0;owned\x07\nline‮" + "y" * 500
+    entry[hostile] = 1
+    for index in range(30):
+        entry[f"extra{index:02d}"] = 1
+    with pytest.raises(ValueError) as exc:
+        check(doc)
+    message = str(exc.value)
+    assert all(ch.isprintable() for ch in message)
+    assert "\\x1b]0;owned\\x07\\nline\\u202e" in message
+    names = [part.split("`")[1] for part in message.split("Unknown field ")[1:]]
+    assert len(names) == 10 and all(len(name) <= 64 for name in names)
+    assert "21 more unknown fields" in message
+
+
+def test_shown_leaves_ordinary_names_alone():
+    from boxmunge.closed_manifest import shown
+    assert shown("admin.data.stats.paht") == "admin.data.stats.paht"
+    assert shown("é_ok") == "é_ok"
+    assert shown("a" * 64) == "a" * 64
+    assert shown("a" * 65) == "a" * 61 + "..."
+
+
+@pytest.mark.parametrize("kind", ["large", "fifo"])
+def test_checker_reads_only_a_regular_file_of_at_most_64_kib(tmp_path, monkeypatch, capsys, kind):
+    from boxmunge.manifest_check import main
+    path = tmp_path / "manifest.yml"
+    if kind == "large":
+        text = yaml.safe_dump(PLUGIN)
+        path.write_text(text + "#" * (65537 - len(text.encode())) + "\n")
+    else:
+        os.mkfifo(path)  # opening it for reading would block without a writer
+    monkeypatch.setattr(sys, "argv", ["checker", str(path)])
+    assert main(release_manifest, "plugin release manifest") == 1
+    err = capsys.readouterr().err
+    assert ("64 KiB" if kind == "large" else "regular file") in err
+
+
+def test_checker_accepts_a_manifest_of_exactly_64_kib(tmp_path, monkeypatch, capsys):
+    from boxmunge.manifest_check import main
+    path = tmp_path / "manifest.yml"
+    text = yaml.safe_dump(PLUGIN)
+    path.write_text(text + "#" * (65536 - len(text.encode()) - 1) + "\n")
+    assert path.stat().st_size == 65536
+    monkeypatch.setattr(sys, "argv", ["checker", str(path)])
+    assert main(release_manifest, "plugin release manifest") == 0
