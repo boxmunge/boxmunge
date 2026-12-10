@@ -290,6 +290,7 @@ def test_2_adopt_first_then_migrate(box, capsys, tmp_path) -> None:
     snapshots = len(list_snapshots(paths, "shop"))
     assert run_backup("shop", paths) == 0
     assert len(list_snapshots(paths, "shop")) == snapshots + 1
+    _restored_on_the_remapped_daemon(paths, j, orphan)
 
 
 def _orphan_archived(paths: BoxPaths, j, orphan: str, tmp_path: Path) -> None:
@@ -312,6 +313,34 @@ def _orphan_archived(paths: BoxPaths, j, orphan: str, tmp_path: Path) -> None:
                     "--xattrs-include=*", "--acls"], check=True)
     assert (tmp_path / "x").read_text() == "row\n"
     assert os.lstat(tmp_path / "x").st_uid == 0
+
+
+def _restore_recipe(archive: Path, volume: str) -> str:
+    """OPERATIONS.md's restore on a remapped box, exactly as written there
+    (without sudo: these tests run as root)."""
+    doc = (sb.REPO / "docs" / "on-server" / "OPERATIONS.md").read_text()
+    recipe = doc[doc.index("To get an orphan's data back"):]
+    block = next(b for b in recipe.split("```")[1::2] if "docker run" in b)
+    return (block.removeprefix("bash\n").replace("sudo ", "")
+            .replace("/opt/boxmunge/upgrade-root/userns-orphans/<id>.tar", str(archive))
+            .replace("<new-volume>", volume))
+
+
+def _restored_on_the_remapped_daemon(paths: BoxPaths, j, orphan: str) -> None:
+    """The documented recipe restores the orphan into a new volume, its owner
+    shifted by the offset: busybox's root (0) is host uid S + 0."""
+    archive = paths.upgrade_root / "userns-orphans" / f"{orphan}.tar"
+    volume = "orphan-restore"
+    try:
+        sb.sh("sh", "-ec", _restore_recipe(archive, volume))
+        mount = Path(sb.sh("docker", "volume", "inspect", "-f", "{{.Mountpoint}}",
+                           volume).strip())
+        st = os.lstat(mount / "x")
+        assert (st.st_uid, st.st_gid) == (j.offset, j.offset), (st.st_uid, st.st_gid)
+        assert (mount / "x").read_text() == "row\n"
+    finally:  # test_3's rollback carries neither
+        sb.sh("docker", "volume", "rm", volume, check=False)
+        sb.sh("docker", "image", "rm", "debian:13-slim", check=False)
 
 
 def test_3_soak_then_rollback_keeps_everything(box, alerts) -> None:

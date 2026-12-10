@@ -3334,14 +3334,17 @@ remapped box those ids must be shifted by the remap offset (`userns: offset:` in
 `boxmunge.yml`). Let the remapped daemon do it: extract inside a throwaway container, where
 each id N is written as N plus the offset, as the service expects. Do not extract into the
 volume's directory on the host: the files would keep unshifted owners the container cannot
-map. Any image with GNU tar will do; the shell feeds the root-only archive in on stdin:
+map. Any image with GNU tar will do. The archive is root-only, so `sudo cat` reads it (a `<`
+redirect would be opened by your own shell, and refused). Pull the image first if the box does
+not have it; `--pull never` then runs that copy and fetches nothing during the restore:
 
 ```bash
+sudo docker pull debian:13-slim
 sudo docker volume create <new-volume>
-sudo docker run --rm -i -v <new-volume>:/data debian:13-slim \
-    tar --extract --file - --directory /data --numeric-owner --same-owner \
-        --same-permissions --xattrs --xattrs-include='*' --acls \
-    < /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar
+sudo cat /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar \
+    | sudo docker run --rm -i --network none --pull never -v <new-volume>:/data debian:13-slim \
+        tar --extract --file - --directory /data --numeric-owner --same-owner \
+            --same-permissions --xattrs --xattrs-include='*' --acls
 ```
 
 `--xattrs-include='*'` is needed because GNU tar restores only some extended attributes by

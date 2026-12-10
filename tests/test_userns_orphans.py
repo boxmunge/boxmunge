@@ -267,9 +267,12 @@ def test_operations_restore_recipe_matches_how_the_archive_is_written(paths, orp
                        "--xattrs-include='*'", "--acls"):
             assert option in block, (option, block)
     remapped, unremapped = extracts
-    assert "docker run --rm -i -v <new-volume>:/data" in remapped
+    # sudo, not the caller's shell, opens the root-only archive.
+    assert "sudo cat /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar \\\n    | sudo docker run" in remapped
+    assert "<" not in remapped.replace("<new-volume>", "").replace("<id>", "")
+    assert "--rm -i --network none --pull never -v <new-volume>:/data" in remapped
     assert "--file - --directory /data" in remapped
-    assert "< /opt/boxmunge/upgrade-root/userns-orphans/<id>.tar" in remapped
+    assert remapped.index("docker pull debian:13-slim") < remapped.index("docker run")
     assert "docker run" not in unremapped and "volume inspect" in unremapped
 
 
