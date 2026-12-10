@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from boxmunge.build_account import account_problem
+from boxmunge.build_account import account_problem, step_ids_problem
 from boxmunge.commands.health_cmd import HealthCheck
 
 PROC_SYS = Path("/proc/sys")
@@ -50,4 +50,8 @@ def check_build_account() -> HealthCheck:
     problem = account_problem()
     if problem:
         return HealthCheck("build-account", "warn", f"every project build will fail: {problem}")
+    problem = step_ids_problem()
+    if problem:
+        return HealthCheck("build-account", "warn",
+                           f"{problem}; give that account another range, or remove it")
     return HealthCheck("build-account", "ok", "build workers run as the boxmunge-build account")

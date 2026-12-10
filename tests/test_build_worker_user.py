@@ -37,7 +37,16 @@ echo "$name:x:996:$gid::/nonexistent:/usr/sbin/nologin" >> "$d/passwd"
 }
 
 
-def _run(tmp_path: Path, passwd: str = "", group: str = "") -> tuple[subprocess.CompletedProcess, Path]:
+CHECK = r'''#!/bin/sh
+d="$(dirname "$0")"
+echo "$@" > "$d/check-args"
+[ -f "$d/problem" ] && { cat "$d/problem" >&2; exit 1; }
+exit 0
+'''
+
+
+def _run(tmp_path: Path, passwd: str = "", group: str = "", *, problem: str | None = None,
+         from_shim: str = "0") -> tuple[subprocess.CompletedProcess, Path]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name, body in FAKES.items():
@@ -45,19 +54,34 @@ def _run(tmp_path: Path, passwd: str = "", group: str = "") -> tuple[subprocess.
         (bin_dir / name).chmod(0o755)
     (bin_dir / "passwd").write_text("root:x:0:0::/root:/bin/sh\n" + passwd)
     (bin_dir / "group").write_text("root:x:0:\n" + group)
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    root = tmp_path / "root"
+    for slot in ("env-a", "env-b"):
+        (root / slot / "bin").mkdir(parents=True)
+        (root / slot / "bin" / "python").write_text(CHECK)
+        (root / slot / "bin" / "python").chmod(0o755)
+    (root / "env-active").symlink_to(root / "env-a")
+    if problem:
+        (root / "env-b" / "bin" / "problem").write_text(problem)
+        (root / "env-a" / "bin" / "problem").write_text(problem)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "BOXMUNGE_ROOT": str(root),
+           "FROM_UPGRADE_SHIM": from_shim}
     result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
     return result, bin_dir
 
 
-def test_a_box_without_the_account_gets_a_system_account_and_group(tmp_path) -> None:
-    result, d = _run(tmp_path)
+@pytest.mark.parametrize("from_shim, slot", [("0", "env-active"), ("1", "env-b")])
+def test_a_box_without_the_account_gets_a_system_account_and_group(tmp_path, from_shim, slot) -> None:
+    result, d = _run(tmp_path, from_shim=from_shim)
     assert result.returncode == 0, result.stderr
     call = (d / "useradd-calls").read_text().split()
     assert {"--system", "--user-group", "--no-create-home"} <= set(call)
     assert call[call.index("--shell") + 1] == "/usr/sbin/nologin" and call[-1] == "boxmunge-build"
     assert "boxmunge-build:x:996:996:" in (d / "passwd").read_text()
     assert "Made the system account boxmunge-build" in result.stdout
+    # This release's own check judges the account (under the shim, its standby slot).
+    real = {"env-active": "env-a"}.get(slot, slot)
+    assert (tmp_path / "root" / real / "bin" / "check-args").read_text().split() == [
+        "-I", "-m", "boxmunge.build_account"]
 
 
 def test_an_existing_group_is_given_its_user(tmp_path) -> None:
@@ -67,26 +91,23 @@ def test_an_existing_group_is_given_its_user(tmp_path) -> None:
     assert call[call.index("--gid") + 1] == "boxmunge-build" and "--user-group" not in call
 
 
-def test_a_usable_account_is_left_alone(tmp_path) -> None:
+def test_an_existing_account_is_never_changed(tmp_path) -> None:
     result, d = _run(tmp_path, "boxmunge-build:x:990:990::/nonexistent:/usr/sbin/nologin\n",
                      "boxmunge-build:x:990:\n")
     assert result.returncode == 0, result.stderr
     assert not (d / "useradd-calls").exists() and result.stdout == ""
 
 
-@pytest.mark.parametrize("passwd, group, says", [
-    ("boxmunge-build:x:990:990::/:/bin/sh\n", "", "without a group of that name"),
-    ("boxmunge-build:x:990:100::/:/bin/sh\n", "boxmunge-build:x:990:\n", "usermod -g boxmunge-build"),
-    ("boxmunge-build:x:0:990::/:/bin/sh\n", "boxmunge-build:x:990:\n", "from 1 to 65534"),
-    ("boxmunge-build:x:70000:990::/:/bin/sh\n", "boxmunge-build:x:990:\n", "from 1 to 65534"),
-])
-def test_an_unusable_account_fails_the_step_naming_the_fix(tmp_path, passwd, group, says) -> None:
-    result, d = _run(tmp_path, passwd, group)
-    assert result.returncode == 1 and says in result.stderr, result.stderr
+def test_an_unusable_account_fails_the_step_naming_the_fix(tmp_path) -> None:
+    result, d = _run(tmp_path, "boxmunge-build:x:990:990::/home/b:/bin/bash\n",
+                     "boxmunge-build:x:990:\n",
+                     problem="ERROR: the build workers' account boxmunge-build has login shell /bin/bash")
+    assert result.returncode == 1 and "login shell /bin/bash" in result.stderr
     assert not (d / "useradd-calls").exists()
 
 
 def test_install_runs_it_and_notes_a_failure() -> None:
     text = (REPO / "install.sh").read_text()
     call = text.index('bash "${SCRIPT_DIR}/bootstrap/build-worker-user.sh"')
+    assert 'FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}"' in text[call - 120:call]
     assert "note_incomplete" in text[call:call + 300]

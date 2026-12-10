@@ -13,9 +13,9 @@ that is a host account no one logs in as. A build step's root is that uid
 and its other ids are subordinate ids: on a remapped daemon every other
 container id but 0 and the worker's own, so steps keep ids up to 65534
 (nobody) inside the box's remapped range; otherwise 100000-165535, which no
-host account uses. The cache volume, `boxmunge-buildcache-<project>`, is
-made for the worker's ids and its root given to them; one made for other ids
-is dropped and made again (_ensure_volume). Releases before 0.12.8 kept the
+host account uses. The cache volume (build_cache) is made for the worker's
+ids on this daemon and its root given to them; one made for other ids is
+dropped and made again (_ensure_volume). Releases before 0.12.8 kept the
 cache, owned by uid 1000, in a volume named like the worker: a new worker
 removes it, and a rolled-back release, which mounts that name, makes it anew.
 buildx reaches it as a `remote` builder named `boxmunge-<project>`, so
@@ -24,7 +24,8 @@ to whichever buildx store (deploy's or root's) registered it first.
 
 A worker runs only for a build: `session` starts it and stops it after
 pruning its cache to the limit. A worker made from another image or
-configuration is recreated, keeping its cache volume."""
+configuration is recreated, keeping its cache volume when it was made for
+the same ids."""
 import hashlib
 import json
 import os

@@ -476,7 +476,7 @@ BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "
     || note_incomplete "the backup signer is not ready (see above); backups fail until install.sh runs again"
 
 # The system account every project's build worker runs as.
-bash "${SCRIPT_DIR}/bootstrap/build-worker-user.sh" \
+BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" FROM_UPGRADE_SHIM="${FROM_UPGRADE_SHIM}" bash "${SCRIPT_DIR}/bootstrap/build-worker-user.sh" \
     || note_incomplete "the build workers' account is not ready (see above); project builds fail until install.sh runs again"
 
 # ---------------------------------------------------------------------------

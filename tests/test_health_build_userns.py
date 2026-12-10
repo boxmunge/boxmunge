@@ -31,7 +31,15 @@ def test_a_refusing_kernel_warns_and_names_the_setting(tmp_path, setting, value)
 
 def test_a_usable_build_account_is_fine(monkeypatch):
     monkeypatch.setattr(build_worker, 'account_problem', lambda: None)
+    monkeypatch.setattr(build_worker, 'step_ids_problem', lambda: None)
     assert check_build_account().status == 'ok'
+
+
+def test_another_account_over_the_build_steps_ids_warns(monkeypatch):
+    monkeypatch.setattr(build_worker, 'account_problem', lambda: None)
+    monkeypatch.setattr(build_worker, 'step_ids_problem', lambda: '/etc/subuid gives deploy ids')
+    check = check_build_account()
+    assert check.status == 'warn' and 'deploy' in check.detail
 
 
 def test_a_missing_build_account_warns_never_errors(monkeypatch):
