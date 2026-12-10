@@ -218,9 +218,6 @@ class AppWorkerApiApp(ApiApp):
                 except OSError:
                     pass
 
-    def _plugin_connection_limit(self):
-        return len(self._active_plugin_uids()) * PEER_CONNECTIONS
-
     def acquire_connection(self, connection):
         """Reserve before starting a thread, using only kernel peer credentials.
 

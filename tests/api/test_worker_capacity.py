@@ -124,12 +124,12 @@ def test_root_can_revoke_sessions_while_deploy_uses_all_its_host_slots(sock_path
 
 def test_plugin_pool_tracks_registration_changes_and_host_requests_ignore_unreadable_grants(sock_path, paths, monkeypatch):
     with worker_server(sock_path, paths, monkeypatch, 1) as worker:
-        assert worker.app._plugin_connection_limit() == 4
+        assert (len(worker.app._active_plugin_uids()) * app_worker.PEER_CONNECTIONS) == 4
         record = json.loads((paths.config / 'plugins.yml').read_text())
         first = record['plugins']['plugin-0']
         record['plugins']['plugin-1'] = {**first, 'uid': 62001, 'host': 'second.example.com'}
         (paths.config / 'plugins.yml').write_text(json.dumps(record))
-        assert worker.app._plugin_connection_limit() == 8
+        assert (len(worker.app._active_plugin_uids()) * app_worker.PEER_CONNECTIONS) == 8
         (paths.config / 'plugins.yml').write_text('plugins: [')
         assert worker.request(62000, '/v1/local/plugin', {})[0] == 503
         assert worker.request(0, '/v1/local/operator', {'operation': 'sessions.revoke', 'value': 'session'})[0] == 200
@@ -169,7 +169,7 @@ def test_unchanged_registry_is_parsed_once_for_repeated_registered_and_unknown_c
         grants.path.write_text(json.dumps(record))
         assert worker.request(62001, '/v1/local/plugin', {})[0] == 200
         assert len(calls) == 2
-        assert worker.app._plugin_connection_limit() == 8
+        assert (len(worker.app._active_plugin_uids()) * app_worker.PEER_CONNECTIONS) == 8
         assert len(calls) == 2
         # Invalid content is cached as a refusal, not repeatedly parsed on accepts.
         grants.path.write_text('plugins: [')
