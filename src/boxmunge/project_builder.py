@@ -13,8 +13,11 @@ that is a host account no one logs in as. A build step's root is that uid
 and its other ids are subordinate ids: on a remapped daemon every other
 container id but 0 and the worker's own, so steps keep ids up to 65534
 (nobody) inside the box's remapped range; otherwise 100000-165535, which no
-host account uses. The cache volume's root is the worker's: a volume made
-for another uid is dropped and made again (_ensure_volume).
+host account uses. The cache volume, `boxmunge-buildcache-<project>`, is
+made for the worker's ids and its root given to them; one made for other ids
+is dropped and made again (_ensure_volume). Releases before 0.12.8 kept the
+cache, owned by uid 1000, in a volume named like the worker: a new worker
+removes it, and a rolled-back release, which mounts that name, makes it anew.
 buildx reaches it as a `remote` builder named `boxmunge-<project>`, so
 the container, its cache volume and their removal belong to boxmunge, not
 to whichever buildx store (deploy's or root's) registered it first.
@@ -67,9 +70,15 @@ def builder_name(project: str) -> str:
 
 
 def worker_name(project: str) -> str:
-    """The worker container's name, which is also its cache volume's."""
+    """The worker container's name; also the cache volume's before 0.12.8."""
     validate_project_name(project)
     return f"boxmunge-build-{project}"
+
+
+def cache_name(project: str) -> str:
+    """The worker's cache volume."""
+    validate_project_name(project)
+    return f"boxmunge-buildcache-{project}"
 
 
 def _remapped() -> bool:
@@ -126,50 +135,50 @@ def _has_image() -> bool:
     return not run(['docker', 'image', 'inspect', '--', BUILDKIT_IMAGE], capture=True, check=False).returncode
 
 
-def _volume_owner(worker: str) -> str | None:
-    """Whom the worker's cache volume was made for ('' if not recorded), or None if it does not exist."""
+def _volume_owner(cache: str) -> str | None:
+    """Whom the cache volume was made for ('' if not recorded), or None if it does not exist."""
     state = run(['docker', 'volume', 'inspect', '--format',
-                 f'{{{{index .Labels "{OWNER_LABEL}"}}}}', worker], capture=True, check=False)
+                 f'{{{{index .Labels "{OWNER_LABEL}"}}}}', cache], capture=True, check=False)
     if state.returncode:
         if _missing(state.stderr):
             return None
-        raise DockerError(f"Cannot inspect build cache volume {worker}: {state.stderr}. "
+        raise DockerError(f"Cannot inspect build cache volume {cache}: {state.stderr}. "
                           f"Check docker volume ls and retry.")
     return state.stdout.strip()
 
 
-def _ensure_volume(worker: str, ids: tuple[int, int]) -> None:
+def _ensure_volume(cache: str, ids: tuple[int, int]) -> None:
     """The worker's cache volume, made for the worker's ids. Called with no
     worker using it. A cache made for other ids is dropped, never chowned: its
     snapshots hold build steps' own ids."""
-    owner = _volume_owner(worker)
+    owner = _volume_owner(cache)
     if owner == _owner(ids):
         return
     if owner is not None:
-        print(f"  Dropping the build cache of {worker}: it was made for another user "
+        print(f"  Dropping build cache {cache}: it was made for another user "
               f"(the next build starts with an empty cache).")
-        run(['docker', 'volume', 'rm', '--', worker], capture=True)
-    run(['docker', 'volume', 'create', '--label', f'{OWNER_LABEL}={_owner(ids)}', worker], capture=True)
+        run(['docker', 'volume', 'rm', '--', cache], capture=True)
+    run(['docker', 'volume', 'create', '--label', f'{OWNER_LABEL}={_owner(ids)}', cache], capture=True)
     try:
         run(['docker', 'run', '--rm', '--network', 'none', '--user', '0:0', '--entrypoint', 'sh',
-             '--mount', f'type=volume,src={worker},dst={_STATE_DIR}', '--', BUILDKIT_IMAGE, '-c',
+             '--mount', f'type=volume,src={cache},dst={_STATE_DIR}', '--', BUILDKIT_IMAGE, '-c',
              f'mkdir {_TMP_DIR} && chown {_owner(ids)} {_STATE_DIR} {_TMP_DIR} && chmod 700 {_TMP_DIR}'],
             capture=True)
     except DockerError:
         # Never leave a volume labelled for the worker that it cannot write.
-        run(['docker', 'volume', 'rm', '--', worker], capture=True, check=False)
+        run(['docker', 'volume', 'rm', '--', cache], capture=True, check=False)
         raise
 
 
-def _create_worker(worker: str, remapped: bool, ids: tuple[int, int]) -> None:
+def _create_worker(worker: str, cache: str, remapped: bool, ids: tuple[int, int]) -> None:
     uid, gid = ids
     try:
-        _ensure_volume(worker, ids)
+        _ensure_volume(cache, ids)
         run(['docker', 'create', '--name', worker, '--label', f'{WORKER_LABEL}={_spec(remapped, ids)}',
              '--restart', 'no', '--user', _owner(ids),
              *(arg for opt in _SECURITY for arg in ('--security-opt', opt)),
              '--tmpfs', f'{_RUNTIME_DIR}:uid={uid},gid={gid},mode=0700', '--env', f'TMPDIR={_TMP_DIR}',
-             '--mount', f'type=volume,src={worker},dst={_STATE_DIR}',
+             '--mount', f'type=volume,src={cache},dst={_STATE_DIR}',
              '--', BUILDKIT_IMAGE, *_BUILDKITD_FLAGS], capture=True)
     except DockerError as e:
         if _has_image():
@@ -190,9 +199,22 @@ def _create_worker(worker: str, remapped: bool, ids: tuple[int, int]) -> None:
         # Never leave a worker that carries the current spec without its ids.
         run(['docker', 'rm', '--force', '--', worker], capture=True, check=False)
         raise
+    _remove_old_cache(worker)
 
 
-def _ensure_worker(worker: str, remapped: bool, ids: tuple[int, int]) -> bool:
+def _remove_old_cache(worker: str) -> None:
+    """Remove the cache a release before 0.12.8 kept in a volume named like the
+    worker. Never raises: a leftover costs disk, not the build."""
+    result = run(['docker', 'volume', 'rm', '--', worker], capture=True, check=False)
+    if not result.returncode:
+        print(f"  Removed {worker}, the build cache of an earlier release (uid 1000's).")
+    elif not _missing(result.stderr):
+        _warn(worker.removeprefix('boxmunge-build-'),
+              f"the earlier release's build cache {worker} was not removed ({result.stderr.strip()}); "
+              f"remove it with docker volume rm {worker}.")
+
+
+def _ensure_worker(worker: str, cache: str, remapped: bool, ids: tuple[int, int]) -> bool:
     """Create the worker, or recreate it if it differs; True if it was (re)created."""
     spec = _worker_spec(worker)
     if spec == _spec(remapped, ids):
@@ -202,7 +224,7 @@ def _ensure_worker(worker: str, remapped: bool, ids: tuple[int, int]) -> bool:
     else:
         print(f"  Recreating build worker {worker} on this release's BuildKit image and settings.")
         run(['docker', 'rm', '--force', '--', worker], capture=True)
-    _create_worker(worker, remapped, ids)
+    _create_worker(worker, cache, remapped, ids)
     return True
 
 
@@ -235,9 +257,9 @@ def _start(name: str, worker: str) -> None:
 
 def ensure(project: str) -> str:
     """Start the project's worker, creating or updating it as needed; returns the builder name."""
-    name, worker = builder_name(project), worker_name(project)
+    name, worker, cache = builder_name(project), worker_name(project), cache_name(project)
     remapped, ids = _remapped(), worker_ids()
-    created = _ensure_worker(worker, remapped, ids)
+    created = _ensure_worker(worker, cache, remapped, ids)
     _register(name, worker)
     try:
         _start(name, worker)
@@ -246,7 +268,7 @@ def ensure(project: str) -> str:
             raise
         print(f"  Recreating build worker {worker}: it could not start (its cache is kept).")
         run(['docker', 'rm', '--force', '--', worker], capture=True)
-        _create_worker(worker, remapped, ids)
+        _create_worker(worker, cache, remapped, ids)
         _start(name, worker)
     return name
 
@@ -311,22 +333,27 @@ def remove_all_workers() -> list[str]:
     ids = run(['docker', 'ps', '-aq', '--no-trunc', '--filter', f'label={WORKER_LABEL}'],
               capture=True).stdout.split()
     docs = json.loads(run(['docker', 'container', 'inspect', *ids], capture=True).stdout) if ids else []
-    workers = [d["Name"].lstrip("/") for d in docs if is_worker(d)]
-    for worker in workers:
+    workers = [d for d in docs if is_worker(d)]
+    for doc in workers:
+        worker = doc["Name"].lstrip("/")
         run(['docker', 'rm', '--force', '--', worker], capture=True)
-        result = run(['docker', 'volume', 'rm', '--', worker], capture=True, check=False)
-        if result.returncode and not _missing(result.stderr):
-            raise DockerError(f"Cannot remove build cache volume {worker}: {result.stderr}. "
-                              f"Remove it with docker volume rm and retry.")
-    return workers
+        # Its cache: this release's, or an earlier release's named like the worker.
+        for cache in [m["Name"] for m in doc.get("Mounts") or [] if m.get("Type") == "volume"]:
+            result = run(['docker', 'volume', 'rm', '--', cache], capture=True, check=False)
+            if result.returncode and not _missing(result.stderr):
+                raise DockerError(f"Cannot remove build cache volume {cache}: {result.stderr}. "
+                                  f"Remove it with docker volume rm and retry.")
+    return [d["Name"].lstrip("/") for d in workers]
 
 
 def remove(project: str) -> None:
-    """Remove the project's worker, its cache volume and this user's builder entry."""
-    name, worker = builder_name(project), worker_name(project)
+    """Remove the project's worker, its cache volume (and an earlier release's)
+    and this user's builder entry."""
+    name, worker, cache = builder_name(project), worker_name(project), cache_name(project)
     for cmd, what in (
             (['docker', 'buildx', 'rm', '--force', name], f"project builder {name}"),
             (['docker', 'rm', '--force', '--', worker], f"build worker {worker}"),
+            (['docker', 'volume', 'rm', '--', cache], f"build cache volume {cache}"),
             (['docker', 'volume', 'rm', '--', worker], f"build cache volume {worker}")):
         result = run(cmd, capture=True, check=False)
         if result.returncode and not _missing(result.stderr):

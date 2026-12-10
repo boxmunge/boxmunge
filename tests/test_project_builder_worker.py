@@ -8,7 +8,7 @@ import pytest
 from boxmunge import project_builder as builders
 from boxmunge.docker_run import DockerError
 
-WORKER, BUILDER = 'boxmunge-build-shop', 'boxmunge-shop'
+WORKER, BUILDER, CACHE = 'boxmunge-build-shop', 'boxmunge-shop', 'boxmunge-buildcache-shop'
 IDS = (990, 991)
 OWNER = '990:991'
 
@@ -24,11 +24,13 @@ def done(out='', rc=0, err=''):
 
 class FakeDocker:
     def __init__(self, *, spec=None, builder=None, bootstrap_fails=0, fail=None, remapped=True,
-                 owner=OWNER):
+                 owner=OWNER, old_cache=False):
         self.remapped = remapped
         self.workers = {} if spec is None else {WORKER: spec}
-        # volume -> the owner label it was made with ('' for a volume from before 0.12.8)
-        self.volumes = {name: owner for name in self.workers}
+        # volume -> its owner label; before 0.12.8 the cache was named like the worker, unlabelled
+        self.volumes = {CACHE: owner} if spec is not None and owner is not None else {}
+        if old_cache:
+            self.volumes[WORKER] = ''
         self.builders = {} if builder is None else {BUILDER: builder}
         self.running, self.copied, self.calls = set(), {}, []
         self.bootstrap_fails, self.fail = bootstrap_fails, fail or {}
@@ -56,7 +58,7 @@ class FakeDocker:
             case ['volume', 'create', '--label', label, name]:
                 self.volumes[name] = label.split('=', 1)[1]
             case ['create', '--name', name, '--label', label, *_]:
-                assert name in self.volumes, 'a worker is created on its own volume'
+                assert CACHE in self.volumes and f'src={CACHE},' in ' '.join(cmd)
                 self.workers[name] = label.split('=', 1)[1]
             case ['cp', src, dst]:
                 self.copied[dst] = Path(src).read_text()
@@ -113,7 +115,7 @@ def test_a_missing_worker_is_created_rootless_and_registered(monkeypatch, capsys
     assert '--privileged' not in create and not any('userns' in a for a in create)
     assert create[create.index('--restart') + 1] == 'no'
     assert create[create.index('--') + 1] == builders.BUILDKIT_IMAGE
-    assert f'type=volume,src={WORKER},dst=/home/user/.local/share/buildkit' in create
+    assert f'type=volume,src={CACHE},dst=/home/user/.local/share/buildkit' in create
     assert '--allow-insecure-entitlement=network.host' in create
     # The build account's ids, never the image's uid 1000.
     assert create[create.index('--user') + 1] == OWNER
@@ -128,7 +130,7 @@ def test_a_missing_worker_is_created_rootless_and_registered(monkeypatch, capsys
     assert 'user:x:991:\n' in fake.copied[f'{WORKER}:/etc/group']
     assert ':1000:' not in fake.copied[f'{WORKER}:/etc/passwd']
     # Its cache volume is made for those ids, its root given to them.
-    assert fake.volumes == {WORKER: OWNER}
+    assert fake.volumes == {CACHE: OWNER}
     chown = next(c for c in fake.calls if c[1] == 'run')
     assert chown[chown.index('--user') + 1] == '0:0' and 'none' in chown
     assert 'chown 990:991 /home/user/.local/share/buildkit /home/user/.local/share/buildkit/.tmp' in chown[-1]
@@ -162,22 +164,43 @@ def test_a_worker_from_another_image_or_setup_is_recreated_keeping_its_cache(mon
     builders.ensure('shop')
     assert fake.workers == {WORKER: CURRENT}
     assert ['docker', 'rm', '--force', '--', WORKER] in fake.calls
-    assert not any(c[1:3] == ['volume', 'rm'] or c[1] == 'run' for c in fake.calls)
+    assert ['docker', 'volume', 'rm', '--', CACHE] not in fake.calls
+    assert not any(c[1] == 'run' for c in fake.calls)
     assert 'Recreating build worker' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize('owner', ['', '1000:1000', '990:990'])
 def test_a_cache_made_for_other_ids_is_dropped_not_chowned(monkeypatch, capsys, owner):
-    """Every cache from before 0.12.8 has no owner label: each project's first
-    build after the upgrade starts cold, once."""
     fake = FakeDocker(spec='0123456789abcdef', builder=REGISTERED, owner=owner)
     monkeypatch.setattr(builders, 'run', fake)
     builders.ensure('shop')
-    assert ['docker', 'volume', 'rm', '--', WORKER] in fake.calls
-    assert fake.volumes == {WORKER: OWNER} and fake.workers == {WORKER: CURRENT}
+    assert ['docker', 'volume', 'rm', '--', CACHE] in fake.calls
+    assert fake.volumes == {CACHE: OWNER} and fake.workers == {WORKER: CURRENT}
     chown = next(c for c in fake.calls if c[1] == 'run')
     assert '-R' not in chown[-1]
-    assert 'Dropping the build cache' in capsys.readouterr().out
+    assert f'Dropping build cache {CACHE}' in capsys.readouterr().out
+
+
+def test_the_first_build_after_the_upgrade_starts_a_new_cache_and_removes_the_old(monkeypatch, capsys):
+    """Before 0.12.8 the cache, uid 1000's, was a volume named like the worker.
+    A worker of this release never mounts it, and removes it once made; a
+    rolled-back release mounts that name and Docker makes it anew for uid 1000."""
+    fake = FakeDocker(spec='0123456789abcdef', builder=REGISTERED, owner=None, old_cache=True)
+    monkeypatch.setattr(builders, 'run', fake)
+    builders.ensure('shop')
+    assert fake.volumes == {CACHE: OWNER} and fake.workers == {WORKER: CURRENT}
+    create = next(c for c in fake.calls if c[1] == 'create')
+    assert f'src={WORKER},' not in ' '.join(create)
+    assert fake.calls.index(create) < fake.calls.index(['docker', 'volume', 'rm', '--', WORKER])
+    assert 'build cache of an earlier release' in capsys.readouterr().out
+
+
+def test_an_old_cache_that_cannot_be_removed_is_logged_without_failing_the_build(monkeypatch, warnings):
+    fake = FakeDocker(builder=REGISTERED, old_cache=True,
+                      fail={'volume rm': done(rc=1, err='volume is in use')})
+    monkeypatch.setattr(builders, 'run', fake)
+    assert builders.ensure('shop') == BUILDER
+    assert len(warnings) == 1 and WORKER in warnings[0] and 'docker volume rm' in warnings[0]
 
 
 def test_a_cache_that_cannot_be_given_to_the_worker_is_not_left_behind(monkeypatch):
@@ -195,7 +218,7 @@ def test_a_changed_build_account_recreates_the_worker(monkeypatch):
     monkeypatch.setattr(builders, 'worker_ids', lambda: (995, 995))
     builders.ensure('shop')
     assert fake.workers == {WORKER: builders._spec(True, (995, 995))}
-    assert fake.volumes == {WORKER: '995:995'}
+    assert fake.volumes == {CACHE: '995:995'}
 
 
 def test_a_missing_build_account_fails_the_build_before_docker_is_touched(monkeypatch):
@@ -232,7 +255,7 @@ def test_a_worker_that_cannot_start_is_recreated_once(monkeypatch):
     fake = FakeDocker(spec=CURRENT, builder=REGISTERED, bootstrap_fails=1)
     monkeypatch.setattr(builders, 'run', fake)
     assert builders.ensure('shop') == BUILDER
-    assert fake.verbs().count('create') == 1 and fake.volumes == {WORKER: OWNER}
+    assert fake.verbs().count('create') == 1 and fake.volumes == {CACHE: OWNER}
     assert 'run' not in fake.verbs()
 
 
@@ -274,8 +297,9 @@ def test_a_failed_prune_or_stop_is_logged_without_failing_the_build(monkeypatch,
         assert fake.calls[-1][1] == 'stop'
 
 
-def test_remove_deletes_the_worker_its_cache_and_the_entry(monkeypatch):
-    fake = FakeDocker(spec=CURRENT, builder=REGISTERED)
+@pytest.mark.parametrize('old_cache', [False, True])
+def test_remove_deletes_the_worker_its_cache_and_the_entry(monkeypatch, old_cache):
+    fake = FakeDocker(spec=CURRENT, builder=REGISTERED, old_cache=old_cache)
     monkeypatch.setattr(builders, 'run', fake)
     builders.remove('shop')
     assert fake.workers == {} and fake.volumes == {} and fake.builders == {}
@@ -318,12 +342,17 @@ def _worker_doc(name, **changes):
     doc = {'Name': '/' + name, 'Config': {'Image': builders.BUILDKIT_IMAGE,
                                           'Labels': {builders.WORKER_LABEL: 'abc'}}}
     doc['Config'].update(changes)
+    project = name.removeprefix('boxmunge-build-')
+    cache = name if project == 'old' else f'boxmunge-buildcache-{project}'
+    doc['Mounts'] = [{'Type': 'volume', 'Name': cache, 'Destination': builders._STATE_DIR}]
     return doc
 
 
 def test_remove_all_workers_removes_each_worker_and_its_cache(monkeypatch):
     import json
     docs = [_worker_doc('boxmunge-build-shop'), _worker_doc('boxmunge-build-blog'),
+            # A worker from before 0.12.8 (a rolled-back release's) mounts its own name.
+            _worker_doc('boxmunge-build-old'),
             # A project's own service carrying the label is not a worker.
             _worker_doc('shop-web-1', Labels={builders.WORKER_LABEL: 'x', 'com.docker.compose.project': 'shop'}),
             _worker_doc('boxmunge-build-fake', Image='alpine:3.20')]
@@ -335,13 +364,15 @@ def test_remove_all_workers_removes_each_worker_and_its_cache(monkeypatch):
             return done('a\nb\nc\nd\n')
         if cmd[1:3] == ['container', 'inspect']:
             return done(json.dumps(docs))
-        if cmd[1:3] == ['volume', 'rm'] and cmd[-1] == 'boxmunge-build-blog':
-            return done(rc=1, err='Error: No such volume: boxmunge-build-blog')
+        if cmd[1:3] == ['volume', 'rm'] and cmd[-1] == 'boxmunge-buildcache-blog':
+            return done(rc=1, err='Error: No such volume: boxmunge-buildcache-blog')
         return done()
     monkeypatch.setattr(builders, 'run', run)
-    assert builders.remove_all_workers() == ['boxmunge-build-shop', 'boxmunge-build-blog']
+    assert builders.remove_all_workers() == ['boxmunge-build-shop', 'boxmunge-build-blog',
+                                             'boxmunge-build-old']
     assert ['docker', 'rm', '--force', '--', 'boxmunge-build-blog'] in calls
-    assert ['docker', 'volume', 'rm', '--', 'boxmunge-build-shop'] in calls
+    assert ['docker', 'volume', 'rm', '--', 'boxmunge-buildcache-shop'] in calls
+    assert ['docker', 'volume', 'rm', '--', 'boxmunge-build-old'] in calls
     assert not any('shop-web-1' in c or 'boxmunge-build-fake' in c for c in calls)
 
 
