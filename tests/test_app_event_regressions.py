@@ -130,8 +130,7 @@ def test_quiet_project_can_evict_the_globally_oldest_busy_record(paths, monkeypa
     assert hub.buffered <= 800
 
 
-@pytest.mark.parametrize("healthy", ["data", "duration"])
-def test_healthy_upstream_resets_reconnect_backoff(paths, monkeypatch, healthy):
+def test_healthy_upstream_resets_reconnect_backoff(paths, monkeypatch):
     async def scenario():
         clock, delays = [0.0], []
         hub = AppEventHub(SimpleNamespace(paths=paths), clock=lambda: clock[0])
@@ -139,12 +138,9 @@ def test_healthy_upstream_resets_reconnect_backoff(paths, monkeypatch, healthy):
         attempts = [0]
         class Connection:
             async def chunks(self):
-                if healthy == "data":
-                    yield b": heartbeat\n\n"
-                else:
-                    clock[0] += 6
-                    if False:
-                        yield b""
+                clock[0] += 6
+                if False:
+                    yield b""
             def close(self):
                 pass
         async def connect(*args):
@@ -175,3 +171,27 @@ def test_drop_logging_releases_the_hub_lock(hub, monkeypatch):
     sub.poll()
     assert locks == [False]
     sub.close()
+
+
+def test_one_chunk_then_close_keeps_exponential_reconnect_backoff(paths, monkeypatch):
+    async def scenario():
+        delays = []
+        hub = AppEventHub(SimpleNamespace(paths=paths), clock=lambda: 0)
+        provider = Provider(hub, "shop", SPEC)
+        class Connection:
+            async def chunks(self):
+                yield b": heartbeat\n\n"
+            def close(self):
+                pass
+        async def connect(*args):
+            return Connection()
+        async def sleep(delay):
+            if delay >= .25:
+                delays.append(delay)
+                if len(delays) == 5:
+                    provider.stop_event.set()
+        hub.relay.open_events = connect
+        monkeypatch.setattr("boxmunge.app_event_hub.asyncio.sleep", sleep)
+        await provider._run()
+        assert delays == [.25, .5, 1, 2, 4]
+    asyncio.run(scenario())

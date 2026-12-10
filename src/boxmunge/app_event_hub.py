@@ -250,7 +250,7 @@ class Provider:
         try:
             while not self.stop_event.is_set():
                 connection = None
-                connected_at, delivered = None, False
+                connected_at = None
                 try:
                     connection = await self.hub.relay.open_events(self.project, self.spec)
                     with self.lifecycle:
@@ -267,7 +267,6 @@ class Provider:
                     async for chunk in connection.chunks():
                         if self.stop_event.is_set():
                             return
-                        delivered = delivered or bool(chunk)
                         for name, value, refusal in parser.feed(chunk):
                             dropped = None
                             with self.hub.lock:
@@ -293,7 +292,7 @@ class Provider:
                         log_operation("app-events", "App event connection ended.", self.hub.relay.paths, project=self.project)
                     with self.lifecycle:
                         self.connection = None
-                if delivered or connected_at is not None and self.hub.clock() - connected_at >= HEALTHY_SECONDS:
+                if connected_at is not None and self.hub.clock() - connected_at >= HEALTHY_SECONDS:
                     backoff = 0.25
                 await asyncio.sleep(backoff)
                 backoff = min(30, backoff * 2)

@@ -150,7 +150,7 @@ provider membership with the existing fleet refresh.
 | Replay pressure | Evict the globally oldest replay record, for payloads and control markers alike; older cursors then require a snapshot |
 | Cursor unavailable | Scoped `snapshot` marker requests a paged state reload; the buffer is transient and resets on apid restart |
 | No subscribers | Upstream stays open for a 30-second reconnect grace period, then closes; data generated while disconnected needs a state reload when it reconnects |
-| Upstream reconnect | Backoff starts at 250 ms and grows to 30 s; resets after receiving bytes or staying connected for at least 5 seconds; a state reload control record accompanies each new upstream connection and replays in cursor order |
+| Upstream reconnect | Backoff starts at 250 ms and grows to 30 s; resets only after staying connected for at least 5 seconds; a state reload control record accompanies each new upstream connection and replays in cursor order |
 | Host capacity | At most 128 concurrent providers; new over-capacity subscriptions receive 503 without closing existing subscriptions |
 | Host resources | One shared I/O loop, at most four kernel-connect workers; existing systemd memory/task ceilings stay in force |
 
