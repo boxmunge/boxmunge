@@ -27,12 +27,16 @@ def cmd_ui(args):
 
 def run(args, paths):
     if not args:
-        usage_error("ui", "Choose setup, enroll, enrollment, passkeys, or auth-host.")
+        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys, or auth-host.")
     from boxmunge.api import root_state
     from boxmunge.api.local_rpc import Operator
     remote = os.geteuid() != root_state.OWNER
     principal = Principal.operator("supervisor" if os.geteuid() == 0 else "ssh")
-    if args[0] == "setup":
+    if args[0] == "enable":
+        parsed = parse_args("ui", args[1:], min_positional=1, max_positional=1)
+        from boxmunge.ui_enable import enable
+        enable(paths, parsed.positional[0])
+    elif args[0] == "setup":
         parsed = parse_args("ui", args[1:], options={"--auth-host"})
         if not parsed.get("--auth-host"):
             usage_error("ui", "setup needs --auth-host auth.example.com")
@@ -114,4 +118,4 @@ def run(args, paths):
             print("Passkey enrolled." if record["status"] == "approved" else
                   "Passkey not enrolled yet. Complete the browser step or run ui enroll again.")
     else:
-        usage_error("ui", "Choose setup, enroll, enrollment, passkeys list/remove, sessions list/revoke, or auth-host set.")
+        usage_error("ui", "Choose enable, setup, enroll, enrollment, passkeys list/remove, sessions list/revoke, or auth-host set.")

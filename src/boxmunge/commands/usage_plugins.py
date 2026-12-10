@@ -20,7 +20,8 @@ ui first, or pass --auth-host on the first install. DNS must point at this box. 
 and private ingress, plus a persistent /data volume (256 MiB admission limit by default).
 Removal keeps /data unless --purge, and keeps project files/backups for inspection; heal restores host
 wiring from root-owned registrations after an interrupted install or upgrade.""",
-    "ui": """Usage: boxmunge ui enroll [--label NAME] [--wait]
+    "ui": """Usage: sudo boxmunge-server ui enable auth.example.com
+       boxmunge ui enroll [--label NAME] [--wait]
        boxmunge ui enrollment ID
        boxmunge ui passkeys list [--json]
        boxmunge ui passkeys remove ID
@@ -30,6 +31,10 @@ wiring from root-owned registrations after an interrupted install or upgrade."""
        sudo boxmunge-server ui setup --auth-host auth.example.com
        sudo boxmunge-server ui auth-host set auth.example.com
 
+Enable the UI explicitly; it stays off until configured. enable checks DNS,
+sets the auth host, installs the release-pinned starter, and prints enrollment.
+This release has no published starter pin: enable refuses without changing state;
+use plugin install with a reviewed version and publisher to finish by hand.
 Enroll and recover passkeys over SSH. Links expire after ten minutes.
 --wait checks for completion for two minutes. Removing a key revokes its sessions
 and unused approvals. Changing the host requires removing all passkeys first;

@@ -4666,12 +4666,48 @@ agent jobs without evidence fail closed after upgrade and need resubmission. Ope
 their existing behavior. Job retention also removes old orphan evidence. On downgrade to 0.12,
 plugin job records keep their readable format but are refused by the old worker.
 
+## Enable the optional UI
+
+The UI is off by default: no gate, dashboard route or UI listener. To turn it on,
+use the supervisor account over SSH:
+
+```sh
+sudo boxmunge-server ui enable auth.example.com
+```
+
+From the client, use the same existing supervisor SSH/sudo route:
+
+```sh
+boxmunge ui enable auth.example.com --server box.example.com
+```
+
+The client defaults to SSH port 922 and account `supervisor`; use `--port` and
+`--user` for an existing account with passwordless sudo. The SSH host key must
+already be recorded, as it is after `server-setup`. This command does not grant
+the restricted deploy account any additional authority.
+
+`auth.example.com` is the passkey authentication host. The starter's separate UI
+host uses its manifest's existing default (`ui.<box-hostname>`); both need DNS
+pointing only at this box. Enable checks the authentication host first and gives
+the A/AAAA records to create if it is wrong. An existing different auth host is
+refused; it never rotates keys or changes an enrolled host implicitly. With a
+published starter pin, it reuses UI setup, signed plugin installation and
+one-time enrollment. A successful rerun reports what is already configured and
+changes nothing; use `ui enroll` for a fresh link.
+
+**This release has no published dashboard-starter pin.** `ui enable` completes
+its read-only DNS/auth-host checks, then refuses without creating keys, lock
+files, routes or services. It says `no published dashboard-starter is pinned for
+this release`. Until a reviewed signed starter is published and pinned, install
+a signed plugin using the manual publisher-pinned `plugin install` command below
+(with `--auth-host auth.example.com` on first setup), then run `ui enroll`.
+
 ## UI passkeys
 
-`sudo boxmunge-server ui setup --auth-host auth.example.com` creates the gate's keys once.
-It never replaces keys left by an interrupted setup. Inspect partial files over SSH first.
-After installing the gate, run `ui enroll --label phone --wait` over SSH. Open the private link
-it prints and register a passkey. The link works once and expires after ten minutes.
+After manual plugin installation, run `ui enroll --label phone --wait` over SSH.
+Open the private link it prints and register a passkey. The link works once and
+expires after ten minutes. Enable prints this same enrollment link when its
+starter installation can complete.
 `ui enrollment ID` checks completion. `ui passkeys list --json` lists keys;
 `ui passkeys remove ID` revokes a key and its sessions and unused approvals.
 To change the passkey host, remove every key first, run
@@ -4682,7 +4718,9 @@ The new host needs valid DNS and HTTPS before browser enrollment can work.
 
 `plugin list --json` shows each project's tier, the optional all-project default,
 security_view permission and install state. Changes need the
-supervisor account. First run `ui setup` as described above and enroll a passkey.
+supervisor account. For first setup, use `ui enable` as described above; while the
+published starter pin is unavailable, supply `--auth-host auth.example.com` on
+your manual publisher-pinned install, then enroll a passkey.
 Use `sudo boxmunge-server plugin install REPOSITORY --version X.Y.Z` with
 `--publisher-issuer URL --publisher-subject '^EXPECTED$'`. These flags pin the publisher
 you reviewed. GitHub publishers also need `--publisher-repository owner/repository`.
