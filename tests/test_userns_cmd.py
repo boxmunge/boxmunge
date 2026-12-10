@@ -206,7 +206,7 @@ def test_ui_refusal_precedes_any_migration_or_rollback_change(paths, monkeypatch
         action(paths, daemon=None, timers=None)
 
 
-@pytest.mark.parametrize("needed, code", [(True, 0), (False, 1)])
+@pytest.mark.parametrize("needed, code", [(True, 0), (False, 3)])
 def test_offsite_probe_is_root_only_read_only_and_distinguishes_need(paths, monkeypatch,
                                                                   needed, code):
     monkeypatch.setattr(userns_cmd.os, "geteuid", lambda: 0)

@@ -47,7 +47,7 @@ stub "$FIXTURE/venv/bin/boxmunge-server" 'case "$1 ${2:-}" in
     "--version "*) echo "boxmunge 1.5.0" ;;
     "upgrade --apply") [[ "${KILL_AT:-}" != apply ]] || { '"$kill_shim"'; }; [[ -z "${FAIL_APPLY:-}" ]] || exit 1 ;;
     "health "*) [[ "${KILL_AT:-}" != health ]] || { '"$kill_shim"'; }; [[ -z "${FAIL_HEALTH:-}" ]] || exec health-report 2; exec health-report 0 ;;
-    "userns offsite-needed") exit 1 ;;
+    "userns offsite-needed") exit 3 ;;
 esac
 exit 0'
 stub "$FIXTURE/venv/bin/python" 'if [[ "$1" == "-" ]]; then

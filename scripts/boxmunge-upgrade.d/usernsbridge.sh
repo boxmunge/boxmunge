@@ -24,8 +24,10 @@ userns_prepare_ack() {
     local target="$1" flag="${2:-}" rc=0 how=typed answer
     load_active_slot
     "$(active_venv)/bin/boxmunge-server" userns offsite-needed || rc=$?
+    # 3 alone means no acknowledgement is needed (userns_cmd.OFFSITE_NOT_NEEDED):
+    # 1 is also a crash or the non-root refusal.
     case "$rc" in
-        1) return 0 ;;
+        3) return 0 ;;
         0) ;;
         *) userns_ack_refused "Cannot check the off-site backup state; run userns-migrate --check and fix it before retrying." ;;
     esac

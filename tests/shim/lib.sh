@@ -373,7 +373,7 @@ mock_python() {
 # mock_server <slot> <bash body>: install env-<slot>/bin/boxmunge-server.
 mock_server() {
     local body="$2"
-    [[ "$body" == *offsite-needed* ]] || body='if [[ "$*" == "userns offsite-needed" ]]; then exit 1; fi
+    [[ "$body" == *offsite-needed* ]] || body='if [[ "$*" == "userns offsite-needed" ]]; then exit 3; fi
 '"$body"
     [[ "$body" == *"userns check"* ]] || body='if [[ "$*" == "userns check" ]]; then echo "VERDICT: ready"; exit 0; fi
 '"$body"

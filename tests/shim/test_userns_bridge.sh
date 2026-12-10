@@ -143,13 +143,27 @@ rm -rf "$ROOTID"
 
 new_root a
 mock_server a 'case "$*" in
-    "userns offsite-needed") exit 1 ;;
+    "userns offsite-needed") exit 3 ;;
     "userns offsite-ack "*) echo ack >> "$BOXMUNGE_ROOT/acks" ;;
 esac'
 PATH="$FAILVISUDO:$PATH" run_shim target 0.13.0
 expect 1 "failed visudo" "configured remote needs no prompt before detach"
 [[ ! -e "$BOXMUNGE_ROOT/acks" ]] && pass "configured remote records no acknowledgement" || fail "remote box acknowledged"
 drop_root
+
+# A crash or the non-root refusal exits 1: never read as "no acknowledgement needed".
+for code in 1 2; do
+    new_root a
+    mock_server a "case \"\$*\" in
+        \"userns offsite-needed\") exit $code ;;
+        \"userns offsite-ack \"*) echo ack >> \"\$BOXMUNGE_ROOT/acks\" ;;
+    esac"
+    run_shim target 0.13.0
+    expect 1 "Cannot check the off-site backup state" "probe exit $code refuses before detach"
+    [[ ! -e "$BOXMUNGE_ROOT/acks" && ! -d "$BOXMUNGE_ROOT/upgrade-root" ]] \
+        && pass "probe exit $code records nothing and never detaches" || fail "probe exit $code went on"
+    drop_root
+done
 
 # Supply the terminal reader's one answer; actual /dev/tty IO is isolated
 # because managed sandboxes can deny opening even a controlling PTY.

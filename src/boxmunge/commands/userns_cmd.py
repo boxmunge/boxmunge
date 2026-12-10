@@ -41,6 +41,10 @@ _SHIM = "sudo /opt/boxmunge/bin/boxmunge-upgrade"
 # scripts/boxmunge-upgrade.d/state.sh, acquire_lock: the descriptor the shim
 # holds the root-only lock on.
 SHIM_LOCK_FD = 9
+# `userns offsite-needed`: 0 means an acknowledgement is needed. "Not needed"
+# has its own code, which no refusal, error or crash exits with, so nothing
+# but this answer lets the shim skip the prompt (usernsbridge.sh).
+OFFSITE_NOT_NEEDED = 3
 
 
 def _held_on(fd: int, path: Path) -> bool:
@@ -150,7 +154,7 @@ def cmd_userns(args: list[str]) -> None:
     paths = BoxPaths()
     try:
         if sub == "offsite-needed":
-            sys.exit(0 if requires_ack(paths) else 1)
+            sys.exit(0 if requires_ack(paths) else OFFSITE_NOT_NEEDED)
         if sub == "offsite-ack":
             record_ack(paths, how=parsed.get("--how"), by=os.environ.get("SUDO_USER") or "root",
                        target=parsed.get("--target"))
