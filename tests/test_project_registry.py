@@ -61,6 +61,20 @@ class TestProjectRegistry:
         assert result == {"alpha", "beta"}
         assert (paths.state / "projects.txt").exists()
 
+    def test_auto_migrate_skips_a_running_self_test(self, paths: BoxPaths) -> None:
+        """A registry first read while a self-test runs neither registers its
+        project nor records it as a bad line every later read reports."""
+        from boxmunge.paths import SELF_TEST_PROJECT
+        from boxmunge.project_registry import load_registered_projects, read_registry
+        for name in ["alpha", SELF_TEST_PROJECT]:
+            proj = paths.projects / name
+            proj.mkdir(parents=True)
+            (proj / "manifest.yml").write_text(f"project: {name}\n")
+        assert load_registered_projects(paths) == {"alpha"}
+        read = read_registry(paths)
+        assert (read.unparsed, read.problems) == ((), ())
+        assert SELF_TEST_PROJECT not in (paths.state / "projects.txt").read_text()
+
     def test_auto_migrate_ignores_pre_registered_dirs(self, paths: BoxPaths) -> None:
         """Dirs without manifest.yml are pre-registered (secrets-only), skip them."""
         from boxmunge.project_registry import load_registered_projects

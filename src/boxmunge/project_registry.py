@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from boxmunge.offsite_deleted import forget_deleted
 from boxmunge.fileutil import registry_lock
 from boxmunge.fs_nofollow import read_text_nofollow_or_none
-from boxmunge.paths import InvalidProjectName, validate_project_name
+from boxmunge.paths import SELF_TEST_PROJECT, InvalidProjectName, validate_project_name
 from boxmunge.project_inventory import known_deployed
 from boxmunge.state import StateError
 
@@ -54,11 +54,14 @@ def _read_text(registry: Path) -> str | None:
 def _auto_migrate(paths: BoxPaths, registry: Path) -> None:
     """One-time migration: write the registry from existing project dirs.
     A dir whose name is not a valid project name (a legacy `-staging` one)
-    becomes a line of its own, which every read then reports."""
+    becomes a line of its own, which every read then reports. The
+    self-test's directory, there only while it runs, is no project's."""
     names: set[str] = set()
     invalid: list[str] = []
     if paths.projects.exists():
         for d in sorted(paths.projects.iterdir()):
+            if d.name == SELF_TEST_PROJECT:
+                continue
             if d.is_dir() and (d / "manifest.yml").exists():
                 try:
                     validate_project_name(d.name)
