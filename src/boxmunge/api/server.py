@@ -15,7 +15,6 @@ import json
 import os
 import re
 import secrets
-import select
 import socket
 import socketserver
 import stat
@@ -30,6 +29,7 @@ from urllib.parse import urlsplit
 
 from boxmunge.api import API_VERSION, sse
 from boxmunge.api.invoke import Invoker
+from boxmunge.api.peer_stopping import PeerStopping as PeerStopping
 from boxmunge.api.principal import Principal, Tier
 from boxmunge.api.result import ActionError, ErrorCode
 from boxmunge.log import log_error
@@ -65,37 +65,6 @@ class _BadFraming(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
-
-
-class PeerStopping:
-    """End an idle stream when its peer leaves, without waiting for a heartbeat."""
-    def __init__(self, stopping, peer):
-        self.stopping, self.peer = stopping, peer
-        self.poller = select.poll()
-        self.poller.register(peer, select.POLLIN | select.POLLHUP | select.POLLERR)
-
-    def is_set(self):
-        if self.stopping.is_set():
-            return True
-        try:
-            # Streams take no further input and close after their response.
-            # EOF or unexpected pipelined bytes both retire this subscriber.
-            return bool(self.poller.poll(0))
-        except OSError:
-            return True
-
-    def wait(self, timeout):
-        deadline = time.monotonic() + timeout
-        while not self.is_set():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False
-            try:
-                if self.poller.poll(max(1, int(min(remaining, .2) * 1000))):
-                    return True
-            except OSError:
-                return True
-        return True
 
 
 class ApiApp:
