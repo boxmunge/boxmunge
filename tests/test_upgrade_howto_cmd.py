@@ -174,7 +174,7 @@ def test_bridge_howto_required_migration_preparation(tmp_path, capsys, as_json, 
         text = out
     if state == "remapped":
         assert "already remapped" in text
-        assert "2-3 minutes" not in text and "type exactly YES" not in text
+        assert "estimated downtime" not in text and "type exactly YES" not in text
     elif state == "stopped":
         assert "already remapped" not in text and "stopped part-way" in text
         assert "resumes a stopped one before the release swap" in text
@@ -184,7 +184,8 @@ def test_bridge_howto_required_migration_preparation(tmp_path, capsys, as_json, 
         assert "refuses until it is finished" in text and "already remapped" not in text
     else:
         assert "during this upgrade, before the release swap" in text
-        assert "2-3 minutes per site on top of the usual restart" in text
+        assert ("estimated downtime as a range (measured: 104-180 s), on top of the usual "
+                "restart") in text and "per site" not in text
         assert "three times" in text and "orphan volume archives" in text
         assert "10% headroom" in text
         if state == "local":

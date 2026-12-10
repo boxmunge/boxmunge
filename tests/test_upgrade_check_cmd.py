@@ -207,11 +207,12 @@ def test_bridge_check_required_migration_preparation(tmp_path, capsys, as_json, 
         assert out.splitlines()[-1].startswith("Result is PASS")
         text = out
     if state == "remapped":
-        assert "already remapped" in text and "2-3 minutes" not in text
+        assert "already remapped" in text and "estimated downtime" not in text
     elif state in ("stopped", "rolling-back"):
         assert "stopped part-way" in text and "already remapped" not in text
     else:
-        assert "2-3 minutes per site" in text and "three times" in text
+        assert "estimated downtime as a range (measured: 104-180 s)" in text
+        assert "per site" not in text and "three times" in text
         assert "orphan volume archives" in text and "10% headroom" in text
         if state == "local":
             assert "type exactly YES" in text and "--accept-no-offsite-backup" in text

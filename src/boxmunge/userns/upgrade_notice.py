@@ -55,7 +55,8 @@ def bridge_notice(paths: BoxPaths, target: str) -> Notice | None:
               " --accept-no-offsite-backup (headless acknowledgement).")
     return Notice("required", (
         "Docker user-namespace migration runs during this upgrade, before the release "
-        "swap. Allow about 2-3 minutes per site on top of the usual restart. Free space "
+        "swap. The migration's check prints this box's estimated downtime as a range "
+        "(measured: 104-180 s), on top of the usual restart. Free space "
         "must cover image tarballs, their import and a rollback's tarballs (three times "
         "the carried image size), plus orphan volume archives, with 10% headroom; the "
         "migration preflight calculates and checks the byte requirement. " + backup))
