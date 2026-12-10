@@ -12,6 +12,9 @@ one surface fails loudly without obscuring the others.
 from __future__ import annotations
 
 import re
+import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -92,6 +95,79 @@ WORKFLOWS = sorted((REPO / ".github" / "workflows").glob("*.yml"))
 def test_workflows_discovered() -> None:
     names = {w.name for w in WORKFLOWS}
     assert {"release.yml", "ci.yml", "publish-cli.yml"} <= names, names
+
+
+def _starter_publish():
+    import yaml
+    workflow = yaml.safe_load((REPO / '.github/workflows/release.yml').read_text())
+    steps = workflow['jobs']['publish']['steps']
+    stage = next(s for s in steps if s.get('name') == 'Publish signed dashboard starter')
+    return workflow, steps, stage
+
+
+def test_starter_publish_privileges_and_order():
+    workflow, steps, stage = _starter_publish()
+    assert workflow['permissions'] == {'contents': 'read'}
+    assert workflow['jobs']['build']['permissions'] == {'contents': 'read'}
+    assert workflow['jobs']['publish']['permissions'] == {
+        'contents': 'write', 'id-token': 'write', 'packages': 'write'}
+    checkout = next(s for s in steps if s.get('uses', '').startswith('actions/checkout@'))
+    assert checkout['with']['ref'] == '${{ github.ref }}'
+    draft = next(i for i, s in enumerate(steps) if s.get('with', {}).get('draft') is True)
+    public = next(i for i, s in enumerate(steps) if '--draft=false' in s.get('run', ''))
+    assert draft < steps.index(stage) < public
+    assert not stage.get('continue-on-error') and 'if' not in stage
+
+
+@pytest.mark.parametrize('version', ['0.13.0', '0.13.0-rc.1'])
+@pytest.mark.parametrize('fail', ['', 'buildx build', 'sign', 'verify'])
+def test_starter_publish_builds_tagged_image_and_checks_exact_identity(tmp_path, version, fail):
+    """Run the actual workflow shell with local stand-ins, without Docker or egress."""
+    _, _, stage = _starter_publish()
+    calls = tmp_path / 'calls.jsonl'
+    digest = 'sha256:' + 'a' * 64
+    stub = '''#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+tool = pathlib.Path(sys.argv[0]).name
+with open(os.environ['CALLS'], 'a') as f:
+    f.write(json.dumps([tool, *args]) + '\\n')
+if tool == 'docker' and args[0] == 'login':
+    assert sys.stdin.read().strip() == 'local-token'
+if tool == 'docker' and args[:2] == ['buildx', 'build']:
+    pathlib.Path(args[args.index('--metadata-file') + 1]).write_text(
+        json.dumps({'containerimage.digest': os.environ['DIGEST']}))
+if os.environ['FAIL'] and (args[0] == os.environ['FAIL'] or ' '.join(args[:2]) == os.environ['FAIL']):
+    sys.exit(1)
+'''
+    for tool in ('docker', 'cosign'):
+        path = tmp_path / tool
+        path.write_text(stub)
+        path.chmod(0o755)
+    proc = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', stage['run']],
+                          cwd=REPO, capture_output=True, text=True, timeout=30,
+                          env={**os.environ, 'PATH': str(tmp_path) + os.pathsep + os.environ['PATH'],
+                               'GITHUB_REF_NAME': 'v' + version, 'GITHUB_ACTOR': 'boxmunge',
+                               'REGISTRY_TOKEN': 'local-token', 'RUNNER_TEMP': str(tmp_path),
+                               'CALLS': str(calls), 'DIGEST': digest, 'FAIL': fail})
+    actual = [json.loads(line) for line in calls.read_text().splitlines()]
+    build = next(c for c in actual if c[:3] == ['docker', 'buildx', 'build'])
+    assert build[build.index('--file') + 1] == 'plugins/dashboard-starter/Dockerfile'
+    assert build[-1] == '.' and '--push' in build
+    assert build[build.index('--tag') + 1] == f'ghcr.io/boxmunge/dashboard-starter:{version}'
+    if fail:
+        assert proc.returncode != 0
+        assert actual[-1][1:3] == fail.split() or actual[-1][1] == fail
+        return
+    assert proc.returncode == 0, proc.stderr
+    image = f'ghcr.io/boxmunge/dashboard-starter@{digest}'
+    assert actual[-2] == ['cosign', 'sign', '--yes', image]
+    verify = actual[-1]
+    assert verify[:2] == ['cosign', 'verify'] and verify[-1] == image
+    assert verify[verify.index('--certificate-oidc-issuer') + 1] == 'https://token.actions.githubusercontent.com'
+    assert verify[verify.index('--certificate-identity') + 1] == (
+        f'https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v{version}')
+    assert verify[verify.index('--certificate-github-workflow-repository') + 1] == 'boxmunge/boxmunge'
 
 
 def test_ci_selects_an_exact_go_toolchain_before_running_the_sdk() -> None:

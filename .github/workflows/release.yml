@@ -6,10 +6,11 @@ name: Release
 #   the installer and bundle, and generates the SBOM. This is the job that
 #   installs and runs third-party packages, so it gets no write token and no
 #   OIDC token.
-# - publish: holds contents: write and id-token: write. Runs no third-party
+# - publish: holds contents: write, packages: write and id-token: write. Runs no third-party
 #   Python: it compiles upgrade-notes.json from the repository, signs
 #   SHA256SUMS (which lists it) with cosign (keyless), composes the notes,
-#   drafts the release, verifies the draft's class markers, and publishes.
+#   drafts the release, verifies the draft's class markers, builds and signs
+#   the dashboard-starter image, verifies its release identity, and publishes.
 #
 # Any failure fails the workflow. There is no unsigned fallback: the upgrade
 # shim refuses an unsigned release, so publishing one would only put an
@@ -116,11 +117,13 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      packages: write
     steps:
-      # Checked out only for scripts/release-lint.py (stdlib only). Nothing
-      # from PyPI is installed or run in this job.
+      # The tagged tree supplies release-lint.py (stdlib only) and the starter
+      # build context. Nothing from PyPI is installed or run in this job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref }}
           persist-credentials: false
 
       - name: Download release files
@@ -228,6 +231,33 @@ jobs:
           python3 scripts/release-lint.py verify \
             --release-json "$RUNNER_TEMP/release.json" --class "$RELEASE_CLASS" \
             --breaking "$RELEASE_BREAKING" --prerelease "$RELEASE_PRERELEASE"
+
+      - name: Publish signed dashboard starter
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          # Candidates keep their full semver: vX.Y.Z-rc.N -> X.Y.Z-rc.N.
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_NAME" == v* && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] \
+            || { echo "::error::not a release tag"; exit 1; }
+          image=ghcr.io/boxmunge/dashboard-starter
+          export DOCKER_CONFIG="$RUNNER_TEMP/starter-docker"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # Shared plugins/*.py COPY sources require the repository root.
+          docker buildx build --file plugins/dashboard-starter/Dockerfile \
+            --tag "$image:$version" --push \
+            --metadata-file "$RUNNER_TEMP/dashboard-starter.json" .
+          digest="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' \
+            "$RUNNER_TEMP/dashboard-starter.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::build did not return a sha256 digest"; exit 1; }
+          cosign sign --yes "$image@$digest"
+          # Exactly the issuer, tag identity and repository used by ui enable.
+          cosign verify \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/boxmunge/boxmunge/.github/workflows/release.yml@refs/tags/v$version" \
+            --certificate-github-workflow-repository boxmunge/boxmunge \
+            "$image@$digest"
 
       - name: Publish the release
         env:
