@@ -133,7 +133,10 @@ case "$MODE" in
           # The release's units, by the real bootstrap/systemd-units.sh, as
           # install.sh runs it: it records the units of both slots. The
           # systemctl calls read afterwards are those from the swap on.
-          grep -A1 '^BOXMUNGE_ROOT="${BOXMUNGE_ROOT}" BOXMUNGE_SLOT_UNITS=' "$I"
+          # Found or the fixture stops: a stand-in without this step would
+          # leave the slot's units unrecorded and fail later, far from here.
+          grep -F -A1 '(export BOXMUNGE_ROOT; BOXMUNGE_SLOT_UNITS=' "$I" \
+              || { echo "shim_hop: install.sh's systemd-units.sh call was not found" >&2; exit 2; }
           echo ': > /tmp/systemctl.log'
           echo 'ls "$BOXMUNGE_SYSTEMD_DIR" | sort | paste -sd, - > /tmp/units-after-install-sh'
         } > /tmp/install.sh ;;
