@@ -16,6 +16,8 @@ from boxmunge.userns.preflight_checks import Report
 _PLUGIN_BYTES = 1024 * 1024
 # 0.13's paths.PLUGIN_PROJECT_STAGE, where plugin installs stage a project.
 _PLUGIN_PROJECT_STAGE = ".boxmunge-plugin-provision"
+# 0.13 moves the UI's Caddy site file into caddy/ui-sites under this name.
+_UI_SITE = "boxmunge-ui.conf"
 
 
 def _plugin_registrations(path: Path):
@@ -56,21 +58,26 @@ def ui_state(paths: BoxPaths, report: Report) -> None:
     # partial setup leaves keys or runtime state without ui.json.
     for leftover in (*(paths.config / name for name in (
             "ui.json", "ui-admission.key", "ui-admission.pub", "ui-proof.key", "ui-proxy.key")),
-            paths.caddy_sites / "boxmunge-ui.conf", paths.root / "gate" / "runtime",
-            paths.projects / _PLUGIN_PROJECT_STAGE):
+            paths.caddy_sites / "boxmunge-ui.conf", paths.caddy / "ui-sites" / _UI_SITE,
+            paths.root / "gate" / "runtime", paths.projects / _PLUGIN_PROJECT_STAGE):
         if os.path.lexists(leftover):
             _refuse(report, str(leftover))
+    # 0.13's install makes caddy/ui-sites on every box, and teardown or a
+    # failed probation leaves it empty: only something in it counts.
+    _refuse_unless_empty_dir(report, paths.caddy / "ui-sites", ignore=(_UI_SITE,))
     # 0.13's install makes config/ui-state on every box; empty, it holds no
     # sessions, like an empty app-keys directory.
     _refuse_unless_empty_dir(report, paths.config / "ui-state")
     _refuse_unless_empty_dir(report, paths.config / "app-keys")
 
 
-def _refuse_unless_empty_dir(report: Report, directory: Path) -> None:
+def _refuse_unless_empty_dir(report: Report, directory: Path, *, ignore: tuple[str, ...] = ()) -> None:
+    """`ignore`: entries already reported by name."""
     if not os.path.lexists(directory):
         return
     try:
-        if directory.is_symlink() or not directory.is_dir() or any(directory.iterdir()):
+        if (directory.is_symlink() or not directory.is_dir()
+                or any(entry.name not in ignore for entry in directory.iterdir())):
             _refuse(report, str(directory))
     except OSError as e:
         _refuse(report, f"{directory} (cannot inspect: {e})")
