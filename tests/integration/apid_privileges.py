@@ -31,11 +31,16 @@ for directory in (paths.config, paths.logs, paths.state):
 root.chmod(0o755)
 paths.config.chmod(0o750)
 paths.audit_log.touch()
-uid = 162000
+# The box's recorded remap offset (a multiple of 65536), as setup writes it to
+# boxmunge.yml; the plugin's host uid is that offset plus its registered uid.
+offset = 2 * 65536
+uid = offset + 62000
+paths.config_file.write_text(yaml.safe_dump({"userns": {"name": "boxmunge-remap", "offset": offset}}))
+paths.config_file.chmod(0o600)
 (paths.config / "plugins.yml").write_text(yaml.safe_dump({"version": 1, "plugins": {
     "dashboard": {'revision': 'one', 'host': 'ui.example.com', 'uid': 62000, 'grant': {'myapp': 'operate', 'other': 'observe'}}}}))
 (paths.config / "plugins.yml").chmod(0o600)
-root_requests.remap_offset = lambda _: 100000
+root_requests.remap_offset = lambda _: offset
 registry = build_registry()
 grants = PluginGrants(paths)
 ceremonies = Ceremonies(paths, "auth.example.com", registry, authorize_resource=grants.authorize)
@@ -95,20 +100,23 @@ try:
         results.append(json.loads(process.stdout))
     assert results[0]["status"] == 200, results
     assert results[0]["response"]["data"]["principal"] == "plugin:dashboard", results
-    assert results[1]["status"] == 403, results
+    # An unregistered local uid is refused before any handler or lease.
+    unregistered = "This UID is not a registered active plugin. Inspect plugin list over SSH."
+    assert results[1]["status"] == 503 and results[1]["response"]["error"]["message"] == unregistered, results
     assert results[0]["blocked"] == [403, 403, 403] and results[0]["approval_status"] == 403, results
     actions = {entry["name"]:entry for entry in results[0]["response"]["data"]["actions"]}
     assert actions["project.pause"]["project_tiers"] == {"myapp":"operate", "other":"observe"}, results
-    assert [result["stream_status"] for result in results] == [200, 403], results
+    assert [result["stream_status"] for result in results] == [200, 503], results
     assert all(result["private_denied"] for result in results), results
     approval = ceremonies._issue("approve", {"principal": "plugin:dashboard", "action": "project.pause",
         "params": {"project": "myapp"}, "plan": {"state": {}}}, 120)
     stream_code = """import json, os, sys, threading
 from boxmunge.api.frontend import Frontend
 from boxmunge.api.local_rpc import Client
+uid = int(sys.argv[2])
 os.setgroups([])
-os.setgid(162000)
-os.setuid(162000)
+os.setgid(uid)
+os.setuid(uid)
 stream = Frontend(Client(sys.argv[1])).event_stream('/v1/events', None)
 raw = b''
 try:
@@ -123,7 +131,7 @@ try:
 finally:
     stream.close()
 """
-    child = subprocess.Popen([sys.executable, "-c", stream_code, str(backend_path)],
+    child = subprocess.Popen([sys.executable, "-c", stream_code, str(backend_path), str(uid)],
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         assert child.stdout.readline().strip() == "ready"

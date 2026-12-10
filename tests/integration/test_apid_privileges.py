@@ -23,6 +23,6 @@ def test_plugin_transport_runs_under_its_mapped_identity(image):
                               "/relvenv/bin/python", "/t/apid_privileges.py", timeout=40)
         assert result.returncode == 0, result.stdout + result.stderr
         report = json.loads(result.stdout)
-        assert report == {"peer_mapping": True, "private_state": True, "frontend_uid": 162000, "approval_push": True, "mixed_tiers": True}
+        assert report == {"peer_mapping": True, "private_state": True, "frontend_uid": 2 * 65536 + 62000, "approval_push": True, "mixed_tiers": True}
     finally:
         shim._docker("rm", "-f", runner)
