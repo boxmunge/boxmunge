@@ -39,8 +39,8 @@ class Collision:
     remedy: str
 
 
-def compose_project_collision(paths, project) -> Collision | None:
-    if project not in platform_compose_projects(paths):
+def compose_project_collision(paths, project, *, plugins=None) -> Collision | None:
+    if project not in platform_compose_projects(paths, plugins=plugins):
         return None
     plugin = project not in PLATFORM_COMPOSE_PROJECTS
     return Collision(
@@ -143,7 +143,7 @@ def registered_platform_projects(paths) -> tuple[str, ...]:
 
 
 
-def registered_compose_projects(paths):
+def registered_compose_projects(paths, *, plugins=None):
     """Exact stack-name conflicts, including older now-invalid registry lines.
 
     Root-registered plugins legitimately own their own Compose projects and
@@ -153,7 +153,7 @@ def registered_compose_projects(paths):
     from boxmunge.project_registry import read_registry
     registry = read_registry(paths)
     names = registry.names | {line.strip() for line in registry.unparsed}
-    current = set(installed(paths))
+    current = set(installed(paths) if plugins is None else plugins)
     return sorted(names & (platform_compose_projects(paths, plugins=current) - current))
 
 

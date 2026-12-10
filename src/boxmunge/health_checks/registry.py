@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from boxmunge.commands.health_cmd import HealthCheck
 from boxmunge.paths import is_platform_name
-from boxmunge.platform_names import compose_project_collision, rename_recommendation
+from boxmunge.platform_names import compose_project_collision, registered_compose_projects, rename_recommendation
 from boxmunge.project_registry import (
     forget_advice, missing_among, read_registry, unfinished_removals,
 )
@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 
 
 
-def _recommendation(paths, name):
-    collision = compose_project_collision(paths, name)
+def _recommendation(paths, name, conflicts, plugins):
+    collision = compose_project_collision(paths, name, plugins=plugins) if name in conflicts else None
     if collision:
         return f"{collision.message}. {collision.remedy}"
     if is_platform_name(name):
@@ -31,9 +31,12 @@ def check_registry_drift(paths: BoxPaths) -> HealthCheck:
     deployed is just awaiting its first deploy: ok."""
     registry = read_registry(paths)
     names = registry.names
+    from boxmunge.plugin_store import installed
+    plugins = set(installed(paths))
+    conflicts = set(registered_compose_projects(paths, plugins=plugins))
     recommendations = "; ".join(
-        advice for name in sorted(names | {line.strip() for line in registry.unparsed})
-        if (advice := _recommendation(paths, name)))
+        advice for name in sorted((names | {line.strip() for line in registry.unparsed}) - plugins)
+        if (advice := _recommendation(paths, name, conflicts, plugins)))
     def detail_with_recommendations(detail):
         return detail + ("; " + recommendations if recommendations else "")
     unfinished = unfinished_removals(names, paths)
