@@ -21,7 +21,7 @@ def make_gate(fail=None):
         if fail == asset:
             raise OSError('damaged theme')
         return ({'tokens.css': b'.bm[data-theme="custom-theme"]{--bm-bg:#fff}',
-                 'fonts.css': b'@font-face {font-family: "Custom Font"; src: url("fonts/x.woff2") format("woff2");}',
+                 'fonts.css': b'@font-face { font-family: "Custom Font"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/x.woff2") format("woff2"); }\n',
                  'fonts/x.woff2': b'font'}[asset], 'font/woff2' if asset.endswith('woff2') else 'text/css')
     return Gate({'auth_host': 'auth.example.com', 'hosts': {}}, apid, KEY, TOKEN), calls
 
@@ -213,3 +213,57 @@ def test_asset_contract_failure_after_good_load_uses_default(reason, caplog):
     gate._appearance_until = 0
     assert b'data-theme="graphite"' in gate.page()
     assert not gate._theme_assets and 'default' in caplog.text
+
+
+GOOD_FACE = '@font-face { font-family: "Custom Font"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/x.woff2") format("woff2"); }'
+
+
+def test_installer_generated_fonts_css_is_accepted():
+    from gate.app import font_references
+    assert font_references(GOOD_FACE + '\n' + GOOD_FACE.replace('x.woff2', 'y.woff2') + '\n') == ['fonts/x.woff2', 'fonts/y.woff2']
+    assert font_references('') == []
+    with pytest.raises(ValueError):
+        font_references(GOOD_FACE)  # the installer always ends each line
+
+
+@pytest.mark.parametrize('fonts', [
+    '@import "https://example.com/a.css";',
+    '@IMPORT url("fonts/x.woff2");',
+    '@\\69 mport "a.css";',
+    GOOD_FACE + '\n@media screen { body { color: red } }',
+    GOOD_FACE.replace('fonts/x', 'fonts/../x'),
+    GOOD_FACE.replace('url("fonts/x.woff2")', 'url("tex/a.png")'),
+    GOOD_FACE.replace('url("fonts/x.woff2")', 'URL("https://example.com/x.woff2")'),
+    GOOD_FACE + 'body { background: url ("fonts/x.woff2") }',
+    GOOD_FACE.replace('src:', 'src: local("x"), '),
+])
+def test_gate_refuses_fonts_css_beyond_local_font_faces(fonts, caplog):
+    from gate.app import font_references
+    fonts += '\n'
+    with pytest.raises(ValueError):
+        font_references(fonts)
+    gate, calls = make_gate()
+    real = gate._apid
+    def apid(op, params):
+        if op == 'themes.asset' and params['asset'] == 'fonts.css':
+            return fonts.encode(), 'text/css'
+        return real(op, params)
+    gate._apid = apid
+    with caplog.at_level(logging.WARNING):
+        status, _, page = gate.handle('GET', '/login', headers(), b'')
+    assert status == 200 and b'data-theme="graphite"' in page and b'/theme/fonts.css' not in page
+    assert gate.handle('GET', '/theme/fonts.css', headers(), b'')[0] == 404
+
+
+def test_installer_output_passes_the_gate_check(tmp_path):
+    """The gate's exact-shape check and the installer's fonts.css stay in step."""
+    from gate.app import font_references
+    from boxmunge.theme_package import validate_package
+    from tests.theme_helpers import font, package, save
+    root, doc = package(tmp_path)
+    font(root, doc)
+    (root / "fonts/y.woff2").write_bytes((root / "fonts/x.woff2").read_bytes())
+    doc["fonts"].append(dict(doc["fonts"][0], file="fonts/y.woff2", weight="100 900", style="italic"))
+    save(root, doc)
+    fonts = validate_package(root).assets["fonts.css"].decode()
+    assert font_references(fonts) == ["fonts/x.woff2", "fonts/y.woff2"]

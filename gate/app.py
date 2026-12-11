@@ -72,6 +72,29 @@ def accepts_html(value):
     return False
 
 
+FONT_FACE = re.compile(
+    r'@font-face \{ font-family: "[A-Za-z][A-Za-z0-9 -]{0,63}"; font-weight: [1-9]00(?: [1-9]00)?; '
+    r'font-style: (?:normal|italic); font-display: swap; '
+    r'src: url\("(fonts/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.woff2)"\) format\("woff2"\); \}')
+
+
+def font_references(fonts):
+    """The woff2 files a compiled fonts.css names. The installer writes one
+    @font-face line per font in exactly this shape (theme_package.check_fonts),
+    so anything else, such as @import, another at-rule, a CSS escape or a url()
+    outside fonts/, is refused rather than served on the sign-in origin."""
+    lines = fonts.split("\n")
+    if lines[-1] != "" or len(lines) > 9:
+        raise ValueError("Invalid compiled theme font references")
+    names = []
+    for line in lines[:-1]:
+        match = FONT_FACE.fullmatch(line)
+        if match is None:
+            raise ValueError("Invalid compiled theme font references")
+        names.append(match.group(1))
+    return names
+
+
 class UpstreamBusy(ValueError):
     """One class of gate traffic has filled its apid allowance."""
 
@@ -205,10 +228,7 @@ class Gate:
         assets = {}
         for name in ("tokens.css", "fonts.css"):
             assets["/theme/" + name] = self._apid("themes.asset", {"id": identity, "asset": name})
-        fonts = assets["/theme/fonts.css"][0].decode("utf-8")
-        names = re.findall(r'url\("(fonts/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.woff2)"\)', fonts)
-        if len(names) > 8 or fonts.count("url(") != len(names):
-            raise ValueError("Invalid compiled theme font references")
+        names = font_references(assets["/theme/fonts.css"][0].decode("utf-8"))
         for name in set(names):
             assets["/theme/" + name] = self._apid("themes.asset", {"id": identity, "asset": name})
         return assets
