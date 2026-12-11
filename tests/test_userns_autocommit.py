@@ -271,7 +271,7 @@ def test_soak_state_keeps_the_journal_schema_compatible(paths):
     from boxmunge.userns.journal import _validate
     assert [f.name for f in fields(Journal)] == [
         "direction", "phase", "offset", "daemon_json", "daemon_json_owner", "prior_store",
-        "inventory", "crowdsec_active", "rollback_inventory", "items", "timers", "image_map", "setid",
+        "inventory", "rollback_inventory", "items", "timers", "image_map", "setid",
         "caddyfile_mode", "applied_at", "failed", "fresh_install"]
     save_journal(paths, Journal(FORWARD, "applied", 1048576, applied_at=START.isoformat(),
                                 items={"offsite-ack": "ack", "upgrade-step": "0.13.0"}))

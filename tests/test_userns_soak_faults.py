@@ -1,5 +1,6 @@
 """Warnings about lost services must still hold the irreversible commit."""
 import json
+import subprocess
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -18,11 +19,10 @@ def soaking(paths, monkeypatch):
         "old-db-id", "old-db", "pgapp", "db", "sha256:old", True,
         False, "", "", "", "")]
     j = Journal(FORWARD, "applied", 1048576, inventory=inv.to_json(),
-                crowdsec_active=True,
                 applied_at=datetime.now(timezone.utc).isoformat())
     save_journal(paths, j)
     monkeypatch.setattr(autocommit, "fresh_health", lambda paths: [])
-    monkeypatch.setattr(soak_faults.subprocess, "run", Mock(return_value=Mock(returncode=0)))
+    monkeypatch.setattr(soak_faults.subprocess, "run", Mock(return_value=Mock(returncode=0, stderr="")))
     monkeypatch.setattr(compose_inventory, "running_inventory", lambda: compose_inventory.parse(""))
     paths.project_dir("pgapp").mkdir()
     monkeypatch.setattr(soak_faults, "resolve_deployed_config",
@@ -121,7 +121,7 @@ def test_stopped_crowdsec_marks_a_bad_tick_despite_warning_only_health(paths, so
     soaking.inventory["containers"] = []
     save_journal(paths, soaking)
     monkeypatch.setattr(autocommit, "fresh_health", lambda paths: [])  # health WARN is not ERR
-    run = Mock(return_value=Mock(returncode=3))
+    run = Mock(side_effect=[Mock(returncode=0, stderr=""), Mock(returncode=3)])
     monkeypatch.setattr(soak_faults.subprocess, "run", run)
     soak_ledger.finish_tick(paths, 0, [])
     assert soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"]["what"] == [
@@ -129,33 +129,52 @@ def test_stopped_crowdsec_marks_a_bad_tick_despite_warning_only_health(paths, so
     assert run.call_args.args[0] == ["systemctl", "is-active", "--quiet", "crowdsec.service"]
 
 
-def test_crowdsec_not_active_at_migration_is_not_required(paths, soaking, monkeypatch):
+def test_disabled_crowdsec_is_not_required(paths, soaking, monkeypatch):
     soaking.inventory["containers"] = []
-    soaking.crowdsec_active = False
     save_journal(paths, soaking)
-    run = Mock(return_value=Mock(returncode=3))
+    run = Mock(return_value=Mock(returncode=1, stderr=""))
     monkeypatch.setattr(soak_faults.subprocess, "run", run)
     soak_ledger.finish_tick(paths, 0, [])
     assert soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"] is None
-    run.assert_not_called()
+    run.assert_called_once_with(["systemctl", "is-enabled", "--quiet", "crowdsec.service"],
+                                capture_output=True, text=True, check=False, timeout=10)
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_old_journal_uses_enabled_crowdsec_as_baseline(paths, soaking, monkeypatch, enabled):
+@pytest.mark.parametrize("operation", ["is-enabled", "is-active"])
+@pytest.mark.parametrize("error", [
+    subprocess.TimeoutExpired("systemctl", 10),
+    OSError("cannot execute systemctl"),
+    subprocess.CalledProcessError(1, "systemctl"),
+])
+def test_crowdsec_query_failure_records_a_fault(paths, soaking, monkeypatch, operation, error):
     soaking.inventory["containers"] = []
     save_journal(paths, soaking)
-    doc = json.loads(paths.userns_journal.read_text())
-    del doc["crowdsec_active"]
-    paths.userns_journal.write_text(json.dumps(doc))
-    journal = load_journal(paths)
-    assert journal.crowdsec_active is None
-    run = Mock(side_effect=lambda cmd, **kw: Mock(
-        returncode=0 if cmd[1] == "is-enabled" and enabled else 3))
+    def query(cmd, **kwargs):
+        if cmd[1] == operation:
+            raise error
+        return Mock(returncode=0, stderr="")
+    run = Mock(side_effect=query)
     monkeypatch.setattr(soak_faults.subprocess, "run", run)
-    assert soak_faults.running_faults(paths, journal) == (
-        ["crowdsec.service not running"] if enabled else [])
-    assert [call.args[0][1] for call in run.call_args_list] == (
-        ["is-enabled", "is-active"] if enabled else ["is-enabled"])
+    soak_ledger.finish_tick(paths, 0, [])
+    assert soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"]["what"] == [
+        f"cannot verify crowdsec.service state: {error}"]
+    assert run.call_args.args[0][1] == operation
+
+
+@pytest.mark.parametrize("returncode,stderr", [
+    (1, "Failed to connect to bus"), (4, "Unit not found"), (3, ""), (-15, ""),
+])
+def test_failed_crowdsec_enabled_query_is_not_a_disabled_unit(
+        paths, soaking, monkeypatch, returncode, stderr):
+    soaking.inventory["containers"] = []
+    save_journal(paths, soaking)
+    run = Mock(return_value=Mock(returncode=returncode, stderr=stderr))
+    monkeypatch.setattr(soak_faults.subprocess, "run", run)
+    soak_ledger.finish_tick(paths, 0, [])
+    assert soak_ledger.read_private(paths, soak_ledger.LEDGER)["last_bad"]["what"] == [
+        "cannot determine whether crowdsec.service is enabled: "
+        f"systemctl is-enabled exited {returncode}: {stderr}"]
+    assert run.call_count == 1
 
 
 def test_missing_baseline_cannot_become_a_clean_tick(paths, soaking):
@@ -190,7 +209,8 @@ def test_owner_paused_project_is_exempt_but_crowdsec_is_still_required(paths, so
     monkeypatch.setattr(compose_inventory, "running_inventory",
                         lambda: pytest.fail("paused project should not require Docker evidence"))
     assert soak_faults.running_faults(paths, soaking) == []
-    monkeypatch.setattr(soak_faults.subprocess, "run", Mock(return_value=Mock(returncode=3)))
+    monkeypatch.setattr(soak_faults.subprocess, "run",
+                        Mock(side_effect=[Mock(returncode=0, stderr=""), Mock(returncode=3)]))
     assert soak_faults.running_faults(paths, soaking) == ["crowdsec.service not running"]
 
 

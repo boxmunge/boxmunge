@@ -95,18 +95,18 @@ def running_faults(paths: BoxPaths, journal: Journal) -> list[str]:
     except (ComposeResolveError, DockerError, OSError, ValueError, TypeError, KeyError) as exc:
         bad.append(f"cannot verify migration-time running services: {exc}")
     try:
-        required = journal.crowdsec_active
-        if required is None:
-            # Older journals did not snapshot active state. Enabled is the
-            # best available baseline, rather than requiring an absent unit.
-            required = subprocess.run(
-                ["systemctl", "is-enabled", "--quiet", "crowdsec.service"],
-                capture_output=True, text=True, check=False, timeout=10).returncode == 0
-        if required:
+        result = subprocess.run(["systemctl", "is-enabled", "--quiet", "crowdsec.service"],
+                                capture_output=True, text=True, check=False, timeout=10)
+        # A negative answer is safe only when systemctl completed the query.
+        # Other exits or diagnostics must hold the irreversible commit.
+        if result.returncode not in (0, 1) or (result.returncode and result.stderr.strip()):
+            bad.append("cannot determine whether crowdsec.service is enabled: "
+                       f"systemctl is-enabled exited {result.returncode}: {result.stderr.strip()}")
+        elif result.returncode == 0:
             result = subprocess.run(["systemctl", "is-active", "--quiet", "crowdsec.service"],
                                     capture_output=True, text=True, check=False, timeout=10)
             if result.returncode != 0:
                 bad.append("crowdsec.service not running")
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        bad.append(f"cannot verify crowdsec.service is running: {exc}")
+    except (OSError, subprocess.SubprocessError) as exc:
+        bad.append(f"cannot verify crowdsec.service state: {exc}")
     return bad

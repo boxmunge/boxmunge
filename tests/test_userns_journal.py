@@ -67,8 +67,6 @@ def test_a_linked_directory_is_refused(paths, tmp_path) -> None:
     {"version": 1, "direction": "forward", "phase": "started", "offset": S, "items": []},
     {"version": 1, "direction": "forward", "phase": "started", "offset": S,
      "caddyfile_mode": True},
-    {"version": 1, "direction": "forward", "phase": "started", "offset": S,
-     "crowdsec_active": 1},
     [],
 ])
 def test_malformed_journals_are_refused(paths, doc) -> None:
@@ -78,11 +76,11 @@ def test_malformed_journals_are_refused(paths, doc) -> None:
         load_journal(paths)
 
 
-def test_journal_schema_includes_optional_crowdsec_baseline(paths):
+def test_bridge_journal_schema_stays_readable_by_the_prior_release(paths):
     from dataclasses import fields
     from boxmunge.userns.journal import _validate
     expected = {"direction", "phase", "offset", "daemon_json", "daemon_json_owner",
-                "prior_store", "inventory", "crowdsec_active", "rollback_inventory", "items", "timers",
+                "prior_store", "inventory", "rollback_inventory", "items", "timers",
                 "image_map", "setid", "caddyfile_mode", "applied_at", "failed", "fresh_install"}
     assert {f.name for f in fields(Journal)} == expected
     j = Journal(FORWARD, "applied", S, items={
