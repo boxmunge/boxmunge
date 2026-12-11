@@ -39,11 +39,17 @@ def run_theme(args, paths):
         records = theme_store.listing(paths)
         print(
             "\n".join(
-                f"{r['id']}  {r['name']}  {r['version']}  {r['licence']}"
+                (
+                    f"{r['id']}  ERROR: {r['error']}"
+                    if "error" in r else
+                    f"{r['id']}  {r['name']}  {r['version']}  {r['licence']}"
+                )
                 for r in records
             )
             or "No installed themes."
         )
+        if any("error" in record for record in records):
+            raise SystemExit(1)
     elif command == "remove":
         parsed = parse_args("ui", args[1:], min_positional=1, max_positional=1)
         theme_store.remove(paths, parsed.positional[0])

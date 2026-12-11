@@ -135,13 +135,14 @@ def test_failed_publish_preserves_old(tmp_path, paths, monkeypatch):
     assert index["version"] == "1.2.3"
 
 
-def test_list_empty_and_corrupt_index_fails(tmp_path, paths):
+def test_list_empty_and_missing_index_reported(tmp_path, paths):
     assert theme_store.listing(paths) == []
     root, _ = package(tmp_path)
     run_theme(["install", str(root), "--yes"], paths)
     (paths.root / "ui/themes/custom-theme/index.json").unlink()
-    with pytest.raises(FileNotFoundError):
-        theme_store.listing(paths)
+    records = theme_store.listing(paths)
+    assert records[0]["id"] == "custom-theme"
+    assert "index.json" in records[0]["error"]
 
 
 def test_store_modes_and_nested_files(tmp_path, paths):
@@ -195,3 +196,166 @@ def test_theme_commands_in_ui_help():
     text = usage_for("ui")
     for command in ("theme install", "theme list", "theme remove"):
         assert command in text
+
+
+def installed_theme(paths, identity):
+    dest = paths.root / "ui" / "themes" / identity
+    dest.mkdir(parents=True, mode=0o755)
+    index = dict(format="boxmunge.theme-index/1", id=identity,
+                 name="Custom theme", version="1.2.3", licence="MIT", assets={})
+    (dest / "index.json").write_text(json.dumps(index))
+    return dest
+
+
+def break_index(dest, problem, monkeypatch):
+    if problem == "corrupt":
+        (dest / "index.json").write_text("{")
+        return "Expecting property name"
+    if problem == "missing":
+        (dest / "index.json").unlink()
+        return "No such file"
+    real_open = os.open
+    target = dest.stat()
+
+    def deny_index(path, flags, *args, dir_fd=None, **kwargs):
+        if path == "index.json" and dir_fd is not None:
+            info = os.fstat(dir_fd)
+            if (info.st_dev, info.st_ino) == (target.st_dev, target.st_ino):
+                raise PermissionError(13, "Permission denied", "index.json")
+        return real_open(path, flags, *args, dir_fd=dir_fd, **kwargs)
+
+    monkeypatch.setattr(os, "open", deny_index)
+    return "Permission denied"
+
+
+@pytest.mark.parametrize("problem", ["corrupt", "unreadable", "missing"])
+def test_list_keeps_good_theme_and_reports_broken(paths, monkeypatch, capsys, problem):
+    bad = installed_theme(paths, "aa-broken")
+    installed_theme(paths, "zz-good")
+    reason = break_index(bad, problem, monkeypatch)
+    records = theme_store.listing(paths)
+    assert [r["id"] for r in records] == ["aa-broken", "zz-good"]
+    assert reason in records[0]["error"]
+    assert records[1]["name"] == "Custom theme"
+    with pytest.raises(SystemExit) as exc:
+        run_theme(["list"], paths)
+    assert exc.value.code == 1
+    output = capsys.readouterr().out
+    assert "aa-broken  ERROR:" in output
+    assert reason in output
+    assert "zz-good  Custom theme  1.2.3  MIT" in output
+
+
+@pytest.mark.parametrize("problem", ["corrupt", "unreadable", "missing"])
+def test_remove_broken_index_never_follows_nested_links(paths, tmp_path, monkeypatch, problem):
+    bad = installed_theme(paths, "aa-broken")
+    break_index(bad, problem, monkeypatch)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("untouched")
+    (bad / "linked-dir").symlink_to(outside, target_is_directory=True)
+    (bad / "linked-file").symlink_to(outside / "keep")
+    theme_store.remove(paths, "aa-broken")
+    assert not bad.exists()
+    assert (outside / "keep").read_text() == "untouched"
+
+
+@pytest.mark.parametrize("problem", ["owner", "mode", "symlink", "file"])
+def test_unsafe_directory_listed_but_removal_refused(paths, tmp_path, monkeypatch, problem):
+    dest = installed_theme(paths, "aa-broken")
+    (dest / "index.json").unlink()
+    if problem == "owner":
+        real_fstat = os.fstat
+        target = dest.stat()
+
+        def wrong_owner(fd):
+            info = real_fstat(fd)
+            if (info.st_dev, info.st_ino) == (target.st_dev, target.st_ino):
+                values = list(info)
+                values[4] = os.geteuid() + 1
+                return os.stat_result(values)
+            return info
+
+        monkeypatch.setattr(os, "fstat", wrong_owner)
+    elif problem == "mode":
+        dest.chmod(0o777)
+    else:
+        dest.rmdir()
+        if problem == "symlink":
+            dest.symlink_to(tmp_path, target_is_directory=True)
+        else:
+            dest.write_text("keep")
+    with pytest.raises((ValueError, OSError), match=(
+        "root-owned" if problem in {"owner", "mode"} else "directory|symbolic"
+    )):
+        theme_store.remove(paths, "aa-broken")
+    assert dest.exists()
+    records = theme_store.listing(paths)
+    assert records[0]["id"] == "aa-broken"
+    assert records[0]["error"]
+
+
+def test_selected_broken_theme_checked_before_directory(paths, monkeypatch):
+    dest = installed_theme(paths, "aa-broken")
+    (dest / "index.json").write_text("{")
+    dest.chmod(0o777)
+    monkeypatch.setattr("boxmunge.api.appearance.stored", lambda _: {"theme": "aa-broken"})
+    with pytest.raises(ValueError, match="selected"):
+        theme_store.remove(paths, "aa-broken")
+    assert dest.is_dir()
+    records = theme_store.listing(paths)
+    assert records[0]["id"] == "aa-broken"
+    assert "root-owned" in records[0]["error"]
+
+
+@pytest.mark.parametrize("operation", ["install", "remove"])
+@pytest.mark.parametrize("suffix", ["new", "remove"])
+def test_mutations_sweep_only_exact_owned_staging_dirs(paths, tmp_path, monkeypatch, operation, suffix):
+    installed_theme(paths, "custom-theme")
+    parent = paths.root / "ui/themes"
+    stale = parent / f".old-theme.0123456789abcdef.{suffix}"
+    stale.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("untouched")
+    (stale / "link").symlink_to(outside, target_is_directory=True)
+    preserved = []
+    for name in (
+        f".old-theme.0123456789abcdeg.{suffix}",
+        f".old-theme.0123456789abcde.{suffix}",
+        f".old-theme.0123456789abcdef0.{suffix}",
+        f".old-theme.0123456789abcdef.{suffix}.extra",
+        f".BAD.0123456789abcdef.{suffix}",
+        f".graphite.0123456789abcdef.{suffix}",
+    ):
+        path = parent / name
+        path.mkdir()
+        preserved.append(path)
+    link = parent / f".linked-theme.0123456789abcdef.{suffix}"
+    link.symlink_to(outside, target_is_directory=True)
+    plain = parent / f".plain-theme.0123456789abcdef.{suffix}"
+    plain.write_text("keep")
+    unowned = parent / f".unowned-theme.0123456789abcdef.{suffix}"
+    unowned.mkdir()
+    real_stat = os.stat
+
+    def wrong_owner(path, *args, **kwargs):
+        info = real_stat(path, *args, **kwargs)
+        if path == unowned.name and kwargs.get("dir_fd") is not None:
+            values = list(info)
+            values[4] = os.geteuid() + 1
+            return os.stat_result(values)
+        return info
+
+    monkeypatch.setattr(os, "stat", wrong_owner)
+    if operation == "install":
+        root, _ = package(tmp_path)
+        run_theme(["install", str(root), "--yes"], paths)
+    else:
+        theme_store.remove(paths, "custom-theme")
+    assert not stale.exists()
+    assert all(path.is_dir() for path in preserved)
+    assert link.is_symlink()
+    assert plain.read_text() == "keep"
+    assert unowned.is_dir()
+    assert (outside / "keep").read_text() == "untouched"

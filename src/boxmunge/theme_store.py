@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -79,6 +80,8 @@ def _locked(ui):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != OWNER or info.st_nlink != 1:
             raise ValueError("theme lock must be a plain root-owned file")
         exact_mode(fd, ".themes.lock", 0o600)
+        # Take the themes lock before the appearance lock. appearance.set must
+        # use this same order when it accepts custom IDs, never the reverse.
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
@@ -115,6 +118,20 @@ def _write(parent, name, data):
         os.fsync(stream.fileno())
 
 
+def _sweep(parent):
+    """Remove root-owned staging directories while holding the themes lock."""
+    for name in os.listdir(parent):
+        match = re.fullmatch(
+            r"\.([a-z][a-z0-9-]{1,31})\.[0-9a-f]{16}\.(new|remove)", name
+        )
+        if match is None or not valid_id(match[1]):
+            continue
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == OWNER:
+            shutil.rmtree(name, dir_fd=parent)
+            os.fsync(parent)
+
+
 def install(paths, package):
     if os.geteuid() != OWNER:
         raise PermissionError(
@@ -133,6 +150,7 @@ def install(paths, package):
         },
     }
     with _root(paths, create=True) as (ui, parent), _locked(ui):
+        _sweep(parent)
         stage = f".{identity}.{secrets.token_hex(8)}.new"
         os.mkdir(stage, 0o700, dir_fd=parent)
         staged = None
@@ -223,12 +241,15 @@ def listing(paths):
             for identity in sorted(os.listdir(parent)):
                 if identity.startswith("."):
                     continue
-                if not valid_id(identity):
-                    raise ValueError(f"{identity}: invalid installed theme directory")
-                result.append(_index(parent, identity))
+                try:
+                    if not valid_id(identity):
+                        raise ValueError("invalid installed theme directory")
+                    result.append(_index(parent, identity))
+                except (OSError, ValueError) as exc:
+                    result.append({"id": identity, "error": str(exc)})
             return result
     except FileNotFoundError as exc:
-        # Only an absent store means an empty list; broken installed files fail.
+        # Only an absent store means an empty list.
         if exc.filename in {"ui", "themes"}:
             return []
         raise
@@ -244,12 +265,17 @@ def remove(paths, identity):
     from boxmunge.api import appearance, root_state
 
     with _root(paths) as (ui, parent), _locked(ui):
+        _sweep(parent)
         with root_state.lock(root_state.path(paths, "appearance.lock")):
             if appearance.stored(paths).get("theme") == identity:
                 raise ValueError(
                     f"Theme {identity} is selected by appearance; select another theme before removing it."
                 )
-            _index(parent, identity)
+            child = os.open(identity, DIR_FLAGS, dir_fd=parent)
+            try:
+                _trusted(child, identity)
+            finally:
+                os.close(child)
             tombstone = f".{identity}.{secrets.token_hex(8)}.remove"
             rename_noreplace(parent, identity, tombstone)
             os.fsync(parent)

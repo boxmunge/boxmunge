@@ -367,6 +367,17 @@ dev mode accepts only with the fixture marker, never a real box, and which no de
 `lock_holder.py` (2 reads) takes `/proc/locks` and `/proc/<pid>/cmdline`, kernel files no deploy user
 writes, to name the process holding a project lock (`fileutil.project_lock_wait`).
 
+`theme_package.py` (1 raw read) loads the shipped `theme_spdx.json`; `theme_values.py`
+(2 raw reads) loads the shipped `theme_tokens.json` and `theme_limits.json`. All three are
+beside the modules in the installed package, which deploy cannot write.
+`theme_package.snapshot` also reads the deploy-writable input package (`theme.json`, optional
+`theme.css`, fonts, licences and textures). It reaches the parent with `fs_walk.open_dir_path`,
+opens the package and child directories with `O_DIRECTORY | O_NOFOLLOW`, and reads files
+relative to those held descriptors with `O_NOFOLLOW | O_NONBLOCK`. Each file must be regular;
+per-file, package-size and entry-count limits bound the snapshot, and descriptor stats before
+and after reading refuse a file that changes. These reads already refuse links and FIFOs
+(`tests/test_theme_package.py`), so they need no raw-read allowance.
+
 A project's YAML files go through `project_yaml.load_project_yaml` (`read_project_bytes` for the
 bytes), as the `caddy.read_override` rules: a git project's `manifest.yml` and `compose.yml` are
 links into `repo/`, so a link is followed when it resolves inside the project and no component of the
