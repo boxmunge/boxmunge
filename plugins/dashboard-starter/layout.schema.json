@@ -190,6 +190,19 @@
                 "$ref": "#/$defs/metadata"
               }
             ]
+          },
+          "kind": {
+            "enum": [
+              "line",
+              "area",
+              "bar"
+            ]
+          },
+          "y": {
+            "enum": [
+              "zero",
+              "auto"
+            ]
           }
         },
         "required": [
@@ -218,6 +231,31 @@
               "required": [
                 "source"
               ]
+            }
+          }
+        ],
+        "allOf": [
+          {
+            "if": {
+              "anyOf": [
+                {
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "required": [
+                    "y"
+                  ]
+                }
+              ]
+            },
+            "then": {
+              "properties": {
+                "type": {
+                  "const": "chart"
+                }
+              }
             }
           }
         ]
