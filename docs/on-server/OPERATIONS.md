@@ -3489,9 +3489,8 @@ or put the migration's file back), and gives the original back with its mode.
 `userns-rollback` exits 0 when recovery completes without failed projects. Exit 4
 also means recovery completed: the prior store is restored, timers are restored,
 the migration marker is cleared, and the journal records `rollback/rolled-back`.
-Its first line on stderr starts `Rolled back to the prior store; N project(s) did not come back:`
-and names the failed projects. `left down` and `Not started` notices may come before
-it on stdout. Each failure includes its saved error, logs command
+It prints `Rolled back to the prior store; N project(s) did not come back:` naming the
+failed projects, and repeats that line as its last line, below the start-up output. Each failure includes its saved error, logs command
 and redeploy command; fix those projects individually. Deliberately held or deleted
 projects are reported as left down and do not cause exit 4. Exit 1 means recovery
 was refused or stopped before completion; follow the printed recovery instructions.
