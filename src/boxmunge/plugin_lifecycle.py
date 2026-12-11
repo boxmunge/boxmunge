@@ -199,7 +199,7 @@ class PluginManager:
             outcome(self.audit, self.paths, "operator:supervisor", "plugin.remove", "succeeded", metadata)
             return purged
 
-    def heal(self):
+    def heal(self, *, republish_ui=True):
         problems = []
         with exclusive_lock(self.paths.config / "plugins.lock"):
             entries = self.store.entries()
@@ -246,6 +246,13 @@ class PluginManager:
                     self.backend.reroute(routing)
                 except Exception as exc:
                     problems.append(f"The UI routes could not be written: {type(exc).__name__}: {exc}. "
+                                    "Retry plugin heal over SSH.")
+            if republish_ui:
+                from boxmunge.plugin_host import republish_ui_sites
+                try:
+                    republish_ui_sites(self.paths, routing)
+                except Exception as exc:
+                    problems.append(f"The UI sites could not be republished: {type(exc).__name__}: {exc}. "
                                     "Retry plugin heal over SSH.")
             if problems:
                 from boxmunge.plugin_report import report

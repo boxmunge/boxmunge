@@ -36,8 +36,9 @@ def test_inactive_gate_is_left_disabled_but_apis_are_refreshed(paths, monkeypatc
 
 def test_plugin_heal_failures_do_not_fail_apply_or_prevent_service_refresh(paths, monkeypatch, fake_timers):
     events = []
-    def failed(*args):
+    def failed(*args, **kwargs):
         events.append("heal")
+        assert kwargs == {"republish_ui": False}
         raise RuntimeError("plugin unavailable")
     monkeypatch.setattr("boxmunge.plugin_store.heal_installed", failed)
     monkeypatch.setattr("boxmunge.plugin_report.report", lambda *args: events.append("reported"))

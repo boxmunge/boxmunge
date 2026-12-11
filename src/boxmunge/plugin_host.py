@@ -9,7 +9,7 @@ import subprocess
 import yaml
 
 from boxmunge.api.ui_keys import key_bytes
-from boxmunge.fileutil import atomic_write_bytes
+from boxmunge.fileutil import atomic_write_bytes, exclusive_lock
 from boxmunge.docker import caddy_config_lock
 from boxmunge.fs_nofollow import open_regular_nofollow
 from boxmunge.fs_walk import open_dir_path, parent_and_name
@@ -123,10 +123,42 @@ def ingress(paths, auth_host, entries, token):
         for network in attached:
             if network.startswith("boxmunge-plugin-") and network not in desired:
                 docker("network", "disconnect", network, "boxmunge-caddy")
-        routes = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("installing", "active")}
-        # A failed or removing plugin still holds its host: a static 503 site.
-        held = {entry["host"]: name for name, entry in entries.items() if entry["phase"] in ("failed", "removing")}
-        ui_sites.publish(paths, generate(auth_host, routes, token, held))
+        _publish_ui_sites_locked(paths, auth_host, entries, token)
+
+
+def _publish_ui_sites_locked(paths, auth_host, entries, token):
+    """Generate and publish while the caller holds caddy_config_lock."""
+    routes = {entry["host"]: name for name, entry in entries.items()
+              if entry["phase"] in ("installing", "active")}
+    # A failed or removing plugin still holds its host: a static 503 site.
+    held = {entry["host"]: name for name, entry in entries.items()
+            if entry["phase"] in ("failed", "removing")}
+    ui_sites.publish(paths, generate(auth_host, routes, token, held))
+
+
+def republish_ui_sites(paths, entries=None):
+    """Refresh existing UI sites without provisioning plugins or the gate.
+
+    With no entries supplied, take the registration lock before reading.
+    Setup alone has no proxy token or sites until the UI is first enabled.
+    """
+    if not os.path.lexists(paths.config / "ui.json") and not ui_sites.written(paths):
+        return
+    if entries is None:
+        from boxmunge.plugin_store import PluginStore
+        with exclusive_lock(paths.config / "plugins.lock"):
+            entries = PluginStore(paths).entries() if os.path.lexists(paths.config / "plugins.yml") else {}
+            return republish_ui_sites(paths, entries)
+    if not entries and not ui_sites.written(paths):
+        return
+    from boxmunge.ui_config import read
+    auth_host = read(paths)["auth_host"]
+    token = key_bytes(paths.config / "ui-proxy.key", private=True).hex()
+    # An interrupted install stays held, just as in plugin heal.
+    routing = {name: entry if entry["phase"] != "installing" else {**entry, "phase": "failed"}
+               for name, entry in entries.items()}
+    with caddy_config_lock(paths.state):
+        _publish_ui_sites_locked(paths, auth_host, routing, token)
 
 
 def _read_caddy(path, *, owner=0):

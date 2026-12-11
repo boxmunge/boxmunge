@@ -18,3 +18,5 @@ def restart(paths):
     if _systemctl("is-enabled", "--quiet", "boxmunge-gate.service").returncode == 0:
         docker("compose", "-p", "boxmunge-gate", "-f", str(paths.root / "gate" / "compose.yml"),
                "up", "-d", "--build", "--force-recreate")
+    from boxmunge.plugin_host import republish_ui_sites
+    republish_ui_sites(paths)
